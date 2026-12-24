@@ -37,6 +37,8 @@ pub fn effect_of(kind: BlockKind, node: &FlowNode, body: Effect, resolve: &dyn F
         // again once the task it dedupes against is over, so its `dedupe` key does
         // not make a second run of it harmless.
         BlockKind::Task | BlockKind::Agent | BlockKind::Message | BlockKind::Notify | BlockKind::Spawn => Effect::Effectful,
+        // Marking again replaces the run's own mark, and a hash that moved meanwhile refuses it.
+        BlockKind::MarkGate => Effect::Idempotent,
         // A command may change anything it can reach, and a restart cannot tell how far it got.
         BlockKind::Run => Effect::Effectful,
         // It claims a key: claimed again by a run that is taken up after a restart it would say "seen", so a restart asks.

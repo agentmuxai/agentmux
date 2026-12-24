@@ -248,3 +248,12 @@ fn the_upgrades_plan_saved_in_the_docs_is_one_this_agentmux_accepts_and_carries_
     assert_eq!((&back.stages, &back.workers, back.gates.len()), (&plan.stages, &plan.workers, plan.gates.len()));
     assert!(validate(&back).is_empty(), "{:?}", validate(&back));
 }
+
+#[test]
+fn a_gate_may_name_a_drone_at_one_version_and_nothing_longer_than_that_as_an_agent() {
+    let name = drone_name("7b1f", &"a".repeat(64));
+    assert!(by_ok(&name) && by_ok("a-long-agent-name"));
+    for bad in [format!("drone:7b1f@{}", "a".repeat(63)), "drone:7b1f".to_string(), format!("drone:@{}", "a".repeat(64)), "x".repeat(81), "tab\tbed".to_string()] {
+        assert!(!by_ok(&bad), "{bad}");
+    }
+}

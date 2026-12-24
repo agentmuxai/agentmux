@@ -1118,14 +1118,19 @@ async fn finish_task(
         .ok()
         .flatten()
         .is_some_and(|t| t.card.review_required);
+    // Read before the gates are judged: the finish changes nothing if the card's evidence moved since.
+    let seen = match state.work_store.factory_evidence_rev(id) {
+        Ok(rev) => rev,
+        Err(e) => return failed(e),
+    };
     if let Some(why) = held_at_a_gate(state, id, (agent_id, uid, attempt), review) {
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": why })));
     }
     let before = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.state).unwrap_or_default();
     let matched = if review {
-        state.work_store.work_submit(id, agent_id, uid, attempt, result, now)
+        state.work_store.work_submit_unmoved(id, agent_id, uid, attempt, result, now, Some(seen))
     } else {
-        state.work_store.work_queue_complete(id, agent_id, uid, attempt, result, now)
+        state.work_store.work_queue_complete_unmoved(id, agent_id, uid, attempt, result, now, Some(seen))
     };
     match matched {
         Ok(Some(_)) => {
@@ -1160,6 +1165,10 @@ async fn finish_task(
                 obj.extend(next);
             }
             (StatusCode::OK, Json(body))
+        }
+        Ok(None) if state.work_store.factory_evidence_rev(id).is_ok_and(|rev| rev != seen) => {
+            let why = "REFUSED: the card's evidence changed while its gates were checked: try again";
+            (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": why })))
         }
         Ok(None) => conflict(),
         Err(e) => failed(e),

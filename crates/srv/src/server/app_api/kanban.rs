@@ -192,8 +192,9 @@ impl Actor {
 /// Review to done, and what that unlocks. The one Accept, whoever decides.
 pub(crate) fn accept_task(state: &AppState, t: &BoardTask, by: &Decider<'_>, note: &str, now: i64) -> Result<Value, String> {
     let store = &state.work_store;
+    let seen = store.factory_evidence_rev(&t.item.id).map_err(|e| e.to_string())?;
     let past = super::factory_gates::accepted_past(store, t, by.kind == OPERATOR)?;
-    let m = store.work_accept(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a task in Review can be accepted")?;
+    let m = super::factory_gates::accept_judged(store, &t.item.id, seen, by.kind == OPERATOR, now)?;
     record(state, &t.item.id, by.actor, by.kind, "accepted", &m.from, &m.to, &format!("{}{past}", by.body(note)));
     let unlocked = crate::backend::kanban::notify_unlocked(store, &state.mstore, &t.item.id);
     Ok(json!({ "ok": true, "unlocked": unlocked }))

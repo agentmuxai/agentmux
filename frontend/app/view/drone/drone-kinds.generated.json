@@ -910,6 +910,62 @@
     },
     {
       "defaults": {
+        "gate": "",
+        "hash": "",
+        "kind": "mark_gate",
+        "note": "",
+        "state": "failed",
+        "task": ""
+      },
+      "kind": "mark_gate",
+      "params": [
+        {
+          "choices": [],
+          "description": "The task's number (12, #12 or work#12); may be a {{reference}}.",
+          "fixed": false,
+          "name": "task",
+          "required": true,
+          "title": "Task"
+        },
+        {
+          "choices": [],
+          "description": "The gate's id on that task's factory. Written in the graph.",
+          "fixed": true,
+          "name": "gate",
+          "required": true,
+          "title": "Gate"
+        },
+        {
+          "choices": [
+            "passed",
+            "failed"
+          ],
+          "description": "passed or failed. Written in the graph: branch with a Condition to reach one or the other.",
+          "fixed": true,
+          "name": "state",
+          "required": true,
+          "title": "Verdict"
+        },
+        {
+          "choices": [],
+          "description": "The sha256:... this drone checked. A gate that resets on new_evidence refuses a mark without it.",
+          "fixed": false,
+          "name": "hash",
+          "required": false,
+          "title": "Evidence hash"
+        },
+        {
+          "choices": [],
+          "description": "A short line shown beside the mark.",
+          "fixed": false,
+          "name": "note",
+          "required": false,
+          "title": "Note"
+        }
+      ]
+    },
+    {
+      "defaults": {
         "kind": "response",
         "template": ""
       },

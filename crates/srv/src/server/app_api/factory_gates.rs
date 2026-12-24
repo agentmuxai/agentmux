@@ -12,7 +12,11 @@
 //! never the words, so nothing here can put words in a person's mouth. A mark without a quote is stored, shown as
 //! "agent says the person approved; no quote", and not counted.
 //!
-//! Every mark is recorded as the agent that made it, never as the person.
+//! A mark can carry the hash of what it was given for: the card's evidence hash (`evidence`). A gate with
+//! `resets_on: new_evidence` takes only a mark whose caller passes that hash. A Drone run marks a gate whose `by` names
+//! its drone at the graph version the run started on ([`drone_mark`]).
+//!
+//! Every mark is recorded as the agent or the run that made it, never as the person.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -25,8 +29,9 @@ use crate::backend::jekt_quotes;
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_queue::work_state;
-use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_board::{BoardTask, Moved};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
+use crate::backend::storage::work_factory_evidence::evidence_hash;
 use crate::backend::storage::work_factory_gates::{
     effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark,
 };
@@ -51,6 +56,19 @@ const RECENT_PASSED_MS: i64 = 24 * 60 * 60 * 1000;
 // ---- the graph's gates ----
 
 pub(crate) use crate::backend::factory::hold::{head_key, head_key_since, rules_of};
+
+/// Accept a task in Review. For an agent the gates were judged against evidence at revision `seen`: nothing moves if
+/// the card's evidence moved since. The person moves it all the same.
+pub(super) fn accept_judged(store: &Store, id: &str, seen: i64, by_person: bool, now: i64) -> Result<Moved, String> {
+    let guard = (!by_person).then_some(seen);
+    if let Some(moved) = store.work_accept_unmoved(id, now, guard).map_err(|e| e.to_string())? {
+        return Ok(moved);
+    }
+    if guard.is_some() && store.factory_evidence_rev(id).map_err(|e| e.to_string())? != seen {
+        return Err("REFUSED: the card's evidence changed while its gates were checked: try again".into());
+    }
+    Err("only a task in Review can be accepted".into())
+}
 
 /// What a factory's gate makes of an Accept: an agent is refused while one is open; the person moves the card all the
 /// same, and the answer is what the history line then says about the gate.
@@ -200,12 +218,39 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
-/// `gate_mark`: record that a task passed or failed a gate (§2.2). `who` is the acting agent's (uid, slug).
-pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, now: i64) -> Result<MarkOutcome, String> {
+/// The verdict a mark names.
+fn verdict(body: &Value) -> Result<String, String> {
     let state = text(body, "state");
     if state != mark_state::PASSED && state != mark_state::FAILED {
         return Err("INVALID_ARG: state is `passed` or `failed` (`gate_clear` puts a gate back to waiting)".into());
     }
+    Ok(state)
+}
+
+/// The hash a mark is given for. A gate that wants one takes only the hash the caller checked: the card's own would
+/// pass whatever it became since. Any other gate takes the card's, and no other.
+fn mark_hash(store: &Store, task: &BoardTask, rule: &GateRule, body: &Value) -> Result<String, String> {
+    let given = text(body, "hash");
+    let card = store.factory_evidence(&task.item.id).map_err(|e| format!("factory: {e}"))?.map(|e| e.hash).unwrap_or_default();
+    if given.is_empty() {
+        if rule.resets_on != GateResets::NewEvidence {
+            return Ok(card);
+        }
+        return Err(format!("INVALID_ARG: gate `{}` needs hash: the evidence hash you checked (sha256:...)", rule.id));
+    }
+    let given = evidence_hash(&given).ok_or("INVALID_ARG: hash is `sha256:` and 64 hex digits")?;
+    if card.is_empty() {
+        return Err(format!("INVALID_ARG: {} has no evidence hash yet: whoever works it sets one (Factory `evidence`)", task.card.task_ref));
+    }
+    if given != card {
+        return Err(format!("REFUSED: {} has another evidence hash now ({card}): check that one", task.card.task_ref));
+    }
+    Ok(given)
+}
+
+/// `gate_mark`: record that a task passed or failed a gate (§2.2). `who` is the acting agent's (uid, slug).
+pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, now: i64) -> Result<MarkOutcome, String> {
+    let state = verdict(body)?;
     let board_arg = text(body, "board");
     let (task, board) = resolve_task(store, who, &text(body, "task"), Some(board_arg.as_str()), now)?;
     if board.archived {
@@ -225,6 +270,8 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         return Err(format!("FORBIDDEN: gate `{}` is marked only by {}", rule.id, rule.by.join(", ")));
     }
 
+    let hash = mark_hash(store, &task, &rule, body)?;
+
     // A person's words: the number of a message the person typed to this agent; this machine copies the words from its own record.
     let quote_of = text(body, "quote_of");
     let (mut quote_person, mut quote_text, mut quote_at) = (String::new(), String::new(), None);
@@ -234,6 +281,13 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         quote_person = heard.person;
         quote_text = words;
         quote_at = Some(heard.at);
+    }
+    // Words typed before the card's evidence took its present hash were not given for it.
+    if let Some(at) = quote_at.filter(|_| !hash.is_empty()) {
+        let since = store.factory_evidence(&task.item.id).map_err(|e| format!("factory: {e}"))?.map_or(0, |e| e.at);
+        if at < since / 1000 {
+            return Err("INVALID_ARG: quote_of: those words were typed before the card's evidence changed: ask the person again".into());
+        }
     }
 
     let head = head_key(&task);
@@ -249,6 +303,7 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         quote_person,
         quote_text,
         quote_at,
+        hash,
     };
     // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
     if state == mark_state::PASSED {
@@ -267,37 +322,118 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
             }
         }
     }
-    let mark = store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;
-    let effect = effective(&mark, &rule, &head);
-    let task_ref = task.card.task_ref.clone();
-    let mut answer = json!({
-        "ok": true,
-        "board": board.slug,
-        "gate": rule.id,
-        "task": task_ref,
-        "state": state,
-        "effect": effect,
-        "counted": effect.counts(),
-        "by": mark.by,
-    });
-    if effect == Effect::PassedUnattested {
+    let mut out = record_mark(store, &new, &task, &board, &graph, &rule, now)?;
+    let answer = &mut out.answer;
+    let effect = answer["effect"].clone();
+    if effect == json!(Effect::PassedUnattested) {
         answer["note"] = json!(format!(
             "stored as agent-marked, not attested: gate `{}` needs a person's own words, so it is not counted until a mark carries quote_of (the number after TS= of a message the person typed to you)",
             rule.id
         ));
     }
-    if effect == Effect::PassedStale {
+    if effect == json!(Effect::PassedStale) {
         answer["note"] = json!(format!("stored, but the person's words were older than the gate's {} hours when this was marked: not counted", rule.window_secs / 3600));
     }
+    Ok(out)
+}
+
+/// Write a checked mark and say what it is worth.
+fn record_mark(store: &Store, new: &NewMark, task: &BoardTask, board: &Board, graph: &Value, rule: &GateRule, now: i64) -> Result<MarkOutcome, String> {
+    let mark = store.factory_gate_mark(new, now).map_err(|e| format!("factory: {e}"))?;
+    let effect = effective(&mark, rule, &new.head_key);
+    let task_ref = task.card.task_ref.clone();
+    let answer = json!({
+        "ok": true,
+        "board": board.slug,
+        "gate": rule.id,
+        "task": task_ref,
+        "state": mark.state,
+        "effect": effect,
+        "counted": effect.counts(),
+        "by": mark.by,
+    });
     Ok(MarkOutcome {
         board_id: board.id.clone(),
         board: board.slug.clone(),
-        gate_label: gate_label(&graph, &rule.id),
-        gate: rule.id,
+        gate_label: gate_label(graph, &rule.id),
+        gate: rule.id.clone(),
         task_ref,
         state: mark.state,
         answer,
     })
+}
+
+/// A Drone run that wants to mark a gate: which drone, the graph version it started on, and which run it is.
+pub(crate) struct DroneRunMarker<'a> {
+    pub drone_id: &'a str,
+    pub drone_name: &'a str,
+    /// `versions::graph_hash` of the graph the run started on.
+    pub graph_hash: &'a str,
+    pub run_id: &'a str,
+}
+
+/// A run marks a gate its drone is named for at the run's graph version (§2.6). Never a gate that needs a person's own
+/// words, never a computed one. `body` carries task, gate, state, note and hash. Recorded as the run.
+pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run: &DroneRunMarker<'_>, body: &Value, now: i64) -> Result<MarkOutcome, String> {
+    let state = verdict(body)?;
+    let key = text(body, "task");
+    let task = store.work_board_get(&key).map_err(|e| format!("factory: {e}"))?.ok_or_else(|| format!("NOT_FOUND: no task {key}"))?;
+    let board = store.work_board_resolve(Some(task.card.board_id.as_str()), now).map_err(board_err)?;
+    if board.archived {
+        return Err(format!("INVALID_ARG: board {} is archived and read-only", board.slug));
+    }
+    let graph = graph_of(&board);
+    let rule = gate_of(&graph, &text(body, "gate"))?;
+    if rule.who != GateWho::Agent || !rule.needs_marks {
+        return Err(format!("FORBIDDEN: gate `{}` is not one a drone marks: it is computed by AgentMux or needs a person's own words", rule.id));
+    }
+    let name = crate::backend::factory::plan::drone_name(run.drone_id, run.graph_hash);
+    if !rule.by.contains(&name) {
+        return Err(format!("FORBIDDEN: gate `{}` does not name this drone at the version this run started on; to name it, put {name} in the gate's `by`", rule.id));
+    }
+    let hash = mark_hash(store, &task, &rule, body)?;
+    let new = NewMark {
+        board: board.id.clone(),
+        gate: rule.id.clone(),
+        work_id: task.item.id.clone(),
+        state,
+        by: format!("drone:{}, run {}", run.drone_name, run.run_id),
+        note: text(body, "note"),
+        head_key: head_key(&task),
+        hash,
+        ..NewMark::default()
+    };
+    record_mark(store, &new, &task, &board, &graph, &rule, now)
+}
+
+/// [`drone_mark`] on the server's store, with the event and the watchers' notes of any mark.
+pub(crate) async fn mark_from_run(state: &AppState, run: &DroneRunMarker<'_>, body: &Value) -> Result<Value, String> {
+    let store = state.work_store.clone();
+    let out = drone_mark(&store, &|b| super::kanban_counts::graph_of(&store, b), run, body, now_ms())?;
+    let answer = out.answer.clone();
+    after_mark(state, out, &format!("drone:{}", run.drone_name)).await;
+    Ok(answer)
+}
+
+// ---- the card's evidence hash ----
+
+/// `evidence`: whoever works a card says which hash its gates are judged against (§2.5). On a card someone holds, only
+/// that agent; on one nobody holds, any agent that can see the board.
+pub(crate) fn set_evidence(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+    let board_arg = text(body, "board");
+    let (task, board) = resolve_task(store, who, &text(body, "task"), Some(board_arg.as_str()), now)?;
+    if board.archived {
+        return Err(format!("INVALID_ARG: board {} is archived and read-only", board.slug));
+    }
+    let (holder, holder_uid) = (task.item.claimed_by.as_str(), task.item.claimed_by_uid.as_str());
+    let held_by_another = if holder_uid.is_empty() { !holder.is_empty() && holder != who.1 } else { holder_uid != who.0 && holder != who.1 };
+    if held_by_another && task.item.state != work_state::DONE {
+        return Err(format!("FORBIDDEN: {} is {holder}'s; its holder sets its evidence hash", task.card.task_ref));
+    }
+    let hash = evidence_hash(&text(body, "hash")).ok_or("INVALID_ARG: hash is `sha256:` and 64 hex digits")?;
+    let lapsed = store.factory_evidence_set(&task.item.id, &hash, who.1, now).map_err(|e| format!("factory: {e}"))?;
+    let gates: Vec<&str> = lapsed.iter().map(|(_, gate)| gate.as_str()).collect();
+    Ok(json!({ "ok": true, "board": board.slug, "task": task.card.task_ref, "hash": hash, "lapsed": gates }))
 }
 
 /// `gate_clear`: put a task's gate back to waiting (§2.2).
@@ -545,7 +681,7 @@ pub(crate) fn after_send_back_notes(store: std::sync::Arc<Store>, task_id: Strin
 
 /// Run one of this module's actions for the agent `who` (uid, slug). `None` when `action` is not one of them.
 pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) -> Option<Result<Value, String>> {
-    if !matches!(action, "gate_mark" | "gate_clear" | "watch" | "unwatch") {
+    if !matches!(action, "gate_mark" | "gate_clear" | "evidence" | "watch" | "unwatch") {
         return None;
     }
     let store = state.work_store.clone();
@@ -558,6 +694,7 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
             "gate_mark" => gate_mark(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "gate_clear" => gate_clear(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "watch" => watch(&store, who, &body, now).map(|v| (v, None)),
+            "evidence" => set_evidence(&store, who, &body, now).map(|v| (v, None)),
             _ => unwatch(&store, who, &body, now).map(|v| (v, None)),
         }
     })

@@ -307,6 +307,24 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
         inputs: [{ id: "in", label: "in", type: "any" }],
         outputs: [{ id: "out", label: "out", type: "object" }],
     },
+    mark_gate: {
+        kind: "mark_gate",
+        emoji: "✅",
+        get label() { return t("droneBlocks.markGate.label"); },
+        get description() {
+            return t("droneBlocks.markGate.description");
+        },
+        color: "#84cc16", // colour: fixed (the block's identity colour)
+        defaultData: {
+            task: "",
+            gate: "",
+            state: "failed",
+            hash: "",
+            note: "",
+        },
+        inputs: [{ id: "in", label: "in", type: "any" }],
+        outputs: [{ id: "out", label: "out", type: "object" }],
+    },
     response: {
         kind: "response",
         emoji: "🏁",
@@ -342,6 +360,7 @@ export const BLOCK_KINDS: BlockKind[] = [
     "wait",
     "drone",
     "approval",
+    "mark_gate",
     "response",
 ];
 

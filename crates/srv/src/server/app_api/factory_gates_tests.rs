@@ -390,6 +390,143 @@ fn an_unattested_person_pass_still_counts_as_waiting_and_a_counted_one_does_not(
     assert_eq!(quoted["quote"]["text"], "yes", "a person's words appear only as the quote the machine heard");
 }
 
+// ---- evidence hashes ----
+
+fn sha(c: char) -> String {
+    format!("sha256:{}", c.to_string().repeat(64))
+}
+
+/// A gate that wants a hash and one that does not.
+fn hashed(_: &Board) -> Value {
+    json!({ "gates": [
+        { "id": "parity", "after": "review", "who": "agent", "needs": "marks", "resets_on": "new_evidence" },
+        { "id": "look", "after": "review", "who": "agent", "needs": "marks" },
+    ] })
+}
+
+fn pass(s: &Store, gate: &str, hash: &str) -> Result<MarkOutcome, String> {
+    let mut body = json!({ "task": "t1", "gate": gate, "state": "passed" });
+    if !hash.is_empty() {
+        body["hash"] = json!(hash);
+    }
+    gate_mark(s, &hashed, me(), &body, NOW)
+}
+
+fn evidence(s: &Store, who: (&str, &str), hash: &str) -> Result<Value, String> {
+    set_evidence(s, who, &json!({ "task": "t1", "hash": hash }), NOW)
+}
+
+#[test]
+fn a_gate_that_wants_a_hash_takes_only_the_one_the_marker_checked() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let refused = pass(&s, "parity", "").err().unwrap();
+    assert!(refused.contains("needs hash"), "{refused}");
+    let refused = pass(&s, "parity", &sha('a')).err().unwrap();
+    assert!(refused.contains("no evidence hash"), "{refused}");
+
+    evidence(&s, me(), &sha('a')).unwrap();
+    assert!(pass(&s, "parity", "").is_err(), "no falling back to the card's");
+    let refused = pass(&s, "parity", &sha('b')).err().unwrap();
+    assert!(refused.starts_with("REFUSED:") && refused.contains(&sha('a')), "{refused}");
+    assert_eq!(pass(&s, "parity", &sha('a')).unwrap().answer["counted"], true);
+
+    // The other gate takes the card's hash, and lapses with it too.
+    assert_eq!(pass(&s, "look", "").unwrap().answer["counted"], true);
+    let answer = evidence(&s, me(), &sha('b')).unwrap();
+    let mut lapsed: Vec<&str> = answer["lapsed"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    lapsed.sort_unstable();
+    assert_eq!(lapsed, ["look", "parity"]);
+    assert!(s.factory_gate_marks(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn only_the_holder_sets_a_held_cards_evidence() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    evidence(&s, ("uid-b", "agent-b"), &sha('a')).expect("nobody holds it");
+    s.work_claim_one("t1", &ClaimFilter { agent_id: "agent-a".into(), ..ClaimFilter::default() }, NOW, 120_000).unwrap().unwrap();
+    let refused = evidence(&s, ("uid-b", "agent-b"), &sha('b')).err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("agent-a"), "{refused}");
+    evidence(&s, me(), &sha('b')).unwrap();
+    assert!(evidence(&s, me(), "not a hash").unwrap_err().starts_with("INVALID_ARG"));
+}
+
+#[test]
+fn words_typed_before_the_evidence_changed_pass_no_hash() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let at = NOW / 1000 - 3901;
+    jekt_quotes::record("agent-a", "the-person", "that bundle is fine", at);
+    evidence(&s, me(), &sha('a')).unwrap();
+    let body = json!({ "task": "t1", "gate": "operator-word", "state": "passed", "quote_of": at.to_string() });
+    let refused = gate_mark(&s, &graph, me(), &body, NOW).err().unwrap();
+    assert!(refused.contains("evidence changed"), "{refused}");
+}
+
+// ---- a drone's mark ----
+
+fn graph_hash() -> String {
+    "c".repeat(64)
+}
+
+fn names_a_drone(_: &Board) -> Value {
+    let by = [format!("drone:d1@{}", graph_hash())];
+    json!({ "gates": [
+        { "id": "parity", "after": "review", "who": "agent", "needs": "marks", "by": by },
+        { "id": "word", "after": "merged", "who": "person", "needs": "marks" },
+        { "id": "checks", "after": "review", "who": "computed", "needs": "computed" },
+        { "id": "look", "after": "review", "who": "agent", "needs": "marks" },
+    ] })
+}
+
+fn run_mark(s: &Store, drone: &str, hash: &str, gate: &str) -> Result<MarkOutcome, String> {
+    let marker = DroneRunMarker { drone_id: drone, drone_name: "Parity", graph_hash: hash, run_id: "run-1" };
+    drone_mark(s, &names_a_drone, &marker, &json!({ "task": "t1", "gate": gate, "state": "passed" }), NOW)
+}
+
+#[test]
+fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let out = run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
+    assert_eq!(out.answer["counted"], true);
+    assert_eq!(out.answer["by"], "drone:Parity, run run-1");
+}
+
+#[test]
+fn a_run_of_another_drone_or_another_version_marks_nothing() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    for (drone, hash) in [("d2", graph_hash()), ("d1", "d".repeat(64)), ("d1", String::new())] {
+        let refused = run_mark(&s, drone, &hash, "parity").err().unwrap();
+        assert!(refused.starts_with("FORBIDDEN:") && refused.contains("does not name this drone"), "{refused}");
+    }
+    // A gate that names no one is an agent's, not a drone's.
+    assert!(run_mark(&s, "d1", &graph_hash(), "look").is_err());
+    assert!(s.factory_gate_marks(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn a_run_never_marks_a_persons_word_or_a_computed_gate() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    for gate in ["word", "checks"] {
+        let refused = run_mark(&s, "d1", &graph_hash(), gate).err().unwrap();
+        assert!(refused.starts_with("FORBIDDEN:"), "{gate}: {refused}");
+    }
+    assert!(s.factory_gate_marks(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_does_not_mark_a_gate_that_names_only_a_drone() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let body = json!({ "task": "t1", "gate": "parity", "state": "passed" });
+    let refused = gate_mark(&s, &names_a_drone, me(), &body, NOW).err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("drone:d1@"), "{refused}");
+}
+
 // ---- watching ----
 
 #[derive(Default)]

@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::store::Store;
 use super::work_deps::{attach_after, AfterTask, WAITS_ON_UNFINISHED};
 use super::work_queue::{row_to_item, work_state, ClaimFilter, HolderMatch, WorkItem, COLS};
-use super::work_queue_holder::{holder_or_expired_update, holder_update};
+use super::work_queue_holder::holder_update;
 use super::work_boards::{
     alloc_num, attach_boards, default_board_id, now_ms_clock, number_unboarded, parse_ref, resolve, BoardError,
 };
@@ -1176,53 +1176,11 @@ impl Store {
         )
     }
 
-    /// The holder hands the task in: `claimed` (or `blocked`) to `review`,
-    /// keeping the holder for a send-back. Fenced.
-    pub fn work_submit(
-        &self,
-        id: &str,
-        agent_id: &str,
-        caller_uid: &str,
-        attempt: i64,
-        result: &str,
-        now_ms: i64,
-    ) -> Result<Option<HolderMatch>, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        holder_or_expired_update(
-            &conn,
-            |holder, expired| {
-                format!(
-                    "UPDATE db_work_queue
-                        SET state = '{r}', result = ?4, claim_expires = NULL,
-                            claimed_by = CASE WHEN claimed_by = '' THEN ?2 ELSE claimed_by END,
-                            claimed_by_uid = CASE WHEN claimed_by_uid = '' THEN ?6 ELSE claimed_by_uid END,
-                            expired_holder = '', expired_holder_uid = '', updated_at = ?5
-                      WHERE id = ?1 AND attempts = ?3
-                        AND (({holder} AND state IN ('{c}', '{b}'))
-                             OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
-                    r = work_state::REVIEW,
-                    c = work_state::CLAIMED,
-                    b = work_state::BLOCKED,
-                    open = work_state::OPEN,
-                    held = work_state::HELD,
-                    failed = work_state::FAILED,
-                    review = work_state::REVIEW,
-                )
-            },
-            params![id, agent_id, attempt, result, now_ms, caller_uid],
-        )
-    }
-
     /// The operator answered the holder's question: `blocked` back to
     /// `claimed`, with a fresh lease.
     pub fn work_answered(&self, work_id: &str, now_ms: i64, lease_ms: i64) -> Result<Option<Moved>, StoreError> {
         let expires = now_ms + lease_ms;
         self.work_move(work_id, &[work_state::BLOCKED], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)
-    }
-
-    /// The operator accepts a handed-in task.
-    pub fn work_accept(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(work_id, &[work_state::REVIEW], work_state::DONE, "claim_expires = NULL", &[], now_ms)
     }
 
     /// The operator sends a handed-in task back to its holder, who still

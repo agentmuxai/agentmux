@@ -358,6 +358,8 @@ pub(super) fn describe(state: &AppState, d: &DroneDefinition) -> Value {
     let triggers = triggers_of(state, d);
     json!({
         "revision": revision_of(d),
+        // What a factory gate's `by` says to let a run of this graph mark it.
+        "gate_name": crate::backend::factory::plan::drone_name(&d.id, &graph_hash(&d.graph)),
         "owner": state.id_store.access_get(&d.id).map(|a| a.owner).unwrap_or_default(),
         "enabled_triggers": triggers.iter().filter(|t| t["enabled"] == true).count(),
         "triggers": triggers,

@@ -40,7 +40,7 @@ pub const WHO: [&str; 3] = ["computed", "agent", "person"];
 /// What a gate waits on.
 pub const NEEDS: [&str; 2] = ["computed", "marks"];
 /// When a mark on a gate stops counting.
-pub const RESETS_ON: [&str; 2] = ["new_head", "none"];
+pub const RESETS_ON: [&str; 3] = ["new_head", "new_evidence", "none"];
 /// What a `change` patch may carry.
 pub const PATCH_KEYS: [&str; 6] = ["name", "stages", "edges", "gates", "workers", "limits"];
 /// The kinds of edge the graph draws.
@@ -99,10 +99,12 @@ pub struct PlanGate {
     /// `computed` (the Kanban counts it) or `marks` (an attested mark).
     #[serde(default)]
     pub needs: String,
-    /// `new_head` (a new pull request head clears the mark) or `none`.
+    /// `new_head` (a new pull request head clears the mark), `new_evidence` (the gate takes only a mark given for
+    /// the card's evidence hash, and a new hash undoes it) or `none`.
     #[serde(default)]
     pub resets_on: String,
-    /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
+    /// The agents (ids or slugs), and the drones at one graph version ([`drone_name`]), that may mark a gate an agent
+    /// attests; empty: any agent that can see the board, and no drone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub by: Vec<String>,
 }
@@ -474,6 +476,22 @@ fn check_edges(plan: &Plan, why: &mut Vec<String>) {
     }
 }
 
+/// How a gate's `by` names a drone that may mark it: the drone at one graph version.
+pub fn drone_name(id: &str, graph_hash: &str) -> String {
+    format!("drone:{id}@{graph_hash}")
+}
+
+/// Whether `name` can stand in a gate's `by`.
+fn by_ok(name: &str) -> bool {
+    if name.chars().any(char::is_control) {
+        return false;
+    }
+    let Some(drone) = name.strip_prefix("drone:") else { return name.chars().count() <= 80 };
+    drone.split_once('@').is_some_and(|(id, hash)| {
+        (1..=80).contains(&id.len()) && hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// The gates: how many, a unique id and label, a source to come after, and a consistent who, needs and resets_on.
 fn check_gates(plan: &Plan, why: &mut Vec<String>) {
     if plan.gates.len() > MAX_GATES {
@@ -508,11 +526,14 @@ fn check_gates(plan: &Plan, why: &mut Vec<String>) {
         if g.needs == "marks" && g.who == "computed" {
             why.push(at("a gate that waits on a mark is attested by an \"agent\" or a \"person\"".to_string()));
         }
+        if g.resets_on == "new_evidence" && g.needs != "marks" {
+            why.push(at("new_evidence is for a gate that waits on a mark (needs \"marks\")".to_string()));
+        }
         if !raw.by.is_empty() && g.who != "agent" {
             why.push(at("by names the agents that may mark it, for a gate an \"agent\" attests".to_string()));
         }
-        if g.by.len() != raw.by.len() || g.by.len() > 16 || g.by.iter().any(|a| a.chars().count() > 80 || a.chars().any(char::is_control)) {
-            why.push(at("by is at most 16 agent names, each 1 to 80 characters with no control character".to_string()));
+        if g.by.len() != raw.by.len() || g.by.len() > 16 || !g.by.iter().all(|a| by_ok(a)) {
+            why.push(at("by is at most 16 names, each an agent (1 to 80 characters, no control character) or a drone as drone:<id>@<graph hash>".to_string()));
         }
     }
 }

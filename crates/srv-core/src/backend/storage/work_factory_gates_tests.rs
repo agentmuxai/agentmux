@@ -49,6 +49,8 @@ fn new_mark(work: &str, state: &str) -> NewMark {
 
 fn mark(state: &str, head: &str, at_ms: i64, quote: Option<(&str, i64)>) -> GateMark {
     GateMark {
+        hash: String::new(),
+        card_hash: String::new(),
         board: "b".into(),
         gate: "g".into(),
         work_id: "w".into(),

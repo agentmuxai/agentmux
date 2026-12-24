@@ -11,7 +11,8 @@
 //!
 //! What a mark is worth is derived on read, never stored: [`effective`] says whether it counts as passed now.
 //! A mark that went stale (a new pull request head, a quote older than the gate's window) stays in the table,
-//! shown as what it is, and does not count.
+//! shown as what it is, and does not count. A passed mark given for an evidence hash the card no longer has is
+//! undone when the hash changes (`work_factory_evidence.rs`).
 //!
 //! Kept in `db_factory_gate_marks`, `db_factory_gate_history` and `db_factory_watches`, beside the board's
 //! other tables (so an older build on the same computer never sees them). The tables are created and migrated
@@ -21,6 +22,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
 use super::store::Store;
+use super::work_factory_evidence::{current_hash, drop_mark_hash, keep_mark_hash};
 use super::StoreError;
 
 /// A quote older than this when the mark was made is shown as stale and does not count (§2.3, per gate).
@@ -62,11 +64,13 @@ impl GateWho {
     }
 }
 
-/// Whether a mark is undone by a new head (§2.1, §2.3).
+/// What undoes a mark (§2.1, §2.3, §2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateResets {
     NewHead,
+    /// The gate takes only a mark given for an evidence hash, and only while the card has it.
+    NewEvidence,
     Never,
 }
 
@@ -106,6 +110,10 @@ pub struct GateMark {
     pub quote_text: String,
     /// The second the person's header carried, when there is a quote.
     pub quote_at: Option<i64>,
+    /// The evidence hash the mark was given for; empty for none.
+    pub hash: String,
+    /// The card's evidence hash now; empty for none.
+    pub card_hash: String,
 }
 
 /// What a mark is worth now.
@@ -118,7 +126,8 @@ pub enum Effect {
     PassedUnattested,
     /// The quote was older than the gate's window when it was made. Does not count.
     PassedStale,
-    /// The task's pull request moved to a new head since. Does not count.
+    /// What it was given for changed since (a new head, another evidence hash), or the gate wants a hash and it has
+    /// none. Does not count.
     Reset,
     Failed,
 }
@@ -142,6 +151,10 @@ pub fn effective(mark: &GateMark, rule: &GateRule, head_key: &str) -> Effect {
         return Effect::Failed;
     }
     if rule.resets_on == GateResets::NewHead && !same_heads(&mark.head_key, head_key) {
+        return Effect::Reset;
+    }
+    let still_for_it = if mark.hash.is_empty() { rule.resets_on != GateResets::NewEvidence } else { mark.hash == mark.card_hash };
+    if !still_for_it {
         return Effect::Reset;
     }
     if rule.who == GateWho::Person {
@@ -180,6 +193,8 @@ pub struct NewMark {
     pub quote_person: String,
     pub quote_text: String,
     pub quote_at: Option<i64>,
+    /// The evidence hash the caller checked, or empty. It has to be the card's hash when the mark is written.
+    pub hash: String,
 }
 
 /// Where a person's quote first passed a gate.
@@ -230,10 +245,18 @@ fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
         quote_person: r.get("quote_person")?,
         quote_text: r.get("quote_text")?,
         quote_at: r.get("quote_at")?,
+        hash: r.get("hash")?,
+        card_hash: r.get("card_hash")?,
     })
 }
 
-const MARK_COLS: &str = "board, gate, work_id, state, by_agent, at, note, evidence, head_key, quote_person, quote_text, quote_at";
+/// The marks, each with the hash it was given for and the hash its card has now. A hash kept for an earlier mark (an
+/// older build replaced it) does not join.
+const MARKS: &str = "SELECT m.board, m.gate, m.work_id, m.state, m.by_agent, m.at, m.note, m.evidence, m.head_key, m.quote_person,
+       m.quote_text, m.quote_at, IFNULL(h.hash, '') AS hash, IFNULL(c.hash, '') AS card_hash
+  FROM db_factory_gate_marks m
+  LEFT JOIN db_factory_mark_hashes h ON h.board = m.board AND h.gate = m.gate AND h.work_id = m.work_id AND h.mark_at = m.at
+  LEFT JOIN db_factory_evidence c ON c.work_id = m.work_id";
 
 impl Store {
     /// Record a mark: replaces the task's current mark for the gate and adds a line to the history.
@@ -252,9 +275,15 @@ impl Store {
             quote_person: clip(&m.quote_person, 80),
             quote_text: clip(&m.quote_text, MAX_QUOTE_CHARS),
             quote_at: m.quote_at.filter(|_| !m.quote_text.trim().is_empty()),
+            hash: m.hash.clone(),
+            card_hash: String::new(),
         };
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
+        let card_hash = current_hash(&tx, &mark.work_id)?;
+        if !mark.hash.is_empty() && mark.hash != card_hash {
+            return Err(StoreError::Conflict("the card's evidence hash changed since it was checked".into()));
+        }
         tx.execute(
             "INSERT INTO db_factory_gate_marks (board, gate, work_id, state, by_agent, at, note, evidence, head_key, quote_person, quote_text, quote_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
@@ -267,13 +296,14 @@ impl Store {
                 mark.quote_person, mark.quote_text, mark.quote_at
             ],
         )?;
+        keep_mark_hash(&tx, &mark.board, &mark.gate, &mark.work_id, mark.at, &mark.hash)?;
         tx.execute(
             "INSERT INTO db_factory_gate_history (board, gate, work_id, event, by_agent, at, note, evidence, attested)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![mark.board, mark.gate, mark.work_id, mark.state, mark.by, mark.at, mark.note, mark.evidence, mark.quote_at.is_some()],
         )?;
         tx.commit()?;
-        Ok(mark)
+        Ok(GateMark { card_hash, ..mark })
     }
 
     /// Tie the person's words of a passing mark to its gate, task and heads. `None` when they were free (now tied) or the
@@ -307,6 +337,7 @@ impl Store {
         let tx = conn.transaction()?;
         let n = tx.execute("DELETE FROM db_factory_gate_marks WHERE board = ?1 AND gate = ?2 AND work_id = ?3", params![board, gate, work_id])?;
         if n > 0 {
+            drop_mark_hash(&tx, board, gate, work_id)?;
             tx.execute(
                 "INSERT INTO db_factory_gate_history (board, gate, work_id, event, by_agent, at, note, evidence, attested)
                  VALUES (?1, ?2, ?3, 'cleared', ?4, ?5, '', '', 0)",
@@ -332,6 +363,7 @@ impl Store {
             return Ok(0);
         }
         tx.execute("DELETE FROM db_factory_gate_marks WHERE work_id = ?1", params![work_id])?;
+        tx.execute("DELETE FROM db_factory_mark_hashes WHERE work_id = ?1", params![work_id])?;
         for (board, gate) in &gone {
             tx.execute(
                 "INSERT INTO db_factory_gate_history (board, gate, work_id, event, by_agent, at, note, evidence, attested)
@@ -357,10 +389,7 @@ impl Store {
     /// The current marks of one board, or of every board when `board` is `None`; of one gate when `gate` is given.
     pub fn factory_gate_marks(&self, board: Option<&str>, gate: Option<&str>) -> Result<Vec<GateMark>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let sql = format!(
-            "SELECT {MARK_COLS} FROM db_factory_gate_marks
-              WHERE (?1 IS NULL OR board = ?1) AND (?2 IS NULL OR gate = ?2) ORDER BY at DESC"
-        );
+        let sql = format!("{MARKS} WHERE (?1 IS NULL OR m.board = ?1) AND (?2 IS NULL OR m.gate = ?2) ORDER BY m.at DESC");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![board, gate], row_to_mark)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -369,7 +398,7 @@ impl Store {
     /// The current mark of one task at one gate.
     pub fn factory_gate_mark_get(&self, board: &str, gate: &str, work_id: &str) -> Result<Option<GateMark>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let sql = format!("SELECT {MARK_COLS} FROM db_factory_gate_marks WHERE board = ?1 AND gate = ?2 AND work_id = ?3");
+        let sql = format!("{MARKS} WHERE m.board = ?1 AND m.gate = ?2 AND m.work_id = ?3");
         Ok(conn.query_row(&sql, params![board, gate, work_id], row_to_mark).optional()?)
     }
 
@@ -397,6 +426,9 @@ impl Store {
     /// Drop the marks of tasks no longer in the queue (the Kanban's own prune calls this). Their history stays.
     pub fn factory_gates_prune(&self) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
+        for side in ["db_factory_mark_hashes", "db_factory_evidence"] {
+            conn.execute(&format!("DELETE FROM {side} WHERE work_id NOT IN (SELECT id FROM db_work_queue)"), [])?;
+        }
         Ok(conn.execute("DELETE FROM db_factory_gate_marks WHERE work_id NOT IN (SELECT id FROM db_work_queue)", [])?)
     }
 

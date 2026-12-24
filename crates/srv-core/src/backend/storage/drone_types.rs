@@ -51,6 +51,8 @@ pub enum BlockKind {
     Once,
     /// Stops the run until a person says yes or no.
     Approval,
+    /// Records that a task passed or failed a factory's gate, as the run.
+    MarkGate,
 }
 
 impl BlockKind {
@@ -74,6 +76,7 @@ impl BlockKind {
             "run" => Some(Self::Run),
             "once" => Some(Self::Once),
             "approval" => Some(Self::Approval),
+            "mark_gate" => Some(Self::MarkGate),
             _ => None,
         }
     }

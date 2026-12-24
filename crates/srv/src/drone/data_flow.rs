@@ -54,6 +54,14 @@ pub struct ExecutionScope {
     pub drone_id: String,
     /// The run this scope belongs to, set by the scheduler where the run starts; empty for a scope built outside a run.
     pub run_id: String,
+    /// `versions::graph_hash` of the graph the run started on; empty for a run that keeps no record of it.
+    pub graph_hash: String,
+    /// The run replays an earlier one.
+    pub replayed: bool,
+    /// The run is a drone called by another drone.
+    pub called: bool,
+    /// A step was skipped, its output given from outside the graph. Kept in the run's checkpoints.
+    pub steered: bool,
     /// A background poll's call: with a Vault credential it may use only what the person already granted ("Always"),
     /// and never asks (`server::drone_vault::Asking::Never`).
     pub never_ask: bool,

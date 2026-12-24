@@ -34,7 +34,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
-use super::work_queue_holder::{holder_or_expired_update, holder_update};
+use super::work_queue_holder::holder_update;
 use super::StoreError;
 
 /// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
@@ -442,41 +442,6 @@ impl Store {
                 )
             },
             params![id, agent_id, attempt, now_ms + lease_ms, now_ms, caller_uid],
-        )
-    }
-
-    /// Mark a claimed item finished. Same holder + fence guard as heartbeat —
-    /// a stale completion from a previous claim must not close out a newer
-    /// one with an old result.
-    pub fn work_queue_complete(
-        &self,
-        id: &str,
-        agent_id: &str,
-        caller_uid: &str,
-        attempt: i64,
-        result: &str,
-        now_ms: i64,
-    ) -> Result<Option<HolderMatch>, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        holder_or_expired_update(
-            &conn,
-            |holder, expired| {
-                format!(
-                    "UPDATE db_work_queue
-                        SET state = '{done}', result = ?4, claim_expires = NULL,
-                            expired_holder = '', expired_holder_uid = '', updated_at = ?5
-                      WHERE id = ?1 AND attempts = ?3
-                        AND (({holder} AND state = '{c}')
-                             OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
-                    done = work_state::DONE,
-                    c = work_state::CLAIMED,
-                    open = work_state::OPEN,
-                    held = work_state::HELD,
-                    failed = work_state::FAILED,
-                    review = work_state::REVIEW,
-                )
-            },
-            params![id, agent_id, attempt, result, now_ms, caller_uid],
         )
     }
 

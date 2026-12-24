@@ -381,7 +381,8 @@ fn refuse_aim(task: &BoardTask, who: (&str, &str), groups: &[String]) -> Result<
     Ok(())
 }
 
-fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), groups: &[String], now: i64) -> Result<(String, String), String> {
+/// `seen` is the revision of the card's evidence its gates were judged at: a hand-in or an accept moves nothing past it.
+fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), groups: &[String], (seen, now): (i64, i64)) -> Result<(String, String), String> {
     let before = task.item.state.clone();
     let id = task.item.id.as_str();
     let waiting = task.item.state == work_state::OPEN || task.item.state == work_state::HELD;
@@ -409,12 +410,14 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
             if let Some(why) = super::super::work_media::submit_refusal(store, id, task.item.attempts) {
                 return Err(format!("REFUSED: {why}"));
             }
-            store.work_submit(id, who.1, who.0, task.item.attempts, "", now).map_err(store_err)?.ok_or("REFUSED: only the holder can hand this task in")?;
+            let handed = store.work_submit_unmoved(id, who.1, who.0, task.item.attempts, "", now, Some(seen)).map_err(store_err)?;
+            handed.ok_or("REFUSED: only the holder can hand this task in, and only while its evidence is as its gates were checked")?;
             let row = store.work_queue_get(id).map_err(store_err)?.ok_or_else(|| "factory: task missing".to_string())?;
             Ok((before, row.state))
         }
         "merged" => {
-            let moved = store.work_accept(id, now).map_err(store_err)?.ok_or("REFUSED: only a task in review can be accepted")?;
+            let moved = store.work_accept_unmoved(id, now, Some(seen)).map_err(store_err)?;
+            let moved = moved.ok_or("REFUSED: only a task in review can be accepted, and only while its evidence is as its gates were checked")?;
             Ok((moved.from, moved.to))
         }
         _ => Err(no_move(task)),
@@ -464,6 +467,7 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     if from == AFTER_RELEASE {
         return Err("REFUSED: a released task has no next stage".into());
     }
+    let seen = store.factory_evidence_rev(&task.item.id).map_err(store_err)?;
     refuse_gate(store, &task, &graph)?;
     if from == "merged" {
         return Err("REFUSED: advance does not release a task".into());
@@ -499,7 +503,7 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
             };
         }
     }
-    let (before, after) = perform(store, &task, &route, who, groups, now)?;
+    let (before, after) = perform(store, &task, &route, who, groups, (seen, now))?;
     record_task(store, &task.item.id, who.1, "factory_advance", &before, &after, &format!("{from} to {to}"), now)?;
     // A card its holder keeps has no new hold to record.
     let kept = !waiting && to == "progress";

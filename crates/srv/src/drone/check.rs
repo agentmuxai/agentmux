@@ -564,6 +564,7 @@ fn effects(graph: &DroneGraph) -> Vec<Value> {
             BlockKind::Message => ("messages_agent", format!("sends a message to {}", text("to"))),
             BlockKind::Task => ("files_task", format!("files a task: {}", text("title"))),
             BlockKind::Notify => ("notifies_person", format!("notifies the person: {}", text("title"))),
+            BlockKind::MarkGate => ("marks_gate", format!("marks gate {} {}", text("gate"), text("state"))),
             _ => continue,
         };
         out.push(json!({ "node": node.id, "effect": effect, "what": what }));

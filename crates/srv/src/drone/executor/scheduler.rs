@@ -53,6 +53,7 @@ pub(super) async fn dispatch_scoped(node: &FlowNode, kind: BlockKind, scope: &mu
         BlockKind::Transform => blocks::transform::run(node, scope).await,
         BlockKind::Run => blocks::run::run(node, scope).await,
         BlockKind::Once => blocks::once::run(node, scope).await,
+        BlockKind::MarkGate => blocks::mark_gate::run(node, scope).await,
         BlockKind::ForEach | BlockKind::Wait | BlockKind::Approval | BlockKind::Drone | BlockKind::Join => unreachable!("the scheduler runs these"),
     }
 }
@@ -88,7 +89,9 @@ pub(super) struct Limits {
 fn default_timeout(kind: BlockKind) -> Option<Duration> {
     match kind {
         BlockKind::Agent => Some(Duration::from_secs(15 * 60)),
-        BlockKind::Message | BlockKind::Task | BlockKind::Notify | BlockKind::AppQuery | BlockKind::Spawn | BlockKind::Run => Some(Duration::from_secs(5 * 60)),
+        BlockKind::Message | BlockKind::Task | BlockKind::Notify | BlockKind::AppQuery | BlockKind::Spawn | BlockKind::Run | BlockKind::MarkGate => {
+            Some(Duration::from_secs(5 * 60))
+        }
         // A wait is for as long as it says, and its own `timeout_seconds` may cut it short.
         BlockKind::Api | BlockKind::Condition | BlockKind::Once | BlockKind::Response | BlockKind::Variables | BlockKind::Transform | BlockKind::ForEach | BlockKind::Wait | BlockKind::Approval | BlockKind::Join => None,
         // The callee has the limits of its own blocks, and the caller may set one for the whole call.
@@ -314,6 +317,9 @@ impl<'a> Scheduler<'a> {
     ) -> Self {
         let mut scope = scope;
         scope.run_id = run_id.to_string();
+        scope.graph_hash = limits.persist.as_ref().map(|p| p.graph.hash.clone()).unwrap_or_default();
+        scope.replayed = limits.replay.is_some();
+        scope.called = !limits.chain.is_empty();
         let capacity = limits.capacity.clone().unwrap_or_else(AgentCapacity::isolated);
         let capacity_owner = limits.capacity_owner.clone().unwrap_or_else(|| run_id.to_string());
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
@@ -758,7 +764,7 @@ impl<'a> Scheduler<'a> {
             // What a callee said is outside text: nothing yet promises its outputs are clean.
             BlockKind::Drone => (true, false),
             BlockKind::Join => self.join_bits(&node.id),
-            BlockKind::Task | BlockKind::Notify | BlockKind::Spawn => (false, false),
+            BlockKind::Task | BlockKind::Notify | BlockKind::Spawn | BlockKind::MarkGate => (false, false),
         };
         self.scope.bits.insert(node.id.clone(), bits);
     }

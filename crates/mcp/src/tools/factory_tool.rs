@@ -21,6 +21,7 @@ const ACTIONS: &[&str] = &[
     "staff",
     "gate_mark",
     "gate_clear",
+    "evidence",
     "watch",
     "unwatch",
     "advance",
@@ -52,7 +53,7 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
     for key in [
         "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
-        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
+        "hash", "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
     ] {
         // `wip` clears a limit with an explicit null, so those two nulls are sent.
         let clears = matches!(key, "limit" | "age_limit_s") && arguments.get("action").and_then(Value::as_str) == Some("wip");

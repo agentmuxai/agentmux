@@ -69,6 +69,7 @@ impl<'a> Scheduler<'a> {
         *self.spent_by.entry(id).or_default() += cost;
         self.scope.outputs.insert(id.to_string(), output.clone());
         self.scope.bits.insert(id.to_string(), (true, false));
+        self.scope.steered = true;
         mark_state(self.states, id, BlockState { status: "done".to_string(), output: Some(output.clone()), error: None, started_at: None, completed_at: Some(now_ms()) }).await;
         let _ = self.tx.send(RunEvent::BlockDone { run_id: self.run_id.to_string(), block_id: id.to_string(), output: output.clone() });
         self.route(node, &output, false)?;

@@ -76,6 +76,9 @@ pub struct Position {
     /// What the run's Response block said, once it has run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<serde_json::Value>,
+    /// A step was skipped, its output given from outside the graph.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steered: bool,
 }
 
 /// Where a replaying run came from: the run and the step it started at, and whether its

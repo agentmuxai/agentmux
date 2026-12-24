@@ -43,6 +43,9 @@ export function nodeCopyEntries(n: FlowNode): CopyMenuEntry[] {
         case "notify":
             entries.push({ label: t("drone.copy.title"), value: str("title") }, { label: t("drone.copy.text"), value: str("body") });
             break;
+        case "mark_gate":
+            entries.push({ label: t("drone.field.gate"), value: str("gate") }, { label: t("drone.field.evidenceHash"), value: str("hash") });
+            break;
         case "app_query":
             entries.push({ label: t("drone.copy.query"), value: str("query") });
             break;

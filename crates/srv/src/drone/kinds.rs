@@ -301,6 +301,13 @@ const FOREACH: &[Param] = &[
     p("max_cost_usd", Ty::Number, "Cost limit", "The most the loop may spend, in dollars.").range(0.0, 1.0e9),
     p("max_minutes", Ty::Number, "Time limit", "The most minutes the loop may take.").range(0.0, 1.0e7),
 ];
+const MARK_GATE: &[Param] = &[
+    p("task", Ty::Text, "Task", "The task's number (12, #12 or work#12); may be a {{reference}}.").req().default(r#""""#),
+    p("gate", Ty::Text, "Gate", "The gate's id on that task's factory. Written in the graph.").req().fixed().default(r#""""#),
+    p("state", Ty::Text, "Verdict", "passed or failed. Written in the graph: branch with a Condition to reach one or the other.").req().fixed().default(r#""failed""#).choices(&["passed", "failed"]),
+    p("hash", Ty::Text, "Evidence hash", "The sha256:... this drone checked. A gate that resets on new_evidence refuses a mark without it.").default(r#""""#),
+    p("note", Ty::Text, "Note", "A short line shown beside the mark.").default(r#""""#),
+];
 const RESPONSE: &[Param] = &[p("template", Ty::Text, "Result", "The run's result, with {{references}} filled in. Exactly one Response per drone.").req().default(r#""""#)];
 
 const fn kind(
@@ -337,6 +344,7 @@ pub static KINDS: &[Kind] = &[
     },
     kind(BlockKind::Drone, "drone", "Call another drone as a step.", Effect::CallsDrone, OUT, DRONE, r#"{"kind":"drone","drone":"<a drone's id>","inputs":{"repo":"{{var.repo}}"}}"#),
     kind(BlockKind::ForEach, "foreach", "Run one node once per item of a list.", Effect::Inside, OUT, FOREACH, r#"{"kind":"foreach","items":"{{api.body.items}}","body":"per_item","max_items":50}"#),
+    kind(BlockKind::MarkGate, "mark_gate", "Mark a factory gate as this run. It counts only if the gate's `by` names drone:<id>@<graph hash> (Drone get: gate_name). That hash covers this drone's graph, not a drone, script or agent it calls: a script a step runs by path can change without the hash changing.", Effect::InsideAgentMux, OUT, MARK_GATE, r#"{"kind":"mark_gate","task":"{{trigger.task}}","gate":"parity","state":"passed","hash":"{{trigger.hash}}"}"#),
     kind(BlockKind::Response, "response", "The run's result. Exactly one per drone.", Effect::Inside, &[], RESPONSE, r#"{"kind":"response","template":"{{agent.output}}"}"#),
 ];
 
@@ -457,7 +465,7 @@ mod tests {
 
     fn all_block_kinds() -> Vec<BlockKind> {
         use BlockKind::*;
-        vec![Agent, Condition, Api, Response, Variables, Message, Task, Notify, AppQuery, Transform, ForEach, Spawn, Wait, Drone, Join, Run, Once, Approval]
+        vec![Agent, Condition, Api, Response, Variables, Message, Task, Notify, AppQuery, Transform, ForEach, Spawn, Wait, Drone, Join, Run, Once, Approval, MarkGate]
     }
 
     #[test]

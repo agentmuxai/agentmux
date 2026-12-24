@@ -50,7 +50,11 @@ pub fn rules_of(graph: &Value) -> Vec<GateRule> {
                 .and_then(Value::as_str)
                 .and_then(GateWho::parse)
                 .unwrap_or(if tracked { GateWho::Computed } else { GateWho::Agent });
-            let resets_on = if g.get("resets_on").and_then(Value::as_str) == Some("new_head") { GateResets::NewHead } else { GateResets::Never };
+            let resets_on = match g.get("resets_on").and_then(Value::as_str) {
+                Some("new_head") => GateResets::NewHead,
+                Some("new_evidence") => GateResets::NewEvidence,
+                _ => GateResets::Never,
+            };
             let needs_marks = match g.get("needs").and_then(Value::as_str) {
                 Some("marks") => true,
                 Some(_) => false,
@@ -84,6 +88,14 @@ fn who_passes(who: GateWho) -> &'static str {
     }
 }
 
+/// [`who_passes`], saying a drone when the gate names drones and no agent.
+fn who_marks(rule: &GateRule) -> &'static str {
+    if rule.who == GateWho::Agent && !rule.by.is_empty() && rule.by.iter().all(|name| name.starts_with("drone:")) {
+        return "a run of the drone it names";
+    }
+    who_passes(rule.who)
+}
+
 fn open_waits(task: &BoardTask, waits: &str) -> bool {
     task.card.prs.iter().any(|p| p.state == "open" && p.waits_on == waits)
 }
@@ -112,7 +124,7 @@ pub fn waits_at(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> bool {
 }
 
 fn one_gate(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> Option<GateBlock> {
-    let blocked = |how| GateBlock { id: rule.id.clone(), how, who: who_passes(rule.who), by: rule.by.clone() };
+    let blocked = |how| GateBlock { id: rule.id.clone(), how, who: who_marks(rule), by: rule.by.clone() };
     if !rule.needs_marks {
         return computed_blocks(task, &rule.id).then(|| blocked("waiting"));
     }

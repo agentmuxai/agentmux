@@ -65,6 +65,8 @@ export function nodeSummary(n: FlowNode): string {
         }
         case "notify":
             return truncate((n.data["title"] as string) || "<no title>");
+        case "mark_gate":
+            return `${(n.data["gate"] as string) || "<no gate>"} ${(n.data["state"] as string) || "failed"} · task ${truncate(String(n.data["task"] ?? ""))}`;
         case "spawn":
             return `of ${(n.data["leader"] as string) || "<no one>"} · ${truncate((n.data["brief"] as string) ?? "")}`;
         case "app_query": {

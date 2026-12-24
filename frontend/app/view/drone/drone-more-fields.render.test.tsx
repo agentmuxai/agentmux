@@ -48,13 +48,13 @@ function mountSelected(kind: Parameters<DroneViewModel["addNode"]>[0]) {
 }
 
 describe("the node bar", () => {
-    it("offers all eighteen kinds, each once", () => {
-        expect(new Set(BLOCK_KINDS).size).toBe(18);
+    it("offers all nineteen kinds, each once", () => {
+        expect(new Set(BLOCK_KINDS).size).toBe(19);
         model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
         model.showCanvas();
         const view = render(() => <DroneView model={model!} />);
         const bar = view.getByRole("toolbar", { name: "Node types" });
-        expect(bar.querySelectorAll("button").length).toBe(18);
+        expect(bar.querySelectorAll("button").length).toBe(19);
     });
 });
 

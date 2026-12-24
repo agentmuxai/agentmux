@@ -142,6 +142,9 @@ A gate in the graph definition gains four fields (additive to the shape the pane
 
 - `who`: `computed` (the app computes it: checks, review, merge queue; nobody marks it), `agent` (any agent that can
   see the board may mark it), or `person` (it needs a person's own words).
+- `resets_on`: `new_head` (a new pull request head), `new_evidence` (§2.5) or `none`.
+- `by`: for an `agent` gate, who may mark it: agents by id, and drones at one version (§2.6). Empty: any agent that
+  can see the board, and no drone.
 - `needs`: `computed`, or `marks` (a `passed` mark is required), so the same field drives `advance`.
 - A `person` gate can be marked by an agent **only with `quote_of`**: the number after `TS=` of a message the person
   typed to that agent, exactly as `Message send` takes it. srv copies the person's words from its own record and
@@ -157,6 +160,43 @@ A gate in the graph definition gains four fields (additive to the shape the pane
 Only what the pane already draws: the gate diamond for a marked rule-only gate now carries a count, its detail
 shows recent marks, and a failing mark turns the diamond to the warning colour. No new controls: the pane stays
 read-only (Factory flow spec §4.4); marks come from agents through the API.
+
+### 2.5 A mark tied to what it was given for
+
+A mark is a line saying a gate was met. It can also carry the hash of what was judged, and stop counting when that
+changes.
+
+- Whoever works a card sets its **evidence hash**: `Factory evidence` (`task`, `hash`: `sha256:` and 64 hex
+  digits). On a card someone holds, only that agent sets it; on a card nobody holds, any agent that can see the
+  board. AgentMux compares hashes it is told. It computes none and reads nothing the hash stands for.
+- `gate_mark` records the hash the card has. `hash` on the call must equal it, or the mark is refused.
+- A gate with `resets_on: new_evidence` takes a mark **only with `hash`**, the one the marker checked. There is no
+  falling back to the card's own: the evidence may have changed between the check and the mark.
+- A new hash undoes, in the same transaction, every passed mark given for another one. Going back to an earlier
+  hash does not bring a mark back. A failed mark stays.
+- A person's words typed before the card's evidence took its present hash do not count for it.
+- The hand-in, the completion and the accept (by an agent, or by a merge) compare again **in the statement that
+  changes the task's state**: if the evidence moved since the gates were judged, nothing moves. Starting a task
+  judges its gates and does not compare a second time.
+- **Older builds on the same store do not read hashes.** They take and count a mark with no hash on a
+  `new_evidence` gate, and finish a task without comparing. Do not rely on a hash gate until every AgentMux that
+  opens the store has this change.
+
+### 2.6 A drone run marks a gate
+
+A Drone step, **Mark a gate**, records `passed` or `failed` for a task, as the run.
+
+- It counts only when the gate's `by` names the drone at one version: `drone:<id>@<graph hash>`, which `Drone get`
+  gives as `gate_name`. A gate that names no one takes no drone's mark.
+- The hash compared is the one of the graph the run **started** on. A run whose drone was edited since it started
+  marks nothing, whichever version the gate names.
+- Never a gate that needs a person's own words, never a computed gate.
+- A run that replays an earlier one, a drone called by another drone, and a run in which a step was skipped with an
+  output given from outside mark no gate.
+- The mark is recorded as `drone:<name>, run <id>`, never as an agent or a person.
+- **What the graph hash covers:** the drone's own graph. It does not cover a drone, a script or an agent the drone
+  calls, or what started the run. A step that runs a script by path can run a changed script while the hash stays
+  the same; where that matters, pin the file (`run` step, `pin`).
 
 ## 3. Agents set up and change factories
 

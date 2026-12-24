@@ -896,6 +896,9 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
             <Show when={p.node.data.kind === "notify"}>
                 <NotifyFields node={p.node} update={update} />
             </Show>
+            <Show when={p.node.data.kind === "mark_gate"}>
+                <MarkGateFields node={p.node} update={update} />
+            </Show>
             <Show when={p.node.data.kind === "spawn"}>
                 <SpawnFields node={p.node} update={update} />
             </Show>
@@ -1171,6 +1174,22 @@ const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>
         <NodeText node={p.node} update={p.update} label={t("drone.field.key")} key="dedupe" description={t("drone.field.keyHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />
+    </>
+);
+
+/** The Mark a gate block's fields: which gate of which task, the verdict, and the evidence hash that was checked. */
+const MarkGateFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
+    <>
+        <NodeText node={p.node} update={p.update} label={t("drone.field.gateTask")} key="task" description={t("drone.field.gateTaskHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.gate")} key="gate" description={t("drone.field.gateHint")} />
+        <NodeField label={t("drone.field.verdict")}>
+            <NodeSelect value={(p.node.data["state"] as string) || "failed"} onChange={(e) => p.update({ state: e.currentTarget.value })}>
+                <option value="failed">{t("drone.gateVerdict.failed")}</option>
+                <option value="passed">{t("drone.gateVerdict.passed")}</option>
+            </NodeSelect>
+        </NodeField>
+        <NodeText node={p.node} update={p.update} label={t("drone.field.evidenceHash")} key="hash" description={t("drone.field.evidenceHashHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.field.gateNoteHint")} />
     </>
 );
 

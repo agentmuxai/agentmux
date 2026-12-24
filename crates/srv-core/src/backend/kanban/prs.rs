@@ -313,11 +313,13 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// A task's PR merged: accept it, if it is still in Review. Returns whether
 /// it moved (another srv on this computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
-    // A factory's open gate keeps the card in Review; a later look closes it once the gate has passed.
+    // A factory's open gate keeps the card in Review; a later look closes it once the gate has passed. The evidence is
+    // read first, so that evidence moved after the gates were judged closes nothing.
+    let Ok(seen) = identity.factory_evidence_rev(work_id) else { return false };
     if held_at_a_gate(identity, work_id, pr, now_ms) {
         return false;
     }
-    match identity.work_accept(work_id, now_ms) {
+    match identity.work_accept_unmoved(work_id, now_ms, Some(seen)) {
         Ok(Some(m)) => {
             history(identity, work_id, "accepted", &m.from, &m.to, &format!("PR #{} merged", pr.number), now_ms);
             true

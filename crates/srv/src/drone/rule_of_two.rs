@@ -257,7 +257,7 @@ impl<'a> Flow<'a> {
         match kind {
             BlockKind::Agent | BlockKind::Api | BlockKind::Message | BlockKind::AppQuery | BlockKind::Run | BlockKind::Drone => true,
             BlockKind::Wait => node.data.get("on").is_some(),
-            BlockKind::Condition | BlockKind::Approval | BlockKind::Task | BlockKind::Notify | BlockKind::Spawn => false,
+            BlockKind::Condition | BlockKind::Approval | BlockKind::Task | BlockKind::Notify | BlockKind::Spawn | BlockKind::MarkGate => false,
             // A Once answers with its key as well as true or false, so what its key reads is what it makes.
             BlockKind::Response | BlockKind::Variables | BlockKind::Transform | BlockKind::Once => !self.outside_refs_of(node).is_empty(),
             BlockKind::ForEach => {

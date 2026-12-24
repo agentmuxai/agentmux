@@ -175,6 +175,7 @@ impl<'a> Scheduler<'a> {
                 spent_by: self.spent_by.iter().map(|(id, usd)| (id.to_string(), *usd)).collect(),
                 loop_elapsed_ms: self.loop_started.iter().map(|(id, since)| (id.clone(), ms(since))).collect(),
                 response: self.response.clone(),
+                steered: self.scope.steered,
             },
             fork: self.replay.as_ref().map(|r| r.fork.clone()),
         }
@@ -273,6 +274,7 @@ impl<'a> Scheduler<'a> {
         self.scope.bits = c.bits.iter().map(|(id, b)| (id.clone(), *b)).collect();
         self.scope.vars = c.state.vars.iter().map(|(name, tv)| (name.clone(), tv.v.clone())).collect();
         self.scope.state = RunState::from_snapshot(c.state.clone());
+        self.scope.steered = c.position.steered;
         Ok(())
     }
 
