@@ -102,7 +102,7 @@ async fn run_global_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<
         body["id"] = json!(id);
     }
     if let Some(reach) = arguments.get("reach").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        body["reach"] = json!(reach);
+        body["reach"] = json!(stored_reach(reach));
     }
     // Pass provenance through verbatim when the caller supplied it —
     // same advisory-metadata pattern as MemoryWrite above.
@@ -112,6 +112,15 @@ async fn run_global_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<
     let result = cx.post_json("/api/v1/agent/globalmemory/write", &body, "globalmemory/write").await?;
     let id = result.get("id").and_then(|v| v.as_str()).unwrap_or("?");
     Ok(format!("Wrote Global Memory entry \"{name}\" (id: {id})"))
+}
+
+/// `network` is the name agents are told; `fleet` is the stored scope that every release sends and expects.
+fn stored_reach(reach: &str) -> &str {
+    if reach == "network" {
+        "fleet"
+    } else {
+        reach
+    }
 }
 
 async fn run_global_memory_reach(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -125,13 +134,14 @@ async fn run_global_memory_reach(arguments: &Value, cx: &ToolCtx<'_>) -> Result<
         .get("reach")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: reach (\"fleet\" or \"machine\")"))?;
+        .map(stored_reach)
+        .ok_or_else(|| anyhow::anyhow!("missing required parameter: reach (\"network\" or \"machine\")"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
     let body = json!({ "id": id, "reach": reach, "agent_id": agent_id });
     cx.post("/api/v1/agent/globalmemory/reach", &body, "globalmemory/reach").await?;
     Ok(match reach {
-        "fleet" => format!("Global Memory entry {id} now goes to every proven machine on the LAN; the newest write wins."),
+        "fleet" => format!("Global Memory entry {id} now goes to every proven host on the network; the newest write wins."),
         _ => format!("Global Memory entry {id} now stays on this machine; a copy another machine sends is skipped."),
     })
 }
