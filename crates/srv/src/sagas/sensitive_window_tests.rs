@@ -274,7 +274,9 @@ async fn a_refusal_that_can_not_be_written_is_tried_again() {
         reg.fail_next(&id, readings, changes);
         refused_by_person(&state, &id);
         assert_eq!(ended(&id).await, Status::Vetoed, "{readings:?} {changes:?}");
-        assert_eq!(audit_row_for(&state, &id).event_kind, "sensitive.veto");
+        let row = audit_row_for(&state, &id);
+        assert_eq!(row.source_agent.as_deref(), Some("operator"), "{readings:?} {changes:?}");
+        assert!(row.reason.as_deref().is_some_and(|r| r.ends_with("| vetoed")), "{readings:?} {changes:?}: {:?}", row.reason);
     }
 }
 
