@@ -284,11 +284,13 @@ async function readConversation(conversation: string, mine: { done: Promise<void
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
-    const until = rejoin.delete(conversation) ? messages()[conversation]?.find((m) => !isLocalOnly(m))?.id : undefined;
+    const until = rejoin.has(conversation) ? messages()[conversation]?.find((m) => !isLocalOnly(m))?.id : undefined;
     const { page, older } = await readNewest(c, conversation, until);
     const latest = reading.get(conversation);
     // A later read replaced this one: what that one brings is what there is.
     if (latest !== mine) return latest?.done;
+    // Only now: a read that failed must leave the next one to go as far back.
+    rejoin.delete(conversation);
     const again = stale.delete(conversation);
     batch(() => {
         setMessages((all) => {

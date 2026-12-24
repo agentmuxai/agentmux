@@ -90,6 +90,21 @@ describe("the chat store", () => {
         expect(hasOlder("gen")).toBe(false);
     });
 
+    it("still reads as far back after the read a reconnect started has failed", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        fake.read = async () => {
+            throw new Error("not back yet");
+        };
+        for (const run of reconnect) run();
+        await settle();
+        fake.read = real;
+        await loadMessages("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+    });
+
     it("takes nothing from a read that a later reconnect has replaced", async () => {
         await loadMessages("gen");
         const real = fake.read;
