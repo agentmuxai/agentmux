@@ -1514,6 +1514,66 @@ jobs:
             -f event_type=release \
             -F client_payload[version]="${VERSION}"
 
+  # After the release is out: the container agent image's shared tags (`latest`, `developer`, `X.Y`) move to this
+  # release's images. The image job above pushes only the version tags, so a release that is held, fails or is cancelled
+  # leaves them where they were. It moves them forward only, and running it again changes nothing
+  # (scripts/promote-image-tags.mjs).
+  promote-image-tags:
+    name: Move the shared image tags
+    needs: [gate, container-image, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.container-image.outputs.digest != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # One at a time: of two releases published close together, the later run must see what the earlier one published.
+    concurrency:
+      group: promote-image-tags
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Move the shared tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          DIGEST: ${{ needs.container-image.outputs.digest }}
+          DEVELOPER_DIGEST: ${{ needs.container-image.outputs.developer_digest }}
+        run: node scripts/promote-image-tags.mjs --repo "$GITHUB_REPOSITORY" --image agentmuxai/agent-base --version "$VERSION" --digest "$DIGEST" --developer-digest "$DEVELOPER_DIGEST"
+
   # After the release is out: the previous release's .deb and .rpm upgrade to this one in containers
   # (scripts/linux-upgrade-harness). It only reports (an error annotation and the job summary on a failure); the release is already published.
   linux-upgrade-check:
