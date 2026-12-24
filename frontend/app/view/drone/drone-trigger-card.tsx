@@ -19,17 +19,15 @@ import { makeIconClass } from "@/util/util";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { DroneViewModel } from "./drone-model";
 import { DroneFireAgents } from "./drone-fire-agents";
-import { isUnsavedTrigger, manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
+import { isTriggerOff, isUnsavedTrigger, manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
 import { TriggerEditor } from "./drone-trigger-editor";
-
-const isPaused = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger.paused_reason !== "";
 
 /** One trigger's tile: its name and start, and the things you do to it. Editing opens the inline editor. */
 function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy: () => boolean; act: (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => Promise<void>; edit: (trigger: DroneTrigger) => void }): JSX.Element {
     // Read the draft's trigger by id each time, so a pause/resume landing in the draft shows here.
     const trigger = () => props.model.triggersAtom().find((t) => t.id === props.trigger.id) ?? props.trigger;
     const saved = () => !isUnsavedTrigger(trigger());
-    const paused = () => isPaused(trigger());
+    const paused = () => isTriggerOff(trigger());
     const editLabel = () => `${t("drone.when.edit")} ${trigger().name}`;
     return (
         <div class="drone-trigger-tile">
