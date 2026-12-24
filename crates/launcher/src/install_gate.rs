@@ -258,6 +258,8 @@ pub(crate) mod box_probe {
             .args([test.split_once("::").unwrap().1, "--exact"])
             .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
             .env("AGENTMUX_SPLASH_READY_FILE", &ready)
+            // What it says is logged under the home folder: not the real one.
+            .env("HOME", dir.path())
             .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
             .envs(envs.iter().copied())
             .status()

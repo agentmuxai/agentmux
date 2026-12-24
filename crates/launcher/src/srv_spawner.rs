@@ -837,7 +837,7 @@ pub fn report_spawn_failure(
 ) {
     // Whatever the failure, the start window must not stay up over what is asked or said next.
     crate::install_gate::dismiss_start_window();
-    let words = spawn_failure_words(e, data_dir);
+    let words = spawn_failure_words(e, data_dir, &crate::logging::log_path());
     if is_bare(e) {
         if offer() == GoBack::NotOffered {
             if let Some((title, body)) = words {
@@ -864,22 +864,23 @@ fn is_bare(e: &SrvSpawnError) -> bool {
 
 /// What to say about a server that did not start. No catch-all: a new way to fail has to be given words here, or a
 /// reason in the tests for having none.
-fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<(&'static str, String)> {
+fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path, log: &std::path::Path) -> Option<(&'static str, String)> {
     Some(match e {
         SrvSpawnError::BinaryNotFound(_) => (
             START_FAILED_DIALOG_TITLE,
-            start_failed_body("A program AgentMux needs is missing from its install, so AgentMux did not start. Install AgentMux again."),
+            start_failed_body("A program AgentMux needs is missing from its install, so AgentMux did not start. Install AgentMux again.", log),
         ),
-        SrvSpawnError::SpawnFailed(_) => (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY)),
+        SrvSpawnError::SpawnFailed(_) => (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY, log)),
         #[cfg(target_os = "windows")]
         SrvSpawnError::JobAssignFailed(_) | SrvSpawnError::ResumeFailed(_) => {
-            (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY))
+            (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY, log))
         }
         SrvSpawnError::EstartChannelClosed => (
             START_FAILED_DIALOG_TITLE,
             start_failed_body(
                 "AgentMux's background service stopped before it was ready, so AgentMux did not start. \
                  Start AgentMux again; if this keeps happening, install it again.",
+                log,
             ),
         ),
         // `spawn_srv` prepares the data and starts again; an srv that still asks comes back as `MigrationFailed`.
@@ -892,7 +893,7 @@ fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<
         SrvSpawnError::SharedFolderHeld(owner) => (SHARED_FOLDER_HELD_DIALOG_TITLE, shared_folder_held_dialog_body(owner)),
         // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
         SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
-        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, start_failed_body(SLOW_START_DIALOG_BODY)),
+        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, start_failed_body(SLOW_START_DIALOG_BODY, log)),
     })
 }
 
@@ -905,8 +906,8 @@ const NOT_STARTED_BODY: &str = "AgentMux's background service could not be start
 Start AgentMux again; if this keeps happening, install it again.";
 
 /// `what` happened, and where the log that has the reason is.
-fn start_failed_body(what: &str) -> String {
-    format!("{what}{}", crate::logging::log_note())
+fn start_failed_body(what: &str, log: &std::path::Path) -> String {
+    format!("{what}{}", crate::logging::log_note_for(log))
 }
 
 const SLOW_START_DIALOG_TITLE: &str = "AgentMux took too long to start";
@@ -1048,22 +1049,30 @@ mod migration_failed_tests {
             let debug = format!("{e:?}");
             let name = debug.split(['(', ' ']).next().unwrap();
             let listed = WITHOUT_WORDS.iter().any(|(n, _)| *n == name);
-            assert_eq!(spawn_failure_words(&e, std::path::Path::new("data")).is_none(), listed, "{name}");
+            assert_eq!(spawn_failure_words(&e, std::path::Path::new("data"), std::path::Path::new("no-log")).is_none(), listed, "{name}");
         }
+    }
+
+    /// A log in a folder of the test's own.
+    fn a_log() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        std::fs::write(&log, "line").unwrap();
+        (dir, log)
     }
 
     #[test]
     fn a_server_that_stops_at_once_is_said_with_the_log_and_what_to_do() {
-        crate::logging::log("a test of the words for a server that stopped");
-        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data")).expect("a box");
-        assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
+        let (_dir, log) = a_log();
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data"), &log).expect("a box");
+        assert!(body.contains(&log.display().to_string()) && body.contains("Start AgentMux again"), "{body}");
     }
 
     #[test]
     fn a_slow_start_names_the_log_too() {
-        crate::logging::log("a test of the words for a slow start");
-        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data")).expect("a box");
-        assert!(body.contains("agentmux-launcher.log") && body.contains("start AgentMux again"), "{body}");
+        let (_dir, log) = a_log();
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data"), &log).expect("a box");
+        assert!(body.contains(&log.display().to_string()) && body.contains("start AgentMux again"), "{body}");
     }
 
     #[test]
@@ -1100,7 +1109,7 @@ mod migration_failed_tests {
 
     #[test]
     fn a_server_too_slow_to_start_is_said_on_screen() {
-        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data")).expect("a box");
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data"), std::path::Path::new("no-log")).expect("a box");
         assert!(body.contains("start AgentMux again"), "{body}");
     }
 

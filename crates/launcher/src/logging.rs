@@ -20,7 +20,7 @@ pub(crate) fn log_note() -> String {
     log_note_for(&log_path())
 }
 
-fn log_note_for(path: &std::path::Path) -> String {
+pub(crate) fn log_note_for(path: &std::path::Path) -> String {
     if path.is_file() {
         format!("\n\nThe log is at:\n{}", path.display())
     } else {

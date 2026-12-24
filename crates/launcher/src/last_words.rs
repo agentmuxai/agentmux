@@ -47,10 +47,10 @@ pub(crate) fn said() {
 
 /// The box to show, if any, as the launcher ends with `exit_code`.
 pub(crate) fn at_the_end(exit_code: i32) -> Option<(&'static str, String)> {
-    words(exit_code, window_has_opened(), OUT_OF_MEMORY.load(Ordering::Acquire), SAID.load(Ordering::Acquire))
+    words(exit_code, window_has_opened(), OUT_OF_MEMORY.load(Ordering::Acquire), SAID.load(Ordering::Acquire), &crate::logging::log_path())
 }
 
-fn words(exit_code: i32, window_opened: bool, out_of_memory: bool, said: bool) -> Option<(&'static str, String)> {
+fn words(exit_code: i32, window_opened: bool, out_of_memory: bool, said: bool, log: &std::path::Path) -> Option<(&'static str, String)> {
     if said {
         return None;
     }
@@ -66,7 +66,7 @@ fn words(exit_code: i32, window_opened: bool, out_of_memory: bool, said: bool) -
         format!(
             "A part of AgentMux kept failing, so AgentMux stopped before it opened a window. Start AgentMux again; if this \
              keeps happening, install it again.{}",
-            crate::logging::log_note()
+            crate::logging::log_note_for(log)
         ),
     ))
 }
@@ -88,23 +88,27 @@ mod tests {
 
     #[test]
     fn a_launch_that_gives_up_before_any_window_says_so() {
-        crate::logging::log("a test of the words for a start that gave up");
-        let (title, body) = words(1, false, false, false).expect("a box");
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        std::fs::write(&log, "line").unwrap();
+        let (title, body) = words(1, false, false, false, &log).expect("a box");
         assert_eq!(title, "AgentMux couldn't start");
-        assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
+        assert!(body.contains(&log.display().to_string()) && body.contains("Start AgentMux again"), "{body}");
     }
 
     #[test]
     fn an_ordinary_end_or_one_after_a_window_says_nothing() {
-        assert_eq!(words(0, false, false, false), None, "a clean quit");
-        assert_eq!(words(1, true, false, false), None, "after a window was up");
-        assert_eq!(words(agentmux_common::process::HOST_EXIT_SANDBOX_UNAVAILABLE, false, false, false), None);
-        assert_eq!(words(1, false, false, true), None, "a box already said it");
+        let log = std::path::Path::new("no-log");
+        assert_eq!(words(0, false, false, false, log), None, "a clean quit");
+        assert_eq!(words(1, true, false, false, log), None, "after a window was up");
+        assert_eq!(words(agentmux_common::process::HOST_EXIT_SANDBOX_UNAVAILABLE, false, false, false, log), None);
+        assert_eq!(words(1, false, false, true, log), None, "a box already said it");
     }
 
     #[test]
     fn running_out_of_memory_is_said_once() {
-        assert_eq!(words(1, true, true, false).map(|w| w.0), Some(OOM_GIVEUP_TITLE));
-        assert_eq!(words(1, false, true, true), None);
+        let log = std::path::Path::new("no-log");
+        assert_eq!(words(1, true, true, false, log).map(|w| w.0), Some(OOM_GIVEUP_TITLE));
+        assert_eq!(words(1, false, true, true, log), None);
     }
 }
