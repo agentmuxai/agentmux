@@ -15,6 +15,7 @@ import { createTab } from "@/app/store/tab-actions";
 import { hostHas } from "@/util/host-caps";
 import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
+import { toggleMaximize } from "@/layout/lib/layoutRestoreCover";
 import { fireAndForget } from "@/util/util";
 import { genericClose, simpleCloseStaticTab } from "@/app/store/keymodel-nav";
 import { openCommandPalette } from "@/app/store/open-command-palette";
@@ -486,7 +487,7 @@ function registerPaneCommands(): void {
             const focusedNode = layoutModel.focusedNode?.();
             // A pinned pane is drawn at its own place in every tab: it is not maximized.
             if (focusedNode != null && !paneIsPinned(focusedNode.data?.blockId ?? "")) {
-                layoutModel.magnifyNodeToggle(focusedNode.id);
+                toggleMaximize(layoutModel, focusedNode.id);
             }
         },
     });

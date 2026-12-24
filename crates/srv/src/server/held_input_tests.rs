@@ -17,18 +17,23 @@ fn meta(held: Value, parked: bool) -> MetaMapType {
 }
 
 fn held(messages: Value) -> Value {
-    json!({ "agentId": "ag", "messages": messages })
+    json!({ "agentId": "ag", "messages": messages, "proven": true })
 }
 
 fn msg(id: &str) -> Value {
     json!({ "id": id, "text": format!("text {id}"), "heldAt": 1 })
 }
 
-fn block_with(store: &Store, meta: MetaMapType) -> String {
+fn block_with(store: &Store, mut meta: MetaMapType) -> String {
+    // The held list is stored as the person's window stores it: an ordinary insert has none of it.
+    let held = meta.remove(HELD_INPUT_META_KEY);
     let mut block = Block::default();
     block.oid = uuid::Uuid::new_v4().to_string();
     block.meta = meta;
     store.insert(&mut block).unwrap();
+    if let Some(held) = held {
+        store.set_person_text(&block.oid, HELD_INPUT_META_KEY, Some(held)).unwrap();
+    }
     block.oid
 }
 
@@ -48,10 +53,12 @@ fn the_oldest_message_goes_unless_it_may_have_gone_already() {
 
 #[test]
 fn only_messages_typed_to_this_blocks_agent_are_sent() {
-    let mut m = meta(json!({ "agentId": "someone-else", "messages": [msg("a")] }), true);
+    let mut m = meta(json!({ "agentId": "someone-else", "messages": [msg("a")], "proven": true }), true);
     assert!(sendable(&m).is_none(), "a pane switched to another agent never sends them there");
     m.insert("agentId".into(), json!("someone-else"));
     assert!(sendable(&m).is_some());
+    m.insert(HELD_INPUT_META_KEY.into(), json!({ "agentId": "someone-else", "messages": [msg("a")] }));
+    assert!(sendable(&m).is_none(), "nor one stored without the mark of the person's window");
     assert!(sendable(&meta(held(json!([])), true)).is_none());
     assert!(sendable(&MetaMapType::new()).is_none());
 }

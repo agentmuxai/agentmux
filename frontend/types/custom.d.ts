@@ -254,9 +254,9 @@ declare global {
         vaultCopy?(args: { id: string; part: string; label: string }): Promise<unknown>;
         /** The first step of Reveal and Copy: the host asks the system to confirm the person (Windows, macOS), or
          *  answers what the Vault's own panel asks (Linux). Answers `{ way, confirmed, set?, wait_secs? }`. */
-        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied"; label: string }): Promise<unknown>;
+        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; label: string }): Promise<unknown>;
         /** The panel's answer (the Vault passphrase, typed twice when it is being set). Answers `{ confirmed, wrong?, free?, wait_secs? }`. */
-        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied"; passphrase: string; repeat?: string }): Promise<unknown>;
+        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; passphrase: string; repeat?: string }): Promise<unknown>;
         /** What confirms the person on this computer, for Settings and the pane's note. */
         vaultConfirmStatus?(): Promise<unknown>;
         /** Settings' Change passphrase and Forgot it. */
