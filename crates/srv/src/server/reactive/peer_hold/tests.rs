@@ -428,3 +428,58 @@ async fn a_machine_that_is_up_and_no_longer_has_the_agent_holds_nothing() {
     assert_ne!(answer["held"], serde_json::json!(true), "{answer}");
     assert!(state.mstore.jekt_held_for_target("peer:pgoneagent", 10).unwrap().is_empty());
 }
+
+/// A peer that is up, has every agent asked about, and takes what it is sent.
+async fn peer_that_takes_it() -> String {
+    let app = axum::Router::new()
+        .route("/agentmux/reactive/agent", axum::routing::get(|| async { axum::Json(serde_json::json!({})) }))
+        .route("/agentmux/reactive/inject", axum::routing::post(|| async { axum::Json(serde_json::json!({ "success": true })) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+#[tokio::test]
+async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() {
+    let state = test_state();
+    let handler = crate::backend::reactive::get_global_handler();
+    listed("Pheldtold", "backsoon");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("backsoon", &nothing_there())]);
+    let (mut req, _) = request("Pheldtold", "req-held-told");
+    req.source_agent = Some("Heldsender".into());
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!(answer["held"], serde_json::json!(true), "{answer}");
+    let msg = answer["request_id"].as_str().unwrap().to_string();
+    let receipt = |from: &str| crate::server::app_api::message_receipt::answer_for(&state.mstore, from, &msg).unwrap();
+    assert_eq!(receipt("heldsender")["state"], "held");
+
+    // The other computer is back, and the sender is not running when its message arrives.
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("backsoon", &peer_that_takes_it().await)]);
+    state.lan_discovery.evict_agent("Pheldtold");
+    replay_pass(&state).await;
+    assert!(state.mstore.jekt_held_for_target("peer:pheldtold", 10).unwrap().is_empty(), "it was sent");
+    assert_eq!(receipt("heldsender")["state"], "delivered");
+    assert_eq!(receipt("someoneelse")["state"], "unknown", "another agent is told nothing of it");
+    assert_eq!(state.mstore.jekt_peer_ends_untold(10).unwrap().len(), 1, "it waits for its sender");
+
+    handler.register_agent("heldsender", "held-sender-block", None).unwrap();
+    replay_pass(&state).await;
+    assert!(handler.holds_system_note("heldsender", &format!("jekt-held:{msg}")), "told when it is back");
+    assert!(state.mstore.jekt_peer_ends_untold(10).unwrap().is_empty(), "and only once");
+}
+
+#[tokio::test]
+async fn a_held_message_that_expires_is_recorded_as_expired() {
+    let state = test_state();
+    listed("Pheldlate", "charlie");
+    let (req, resp) = request("Pheldlate", "req-held-late");
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    // Past the 24 h hold and the sender's own limit, the local pass is what drops it.
+    let long_after = agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000;
+    state.mstore.jekt_held_delete_expired(long_after).unwrap();
+    let ended = state.mstore.jekt_peer_ends_untold(10).unwrap();
+    assert_eq!(ended.iter().map(|e| (e.request_id.as_str(), e.state.as_str(), e.from.as_str())).collect::<Vec<_>>(), vec![("req-held-late", "expired", "tester")]);
+}
