@@ -81,18 +81,13 @@ export function writtenInContainer(rawEvent: unknown): boolean {
 const WRITER_RUNTIMES_THAT_CONFINE: ReadonlySet<string> = new Set(["container"]);
 
 /**
- * The origin fields of a `user_message` event for the stored record `rawEvent`. `recorded`: the
- * provider is one srv writes the user record for (the CLIs, ACP and the Codex App Server), so a
- * record with no verified origin is untyped; for Gemini, whose CLI echoes the prompt, a record that has
- * none keeps today's reading.
+ * The origin fields of a `user_message` event for the stored record `rawEvent`: a record with no
+ * verified origin is untyped.
  */
-export function originFields(
-    rawEvent: unknown,
-    recorded: boolean
-): { origin?: MessageOrigin; notes?: string[]; untyped?: true } {
+export function originFields(rawEvent: unknown): { origin?: MessageOrigin; notes?: string[]; untyped?: true } {
     const found = recordOrigin(rawEvent);
     if (found) return found.notes.length ? found : { origin: found.origin };
-    return recorded ? { untyped: true } : {};
+    return { untyped: true };
 }
 
 /**
@@ -131,7 +126,7 @@ export function replayedUserMessage(rawEvent: unknown, replay: boolean | undefin
             // Live, "just now" as the Claude translator stamps a user message.
             ...(injectedLive ? { timestamp: Date.now() } : {}),
             ...(fromDevice ? { fromDevice } : {}),
-            ...originFields(rawEvent, true),
+            ...originFields(rawEvent),
         },
     ];
 }

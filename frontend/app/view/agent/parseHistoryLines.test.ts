@@ -63,6 +63,8 @@ const freshOutcome = (): string =>
 
 /** What srv adds beside a user message it recorded: the human's own words, signature verified. Without it a record is an "Earlier message". */
 const SIGNED_USER = { v: 1, verified: true, origin: { kind: "user" } };
+/** A user record as srv stores one that carries no origin. */
+const said = (content: string) => ({ type: "user", message: { role: "user", content } });
 
 describe("parseHistoryLines", () => {
     it("merges same-id tool_call → tool_result so the tool ends success, not stuck running", () => {
@@ -398,13 +400,10 @@ describe("parseHistoryLines", () => {
             });
 
         const hiddenReinjectionLine = (): string =>
-            line({
-                type: "user_message",
-                message: composeReinjectionMessage(
+            line(said(composeReinjectionMessage(
                     [{ label: "g1", source: "global", body: "global body", sizeBytes: 11 }],
                     "compaction",
-                ),
-            });
+                )));
 
         it("a session boundary after a hidden turn does not swallow the NEXT session's real content", () => {
             const lines = [
@@ -436,7 +435,7 @@ describe("parseHistoryLines", () => {
             const lines = [
                 hiddenReinjectionLine(),
                 line({ type: "text", content: "the model's real reply — must stay hidden" }),
-                line({ type: "user_message", message: "a real, ordinary next message" }),
+                line({ type: "user", message: { role: "user", content: "a real, ordinary next message" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
                 line({ type: "text", content: "visible again after the real user message" }),
             ];
             const { nodes } = parseHistoryLines(lines, "claude-stream-json");
@@ -478,7 +477,7 @@ describe("parseHistoryLines", () => {
 
         it("a catch-up with no memory leaves no row of its own, and the reply stays visible", () => {
             const { nodes } = parseHistoryLines(
-                [line({ type: "user_message", message: bare }), line({ type: "text", content: "Picking up: the release PR is merged." })],
+                [line({ type: "user", message: { role: "user", content: bare }, amx: { v: 1, verified: true, origin: { kind: "user" } } }), line({ type: "text", content: "Picking up: the release PR is merged." })],
                 "claude-stream-json",
             );
             expect(markdown(nodes)).toContain("Picking up: the release PR is merged.");
@@ -487,7 +486,7 @@ describe("parseHistoryLines", () => {
 
         it("a catch-up with memory shows its card, not the memory, and the reply stays visible", () => {
             const { nodes } = parseHistoryLines(
-                [line({ type: "user_message", message: withMemory }), cardLine(), line({ type: "text", content: "Where I am: waiting on CI." })],
+                [line({ type: "user", message: { role: "user", content: withMemory }, amx: { v: 1, verified: true, origin: { kind: "user" } } }), cardLine(), line({ type: "text", content: "Where I am: waiting on CI." })],
                 "claude-stream-json",
             );
             expect(markdown(nodes)).toContain("Where I am: waiting on CI.");
@@ -496,15 +495,12 @@ describe("parseHistoryLines", () => {
         });
 
         it("a reinjection before it still hides its own reply, but not the catch-up's", () => {
-            const hidden = line({
-                type: "user_message",
-                message: composeReinjectionMessage([{ label: "g1", source: "global", body: "b", sizeBytes: 1 }], "compaction"),
-            });
+            const hidden = line(said(composeReinjectionMessage([{ label: "g1", source: "global", body: "b", sizeBytes: 1 }], "compaction")));
             const { nodes } = parseHistoryLines(
                 [
                     hidden,
                     line({ type: "text", content: "reply to the hidden reinjection" }),
-                    line({ type: "user_message", message: bare }),
+                    line({ type: "user", message: { role: "user", content: bare }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
                     line({ type: "text", content: "reply to the catch-up" }),
                 ],
                 "claude-stream-json",
@@ -717,7 +713,7 @@ describe("parseHistoryLines — Gemini-family transcripts keep the user's messag
     it("restores the user message from the CLI's echo", () => {
         const lines = [
             JSON.stringify({ type: "init", session_id: "s", model: "gemini" }),
-            JSON.stringify({ type: "message", role: "user", content: "summarise the repo" }),
+            JSON.stringify({ type: "message", role: "user", content: "summarise the repo", amx: SIGNED_USER }),
             JSON.stringify({ type: "message", role: "assistant", content: "Here is", delta: true }),
             JSON.stringify({ type: "message", role: "assistant", content: " a summary.", delta: true }),
             JSON.stringify({ type: "result", status: "success", stats: {} }),
@@ -739,7 +735,7 @@ describe("parseHistoryLines — restored user messages keep their historical tim
 
     it("Gemini: the echo takes its line's batch stamp", () => {
         const lines = [
-            JSON.stringify({ type: "message", role: "user", content: "hi" }),
+            JSON.stringify({ type: "message", role: "user", content: "hi", amx: SIGNED_USER }),
             JSON.stringify({ type: "message", role: "assistant", content: "hello", delta: true }),
         ];
         const { nodes } = parseHistoryLines(lines, "gemini-json", undefined, [T0, T0 + 1000]);
@@ -759,7 +755,7 @@ describe("parseHistoryLines — restored user messages keep their historical tim
 
     it("no stamp available: the timestamp is unknown, never a fabricated 'now'", () => {
         const before = Date.now();
-        const { nodes } = parseHistoryLines([JSON.stringify({ type: "message", role: "user", content: "hi" })], "gemini-json");
+        const { nodes } = parseHistoryLines([JSON.stringify({ type: "message", role: "user", content: "hi", amx: SIGNED_USER })], "gemini-json");
         const user = nodes.find((n) => n.type === "user_message") as { timestamp?: number };
         expect(user.timestamp === undefined || user.timestamp < before).toBe(true);
     });
@@ -771,7 +767,7 @@ describe("HistoryParser (resumable parseHistoryLines)", () => {
     // and a session outcome (both bypass the translator and flush the parser),
     // usage-bearing session_end, and several turns.
     const transcript = [
-        line({ type: "user_message", message: "first question" }),
+        line({ type: "user", message: { role: "user", content: "first question" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
         line({ type: "thinking", content: "Let me " }),
         line({ type: "thinking", content: "Let me think" }),
         line({ type: "text", content: "Looking " }),
@@ -789,7 +785,7 @@ describe("HistoryParser (resumable parseHistoryLines)", () => {
             compactMetadata: { trigger: "auto", preTokens: 1000, postTokens: 100, durationMs: 50 },
             timestamp: "2026-09-24T10:00:00Z",
         }),
-        line({ type: "user_message", message: "second question" }),
+        line({ type: "user", message: { role: "user", content: "second question" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
         line({ type: "text", content: "Answer " }),
         line({ type: "text", content: "Answer two" }),
         JSON.stringify({
@@ -800,7 +796,7 @@ describe("HistoryParser (resumable parseHistoryLines)", () => {
             actual_sid: "sid-1",
             timestamp: "2026-09-24T10:05:00Z",
         }),
-        line({ type: "user_message", message: "third question" }),
+        line({ type: "user", message: { role: "user", content: "third question" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
         line({ type: "tool_call", tool: "Bash", id: "tool-b", params: { command: "ls" } }),
         line({ type: "tool_result", tool: "Bash", id: "tool-b", status: "success", duration: 0.1 }),
         line({ type: "text", content: "done" }),
@@ -886,7 +882,7 @@ describe("parseHistoryLines — jekt arriving mid-block", () => {
     it("keeps the text block whole and puts the jekt after it, before the tool that ended it", () => {
         const lines = [
             line({ type: "text", content: "first half " }),
-            line({ type: "user_message", message: jekt }),
+            line({ type: "user", message: { role: "user", content: jekt } }),
             line({ type: "text", content: "second half" }),
             line({ type: "tool_call", tool: "Bash", id: "tool-1", params: { command: "ls" } }),
         ];
@@ -898,7 +894,7 @@ describe("parseHistoryLines — jekt arriving mid-block", () => {
     it("a batch that ends mid-block still shows the held jekt", () => {
         const lines = [
             line({ type: "text", content: "still writing" }),
-            line({ type: "user_message", message: jekt }),
+            line({ type: "user", message: { role: "user", content: jekt } }),
         ];
         const { nodes } = parseHistoryLines(lines, "claude-stream-json");
         expect(nodes.map((n) => n.type)).toEqual(["markdown", "jekt_message"]);
@@ -996,7 +992,7 @@ describe("line-based history ids (idFirstLine)", () => {
         line({ type: "tool_call", tool: "Bash", id, params: { command: "ls" } }),
         line({ type: "tool_result", tool: "Bash", id, status: "success", duration: 0.1 }),
     ];
-    const transcript = [text("A"), ...tool("t1"), text("B"), line({ type: "user_message", message: "go on" }), text("C")];
+    const transcript = [text("A"), ...tool("t1"), text("B"), line({ type: "user", message: { role: "user", content: "go on" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }), text("C")];
 
     it("builds counter ids from each node's line", () => {
         const ids = parseHistoryLines(transcript, "claude", undefined, undefined, { idFirstLine: 100 }).nodes.map((n) => n.id);
@@ -1112,11 +1108,9 @@ describe("a stored user record with no verified origin", () => {
 // `node.timestamp`, and "just now" for every jekt in a long history came from stamping them at parse time.
 describe("a replayed message carries its own time", () => {
     const NOW = 1_790_000_000_000;
-    const jektLine = (ts: number, text: string, extra = ""): string =>
-        line({
-            type: "user_message",
-            message: `[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-${ts} PRIORITY=normal TS=${ts}${extra}]\n${text}\n[/JEKT]`,
-        });
+    const jekt = (ts: number, text: string, extra = ""): string =>
+        `[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-${ts} PRIORITY=normal TS=${ts}${extra}]\n${text}\n[/JEKT]`;
+    const jektLine = (ts: number, text: string, extra = ""): string => line(said(jekt(ts, text, extra)));
     const timeOf = (nodes: { type: string; timestamp?: number }[], type: string): (number | undefined)[] =>
         nodes.filter((n) => n.type === type).map((n) => n.timestamp);
 
@@ -1131,10 +1125,7 @@ describe("a replayed message carries its own time", () => {
     });
 
     it("a jekt whose marker has no TS takes its line's batch stamp, not the time of the replay", () => {
-        const text = line({
-            type: "user_message",
-            message: "[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-1 PRIORITY=normal]\nhi\n[/JEKT]",
-        });
+        const text = line(said("[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-1 PRIORITY=normal]\nhi\n[/JEKT]"));
         vi.spyOn(Date, "now").mockReturnValue(NOW);
         const { nodes } = parseHistoryLines([text], "claude-stream-json", "me", [NOW - 5 * 3_600_000]);
         vi.restoreAllMocks();
@@ -1142,10 +1133,7 @@ describe("a replayed message carries its own time", () => {
     });
 
     it("a jekt with no TS and no stamps still gets a number, the load time, for the code that adds to it", () => {
-        const text = line({
-            type: "user_message",
-            message: "[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-1 PRIORITY=normal]\nhi\n[/JEKT]",
-        });
+        const text = line(said("[JEKT:FROM=agenta TO=me TIER=info DELIVERY=host TRUST=host-verified MSGID=m-1 PRIORITY=normal]\nhi\n[/JEKT]"));
         vi.spyOn(Date, "now").mockReturnValue(NOW);
         const { nodes } = parseHistoryLines([text], "claude-stream-json", "me");
         vi.restoreAllMocks();
@@ -1155,7 +1143,8 @@ describe("a replayed message carries its own time", () => {
     it("a jekt arriving live still reads as now", () => {
         const parser = new ClaudeCodeStreamParser();
         vi.spyOn(Date, "now").mockReturnValue(NOW);
-        const node = parser.parseLine(jektLine(Math.floor(NOW / 1000) - 5, "hello")) as { timestamp?: number } | null;
+        const live = line({ type: "user_message", message: jekt(Math.floor(NOW / 1000) - 5, "hello") }); // translated, as the parser gets it
+        const node = parser.parseLine(live) as { timestamp?: number } | null;
         vi.restoreAllMocks();
         expect(node?.timestamp).toBe(NOW);
     });
@@ -1164,7 +1153,7 @@ describe("a replayed message carries its own time", () => {
         const t0 = NOW - 2 * 86_400_000;
         const stamp = (i: number) => t0 + i * 3_600_000;
         const lines = [
-            line({ type: "user_message", message: "first question" }),
+            line({ type: "user", message: { role: "user", content: "first question" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
             line({ type: "text", content: "first answer" }),
             jektLine(Math.floor(stamp(2) / 1000), "while you worked"),
             JSON.stringify({
@@ -1173,7 +1162,7 @@ describe("a replayed message carries its own time", () => {
                 compactMetadata: { trigger: "auto", preTokens: 1000, postTokens: 100, durationMs: 50 },
                 timestamp: new Date(stamp(3)).toISOString(),
             }),
-            line({ type: "user_message", message: "second question" }),
+            line({ type: "user", message: { role: "user", content: "second question" }, amx: { v: 1, verified: true, origin: { kind: "user" } } }),
             JSON.stringify({
                 type: "system",
                 subtype: "agentmux_session_outcome",

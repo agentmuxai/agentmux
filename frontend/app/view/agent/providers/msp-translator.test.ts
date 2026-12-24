@@ -46,7 +46,7 @@ describe("MspTranslator — a turn from the real binary", () => {
 
     it("replays the user's message from history, and only from history", () => {
         const replayed = run(new MspTranslator({ replay: true }), ECHO_TURN);
-        expect(replayed[0]).toEqual({ type: "user_message", message: "say hello" });
+        expect(replayed[0]).toEqual({ type: "user_message", message: "say hello", untyped: true });
         expect(replayed.slice(1)).toEqual(run(new MspTranslator(), ECHO_TURN));
     });
 

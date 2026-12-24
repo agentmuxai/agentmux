@@ -31,6 +31,7 @@ import { Logger } from "@/util/logger";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { useApiRetryState } from "../hooks/useApiRetryState";
+import { ownSendOf } from "./own-send";
 import type { ProviderDefinition } from "../providers";
 import {
     createFailedTurnRecovery,
@@ -236,6 +237,7 @@ export function useOfflineInput(opts: {
         working,
         held: () => storage.held().length,
         document: () => opts.paneModel.document(),
+        ownSend: () => ownSendOf(opts.blockId),
         autoRetryOn: () => getSettingsKeyAtom(RETRY_ON_RECONNECT_SETTING)() !== false,
         deliver,
         restoreFailure: (f) =>
