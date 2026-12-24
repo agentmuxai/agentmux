@@ -6,7 +6,8 @@
 //! wants this machine out of the Vault there removes it as any machine is removed.
 //!
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry is a copy
-//!   only when the machine that made the Vault, still in it, wrote it as it is here: that machine's own stop keeps its entries.
+//!   only when the machine that made the Vault, still in it, wrote it as it is here, and a round with it ended lately with
+//!   both holding the same: that machine's own stop keeps its entries.
 //!   Any other stays, and so does one with a later record in the log that has not reached the Vault here, one with a value beside it that is only here (kept by a conflict, or waiting from a
 //!   rotation or a password change), and one added or changed while syncing stops. The Vault then stays on this computer
 //!   with what it kept, not shared and with the same agents as before. Nothing is moved, so nothing kept reaches another machine
@@ -27,7 +28,7 @@ use super::sharing_remove;
 use super::sync_record::Profiles;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::forget::forget_collection;
-use crate::backend::user_sync::{away, declined, log};
+use crate::backend::user_sync::{away, declined, log, status};
 use crate::backend::user_sync::within::{within, Identity};
 
 /// What stopping did.
@@ -107,7 +108,10 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
         return Ok(entries.iter().map(|(id, _)| id.clone()).collect());
     }
     let waiting = away::pending(conn, collection)?;
-    let maker = sharing_remove::maker(conn, collection).filter(|maker| maker != me && sharing_remove::machines(conn, collection).iter().any(|m| m.id == *maker));
+    // And only while a round with it ended lately with both holding the same: one that stopped, was wiped or can't be
+    // reached may no longer have what it wrote.
+    let maker = sharing_remove::maker(conn, collection)
+        .filter(|maker| maker != me && status::same_lately(collection, maker, now_ms) && sharing_remove::machines(conn, collection).iter().any(|m| m.id == *maker));
     let mut out = Vec::new();
     for (id, now) in entries {
         let seen: Option<(String, String)> = conn

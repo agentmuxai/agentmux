@@ -180,7 +180,10 @@ fn round(asker: &Machine, host: &Machine, collection: &str) -> Round {
     if !listed {
         return tell(asker, host, collection);
     }
-    sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource)
+    let r = sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource);
+    // As the loop notes it, for what stopping may delete.
+    status::note_same(collection, &host.id, NOW, &r.ended);
+    r
 }
 
 /// The call the loop makes to a computer that `asker` has removed.

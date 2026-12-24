@@ -35,6 +35,8 @@ pub enum Line {
 struct Seen {
     at_ms: i64,
     reached: bool,
+    /// The round ended waiting for a person: nothing but the member entries was exchanged.
+    paused: bool,
     behind: u64,
     /// Something was refused in the round; `true` when for a date ahead.
     refused: Option<bool>,
@@ -50,16 +52,39 @@ fn seen() -> MutexGuard<'static, BTreeMap<(String, String), Seen>> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// When a round with a machine of a collection ended with both holding the same; gone once a later one ends otherwise.
+static SAME: Mutex<BTreeMap<(String, String), i64>> = Mutex::new(BTreeMap::new());
+
+fn same() -> MutexGuard<'static, BTreeMap<(String, String), i64>> {
+    SAME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes what a round of `collection` with `peer` says of the two holding the same.
+pub fn note_same(collection: &str, peer: &str, at_ms: i64, ended: &Ended) {
+    let key = (collection.to_string(), peer.to_string());
+    if matches!(ended, Ended::Synced) {
+        same().insert(key, at_ms);
+    } else {
+        same().remove(&key);
+    }
+}
+
+/// Whether the latest round of `collection` with `peer` ended with both holding the same, and lately.
+pub fn same_lately(collection: &str, peer: &str, now_ms: i64) -> bool {
+    same().get(&(collection.to_string(), peer.to_string())).is_some_and(|at| now_ms - at <= STALE_MS)
+}
+
 /// Notes how a round of `collection` with the machine `peer` ended and how many changes it left behind. A round that says nothing of the
 /// machines' reach (this install does not hold the lock, the collection is not here, the machine was removed, a store error) is not noted.
 pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64) {
+    note_same(collection, peer, at_ms, ended);
     let reached = match ended {
         Ended::Synced | Ended::Paused | Ended::Distrusted(_) => true,
         Ended::Unreachable(_) | Ended::PeerIdle => false,
         _ => return,
     };
     let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0 });
+    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, paused: matches!(ended, Ended::Paused), behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0 });
 }
 
 /// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
@@ -165,17 +190,23 @@ pub fn restored(collection: &str, now_ms: i64) -> Option<Restored> {
 pub fn forget(collection: &str) {
     restored_map().remove(collection);
     seen().retain(|(c, _), _| c != collection);
+    same().retain(|(c, _), _| c != collection);
     LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
 }
 
 /// The machines a round of `collection` has reached within [`STALE_MS`].
 pub fn reached(collection: &str, now_ms: i64) -> std::collections::BTreeSet<String> {
-    seen().iter().filter(|((c, _), s)| c == collection && s.reached && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), _)| peer.clone()).collect()
+    seen().iter().filter(|((c, _), s)| c == collection && s.reached && !s.paused && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), _)| peer.clone()).collect()
 }
 
 /// What to say of `collection` at `now_ms`, from the rounds noted within [`STALE_MS`]; none when there are none.
 pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
-    let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, _), s)| c == collection && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
+    line_among(collection, now_ms, |_| true)
+}
+
+/// [`line`] from the rounds with the peers `listed` answers for: one that is no longer in the collection says nothing of it.
+pub fn line_among(collection: &str, now_ms: i64, listed: impl Fn(&str) -> bool) -> Option<Line> {
+    let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, peer), s)| c == collection && listed(peer) && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
     let newest = recent.iter().map(|s| s.at_ms).max()?;
     let answered: Vec<&Seen> = recent.iter().filter(|s| s.reached).collect();
     if answered.is_empty() {

@@ -120,12 +120,18 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     if log::is_held(ctx.conn, &s.collection).map_err(db)? {
         return Err(ShareError::Busy);
     }
-    if gone {
-        ops::remove_again(ctx, &s.collection, machine).map_err(layer)?;
-        ctx.pending.retain(|p| !(p.collection == s.collection && p.subject.id == machine));
+    let signed = if gone {
+        ops::remove_again(ctx, &s.collection, machine)
     } else {
-        let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
-        ops::change(ctx, &s.collection, change).map_err(layer)?;
+        ops::removal(ctx, &s.collection, machine).and_then(|change| ops::change(ctx, &s.collection, change).map(drop))
+    };
+    if let Err(e) = signed {
+        // A removal made apart can strike this one as it is signed: while that is open, it did not take.
+        let asks = ctx.chains.get(&s.collection).is_some_and(|chain| chain.verdict(&s.collection, ctx.me.id).asks());
+        return Err(if asks { ShareError::NotTaken } else { layer(e) });
+    }
+    if gone {
+        ctx.pending.retain(|p| !(p.collection == s.collection && p.subject.id == machine));
     }
     let now = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).ok_or(ShareError::NotShared)?;
     // A removal made apart can strike this one: a machine is not said to be out while it is still listed.

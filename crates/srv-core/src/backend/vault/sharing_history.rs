@@ -242,7 +242,9 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
     if let Some(line) = unfinished_here(conn, collection, now_ms) {
         return Some(line);
     }
-    Some(match status::line(collection, now_ms)? {
+    // "-" is the note that none of them is on the network.
+    let listed = super::sharing_remove::machines(conn, collection);
+    Some(match status::line_among(collection, now_ms, |peer| peer == "-" || listed.iter().any(|m| m.id == peer))? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
         Line::InSync { at_ms } => match sync_capture::not_applied(conn, collection) {
             0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
