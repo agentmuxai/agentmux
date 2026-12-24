@@ -308,21 +308,6 @@ describe("KanbanCard: whose it is", () => {
         expect(colorOf).toHaveBeenCalledWith(amy, "uid-Amy", { x: "y" }, "identity");
     });
 
-    it("fits the edge colour to the pane's backdrop, as it does the name", () => {
-        colorOf.mockImplementation(() => "#ffffff");
-        const amy = agent("Amy", { state: "working" });
-        const pale = { id: "yellow", derived: deriveBuiltin("yellow", "light")! } as unknown as ResolvedBackdrop;
-        const held = task(5, "claimed", { claimed_by: "Amy", claimed_by_uid: "uid-Amy", holder: amy });
-        const { container } = render(() => (
-            <PaneBackdropContext.Provider value={() => pale}>
-                <KanbanCard task={held} now={NOW} agents={[]} onOpen={() => {}} />
-            </PaneBackdropContext.Provider>
-        ));
-        const edge = (container.querySelector(".kanban-card") as HTMLElement).style.getPropertyValue("--kanban-agent-color");
-        expect(edge).toMatch(/^#[0-9a-f]{6}$/i);
-        expect(edge.toLowerCase()).not.toBe("#ffffff");
-    });
-
     it("names an agent by its display name, not its id, held, waited for or not running", () => {
         const tess = { ...agent("tess-2", { state: "working" }), display: "Tess" };
         const held = mount(

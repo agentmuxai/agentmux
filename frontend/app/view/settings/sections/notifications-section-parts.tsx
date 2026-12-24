@@ -30,54 +30,6 @@ const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
     />
 );
 
-/** Quiet hours: validate with srv's HH:MM-HH:MM rule before saving; an invalid value stays unsaved and shows the example. */
-function QuietHoursRow(): JSX.Element {
-    const [quietError, setQuietError] = createSignal<string>();
-    const [edited, setEdited] = createSignal(false);
-    const stored = () => ((s()["notify:quiethours"] as string | undefined) ?? "").trim();
-    const storedError = () =>
-        !edited() && stored() && !isValidQuietHours(stored())
-            ? t("settings.notifications.quietHours.storedInvalid")
-            : undefined;
-    const saveQuietHours = (raw: string) => {
-        const value = raw.trim();
-        if (!value) {
-            setQuietError(undefined);
-            set("notify:quiethours", null);
-            return;
-        }
-        if (!isValidQuietHours(value)) {
-            setQuietError(t("settings.notifications.quietHours.invalid"));
-            return;
-        }
-        setQuietError(undefined);
-        set("notify:quiethours", value);
-    };
-    return (
-        <SettingRow
-            settingKey="notify:quiethours"
-            id={NOTIFICATIONS_SETTINGS.quietHours.id}
-            indent
-            label={NOTIFICATIONS_SETTINGS.quietHours.label}
-            description={NOTIFICATIONS_SETTINGS.quietHours.description}
-            error={quietError() ?? storedError()}
-            control={
-                <TextInput
-                    class="setting-text"
-                    type="text"
-                    value={(s()["notify:quiethours"] as string) ?? ""}
-                    placeholder="22:00-08:00"
-                    onInput={() => {
-                        setEdited(true);
-                        if (quietError()) setQuietError(undefined);
-                    }}
-                    onBlur={(e) => saveQuietHours(e.currentTarget.value)}
-                />
-            }
-        />
-    );
-}
-
 const blockedText = () => <span class="setting-devices-muted">{t("settings.notifications.browser.blocked")}</span>;
 
 /** AgentMux Web: whether this browser may notify, and the button that asks it. */
