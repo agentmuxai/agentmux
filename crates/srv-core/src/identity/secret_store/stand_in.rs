@@ -37,8 +37,9 @@ mod tests {
     /// The sign-in's own name, which every AgentMux of this person shares: what a test keeps there stays in the test.
     #[test]
     fn a_test_keeps_the_sign_ins_own_entry_in_its_memory() {
-        // Another test in the same process may have chosen the file store; then the keychain is not used at all.
-        if FILE_STORE.get().is_some() {
+        // Never on the real keychain, where this name is the person's own sign-in. Another test in the same process may also have
+        // chosen the file store; then the keychain is not used at all.
+        if !super::install() || FILE_STORE.get().is_some() {
             return;
         }
         assert_eq!(get_optional("muxbus:global").unwrap().as_deref(), None, "a test starts with no sign-in, whatever this machine has");
