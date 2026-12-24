@@ -120,6 +120,30 @@ impl ShellSessionRegistry {
         self.shells.lock().insert(shell_id, ShellEntry { stop_tx: tx, stdin_tx: None });
     }
 
+    /// Makes a shell known, as running, before its runner is scheduled: `shell.create` answers with the id at once,
+    /// and a status asked right after must not read as ended. [`Self::register_full`] replaces this with the live one.
+    pub fn reserve(&self, shell_id: &str, block_id: &str, cmd: &str, title: &str) {
+        let status = ShellStatusInfo {
+            running: true,
+            block_id: block_id.to_string(),
+            cmd: cmd.to_string(),
+            title: title.to_string(),
+            started_at: now_ms(),
+            ..Default::default()
+        };
+        self.status_map.lock().insert(shell_id.to_string(), Arc::new(Mutex::new(status)));
+        self.status_order.lock().push_back(shell_id.to_string());
+    }
+
+    /// The process of a reserved shell never started.
+    fn not_started(&self, shell_id: &str) {
+        if let Some(status) = self.status_map.lock().get(shell_id) {
+            let mut status = status.lock();
+            status.running = false;
+            status.exit_code = Some(1);
+        }
+    }
+
     // Full registration called by the runner after spawning the child.
     // stdin_tx is None when capture_stdin is false (stdin is /dev/null).
     // Returns shell_ids evicted by the prune pass — the caller (which holds
@@ -140,8 +164,10 @@ impl ShellSessionRegistry {
         status: Arc<Mutex<ShellStatusInfo>>,
     ) -> Vec<String> {
         self.shells.lock().insert(shell_id.clone(), ShellEntry { stop_tx, stdin_tx });
-        self.status_map.lock().insert(shell_id.clone(), status);
-        self.status_order.lock().push_back(shell_id);
+        // A reserved shell is in the eviction order already.
+        if self.status_map.lock().insert(shell_id.clone(), status).is_none() {
+            self.status_order.lock().push_back(shell_id);
+        }
         // Bound retained exited statuses; every spawn is a natural prune trigger.
         self.prune_exited_statuses()
     }
@@ -371,6 +397,14 @@ fn local_command(cmd: &str) -> tokio::process::Command {
 }
 
 impl ShellNodeRunner {
+    /// The command's process could not be started: say so, and end the job.
+    fn spawn_failed(&self, error: impl std::fmt::Display) {
+        let message = format!("[spawn error: {error}]");
+        publish_chunk(&self.broker, &self.block_id, &self.shell_id, "system", &message, now_ms());
+        publish_exit(&self.broker, &self.block_id, &self.shell_id, 1, false, now_ms());
+        self.registry.not_started(&self.shell_id);
+    }
+
     pub async fn run(mut self) {
         let shell_id = self.shell_id.clone();
         let block_id = self.block_id.clone();
@@ -452,11 +486,7 @@ impl ShellNodeRunner {
         // teardown path (agent_teardown spec §6.5).
         let mut child = match crate::backend::process_tracker::registry::spawn_tracked(&block_id, &mut child_cmd, crate::backend::process_tracker::registry::Join::Adopted) {
             Ok(c) => c,
-            Err(e) => {
-                publish_chunk(&broker, &block_id, &shell_id, "system", &format!("[spawn error: {e}]"), now_ms());
-                publish_exit(&broker, &block_id, &shell_id, 1, false, now_ms());
-                return;
-            }
+            Err(e) => return self.spawn_failed(e),
         };
 
         let pid = child.id();
@@ -905,6 +935,17 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         assert_eq!(lines, ["one", "two"]);
+    }
+
+    #[test]
+    fn a_reserved_shell_reads_as_running_until_its_process_fails_to_start() {
+        let registry = ShellSessionRegistry::new();
+        registry.reserve("r-1", "block-1", "sleep 8", "sleep 8");
+        let status = registry.get_status("r-1");
+        assert_eq!((status.running, status.exit_code, status.block_id.as_str()), (true, None, "block-1"));
+        registry.not_started("r-1");
+        let status = registry.get_status("r-1");
+        assert_eq!((status.running, status.exit_code), (false, Some(1)));
     }
 
     #[test]
