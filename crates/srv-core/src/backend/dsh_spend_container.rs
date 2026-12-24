@@ -109,10 +109,15 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
             Ok(read) if read.exit == Some(0) => {
                 // What this log held before is in `held` already.
                 let before = seen().lock().unwrap().get(&key).filter(|s| s.2 == day).map_or(0, |s| s.5.len());
-                match keep(&key, modified, len, now_ms, read.stdout.as_slice()) {
-                    Ok((_, _, calls)) => held = held.saturating_sub(before) + calls.len(),
+                // Decompressing a log can take seconds, so not on the async worker.
+                let (under, packed) = (key.clone(), read.stdout);
+                let kept = tokio::task::spawn_blocking(move || {
+                    keep(&under, modified, len, now_ms, packed.as_slice()).map(|(_, _, calls)| calls.len())
+                });
+                match kept.await {
+                    Ok(Ok(calls)) => held = held.saturating_sub(before) + calls,
                     // One being written does not decode yet; what was read of it before stands.
-                    Err(_) => {
+                    _ => {
                         undecoded().lock().unwrap().insert(key, (modified, len));
                     }
                 }
