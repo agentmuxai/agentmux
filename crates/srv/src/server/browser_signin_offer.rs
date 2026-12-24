@@ -334,8 +334,8 @@ pub(crate) fn ask_sign_up(state: &AppState, block_id: &str, origin: &str, userna
     ask_unconfirmed(state, block_id, origin, username, password, Some(made));
 }
 
-/// Takes down the question about a password change that the site turns out not to have taken.
-pub(crate) fn drop_change_question(state: &AppState, block_id: &str) {
+/// Takes down the question about a password change that the site turns out not to have taken. Whether one was up.
+pub(crate) fn drop_change_question(state: &AppState, block_id: &str) -> bool {
     let dropped = {
         let mut offers = OFFERS.lock();
         match offers.held.get(block_id) {
@@ -343,8 +343,24 @@ pub(crate) fn drop_change_question(state: &AppState, block_id: &str) {
             _ => None,
         }
     };
+    let was_up = dropped.is_some();
     if let Some(held) = dropped {
         clear_if_showing(state, block_id, &held.id);
+    }
+    was_up
+}
+
+/// Takes down the questions about a password change of `origin` in `profile`, in every pane: a newer change is the one
+/// to ask about.
+pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str) {
+    let dropped: Vec<(String, String)> = {
+        let mut offers = OFFERS.lock();
+        let of_site = |h: &Held| (h.ask || (h.unconfirmed && h.made.is_none())) && h.profile == profile && h.origin == origin;
+        let panes: Vec<String> = offers.held.iter().filter(|(_, h)| of_site(h)).map(|(pane, _)| pane.clone()).collect();
+        panes.into_iter().filter_map(|pane| offers.held.remove(&pane).map(|h| (pane, h.id))).collect()
+    };
+    for (block_id, id) in dropped {
+        clear_if_showing(state, &block_id, &id);
     }
 }
 

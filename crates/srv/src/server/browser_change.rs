@@ -17,7 +17,8 @@
 //!   person to put back. A form that comes back, or an outcome that can't be told (another document, or
 //!   none in time), keeps the saved password, and the pane asks the person which one works. A form a
 //!   script took down that is drawn again while the page is still watched takes the change back
-//!   ([`form_back`]) and asks in the same way;
+//!   ([`form_back`]) and asks in the same way. A password an agent typed itself is asked about only once the site has
+//!   taken it; after any other outcome the Activity says it couldn't be told. One question per site is up at a time;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
 //! The agent fills the current password with `signin`, naming its field (`ref`; a saved sign-in, as it asks today), fills the
@@ -36,7 +37,7 @@ use agentmux_common::browser_control_types::NOTHING_TYPED;
 use zeroize::Zeroizing;
 
 use crate::backend::vault::signins::{self, Space};
-use crate::backend::vault::uses::{Ended, UseRequest};
+use crate::backend::vault::uses::{self, Ended, UseRequest};
 use crate::backend::vault::{changes, Line};
 
 use super::browser_actions::{note, How, Kind};
@@ -85,6 +86,10 @@ struct Waiting {
 static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
 /// Changes taken because their form went, while it can still come back, by pane.
 static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
+/// The Vault question up about a password an agent typed, by profile and origin: its request's id.
+static ASKING: LazyLock<Mutex<HashMap<(String, String), String>>> = LazyLock::new(Default::default);
+/// The Activity action when nobody is asked to keep a password an agent typed.
+const UNTOLD: &str = "couldn't tell whether the site took a new password";
 /// What the Activity line is called when the person was asked, and when the password was typed.
 const ASKED: &str = "asked to change the password";
 const FILLED: &str = "filled on password change";
@@ -342,19 +347,24 @@ fn keep_for_return(block_id: String, w: Waiting) {
 }
 
 /// The change form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
-/// told. The old password is the saved one again, and the person is asked.
+/// told. What was written is put back, unless it has been edited since, and the person is asked which password works.
+/// For a password an agent typed, its question goes and nothing is asked.
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
     let Some(w) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= TAKE_BACK_FOR) else { return };
     let taken_back = match &w.change {
-        // Asked about already, and written only on the person's yes.
-        Of::Agent { .. } => Ok(false),
-        Of::Made(change) => changes::take_back(&state.identity_store, change, &w.password),
-        Of::Person { saved: Some(saved), .. } => signins::undo_saved(&state.identity_store, saved).map(|()| true),
-        Of::Person { saved: None, .. } => {
-            // A question still up is about a change that was not taken after all.
-            super::browser_signin_offer::drop_change_question(state, block_id);
+        // Nothing is written without the person's yes; the question that said the site took it goes.
+        Of::Agent { username, agent } => {
+            // With no question up any more the person has answered it, and there is nothing to add.
+            let profile = super::browser_signin_offer::profile_of(state, block_id);
+            if profile.is_some_and(|p| withdraw(state, &(p, w.origin.clone()))) {
+                untold(state, block_id, &w.origin, username, agent);
+            }
             Ok(false)
         }
+        Of::Made(change) => changes::take_back(&state.identity_store, change, &w.password),
+        Of::Person { saved: Some(saved), .. } => signins::undo_if_unchanged(&state.identity_store, saved),
+        // A question still up said the site took it: what can be asked now is which password works.
+        Of::Person { saved: None, .. } => Ok(super::browser_signin_offer::drop_change_question(state, block_id)),
     };
     match taken_back {
         Ok(true) => {
@@ -388,6 +398,8 @@ pub(crate) fn give_up(state: &AppState, block_id: &str) {
 
 /// The site took the change: its password becomes the saved one.
 fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
+    // A question about an earlier password of this site is out of date.
+    one_question(state, block_id, &w.origin);
     match &mut w.change {
         Of::Made(change) => match changes::taken(&state.identity_store, change) {
             Ok(Some(_)) => super::vault_handlers::publish(state),
@@ -405,15 +417,56 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
 /// values until the person says, so neither is lost.
 fn ask(state: &AppState, block_id: &str, w: Waiting) {
     let username = match &w.change {
-        Of::Agent { username, agent } => return ask_agent(state, block_id, &w.origin, username.clone(), w.password.clone(), agent.clone()),
+        // The question about a password an agent typed says the site took it, so there is none here.
+        Of::Agent { username, agent } => return untold(state, block_id, &w.origin, username, agent),
         Of::Made(change) => Zeroizing::new(change.username().to_string()),
-        // With a name filled in here, a change the site did not clearly take asks nothing and changes nothing.
-        Of::Person { filled: true, .. } => return,
         // Nothing to ask where the Vault has this very password, or is to keep none for the site.
         Of::Person { username, .. } if !super::browser_signin_offer::worth_asking(state, block_id, &w.origin, username, &w.password) => return,
         Of::Person { username, .. } => username.clone(),
     };
+    one_question(state, block_id, &w.origin);
     super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password);
+}
+
+/// One question about a password change of a site is up at a time: those before this one go, in any pane.
+fn one_question(state: &AppState, block_id: &str, origin: &str) {
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+    super::browser_signin_offer::drop_change_questions(state, &profile, origin);
+    withdraw(state, &(profile, origin.to_string()));
+}
+
+/// Takes down the Vault question about a password an agent typed on `site` (profile and origin). Whether one was up.
+fn withdraw(state: &AppState, site: &(String, String)) -> bool {
+    let asked = ASKING.lock().remove(site);
+    let Some(id) = asked else { return false };
+    uses::uses().forget(&id);
+    super::vault_handlers::publish(state);
+    true
+}
+
+/// Whether the question `id` is still the one up for `site`; it is not up any more then.
+fn settle(site: &(String, String), id: &str) -> bool {
+    let mut asking = ASKING.lock();
+    let current = asking.get(site).is_some_and(|i| i == id);
+    if current {
+        asking.remove(site);
+    }
+    current
+}
+
+/// The site did not clearly take a password `agent` typed: nobody is asked to keep it, and the Activity of the sign-in
+/// it would have changed says so.
+fn untold(state: &AppState, block_id: &str, origin: &str, username: &str, agent: &str) {
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+    let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
+    match changes::saved_login(&state.identity_store, &space, username, agent) {
+        Ok(row) => {
+            let l = Line { entry_id: &row.id, label: &row.label, actor: agent, action: UNTOLD, target: origin, outcome: "not kept", reason: "" };
+            crate::backend::vault::record_line(&state.identity_store, l);
+            super::vault_handlers::publish(state);
+        }
+        Err(e) => tracing::info!(agent = %agent, error = %e, "[change] an agent's own change was not kept"),
+    }
 }
 
 /// A password `agent` typed into a change form itself: the person is asked, as before one is made for an agent, and only
@@ -421,16 +474,29 @@ fn ask(state: &AppState, block_id: &str, w: Waiting) {
 fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, agent: String) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let (state, block_id, origin) = (state.clone(), block_id.to_string(), origin.to_string());
+    let agent_pane = state.reactive_handler.get_agent(&agent).map(|a| a.block_id).unwrap_or_default();
+    let request = use_request(&agent, agent_pane, &origin, "it typed the new password into the site's form");
+    let (site, id) = ((profile.clone(), origin.clone()), request.id.clone());
+    ASKING.lock().insert(site.clone(), id.clone());
     tokio::spawn(async move {
         let space = Space { profile, origin: origin.clone(), realm: String::new(), proxy: false };
         let row = match changes::saved_login(&state.identity_store, &space, &username, &agent) {
             Ok(row) => row,
-            Err(e) => return tracing::info!(agent = %agent, error = %e, "[change] an agent's own change was not kept"),
+            Err(e) => {
+                settle(&site, &id);
+                return tracing::info!(agent = %agent, error = %e, "[change] an agent's own change was not kept");
+            }
         };
-        let agent_pane = state.reactive_handler.get_agent(&agent).map(|a| a.block_id).unwrap_or_default();
+        // Taken down before it was asked.
+        if ASKING.lock().get(&site) != Some(&id) {
+            return;
+        }
         let headline = format!("{agent} changed your password on {origin}: save the new one?");
-        let request = use_request(&agent, agent_pane, &origin, "it typed the new password into the site's form");
         let (ended, _) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
+        // Taken down for a newer change or a form that came back: this one has no answer to record.
+        if !settle(&site, &id) {
+            return;
+        }
         if !matches!(ended, Ended::Once) {
             let l = Line { entry_id: &row.id, label: &row.label, actor: &agent, action: ASKED, target: &origin, outcome: ended.outcome(), reason: "" };
             crate::backend::vault::record_line(&state.identity_store, l);

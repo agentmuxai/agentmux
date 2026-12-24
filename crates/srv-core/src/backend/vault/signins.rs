@@ -492,13 +492,15 @@ pub fn save(store: &Store, s: &Space, username: &str, password: &str) -> Result<
 }
 
 /// What a save from a page did, so the person's Undo can reverse it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
     pub id: String,
     /// The save made the entry (Undo removes it); otherwise it changed an entry that was there.
     pub created: bool,
     /// The version that holds the password a save replaced (Undo puts it back); `None` when nothing was replaced.
     pub replaced_seq: Option<i64>,
+    /// The entry as the save left it: what [`undo_if_unchanged`] holds it to.
+    pub wrote: Option<Box<VaultRow>>,
 }
 
 fn newest_version(store: &Store, id: &str) -> Option<i64> {
@@ -510,11 +512,25 @@ pub fn save_undoable(store: &Store, s: &Space, username: &str, password: &str) -
     let before = held(store, s)?.into_iter().find(|r| fields_of(r).get(USERNAME).map(String::as_str).unwrap_or("") == username);
     let newest_before = before.as_ref().and_then(|r| newest_version(store, &r.id));
     let id = save(store, s, username, password)?;
+    // Unread, it is not undone unasked; the save itself has happened.
+    let wrote = store.vault_get(&id).ok().flatten().map(Box::new);
     if before.is_none() {
-        return Ok(Saved { id, created: true, replaced_seq: None });
+        return Ok(Saved { id, created: true, replaced_seq: None, wrote });
     }
     let newest = newest_version(store, &id);
-    Ok(Saved { replaced_seq: newest.filter(|n| Some(*n) != newest_before), id, created: false })
+    Ok(Saved { replaced_seq: newest.filter(|n| Some(*n) != newest_before), id, created: false, wrote })
+}
+
+/// [`undo_saved`] for when nobody asked for it: only while the entry's secret is the one the save wrote, and an entry
+/// the save made only while nothing about it was edited. An edit since has the newer word. `false`, with nothing
+/// changed, then.
+pub fn undo_if_unchanged(store: &Store, saved: &Saved) -> Result<bool, String> {
+    let Some(row) = store.vault_get(&saved.id).map_err(|e| e.to_string())? else { return Ok(false) };
+    let untouched = |w: &VaultRow| w.label == row.label && w.fields == row.fields && w.tags == row.tags;
+    if !saved.wrote.as_deref().is_some_and(|w| w.sealed == row.sealed && (!saved.created || untouched(w))) {
+        return Ok(false);
+    }
+    undo_saved(store, saved).map(|()| true)
 }
 
 /// Reverses [`save_undoable`]: an entry the save made goes (it is gone already when it was), and a password the save replaced comes back.
