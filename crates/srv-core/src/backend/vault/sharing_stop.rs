@@ -5,9 +5,9 @@
 //! a shared Vault and does not take it again by itself. Nothing is sent: the other members hold what they hold, and a person who
 //! wants this machine out of the Vault there removes it as any machine is removed.
 //!
-//! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry no other
-//!   machine now in the Vault is known to have as it is here is not a copy: it stays, and so does one with a later record in the
-//!   log that has not reached the Vault here, one with a value beside it that is only here (kept by a conflict, or waiting from a
+//! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry is a copy
+//!   only when the machine that made the Vault, still in it, wrote it as it is here: that machine's own stop keeps its entries.
+//!   Any other stays, and so does one with a later record in the log that has not reached the Vault here, one with a value beside it that is only here (kept by a conflict, or waiting from a
 //!   rotation or a password change), and one added or changed while syncing stops. The Vault then stays on this computer
 //!   with what it kept, not shared and with the same agents as before. Nothing is moved, so nothing kept reaches another machine
 //!   or more agents. A machine back after being away longer than removals are kept for does not know what the others still
@@ -27,7 +27,7 @@ use super::sharing_remove;
 use super::sync_record::Profiles;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::forget::forget_collection;
-use crate::backend::user_sync::{away, declined, floor, log};
+use crate::backend::user_sync::{away, declined, log};
 use crate::backend::user_sync::within::{within, Identity};
 
 /// What stopping did.
@@ -37,7 +37,7 @@ pub struct Stopped {
     pub role: Role,
     /// The copy here was deleted (a Vault that arrived), with this many entries.
     pub entries_deleted: Option<usize>,
-    /// Entries of that Vault no other machine is known to have, kept where they were.
+    /// Entries of that Vault no other machine is sure to keep, kept where they were.
     pub entries_kept: usize,
 }
 
@@ -94,12 +94,11 @@ fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str,
     Ok(held.into_iter().map(|(id, hash)| (id.clone(), Some(hash.clone()))).collect())
 }
 
-/// Which of `entries` (id, the hash of what it holds now) of `collection` none of the machines now in it, other than this
-/// one (`me`), is known to have as they are here: changed since it was last written or taken, never written into the log,
-/// or written by a machine that is none of them and not said to be held by any of them. What a removal that has not been
-/// taken yet covers is not one, unless it was changed here since. Content is compared, never times: the machines' clocks
-/// need not agree. Nor is one with a later record that the log holds and the Vault here does not yet: what is here may be
-/// nowhere else.
+/// Which of `entries` (id, the hash of what it holds now) of `collection` are not sure to be kept by a machine other than this
+/// one (`me`): changed since it was last written or taken, never written into the log, or not written as it is here by the
+/// machine that made the Vault, while that one is still in it: that machine's stop keeps its entries. Content is compared,
+/// never times: the machines' clocks need not agree. Nor is one that was deleted elsewhere and is still here, or one with a
+/// later record that the log holds and the Vault here does not yet: what is here may be nowhere else.
 fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64) -> rusqlite::Result<Vec<String>> {
     super::sync_capture::init(conn)?;
     // Back after being away, this machine does not know what the others still have.
@@ -107,8 +106,7 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
         return Ok(entries.iter().map(|(id, _)| id.clone()).collect());
     }
     let waiting = away::pending(conn, collection)?;
-    let others: Vec<String> = sharing_remove::machines(conn, collection).into_iter().map(|m| m.id).filter(|id| id != me).collect();
-    let held = floor::held_by_peers(conn, collection, &others)?;
+    let maker = sharing_remove::maker(conn, collection).filter(|maker| maker != me && sharing_remove::machines(conn, collection).iter().any(|m| m.id == *maker));
     let mut out = Vec::new();
     for (id, now) in entries {
         let seen: Option<(String, String)> = conn
@@ -116,8 +114,7 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
             .optional()?;
         let has_it = match seen {
             Some((record, hash)) if now.as_deref() == Some(hash.as_str()) && !waiting.contains(&record) => match log::current(conn, collection, &record)? {
-                Some(c) if c.header.tombstone => true,
-                Some(c) => !super::sync_capture::not_taken(conn, collection, &record)? && (others.contains(&c.header.origin) || c.header.seq <= held.get(&c.header.origin).copied().unwrap_or(0)),
+                Some(c) => !c.header.tombstone && !super::sync_capture::not_taken(conn, collection, &record)? && maker.as_deref() == Some(c.header.origin.as_str()),
                 None => false,
             },
             _ => false,
@@ -167,7 +164,7 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
             deleted += 1;
         } else {
             let label = store.vault_get_any(&id).map_err(fail)?.map(|r| r.label).unwrap_or_default();
-            super::record(store, &id, &label, super::PERSON, "kept on this computer", "no other computer is known to have all of it: its Vault stays here, not shared", "done");
+            super::record(store, &id, &label, super::PERSON, "kept on this computer", "no other computer is sure to keep all of it: its Vault stays here, not shared", "done");
             kept += 1;
         }
     }

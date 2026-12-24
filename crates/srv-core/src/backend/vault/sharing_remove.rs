@@ -55,6 +55,15 @@ pub fn machines(conn: &Connection, collection: &str) -> Vec<Machine> {
     state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| Machine { id: m.id.clone(), name: clean_label(&m.sealed_label) }).collect()
 }
 
+/// The machine that made the shared Vault `collection`, whether or not it is still in it.
+pub fn maker(conn: &Connection, collection: &str) -> Option<String> {
+    let chain = chain_store::load(conn, collection).ok()??;
+    match &chain.entries.first()?.change {
+        Change::Found { member, .. } => Some(member.id.clone()),
+        _ => None,
+    }
+}
+
 /// Whether this machine (`me`) was a member of the shared Vault `collection` and has been removed from it.
 pub fn was_removed(conn: &Connection, collection: &str, me: &str) -> bool {
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return false };

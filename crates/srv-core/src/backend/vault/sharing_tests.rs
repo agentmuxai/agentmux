@@ -777,8 +777,6 @@ fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     for _ in 0..2 {
         assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     }
-    let said = crate::backend::user_sync::floor::held_by_peers(&b.store.conn().lock().unwrap(), &collection, std::slice::from_ref(&c.id)).unwrap();
-    assert!(said.get(&b.id).is_some_and(|seq| *seq > 0), "c has said it holds what b wrote: {said:?}");
     sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
 
     let stopped = stop(&b, &on_b, NOW + 4).unwrap();
