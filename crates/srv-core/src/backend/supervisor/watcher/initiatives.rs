@@ -12,15 +12,17 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use crate::backend::agent_state::{self, AgentState};
 use crate::backend::blockcontroller::core::broadcast_block_update;
 use crate::backend::obj::{self, Block};
 use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+use crate::backend::storage::store::Store;
 
 use super::super::control::{self, Mute, Rank};
 use super::super::initiative::{self, Finding, Initiative, InitiativeState, LookClock};
 use super::super::initiative_judge::{self, Said};
 use super::super::settings::{self, SupervisorSettings};
-use super::super::{caps, judge, send_gate, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, META_INITIATIVES};
+use super::super::{caps, judge, pacing, send_gate, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, SupervisorStatus, META_INITIATIVES};
 use super::{turn_active, Supervisor};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -52,6 +54,19 @@ fn agent_of(block: &Block) -> String {
 /// The person switched this agent's Supervisor off: its initiatives are silent too.
 fn person_off(block: &Block) -> bool {
     control::mode_rank(&block.meta) == Some(Rank::Person) && SupervisorMode::from_meta(&block.meta) == SupervisorMode::Off
+}
+
+/// Whether a note can reach the agent in the pane: it is registered for delivery and its process has not ended.
+fn can_be_told(mstore: &Store, block_id: &str) -> bool {
+    crate::backend::worker_notes::note_target(block_id).is_some()
+        && !matches!(agent_state::current_state(mstore, block_id), Some(AgentState::Stopped | AgentState::Error))
+}
+
+/// The call a finding came from: one about the aims alone, or a verdict's, which may have continued the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Call {
+    Alone,
+    Verdict { continued: bool },
 }
 
 impl Supervisor {
@@ -142,6 +157,10 @@ impl Supervisor {
         if super::wanted_stopped(block) {
             return Some("it is stopped");
         }
+        // With nobody to tell there is nothing to pay a judge for, and a stopped agent is not started for an aim.
+        if !can_be_told(&self.mstore, block_id) {
+            return Some("it is not running");
+        }
         let ended = self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied();
         if initiative::clock(&self.mstore, agent_id).stopped || super::super::stopped_by_user(block_id) || ended.is_some_and(|at| super::super::stopped_since(block_id, at)) {
             return Some("the person stopped it");
@@ -179,6 +198,7 @@ impl Supervisor {
     pub(super) async fn look_at_aims(self: &Arc<Self>, block_id: &str, busy: bool) {
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
+        let seen = self.generation_of(block_id);
         let Some(block) = self.block(block_id) else { return };
         let agent_id = agent_of(&block);
         if agent_id.is_empty() || !settings::enabled() {
@@ -188,7 +208,8 @@ impl Supervisor {
         let all = initiative::list(&self.mstore, &agent_id);
         let live: Vec<Initiative> = all.iter().filter(|i| i.live(now_ms)).cloned().collect();
         // A judgement waiting for this pane asks about them itself.
-        if live.is_empty() || SupervisorState::from_meta(&block.meta).is_some_and(|s| s.look_at_ms > 0) {
+        let run = SupervisorState::from_meta(&block.meta);
+        if live.is_empty() || run.as_ref().is_some_and(|s| s.look_at_ms > 0) {
             return;
         }
         let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
@@ -217,36 +238,57 @@ impl Supervisor {
         let listed: Vec<&Initiative> = live.iter().collect();
         let prompt = initiative_judge::prompt(&initiative_judge::material(&listed), &activity.text, idle_minutes, asking);
         let turn = judge::Turn::look(SupervisorMode::Steady, &prompt, listed.len());
-        let generation = self.next_generation(block_id);
-        let Some((judged, why_not, _)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
+        // A turn that ended, or a change made, while the judge was found has the pane now: the look does not overtake it.
+        let Some(generation) = self.next_generation_if(block_id, seen) else {
+            return caps::give_back(&self.mstore, &self.budget, ticket);
+        };
+        // A turn the fleet budget stopped waits for room, and this look takes its generation: the wait is armed again.
+        if run.is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED)) {
+            self.retry_when_budget_frees(block_id, generation, None);
+        }
+        let Some((judged, why_not, generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
         let now_ms = now();
+        // Read again: a turn that ran during the call has written it.
+        let mut clock = initiative::clock(&self.mstore, &agent_id);
         clock.took(now_ms, day);
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
         let Some(judged) = judged else {
             return self.log_aims(block_id, "aims", &why_not);
         };
-        if self.moved_on(block_id, &block) {
+        // While the judge read the conversation, a turn ended or the person or an agent changed the Supervisor here.
+        if !self.is_current(block_id, generation) || self.moved_on(block_id, &block) {
             return;
         }
-        let may_send = !turn_active(block_id) && !super::super::stopped_by_user(block_id);
-        self.take_findings(block_id, &agent_id, &live, &judged.aims, now_ms, may_send).await;
+        self.take_findings(block_id, &agent_id, &live, &judged.aims, now_ms, Call::Alone).await;
     }
 
     /// The verdict's call has said something about the aims asked beside it.
     pub(super) async fn take_beside(&self, block: &Block, asked: &[Initiative], said: &[Said], may_send: bool) {
-        if asked.is_empty() {
+        // No verdict, or one that left the aims out, is no look at them.
+        if asked.is_empty() || said.is_empty() {
             return;
         }
         let (agent_id, now_ms) = (agent_of(block), now());
         let mut clock = initiative::clock(&self.mstore, &agent_id);
         clock.looked(now_ms);
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
-        self.take_findings(&block.oid, &agent_id, asked, said, now_ms, may_send).await;
+        self.take_findings(&block.oid, &agent_id, asked, said, now_ms, Call::Verdict { continued: !may_send }).await;
     }
 
-    /// Keep what a look said and send the reminder it calls for: at most one a look. `may_send` is false where the pane
-    /// gets another note now, or must not be started.
-    async fn take_findings(&self, block_id: &str, agent_id: &str, asked: &[Initiative], said: &[Said], now_ms: u64, may_send: bool) {
+    /// Whether a reminder may go now: what is free to know is asked again, since a judge call takes a while and a verdict's
+    /// was not asked any of it.
+    fn may_speak(&self, block_id: &str, agent_id: &str) -> bool {
+        let Some(block) = self.block(block_id) else { return false };
+        let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
+        let why = self.aims_blocker(&block, agent_id, now(), quiet);
+        if let Some(why) = why {
+            tracing::debug!(target: "supervisor", agent = %agent_id, why, "supervisor: no reminder of its initiatives now");
+        }
+        why.is_none()
+    }
+
+    /// Keep what a look said and send the reminder it calls for: at most one a look, and none beside a continuation.
+    async fn take_findings(&self, block_id: &str, agent_id: &str, asked: &[Initiative], said: &[Said], now_ms: u64, call: Call) {
         // Read again: the person or an agent may have changed them while the judge read the old words.
         let current = initiative::list(&self.mstore, agent_id);
         let mut found: Vec<Initiative> = Vec::new();
@@ -269,7 +311,7 @@ impl Supervisor {
             .filter(|(_, i)| i.finding == Some(Finding::Slipped) && i.may_remind(now_ms))
             .min_by_key(|(_, i)| i.reminded_at_ms)
             .map(|(at, _)| at);
-        if let Some(at) = remind.filter(|_| may_send) {
+        if let Some(at) = remind.filter(|_| call != Call::Verdict { continued: true } && self.may_speak(block_id, agent_id)) {
             if self.send_reminder(block_id, found[at].reminder()).await {
                 found[at].note_reminded(now_ms);
                 self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why));

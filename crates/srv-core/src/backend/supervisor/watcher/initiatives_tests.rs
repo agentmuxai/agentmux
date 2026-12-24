@@ -14,10 +14,11 @@ use crate::backend::storage::store::Store;
 use crate::backend::supervisor::control::{self, Mute, Rank, SetBy};
 use crate::backend::supervisor::initiative::{self, Change, Finding};
 use crate::backend::supervisor::initiative_judge::Said;
-use crate::backend::supervisor::settings::{self, SupervisorSettings};
-use crate::backend::supervisor::{META_INITIATIVES, META_MODE};
+use crate::backend::supervisor::settings::{self, JudgeChoice, JudgeSettings, SupervisorSettings};
+use crate::backend::supervisor::{SupervisorMode, META_INITIATIVES, META_MODE};
 
 use super::super::{for_test, Supervisor};
+use super::{set_wake_source, Call};
 
 const HOUR: u64 = 60 * 60_000;
 
@@ -36,6 +37,8 @@ fn idle(agent: &str) -> (Arc<Store>, Arc<Supervisor>, String) {
     sup.filestore.make_file(&block.oid, "output", FileMeta::new(), FileOpts::default()).unwrap();
     sup.filestore.append_data(&block.oid, "output", format!("{line}\n").as_bytes()).unwrap();
     sup.turn_ended.lock().unwrap().insert(block.oid.clone(), 1);
+    // Running and reachable: notes are addressed to the registered pane.
+    crate::backend::reactive::get_global_handler().register_agent(agent, &block.oid, None).unwrap();
     (store, sup, block.oid)
 }
 
@@ -61,6 +64,92 @@ fn slipped() -> Vec<Said> {
 
 fn reminders(sup: &Supervisor) -> usize {
     sup.sent_reminders.lock().unwrap().len()
+}
+
+/// Whether a whole request has arrived: its headers, and the body they announce.
+fn whole(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else { return false };
+    let length = head.lines().filter_map(|l| l.split_once(':')).find(|(k, _)| k.eq_ignore_ascii_case("content-length"));
+    body.len() >= length.and_then(|(_, v)| v.trim().parse::<usize>().ok()).unwrap_or(0)
+}
+
+/// A judge on this computer that does `during` while it is asked, then says the first aim has slipped.
+async fn judge_that(during: impl std::future::Future<Output = ()> + Send + 'static) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
+        while !whole(&request) {
+            match stream.read(&mut chunk).await.unwrap() {
+                0 => break,
+                n => request.extend_from_slice(&chunk[..n]),
+            }
+        }
+        during.await;
+        let body = json!({ "choices": [{ "message": { "content": "ANSWER: 1=slipped: nothing has looked at it." } }] }).to_string();
+        let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        stream.write_all(answer.as_bytes()).await.unwrap();
+        stream.shutdown().await.ok();
+    });
+    settings::set_settings_for_test(SupervisorSettings::default());
+    settings::set_judge_for_test(JudgeSettings { choice: JudgeChoice::Local, route: String::new(), model: "m".to_string(), local: base, others: false });
+}
+
+#[tokio::test]
+async fn what_changes_while_the_judge_reads_stops_the_reminder() {
+    for case in ["nothing", "muted", "switched off", "a turn ended"] {
+        let agent = format!("agent-during-{}", case.replace(' ', "-"));
+        let (store, sup, pane) = idle(&agent);
+        aim(&store, &agent, "Nightly build");
+        let (during, id) = (sup.clone(), pane.clone());
+        judge_that(async move {
+            match case {
+                "muted" => {
+                    let person = SetBy { rank: Rank::Person, by: String::new(), at_ms: 1 };
+                    during.mute(&id, 30, &person, "").unwrap();
+                }
+                "switched off" => during.set_mode(&id, SupervisorMode::Off).await.unwrap(),
+                "a turn ended" => {
+                    during.new_generation_for_test(&id);
+                }
+                _ => {}
+            }
+        })
+        .await;
+        sup.look_at_aims(&pane, false).await;
+        assert_eq!(initiative::clock(&store, &agent).looks, 1, "{case}: the judge was asked");
+        assert_eq!(reminders(&sup), usize::from(case == "nothing"), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_verdict_that_left_the_aims_out_is_not_a_look_at_them() {
+    let (store, sup, pane) = idle("agent-silent-verdict");
+    aim(&store, "agent-silent-verdict", "Nightly build");
+    let asked = initiative::list(&store, "agent-silent-verdict");
+    sup.take_beside(&block(&store, &pane), &asked, &[], true).await;
+    assert_eq!(initiative::clock(&store, "agent-silent-verdict"), Default::default());
+    sup.take_beside(&block(&store, &pane), &asked, &slipped(), true).await;
+    assert!(initiative::clock(&store, "agent-silent-verdict").last_look_ms > 0);
+    assert_eq!(reminders(&sup), 1);
+}
+
+#[test]
+fn a_wake_up_soon_or_an_ended_process_stops_a_look() {
+    let (store, sup, pane) = idle("agent-wakes-soon");
+    let now = agentmux_common::time::now_ms_u64();
+    let why = |sup: &Supervisor| sup.aims_blocker(&block(&store, &pane), "agent-wakes-soon", now, 60);
+    crate::backend::reactive::get_global_handler().unregister_block(&pane);
+    assert_eq!(why(&sup), Some("it is not running"));
+    crate::backend::reactive::get_global_handler().register_agent("agent-wakes-soon", &pane, None).unwrap();
+    assert_eq!(why(&sup), None);
+    // The source is the process's: it names this test's agent alone.
+    set_wake_source(Arc::new(|agent: &str, now_ms: u64| (agent == "agent-wakes-soon").then_some(now_ms + 30 * 60_000)));
+    assert_eq!(why(&sup), Some("it has a wake-up coming"));
+    assert_eq!(sup.aims_blocker(&block(&store, &pane), "agent-wakes-soon", now, 10), None, "one past the next quiet time does not count");
 }
 
 #[tokio::test]
@@ -122,8 +211,8 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     let (store, sup, pane) = idle("agent-remind");
     aim(&store, "agent-remind", "Nightly build");
     let asked = initiative::list(&store, "agent-remind");
-    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 10 * HOUR, true).await;
-    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 20 * HOUR, true).await;
+    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 10 * HOUR, Call::Alone).await;
+    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 20 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 1, "no turn in between");
     assert!(sup.sent_reminders.lock().unwrap()[0].1.contains("Initiative \"Nightly build\" (set by your lead, builder): nothing has looked at the build."));
     assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": true }));
@@ -135,7 +224,7 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     let after = initiative::list(&store, "agent-remind");
     assert_eq!((after[0].ran_since_reminder, after[0].unproductive), (true, 1), "its turn did no work");
     assert_eq!(block(&store, &pane).meta[META_INITIATIVES]["slipped"], json!(false));
-    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 30 * HOUR, true).await;
+    sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 30 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 2);
 }
 
@@ -146,10 +235,10 @@ async fn nothing_is_sent_beside_another_note_and_one_reminder_a_look() {
     aim(&store, "agent-two", "Second");
     let asked = initiative::list(&store, "agent-two");
     let both: Vec<Said> = [1, 2].iter().map(|n| Said { number: *n, finding: Finding::Slipped, why: String::new() }).collect();
-    sup.take_findings(&pane, "agent-two", &asked, &both, 10 * HOUR, false).await;
+    sup.take_findings(&pane, "agent-two", &asked, &both, 10 * HOUR, Call::Verdict { continued: true }).await;
     assert_eq!(reminders(&sup), 0);
     assert_eq!(initiative::list(&store, "agent-two")[0].finding, Some(Finding::Slipped), "what was found is kept");
-    sup.take_findings(&pane, "agent-two", &asked, &both, 11 * HOUR, true).await;
+    sup.take_findings(&pane, "agent-two", &asked, &both, 11 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 1);
 }
 
@@ -174,7 +263,7 @@ async fn words_changed_while_the_judge_read_them_get_no_finding() {
     let asked = initiative::list(&store, "agent-edited");
     let change = Change { aim: Some("Something else.".to_string()), ..Change::default() };
     initiative::change(&store, "agent-edited", &id, &SetBy { rank: Rank::Person, by: String::new(), at_ms: 2 }, change).unwrap();
-    sup.take_findings(&pane, "agent-edited", &asked, &slipped(), 10 * HOUR, true).await;
+    sup.take_findings(&pane, "agent-edited", &asked, &slipped(), 10 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 0);
     assert_eq!(initiative::list(&store, "agent-edited")[0].finding, None);
 }

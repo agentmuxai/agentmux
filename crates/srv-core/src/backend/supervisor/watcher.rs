@@ -344,6 +344,21 @@ impl Supervisor {
         *n
     }
 
+    /// The pane's generation as it is now; 0 when nothing has taken it.
+    fn generation_of(&self, block_id: &str) -> u64 {
+        self.generations.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0)
+    }
+
+    /// The next generation, only while the pane is still at `seen`: what was asked for since then is not overtaken.
+    fn next_generation_if(&self, block_id: &str, seen: u64) -> Option<u64> {
+        let mut g = self.generations.lock().unwrap_or_else(|e| e.into_inner());
+        let n = g.entry(block_id.to_string()).or_insert(0);
+        (*n == seen).then(|| {
+            *n += 1;
+            *n
+        })
+    }
+
     fn is_current(&self, block_id: &str, generation: u64) -> bool {
         self.generations.lock().unwrap_or_else(|e| e.into_inner()).get(block_id) == Some(&generation)
     }
