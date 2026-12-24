@@ -1881,7 +1881,7 @@ fn every_answer_three_computers_are_offered_is_taken_when_one_removed_both_other
 fn once_answered_with_two_computers_the_one_answered_out_is_named_as_maybe_still_asking() {
     let computers = two_apart_asked();
     let ((a, on_a), (b, on_b)) = (&computers[0], &computers[1]);
-    let collection = sharing::get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    let collection = get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
     say(a, on_a, &[b], NOW + 4).unwrap();
     let may_ask = shown(a, on_a).answered.expect("something left to say").may_ask.expect("b may still ask");
     assert!(!may_ask.maker, "a made the Vault, b did not");
@@ -1927,7 +1927,7 @@ fn what_the_computer_that_made_the_vault_wrote_stays_after_it_stopped_and_delete
 fn a_vault_this_computer_is_alone_in_does_not_say_in_sync() {
     let computers = two_apart_asked();
     let ((a, on_a), (b, _)) = (&computers[0], &computers[1]);
-    let collection = sharing::get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    let collection = get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
     status::note(&collection, &b.id, agentmux_common::time::now_ms(), &Ended::Paused, 0);
     say(a, on_a, &[b], NOW + 4).unwrap();
     assert_ne!(shown(a, on_a).sync.map(|line| line.state).as_deref(), Some("in_sync"));
