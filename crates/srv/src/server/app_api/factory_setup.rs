@@ -194,6 +194,11 @@ fn step(name: &str, detail: impl Into<String>) -> Value {
     json!({ "step": name, "ok": true, "detail": detail.into() })
 }
 
+/// `n` of `noun`, with the noun agreeing.
+fn counted(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 fn event(actor: &Actor, kind: &str, body: String, detail: Value, now: i64) -> BoardEvent {
     BoardEvent {
         at: now,
@@ -258,12 +263,12 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     store.factory_record_put(&record).map_err(|e| undo_board(e.to_string()))?;
 
     let summary = format!(
-        "Made by {}: board {}, {} stages, {} gates, {} seats suggested",
+        "Made by {}: board {}, {}, {}, {} suggested",
         actor.name,
         board.slug,
-        plan.stages.len(),
-        plan.gates.len(),
-        if staff == "none" { 0 } else { plan.workers.len() }
+        counted(plan.stages.len(), "stage"),
+        counted(plan.gates.len(), "gate"),
+        counted(if staff == "none" { 0 } else { plan.workers.len() }, "seat")
     );
     let change_id = uuid::Uuid::new_v4().to_string();
     let change = FactoryChange {
@@ -290,9 +295,9 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     let steps = vec![
         step("validate", "the plan passed every rule"),
         step("board", format!("made the board {}", board.slug)),
-        step("stages", format!("set {} stages", plan.stages.len())),
-        step("record", format!("wrote the factory record ({} gates)", plan.gates.len())),
-        step("staffing", if staff == "none" { "none requested".to_string() } else { format!("{} seats suggested, none created", staffing.len()) }),
+        step("stages", format!("set {}", counted(plan.stages.len(), "stage"))),
+        step("record", format!("wrote the factory record ({})", counted(plan.gates.len(), "gate"))),
+        step("staffing", if staff == "none" { "none requested".to_string() } else { format!("{} suggested, none created", counted(staffing.len(), "seat")) }),
     ];
     tracing::info!(target: "workqueue", actor = %actor.name, board = %board.slug, template = %template_id, "factory created");
     Ok(json!({
