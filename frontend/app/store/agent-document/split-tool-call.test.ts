@@ -72,6 +72,19 @@ describe("a tool call split from its result", () => {
         expect(r.state.nodeIndexById).toEqual(new Map([["t1", 0]]));
     });
 
+    it("is named from a call found above, and takes the call's place when that page loads", () => {
+        const lines = [call("a", "Read", { file_path: "/a/one.ts" }), call("b", "Bash", { command: "ls" }), result("b"), result("a")];
+        const newest = load(initialState(), [lines[3]]).state;
+        const named = update(newest, { type: "ToolCallsFound", calls: tools(parse([lines[0]])) }).state;
+
+        expect(shown(named.nodes)).toEqual(shown(parse([lines[0], lines[3]])));
+        // Nothing to name: the same document.
+        expect(update(named, { type: "ToolCallsFound", calls: tools(parse([lines[1]])) }).state).toBe(named);
+
+        const all = load(named, lines.slice(0, 3)).state;
+        expect(shown(all.nodes)).toEqual(shown(parse(lines)));
+    });
+
     it("keeps its name when the result arrives on the live stream after history", () => {
         const history = load(initialState(), [read[0]]).state;
         const [nameless] = parse([read[1]]);

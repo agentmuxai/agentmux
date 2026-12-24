@@ -46,6 +46,7 @@ import { endHistoryLoad } from "@/app/store/agent-document-store";
 import { logAgentOpenRest, markAgentOpen } from "../open-trace";
 import { hiddenFill } from "./hidden-fill";
 import { linesBytes, planFill, runHistoryFill } from "./history-fill";
+import { findEarlierCalls, type EarlierLines } from "./call-lookback";
 import { HUGE_TRANSCRIPT_BYTES, OPEN_TAIL_BYTES, readOpenTail, startsAtTurn, type OpenTailResult } from "./open-tail";
 import type { RemotePage, RemotePaneSource } from "../remote-pane-source";
 
@@ -320,6 +321,37 @@ function parseOptsAt(opts: UseHistoryPaginationOptions, resp: { stream?: string;
     };
 }
 
+/** The lines just below line `before` of what this pane reads from, for a tool's call that a read started under. */
+async function linesBelow(opts: UseHistoryPaginationOptions, gen: string | undefined, before: number, max: number): Promise<EarlierLines | null> {
+    if (opts.remote) {
+        const page = await opts.remote.older(before, max);
+        return page && { lines: page.lines, from: page.from_line };
+    }
+    const offset = Math.max(0, before - max);
+    const resp = await RpcApi.BlockfileReadRangeCommand(TabRpcClient, {
+        block_id: opts.blockId,
+        filename: "output",
+        offset,
+        limit: before - offset,
+        ...(gen ? { expect_gen: gen } : {}),
+    }, { timeout: 15000 });
+    return resp.gen_mismatch ? null : { lines: resp.lines ?? [], from: offset };
+}
+
+/** Names the rows of a read that started under their calls (call-lookback.ts). Adds no rows and moves no offset. */
+function nameRowsFromBelow(opts: UseHistoryPaginationOptions, s: HistoryState, nodes: ParsedHistory["nodes"], readStart: number, gen?: string): void {
+    void findEarlierCalls(
+        nodes,
+        readStart,
+        (before, max) => (s.mounted ? linesBelow(opts, gen, before, max) : Promise.resolve(null)),
+        (lines) => parseHistoryLines(lines, opts.outputFormat(), opts.agentName?.()).nodes,
+    )
+        .then((calls) => {
+            if (s.mounted && calls.length > 0) batch(() => opts.model.dispatchDoc({ type: "ToolCallsFound", calls }));
+        })
+        .catch((err) => opts.log("history", `reading back for a tool's name failed: ${err?.message ?? String(err)}`, "warn"));
+}
+
 function exclusive<T>(s: HistoryState, fn: () => Promise<T>): Promise<T> {
     const p = s.pageChain.then(fn, fn);
     s.pageChain = p.catch(() => undefined);
@@ -418,6 +450,7 @@ async function fetchOlderPage(
 
     s.setHistoryOffset(readStart);
     s.gen = resp.gen;
+    nameRowsFromBelow(opts, s, newNodes, readStart, resp.gen);
     return { lines: lines.length, bytes: linesBytes(lines), nodes: newNodes.length, trimmed };
 }
 
@@ -490,6 +523,7 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
         s.setHistoryOffset(page.from_line);
         s.setHistoryTotal(next);
+        nameRowsFromBelow(opts, s, parsed.nodes, page.from_line);
         opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
         opts.onHistoryReady?.();
@@ -512,6 +546,7 @@ async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: Histor
         seedContextFromHistory(opts.model, parsed);
     }
     s.setHistoryOffset(page.from_line);
+    nameRowsFromBelow(opts, s, parsed.nodes, page.from_line);
     return { lines: page.lines.length, bytes: linesBytes(page.lines), nodes: parsed.nodes.length, trimmed: false };
 }
 
@@ -665,6 +700,7 @@ function paintFirstScreen(
                 (tail.start_line > 0 ? ` (${tail.start_line} older lines to fill)` : ""),
         );
         markAgentOpen(opts.blockId, "first_screen");
+        nameRowsFromBelow(opts, s, parsed.nodes, tail.start_line, tail.gen);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now(), historyDamaged: tail.history_damaged });
         opts.onHistoryReady?.();
 
@@ -877,6 +913,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     s.setHistoryOffset(clampedStart);
     s.gen = rangeResp.gen;
     s.setHistoryTotal(available);
+    nameRowsFromBelow(opts, s, nodes, readStart, rangeResp.gen);
     opts.log(
         "history",
         `v2 restore: ${nodes.length} nodes from lines [${clampedStart}, ${available})` +
@@ -1008,6 +1045,7 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             s.setHistoryOffset(offset);
             s.gen = rangeResp.gen;
             s.setHistoryTotal(available);
+            nameRowsFromBelow(opts, s, nodes, offset, rangeResp.gen);
 
             opts.log("history", `loaded ${nodes.length} of ${available} previous messages`);
             opts.model.dispatchPane({

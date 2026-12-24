@@ -43,6 +43,23 @@ export function withItsCall(held: ToolNode, update: ToolNode): ToolNode {
 }
 
 /**
+ * `state` with `calls`, read from lines above what it holds, named on their rows. A row stays where it is until the page
+ * with its call loads. `state` itself when no row needs one.
+ */
+export function nameFoundCalls(state: AgentDocumentState, calls: ToolNode[]): AgentDocumentState {
+    let nodes: DocumentNode[] | null = null;
+    for (const call of calls) {
+        const at = state.nodeIndexById.get(call.id);
+        const held = at === undefined ? undefined : state.nodes[at];
+        if (at === undefined || held?.type !== "tool") continue;
+        const named = withItsCall(call, held);
+        if (named === held) continue;
+        (nodes ??= state.nodes.slice())[at] = { ...named, callAbove: true };
+    }
+    return nodes ? { ...state, nodes } : state;
+}
+
+/**
  * Before `older` is put above `state`'s nodes: each call in it whose result is already in the document takes that result
  * and the place of the call, and the result's own node is dropped. Both are returned as given when there is none.
  */
@@ -55,7 +72,7 @@ export function rejoinSplitToolCalls(
         if (node.type !== "tool" || !UNFINISHED.has(node.status)) return node;
         const at = state.nodeIndexById.get(node.id);
         const held = at === undefined ? undefined : state.nodes[at];
-        if (!isResultWithoutCall(held)) return node;
+        if (held?.type !== "tool" || !(held.callAbove || isResultWithoutCall(held))) return node;
         taken.add(node.id);
         return joined(node, held);
     });
