@@ -192,6 +192,39 @@ fn s6_moves_chat_memberships_messages_and_board_lists() {
     assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-loap-2","naki"]"#));
 }
 
+/// A conversation that ended after S6 takes nothing back: the undo still succeeds and restores the rest. A membership
+/// or reaction cannot be written without the row it hangs from.
+#[test]
+fn s6_undo_skips_what_was_deleted_since_and_restores_the_rest() {
+    let fx = Fx::standard();
+    let objects = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    fx.exec(
+        &objects,
+        "INSERT INTO chat_conversation (id, kind, created) VALUES ('c1', 'dm', 1), ('c2', 'dm', 1);
+         INSERT INTO chat_member (conversation, kind, id, joined) VALUES ('c1', 'agent', 'loap-loap-2', 2), ('c2', 'agent', 'loap-loap-2', 2);
+         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);
+         INSERT INTO chat_reaction (message, emoji, kind, id, at) VALUES ('m1', 'ok', 'agent', 'loap-loap-2', 5);",
+    );
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+
+    let before = steps::before(&ctx, &a, Step::S6).unwrap();
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    fx.exec(
+        &objects,
+        "DELETE FROM chat_reaction WHERE message = 'm1';
+         DELETE FROM chat_message WHERE conversation = 'c1';
+         DELETE FROM chat_member WHERE conversation = 'c1';
+         DELETE FROM chat_conversation WHERE id = 'c1';",
+    );
+
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    let members = "SELECT group_concat(conversation || ':' || id, ',') FROM (SELECT conversation, id FROM chat_member ORDER BY conversation)";
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("c2:loap-loap-2"));
+    assert_eq!(query::<String>(&objects, "SELECT group_concat(id, ',') FROM chat_reaction").as_deref(), None);
+}
+
 /// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and
 /// its undo gives the old identity back, sealed.
 #[test]

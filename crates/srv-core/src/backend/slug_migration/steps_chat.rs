@@ -73,9 +73,11 @@ fn delete_member(c: &Connection, conversation: &str, id: &str) -> Result<usize, 
     c.execute("DELETE FROM chat_member WHERE conversation = ?1 AND kind = 'agent' AND id = ?2", [conversation, id]).map_err(err)
 }
 
+/// Nothing is written for a conversation that has ended since: `OR IGNORE` does not cover its foreign key.
 fn insert_member(c: &Connection, m: &Member, id: &str) -> Result<usize, String> {
     c.execute(
-        "INSERT OR IGNORE INTO chat_member (conversation, kind, id, name, role, joined, muted, read_seq, join_seq) VALUES (?1, 'agent', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT OR IGNORE INTO chat_member (conversation, kind, id, name, role, joined, muted, read_seq, join_seq)
+         SELECT ?1, 'agent', ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM chat_conversation WHERE id = ?1)",
         params![m.conversation, id, m.name, m.role, m.joined, m.muted, m.read_seq, m.join_seq],
     )
     .map_err(err)
@@ -85,8 +87,14 @@ fn delete_reaction(c: &Connection, r: &Reaction, id: &str) -> Result<usize, Stri
     c.execute("DELETE FROM chat_reaction WHERE message = ?1 AND emoji = ?2 AND kind = 'agent' AND id = ?3", [&r.message, &r.emoji, id]).map_err(err)
 }
 
+/// Nothing is written for a message that is gone, as for a membership above.
 fn insert_reaction(c: &Connection, r: &Reaction, id: &str) -> Result<usize, String> {
-    c.execute("INSERT OR IGNORE INTO chat_reaction (message, emoji, kind, id, at) VALUES (?1, ?2, 'agent', ?3, ?4)", params![r.message, r.emoji, id, r.at]).map_err(err)
+    c.execute(
+        "INSERT OR IGNORE INTO chat_reaction (message, emoji, kind, id, at)
+         SELECT ?1, ?2, 'agent', ?3, ?4 WHERE EXISTS (SELECT 1 FROM chat_message WHERE id = ?1)",
+        params![r.message, r.emoji, id, r.at],
+    )
+    .map_err(err)
 }
 
 /// The agent list `list` with the agent's old slug replaced, each name once.
