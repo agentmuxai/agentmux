@@ -509,6 +509,44 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(plain.placement).toBe("bottom-end");
     });
 
+    /** A panel's shell and body after a pass capped the body: the shell measures the cap until the cap is off. */
+    function capped(whole: number, cap: number) {
+        const shell = elementWithRect(makeRect(0, 0, 200, cap));
+        const body = document.createElement("div");
+        body.style.maxHeight = `${cap}px`;
+        shell.appendChild(body);
+        const height = () => (body.style.maxHeight ? cap : whole);
+        Object.defineProperty(shell, "offsetHeight", { get: height, configurable: true });
+        Object.defineProperty(shell, "scrollHeight", { get: height, configurable: true });
+        return { shell, body };
+    }
+    const lowRow = () => ({ anchor: makeRect(960, 640, 28, 28), containWithin: elementWithRect(makeRect(600, 0, 400, 780)), alignToAnchorSide: true });
+
+    it("opens above a row when the panel it had capped below it fits there whole", async () => {
+        const { shell, body } = capped(300, 60);
+        const res = await computeMenuPosition({ ...lowRow(), flipAbove: true }, shell);
+        expect(res.placement).toBe("top-end");
+        expect(at(res).top + 300).toBe(640 - 8);
+        expect(res.maxHeight).toBeGreaterThanOrEqual(300);
+        expect(body.style.maxHeight).toBe("60px");
+    });
+
+    it("holds a capped panel above its row by the height the room gives it, when the whole of it is taller", async () => {
+        const { shell } = capped(900, 632);
+        const res = await computeMenuPosition({ ...lowRow(), flipAbove: true }, shell);
+        expect(res.placement).toBe("top-end");
+        expect(res.height).toBe(res.maxHeight);
+        expect(at(res).top).toBeGreaterThanOrEqual(0);
+        expect(at(res).top + res.height!).toBe(640 - 8);
+    });
+
+    it("slides a capped panel up over its button to show it whole, rather than leave it in the sliver below", async () => {
+        const { shell } = capped(300, 60);
+        const res = await computeMenuPosition(lowRow(), shell);
+        expect(at(res).top + 300).toBe(776);
+        expect(res.maxHeight).toBe(300);
+    });
+
     it("picks the side by the anchor's centre", () => {
         const box = makeRect(0, 0, 400, 100);
         expect(placementBySide("bottom-start", makeRect(10, 0, 20, 20), box)).toBe("bottom-start");
