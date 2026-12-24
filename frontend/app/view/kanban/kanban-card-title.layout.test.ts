@@ -74,8 +74,7 @@ let m: Record<string, Measured> = {};
 /** How many lines a title has, as its height against a one-line title's. */
 const linesOf = (k: string) => Math.round(m[k].titleHeight / m["short420"].titleHeight);
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     m = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${WIDTHS.map(column).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,

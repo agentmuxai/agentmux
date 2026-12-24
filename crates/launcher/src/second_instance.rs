@@ -288,7 +288,7 @@ pub(crate) fn forward_open_new_window_or_log(data_dir: &std::path::Path, dir_has
 #[cfg(not(target_os = "windows"))]
 fn forward_for_second_instance(data_dir: &std::path::Path, dir_hash: &str) -> Option<ForwardError> {
     if !crate::autostart::second_instance_opens_window(&crate::launch_link::own_args()) {
-        log("login start: AgentMux is already running — exiting without opening a window");
+        log("login or service start: AgentMux is already running — exiting without opening a window");
         return None;
     }
     match forward_launch(data_dir, dir_hash) {

@@ -13,7 +13,7 @@ import { DualProviderLogo } from "@/element/DualProviderLogo";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { formatTimeAgo } from "@/util/format-time";
-import { parseRuntimeKind } from "@/util/runtime-kind";
+import { runtimeKindOfAgentType } from "@/util/runtime-kind";
 import clsx from "clsx";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
@@ -193,14 +193,8 @@ function RowBadges({ s }: { s: RowState }) {
                     <span class="agent-active-badge" aria-label={t("myAgentsList.active")} />
                 </Tooltip>
             </Show>
-            <Show when={parseRuntimeKind(row.agent_type) !== undefined}>
-                {/* size="tag" — same NATIVE/CONTAINER wording + white/
-                                                    yellow styling as AgentComposerStrip's runtime
-                                                    tag, so the badge reads as one consistent
-                                                    vocabulary instead of two ("Container" here vs.
-                                                    "CONTAINER" in the pane the row launches into). */}
-                <RuntimeBadge runtime={row.agent_type} size="tag" />
-            </Show>
+            {/* size="tag": the NATIVE / CONTAINER wording and colours of the pane the row launches into. */}
+            <RuntimeBadge runtime={runtimeKindOfAgentType(row.agent_type)} size="tag" />
             <Show when={row.seat}>
                 {(seat) => (
                     <>

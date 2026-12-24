@@ -94,6 +94,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
+      # No mold linker and no extra swap here, unlike ci-pr.yml's `rust` job: with them, runners of these jobs stopped
+      # answering and left no log (#52051). The cause is not found yet.
       - uses: Swatinem/rust-cache@v2
         with:
           # A PR restores; the nightly saves the build of the run's dependencies.
@@ -130,8 +132,11 @@ jobs:
       matrix:
         version: ["3.2a", "3.3a", "3.4", "latest"]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A cold build of srv-core's test binary does not fit in 20 minutes.
+    timeout-minutes: 45
     env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # Two compiler jobs is plenty for tmux's own few hundred files, and keeps the runner's memory for cargo.
       TMUX_BUILD_JOBS: 2
     steps:
@@ -157,6 +162,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
+      # No mold linker and no extra swap here, unlike ci-pr.yml's `rust` job: with them, runners of these jobs stopped
+      # answering and left no log (#52051). The cause is not found yet.
       - uses: Swatinem/rust-cache@v2
         with:
           # A PR restores; the nightly and a dispatch on main save (a PR's own copy can be read by no other ref).

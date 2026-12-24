@@ -37,6 +37,7 @@ vi.mock("@/app/store/agent-pane-state-store", () => ({
 }));
 vi.mock("@/log/render-trail", () => ({ trail: vi.fn() }));
 
+import { ownSendOf, renameOwnSend } from "../offline/own-send";
 import { SETTLE_WITHOUT_EVENT_MS, usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
 import type { PendingMessage } from "../../../agent-model/state";
 
@@ -98,6 +99,30 @@ describe("usePendingMessageAcceptance — onAccepted", () => {
             dispose();
         });
         expect(seenQueued).toEqual([true]);
+    });
+});
+
+describe("usePendingMessageAcceptance — what this window sent", () => {
+    const shot = { id: "a".repeat(64), name: "shot.png" };
+    const accept = (pending: Partial<PendingMessage>) => {
+        const t = setup([pending as PendingMessage]);
+        fire({ message_id: pending.id });
+        t.dispose();
+    };
+
+    it("keeps an accepted message as it was sent, under its row's id, and follows the row's new id", () => {
+        accept({ id: "m1", text: "deploy X", attachments: [shot] });
+        expect(ownSendOf(BLOCK_ID)).toEqual({ rowId: "m1", text: "deploy X", attachments: [shot] });
+        renameOwnSend(BLOCK_ID, "other", "node_L4_0");
+        expect(ownSendOf(BLOCK_ID)?.rowId).toBe("m1");
+        renameOwnSend(BLOCK_ID, "m1", "node_L4_0");
+        expect(ownSendOf(BLOCK_ID)?.rowId).toBe("node_L4_0");
+    });
+
+    it("is not replaced by a message sent again, which adds no row", () => {
+        accept({ id: "m2", text: "deploy Y" });
+        accept({ id: "m3", text: "[AgentMux] go on", system: true, resend: true });
+        expect(ownSendOf(BLOCK_ID)).toEqual({ rowId: "m2", text: "deploy Y" });
     });
 });
 
