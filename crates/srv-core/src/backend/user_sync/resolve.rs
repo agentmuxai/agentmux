@@ -246,8 +246,9 @@ impl<'a> Graph<'a> {
     }
 
     /// The chain: from the founding entry, at each place the entry that counts and leads to this machine's answer, then
-    /// the one of the earliest member, then the lower hash. And the members it leaves.
-    fn walk(&self, collection: &str, void: &BTreeSet<usize>, answers: &BTreeSet<usize>) -> (Vec<usize>, State) {
+    /// the one of the earliest member, then the lower hash. And the members it leaves. `unsigned` is an answer being tried
+    /// ([`tried`]), the one entry taken without a signature.
+    fn walk(&self, collection: &str, void: &BTreeSet<usize>, answers: &BTreeSet<usize>, unsigned: Option<&Entry>) -> (Vec<usize>, State) {
         let n = self.entries.len();
         let mut children = vec![Vec::new(); n];
         for i in 0..n {
@@ -274,7 +275,9 @@ impl<'a> Graph<'a> {
                 .filter(|c| !void.contains(c))
                 .filter_map(|c| {
                     let mut after = state.clone();
-                    after.apply(self.entries[c]).ok().map(|()| (c, after))
+                    let entry = self.entries[c];
+                    let took = if unsigned == Some(entry) { after.apply_unsigned(entry) } else { after.apply(entry) };
+                    took.ok().map(|()| (c, after))
                 })
                 .min_by_key(|(c, _)| (!leads_to_answer[*c], state.joined.get(&self.entries[*c].signer).copied().unwrap_or(u64::MAX), &self.hashes[*c]));
             let Some((c, after)) = next else { return (chain, state) };
@@ -365,8 +368,21 @@ impl<'a> Graph<'a> {
 /// What `entries` come to on the machine `me`. The first of them is the founding entry; the order of the rest does not
 /// matter. Each is one the chain store has checked.
 pub fn resolve(collection: &str, entries: &[Entry], me: &str) -> Verdict {
+    worked_out(collection, entries, me, None).0
+}
+
+/// What `entries` would come to with `answer` too, an answer of `me`'s that is being tried and is not signed: the members
+/// left and what is still asked. `None` when the answer would not be in the chain. Nothing of this is stored.
+pub(super) fn tried(collection: &str, entries: &[Entry], me: &str, answer: &Entry) -> Option<(State, Vec<Question>)> {
+    let held: Vec<Entry> = entries.iter().chain([answer]).cloned().collect();
+    let (verdict, state) = worked_out(collection, &held, me, Some(answer));
+    verdict.chain.filter(|chain| chain.contains(answer)).map(|_| (state, verdict.questions))
+}
+
+/// [`resolve`], with the members its chain leaves.
+fn worked_out(collection: &str, entries: &[Entry], me: &str, unsigned: Option<&Entry>) -> (Verdict, State) {
     if entries.len() > MAX_HELD {
-        return Verdict { too_many: true, ..Verdict::default() };
+        return (Verdict { too_many: true, ..Verdict::default() }, State::empty(collection));
     }
     let mut graph = Graph::new(collection, entries);
     let answers = graph.own_answers(me);
@@ -376,14 +392,14 @@ pub fn resolve(collection: &str, entries: &[Entry], me: &str) -> Verdict {
     let strikers: BTreeSet<usize> = standing.iter().chain(disputed.iter().flatten()).copied().collect();
     let mut void = graph.struck_by(&strikers);
     void.extend(&ruled);
-    let (chain, state) = graph.walk(collection, &void, &answers);
+    let (chain, state) = graph.walk(collection, &void, &answers, unsigned);
     let questions = graph.questions(&removals, &void, &disputed, &state);
     let outcome = graph.outcome(&standing.union(&answers).copied().collect(), &chain, &state, me);
     // What the answer struck is not needed, unless something that is kept is built on it. An answer is always kept.
     let unwanted: BTreeSet<usize> = ruled.iter().copied().filter(|&i| !matches!(graph.entries[i].change, Change::Settle { .. })).collect();
     let needed: BTreeSet<usize> = (0..graph.entries.len()).filter(|i| !unwanted.contains(i)).flat_map(|i| graph.above[i].iter().copied()).collect();
     let refused: BTreeSet<String> = unwanted.difference(&needed).map(|&i| graph.hashes[i].clone()).collect();
-    Verdict {
+    let verdict = Verdict {
         refused,
         owed: outcome.owed,
         passed: outcome.passed,
@@ -393,7 +409,8 @@ pub fn resolve(collection: &str, entries: &[Entry], me: &str) -> Verdict {
         void: void.into_iter().map(|i| graph.hashes[i].clone()).collect(),
         questions,
         too_many: false,
-    }
+    };
+    (verdict, state)
 }
 
 /// The chain as it would be with the machines of `out` put out, which is where an answer that puts them out is signed:
@@ -410,6 +427,6 @@ pub fn chain_without(collection: &str, entries: &[Entry], me: &str, out: &BTreeS
     let (standing, disputed) = graph.judge(&rest);
     let strikers: BTreeSet<usize> = standing.iter().chain(disputed.iter().flatten()).copied().collect();
     void.extend(graph.struck_by(&strikers));
-    let (chain, _) = graph.walk(collection, &void, &answers);
+    let (chain, _) = graph.walk(collection, &void, &answers, None);
     chain.into_iter().map(|i| graph.entries[i].clone()).collect()
 }

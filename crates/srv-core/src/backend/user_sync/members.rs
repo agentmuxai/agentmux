@@ -293,6 +293,16 @@ impl State {
 
     /// Checks `entry` against this state and, if it holds, takes it in.
     pub(super) fn apply(&mut self, entry: &Entry) -> Result<(), MemberError> {
+        self.apply_checked(entry, true)
+    }
+
+    /// [`apply`](Self::apply) with every check but the signature's, for an answer that is only being tried
+    /// (`resolve::tried`). Nothing it leaves is kept.
+    pub(super) fn apply_unsigned(&mut self, entry: &Entry) -> Result<(), MemberError> {
+        self.apply_checked(entry, false)
+    }
+
+    fn apply_checked(&mut self, entry: &Entry, signed: bool) -> Result<(), MemberError> {
         if entry.collection != self.collection || entry.n != self.n + 1 || entry.prev != self.head {
             return Err(MemberError::DoesNotExtend);
         }
@@ -309,7 +319,7 @@ impl State {
             _ => self.members.get(&entry.signer).filter(|m| m.kind == Kind::Machine).and_then(Subject::public),
         };
         let key = signer_key.ok_or(MemberError::NotAMember)?;
-        if !ed25519_verify_b64(&key, &entry.material(), &entry.sig) {
+        if signed && !ed25519_verify_b64(&key, &entry.material(), &entry.sig) {
             return Err(MemberError::BadSignature);
         }
         match &entry.change {

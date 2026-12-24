@@ -883,19 +883,32 @@ pub fn would_leave(chain: &Chain, collection: &str, me: &str, asked: &BTreeSet<S
         return None;
     }
     let machines = |state: &State| state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.clone()).collect::<BTreeSet<_>>();
-    let mut held: Vec<Entry> = chain.entries.iter().chain(chain.side()).cloned().collect();
+    let held: Vec<Entry> = chain.entries.iter().chain(chain.side()).cloned().collect();
     let base = chain_without(collection, &held, me, out);
     let without = Chain::from_entries(collection, base.clone()).and_then(|c| c.state(collection)).ok()?;
+    let over = replaced_answers(&held, me, asked, out);
     let ended = if out.iter().any(|m| without.members.contains_key(m)) { machines(&without).into_iter().map(|id| (id, 0)).collect() } else { BTreeMap::new() };
-    let change = Change::Settle { asked: asked.iter().cloned().collect(), out: out.iter().cloned().collect(), over: Vec::new(), ended };
+    let change = Change::Settle { asked: asked.iter().cloned().collect(), out: out.iter().cloned().collect(), over, ended };
     let prev = base.last().map(Entry::hash);
     let entry = Entry { collection: collection.to_string(), n: base.len() as u64 + 1, prev, change, signer: me.to_string(), sig: String::new() };
-    held.push(entry.clone());
-    let after = super::resolve::resolve(collection, &held, me);
-    let answered = after.chain.filter(|c| c.contains(&entry) && after.questions.iter().all(|q| q.asked.is_disjoint(asked)))?;
-    let left = machines(&Chain::from_entries(collection, answered).and_then(|c| c.state(collection)).ok()?);
+    let (after, open) = super::resolve::tried(collection, &held, me, &entry)?;
+    let left = machines(&after);
+    if !left.contains(me) || open.iter().any(|q| !q.asked.is_disjoint(asked)) {
+        return None;
+    }
+    // Those of `out` too: one of them may be out already.
     let now = machines(&chain.state(collection).ok()?);
-    left.contains(me).then(|| now.difference(&left).cloned().collect())
+    Some(now.union(out).filter(|m| !left.contains(*m)).cloned().collect())
+}
+
+/// This machine's (`me`) earlier answers that one to `asked` putting `out` out replaces: those to the same question that
+/// put out no one this one keeps.
+fn replaced_answers(held: &[Entry], me: &str, asked: &BTreeSet<String>, out: &BTreeSet<String>) -> Vec<String> {
+    let replaces = |e: &&Entry| {
+        let Change::Settle { asked: earlier, out: put, .. } = &e.change else { return false };
+        e.signer == me && earlier.iter().any(|x| asked.contains(x)) && put.iter().all(|m| out.contains(m))
+    };
+    held.iter().filter(replaces).map(Entry::hash).collect()
 }
 
 /// The entry of an answer: signed where the chain would be with `out` gone, naming the answers it replaces.
@@ -905,11 +918,7 @@ fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<Stri
     let base = chain_without(collection, &held, me, out);
     let state = Chain::from_entries(collection, base.clone()).and_then(|c| c.state(collection)).map_err(|_| OpError::Bad)?;
     // An earlier answer is named, and so replaced, only by one to the same question that puts out everyone it did.
-    let replaces = |e: &&Entry| {
-        let Change::Settle { asked: earlier, out: put, .. } = &e.change else { return false };
-        e.signer == me && earlier.iter().any(|x| asked.contains(x)) && put.iter().all(|m| out.contains(m))
-    };
-    let over = held.iter().filter(replaces).map(Entry::hash).collect();
+    let over = replaced_answers(&held, me, asked, out);
     let mut ended = BTreeMap::new();
     if out.iter().any(|m| state.members.contains_key(m)) {
         let written = log::vector(ctx.conn, collection)?;
