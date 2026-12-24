@@ -69,7 +69,7 @@ try {
 const saved = await am.files.save("notes.json", text); // false: the user cancelled
 ```
 
-**A permission is missing.** The user approves everything `widget.json` lists when they install the widget, or the widget doesn't run. No call asks them for more, so `permission_denied` means the manifest doesn't list the permission in `err.data.permission`. `am.net.fetch` also answers it to an address that isn't absolute, and to a host that turns out to be a private or local address the manifest doesn't name.
+**A permission is missing.** The user approves everything `widget.json` lists when they install the widget, or the widget doesn't run. No call asks them for more, so `permission_denied` means the manifest doesn't list the permission in `err.data.permission`. `am.net.fetch` also answers it to a host that turns out to be a private or local address the manifest doesn't name.
 
 **A limit is hit.** `limit_exceeded` names the limit in `err.data.limit`. Some limits answer `invalid_params` or `internal` instead:
 
@@ -84,13 +84,14 @@ const saved = await am.files.save("notes.json", text); // false: the user cancel
 | `am.net.fetch` | 10 MB for the response's body | `limit_exceeded`, `responseBody` |
 | `am.net.fetch` | 5 MB for the whole request: about 3.7 MB of binary body, which travels as base64 | `internal` |
 | `am.agents.send` | 8 KB for a message; 10 messages a minute from the widget, all its panes together | `limit_exceeded`, `message` or `rate` |
-| `am.clipboard.writeText` | 1,048,576 characters | `invalid_params` |
+| `am.clipboard.writeText` | 1,048,576 characters | `limit_exceeded`, `clipboard` |
 | `am.ui.*` | 4 header actions, 20 menu items, 200 characters in a title, 500 in a toast, 40 in a status item | `invalid_params` |
 | `am.tasks.list` | the 500 tasks changed last | none: older ones are left out |
 
 **Other answers worth handling:**
 
 - `unavailable`: `am.files.pick` and `am.files.save` open a dialog only from a user's click, so call them straight from the click's handler. The storage, network, agent and task calls answer it once the widget was changed, turned off or uninstalled while its pane is open.
+- `invalid_params`: a value of the wrong kind, such as an address for `am.net.fetch` that isn't absolute.
 - `network_error`: `am.net.fetch` got no response: no such host, a refused connection, the timeout, or a redirect to an origin the manifest doesn't list. A response with an error status (404, 500) is not an error: it resolves with `ok: false`, as `fetch` does.
 - `not_found`: `am.agents.send` to an agent that isn't running on this computer, or `am.ui.setStatusItem` for an item the manifest doesn't declare. A storage key that isn't there is no error: `am.storage.get` resolves to `null`.
 - `not_ready`: the pane has closed.

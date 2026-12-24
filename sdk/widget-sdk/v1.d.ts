@@ -232,10 +232,11 @@ export interface AgentMux {
         list(prefix?: string): Promise<string[]>;
     };
     net: {
-        /** Needs `net:<origin>` for the request's origin, else `permission_denied`. An error status (404, 500) resolves, with
-         *  `ok: false`. No response is `network_error`: no such host, a refused connection, the timeout, or a redirect to an
-         *  origin the widget didn't declare. A response body over 10 MB is `limit_exceeded` (`responseBody`); a request over
-         *  5 MB (about 3.7 MB of binary body, sent as base64) is `internal`. */
+        /** Needs `net:<origin>` for the request's origin, else `permission_denied`. An address that isn't absolute is
+         *  `invalid_params`. An error status (404, 500) resolves, with `ok: false`. No response is `network_error`: no such
+         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A response body over
+         *  10 MB is `limit_exceeded` (`responseBody`); a request over 5 MB (about 3.7 MB of binary body, sent as base64) is
+         *  `internal`. */
         fetch(url: string, init?: FetchInit): Promise<FetchResult>;
     };
     /** Needs `files`, else `permission_denied`. Both open a dialog only from a user's click, else they reject with
@@ -249,7 +250,8 @@ export interface AgentMux {
         save(name: string, data: string | Uint8Array, type?: string): Promise<boolean>;
     };
     clipboard: {
-        /** Needs `clipboard:write`, else `permission_denied`. Over 1,048,576 characters is `invalid_params`. */
+        /** Needs `clipboard:write`, else `permission_denied`. Over 1,048,576 characters is `limit_exceeded`
+         *  (`clipboard`). */
         writeText(text: string): Promise<void>;
     };
     agents: {

@@ -194,8 +194,8 @@ describe("@agentmuxai/widget-sdk v1", () => {
         expect(await refusal(am.meta.set({ big: "x".repeat(64 * 1024) }))).toEqual(["limit_exceeded", { limit: "meta" }]);
         expect(await am.meta.get()).toEqual({ clicks: 4 });
         expect(await refusal(am.clipboard.writeText("x".repeat(1024 * 1024)))).toBeNull();
-        expect(await refusal(am.clipboard.writeText("x".repeat(1024 * 1024 + 1)))).toEqual(["invalid_params", null]);
-        expect(await refusal(am.net.fetch("/relative"))).toEqual(["permission_denied", { permission: "net:" }]);
+        expect(await refusal(am.clipboard.writeText("x".repeat(1024 * 1024 + 1)))).toEqual(["limit_exceeded", { limit: "clipboard" }]);
+        expect(await refusal(am.net.fetch("/relative"))).toEqual(["invalid_params", null]);
     });
 
     it("encodes and decodes base64 for binary data", () => {
