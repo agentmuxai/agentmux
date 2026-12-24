@@ -2,4 +2,4 @@
 type: patch
 ---
 
-fix(agents): a worker that an agent starts is listed in My Agents, and so are workers and imported agents from earlier versions, with their conversation kept
+fix(agents): My Agents also lists the workers that your agents started. You will see workers there that were never in the list before, and agents that an earlier version imported; their conversations are kept

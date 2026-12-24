@@ -73,7 +73,7 @@ fn a_worker_and_an_imported_agent_with_no_name_row_are_listed_with_what_they_hav
     };
     make("w-ran", "Ran", 5);
     worker("w-ran");
-    state.mstore.instance_record_launch("w-ran", "block-1", 70).unwrap();
+    state.mstore.instance_record_launch("w-ran", "block-1", 70, "/home/u/agents/ran").unwrap();
     state.mstore.instance_update_partial("w-ran", &InstanceUpdate { session_id: Some("s-1".into()), ..Default::default() }).unwrap();
     make("w-new", "New", 6);
     worker("w-new");
