@@ -23,8 +23,6 @@ import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/
 import { pushNotification } from "@/app/store/flash-notifications";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { getHostName } from "@/app/store/misc-utils";
 import { UI_VERSION } from "@/app/store/srv-info";
@@ -33,9 +31,10 @@ import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { writeText } from "@/util/clipboard";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
-import { BridgeError, bridgeErrorOf, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
 import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
+import { widgetSession } from "./widget-session";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -134,41 +133,6 @@ function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => voi
         if (loads === 1 || moved) first();
         else again();
     });
-}
-
-/**
- * The calls srv answers, on the pane's session with srv. The session is opened on the first such call; srv checks every
- * call against the package again. srv keeps sessions in memory, so after a restart the old one is gone: a new one goes
- * through the same package check, and the refused call, which never ran, is made once more.
- */
-function widgetSession(pkg: WidgetPackageInfo, blockId: string): { srv: BridgeHost["srv"]; end: () => void } {
-    let session: Promise<string> | null = null;
-    const sessionToken = (): Promise<string> =>
-        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: blockId })
-            .then((r) => r.token)
-            .catch((e) => {
-                session = null;
-                throw bridgeErrorOf(e);
-            }));
-    const srv: BridgeHost["srv"] = async (method, params) => {
-        const call = async (token: Promise<string>) =>
-            (await RpcApi.WidgetsCallCommand(TabRpcClient, { token: await token, method, params })).result;
-        const used = sessionToken();
-        try {
-            return await call(used);
-        } catch (e) {
-            const error = bridgeErrorOf(e);
-            if (!error.message.includes("session ended")) throw error;
-            if (session === used) session = null;
-            try {
-                return await call(sessionToken());
-            } catch (again) {
-                throw bridgeErrorOf(again);
-            }
-        }
-    };
-    const end = () => void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
-    return { srv, end };
 }
 
 function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, ctx: PaneTabHostContext): PaneTabInstance {

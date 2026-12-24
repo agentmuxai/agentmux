@@ -42,7 +42,7 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.theme.get()` | The current theme. |
 | `am.panes.open(view, meta?, split?)` | Open one of the widget's own panes, with `meta` as that pane's meta. Other views need `panes` and take only a section (`swarm:section`, `warden:section`, `vault:section`, `connectors:section`, `memory:section`, `settings:section`; the `vault` and `audit` panes are Warden's former sections, and `warden:section: "vault"`, `"history"` or `"audit"` still opens them; `audit:section` is `events`, `conversations`, `typed` or `storage`, and the view `history` opens Audit on Conversations) or a browser's http(s) `url`; other keys are dropped. |
 | `am.storage.*` | Per-widget data on this computer (`storage`). |
-| `am.net.fetch(url, init?)` | HTTP to origins the widget declared (`net:<origin>`). |
+| `am.net.fetch(url, init?)` | HTTP to origins the widget declared (`net:<origin>`); the body of a request and of an answer is at most 10 MB. |
 | `am.files.pick()`, `am.files.save()` | Files the user picks (`files`). |
 | `am.clipboard.writeText()` | `clipboard:write`. |
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |
@@ -71,18 +71,18 @@ const saved = await am.files.save("notes.json", text); // false: the user cancel
 
 **A permission is missing.** The user approves everything `widget.json` lists when they install the widget, or the widget doesn't run. No call asks them for more, so `permission_denied` means the manifest doesn't list the permission in `err.data.permission`. `am.net.fetch` also answers it to a host that turns out to be a private or local address the manifest doesn't name.
 
-**A limit is hit.** `limit_exceeded` names the limit in `err.data.limit`. Some limits answer `invalid_params` or `internal` instead:
+**A limit is hit.** `limit_exceeded` names the limit in `err.data.limit`. Some limits answer `invalid_params` instead:
 
 | Call | Limit | The error |
 |---|---|---|
 | any | 64 calls of one pane waiting for their answer | `limit_exceeded`, `inFlight` |
+| any | a call that is too large to hand to AgentMux at all | `limit_exceeded`, `request` |
 | `am.files.pick` | 25 MB for all picked files together, checked after the user picks | `limit_exceeded`, `files` |
 | `am.files.save` | 25 MB | `limit_exceeded`, `files` |
 | `am.meta.set`, `am.panes.open` | 64 KB of meta in a pane | `limit_exceeded`, `meta` |
 | `am.storage.set` | 1 MB for a value, 5 MB for the widget, as JSON | `limit_exceeded`, `storageValue` or `storage` |
 | `am.storage.get`, `set`, `delete` | a key of 1 to 256 bytes | `invalid_params` |
-| `am.net.fetch` | 10 MB for the response's body | `limit_exceeded`, `responseBody` |
-| `am.net.fetch` | 5 MB for the whole request: about 3.7 MB of binary body, which travels as base64 | `internal` |
+| `am.net.fetch` | 10 MB for the request's body, and 10 MB for the response's | `limit_exceeded`, `requestBody` or `responseBody` |
 | `am.agents.send` | 8 KB for a message; 10 messages a minute from the widget, all its panes together | `limit_exceeded`, `message` or `rate` |
 | `am.clipboard.writeText` | 1,048,576 characters | `limit_exceeded`, `clipboard` |
 | `am.ui.*` | 4 header actions, 20 menu items, 200 characters in a title, 500 in a toast, 40 in a status item | `invalid_params` |
