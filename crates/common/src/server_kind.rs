@@ -494,7 +494,7 @@ mod tests {
         for id in &in_spec {
             assert!(in_code.contains(id), "{id} is a row of the spec's table but not a capability in the code");
         }
-        assert_eq!(in_code.len(), 25);
+        assert_eq!(in_code.len(), 26);
         // Every kind answers every row with a name of its own, none empty.
         for k in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
             let rows = caps_for(k).rows();
