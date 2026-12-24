@@ -239,6 +239,7 @@ export function VaultEntryForm(props: FormProps): JSX.Element {
 
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={() => props.onClose()}

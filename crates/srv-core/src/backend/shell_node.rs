@@ -538,7 +538,7 @@ impl ShellNodeRunner {
         let tx_out = tx.clone();
         let t_stdout = tokio::spawn(async move {
             let (mut reader, mut buf) = (BufReader::new(stdout), Vec::new());
-            while let Some(line) = next_line(&mut reader, &mut buf).await {
+            while let Some(line) = next_lossy_line(&mut reader, &mut buf).await {
                 let ts = now_ms();
                 let _ = tx_out.send(("stdout", line, ts));
             }
@@ -547,7 +547,7 @@ impl ShellNodeRunner {
         let tx_err = tx.clone();
         let t_stderr = tokio::spawn(async move {
             let (mut reader, mut buf) = (BufReader::new(stderr), Vec::new());
-            while let Some(line) = next_line(&mut reader, &mut buf).await {
+            while let Some(line) = next_lossy_line(&mut reader, &mut buf).await {
                 let ts = now_ms();
                 let _ = tx_err.send(("stderr", line, ts));
             }
@@ -754,22 +754,20 @@ fn publish_chunk(broker: &Broker, _block_id: &str, shell_id: &str, kind: &str, c
     broker.publish_event::<crate::backend::mps_events::ShellChunk>(&event, shell_scopes(shell_id), 1024);
 }
 
-/// The next line of a command's output, decoded with replacement: a byte that isn't UTF-8 (a file name in a Windows
-/// code page) must not end the stream and close the pipe. `None` at the end.
-async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, buf: &mut Vec<u8>) -> Option<String> {
+/// The next line of a command's output, without its line ending. Bytes that aren't UTF-8 are shown as `U+FFFD`
+/// (`Lines` stops for good at the first of them). `None` at the end of the output, or when it can't be read.
+async fn next_lossy_line(reader: &mut (impl AsyncBufReadExt + Unpin), buf: &mut Vec<u8>) -> Option<String> {
     buf.clear();
-    match reader.read_until(b'\n', buf).await {
-        Ok(0) | Err(_) => None,
-        Ok(_) => {
-            if buf.last() == Some(&b'\n') {
-                buf.pop();
-                if buf.last() == Some(&b'\r') {
-                    buf.pop();
-                }
-            }
-            Some(String::from_utf8_lossy(buf).into_owned())
+    if matches!(reader.read_until(b'\n', buf).await, Ok(0) | Err(_)) {
+        return None;
+    }
+    if buf.ends_with(b"\n") {
+        buf.pop();
+        if buf.ends_with(b"\r") {
+            buf.pop();
         }
     }
+    Some(String::from_utf8_lossy(buf).into_owned())
 }
 
 #[cfg(test)]
@@ -1058,6 +1056,16 @@ mod tests {
         assert_eq!(active[0].cmd, "npm run dev");
         assert_eq!(active[1].shell_id, "s2");
         assert_eq!(active[1].block_id, "block-b");
+    }
+
+    #[tokio::test]
+    async fn bytes_that_are_not_utf8_do_not_end_the_reading_of_a_commands_output() {
+        let mut reader = BufReader::new(&b"a\r\n\xff\nb\nlast"[..]);
+        let (mut buf, mut lines) = (Vec::new(), Vec::new());
+        while let Some(line) = next_lossy_line(&mut reader, &mut buf).await {
+            lines.push(line);
+        }
+        assert_eq!(lines, ["a", "\u{fffd}", "b", "last"]);
     }
 }
 

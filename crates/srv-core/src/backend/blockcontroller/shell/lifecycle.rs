@@ -14,9 +14,7 @@ use libc;
 use portable_pty::CommandBuilder;
 use tokio::sync::mpsc;
 
-use super::super::{
-    BlockControllerRuntimeStatus, BlockInputUnion, Controller, META_KEY_CMD_ENV, STATUS_DONE,
-};
+use super::super::{BlockControllerRuntimeStatus, BlockInputUnion, Controller, META_KEY_CMD_ENV};
 #[cfg(unix)]
 use super::controller::KILL_GRACE_SECS;
 use super::controller::{ShellController, SHELL_INPUT_CH_SIZE};
@@ -384,12 +382,7 @@ impl ShellController {
     /// Ends a start that was refused before anything ran: the pane is done,
     /// with no exit code, and the controller can be started again.
     fn refuse_start(&self, message: String) -> Result<(), String> {
-        let mut inner = self.inner.lock().unwrap();
-        Self::set_status(&mut inner, STATUS_DONE);
-        inner.proc_exit_code = -1;
-        inner.input_tx = None;
-        drop(inner);
-        self.unlock_run();
+        self.end_failed_start();
         Err(message)
     }
 }
