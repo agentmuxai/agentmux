@@ -93,11 +93,12 @@ export class MspTranslator implements OutputTranslator {
                 // Live, the pane already shows the message it sent; from
                 // history it is the user's turn.
                 if (completed && this.opts.replay) {
-                    const message = stringOr(item.displayText) || stringOr(item.text);
                     // srv signs the echo it matched to a delivery (amx.origin), over this item. A frame with a
                     // `type` is not Muse's own, so what it says of itself was signed over something else.
-                    const signed = frame.type === undefined ? frame : null;
-                    if (message) events.push({ type: "user_message", message, ...originFields(signed, true) });
+                    const who = originFields(frame.type === undefined ? frame : null, true);
+                    // srv matched `text` to what it delivered, never `displayText`: a sender stands over `text` only.
+                    const message = who.origin ? stringOr(item.text) : stringOr(item.displayText) || stringOr(item.text);
+                    if (message) events.push({ type: "user_message", message, ...who });
                 }
                 break;
             default: {

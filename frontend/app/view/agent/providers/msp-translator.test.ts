@@ -210,6 +210,16 @@ describe("who a Muse user message is from", () => {
         expect(run(new MspTranslator(), [echo(text, amx)])).toEqual([]);
     });
 
+    it("shows the delivered words under a sender, and Muse's shown words only under none", () => {
+        const frame = (amx?: Record<string, unknown>) => ({
+            ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text: "say hello", displayText: "other words" }),
+            ...(amx ? { amx } : {}),
+        });
+        const origin = { kind: "user" };
+        expect(read(frame({ v: 1, verified: true, origin }))).toEqual([{ type: "user_message", message: "say hello", origin }]);
+        expect(read(frame())).toEqual([{ type: "user_message", message: "other words", untyped: true }]);
+    });
+
     it("takes no origin from a frame srv did not vouch for", () => {
         const origin = { kind: "user" };
         const untyped = [{ type: "user_message", message: "say hello", untyped: true }];
