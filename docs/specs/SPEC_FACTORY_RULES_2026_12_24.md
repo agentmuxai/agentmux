@@ -36,9 +36,10 @@ An agent gets the common part, then its own role's part, then one line naming it
 
 The seat line, filled in by AgentMux:
 
-> You are **Ren**, a **worker**. You answer to **Ada**. No one answers to you.
+> You are **Ren**, a **worker**. You answer to **Ada**. No one on this computer answers to you.
 
-Where the seat names no lead, it says **You answer to the operator.**
+Where the seat names no lead, it says **You answer to the operator.** Further leads are named after the first ("and also
+to **Bo**"), since they assign its work too. Who answers to an agent is read from this computer, and the line says so.
 
 ### 3.1 Everyone with a seat
 

@@ -13,10 +13,11 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::backend::agent_seat::{apply_effective_seats, is_remote_lead, is_steward, primary_lead};
+use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, primary_lead};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
+use crate::registry::AgentSeat;
 
 const SHIPPED: &str = include_str!("../../factory-rules.json");
 
@@ -34,13 +35,22 @@ struct Rules {
     roles: BTreeMap<String, String>,
     /// For an agent with no seat that no one answers to.
     no_seat: String,
-    /// Added after the role's part for the agent that looks after this computer ([`is_steward`]).
+    /// Added after the role's part for the agent that looks after this computer ([`named_steward`]).
     steward: String,
 }
 
 fn rules() -> Option<&'static Rules> {
     static RULES: OnceLock<Option<Rules>> = OnceLock::new();
     RULES.get_or_init(|| serde_json::from_str(SHIPPED).ok()).as_ref()
+}
+
+/// Whether a seat says in so many words that its agent is the steward: the word itself in its qualifier or area. A
+/// longer word ("stewards", for who leads them) is not it, since a wrong match here tells an agent what it is.
+fn named_steward(seat: &AgentSeat) -> bool {
+    [seat.qualifier.as_deref(), seat.area.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|text| text.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("steward")))
 }
 
 /// The factory rules for agent `agent_id`, ready for its startup file; `""` while no agent has been given a seat, or
@@ -69,22 +79,28 @@ fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> Stri
     let seat = def.seat.as_ref();
     let reports: Vec<String> = defs
         .iter()
-        .filter(|d| d.seat.as_ref().and_then(primary_lead).is_some_and(|lead| lead == def.id))
+        .filter(|d| d.seat.as_ref().is_some_and(|s| all_leads(s).any(|lead| lead == def.id)))
         .map(|d| quote_in_system_note(&d.name))
         .collect();
     // A lead on another computer is named as it was set, `Name@host`.
-    let lead = seat.and_then(primary_lead).and_then(|lead| {
+    let name_of = |lead: &str| {
         let here = defs.iter().find(|d| d.id == lead).map(|d| d.name.as_str());
         here.or_else(|| is_remote_lead(lead).then_some(lead)).map(quote_in_system_note)
-    });
+    };
+    let lead = seat.and_then(primary_lead).and_then(name_of);
+    // The further leads assign and unblock its work too.
+    let further: Vec<String> = seat
+        .map(|s| all_leads(s).filter(|l| Some(*l) != primary_lead(s)).filter_map(name_of).collect())
+        .unwrap_or_default();
 
     let area = seat.and_then(|s| s.area.as_deref()).filter(|_| with_area).map(quote_in_system_note);
-    let line = seat_line(&quote_in_system_note(&def.name), seat.map(|s| s.role.as_str()), lead.as_deref(), &reports, area.as_deref());
+    let role = seat.map(|s| s.role.as_str());
+    let line = seat_line(&quote_in_system_note(&def.name), role, lead.as_deref(), &further, &reports, area.as_deref());
     let mut parts = vec![HEADING, rules.common.as_str()];
     match seat {
         Some(seat) => {
             parts.extend(rules.roles.get(&seat.role).map(String::as_str));
-            if is_steward(seat) {
+            if named_steward(seat) {
                 parts.push(rules.steward.as_str());
             }
         }
@@ -96,8 +112,8 @@ fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> Stri
     parts.join("\n\n")
 }
 
-/// The one line that names the agent's seat.
-fn seat_line(name: &str, role: Option<&str>, lead: Option<&str>, reports: &[String], area: Option<&str>) -> String {
+/// The one line that names the agent's seat. Who answers to it is read from this computer's definitions, and says so.
+fn seat_line(name: &str, role: Option<&str>, lead: Option<&str>, further: &[String], reports: &[String], area: Option<&str>) -> String {
     let what = match role {
         None => String::new(),
         Some("foreman") => ", the **foreman**".to_string(),
@@ -107,19 +123,20 @@ fn seat_line(name: &str, role: Option<&str>, lead: Option<&str>, reports: &[Stri
         Some(other) => format!(", a **{other}**"),
     };
     let lead = lead.unwrap_or("the operator");
+    let also: String = further.iter().map(|l| format!(", and also to **{l}**")).collect();
     let answered = match reports {
-        [] => "No one answers to you.".to_string(),
-        [one] => format!("**{one}** answers to you."),
+        [] => "No one on this computer answers to you.".to_string(),
+        [one] => format!("**{one}** on this computer answers to you."),
         many => {
             let named = many.iter().take(MAX_NAMED_REPORTS).map(|n| format!("**{n}**")).collect::<Vec<_>>().join(", ");
             match many.len().saturating_sub(MAX_NAMED_REPORTS) {
-                0 => format!("{named} answer to you."),
-                more => format!("{named} and {more} more answer to you."),
+                0 => format!("{named} on this computer answer to you."),
+                more => format!("{named} and {more} more on this computer answer to you."),
             }
         }
     };
     let area = area.map(|a| format!(" Your area: {a}.")).unwrap_or_default();
-    format!("You are **{name}**{what}. You answer to **{lead}**. {answered}{area}")
+    format!("You are **{name}**{what}. You answer to **{lead}**{also}. {answered}{area}")
 }
 
 #[cfg(test)]
