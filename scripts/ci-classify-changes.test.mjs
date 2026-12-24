@@ -460,6 +460,33 @@ describe("R8 — a PR that only touches the frontend skips the Rust legs", () =>
     });
 });
 
+describe("R8 — a README under scripts/ needs no Rust leg", () => {
+    it("skips Rust and keeps the frontend legs, in a PR and in the merge queue", () => {
+        const files = ["README.md", "scripts/ui-screenshots/README.md", ".changesets/1798112641-x.md"];
+        expect(classifyChanges(files)).toMatchObject({ rust: false, frontend: true, docs_only: false });
+        expect(classifyQueueEntry(files).rust).toBe(false);
+        expect(classifyChanges(["scripts/README.md"]).rust).toBe(false);
+    });
+
+    it("still runs Rust for the script beside it, and when a crate changes too", () => {
+        expect(classifyChanges(["scripts/ui-screenshots/capture.mjs"]).rust).toBe(true);
+        expect(classifyChanges(["scripts/ui-screenshots/README.md", "crates/srv/src/lib.rs"]).rust).toBe(true);
+        expect(classifyChanges(["tools/muxlog/README.md"]).rust).toBe(true);
+    });
+
+    it("is true while no crate names a README under scripts/", () => {
+        const root = join(dirname(fileURLToPath(import.meta.url)), "..", "crates");
+        const rustFiles = (dir) =>
+            readdirSync(dir).flatMap((name) => {
+                const full = join(dir, name);
+                if (name === "target" || name === "node_modules") return [];
+                return statSync(full).isDirectory() ? rustFiles(full) : name.endsWith(".rs") ? [full] : [];
+            });
+        const reads = rustFiles(root).filter((f) => /(?:\.\.\/)+scripts\/[^"'`\s)]*README\.md/.test(readFileSync(f, "utf8")));
+        expect(reads, "a crate reads it: take it out of SCRIPT_READMES in scripts/ci-classify-changes.mjs").toEqual([]);
+    });
+});
+
 describe("R8 — a renamed file counts under its old name too", () => {
     it("runs the Rust legs when a file the crates read is moved to a path they do not", () => {
         const r = classifyPullFiles([

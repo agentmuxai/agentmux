@@ -33,11 +33,16 @@ fn dir() -> Result<PathBuf, String> {
     agentmux_common::DataPaths::from_env().map(|p| p.state_dir).ok_or_else(|| "this AgentMux has no folder to keep the passphrase in".to_string())
 }
 
-/// What a pass is for: an entry, a part and a use.
+/// The unencrypted export's pass is for the whole of it: it names no entry and no part.
+const EXPORTED: &str = "exported";
+
+/// What a pass is for: an entry, a part and a use; or the export.
 fn pass_for(args: &Value) -> Result<(String, String, String), String> {
     let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     let (id, part, action) = (text("id"), text("part"), text("action"));
-    if id.is_empty() || part.is_empty() || !matches!(action.as_str(), "revealed" | "copied") {
+    let export = action == EXPORTED && id.is_empty() && part.is_empty();
+    let one = !id.is_empty() && !part.is_empty() && matches!(action.as_str(), "revealed" | "copied");
+    if !(export || one) {
         return Err("a Vault entry, a part and what to do with it are needed".into());
     }
     Ok((id, part, action))
@@ -70,6 +75,10 @@ pub async fn route(state: &Arc<AppState>, cmd: &str, args: &Value) -> Result<Val
 pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part, action) = pass_for(args)?;
     if super::vault::CAN_CONFIRM {
+        // The export asks as it writes (`vault_files::export_plain`): there is nothing to ask before that.
+        if action == EXPORTED {
+            return Ok(json!({ "way": "os", "confirmed": false }));
+        }
         let what = args.get("label").and_then(Value::as_str).unwrap_or(&id).chars().take(80).collect::<String>();
         let message = if action == "copied" { format!("Copy {what} from the AgentMux Vault") } else { format!("Show {what} in the AgentMux Vault") };
         super::vault::confirmed(message).await?;
@@ -80,7 +89,8 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
     // The desktop's own prompt comes first, unless the person already chose the Vault passphrase for this press.
     if args.get("way").and_then(Value::as_str).is_none() && polkit_available().is_ok() {
         let _one = ANSWERING.lock().await;
-        match polkit::check(polkit::ACTION_CONFIRM).await {
+        let prompt = if action == EXPORTED { polkit::ACTION_EXPORT } else { polkit::ACTION_CONFIRM };
+        match polkit::check(prompt).await {
             polkit::Outcome::Confirmed => {
                 grant(state, &id, &part, &action).await?;
                 tracing::info!("[vault] the desktop's prompt confirmed the person for an entry (value not logged)");
@@ -329,7 +339,9 @@ mod tests {
     #[test]
     fn a_pass_names_an_entry_a_part_and_a_use() {
         assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "revealed" })).is_ok());
-        assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "exported" })).is_err());
+        assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "exported" })).is_err(), "an export is of no one entry");
+        assert!(pass_for(&json!({ "action": "exported" })).is_ok());
+        assert!(pass_for(&json!({ "action": "revealed" })).is_err());
         assert!(pass_for(&json!({ "id": "a", "action": "copied" })).is_err());
         assert!(pass_for(&json!({ "part": "value", "action": "copied" })).is_err());
     }
