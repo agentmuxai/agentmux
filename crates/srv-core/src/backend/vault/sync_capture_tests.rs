@@ -142,6 +142,16 @@ fn an_entry_that_is_deleted_ends_its_record_once() {
 }
 
 #[test]
+fn a_deleted_entry_leaves_no_note_to_write_it_again() {
+    let mut a = machine("a", 1);
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
+    a.capture(VAULT, NOW);
+    owe_resend(&a.store, "entry-1").unwrap();
+    a.store.vault_delete("entry-1").unwrap();
+    assert!(!resend_owed(&a.store.conn().lock().unwrap(), "entry-1").unwrap());
+}
+
+#[test]
 fn what_is_in_another_vault_or_stays_on_this_machine_is_not_written() {
     let mut a = machine("a", 1);
     a.store.vault_insert(&row("elsewhere", "Other Vault key", "vault-b", "{}")).unwrap();
