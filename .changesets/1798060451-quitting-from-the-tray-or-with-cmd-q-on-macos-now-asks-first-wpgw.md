@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Quitting from the tray or with Cmd+Q on macOS now asks first when an Editor file has unsaved changes (#51164). Quit from the Dock menu, log out and restart do not ask yet
+Quitting from the tray, with Cmd+Q, from the Dock menu, or by logging out or restarting on macOS now asks first when an Editor file has unsaved changes. Keeping AgentMux running cancels the logout or restart

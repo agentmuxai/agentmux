@@ -21,6 +21,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use agentmux_common::quit_question::{ask_srv, goes_ahead};
+#[cfg(target_os = "macos")]
+use agentmux_common::quit_question::{goes_ahead_once, Question};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use agentmux_common::quit_question::DIALOG_TITLE;
 #[cfg(target_os = "linux")]
@@ -32,6 +34,24 @@ static SRV: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// srv is up at `web_endpoint` (`srv_spawner::spawn_srv`, on every start of it).
 pub fn srv_is_at(web_endpoint: &str, auth_key: &str) {
     *SRV.lock().unwrap_or_else(|e| e.into_inner()) = Some((web_endpoint.to_string(), auth_key.to_string()));
+}
+
+/// What to ask before a quit macOS asked of this process (log out, restart, Quit from outside), with srv's address.
+/// `None` when there is nothing to ask, and when a quit is already under way. Blocks for at most srv's answer time.
+#[cfg(target_os = "macos")]
+pub fn system_question() -> Option<(String, Question)> {
+    if crate::host_quit::quit_requested() {
+        return None;
+    }
+    let (endpoint, key) = SRV.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let question = ask_srv(&endpoint, &key)?;
+    Some((endpoint, question))
+}
+
+/// Puts it to the person, one dialog for this process and the host, which macOS may ask at the same time. True: quit.
+#[cfg(target_os = "macos")]
+pub fn system_answer(endpoint: &str, question: &Question) -> bool {
+    goes_ahead_once(endpoint, question, confirm)
 }
 
 /// The tray's "Quit AgentMux". Asks on a thread of its own, so the tray's other items keep working

@@ -154,6 +154,23 @@ fn quit_as_asked(state: &Arc<AppState>) {
     });
 }
 
+/// Set once a quit has been let through, so the `terminate:` it ends in does not ask again.
+static QUIT_ALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// Puts `question` to the person, one dialog for this AgentMux's two processes. True when there is nothing to ask,
+/// and when no dialog can be shown.
+fn person_says_quit(endpoint: &str, question: Option<quit_question::Question>) -> bool {
+    let Some(q) = question else { return true };
+    tracing::info!("quit: {} of {} agents working, {} files unsaved; asking", q.working.len(), q.agents, q.unsaved);
+    quit_question::goes_ahead_once(endpoint, &q, |body| match quit_question::confirm_macos(body) {
+        Ok(answer) => Some(answer),
+        Err(why) => {
+            tracing::warn!("quit: {why}; quitting");
+            None
+        }
+    })
+}
+
 /// `agentmuxMenuQuit:` — the app menu's Quit and ⌘Q. They stop every agent, and used to go straight
 /// to `terminate:`; now they ask first, as the tray's Quit does, when an agent is in the middle of a
 /// turn and the close warning is on, or an Editor file is unsaved (srv decides: `GET /agentmux/quit-question`). The question is
@@ -176,19 +193,10 @@ unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
     }
     let (endpoint, key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
     let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
-        let question = quit_question::ask_srv(&endpoint, &key);
-        if let Some(q) = &question {
-            tracing::info!("quit: {} of {} agents working, {} files unsaved; asking", q.working.len(), q.agents, q.unsaved);
-        }
-        let go = quit_question::goes_ahead(question.as_ref(), |body| match quit_question::confirm_macos(body) {
-            Ok(answer) => Some(answer),
-            Err(why) => {
-                tracing::warn!("quit: {why}; quitting");
-                None
-            }
-        });
+        let go = person_says_quit(&endpoint, quit_question::ask_srv(&endpoint, &key));
         ASKING.store(false, Ordering::SeqCst);
         if go {
+            QUIT_ALLOWED.store(true, Ordering::SeqCst);
             quit_as_asked(&state);
         } else {
             tracing::info!("quit: the person chose to keep running");
@@ -284,6 +292,14 @@ unsafe fn make_target() -> Id {
             quit_imp as usize,
             b"v@:@\0".as_ptr() as *const c_char,
         );
+        // -(void)agentmuxMenuReplyQuit:(id)go  →  "v@:@"
+        let reply_imp: unsafe extern "C" fn(Id, Sel, Id) = menu_reply_quit;
+        class_addMethod(
+            cls,
+            sel(b"agentmuxMenuReplyQuit:\0"),
+            reply_imp as usize,
+            b"v@:@\0".as_ptr() as *const c_char,
+        );
         // -(void)agentmuxMenuApplyKeys:(id)unused  →  "v@:@"
         let keys_imp: unsafe extern "C" fn(Id, Sel, Id) = menu_apply_keys;
         class_addMethod(
@@ -353,20 +369,74 @@ unsafe extern "C" fn should_handle_reopen(
 /// Long enough for the report to the launcher to leave this process before AppKit ends it.
 const REPORT_FLUSH: std::time::Duration = std::time::Duration::from_millis(200);
 
+const TERMINATE_NOW: usize = 1;
+const TERMINATE_LATER: usize = 2;
+
 /// `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender` (`Q@:@`). AppKit asks on every
-/// `terminate:`: the Dock's Quit, logout and shutdown. The exit that follows is code 0, which the launcher reads as a
-/// vanished window unless it was told. So: save the windows as a quit does, tell it, and let AppKit go on (cancelling
-/// would cancel a logout).
+/// `terminate:`: the Dock's Quit, logout and shutdown, which pass no menu. They get the same question as ⌘Q: AppKit is
+/// told to wait while the person answers, and "keep running" cancels the quit (and with it a logout or restart).
 unsafe extern "C" fn should_terminate(_self: Id, _cmd: Sel, _app: Id) -> usize {
-    if let Some(state) = REOPEN_STATE.get() {
-        if !state.is_quitting() {
-            crate::commands::window::save_windows_for_quit(state);
-        }
-        if crate::launcher_ipc::report_quit_asked() {
-            std::thread::sleep(REPORT_FLUSH);
+    let Some(state) = REOPEN_STATE.get() else { return TERMINATE_NOW };
+    if !state.is_quitting() && !QUIT_ALLOWED.load(Ordering::SeqCst) {
+        let (endpoint, key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
+        if let Some(question) = quit_question::ask_srv(&endpoint, &key) {
+            if ask_then_answer_terminate(state.clone(), endpoint, question) {
+                return TERMINATE_LATER;
+            }
         }
     }
-    1 // NSTerminateNow
+    announce_exit(state);
+    TERMINATE_NOW
+}
+
+/// The exit after `terminate:` is code 0, which the launcher reads as a vanished window unless it was told. So save
+/// the windows as a quit does, then tell it.
+fn announce_exit(state: &Arc<AppState>) {
+    if !state.is_quitting() {
+        crate::commands::window::save_windows_for_quit(state);
+    }
+    if crate::launcher_ipc::report_quit_asked() {
+        std::thread::sleep(REPORT_FLUSH);
+    }
+}
+
+/// Asks off the main thread, then answers the waiting `terminate:`. False when it can't ask.
+fn ask_then_answer_terminate(state: Arc<AppState>, endpoint: String, question: quit_question::Question) -> bool {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
+        let go = person_says_quit(&endpoint, Some(question));
+        if go {
+            QUIT_ALLOWED.store(true, Ordering::SeqCst);
+            announce_exit(&state);
+        } else {
+            tracing::info!("quit: the person chose to keep running");
+        }
+        PENDING.store(false, Ordering::SeqCst);
+        unsafe { answer_terminate(go) };
+    });
+    if spawned.is_err() {
+        PENDING.store(false, Ordering::SeqCst);
+    }
+    spawned.is_ok()
+}
+
+/// Answers a `terminate:` that was told to wait, from any thread.
+unsafe fn answer_terminate(go: bool) {
+    let target = make_target();
+    let perform: extern "C" fn(Id, Sel, Sel, Id, u8) = std::mem::transmute(objc_msgSend as *const c_void);
+    // The argument is retained until the call runs, so it must be an object: the target for yes, nil for no.
+    let arg = if go { target } else { std::ptr::null_mut() };
+    perform(target, sel(b"performSelectorOnMainThread:withObject:waitUntilDone:\0"), sel(b"agentmuxMenuReplyQuit:\0"), arg, 0);
+}
+
+/// `agentmuxMenuReplyQuit:` — main thread: tells AppKit whether the waiting quit goes ahead.
+unsafe extern "C" fn menu_reply_quit(_self: Id, _cmd: Sel, go: Id) {
+    let app = msg(class(b"NSApplication\0") as Id, sel(b"sharedApplication\0"));
+    let reply: extern "C" fn(Id, Sel, u8) = std::mem::transmute(objc_msgSend as *const c_void);
+    reply(app, sel(b"replyToApplicationShouldTerminate:\0"), u8::from(!go.is_null()));
 }
 
 /// Install the reopen handler by wiring `applicationShouldHandleReopen:` onto

@@ -16,8 +16,10 @@
 //! a version without the question), or no way to show a dialog, quits as before. Only an explicit
 //! "keep running" stops the quit.
 
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// srv's route (`crates/srv/src/server/quit_question.rs`).
@@ -122,6 +124,53 @@ pub fn goes_ahead(question: Option<&Question>, confirm: impl FnOnce(&str) -> Opt
         None => true,
         Some(q) => confirm(&text(q)).unwrap_or(true),
     }
+}
+
+/// The answer to `q` for a quit the system asked of this process. macOS can ask both the launcher and the host of
+/// one AgentMux (log out, restart), so the first to ask puts the question and the other takes its answer.
+pub fn goes_ahead_once(web_endpoint: &str, q: &Question, confirm: impl FnOnce(&str) -> Option<bool>) -> bool {
+    one_asking(&asking_lock(web_endpoint), || {}, || goes_ahead(Some(q), confirm))
+}
+
+/// Where the two meet: a file in the user's temp folder, named for the port of the srv they share.
+fn asking_lock(web_endpoint: &str) -> PathBuf {
+    let port: String = web_endpoint.rsplit(':').next().unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
+    std::env::temp_dir().join(format!("agentmux-quit-{port}.lock"))
+}
+
+const GO: &str = "go";
+const STAY: &str = "stay";
+
+/// Runs `ask` unless another holder of `lock` is asking; then waits for it and returns what it answered. An answer
+/// is only shared while it is being given: the next quit asks again. `waiting` runs before the wait.
+fn one_asking(lock: &Path, waiting: impl FnOnce(), ask: impl FnOnce() -> bool) -> bool {
+    #[allow(clippy::suspicious_open_options)]
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock);
+    let Ok(mut file) = file else { return ask() };
+    if file.try_lock().is_ok() {
+        return ask_and_note(&mut file, ask);
+    }
+    waiting();
+    if file.lock().is_err() {
+        return ask();
+    }
+    let mut said = String::new();
+    let _ = file.read_to_string(&mut said);
+    match said.as_str() {
+        GO => true,
+        STAY => false,
+        // The one asking ended without an answer.
+        _ => ask_and_note(&mut file, ask),
+    }
+}
+
+/// `ask`, leaving its answer in the locked `file` for whoever waits on it.
+fn ask_and_note(file: &mut File, ask: impl FnOnce() -> bool) -> bool {
+    let _ = file.set_len(0);
+    let go = ask();
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = file.write_all(if go { GO } else { STAY }.as_bytes());
+    go
 }
 
 /// What `osascript` said. The alert ([`MACOS_ALERT`]) exits 0 and prints `button returned:` and the
@@ -339,5 +388,41 @@ mod tests {
         assert!(request.contains("X-AuthKey: the-key\r\n"), "{request}");
         // Nothing listens there any more: no question, so the quit goes ahead.
         assert_eq!(ask_srv(&endpoint, "the-key"), None);
+    }
+
+    #[test]
+    fn a_second_asker_waits_and_takes_the_first_ones_answer() {
+        use std::sync::mpsc::channel;
+        let dir = tempfile::tempdir().unwrap();
+        for answer in [false, true] {
+            let lock = dir.path().join(format!("ask-{answer}.lock"));
+            let (asking, asked) = channel();
+            let (waiting, waits) = channel();
+            let (release, released) = channel::<()>();
+            let first_lock = lock.clone();
+            let first = std::thread::spawn(move || {
+                one_asking(&first_lock, || {}, || {
+                    asking.send(()).unwrap();
+                    released.recv().unwrap();
+                    answer
+                })
+            });
+            asked.recv().unwrap();
+            let second = std::thread::spawn(move || {
+                one_asking(&lock, || waiting.send(()).unwrap(), || panic!("the person was asked twice"))
+            });
+            waits.recv().unwrap();
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), answer);
+            assert_eq!(second.join().unwrap(), answer);
+        }
+    }
+
+    #[test]
+    fn a_later_quit_asks_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("ask.lock");
+        assert!(!one_asking(&lock, || {}, || false), "keep running");
+        assert!(one_asking(&lock, || {}, || true), "asked again, not the old answer");
     }
 }
