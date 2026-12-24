@@ -4,6 +4,9 @@
 //! The record of the skill files AgentMux wrote into a working directory, so it replaces and removes only its
 //! own.
 
+mod remove_written;
+pub use remove_written::remove_written;
+
 /// Hidden manifest (relative to the agent working directory) tracking which
 /// skill-derived paths (`.claude/commands/*.md`, `.claude/skills/*/SKILL.md`)
 /// AgentMux itself wrote on the last materialization, so a subsequent one

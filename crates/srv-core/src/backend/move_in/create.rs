@@ -8,13 +8,14 @@
 //! runs when the person opens it. The record kept beside the plan names every agent and folder this step made,
 //! which is what undo removes; a second undo finds nothing to do.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{AgentDefineResult, CommandAgentDefineData};
 
-use super::domains::SessionRef;
+use super::domains::{normalise, Domain, DomainState, SessionRef};
 use super::team::{Instruction, ProposedAgent, TeamState};
 
 /// The record's format. A reader that finds another one refuses it rather than guessing.
@@ -210,6 +211,52 @@ pub fn created(proposed: &ProposedAgent, prepared: &Prepared, result: AgentDefin
         sessions: proposed.sessions.clone(),
         created_ms: now_ms,
     }
+}
+
+/// Gives an agent made from this plan the new sessions of a folder that is wholly its own, so that a memory pass
+/// reads what "keep importing" brings in: the agent's domain is the only one with sessions in that folder, and it is
+/// neither private nor skipped. A session the map already holds elsewhere is never added. How many were added.
+pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[super::inventory::SessionRow]) -> usize {
+    if ready.undone_ms.is_some() {
+        return 0;
+    }
+    // Each folder's one domain, `None` when more than one has it; and the domain of each session the map holds.
+    let mut owners: HashMap<String, Option<&Domain>> = HashMap::new();
+    let mut listed: HashMap<(&str, &str), &str> = HashMap::new();
+    for domain in &map.domains {
+        for session in &domain.sessions {
+            listed.insert((session.tool.as_str(), session.session_id.as_str()), domain.id.as_str());
+            let Some(cwd) = session.cwd.as_deref() else { continue };
+            let owner = owners.entry(normalise(cwd)).or_insert(Some(domain));
+            if owner.is_some_and(|held| held.id != domain.id) {
+                *owner = None;
+            }
+        }
+    }
+    let mut added = 0;
+    for row in found {
+        let Some(&Some(domain)) = row.cwd.as_deref().and_then(|cwd| owners.get(&normalise(cwd))) else { continue };
+        let elsewhere = listed.get(&(row.tool.as_str(), row.session_id.as_str())).is_some_and(|id| *id != domain.id);
+        if domain.private || domain.skipped || elsewhere {
+            continue;
+        }
+        let holds = |s: &SessionRef| s.tool == row.tool && s.session_id == row.session_id;
+        if ready.agents.iter().any(|a| a.sessions.iter().any(holds)) {
+            continue;
+        }
+        let Some(agent) = ready.agents.iter_mut().find(|a| a.domain_id == domain.id) else { continue };
+        agent.sessions.push(SessionRef {
+            tool: row.tool.clone(),
+            session_id: row.session_id.clone(),
+            path: row.path.clone(),
+            cwd: row.cwd.clone(),
+            started_ms: row.started_ms,
+            ended_ms: row.ended_ms,
+            messages: row.messages,
+        });
+        added += 1;
+    }
+    added
 }
 
 /// The name an agent is made with: trimmed, one line, and short enough for the host's own rule.

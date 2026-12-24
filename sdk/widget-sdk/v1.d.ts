@@ -25,8 +25,8 @@ export type ErrorName =
     | "error";
 
 /** An error answer from AgentMux: what a call rejects with when it is refused or fails. Tell the cases apart by `name`.
- *  Any call can reject with `limit_exceeded` (`inFlight`: 64 calls of this pane wait for their answer), `not_ready` (the
- *  pane has closed) and `internal` (AgentMux failed; `message` says how). */
+ *  Any call can reject with `limit_exceeded` (`inFlight`: 64 calls of this pane wait for their answer; `request`: the call
+ *  is too large to hand over), `not_ready` (the pane has closed) and `internal` (AgentMux failed; `message` says how). */
 export declare class AgentMuxError extends Error {
     readonly code: number;
     readonly name: ErrorName;
@@ -234,9 +234,8 @@ export interface AgentMux {
     net: {
         /** Needs `net:<origin>` for the request's origin, else `permission_denied`. An address that isn't absolute is
          *  `invalid_params`. An error status (404, 500) resolves, with `ok: false`. No response is `network_error`: no such
-         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A response body over
-         *  10 MB is `limit_exceeded` (`responseBody`); a request over 5 MB (about 3.7 MB of binary body, sent as base64) is
-         *  `internal`. */
+         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A body over
+         *  10 MB is `limit_exceeded`, for the request (`requestBody`, and nothing is sent) as for the response (`responseBody`). */
         fetch(url: string, init?: FetchInit): Promise<FetchResult>;
     };
     /** Needs `files`, else `permission_denied`. Both open a dialog only from a user's click, else they reject with

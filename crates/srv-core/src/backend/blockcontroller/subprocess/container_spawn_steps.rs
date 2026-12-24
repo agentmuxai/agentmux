@@ -834,6 +834,8 @@ impl Turn {
         let broker = &self.broker;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
+        // This turn's process echoes nothing more; the run lock still holds the next turn's words back.
+        crate::backend::transcript::origin_ledger::forget(block_id);
         // Mark done
         {
             let mut inner = inner_arc.lock().unwrap();

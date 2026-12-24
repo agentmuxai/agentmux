@@ -338,6 +338,16 @@ impl RecordOrigin {
         RecordOrigin { origin, notes: Vec::new(), resend: false }
     }
 
+    /// Whether another person sent it.
+    pub fn from_other_person(&self) -> bool {
+        self.origin.person.as_ref().is_some_and(|p| p.relation == OriginRelation::Other)
+    }
+
+    /// Whether another person, under one of `ids`, sent it.
+    pub fn from_other_person_in(&self, ids: &[String]) -> bool {
+        self.from_other_person() && self.origin.person.as_ref().is_some_and(|p| ids.contains(&p.id))
+    }
+
     /// Adds `origin` and `notes` to `record["amx"]`, keeping what is already
     /// there (`via`, `device`, `message_id`).
     pub fn stamp(&self, record: &mut serde_json::Value) {
@@ -360,7 +370,18 @@ impl RecordOrigin {
 /// `record`'s message without a leading user mark, in a text content or in its first text block.
 fn strip_user_mark_in_record(record: &mut serde_json::Value) {
     use crate::backend::reactive::sanitize::strip_user_mark;
-    let content = &mut record["message"]["content"];
+    // Muse Code's `userMessage` item holds the words as sent and, sometimes, as it shows them.
+    if let Some(item) = record.pointer_mut("/params/item") {
+        for key in ["text", "displayText"] {
+            if let Some(serde_json::Value::String(s)) = item.get_mut(key) {
+                *s = strip_user_mark(s).to_string();
+            }
+        }
+        return;
+    }
+    // Gemini's echo of the prompt holds its words at the top, srv's own record under `message`.
+    let top = record.get("type").and_then(serde_json::Value::as_str) == Some("message");
+    let Some(content) = record.pointer_mut(if top { "/content" } else { "/message/content" }) else { return };
     let text = match content {
         serde_json::Value::String(s) => Some(s),
         serde_json::Value::Array(blocks) => blocks

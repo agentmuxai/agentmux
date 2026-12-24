@@ -59,11 +59,11 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
                     base.setOpenId(null);
                     return true;
                 }
-                // Loaded and the task is on no board: it was deleted. Not loaded yet: show it when it arrives.
+                // Loaded and the task is on no listed board (it may be an older finished one, or gone): open it by
+                // id; the section fetches it and says so if it isn't there. On the board it is on now: it may have
+                // been moved since the place was recorded.
                 const everything = base.model.everything();
                 const found = everything ? taskForOpenRequestAnywhere(everything, task) : undefined;
-                if (everything && !found) return false;
-                // On the board it is on now: it may have been moved since the place was recorded.
                 if (everything && found) base.selectBoard(boardSlugOf(found, defaultSlugOf(everything)));
                 base.setOpenId(task);
                 return true;
