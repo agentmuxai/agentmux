@@ -334,7 +334,10 @@ function useFollowController(props: AgentDocumentVirtualListProps, s: ListState)
     });
     // The "Load earlier messages" box takes room above the rows, and no size observation says so: a following pane
     // looks at the bottom again when it comes or goes.
-    createEffect(on(s.fillStalled, () => s.oneWayFlow?.recheckSoon(), { defer: true }));
+    createEffect(on(s.fillStalled, () => {
+        s.oneWayFlow?.recheckSoon();
+        s.dispatchScrollMargin(); // the rows' offset in the scroller moved with it
+    }, { defer: true }));
 }
 
 function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): void {
@@ -683,9 +686,9 @@ function useViewportFeed(props: AgentDocumentVirtualListProps, s: ListState): vo
             const zoom = props.zoomFactor?.() ?? 1;
             dispatchLayoutIfRegistered(blockId, { type: "ZoomChanged", zoom });
         });
-        // scrollMargin = the virtualized container's offsetTop. Nothing renders above the container
-        // any more (the auth box moved to AgentAuthPanel, the loading-older banner is gone), so the
-        // header watchers are gone; re-read on every region reflow. It must stay in sync because
+        // scrollMargin = the virtualized container's offsetTop. Only the "Load earlier messages" box renders
+        // above the container (useFollowController reads the margin again when it comes or goes), so there are
+        // no header watchers; re-read on every region reflow. It must stay in sync because
         // row starts include it while the render path, windowing and scroll-to-node subtract the
         // live offsetTop.
         onMount(() => {
@@ -1368,8 +1371,8 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
             data-show-cover={rows.showCovered() || undefined}
             data-search-dim={searchPaint?.dim() || undefined}
         >
-            <Show when={s.fillStalled() && props.viewState.stickToBottom()}>
-                <div class="agent-load-earlier">
+            <Show when={s.fillStalled()}>
+                <div class="agent-load-earlier" data-away={!props.viewState.stickToBottom() || undefined}>
                     <Button
                         tone="accent"
                         density="compact"

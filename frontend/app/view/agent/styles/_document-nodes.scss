@@ -2257,7 +2257,8 @@ $tool-name-colors: (
 
 // "Load earlier messages": offered when the loader gave up with the transcript still shorter than
 // the pane (AgentDocumentVirtualList). A sticky box at the top of the scroller with a height of its own, so it is
-// never drawn over the first row (a date divider, say).
+// never drawn over the first row (a date divider, say). Only the button takes the pointer: rows scroll under the box.
+// While the reader is away from the bottom it is hidden where it is, so no row shifts.
 .agent-load-earlier {
     position: sticky;
     top: 0;
@@ -2266,6 +2267,15 @@ $tool-name-colors: (
     display: flex;
     justify-content: center;
     padding: var(--space-1) 0;
+    pointer-events: none;
+
+    > * {
+        pointer-events: auto;
+    }
+
+    &[data-away] {
+        visibility: hidden;
+    }
 }
 
 // Node hover-peek overlay (ToolBlock.tsx / MarkdownBlock.tsx via

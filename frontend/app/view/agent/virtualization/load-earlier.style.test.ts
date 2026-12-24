@@ -22,4 +22,13 @@ describe("the Load earlier messages box", () => {
         expect(rule).toMatch(/position: sticky;/);
         expect(rule).not.toMatch(/(^|\s)height: 0;/);
     });
+
+    it("leaves the pointer to the rows under it, except on its button", () => {
+        expect(rule).toMatch(/pointer-events: none;/);
+        expect(rule).toMatch(/> \* \{\s*pointer-events: auto;/);
+    });
+
+    it("is hidden, still in place, while the reader is away from the bottom", () => {
+        expect(rule).toMatch(/&\[data-away\] \{\s*visibility: hidden;/);
+    });
 });
