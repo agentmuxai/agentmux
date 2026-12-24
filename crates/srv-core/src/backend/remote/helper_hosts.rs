@@ -331,8 +331,8 @@ pub async fn remember_on_machine(connection: &str) {
 
 /// [`forget_helper`], for every name of `connection`'s machine.
 pub async fn forget_helper_on_machine(connection: &str) -> std::io::Result<()> {
-    // At once: finding the other names takes an `ssh -G` each.
-    forget_helper(connection)?;
+    // At once: finding the other names takes an `ssh -G` each. Not `forget_helper`, which would start this again.
+    forget_helper_in(&crate::backend::base::get_mux_config_dir(), connection)?;
     let same = same_machine(connection).await;
     forget_on_machine_in(&crate::backend::base::get_mux_config_dir(), connection, &same)
 }
@@ -340,6 +340,19 @@ pub async fn forget_helper_on_machine(connection: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Forgetting a machine's helper ends there: nothing left running un-remembers the host later.
+    #[tokio::test]
+    async fn forgetting_a_machines_helper_does_not_forget_it_again_later() {
+        let home = crate::backend::base::get_mux_config_dir();
+        let host = "chain@forget-again.invalid";
+        forget_helper_on_machine(host).await.unwrap();
+        remember_in(&home, host, "0.59.9").unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let still = known_in(&home, host);
+        forget_helper_in(&home, host).unwrap();
+        assert!(still);
+    }
 
     #[test]
     fn a_removed_helper_is_forgotten_but_the_platform_kept() {

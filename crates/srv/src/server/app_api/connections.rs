@@ -380,7 +380,7 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     // Nor does it stay a host the helper is known on, which is what lets an upgrade go ahead unasked.
     let take_back = |name: &str| {
         helper_consent::take_back_yes(name);
-        if let Err(e) = helper_hosts::forget_helper(name) {
+        if let Err(e) = helper_hosts::forget_helper_in(&crate::backend::base::get_mux_config_dir(), name) {
             tracing::warn!(connection = %name, error = %e, "could not forget the helper being removed");
         }
     };
