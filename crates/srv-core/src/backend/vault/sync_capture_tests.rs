@@ -142,13 +142,13 @@ fn an_entry_that_is_deleted_ends_its_record_once() {
 }
 
 #[test]
-fn a_deleted_entry_leaves_no_note_to_write_it_again() {
+fn a_deleted_entry_leaves_no_tag_waiting_to_be_sent() {
     let mut a = machine("a", 1);
     a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
     a.capture(VAULT, NOW);
-    owe_resend(&a.store, "entry-1").unwrap();
+    kinds::note_merged_tag(&a.store.conn().lock().unwrap(), VAULT, "entry-1", "master", false).unwrap();
     a.store.vault_delete("entry-1").unwrap();
-    assert!(!resend_owed(&a.store.conn().lock().unwrap(), "entry-1").unwrap());
+    assert!(kinds::merged_tags(&a.store.conn().lock().unwrap(), VAULT, "entry-1").unwrap().is_empty());
 }
 
 #[test]
