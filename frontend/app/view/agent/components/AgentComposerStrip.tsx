@@ -62,6 +62,7 @@ import { BlockStatsBadge } from "@/element/blockstats";
 import { ACCOUNT_BUDGETS, LABEL_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
+import { useHeldAccount } from "./composer-first-draw";
 import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
 import { useStatsZone } from "./composer-stats-zone";
 import { isContainerAgentMode, runtimeKindOfAgentMode } from "@/util/runtime-kind";
@@ -929,7 +930,8 @@ function createSlotRenderer(
     slotByKey: Accessor<Map<string, Slot>>,
     refs: StripRefs,
     compactKeys: Accessor<Set<string>>,
-    budgets: Accessor<Record<string, number>>
+    budgets: Accessor<Record<string, number>>,
+    unseen: (key: string) => boolean
 ): (key: string, rowSide: Side) => JSX.Element {
     const renderSlot = (key: string, rowSide: Side) => {
         // untrack: see `slotByKey`'s own doc comment above — without
@@ -945,7 +947,11 @@ function createSlotRenderer(
             // wrapper changes nothing about how the slot's own children
             // flex/wrap; it exists only to give the measurement effect
             // above a stable per-slot anchor.
-            <span class="agent-composer-strip-slot-measure" ref={(el) => (refs.measureRefs[key] = el)}>
+            <span
+                class="agent-composer-strip-slot-measure"
+                classList={{ "agent-composer-strip-slot-measure--unseen": unseen(key) }}
+                ref={(el) => (refs.measureRefs[key] = el)}
+            >
                 {rendered}
             </span>
         );
@@ -1031,7 +1037,12 @@ function StripView(view: StripViewParts): JSX.Element {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-function createSlots(props: AgentComposerStripProps, d: StripDerived, labelShort: Accessor<boolean>): Accessor<Slot[]> {
+function createSlots(
+    props: AgentComposerStripProps,
+    d: StripDerived,
+    labelShort: Accessor<boolean>,
+    account: ReturnType<typeof useHeldAccount<AgentComposerStripProps>>,
+): Accessor<Slot[]> {
     // Dynamic left/right pooling — see the file-header comment for why a
     // static per-item zone assignment left the controls zone empty for
     // non-Claude/no-process/unknown-auth panes. Each slot's `render`
@@ -1065,7 +1076,8 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived, labelShort
 
         if (d.showControls()) out.push(runtimeSlot(props));
 
-        if (props.authStatus === "authenticated" || props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(props));
+        // `account.props` are the pane's own, but for the moment after a reload (composer-first-draw.ts).
+        if (account.props.authStatus === "authenticated" || account.props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(account.props));
 
         // A pane whose provider reports no context reading (codex, gemini, …)
         // still gets the popover — cost and processed tokens — once a turn
@@ -1096,7 +1108,8 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
 
     // Assigned once the forms exist, before the first paint, so the tag's first draw already has its form.
     const labelShort = { current: (() => false) as Accessor<boolean> };
-    const slots = createSlots(props, d, () => labelShort.current());
+    const account = useHeldAccount(props, () => accountKnown(props));
+    const slots = createSlots(props, d, () => labelShort.current(), account);
     // The tag's probe is measured, then folded into Shell. It is not a slot the balancer can move.
     const layoutSlots = createMemo(() => slots().filter((s) => s.key !== LABEL_KEY));
 
@@ -1146,7 +1159,7 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
     const precedingRowIndices = createMemo(() => rows().slice(0, -1).map((_, i) => i));
     const lastRowIndex = createMemo(() => rows().length - 1);
 
-    const renderSlot = createSlotRenderer(slotByKey, refs, forms.compactKeys, forms.budgets);
+    const renderSlot = createSlotRenderer(slotByKey, refs, forms.compactKeys, forms.budgets, (key) => key === "auth" && account.holding());
 
     return (
         <StripView props={props} refs={refs} rows={rows} statsInline={statsInline} statsZone={statsZone} precedingRowIndices={precedingRowIndices} lastRowIndex={lastRowIndex} renderSlot={renderSlot} probes={forms.probes} />
