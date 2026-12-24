@@ -103,6 +103,7 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/verify-srv-identity-darwin.test.sh",
         "scripts/verify-app-identity-darwin.test.sh",
         "scripts/macos-signing-scripts.test.sh",
+        "scripts/macos-min-system.test.sh",
         "scripts/agentmux-install-update.test.sh",
         "scripts/check-hash-from-stdin.test.sh",
         "scripts/check-anonymous-pull.test.sh",
