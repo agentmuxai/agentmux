@@ -8,7 +8,7 @@ const { vaultKey } = vi.hoisted(() => ({ vaultKey: vi.fn(async (_args: Record<st
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vaultKey } }) }));
 
 import { notifications, setNotifications } from "@/app/store/flash-notifications";
-import { deepSeekKeyRequestIds, declineRequest, refreshVaultRequests, saveDeepSeekKey, vaultRequestAnswerable, vaultRequests } from "./vault-store";
+import { deepSeekKeyRequestIds, declineRequest, KEY_CALL_WAIT_MS, refreshVaultRequests, saveDeepSeekKey, vaultRequestAnswerable, vaultRequests } from "./vault-store";
 
 beforeEach(() => {
     setNotifications([]);
@@ -69,6 +69,25 @@ describe("a page with no host", () => {
         await refreshVaultRequests();
         expect(unread()).toHaveLength(0);
         expect(deepSeekKeyRequestIds()).toEqual([]);
+    });
+
+    it("gives up on a call that gets no answer, so the form is not left busy, and lets it be tried again", async () => {
+        vi.useFakeTimers();
+        try {
+            vaultKey.mockImplementation(() => new Promise<Record<string, unknown>>(() => {}));
+            const lost = expect(saveDeepSeekKey("sk-test-0123456789", "req-6")).rejects.toThrow("press Save again");
+            await vi.advanceTimersByTimeAsync(KEY_CALL_WAIT_MS);
+            await lost;
+            const declined = expect(declineRequest("req-6")).rejects.toThrow("didn't answer");
+            await vi.advanceTimersByTimeAsync(KEY_CALL_WAIT_MS);
+            await declined;
+
+            vaultKey.mockImplementation(async () => ({ id: "entry-1" }));
+            await saveDeepSeekKey("sk-test-0123456789", "req-6");
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("stays quiet on a server from before the command", async () => {
