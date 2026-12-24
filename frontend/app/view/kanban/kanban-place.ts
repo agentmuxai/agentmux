@@ -72,7 +72,7 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
             },
         })
     );
-    // What the views read of these three is that they open, pick and answer nothing the person's click needs.
+    // What the views read of these four is that they open, pick and answer nothing the person's click needs.
     const clicks = { setOpenId: openCard, openById: openCard, selectBoard: pickBoard, open: (t: KanbanTask) => openCard(t.id) };
     return { ...base, ...(clicks as unknown as Pick<KanbanSectionState, keyof typeof clicks>) };
 }

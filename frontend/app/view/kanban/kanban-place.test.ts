@@ -7,6 +7,11 @@ import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mos", () => ({ getObjectValue: () => undefined, makeORef: (t: string, id: string) => `${t}:${id}` }));
+const h = vi.hoisted(() => ({ moves: [] as string[] }));
+vi.mock("@/app/store/pane-history", async (orig) => ({
+    ...(await orig<typeof import("@/app/store/pane-history")>()),
+    recordPlaceMove: (blockId: string) => h.moves.push(blockId),
+}));
 
 import { placeSourceOf, resetPlaceSourcesForTests } from "@/app/store/place-sources";
 import { withKanbanPlace } from "./kanban-place";
@@ -71,9 +76,13 @@ describe("the Kanban's place restore", () => {
 describe("the Kanban's place clicks", () => {
     it("routes card opens and drawer opens through the error-clearing opener, and still closes", () => {
         const { calls, dispose, state } = mount(everything);
+        h.moves.length = 0;
         state.open({ id: "t1" } as never);
+        expect(h.moves).toEqual(["K"]);
         state.openById("t2");
+        expect(h.moves).toEqual(["K", "K"]);
         state.setOpenId(null);
+        expect(h.moves).toEqual(["K", "K", "K"]);
         expect(calls).toEqual(["openById:t1", "openById:t2", "open:null"]);
         dispose();
     });
