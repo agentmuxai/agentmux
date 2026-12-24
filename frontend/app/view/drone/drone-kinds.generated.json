@@ -336,6 +336,14 @@
         },
         {
           "choices": [],
+          "description": "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.",
+          "fixed": false,
+          "name": "after",
+          "required": false,
+          "title": "After"
+        },
+        {
+          "choices": [],
           "description": "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.",
           "fixed": true,
           "name": "trigger",
