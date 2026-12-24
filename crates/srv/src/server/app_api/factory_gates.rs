@@ -441,6 +441,7 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         }
     }
     let mut out = record_mark(store, &new, &task, &board, &graph, &rule, now)?;
+    card_event(store, &task, who.1, "gate_mark", mark_line(&out, &new.note), now)?;
     let answer = &mut out.answer;
     let effect = answer["effect"].clone();
     if effect == json!(Effect::PassedUnattested) {
@@ -453,6 +454,14 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         answer["note"] = json!(format!("stored, but the person's words were older than the gate's {} hours when this was marked: not counted", rule.window_secs / 3600));
     }
     Ok(out)
+}
+
+/// What a card's history says of an agent's own mark: the gate, what was said, whether it counts, and why.
+fn mark_line(out: &MarkOutcome, note: &str) -> String {
+    let uncounted = out.state == mark_state::PASSED && out.answer["counted"] == json!(false);
+    let counted = if uncounted { ", not counted" } else { "" };
+    let reason = if note.trim().is_empty() { String::new() } else { format!(". Reason: {}", note.trim()) };
+    format!("{}: {}{counted}{reason}", out.gate_label, out.state)
 }
 
 /// Write a checked mark and say what it is worth.
@@ -544,7 +553,7 @@ pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run:
     let out = record_mark(store, &new, &task, &board, &graph, &rule, now)?;
     let answered = store.factory_gate_run_answered(run.run_id, &new.state).map_err(|e| format!("factory: {e}"))?;
     if let Some((number, of, by)) = answered {
-        let line = format!("{}: {} on run {number} of {of}", out.gate_label, new.state);
+        let line = format!("{}: the drone {} it on run {number} of {of}", out.gate_label, new.state);
         card_event(store, &task, &by, "gate_check", line, now)?;
     }
     Ok(out)
@@ -722,6 +731,9 @@ pub(crate) fn gate_clear(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who:
     let graph = graph_of(&board);
     let rule = gate_of(&graph, &text(body, "gate"))?;
     let cleared = store.factory_gate_clear(&board.id, &rule.id, &task.item.id, who.1, now).map_err(|e| format!("factory: {e}"))?;
+    if cleared {
+        card_event(store, &task, who.1, "gate_mark", format!("{}: cleared", gate_label(&graph, &rule.id)), now)?;
+    }
     let task_ref = task.card.task_ref.clone();
     Ok(MarkOutcome {
         board_id: board.id.clone(),

@@ -67,6 +67,27 @@ fn mark(s: &Store, task: &str, gate: &str, state: &str, extra: Value) -> Result<
     gate_mark(s, &graph, me(), &body, NOW)
 }
 
+/// What an agent does to a gate can be traced on the card: who, which gate, what it said and why.
+#[test]
+fn an_agents_mark_and_clear_leave_lines_on_the_card() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    mark(&s, "t1", "look-check", mark_state::PASSED, json!({ "note": "looked on both themes" })).unwrap();
+    mark(&s, "t1", "look-check", mark_state::FAILED, json!({})).unwrap();
+    mark(&s, "t1", "operator-word", mark_state::PASSED, json!({})).unwrap();
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "look-check" }), NOW).unwrap();
+    // Nothing is left to clear, so nothing more is said.
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "look-check" }), NOW).unwrap();
+    let lines: Vec<(String, String)> = s.work_events("t1", 20).unwrap().into_iter().filter(|e| e.kind == "gate_mark").map(|e| (e.actor, e.body)).collect();
+    let mut said: Vec<&str> = lines.iter().map(|(_, body)| body.as_str()).collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        ["Look check: cleared", "Look check: failed", "Look check: passed. Reason: looked on both themes", "Operator's word: passed, not counted"]
+    );
+    assert!(lines.iter().all(|(actor, _)| actor == "agent-a"), "{lines:?}");
+}
+
 // ---- the graph's rules ----
 
 #[test]
@@ -572,7 +593,7 @@ fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
     let out = run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
     assert_eq!(out.answer["counted"], true);
     let said: Vec<String> = s.work_events("t1", 10).unwrap().into_iter().filter(|e| e.kind == "gate_check").map(|e| e.body).collect();
-    assert_eq!(said, ["parity: passed on run 1 of 1"]);
+    assert_eq!(said, ["parity: the drone passed it on run 1 of 1"]);
     assert_eq!(out.answer["by"], "drone:Parity, run run-1");
 }
 

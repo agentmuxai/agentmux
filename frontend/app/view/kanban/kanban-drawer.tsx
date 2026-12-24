@@ -64,6 +64,7 @@ const EVENT_KEYS: Record<string, string> = {
     retried: "kanban.drawer.event.retried",
     linked: "kanban.drawer.event.linked",
     gate_hold: "kanban.drawer.event.gateHold",
+    gate_mark: "kanban.drawer.event.gateMark",
     gate_asks_again: "kanban.drawer.event.gateAsksAgain",
     gate_check: "kanban.drawer.event.gateCheck",
     left_gates: "kanban.drawer.event.leftGates",

@@ -125,6 +125,9 @@ A new table `db_factory_gate_marks` (board, gate id, task id, state, by, at, evi
 
 ### 2.2 `gate_mark` and `gate_clear`
 
+Each mark an agent gives, and each one it clears, is a line on the card's history: the agent, the gate, what was
+said and the note given. A drone's result line says the drone gave it.
+
 `Factory gate_mark` (`task`, `gate`, `state`: `passed` or `failed`, `note`, `evidence`, `quote_of`) writes the
 record. A marked gate stops being "rule only": the pane draws it as a tracked gate whose count is the tasks at its
 stage with no `passed` mark, and the node says "marked by <agent>, <age> ago". `gate_clear` returns it to
