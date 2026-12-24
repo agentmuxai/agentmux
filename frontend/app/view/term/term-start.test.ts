@@ -91,6 +91,30 @@ describe("a terminal that doesn't start", () => {
         expect(last()).toEqual({ kind: "failed", message: "failed to spawn command: no such file" });
     });
 
+    it("stops saying it hasn't started once a reconnect is answered, though the start's own reply never comes", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockReturnValueOnce(aRequest().reply).mockResolvedValueOnce(undefined);
+        void term.resyncController("init");
+
+        await term.resyncController("page reconnected", { norespawn: true });
+        await vi.advanceTimersByTimeAsync(TERM_START_SLOW_MS * 2);
+
+        expect(last()).toBeNull();
+    });
+
+    it("still says why when a start fails after a reconnect was answered", async () => {
+        const term = aTerminal(report);
+        const start = aRequest();
+        resyncRpc.mockReturnValueOnce(start.reply).mockResolvedValueOnce(undefined);
+        const first = term.resyncController("init");
+        await term.resyncController("page reconnected", { norespawn: true });
+
+        start.fail(new Error("failed to spawn command: no such file"));
+        await first;
+
+        expect(last()).toEqual({ kind: "failed", message: "failed to spawn command: no such file" });
+    });
+
     it("clears a failure when the header's restart works", async () => {
         const term = aTerminal(report);
         resyncRpc.mockRejectedValueOnce(new Error("failed to spawn command: no such file"));

@@ -19,10 +19,16 @@ export class TermStartWatch {
     constructor(public report: (problem: TermStartProblem | null) => void = () => {}) {}
 
     /** A `passive` request leaves an ended shell ended, so it doesn't take over from one still waiting for its
-     *  answer: that one's failure would go unheard. */
+     *  answer: that one's failure would go unheard. Answered, it does end the wait: the other's reply can be lost with
+     *  the connection, and would leave the pane saying it hasn't started for good. */
     async run(request: () => Promise<unknown>, passive = false): Promise<void> {
         if (passive && this.timer != null) {
+            const waiting = this.latest;
             await request();
+            if (waiting === this.latest) {
+                this.endWait();
+                this.say(null);
+            }
             return;
         }
         this.stop();
@@ -54,6 +60,10 @@ export class TermStartWatch {
     /** Ends the watch: an answer still to come says nothing. */
     stop(): void {
         this.latest++;
+        this.endWait();
+    }
+
+    private endWait(): void {
         if (this.timer != null) clearTimeout(this.timer);
         this.timer = null;
     }
