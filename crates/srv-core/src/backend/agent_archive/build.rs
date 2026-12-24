@@ -137,7 +137,8 @@ fn add_initiatives<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinit
         one.aim = clean(&one.aim, opts);
         one.signs = clean(&one.signs, opts);
     }
-    w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)
+    w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
+    Ok(())
 }
 
 fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
