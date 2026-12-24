@@ -270,6 +270,22 @@ fn pack_approval_body(args: &serde_json::Value) -> serde_json::Value {
     })
 }
 
+/// Relays the person's answer about a widget or a pack to srv, as the host.
+async fn relay_approval(state: &Arc<AppState>, cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let pack = cmd == "pack_approval_decide";
+    let body = if pack { pack_approval_body(args) } else { widget_approval_body(args) };
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tracing::info!("[ipc] {cmd} id={} decision={}", body["id"], body["decision"]);
+    let send = if pack { crate::client::backend_pack_approval } else { crate::client::backend_widget_approval };
+    let relayed: Result<(), String> = tokio::task::spawn_blocking(move || send(&web_endpoint, &auth_key, &ipc_token, &body))
+        .await
+        .map_err(|e| format!("{cmd}: {e}"))?;
+    relayed?;
+    Ok(serde_json::json!(true))
+}
+
 /// Route a command to the appropriate handler.
 ///
 /// Command names use snake_case to match the Tauri command names.
@@ -856,34 +872,7 @@ async fn route_command(
             .await
             .map_err(|e| format!("browser_pause_set: {e}"))?
         }
-        "widget_approval_decide" => {
-            let body = widget_approval_body(&args);
-            let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = state.auth_key.lock().clone();
-            let ipc_token = state.ipc_token.clone();
-            tracing::info!("[ipc] widget_approval_decide id={} decision={}", body["id"], body["decision"]);
-            let relayed: Result<(), String> = tokio::task::spawn_blocking(move || {
-                crate::client::backend_widget_approval(&web_endpoint, &auth_key, &ipc_token, &body)
-            })
-            .await
-            .map_err(|e| format!("widget_approval_decide: {e}"))?;
-            relayed?;
-            Ok(serde_json::json!(true))
-        }
-        "pack_approval_decide" => {
-            let body = pack_approval_body(&args);
-            let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = state.auth_key.lock().clone();
-            let ipc_token = state.ipc_token.clone();
-            tracing::info!("[ipc] pack_approval_decide id={} decision={}", body["id"], body["decision"]);
-            let relayed: Result<(), String> = tokio::task::spawn_blocking(move || {
-                crate::client::backend_pack_approval(&web_endpoint, &auth_key, &ipc_token, &body)
-            })
-            .await
-            .map_err(|e| format!("pack_approval_decide: {e}"))?;
-            relayed?;
-            Ok(serde_json::json!(true))
-        }
+        "widget_approval_decide" | "pack_approval_decide" => relay_approval(state, cmd, args).await,
         "vault_op" => {
             // Everything the Vault pane does (list, save, change, delete,
             // answer an agent's request), relayed to srv as the host: srv

@@ -212,6 +212,7 @@ async fn app_main() {
     let state = bootstrap::build_app_state(&config, version.clone(), stores, bg, &net, &reducer);
 
     bootstrap::install_state_hooks(&state);
+    server::pack_handlers::settle_at_start(&state);
     bootstrap::start_job_ledger_and_cron(&state).await;
     bootstrap::resume_unresolved_sagas(&state).await;
     bootstrap::announce_ready(&state, &net, &reducer, &config, &version, &build_time);

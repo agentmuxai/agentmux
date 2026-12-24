@@ -73,6 +73,7 @@ impl Computer {
         let widgets = widgets_at(self.tmp.path());
         self.store = PackStore::new(widgets.clone(), RUNNING);
         self.app.widgets = widgets;
+        self.store.settle_at_start(&self.app);
     }
 
     fn stage(&self, source: &Path) -> Result<PackAsk, Refusal> {
@@ -516,9 +517,11 @@ fn a_reinstall_stopped_anywhere_still_gives_the_maker_its_data_back() {
         pc.store.stop_at.store(stop_at, Ordering::SeqCst);
         let stopped = catch_unwind(AssertUnwindSafe(|| pc.answer(&ask))).is_err();
         pc.restart();
-        let installed = pc.pack("acme.desk").is_some();
         let aside = format!("acme.a@{}", test_keys::public_key(7));
-        assert_eq!((pc.app.has_data("acme.a"), pc.app.has_data(&aside)), (Some(installed), Some(!installed)), "stopped at {stop_at}");
+        // Read before any pack call: the widget may save as soon as AgentMux has started.
+        let data = (pc.app.has_data("acme.a"), pc.app.has_data(&aside));
+        let installed = pc.pack("acme.desk").is_some();
+        assert_eq!(data, (Some(installed), Some(!installed)), "stopped at {stop_at}");
         if !stopped {
             break;
         }
@@ -603,4 +606,40 @@ fn a_change_another_process_is_making_is_left_alone() {
     assert!(child.wait().unwrap().success());
     repair_at_start(&pc.tmp.path().join("widgets"));
     assert!(!journal.exists());
+}
+
+#[test]
+fn a_removal_stopped_before_the_approvals_went_leaves_none_after_a_start() {
+    for stop_at in 1.. {
+        let mut pc = Computer::new();
+        pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7)));
+        pc.store.stop_at.store(stop_at, Ordering::SeqCst);
+        let stopped = catch_unwind(AssertUnwindSafe(|| pc.store.remove("acme.desk", false, &pc.app))).is_err();
+        pc.restart();
+        let installed = pc.pack("acme.desk").is_some();
+        assert_eq!(pc.app.widgets.approval("acme.a").is_some(), installed, "stopped at {stop_at}");
+        if !stopped {
+            break;
+        }
+    }
+}
+
+#[test]
+fn an_earlier_version_signed_over_by_another_key_is_not_brought_back() {
+    let pc = Computer::new();
+    pc.install(&pc.source("v1", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7)));
+    pc.install(&pc.source("v2", "acme.desk", "2.0.0", &[("acme.a", "a2", &[])], Some(7)));
+    sign_folder(&pc.tmp.path().join("packs/acme.desk/previous"), &[8; 32], RUNNING).unwrap();
+    assert_eq!(code(pc.store.stage_previous("acme.desk", None, &pc.app)), "other-maker");
+}
+
+#[test]
+fn a_widget_only_its_pack_signs_can_be_approved_as_the_list_shows_it() {
+    let pc = Computer::new();
+    pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7)));
+    // As in a second AgentMux on the same folder: installed, not yet approved here.
+    pc.app.widgets.forget_approval("acme.a").unwrap();
+    let info = pc.widget("acme.a").unwrap();
+    let shown = info.signature.fingerprint.unwrap();
+    pc.app.widgets.approve("acme.a", &info.hash, &shown).unwrap();
 }

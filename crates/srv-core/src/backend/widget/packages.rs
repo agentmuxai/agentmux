@@ -654,6 +654,12 @@ pub fn files_key(secret: &str, id: &str, hash: &str) -> String {
     hex::encode(&mac.finalize().into_bytes()[..16])
 }
 
+/// A pane's entry file that the package doesn't have.
+fn missing_entry(m: &Manifest, files: &BTreeMap<String, String>) -> Option<String> {
+    let entries = m.contributes.panes.iter().map(|p| p.entry.clone().unwrap_or_else(|| m.default_entry()));
+    entries.into_iter().find(|entry| !files.contains_key(entry))
+}
+
 /// Combine what's on disk with this instance's approvals and pins.
 pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str, v1_view: Option<&str>) -> WidgetPackageInfo {
     let folder = found.dir.display().to_string();
@@ -689,11 +695,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         Ok(f) => f,
         Err(e) => return invalid(e.clone()),
     };
-    let entry_missing = m.contributes.panes.iter().find_map(|p| {
-        let entry = p.entry.clone().unwrap_or_else(|| m.default_entry());
-        (!files.contains_key(&entry)).then_some(entry)
-    });
-    if let Some(entry) = entry_missing {
+    if let Some(entry) = missing_entry(m, files) {
         return invalid(format!("its entry {entry:?} isn't in the package"));
     }
     let hash = package_hash(files);
@@ -907,11 +909,14 @@ impl WidgetPackages {
         // A widget that came with a pack changes with its pack: nothing waiting takes its place, and only the files the
         // pack put there are approved.
         let packs = crate::backend::pack::store::root_beside(&self.widgets_dir);
+        let mut by_pack = None;
         if let Some(owner) = crate::backend::pack::store::owners(&packs).get(id) {
             self.drop_waiting(id);
             if !owner.holds(hash) {
                 return Err(format!("{id} came with the pack {}; change the pack instead", owner.pack));
             }
+            // What the list showed for a widget only the pack signs.
+            by_pack = owner.shown_fingerprint(&self.pins());
         }
         self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -926,7 +931,7 @@ impl WidgetPackages {
             Some(Ok(key)) => Some(key),
             Some(Err(e)) => return Err(e),
         };
-        if signer.as_deref().map(sig::fingerprint).unwrap_or_default() != shown_signer {
+        if signer.as_deref().map(sig::fingerprint).or(by_pack).unwrap_or_default() != shown_signer {
             return Err("the widget's signature changed since you were asked; review it again".to_string());
         }
         let approval = Approval {

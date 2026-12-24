@@ -201,8 +201,12 @@ pub(crate) async fn widgets_set_enabled(st: &AppState, req: WidgetSetEnabledReq)
 /// at install, never on a timer: a folder that is only missing for a while loses nothing. If the earlier data can't be
 /// cleared, the new package is taken out again.
 pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gone: &[String], id: &str) -> Result<(), String> {
-    // What a removed pack left here waits for the person's approval of what arrived (`approve_widget`).
-    if s.kept_data(id).is_some() || !gone.iter().any(|g| g == id) || s.same_signer(id) {
+    // What a removed pack left here waits for the person's approval of what arrived (`approve_widget`). An approval
+    // that outlived its removal goes: what arrives is asked about.
+    if s.kept_data(id).is_some() {
+        return if gone.iter().any(|g| g == id) { s.forget_approval(id) } else { Ok(()) };
+    }
+    if !gone.iter().any(|g| g == id) || s.same_signer(id) {
         return Ok(());
     }
     let sessions = crate::backend::widget::access::sessions();

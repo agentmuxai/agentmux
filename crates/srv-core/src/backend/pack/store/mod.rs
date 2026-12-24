@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{check_folder, Files, Refusal, Report, MANIFEST_FILE};
+use super::{check_folder, Files, PackWidget, Refusal, Report, MANIFEST_FILE};
 use crate::backend::widget::access::sessions;
 use crate::backend::widget::packages::{self, hash_files, package_hash, valid_id, WidgetPackageInfo, WidgetPackages};
 use crate::backend::widget::signature::{self, Pins, SignatureState, WidgetSignatureInfo};
@@ -34,6 +34,18 @@ const WAITING_SECS: i64 = 24 * 60 * 60;
 const MAX_WAITING_BYTES: u64 = 3 * super::MAX_PACK_BYTES;
 /// The key in [`KEPT_FILE`] that says a removal counts.
 pub(crate) const REMOVAL: &str = "@removal";
+/// This instance's installs whose follow-up is still to do, by pack. Its data is its own, so another instance on the same
+/// packs folder can't do this for it.
+const UNSETTLED_FILE: &str = "pack-unsettled.json";
+
+/// An install whose follow-up is still to do. It counts once this instance's approvals carry its `stamp`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Unsettled {
+    stamp: i64,
+    widgets: Vec<String>,
+    /// The key that signed the installed version.
+    maker: Option<String>,
+}
 
 /// What the store needs from the app around it.
 pub trait PackHost {
@@ -104,9 +116,6 @@ struct Record {
     previous: Option<String>,
     /// What that version's files were when it was installed: it is brought back only as it was.
     previous_hash: Option<String>,
-    /// The install counts and what follows it is not done yet.
-    #[serde(default)]
-    unsettled: bool,
     installed_at: i64,
     /// Every widget the pack has had: its content hash, or empty for one a later version dropped.
     widgets: BTreeMap<String, String>,
@@ -128,6 +137,52 @@ pub struct KeptData {
     pub maker: Option<String>,
     /// It is to be deleted, not kept.
     pub delete: bool,
+}
+
+/// What a pack's widgets are planned against.
+struct Against<'a> {
+    candidate: &'a Candidate,
+    installed: Option<&'a Record>,
+    owners: BTreeMap<String, Owner>,
+    kept: BTreeMap<String, Kept>,
+    change: PackChange,
+}
+
+/// One widget's part of the plan: what is asked, another maker whose things are at its id, and what was compared.
+type PlannedWidget = (PackAskWidget, Option<Option<String>>, Value);
+
+/// Writes the new version beside the swap's journal, with the record that goes with it.
+fn lay_out(candidate: &Candidate, before: Option<&Record>, new: &Path) -> Result<Record, Refusal> {
+    let again = before.is_some_and(|r| r.hash == candidate.report.hash);
+    let mut widgets: BTreeMap<String, String> =
+        before.iter().flat_map(|r| r.widgets.keys()).map(|w| (w.clone(), String::new())).collect();
+    write_tree(&new.join("current"), candidate.files.iter()).map_err(failed)?;
+    for widget in candidate.report.widgets.iter().map(|w| &w.id) {
+        let folder = new.join("widgets").join(widget);
+        write_tree(&folder, candidate.widget_files(widget)).map_err(failed)?;
+        widgets.insert(widget.clone(), folder_hash(&folder).ok_or_else(|| failed(format!("can't read {widget}")))?);
+    }
+    let record = Record {
+        signer: candidate.report.signer.clone().or_else(|| before.and_then(|r| r.signer.clone())),
+        signed_by: candidate.report.signer.clone(),
+        previous_hash: match before {
+            _ if candidate.rollback => None,
+            Some(r) if again => r.previous_hash.clone(),
+            r => r.map(|r| r.hash.clone()),
+        },
+        hash: candidate.report.hash.clone(),
+        version: candidate.report.version.clone(),
+        source: candidate.source.clone(),
+        previous: match before {
+            _ if candidate.rollback => None,
+            Some(r) if again => r.previous.clone(),
+            r => r.map(|r| r.version.clone()),
+        },
+        installed_at: chrono::Utc::now().timestamp(),
+        widgets,
+    };
+    write_record(&new.join(RECORD_FILE), &record).map_err(failed)?;
+    Ok(record)
 }
 
 /// The record of the pack in `pack_dir`, if a pack is there, and whether it is damaged: one that can't be read still
@@ -188,6 +243,11 @@ impl Owner {
     /// Whether `hash` is this widget as its pack put it there.
     pub(crate) fn holds(&self, hash: &str) -> bool {
         self.hash == hash
+    }
+
+    /// The fingerprint a window shows for this widget when it carries no signature of its own.
+    pub(crate) fn shown_fingerprint(&self, pins: &Pins) -> Option<String> {
+        signature_of(&self.pack, self.signer.as_deref(), pins).fingerprint
     }
 
     /// Marks a listed widget as its pack's. One the pack's signature covers and that carries none of its own is shown
@@ -374,14 +434,39 @@ impl PackStore {
         Ok(lock)
     }
 
+    /// Run when AgentMux starts, before any widget does: one that saved first would keep its maker from getting back
+    /// what was set aside.
+    pub fn settle_at_start(&self, host: &dyn PackHost) {
+        if !self.root.is_dir() {
+            return;
+        }
+        if let Err(e) = self.hold(host) {
+            tracing::warn!(error = %e.message, "finishing a pack change waits for the next pack call");
+        }
+    }
+
     fn settle(&self, host: &dyn PackHost) -> Result<(), String> {
+        self.forget_left_approvals()?;
         self.finish_deletions(host)?;
-        for (id, record, damaged) in installed(&self.root) {
-            if !damaged && record.unsettled {
-                self.settle_install(&id, host)?;
-            }
+        let marks: BTreeMap<String, Unsettled> = crate::backend::json_keep::read_entries(&self.data_dir.join(UNSETTLED_FILE));
+        for id in marks.keys() {
+            self.settle_install(id, host)?;
         }
         Ok(())
+    }
+
+    /// A removal that was stopped before it dropped its widgets' approvals: data is kept for them and they are gone, so
+    /// they are approved no more. The same files put back are asked about again.
+    fn forget_left_approvals(&self) -> Result<(), String> {
+        let left: Vec<String> = self
+            .kept()
+            .into_keys()
+            .filter(|w| valid_id(w) && !self.widgets.widgets_dir.join(w).exists() && self.widgets.approval(w).is_some())
+            .collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        self.widgets.forget_together(&left)
     }
 
     /// Deletes what a removal that counts was asked to delete. The marks are written in the same write that makes the
@@ -402,19 +487,21 @@ impl PackStore {
     }
 
     /// What follows an install that counts: what this maker had saved before another's widget held an id comes back, and
-    /// nothing is kept apart for these ids any more. The record says it is still to do, so a stop only delays it.
+    /// nothing is kept apart for these ids any more. The mark says it is still to do, so a stop only delays it.
     fn settle_install(&self, id: &str, host: &dyn PackHost) -> Result<(), String> {
-        let pack_dir = self.pack_dir(id);
-        let Some((mut record, false)) = read_record(&pack_dir) else { return Ok(()) };
-        if !record.unsettled {
-            return Ok(());
-        }
-        let ids: Vec<String> = record.widgets.iter().filter(|(_, hash)| !hash.is_empty()).map(|(w, _)| w.clone()).collect();
-        self.bring_back(&ids, record.signed_by.as_deref(), host)?;
+        let path = self.data_dir.join(UNSETTLED_FILE);
+        let mut marks: BTreeMap<String, Unsettled> = crate::backend::json_keep::read_entries(&path);
+        let Some(mark) = marks.remove(id) else { return Ok(()) };
+        // An install that was taken back left no approval with its stamp.
+        let ids: Vec<String> = mark
+            .widgets
+            .into_iter()
+            .filter(|w| valid_id(w) && self.widgets.approval(w).is_some_and(|a| a.approved_at == mark.stamp))
+            .collect();
+        self.bring_back(&ids, mark.maker.as_deref(), host)?;
         self.step();
         self.forget_kept(&ids)?;
-        record.unsettled = false;
-        write_record(&pack_dir.join(RECORD_FILE), &record)
+        crate::backend::json_keep::write_entries_removing(&path, &marks, &[id])
     }
 
     /// What to tell the person when a change could not be finished or taken back.
@@ -588,7 +675,12 @@ impl PackStore {
         let signer = report.signer.as_deref();
         // A signed pack that comes back under another key, or under none, is not an update: the one who sent it must
         // not get what the pack has saved. Going back to an earlier version the person installed is not that.
-        if !candidate.rollback && installed.as_ref().is_some_and(|r| r.signer.is_some() && r.signer.as_deref() != signer) {
+        // Going back may land on an unsigned version, but never on one another key signed: the pack hash leaves the
+        // signature out, so the file could have been written since.
+        let other_key = |r: &Record| {
+            r.signer.as_deref() != signer && if candidate.rollback { signer.is_some() } else { r.signer.is_some() }
+        };
+        if installed.as_ref().is_some_and(other_key) {
             return Err(refuse(
                 "other-maker",
                 "This isn't from the maker of the pack you have. Remove that one first if you want this one.",
@@ -602,62 +694,14 @@ impl PackStore {
             Some(r) if compare_versions(&report.version, &r.version).is_lt() => PackChange::Downgrade,
             Some(_) => PackChange::Update,
         };
-        let (mut widgets, mut foreign) = (Vec::new(), Vec::new());
+        let (mut widgets, mut foreign) = (Vec::new(), Vec::<(String, Option<String>)>::new());
         let mut basis = vec![json!(installed.as_ref().map(|r| (&r.hash, &r.signer)))];
+        let against = Against { candidate, installed: installed.as_ref(), owners, kept, change };
         for widget in &report.widgets {
-            let wid = widget.id.clone();
-            if let Some(owner) = owners.get(&wid).filter(|o| o.pack != id) {
-                return Err(refuse("taken", format!("{wid} belongs to the pack {}. Remove that pack first.", owner.pack)));
-            }
-            let approval = self.widgets.approval(&wid);
-            let theirs = |key: &str| Some(key) == signer || Some(key) == widget.signer.as_deref();
-            let here = self.widgets.widgets_dir.join(&wid).exists();
-            let mine = installed.as_ref().is_some_and(|r| r.widgets.contains_key(&wid));
-            let by_hand = !mine && here;
-            if by_hand {
-                // A widget installed by hand moves in and keeps its data, unless someone else signed it.
-                if approval.as_ref().and_then(|a| a.signer.as_deref()).is_some_and(|key| !theirs(key)) {
-                    return Err(refuse(
-                        "other-maker",
-                        format!("This isn't from the maker of the widget {wid} you have. Remove that widget first if you want this one."),
-                    ));
-                }
-            } else if !mine && (approval.is_some() || kept.contains_key(&wid)) {
-                let owner = kept.get(&wid).and_then(|k| k.signer.clone()).or_else(|| approval.as_ref().and_then(|a| a.signer.clone()));
-                if !owner.as_deref().is_some_and(theirs) {
-                    foreign.push((wid.clone(), owner));
-                }
-            }
-            let others = foreign.iter().any(|(w, _)| w == &wid);
-            // What the installed one was let do; a new pack's widgets have nothing to compare with.
-            let before = approval.as_ref().filter(|_| here).map(|a| a.permissions.clone());
-            let added = match (&before, change) {
-                (Some(before), _) => widget.permissions.iter().filter(|p| !before.contains(p)).cloned().collect(),
-                (None, PackChange::Install) => Vec::new(),
-                (None, _) => widget.permissions.clone(),
-            };
-            let dropped = before.unwrap_or_default().into_iter().filter(|p| !widget.permissions.contains(p)).collect();
-            let approved = approval.as_ref().map(|a| (&a.hash, &a.signer, &a.permissions));
-            basis.push(json!((&wid, folder_hash(&self.widgets.widgets_dir.join(&wid)), approved, others)));
-            // Against the installed pack's copy of it, or the hand-installed widget it takes over.
-            let now = installed.as_ref().and_then(|r| r.widgets.get(&wid)).filter(|hash| !hash.is_empty()).cloned();
-            let now = now.or_else(|| folder_hash(&self.widgets.widgets_dir.join(&wid)));
-            let step = match now {
-                None => PackWidgetChange::Added,
-                Some(hash) if hash == candidate.widget_hash(&wid) => PackWidgetChange::Unchanged,
-                Some(_) => PackWidgetChange::Updated,
-            };
-            widgets.push(PackAskWidget {
-                change: step,
-                replaces_installed_widget: by_hand,
-                has_data: if others { Some(false) } else { host.has_data(&wid) },
-                id: wid,
-                name: widget.name.clone(),
-                version: widget.version.clone(),
-                permissions: widget.permissions.clone(),
-                added_permissions: added,
-                dropped_permissions: dropped,
-            });
+            let (asked, stranger, compared) = self.plan_widget(&against, widget, host)?;
+            widgets.push(asked);
+            foreign.extend(stranger.map(|maker| (widget.id.clone(), maker)));
+            basis.push(compared);
         }
         let removed_widgets = installed
             .iter()
@@ -691,6 +735,68 @@ impl PackStore {
         Ok(Plan { ask, basis, installed, foreign })
     }
 
+    /// What installing one of the pack's widgets would change; the maker whose data or approval is at its id, when
+    /// that is another's; and what the answer is compared against.
+    fn plan_widget(&self, at: &Against, widget: &PackWidget, host: &dyn PackHost) -> Result<PlannedWidget, Refusal> {
+        let Against { candidate, installed, owners, kept, change } = at;
+        let (id, signer, change) = (candidate.report.id.as_str(), candidate.report.signer.as_deref(), *change);
+        let mut stranger = None;
+        let wid = widget.id.clone();
+        if let Some(owner) = owners.get(&wid).filter(|o| o.pack != id) {
+            return Err(refuse("taken", format!("{wid} belongs to the pack {}. Remove that pack first.", owner.pack)));
+        }
+        let approval = self.widgets.approval(&wid);
+        let theirs = |key: &str| Some(key) == signer || Some(key) == widget.signer.as_deref();
+        let here = self.widgets.widgets_dir.join(&wid).exists();
+        let mine = installed.is_some_and(|r| r.widgets.contains_key(&wid));
+        let by_hand = !mine && here;
+        if by_hand {
+            // A widget installed by hand moves in and keeps its data, unless someone else signed it.
+            if approval.as_ref().and_then(|a| a.signer.as_deref()).is_some_and(|key| !theirs(key)) {
+                return Err(refuse(
+                    "other-maker",
+                    format!("This isn't from the maker of the widget {wid} you have. Remove that widget first if you want this one."),
+                ));
+            }
+        } else if !mine && (approval.is_some() || kept.contains_key(&wid)) {
+            let owner = kept.get(&wid).and_then(|k| k.signer.clone()).or_else(|| approval.as_ref().and_then(|a| a.signer.clone()));
+            if !owner.as_deref().is_some_and(theirs) {
+                stranger = Some(owner);
+            }
+        }
+        let others = stranger.is_some();
+        // What the installed one was let do; a new pack's widgets have nothing to compare with.
+        let before = approval.as_ref().filter(|_| here).map(|a| a.permissions.clone());
+        let added = match (&before, change) {
+            (Some(before), _) => widget.permissions.iter().filter(|p| !before.contains(p)).cloned().collect(),
+            (None, PackChange::Install) => Vec::new(),
+            (None, _) => widget.permissions.clone(),
+        };
+        let dropped = before.unwrap_or_default().into_iter().filter(|p| !widget.permissions.contains(p)).collect();
+        let approved = approval.as_ref().map(|a| (&a.hash, &a.signer, &a.permissions));
+        let compared = json!((&wid, folder_hash(&self.widgets.widgets_dir.join(&wid)), approved, others));
+        // Against the installed pack's copy of it, or the hand-installed widget it takes over.
+        let now = installed.and_then(|r| r.widgets.get(&wid)).filter(|hash| !hash.is_empty()).cloned();
+        let now = now.or_else(|| folder_hash(&self.widgets.widgets_dir.join(&wid)));
+        let step = match now {
+            None => PackWidgetChange::Added,
+            Some(hash) if hash == candidate.widget_hash(&wid) => PackWidgetChange::Unchanged,
+            Some(_) => PackWidgetChange::Updated,
+        };
+        let asked = PackAskWidget {
+            change: step,
+            replaces_installed_widget: by_hand,
+            has_data: if others { Some(false) } else { host.has_data(&wid) },
+            id: wid,
+            name: widget.name.clone(),
+            version: widget.version.clone(),
+            permissions: widget.permissions.clone(),
+            added_permissions: added,
+            dropped_permissions: dropped,
+        };
+        Ok((asked, stranger, compared))
+    }
+
     /// The name the installed pack gave one of its widgets.
     fn widget_name(&self, pack: &str, widget: &str) -> String {
         std::fs::read(self.pack_dir(pack).join("current").join("widgets").join(widget).join(packages::MANIFEST_FILE))
@@ -722,37 +828,9 @@ impl PackStore {
         let (new, old) = (swap_dir.join("new"), swap_dir.join("old"));
         let ids: Vec<String> = candidate.report.widgets.iter().map(|w| w.id.clone()).collect();
 
-        let mut widgets: BTreeMap<String, String> =
-            plan.installed.iter().flat_map(|r| r.widgets.keys()).map(|w| (w.clone(), String::new())).collect();
-        write_tree(&new.join("current"), candidate.files.iter()).map_err(failed)?;
-        for widget in &ids {
-            let folder = new.join("widgets").join(widget);
-            write_tree(&folder, candidate.widget_files(widget)).map_err(failed)?;
-            widgets.insert(widget.clone(), folder_hash(&folder).ok_or_else(|| failed(format!("can't read {widget}")))?);
-        }
         let before = plan.installed.as_ref();
         let again = before.is_some_and(|r| r.hash == candidate.report.hash);
-        let record = Record {
-            signer: candidate.report.signer.clone().or_else(|| before.and_then(|r| r.signer.clone())),
-            signed_by: candidate.report.signer.clone(),
-            previous_hash: match before {
-                _ if candidate.rollback => None,
-                Some(r) if again => r.previous_hash.clone(),
-                r => r.map(|r| r.hash.clone()),
-            },
-            unsettled: true,
-            hash: candidate.report.hash.clone(),
-            version: candidate.report.version.clone(),
-            source: candidate.source.clone(),
-            previous: match before {
-                _ if candidate.rollback => None,
-                Some(r) if again => r.previous.clone(),
-                r => r.map(|r| r.version.clone()),
-            },
-            installed_at: chrono::Utc::now().timestamp(),
-            widgets,
-        };
-        write_record(&new.join(RECORD_FILE), &record).map_err(failed)?;
+        let record = lay_out(candidate, before, &new)?;
 
         // A stamp no earlier approval of these widgets has, so the journal can tell this change's write from them.
         let latest = ids.iter().filter_map(|w| self.widgets.approval(w)).map(|a| a.approved_at).max().unwrap_or(0);
@@ -774,6 +852,9 @@ impl PackStore {
             .filter(|(w, hash)| !hash.is_empty() && !ids.contains(*w))
             .map(|(w, _)| w.clone())
             .collect();
+        // Before the install can count: what follows it in this instance is noted.
+        self.note_unsettled(&id, Unsettled { stamp, widgets: ids.clone(), maker: record.signed_by.clone() }).map_err(failed)?;
+
         let folder = |w: &String, new_one: bool| {
             swap::Move::new(
                 self.widgets.widgets_dir.join(w),
@@ -833,6 +914,15 @@ impl PackStore {
         done.map_err(failed)?;
         ended.map_err(failed)?;
         tracing::info!(pack = %id, version = %candidate.report.version, "pack installed");
+        Ok(())
+    }
+
+    fn note_unsettled(&self, id: &str, mark: Unsettled) -> Result<(), String> {
+        let path = self.data_dir.join(UNSETTLED_FILE);
+        let mut marks: BTreeMap<String, Unsettled> = crate::backend::json_keep::read_entries(&path);
+        marks.insert(id.to_string(), mark);
+        crate::backend::json_keep::write_entries(&path, &marks)?;
+        let _ = swap::sync(&path);
         Ok(())
     }
 

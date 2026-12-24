@@ -66,6 +66,13 @@ impl PackHost for Host<'_> {
     }
 }
 
+/// Finishes what a stopped pack change left for this instance, before any widget runs.
+pub(crate) fn settle_at_start(state: &AppState) {
+    if let Some(widgets) = packages::service() {
+        PackStore::new(widgets.clone(), env!("CARGO_PKG_VERSION")).settle_at_start(&Host(state));
+    }
+}
+
 /// Runs `work` with the pack store, off the async threads: it reads and hashes whole packs.
 async fn with_store<T: Send + 'static>(
     state: &AppState,
