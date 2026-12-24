@@ -33,7 +33,7 @@ The same three ranks as the Supervisor's mode (the person, the lead, the agent):
 
 **Decided:** an agent may give itself an initiative, with or without a lead. Initiative reminders are **separate from Steady and Drive**: they restate a recorded aim and nothing else, never continue a task with new instructions and never answer anything, so they widen no permission. A Supervisor the person has set to Off on that agent silences them too.
 
-Every place that shows an initiative shows who set it. A reminder is an AgentMux note, never written as the person or the lead speaking.
+Every place that shows an initiative shows who set it. A reminder is an AgentMux note, never written as the person or the lead speaking. When someone other than who set it rewrote its words, the reminder says who did.
 
 ## I3. Telling drift from a correct wait
 
