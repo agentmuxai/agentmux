@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use super::agent_lifecycle::{acting, refuse, Actor, Refusal};
 use crate::backend::agent_archive::manifest::CHUNK_BYTES;
 use crate::backend::agent_move::seal::{self, ContentKey, MoveBinding, Sealer};
-use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
+use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, RouteRef, SignedOffer};
 use crate::registry::Handover;
 use crate::server::caller::Caller;
 use crate::server::remote_ops::move_audit;
@@ -581,6 +581,16 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
     }
 }
 
+/// The harness the agent runs on and the model route it has picked, as the offer tells the destination. An agent with no
+/// provider of its own runs on its bundle's (the resolver the launch uses): sending the empty name would drop its route there.
+fn offered_harness(state: &AppState, target: &crate::backend::storage::AgentDefinition, saved: Option<crate::backend::model_gateway::launch::Choice>) -> (String, Option<RouteRef>) {
+    let own = state.id_store.resolve_effective_provider_id(target);
+    let harness = crate::backend::providers::resolve_provider_alias(&own).to_string();
+    let route = saved
+        .map(|c| RouteRef { harness: harness.clone(), route: c.route, model: c.model });
+    (harness, route)
+}
+
 async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Result<Value, Refusal> {
     let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "move")?;
     if !actor.is_person() && target.id == actor.uid() {
@@ -623,6 +633,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let key = ContentKey::generate().map_err(internal)?;
     let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
     let route = super::agent_export::route_to_copy(state, &target).map_err(stopped)?;
+    let (harness, route) = offered_harness(state, &target, route);
     let summary = OfferSummary {
         move_id: journal.move_id.clone(),
         attempt: journal.attempt,
@@ -642,9 +653,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         dest_install: dest.install_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
-        route: route
-            .map(|c| crate::backend::agent_move::signed::RouteRef { harness: target.provider.clone(), route: c.route, model: c.model }),
-        harness: target.provider.clone(),
+        route,
+        harness,
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.

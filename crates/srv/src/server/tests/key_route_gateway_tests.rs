@@ -80,7 +80,7 @@ async fn a_request_reaches_anthropic_with_the_key_and_the_body_unchanged_and_is_
     let used = spend::today("gw-key-e2e", agentmux_common::time::now_ms());
     assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 1000, 2000));
     assert!((used.cost_usd - spend::cost(catalog::key_route_price("claude-opus-5-5"), &used.tokens)).abs() < 1e-12, "counted at the model's price tier");
-    assert!(used.cost_usd > 0.05, "{}", used.cost_usd);
+    assert!(used.cost_usd > 0.04, "{}", used.cost_usd);
 }
 
 #[tokio::test]
@@ -148,23 +148,51 @@ async fn the_key_route_stops_at_the_agents_daily_cap_with_a_billing_message() {
     let (token, _) = agent_on_key(&state, "gw-key-cap", "acct-gw-6", Some(&made_up_key()));
     let used = crate::agents::types::TokenCounts { input: 10, ..Default::default() };
     let over_the_default_cap = crate::backend::model_gateway::cap::DEFAULT_AGENT_CAP_USD + 5.0;
-    spend::record("gw-key-cap", "gw-key-cap", catalog::KEY_ROUTE_ID, catalog::key_route_price("opus"), &used, Some(over_the_default_cap), agentmux_common::time::now_ms());
+    spend::record("gw-key-cap", "gw-key-cap", catalog::KEY_ROUTE_ID, catalog::key_route_price("claude-opus-5-5"), &used, Some(over_the_default_cap), agentmux_common::time::now_ms());
     let (status, answer) = call(&state, Some(&token), URI, json!({ "model": "claude-opus-5-5" })).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{answer}");
     assert!(answer.contains("billing_error") && answer.contains("spend cap"), "{answer}");
 }
 
 #[test]
-fn a_model_is_counted_at_its_familys_price_and_an_unknown_one_at_the_dearest() {
-    for (name, tier) in [("claude-opus-5-5", "opus"), ("claude-sonnet-5-5", "sonnet"), ("claude-haiku-4-5-20251001", "haiku"), ("claude-fable-5", "fable"), ("claude-fable-5-2", "fable-5-2")] {
-        assert_eq!(catalog::key_route_price(name).id, tier, "{name}");
+fn each_claude_model_is_counted_at_its_own_published_price() {
+    // input, output and cache read, USD per million tokens.
+    for (name, price) in [
+        ("claude-fable-5-2", (8.0, 40.0, 0.2)),
+        ("claude-fable-5", (10.0, 50.0, 1.0)),
+        ("claude-fable-5-20261201", (10.0, 50.0, 1.0)),
+        ("claude-opus-5-6", (4.0, 20.0, 0.2)),
+        ("claude-opus-5-5[1m]", (4.0, 20.0, 0.2)),
+        ("claude-opus-4-6", (5.0, 25.0, 0.5)),
+        ("claude-opus-4-20250514", (15.0, 75.0, 1.5)),
+        ("claude-sonnet-5-5", (2.0, 10.0, 0.1)),
+        ("claude-sonnet-4-5-20250929", (3.0, 15.0, 0.3)),
+        ("claude-haiku-5-5", (0.1, 0.5, 0.01)),
+        ("claude-haiku-4-5-20251001", (1.0, 5.0, 0.1)),
+    ] {
+        let model = catalog::key_route_price(name);
+        assert_eq!((model.price_in, model.price_out, model.price_cache_read), price, "{name}");
     }
-    let new = catalog::key_route_price("claude-fable-5-2-20261201");
-    assert_eq!((new.price_in, new.price_out, new.price_cache_read), (8.0, 40.0, 0.2), "a release its name tells apart, at its own price");
-    assert_eq!(catalog::key_route_price("claude-fable-5-20261201").id, "fable", "a dated 5 is not 5.2");
-    assert_eq!(catalog::key_route_price("claude-fable-5-2[1m]").id, "fable-5-2");
-    assert_eq!(catalog::key_route_price("something-new").id, "fable");
-    assert_eq!(catalog::key_route_price("").id, "fable");
     assert!(catalog::route(catalog::KEY_ROUTE_ID).is_none(), "an agent is never set to the key route as a model route");
     assert!(catalog::gateway_route(catalog::KEY_ROUTE_ID).is_some());
+}
+
+#[test]
+fn a_model_with_no_published_price_says_unknown_and_takes_no_familys() {
+    for name in ["claude-opus-9", "claude-sonnet-5-7", "claude-3-5-haiku-20241022", "opus", "something-new", ""] {
+        let model = catalog::key_route_price(name);
+        assert_eq!(model.id, "unknown", "{name}");
+        // Still counted, so a spend cap cannot be passed by naming it.
+        assert_eq!((model.price_in, model.price_out, model.price_cache_read), (10.0, 50.0, 1.0), "{name}");
+    }
+}
+
+#[test]
+fn haiku_5_5_pays_its_long_prompt_rates_over_100k_input_tokens() {
+    let haiku = catalog::key_route_price("claude-haiku-5-5");
+    let short = crate::agents::types::TokenCounts { input: 100_000, ..Default::default() };
+    assert!((catalog::key_route_cost(haiku, &short, None) - 0.01).abs() < 1e-9);
+    // Cache reads count toward the prompt's length.
+    let long = crate::agents::types::TokenCounts { input: 1, cache_read: 100_000, ..Default::default() };
+    assert!((catalog::key_route_cost(haiku, &long, None) - (0.5 + 100_000.0 * 0.05) / 1e6).abs() < 1e-12);
 }

@@ -466,3 +466,43 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
         assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
     }
 }
+
+/// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
+/// so the destination keeps the route.
+#[tokio::test]
+async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
+    let (state, _dir) = seated_state();
+    state
+        .id_store
+        .bundle_upsert(&crate::backend::storage::store::Bundle {
+            id: "b-offer".into(),
+            name: "b-offer".into(),
+            description: String::new(),
+            is_blank: false,
+            is_global: false,
+            provider: "claude".into(),
+            model: String::new(),
+            instructions: String::new(),
+            instructions_by_provider: "{}".into(),
+            context_files: "[]".into(),
+            mcp_servers: "[]".into(),
+            skills: "[]".into(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        })
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Bundled", "", "host", 1, "");
+    def.memory_id = "b-offer".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let def = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    assert!(def.provider.is_empty(), "the agent has no provider of its own: {:?}", def.provider);
+    let saved = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, "claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017").unwrap();
+
+    let (harness, route) = offered_harness(&state, &def, crate::backend::model_gateway::launch::choice_of(&state.mstore, &id));
+    assert_eq!(harness, "claude");
+    let route = route.expect("the picked route is offered");
+    assert_eq!((route.harness, route.route, route.model), ("claude".to_string(), saved.route, saved.model));
+}

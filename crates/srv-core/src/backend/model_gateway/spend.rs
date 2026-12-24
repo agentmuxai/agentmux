@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn a_cache_write_on_the_key_route_counts_at_its_real_rate_or_the_dearest_and_on_a_model_route_at_the_input_price() {
         let written = TokenCounts { cache_creation: 2_000_000, ..Default::default() };
-        let sonnet = catalog::key_route_price("claude-sonnet-5-5");
+        let sonnet = catalog::key_route_price("claude-sonnet-4-6");
         assert!((catalog::key_route_cost(sonnet, &written, Some((1_000_000, 1_000_000))) - 9.75).abs() < 1e-9, "3.75 for the five-minute write and 6.00 for the one-hour write");
         assert!((catalog::key_route_cost(sonnet, &written, None) - 12.0).abs() < 1e-9, "not told which kind: all at 2 times the 3.00 input price");
         assert!((cost(sonnet, &written) - 12.0).abs() < 1e-9, "the estimate never counts a key's cache write under");
