@@ -196,9 +196,13 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
         return Err((StatusCode::CONFLICT, why));
     }
     let is_browser = state.mstore.get::<Block>(pane).ok().flatten().is_some_and(|b| b.meta.get("view").and_then(Value::as_str) == Some("browser"));
+    // Held until the session is recorded below, so hides made at once cannot pass a cap together.
+    let _counting = floater_place::counting().await;
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
     }
+    // A pane waiting on the person stays where they can see it.
+    crate::server::ui_handlers::not_waiting_on_user(pane)?;
     let (mine, all) = (floater_place::live_background(state, Some(agent)).await, floater_place::live_background(state, None).await.len());
     if let Some(why) = floater_place::background_limit(&mine, all) {
         return Err((StatusCode::TOO_MANY_REQUESTS, why));
@@ -212,6 +216,10 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
         Ok(placed) => {
             crate::server::pane_openers::set_background(pane, from);
             audit(state, agent, "hide", pane);
+            // A prompt raised while the window was on its way out brings it back, as one raised now would.
+            if crate::server::browser_attention::waiting_on_user(pane).is_some() {
+                reveal_for_prompt(state, pane);
+            }
             Ok(json!({ "pane": pane, "placed": placed }))
         }
         Err(crate::server::pane_place::Asked::Failed(why)) => Err((StatusCode::BAD_GATEWAY, format!("the window could not hide it: {why}"))),

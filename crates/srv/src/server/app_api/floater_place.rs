@@ -23,8 +23,8 @@ pub(crate) const WAIT: Duration = Duration::from_secs(5);
 /// The most floating panes one agent has open at a time.
 pub(crate) const MAX_FLOATERS: usize = 4;
 
-/// Held from the count of the floating panes until the one being made is recorded, so two opens at once cannot
-/// both take the last place under [`MAX_FLOATERS`], or step to the same spot.
+/// Held from the count of the floating panes (or background sessions) until the one being made is recorded, so
+/// two at once cannot both take the last place under a cap, or step to the same spot.
 pub(crate) async fn counting() -> tokio::sync::MutexGuard<'static, ()> {
     static COUNTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     COUNTING.lock().await

@@ -257,3 +257,66 @@ async fn a_floating_open_in_a_workspace_with_no_window_makes_the_pane_and_waits_
     assert_eq!((res.placed, res.queued), (None, false), "and nothing waited for an answer");
     assert_eq!(state.srv_state.lock().await.blocks[&res.block_id].tab_id, res.tab_id);
 }
+
+/// `n` floating browser panes `agent` opened, each in a window that answers when asked to move it.
+#[cfg(any(windows, target_os = "macos"))]
+async fn floating_browsers(state: &AppState, agent: &str, n: usize) -> Vec<String> {
+    let tab = tab_in_a_window(state).await;
+    watch_floaters(state, Some(rect()));
+    let mut panes = Vec::new();
+    for _ in 0..n {
+        let cmd = CommandPaneOpenData { view: "browser".into(), url: Some("https://example.com/".into()), ..floating(&tab, Some(agent)) };
+        let res = open_pane(state, cmd).await.expect("a floating open");
+        let ws = state.srv_state.lock().await.tabs[&res.tab_id].workspace_id.clone();
+        dispatch_apply(state, Command::CreateWindow { window_id: format!("win-{ws}"), workspace_id: ws }).await;
+        panes.push(res.block_id);
+    }
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        if let Some(id) = ev.data.as_ref().filter(|_| ev.event == "placefloatingpane").and_then(|d| d["request_id"].as_str()) {
+            crate::server::app_api::floater_place::answered(id, Ok(rect()));
+        }
+    }));
+    panes
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tokio::test]
+async fn a_pane_waiting_on_the_person_is_not_hidden() {
+    let state = test_state();
+    let agent = an_agent();
+    let pane = floating_browsers(&state, &agent, 1).await.remove(0);
+    let asked = crate::server::browser_attention::raise(&state, &pane, &agent, crate::server::browser_attention::Kind::Handoff, json!({ "reason": "sign in" }));
+    let asked = asked.expect("the person is asked");
+
+    let refused = crate::server::browser_sessions::hide(&state, &agent, "agent-pane", &pane).await;
+
+    assert_eq!(refused.err(), crate::server::ui_handlers::not_waiting_on_user(&pane).err());
+    assert!(!crate::server::pane_openers::is_background(&pane), "it stays on the screen");
+    drop(asked);
+    crate::server::browser_attention::cancel_for(&pane);
+    crate::server::pane_openers::forget(&pane);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tokio::test]
+async fn hides_made_at_once_cannot_pass_the_cap_of_two_background_sessions() {
+    let state = test_state();
+    let agent = an_agent();
+    let panes = floating_browsers(&state, &agent, 3).await;
+
+    let held = state.srv_state.lock().await;
+    let hide = |n: usize| crate::server::browser_sessions::hide(&state, &agent, "agent-pane", &panes[n]);
+    let hides = async { tokio::join!(hide(0), hide(1), hide(2)) };
+    let release = async {
+        tokio::task::yield_now().await;
+        drop(held);
+    };
+    let ((a, b, c), ()) = tokio::join!(hides, release);
+
+    let answers = [a, b, c];
+    assert_eq!(answers.iter().filter(|r| r.is_ok()).count(), 2, "{answers:?}");
+    assert_eq!(crate::server::pane_openers::background_of(&agent).len(), 2);
+    for pane in &panes {
+        crate::server::pane_openers::forget(pane);
+    }
+}
