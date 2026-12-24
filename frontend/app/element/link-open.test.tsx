@@ -38,6 +38,7 @@ vi.mock("@/app/store/global", () => ({
 
 import { noteClick } from "@/app/store/float-modifier";
 import { LinkifiedText } from "./linkified-text";
+import { sayIfNotOpened } from "./link-failed";
 import { onLinkAuxClick, onLinkClick, registerLinkInPaneListener } from "./link-open";
 import { Markdown } from "./markdown";
 
@@ -218,5 +219,16 @@ describe("links clicked with the float modifier", () => {
         await settle();
         expect(openLink).toHaveBeenCalledWith("mailto:someone@example.com");
         expect(openWebLinkFloating).not.toHaveBeenCalled();
+    });
+});
+
+describe("a button with nowhere of its own to say why a link didn't open", () => {
+    it("puts the reason on screen, and nothing when it opened", async () => {
+        pushNotification.mockClear();
+        sayIfNotOpened("agentmux://task/5", Promise.resolve(undefined));
+        sayIfNotOpened("agentmux://task/6", Promise.resolve("Too many links at once."));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pushNotification).toHaveBeenCalledTimes(1);
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ message: "Too many links at once." }));
     });
 });

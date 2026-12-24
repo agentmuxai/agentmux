@@ -9,6 +9,7 @@
 
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 
+import { sayIfNotOpened } from "@/app/element/link-failed";
 import { Button } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { useAccountEpisodes } from "@/app/store/account-availability";
@@ -124,7 +125,7 @@ export function HeldTaskChip(props: { blockId: string }): JSX.Element {
                     onClick={(e) => {
                         e.stopPropagation();
                         // The held tasks are the default board's (the list names no board), so its number names it.
-                        void openKanbanTask({ number: t().num });
+                        sayIfNotOpened(`agentmux://task/${t().num}`, openKanbanTask({ number: t().num }));
                     }}
                 >
                     <span class="kanban-held-chip__text">
