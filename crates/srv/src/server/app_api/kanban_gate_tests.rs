@@ -87,7 +87,7 @@ async fn an_agent_does_not_change_a_card_into_research_where_a_claim_would_ask_f
 
     let change = json!({ "action": "edit", "id": id, "kind": "research" });
     let err = act_as(&state, change.clone(), &Actor::agent("AgentY")).await.unwrap_err();
-    assert!(err.starts_with("REFUSED:") && err.contains("kind"), "{err}");
+    assert!(err.starts_with("REFUSED:") && err.contains("kind") && err.contains("with a reason"), "{err}");
     assert_eq!(get_task(&state, &id).item.kind, "build");
     act_as(&state, change, &Actor::operator()).await.unwrap();
 }
@@ -106,7 +106,25 @@ async fn an_agent_does_not_change_a_spec_card_into_a_kind_that_skips_its_approva
 
     let change = json!({ "action": "edit", "id": id, "kind": "fix" });
     let err = act_as(&state, change.clone(), &Actor::agent("AgentY")).await.unwrap_err();
-    assert!(err.starts_with("REFUSED: gate spec-approval"), "{err}");
+    assert!(err.starts_with("REFUSED: gate spec-approval") && err.contains("Review") && err.contains("with a reason"), "{err}");
     assert_eq!(get_task(&state, &id).item.kind, "spec");
+    act_as(&state, change, &Actor::operator()).await.unwrap();
+}
+
+/// A card being worked as research is asked, as a build card, what a build card's claim asks.
+#[tokio::test]
+async fn an_agent_does_not_change_a_worked_research_card_to_build_past_an_open_gate() {
+    use crate::backend::storage::work_factory::FactoryRecord;
+    let state = test_state();
+    let id = held_task(&state, "Loap-3").await;
+    act(&state, json!({ "action": "edit", "id": id, "kind": "research" })).await.unwrap();
+    let board = state.identity_store.work_board_resolve(None, now_ms()).unwrap();
+    let record = json!({ "graph": { "gates": [{ "id": "outline", "after": "specd", "who": "agent", "needs": "marks" }] } });
+    let rec = FactoryRecord { board_id: board.id, template: "custom".into(), template_version: 1, record, rev: 1, created_by: "tess".into(), created_at: 1, updated_at: 1 };
+    state.identity_store.factory_record_put(&rec).unwrap();
+
+    let change = json!({ "action": "edit", "id": id, "kind": "build" });
+    let err = act_as(&state, change.clone(), &Actor::agent("AgentY")).await.unwrap_err();
+    assert!(err.starts_with("REFUSED: gate outline"), "{err}");
     act_as(&state, change, &Actor::operator()).await.unwrap();
 }

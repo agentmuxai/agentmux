@@ -185,11 +185,13 @@ changes.
   opens the store has this change.
 
 - Saving a plan refuses a gate that could never pass where it stands: `new_evidence` before the work starts, and
-  `spec-approval` on a line whose one stage for research and specd takes every card on to the build.
+  `spec-approval` on a line whose one stage for research and specd takes every card on to the build. Stages edited
+  later in board settings are not checked against the saved gates.
 - A gate holds a move, not the card to its board. An agent that takes a card off a board with gates gives a reason; the
   card records the agent's name, whether it was the lead at that time, and the gates not passed. No mark goes with the
   card: on a board with gates they start again. An agent does not change a card's kind where the new kind would ask
-  fewer gates.
+  fewer gates, and a card being worked as research becomes a build card only once the gates a build card's claim asks
+  have passed.
 
 ### 2.6 A drone run marks a gate
 

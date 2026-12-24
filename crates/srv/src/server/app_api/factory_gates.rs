@@ -114,10 +114,22 @@ pub(crate) fn refuse_kind_change(store: &Store, t: &BoardTask, new_kind: &str) -
     let rules = rules_of(&graph);
     // A claim of a research card stops at research, so it asks nothing that comes after research or specd.
     if will && rules.iter().any(|r| r.needs_marks && matches!(r.after.as_str(), "research" | "specd")) {
-        return Err("REFUSED: a claim of a research card would not ask every gate this card's claim asks, so its kind stays".into());
+        return Err(
+            "REFUSED: a claim of a research card would not ask every gate this card's claim asks, so its kind stays. If the card belongs elsewhere, take it off the board with a reason (Tasks move)"
+                .into(),
+        );
     }
     if was && rules.iter().any(|r| r.id == "spec-approval") {
-        return Err("REFUSED: gate spec-approval: a spec is approved by accepting it, not by changing its kind".into());
+        return Err(
+            "REFUSED: gate spec-approval: a spec is approved by accepting it, not by changing its kind. Hand it in and accept it from Review, or take the card off the board with a reason (Tasks move)"
+                .into(),
+        );
+    }
+    // A card somebody works is asked, as a build card, what a build card's claim asks.
+    if was && !matches!(t.item.state.as_str(), work_state::OPEN | work_state::HELD) {
+        let mut built = t.clone();
+        built.item.kind = new_kind.to_string();
+        refuse_move(store, &built, Move::Start)?;
     }
     Ok(())
 }
