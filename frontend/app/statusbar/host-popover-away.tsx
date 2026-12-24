@@ -82,9 +82,14 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
         <div class="status-bar-away-browser">
             <div class="status-bar-popover-row status-bar-away-wraps" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
                 <span>
-                    {t(props.pairing.ended_here ? "statusBar.hostPanel.awayEnding" : "statusBar.hostPanel.awayPairedAt", {
-                        when: when(props.pairing.created_ms),
-                    })}
+                    {t(
+                        props.pairing.ended_here
+                            ? "statusBar.hostPanel.awayEnding"
+                            : props.pairing.confirmed
+                              ? "statusBar.hostPanel.awayPairedAt"
+                              : "statusBar.hostPanel.awayCodeUsedAt",
+                        { when: when(props.pairing.created_ms) },
+                    )}
                 </span>
                 <Button
                     variant="link"

@@ -160,11 +160,19 @@ fn nonce_to_show(store: &Store, mine: &str, p: &RelayPairing, now_ms: i64) -> Op
     match store.away_reveal(&p.pairing_id, jkt, nonce, now_ms) {
         Ok(Reveal::Shown(n)) => Some(n),
         Ok(Reveal::Refused) => {
-            tracing::warn!("away: the cloud reports another browser key for a pairing this computer already showed its key to; nothing more is shown for it");
+            if first_refusal(&p.pairing_id) {
+                tracing::warn!("away: the cloud reports another browser key for a pairing this computer already showed its key to; nothing more is shown for it");
+            }
             None
         }
         Ok(Reveal::NoOffer) | Err(_) => None,
     }
+}
+
+/// Whether this is the first refused reveal of `pairing_id` since srv started: the list is read every few seconds, and one line says it.
+fn first_refusal(pairing_id: &str) -> bool {
+    static SAID: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(pairing_id.to_string())
 }
 
 /// The check code for a pairing, worked out only from what this computer showed and what the cloud still reports: the browser key and
@@ -183,6 +191,24 @@ fn code_for(store: &Store, key: &ComputerKey, p: &RelayPairing) -> Option<String
     Some(check_code(&p.pairing_id, key.public(), &mine, jkt, &browser_nonce_bytes(nonce)?))
 }
 
+/// Why AgentMux Cloud made no code, in words for the person. `sign_in_taken` says whether it takes this computer's sign-in at all.
+fn offer_refused(status: u16, sign_in_taken: bool) -> &'static str {
+    match status {
+        401 if !sign_in_taken => "UNAVAILABLE: your AgentMux Cloud sign-in has run out; sign in again, then pair",
+        401 => "UNAVAILABLE: AgentMux Cloud could not verify this computer; check its clock, update AgentMux and try again",
+        403 => "FORBIDDEN: AgentMux Cloud does not list this computer on your account, so it cannot pair a browser. Check that \"Publish this computer to my devices\" is on and that you are signed in, then try again",
+        429 => "UNAVAILABLE: too many codes just now. Wait a few minutes",
+        _ => "UNAVAILABLE: AgentMux Cloud did not make a code",
+    }
+}
+
+/// False when this computer has no sign-in to send, or AgentMux Cloud answers a plain signed-in read with a 401.
+async fn sign_in_taken(state: &AppState) -> bool {
+    let Ok((base, token)) = cloud(state).await else { return false };
+    let read = state.http_client.get(format!("{base}/api/remote/pairings")).bearer_auth(&token).timeout(HTTP_TIMEOUT).send().await;
+    !matches!(read, Ok(res) if res.status().as_u16() == 401)
+}
+
 async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     if !away_allowed(state) {
         return Err(OFF.to_string());
@@ -198,11 +224,11 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
         .map_err(|e| format!("{}; no code was made", e.into_message()))?;
     match res.status().as_u16() {
         200..=299 => {}
-        // This computer's own signature was not taken: an AgentMux Cloud that does not know this install, or one that is not the update this needs.
-        401 => return Err("UNAVAILABLE: AgentMux Cloud could not verify this computer; update AgentMux and try again".to_string()),
-        403 => return Err("FORBIDDEN: this computer is not signed in to AgentMux Cloud as you, so it cannot pair a browser".to_string()),
-        429 => return Err("UNAVAILABLE: too many codes just now. Wait a few minutes".to_string()),
-        _ => return Err("UNAVAILABLE: AgentMux Cloud did not make a code".to_string()),
+        status => {
+            // A 401 is the sign-in or this computer's own signature: a plain signed-in read says which.
+            let taken = status != 401 || sign_in_taken(state).await;
+            return Err(offer_refused(status, taken).to_string());
+        }
     }
     let made: OfferAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not make a code".to_string())?;
     // Kept before the code is shown: a browser is admitted only on a pairing id this computer made.
@@ -612,6 +638,22 @@ mod tests {
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
         RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None, cloud_knows_confirmed: false }
+    }
+
+    #[test]
+    fn a_refused_offer_says_what_the_person_can_do_about_it() {
+        assert!(offer_refused(401, false).contains("sign in again") && !offer_refused(401, false).contains("update"));
+        assert!(offer_refused(401, true).contains("could not verify this computer"));
+        assert!(offer_refused(403, true).contains("Publish this computer to my devices"));
+        assert!(offer_refused(429, true).contains("too many codes"));
+        assert!(offer_refused(500, true).ends_with("did not make a code"));
+    }
+
+    #[test]
+    fn a_refused_reveal_is_said_once_for_each_pairing() {
+        assert!(first_refusal("said-once-a"));
+        assert!(!first_refusal("said-once-a"));
+        assert!(first_refusal("said-once-b"));
     }
 
     #[test]

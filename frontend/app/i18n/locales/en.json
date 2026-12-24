@@ -2021,6 +2021,7 @@
     "statusBar.hostPanel.awayCodeNote": "It works once. Time left: {{left}}",
     "statusBar.hostPanel.awayPaired": "Paired browsers",
     "statusBar.hostPanel.awayPairedAt": "Paired {{when}}",
+    "statusBar.hostPanel.awayCodeUsedAt": "Code used {{when}}",
     "statusBar.hostPanel.awayDisconnect": "Disconnect",
     "statusBar.hostPanel.awayEnding": "Disconnecting, not confirmed: try again (paired {{when}})",
     "statusBar.hostPanel.awayStopped": "You stopped this browser's viewing.",

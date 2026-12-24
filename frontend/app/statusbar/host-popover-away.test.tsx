@@ -24,7 +24,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
 
 import * as global from "@/store/global";
 import { AwayRows } from "./host-popover-away";
-import { WAITING_MS } from "./host-popover-away-state";
+import { WAITING_MS, WATCH_MS } from "./host-popover-away-state";
 
 const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
 const pairing = (id: string, createdMs: number, revoked = false, rest: { check_code?: string | null; confirmed?: boolean } = {}) => ({
@@ -72,6 +72,43 @@ describe("AgentMux Away in the host popover", () => {
         const shown = await screen.findByTestId("away-code");
         expect(shown).toHaveTextContent("ABCD-EFGH");
         expect(rpc.AwayOfferCommand).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes the code off the screen once a browser that was not listed before has used it", async () => {
+        const old = pairing("u".repeat(32), 1_700_000_000_000, false, { confirmed: true });
+        let listed = [old];
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: listed }));
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await screen.findByTestId("away-paired");
+            fireEvent.click(await screen.findByTestId("away-pair"));
+            await screen.findByTestId("away-code");
+            // A read that shows only what was there keeps the code.
+            await vi.advanceTimersByTimeAsync(WATCH_MS + 100);
+            expect(screen.getByTestId("away-code")).toBeInTheDocument();
+            listed = [pairing("v".repeat(32), 1_700_000_100_000), old];
+            await vi.advanceTimersByTimeAsync(WATCH_MS);
+            await waitFor(() => expect(screen.queryByTestId("away-code")).not.toBeInTheDocument());
+            // The list goes on being read at the code's pace, for the check code to appear.
+            const reads = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WATCH_MS * 2);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBeGreaterThanOrEqual(reads + 2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("calls a browser paired only once the person confirmed it", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({
+            pairings: [pairing("w".repeat(32), 1_700_000_100_000), pairing("x".repeat(32), 1_700_000_000_000, false, { confirmed: true })],
+        }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const rows = await screen.findAllByTestId("away-paired");
+        expect(rows[0]).toHaveTextContent(/^Code used /);
+        expect(rows[1]).toHaveTextContent(/^Paired /);
     });
 
     it("counts down the code's time, and drops it when the time is up", async () => {

@@ -125,6 +125,24 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     let asked = 0;
     let shown = 0;
 
+    // The browsers listed when the code on screen was made; null when no list had been read yet.
+    let listedBefore: Set<string> | null = null;
+
+    /**
+     * A browser listed that was not there when the code was made has used the code, which works once: it leaves the screen.
+     * The list is still read as often until the code's time would have been up, for the check code to appear.
+     */
+    const dropUsedCode = (listed: AwayPairingInfo[]) => {
+        if (!code()) return;
+        if (listedBefore === null) {
+            listedBefore = new Set(listed.map((p) => p.pairing_id));
+        } else if (listed.some((p) => !listedBefore!.has(p.pairing_id))) {
+            if (tick !== undefined) clearInterval(tick);
+            tick = undefined;
+            setCode(null);
+        }
+    };
+
     /** Reads the browsers paired from this computer. A failure is shown while the setting is on; the list stays as it was. */
     const refresh = async (): Promise<void> => {
         const started = generation;
@@ -135,7 +153,9 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
             if (stale()) return;
             shown = mine;
-            setPairings(out.pairings.filter((p) => !p.revoked));
+            const listed = out.pairings.filter((p) => !p.revoked);
+            setPairings(listed);
+            dropUsedCode(listed);
             waiting.sync();
         } catch (e) {
             if (!stale() && allowed()) setError(refusalText(e));
@@ -159,6 +179,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             // Turned off, or the panel closed, while the code was being made: nothing is shown and no timer starts.
             if (started !== generation) return;
             stopTimers();
+            listedBefore = shown > 0 ? new Set(pairings().map((p) => p.pairing_id)) : null;
             setCode({ code: out.code, expiresAt: out.expires_at });
             setLeft(Math.max(0, out.expires_at - now()));
             tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
