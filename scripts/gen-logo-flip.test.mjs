@@ -75,7 +75,15 @@ describe("the boxes", () => {
         expect(facesOf(BLOCKS[1])).toEqual(["front", "back", "left", "right"]);
         const html = boxesHtml();
         expect(html.match(/class="logo-box"/g)).toHaveLength(4);
-        expect(html.match(/<i /g)).toHaveLength(20);
+        expect(html.match(/<i /g)).toHaveLength(24);
+    });
+
+    it("have a slice inside each box, which fills the join between two faces", () => {
+        // Each face is antialiased on its own, so two that only meet let the background through along the join.
+        const css = splashCss();
+        expect(boxesHtml().match(/<div class="logo-box"><i class="face-core"><\/i>/g)).toHaveLength(4);
+        expect(css).toContain(".logo-box .face-core { inset: 0; transform: translateZ(-3.75px); backface-visibility: visible; }");
+        expect(css).toContain(`.face-core { background: rgb(${mark.color.map((c) => Math.round(c * 0.8)).join(", ")}); }`);
     });
 
     it("show the logo's own colour on the front and the back, and darker sides", () => {

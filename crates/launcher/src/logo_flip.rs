@@ -13,7 +13,8 @@
 //! others.
 //!
 //! The drawing is a scanline fill with four sub-scanlines per pixel row and exact horizontal coverage, so an edge is
-//! smooth and a frame costs a few thousand operations, not a rasterised image. A frame fills at most twelve faces.
+//! smooth and a frame costs a few thousand operations, not a rasterised image. A frame fills at most twelve faces, and
+//! under them a slice for each turning box.
 
 #[path = "logo_flip_table.rs"]
 mod table;
@@ -37,6 +38,13 @@ const FACES: [[[f32; 3]; 4]; 6] = [
     [[-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]],
     [[1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0]],
 ];
+
+/// The slice at half depth inside a turning box, given to `faces`' caller as one face past the six. Each face is
+/// antialiased on its own, so two that only meet would let the card through along the join; the slice fills it.
+pub const SLICE: usize = FACES.len();
+const SLICE_CORNERS: [[f32; 3]; 4] = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+/// The slice takes the top's shade.
+const SLICE_RGB: [u8; 3] = FACE_RGB[2];
 
 /// A face on screen: four corners, going round.
 pub type Quad = [(f32, f32); 4];
@@ -91,8 +99,8 @@ fn winding(q: &Quad) -> f32 {
 }
 
 /// Where the faces of the box on `rect` land, in the mark's units, after it turns `deg` about `axis` through its
-/// centre, in perspective: each face turned to the eye is given to `draw` with its place in `FACES`. The box's front is
-/// on the mark's own plane, so at rest it is `rect` itself. The same maths as the CSS
+/// centre, in perspective: while it turns, `SLICE` first; then each face turned to the eye, with its place in `FACES`.
+/// The box's front is on the mark's own plane, so at rest it is `rect` itself. The same maths as the CSS
 /// `perspective translateZ(-d/2) rotate3d translateZ(d/2)`.
 fn box_faces(rect: [f32; 4], axis: [f32; 3], deg: f32, mut draw: impl FnMut(usize, Quad)) {
     let [x, y, w, h] = rect;
@@ -111,6 +119,11 @@ fn box_faces(rect: [f32; 4], axis: [f32; 3], deg: f32, mut draw: impl FnMut(usiz
         let w = 1.0 - (turned[2] - hd) / PERSPECTIVE;
         (cx + turned[0] / w, cy + turned[1] / w)
     };
+    // At rest no two faces meet on screen: the front alone is drawn.
+    let turned_by = deg.rem_euclid(360.0);
+    if turned_by > 0.01 && turned_by < 359.99 {
+        draw(SLICE, SLICE_CORNERS.map(corner));
+    }
     for (face, corners) in FACES.iter().enumerate() {
         let quad = corners.map(corner);
         if winding(&quad) > 1e-3 {
@@ -137,7 +150,7 @@ pub fn paint(buf: &mut [u8], buf_w: i32, buf_h: i32, left: f32, top: f32, size: 
     let mut coverage = Vec::with_capacity(buf_w.max(0) as usize);
     faces(elapsed_s, still, |_, face, quad| {
         let pts = quad.map(|(x, y)| (left + x * scale, top + y * scale));
-        let [r, g, b] = FACE_RGB[face];
+        let [r, g, b] = if face == SLICE { SLICE_RGB } else { FACE_RGB[face] };
         fill_convex(buf, buf_w, buf_h, &pts, [b, g, r], &mut coverage);
     });
 }
@@ -281,7 +294,7 @@ mod tests {
         let mut seen = [[false; 6]; 4];
         for i in 0..300 {
             let mut of_block = [0; 4];
-            for (block, face, _) in drawn(CYCLE_S * i as f32 / 300.0, false) {
+            for (block, face, _) in drawn(CYCLE_S * i as f32 / 300.0, false).into_iter().filter(|f| f.1 != SLICE) {
                 seen[block][face] = true;
                 of_block[block] += 1;
             }
@@ -292,6 +305,19 @@ mod tests {
         assert_eq!(seen[1], [true, true, false, false, true, true]);
         assert_eq!(seen[2], [true; 6]);
         assert_eq!(seen[3], [true; 6]);
+    }
+
+    #[test]
+    fn a_turning_box_has_its_slice_drawn_under_its_faces() {
+        let frame = drawn(CYCLE_S * 0.35, false);
+        for block in 0..MARK_RECTS.len() {
+            let of_block: Vec<usize> = frame.iter().filter(|f| f.0 == block).map(|f| f.1).collect();
+            assert_eq!(of_block.iter().filter(|&&face| face == SLICE).count(), usize::from(of_block.len() > 1));
+            if of_block.len() > 1 {
+                assert_eq!(of_block[0], SLICE, "drawn first, so every face covers it: {of_block:?}");
+            }
+        }
+        assert!(drawn(0.0, true).iter().all(|f| f.1 != SLICE));
     }
 
     #[test]

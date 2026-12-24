@@ -101,9 +101,9 @@ export function facesOf(block) {
     return FACES;
 }
 
-/** The turning mark's elements: a box a block, with the faces it can show. */
+/** The turning mark's elements: a box a block, with a slice inside it and the faces it can show. */
 export function boxesHtml() {
-    const boxes = BLOCKS.map((b) => `<div class="logo-box">${facesOf(b).map((f) => `<i class="face-${f}"></i>`).join("")}</div>`);
+    const boxes = BLOCKS.map((b) => `<div class="logo-box">${["core", ...facesOf(b)].map((f) => `<i class="face-${f}"></i>`).join("")}</div>`);
     return `<div class="logo-boxes" aria-hidden="true">${boxes.join("")}</div>`;
 }
 
@@ -139,6 +139,9 @@ function boxRules(at, duration, mark) {
         `${at}.logo-box i { position: absolute; backface-visibility: hidden; }`,
         `${at}.face-front, ${at}.face-back { inset: 0; }`,
         `${at}.face-back { transform: translateZ(-${depth}) rotateY(180deg); }`,
+        // Each face is antialiased on its own, so two that only meet let the background through along the join: a slice
+        // at half depth, inside the box's outline from any side, fills it.
+        `${at}.logo-box .face-core { inset: 0; transform: ${back}; backface-visibility: visible; }`,
         `${at}.face-top { left: 0; top: -${half}; width: 100%; height: ${depth}; transform: ${back} rotateX(90deg); }`,
         `${at}.face-bottom { left: 0; bottom: -${half}; width: 100%; height: ${depth}; transform: ${back} rotateX(-90deg); }`,
         `${at}.face-left { left: -${half}; top: 0; width: ${depth}; height: 100%; transform: ${back} rotateY(-90deg); }`,
@@ -149,7 +152,8 @@ function boxRules(at, duration, mark) {
 /** The rules that colour the faces: the mark's own colour, and a fixed darker shade of it for each side. */
 function faceColours(at, mark) {
     const rule = (selector, face) => `${selector} { background: ${shade(mark.color, FACE_SHADE[face])}; }`;
-    return [rule(`${at}.face-front, ${at}.face-back`, "front"), ...["top", "bottom", "left", "right"].map((f) => rule(`${at}.face-${f}`, f))];
+    const core = rule(`${at}.face-core`, "top");
+    return [rule(`${at}.face-front, ${at}.face-back`, "front"), core, ...["top", "bottom", "left", "right"].map((f) => rule(`${at}.face-${f}`, f))];
 }
 
 /** The partial the app's stylesheets use: the cycle length and a mixin that styles the boxes. The keyframes are in app/_keyframes.scss. */
