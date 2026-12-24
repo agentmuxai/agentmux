@@ -133,6 +133,68 @@ describe("a drone saved by someone else while it is open", () => {
         await flush();
         expect(model.changedAtom()).toBeNull();
     });
+
+    it("does not pair old content with a newer revision when an agent saves while the pane opens", async () => {
+        model.dispose();
+        stored = { def: drone("Mine"), revision: "r1", by: "operator" };
+        rpc.state.mockImplementation(async () => ({ revision: stored.revision, saved_by: stored.by, saved_at: 1 }));
+        rpc.get.mockImplementationOnce(async () => {
+            const old = stored.def;
+            // The agent's save lands after this read and before the pane finishes marking its base.
+            stored = { def: { ...drone("Theirs", 3), updated_at: 2 }, revision: "r2", by: "agent:opaz" };
+            return old;
+        });
+        rpc.upsert.mockImplementation(async (d: DroneDefinition) => {
+            if (d.updated_at !== stored.def.updated_at) throw new Error("upsertdrone: drone-changed: saved since it was read");
+            stored = { def: d, revision: "r-mine", by: "operator" };
+            return d;
+        });
+        model = new DroneViewModel({ blockId: "drone-changed-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+        await model.openDrone("d1");
+        await flush();
+        model.setName("Mine, renamed");
+        expect(await model.save()).toBeNull();
+        expect(stored.def.name).toBe("Theirs");
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        expect(model.changedAtom()).toMatchObject({ by: "opaz", reloaded: false });
+    });
+
+    it("saves again, unasked, when an agent re-saved the same trigger", async () => {
+        model.dispose();
+        const trigger = {
+            id: "t1",
+            kind: "cron",
+            owner: "operator",
+            created_by: "operator",
+            created_by_uid: "",
+            last_written_by: "operator",
+        } as never;
+        stored = { def: { ...drone("Mine"), triggers: [trigger] }, revision: "r1", by: "operator" };
+        rpc.state.mockImplementation(async () => ({ revision: stored.revision, saved_by: stored.by, saved_at: 1 }));
+        rpc.get.mockImplementation(async () => stored.def);
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-changed: saved since it was read"));
+        rpc.upsert.mockImplementation(async (d: DroneDefinition) => {
+            stored = { def: d, revision: "r-mine", by: "operator" };
+            return d;
+        });
+        model = new DroneViewModel({ blockId: "drone-changed-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+        await model.openDrone("d1");
+        await flush();
+        model.setName("Mine, renamed");
+        // An agent sent the same trigger again: new updated_at and last_written_by, same author-written definition.
+        stored = {
+            def: {
+                ...stored.def,
+                updated_at: 2,
+                triggers: [{ ...(stored.def.triggers![0] as unknown as Record<string, unknown>), last_written_by: "agent:opaz" }] as never,
+            },
+            revision: "r2",
+            by: "agent:opaz",
+        };
+        expect(await model.save()).toBe("d1");
+        expect(rpc.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine, renamed", updated_at: 2 }));
+        expect(model.changedAtom()).toBeNull();
+    });
 });
 
 describe("what counts as an edit", () => {
