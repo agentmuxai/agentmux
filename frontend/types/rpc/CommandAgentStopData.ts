@@ -3,4 +3,8 @@
 /**
  * Data for AgentStopCommand — stop the running subprocess.
  */
-export type CommandAgentStopData = { blockid: string, force: boolean, };
+export type CommandAgentStopData = { blockid: string, force: boolean,
+/**
+ * The pane is leaving its agent (Back, a new session): messages srv keeps a copy of leave the pane's queues.
+ */
+leaving?: boolean, };

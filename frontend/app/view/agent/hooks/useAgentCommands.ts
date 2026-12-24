@@ -38,6 +38,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
+import { isLeaving } from "../leave-pane-agent";
 import { dropHeld, hold, isTakenBackError, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
@@ -963,6 +964,7 @@ async function deliverToBackend(
     /** The turn a held message was held during, for its flush. */
     joinsTurn?: number,
 ): Promise<boolean> {
+    const agentAtStart = opts.block()?.meta?.["agentId"];
     // false: refused, and the pane has said so and kept the text.
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return false;
 
@@ -971,6 +973,8 @@ async function deliverToBackend(
     // Re-check after the SetMetaCommand gap — see checkAuthGuard.
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return false;
 
+    // A held message (no expiry) is not posted by a pane that left the agent meanwhile: srv's copy keeps it.
+    if (!armExpiry && leftAgent(opts, agentAtStart)) return false;
     if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return false;
 
     if (!armExpiry) {
@@ -1083,6 +1087,10 @@ async function applyRuntimeArgs(opts: UseAgentCommandsOptions): Promise<void> {
     }
 }
 
+/** Whether the pane has left the agent it had, or is on its way out of it. */
+const leftAgent = (opts: UseAgentCommandsOptions, agentId: unknown): boolean =>
+    isLeaving(opts.blockId) || opts.block()?.meta?.["agentId"] !== agentId;
+
 /** Fire `AgentInputCommand`; false (after undoing the optimistic state) when the send failed. */
 async function postToBackend(
     opts: UseAgentCommandsOptions,
@@ -1120,7 +1128,7 @@ async function postToBackend(
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
         // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
-        const left = opts.block()?.meta?.["agentId"] !== sentTo;
+        const left = leftAgent(opts, sentTo);
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, takenBack || left || stillShown, { attachments, system });
         // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
@@ -1213,7 +1221,15 @@ async function drainHeldQueue(opts: UseAgentCommandsOptions, s: CommandsState): 
     // round-trip) so messages reach the CLI's stdin in submission order.
     // shift() (not a snapshot) so items queued mid-flush are included.
     while (s.heldQueue.length > 0) {
+        // Leaving the agent: what is held stays held.
+        if (isLeaving(opts.blockId)) return;
         const item = s.heldQueue.shift()!;
+        // Held for an agent the pane no longer shows: off this page, and srv's copy sends it where the agent is.
+        if (item.keptFor && leftAgent(opts, item.keptFor)) {
+            s.attachmentsByMessage.delete(item.id);
+            opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+            continue;
+        }
         // Reject a held item if any of these holds (#2338):
         // (1) authWasKnownBadAtQueueTime — always, never re-derived
         //     from live canRetry/loginWaiting: a FAILED recovery
@@ -1312,8 +1328,9 @@ async function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, 
         joinsTurn,
     );
     // Refused and handed back to the person: a later reload must not send it. One srv took is srv's to forget: it
-    // may only have queued it behind the running turn, and the copy is what survives a reload or a quit then.
-    if (!taken && item.keptFor) await dropHeld(item.keptFor, item.id);
+    // may only have queued it behind the running turn, and the copy is what survives a reload or a quit then. A pane
+    // that has left the agent handed nothing back, so the copy stays.
+    if (!taken && item.keptFor && !leftAgent(opts, item.keptFor)) await dropHeld(item.keptFor, item.id);
 }
 
 /**

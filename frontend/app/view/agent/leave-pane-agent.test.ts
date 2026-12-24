@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { refusedSendOf, rememberRefusedSend } from "./failure/refused-send";
-import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH, LEFT_AGENT_META, leavePaneAgent } from "./leave-pane-agent";
+import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH, LEFT_AGENT_META, isLeaving, leavePaneAgent } from "./leave-pane-agent";
 
 describe("leavePaneAgent: an agent taken out of its pane in place", () => {
     it("stops its CLI first, then clears what the pane kept of it", async () => {
@@ -22,6 +22,19 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
         await leavePaneAgent("blk", { stop: async () => { throw new Error("no controller"); }, setMeta, warn });
         expect(setMeta).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("no controller"));
+    });
+
+    it("says it is leaving from before the stop until the pane is cleared, however that ends", async () => {
+        const seen: boolean[] = [];
+        const left = leavePaneAgent("blk", {
+            stop: async () => void seen.push(isLeaving("blk")),
+            setMeta: async () => {
+                seen.push(isLeaving("blk"));
+                throw new Error("no window");
+            },
+        });
+        await expect(left).rejects.toThrow("no window");
+        expect([...seen, isLeaving("blk")]).toEqual([true, true, false]);
     });
 
     it("forgets a refused message, so the next agent's Retry can't send it", async () => {

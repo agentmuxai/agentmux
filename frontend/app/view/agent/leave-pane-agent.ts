@@ -68,6 +68,11 @@ export const CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH: Record<string, null> = {
     "agent:container_command": null,
 };
 
+const leaving = new Set<string>();
+
+/** Whether `blockId`'s pane is on its way out of its agent: what it holds for the agent is not sent from it now. */
+export const isLeaving = (blockId: string): boolean => leaving.has(blockId);
+
 /**
  * Stop the CLI of the agent in `blockId`, then clear what the pane kept of it. The stop comes first and is best
  * effort (a pane that never started has nothing to stop); the meta is cleared whatever the stop did, so the pane
@@ -81,12 +86,18 @@ export async function leavePaneAgent(
         warn?: (message: string) => void;
     }
 ): Promise<void> {
+    // Before the stop: it ends the turn, which would send what the pane holds.
+    leaving.add(blockId);
     try {
-        await deps.stop(blockId);
-    } catch (e) {
-        deps.warn?.(`stopping the CLI of ${blockId} before leaving its agent failed: ${String((e as Error)?.message ?? e)}`);
+        try {
+            await deps.stop(blockId);
+        } catch (e) {
+            deps.warn?.(`stopping the CLI of ${blockId} before leaving its agent failed: ${String((e as Error)?.message ?? e)}`);
+        }
+        await deps.setMeta({ ...LEFT_AGENT_META });
+    } finally {
+        leaving.delete(blockId);
     }
-    await deps.setMeta({ ...LEFT_AGENT_META });
     // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
     forgetRefusedSend(blockId);
 }

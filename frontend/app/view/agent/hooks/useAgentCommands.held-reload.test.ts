@@ -53,6 +53,7 @@ vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (i
 import { useAgentCommands } from "./useAgentCommands";
 import { RpcApi } from "@/app/store/rpc-api";
 import { refusedSendOf } from "../failure/refused-send";
+import { leavePaneAgent } from "../leave-pane-agent";
 import { registerComposerRestore } from "../composer-restore";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
@@ -87,10 +88,11 @@ function pane(blockId: string, agentId = "agent-1") {
     model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
     model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
     model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+    const meta: Record<string, unknown> = { agentId };
     const commands = useAgentCommands({
         blockId,
         model,
-        block: () => ({ meta: { agentId } }),
+        block: () => ({ meta }),
         provider: () => undefined,
         documentNodes: () => [],
         log: () => {},
@@ -108,7 +110,7 @@ function pane(blockId: string, agentId = "agent-1") {
         isBackendTurnConfirmedIdle: () => false,
         backToPicker: async () => {},
     });
-    return { commands, pending: () => paneSnapshot(blockId)?.pending ?? [] };
+    return { commands, meta, pending: () => paneSnapshot(blockId)?.pending ?? [] };
 }
 
 const sent = () => hub.agentInput.mock.calls.map((c) => c[1] as { message: string; message_id: string; attachments?: unknown[] });
@@ -198,6 +200,46 @@ describe("a message held in the pane survives a reload", () => {
             await commands.sendMessage("refused", true);
             await commands.flushHeldMessages();
             expect(hub.kept.get("agent-1")).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("is not sent while the pane is leaving the agent, and stays kept for it", async () => {
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("held", true);
+            // The stop ends the turn, which is when a held message is sent.
+            await leavePaneAgent("block-before", { stop: () => commands.flushHeldMessages() as Promise<void>, setMeta: async () => {} });
+            expect(sent()).toEqual([]);
+            expect(hub.kept.get("agent-1")).toHaveLength(1);
+            dispose();
+        });
+    });
+
+    it("keeps the copy of a send refused after the pane left the agent: nothing was handed back", async () => {
+        await createRoot(async (dispose) => {
+            const { commands, meta } = pane("block-before");
+            await commands.sendMessage("held", true);
+            hub.agentInput.mockImplementation(async () => {
+                delete meta.agentId;
+                throw new Error("no controller for block");
+            });
+            await commands.flushHeldMessages();
+            expect(hub.agentInput).toHaveBeenCalledTimes(1);
+            expect(hub.kept.get("agent-1")).toHaveLength(1);
+            dispose();
+        });
+    });
+
+    it("is not sent by a pane that now shows no agent, and stays kept", async () => {
+        await createRoot(async (dispose) => {
+            const { commands, meta, pending } = pane("block-before");
+            await commands.sendMessage("held", true);
+            delete meta.agentId;
+            await commands.flushHeldMessages();
+            expect(sent()).toEqual([]);
+            expect(pending()).toEqual([]);
+            expect(hub.kept.get("agent-1")).toHaveLength(1);
             dispose();
         });
     });

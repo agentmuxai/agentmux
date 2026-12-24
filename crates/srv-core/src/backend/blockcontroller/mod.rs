@@ -1202,6 +1202,15 @@ pub fn release_queued_message(block_id: &str, message_id: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// `block_id`'s pane is leaving its agent: every message srv keeps a copy of leaves its queues.
+pub fn release_kept_messages(block_id: &str) {
+    if let Some(ctrl) = get_controller(block_id) {
+        if let Some(c) = ctrl.as_any().downcast_ref::<subprocess::SubprocessController>() {
+            c.release_all_kept();
+        }
+    }
+}
+
 /// Take back the message the person typed as `message_id` if it still waits in the queue behind `block_id`'s running
 /// process (`agentwithdraw`). `false` is "too late": it is already being delivered, it is not the person's, or this agent
 /// has no such queue (an agent whose process takes a message at once has nothing to take back from).

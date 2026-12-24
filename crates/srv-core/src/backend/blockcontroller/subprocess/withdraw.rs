@@ -57,6 +57,20 @@ impl SubprocessController {
         true
     }
 
+    /// The pane is leaving its agent: the messages srv keeps a copy of leave this controller's queues, so the copy is
+    /// the only one and the agent gets them where it is next opened. One without a copy stays: this is all there is.
+    pub fn release_all_kept(&self) {
+        let Some(store) = self.mstore.as_ref() else { return };
+        let kept = |c: &SubprocessSpawnConfig| {
+            let id = c.message_id.as_deref().filter(|id| typed_as(c, id));
+            id.is_some_and(|id| store.held_message_kept(id).unwrap_or(false))
+        };
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending_messages.retain(|c| !kept(c));
+        inner.held_after_stop.retain(|c| !kept(c));
+        inner.queued_for_replacement.retain(|c| !kept(c));
+    }
+
     /// How many messages are ahead of the person's `message_id` in the queue it waits in, and none for the one being
     /// started from it; `None` once it has been accepted or given up.
     pub fn queued_ahead(&self, message_id: &str) -> Option<usize> {
@@ -123,6 +137,59 @@ mod tests {
 
         assert_eq!(ctrl.queued_ahead("m-9"), None, "so the other pane's send is not refused as already queued");
         assert_eq!(store.held_messages("a").unwrap().len(), 1, "the other pane still has it to send");
+    }
+
+    fn keeping(ids: &[&str]) -> Arc<Store> {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
+        for id in ids {
+            let message = HeldMessage { message_id: (*id).into(), text: (*id).into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() };
+            store.held_message_add("a", &message, 1).unwrap();
+        }
+        store
+    }
+
+    fn controller(block: &str, store: &Arc<Store>) -> SubprocessController {
+        SubprocessController::new("tab".into(), block.into(), None, None, Some(store.clone()), None, None, Arc::from("boot"))
+    }
+
+    #[test]
+    fn a_stop_keeps_the_copy_of_what_was_queued() {
+        let store = keeping(&["m-1"]);
+        let ctrl = controller("block-stop", &store);
+        ctrl.inner.lock().unwrap().pending_messages.push_back(typed("m-1"));
+        ctrl.hold_queue_for_stop();
+        assert_eq!(ctrl.queued_ahead("m-1"), Some(0));
+        assert_eq!(store.held_messages("a").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_pane_leaving_its_agent_lets_go_of_every_message_it_has_a_copy_of() {
+        let store = keeping(&["m-1", "m-2"]);
+        let ctrl = controller("block-back", &store);
+        {
+            let mut inner = ctrl.inner.lock().unwrap();
+            inner.pending_messages.push_back(typed("m-1"));
+            inner.held_after_stop.push_back(typed("m-2"));
+            inner.queued_for_replacement.push_back(typed("no-copy"));
+        }
+
+        ctrl.release_all_kept();
+
+        assert_eq!((ctrl.queued_ahead("m-1"), ctrl.queued_ahead("m-2")), (None, None), "the next agent here can't get them");
+        assert_eq!(ctrl.queued_ahead("no-copy"), Some(0), "nothing else holds it");
+        assert_eq!(store.held_messages("a").unwrap().len(), 2, "the agent gets them where it is next opened");
+    }
+
+    #[test]
+    fn a_queued_message_that_cannot_start_is_reported_and_forgotten() {
+        let store = keeping(&["m-1"]);
+        let ctrl = controller("block-fail", &store);
+        let mut reported = Vec::new();
+        ctrl.start_queued(Some(typed("m-1")), |_| Err("no CLI".into()), |e| reported.push(e.to_string()));
+        assert_eq!(reported, ["no CLI"]);
+        assert_eq!(ctrl.queued_ahead("m-1"), None);
+        assert!(store.held_messages("a").unwrap().is_empty());
     }
 
     #[test]

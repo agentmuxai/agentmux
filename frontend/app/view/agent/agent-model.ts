@@ -249,7 +249,7 @@ export class AgentViewModel {
     backToPicker = async (): Promise<void> => {
         try {
             await leavePaneAgent(this.blockId, {
-                stop: (blockId) => RpcApi.AgentStopCommand(TabRpcClient, { blockid: blockId, force: true }),
+                stop: (blockId) => RpcApi.AgentStopCommand(TabRpcClient, { blockid: blockId, force: true, leaving: true }),
                 setMeta: (meta) => this.ctx.setMeta(meta),
                 warn: (message) => Logger.warn("agent", message),
             });

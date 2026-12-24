@@ -485,6 +485,10 @@ pub struct CommandAgentStopData {
     pub blockid: String,
     #[serde(default)]
     pub force: bool,
+    /// The pane is leaving its agent (Back, a new session): messages srv keeps a copy of leave the pane's queues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub leaving: Option<bool>,
 }
 
 /// Data for AgentWithdrawCommand — take back a message srv holds behind the agent's running process.

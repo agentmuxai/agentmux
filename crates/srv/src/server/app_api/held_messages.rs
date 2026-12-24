@@ -6,6 +6,16 @@
 //! a kept message is later sent as the person's own words. A message is delivered once: `agentinput` claims its id
 //! here ([`claim`]), so the same id sent again by a reloaded page does nothing. A message taken back ([`taken_back`])
 //! is refused, so another page still holding it (the web beside the desktop) does not send it after all.
+//!
+//! Who deletes a kept copy:
+//! - srv, when the agent accepts the message, or gives it up and says so in the conversation (a queued turn that
+//!   can't start, a compaction the person stopped).
+//! - The pane, when the person has the text back or asked for it to go (ArrowUp, Remove, a refused send handed back),
+//!   and never once it has left the agent.
+//!
+//! Nothing else does: not a stop, a reload, a quit, a turn ending, a closed pane or a replaced controller. A pane that
+//! leaves its agent also takes these messages off srv's queues (`agentstop` with `leaving`), so the copy is the only
+//! one and the agent gets them where it is next opened.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
