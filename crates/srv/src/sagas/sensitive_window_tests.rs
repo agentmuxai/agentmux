@@ -573,4 +573,5 @@ fn the_agents_are_told_what_a_countdown_waits_for() {
     assert_eq!(what_next(30, true), "The person has 30 s to veto it; after that it happens.");
     let waits = what_next(30, false);
     assert!(waits.contains("until an AgentMux window is open") && waits.contains("30 s to veto"), "{waits}");
+    assert!(waits.contains("Sensitive cancel"), "asking again only joins it, so the way out is said: {waits}");
 }

@@ -458,7 +458,7 @@ pub(crate) fn what_next(secs: u64, counting: bool) -> String {
     if counting {
         format!("The person has {secs} s to veto it; after that it happens.")
     } else {
-        format!("AgentMux restarted since you asked, so it waits until an AgentMux window is open; then the person has {secs} s to veto it, and after that it happens.")
+        format!("AgentMux restarted since you asked, so it waits until an AgentMux window is open; then the person has {secs} s to veto it, and after that it happens. Asking again joins this request: if it can't wait for a window, withdraw it (Sensitive cancel) and ask anew.")
     }
 }
 

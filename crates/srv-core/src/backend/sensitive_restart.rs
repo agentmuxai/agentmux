@@ -127,7 +127,10 @@ pub(crate) fn ended_late(request: &Request) {
     if !STARTED.load(Ordering::SeqCst) {
         return;
     }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!(id = %request.id, op = %request.op, status = ?request.status, "sensitive request: settled late outside the runtime, so nobody is told and nobody looks after it");
+        return;
+    };
     let request = request.clone();
     runtime.spawn(async move {
         hand_on(&request);
