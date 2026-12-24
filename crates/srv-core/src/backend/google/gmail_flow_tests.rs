@@ -643,6 +643,21 @@ async fn a_draft_with_a_pasted_picture_that_has_no_file_name_is_not_replaced() {
 }
 
 #[tokio::test]
+async fn a_draft_with_a_mail_attached_under_no_file_name_is_not_replaced() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let mut forwarding = draft_as("r-forwarding", "m1", "Hi");
+    let text = forwarding["message"]["payload"]["body"].clone();
+    forwarding["message"]["payload"] = json!({ "mimeType": "multipart/mixed", "headers": [{ "name": "To", "value": "bob@example.com" }], "parts": [
+        { "mimeType": "text/plain", "body": text.clone() },
+        { "mimeType": "message/rfc822", "filename": "", "body": { "attachmentId": "A1", "size": 10 }, "parts": [{ "mimeType": "text/plain", "body": text }] },
+    ] });
+    let google = StubGoogle::new(vec![(200, forwarding)]);
+    let out = run(&w, &google, &Person::says(Answer::No), "update_draft", update("r-forwarding", "Hey")).await.unwrap();
+    assert!(out["result"]["now"]["attachments"][0].as_str().unwrap().starts_with("message/rfc822"), "{out}");
+    assert_eq!(methods(&google), ["GET"]);
+}
+
+#[tokio::test]
 async fn only_calls_that_put_a_question_to_the_person_count_toward_the_hourly_limit() {
     let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
     let now = chrono::Utc::now().timestamp_millis();

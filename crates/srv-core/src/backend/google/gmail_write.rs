@@ -340,14 +340,15 @@ fn without_attachment_ids(v: &Value) -> Value {
     }
 }
 
-/// Adds the parts of `part` that have no file name and aren't the mail's text, such as a picture pasted into it.
+/// Adds the parts of `part` that have no file name and aren't the mail's text: a picture pasted into it, a mail attached
+/// to it. Only a multipart is looked into; anything else is one thing, whatever it holds.
 fn unnamed_parts(part: &Value, out: &mut Vec<String>) {
-    if let Some(parts) = part.get("parts").and_then(Value::as_array) {
-        parts.iter().for_each(|p| unnamed_parts(p, out));
+    let mime = s(part, "/mimeType").to_ascii_lowercase();
+    if mime.is_empty() || mime.starts_with("multipart/") {
+        part.get("parts").and_then(Value::as_array).into_iter().flatten().for_each(|p| unnamed_parts(p, out));
         return;
     }
-    let mime = s(part, "/mimeType").to_ascii_lowercase();
-    if s(part, "/filename").is_empty() && !matches!(mime.as_str(), "" | "text/plain" | "text/html") && !mime.starts_with("multipart/") {
+    if s(part, "/filename").is_empty() && !matches!(mime.as_str(), "text/plain" | "text/html") {
         out.push(format!("{} ({} bytes)", line(&mime, 100), part.pointer("/body/size").and_then(Value::as_u64).unwrap_or(0)));
     }
 }
