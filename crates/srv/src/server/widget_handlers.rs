@@ -242,17 +242,24 @@ pub(crate) async fn widgets_catalog() -> Result<WidgetCatalogResult, String> {
 
 /// widgets.catalog.install: download a catalog widget, check it against
 /// the (freshly fetched and checked) index, and copy it in. Like any
-/// install, it doesn't run until the user approves it.
+/// install, it doesn't run until the user approves it; an update of an
+/// approved widget leaves that version running until then.
 pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> Result<WidgetInstallResult, String> {
     use crate::backend::widget::catalog as wc;
     let entries = wc::fetch(wc::DEFAULT_CATALOG_URL).await?;
     let entry = entries.iter().find(|e| e.id == req.id).ok_or(format!("the catalog doesn't list {}", req.id))?;
     let s = svc()?;
     let gone = s.gone();
-    let id = wc::install(&s.widgets_dir, entry).await?;
+    let keep_approved = s.list().iter().any(|p| p.id == req.id && p.state == packages::WidgetState::Approved);
+    let id = wc::install(&s.widgets_dir, entry, keep_approved).await?;
     start_clean(st, s, &gone, &id).await?;
     tracing::info!(id = %id, version = %entry.version, "catalog widget installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
+    // A version waiting beside the approved one isn't in the list, so the person is asked about it here.
+    if let Some(pkg) = s.waiting(&id) {
+        drop(requests::requests().ask(requests::WidgetInstallRequest::of(&pkg, "The widget catalog", "")));
+        super::widget_agent_handlers::publish_requests(st);
+    }
     Ok(WidgetInstallResult { id, packages })
 }
 
