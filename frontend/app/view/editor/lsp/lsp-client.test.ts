@@ -130,6 +130,8 @@ describe("a file's address as the server is given it", () => {
         await client.didOpen(path, "", "typescript");
         await settle();
         const did = send.mock.calls.map((c) => c[1].message as Sent).find((m) => m.method === "textDocument/didOpen");
+        // The pane closes, so the next one to show this file opens it again.
+        await client.dispose();
         return did?.params?.textDocument?.uri;
     };
 

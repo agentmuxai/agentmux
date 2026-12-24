@@ -21,6 +21,7 @@ import type {
     LspPublishDiagnosticsParams,
     LspResponse,
 } from "./lsp-types";
+import { holdDoc, openDoc, releaseAll, releaseDoc, type OpenDoc } from "./lsp-open-docs";
 
 import { WpsEvent } from "@/app/store/mps-events";
 export type LspState =
@@ -121,18 +122,33 @@ export class LspClient {
         const uri = pathToFileUri(filePath);
         this.openedFileUri = uri;
         this.fileVersion = 1;
-        this.notify("textDocument/didOpen", {
-            textDocument: { uri, languageId, version: this.fileVersion, text: content },
-        });
+        if (!this.serverId) return;
+        const { doc, opened } = holdDoc(this.serverId, uri, this, content);
+        if (opened) {
+            this.notify("textDocument/didOpen", {
+                textDocument: { uri, languageId, version: doc.version, text: content },
+            });
+        } else if (doc.text !== content) {
+            // Another pane has it open with other text: the server takes this pane's, and says anew what it finds.
+            doc.diagnostics = null;
+            this.sendChange(uri, content, doc);
+        }
     }
 
     /** Send a full-document change. (Phase 1 is full-sync only; incremental
      *  comes with the completion/hover phase when text-document sync flag matters.) */
     async didChange(filePath: string, content: string): Promise<void> {
         if (this.state.kind !== "ready") return;
-        this.fileVersion += 1;
+        const uri = pathToFileUri(filePath);
+        this.sendChange(uri, content, openDoc(this.serverId, uri));
+    }
+
+    /** The version counts the document's changes, whichever pane made them. */
+    private sendChange(uri: string, content: string, doc: OpenDoc | undefined): void {
+        if (doc) doc.text = content;
+        const version = doc ? ++doc.version : ++this.fileVersion;
         this.notify("textDocument/didChange", {
-            textDocument: { uri: pathToFileUri(filePath), version: this.fileVersion },
+            textDocument: { uri, version },
             contentChanges: [{ text: content }],
         });
     }
@@ -140,17 +156,26 @@ export class LspClient {
     /** Close a file. */
     async didClose(filePath: string): Promise<void> {
         if (this.state.kind !== "ready") return;
-        this.notify("textDocument/didClose", {
-            textDocument: { uri: pathToFileUri(filePath) },
-        });
-        if (this.openedFileUri === pathToFileUri(filePath)) {
+        const uri = pathToFileUri(filePath);
+        this.letGo(uri);
+        if (this.openedFileUri === uri) {
             this.openedFileUri = null;
+        }
+    }
+
+    /** This pane no longer shows `uri`; the server is told only when no other pane does. */
+    private letGo(uri: string): void {
+        if (this.serverId && releaseDoc(this.serverId, uri, this) && this.state.kind === "ready") {
+            this.notify("textDocument/didClose", { textDocument: { uri } });
         }
     }
 
     /** Wire a callback for publishDiagnostics. */
     onDiagnostics(handler: DiagnosticsHandler): () => void {
         this.diagnosticsHandler = handler;
+        // A file another pane already has open: the server won't say again what it found.
+        const found = openDoc(this.serverId, this.openedFileUri)?.diagnostics;
+        if (found) handler(found);
         return () => {
             if (this.diagnosticsHandler === handler) this.diagnosticsHandler = null;
         };
@@ -189,14 +214,8 @@ export class LspClient {
      *  in a follow-up). */
     async dispose(): Promise<void> {
         if (this.state.kind === "disposed") return;
-        if (this.state.kind === "ready" && this.openedFileUri) {
-            // didClose is a per-document notification — safe to send even
-            // when the server is shared; it just tells the server this
-            // pane is no longer interested in the file.
-            this.notify("textDocument/didClose", {
-                textDocument: { uri: this.openedFileUri },
-            });
-        }
+        // The file stays open for the server while another pane shows it.
+        if (this.openedFileUri) this.letGo(this.openedFileUri);
         if (this.serverId) {
             try {
                 await RpcApi.LspStopCommand(TabRpcClient, { server_id: this.serverId });
@@ -215,6 +234,8 @@ export class LspClient {
 
     private setState(state: LspState): void {
         this.state = state;
+        // A client that is no longer served holds no document, so the next one opens its own.
+        if (state.kind === "crashed" || state.kind === "notOnHost") releaseAll(this);
         for (const h of this.stateChangeHandlers) h(state);
     }
 
@@ -291,9 +312,10 @@ export class LspClient {
         }
         if (method === "textDocument/publishDiagnostics") {
             const p = params as LspPublishDiagnosticsParams;
-            if (this.diagnosticsHandler && p?.uri === this.openedFileUri) {
-                this.diagnosticsHandler(p);
-            }
+            if (p?.uri !== this.openedFileUri) return;
+            const doc = openDoc(this.serverId, this.openedFileUri);
+            if (doc) doc.diagnostics = p;
+            this.diagnosticsHandler?.(p);
             return;
         }
         // $/progress, window/logMessage, etc. — ignore in Phase 1.
