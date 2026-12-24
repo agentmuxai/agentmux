@@ -456,8 +456,9 @@
 // .claude/skills/ui-form-fields.
 
 .ui-field--compact {
-    // Muted ink at 88%: full strength sat too close to typed text in Catppuccin Latte; 88% still reads AA everywhere.
-    --ghost-text-color: var(--secondary-text-color);
+    // The shared placeholder token: muted ink pulled toward the surface as far as AA allows, so hints stay quieter
+    // than typed text.
+    --ghost-text-color: var(--placeholder-text-color);
     flex-direction: column;
     gap: var(--space-0-5);
     padding: var(--space-1) 0;
@@ -529,12 +530,12 @@
     @include mixins.sr-only;
 }
 
-// The theme's own muted text at 88% strength, not at 70% as a placeholder was: field-ghost-contrast.test.ts holds every
-// bundled theme's muted text to 4.5:1 on the window and on a panel while staying distinct from typed text.
+// The shared placeholder token at full strength: field-ghost-contrast.test.ts holds every bundled theme's placeholder
+// token to 4.5:1 on the window and on a panel while staying quieter than typed text.
 // Any text box in the Field, not only the kit-styled one: a `plain` box (a graph node's) has no `ui-input` class.
 .ui-field--ghosted :is(input, textarea)::placeholder {
     color: var(--ghost-text-color);
-    opacity: 0.88;
+    opacity: 1;
 }
 
 .ui-field-info {
@@ -596,8 +597,8 @@
     transition-timing-function: var(--ease-standard);
 
     &::placeholder {
-        color: var(--secondary-text-color);
-        opacity: 0.88;
+        color: var(--placeholder-text-color);
+        opacity: 1;
     }
 
     &:hover:not(:disabled, :focus) {
@@ -667,8 +668,8 @@
         outline: none;
 
         &::placeholder {
-            color: var(--secondary-text-color);
-            opacity: 0.88;
+            color: var(--placeholder-text-color);
+            opacity: 1;
         }
     }
 

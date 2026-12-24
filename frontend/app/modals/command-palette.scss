@@ -108,8 +108,8 @@
     min-width: 0;
 
     &::placeholder {
-        color: var(--secondary-text-color);
-        opacity: 0.88;
+        color: var(--placeholder-text-color);
+        opacity: 1;
     }
 }
 

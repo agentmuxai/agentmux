@@ -198,9 +198,9 @@
 }
 
 // Unlayered on purpose: Tailwind's preflight (tailwindsetup.css, loaded after app.scss) sets its own base-layer
-// ::placeholder rule, and a base-layer rule here would lose to it. Unlayered beats every layer. Muted ink at 88%
-// keeps a hint at 4.5:1 or better yet visibly lighter than typed text in every theme.
+// ::placeholder rule, and a base-layer rule here would lose to it. Unlayered beats every layer. The shared placeholder
+// token is the theme's muted ink pulled toward the surface as far as AA allows, so a hint is quieter than typed text.
 ::placeholder {
-    opacity: 0.88; /* 1 */
-    color: var(--secondary-text-color); /* 2 */
+    opacity: 1; /* 1 */
+    color: var(--placeholder-text-color); /* 2 */
 }

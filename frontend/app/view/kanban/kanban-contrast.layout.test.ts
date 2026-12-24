@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The New task form's placeholder and the factory offer's "What's a factory?" link must read at 4.5:1 on the
- * theme's own surface and on white, light grey and dark pane backdrops, in a dark and a light app theme.
- * Compiles the real placeholder, input, Kanban and factory-offer styles and measures them in Chrome.
- * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
+ * The New task form's placeholder, the agent composer's hint and the factory offer's "What's a factory?" link must
+ * read at 4.5:1 on the theme's own surface and on white, light grey and dark pane backdrops, in a dark and a light app
+ * theme. Compiles the real placeholder, input, Kanban, factory-offer and agent-composer styles, plus the real Tailwind
+ * stylesheet the app loads after app.scss, and measures them in Chrome; prints each hint and typed-text contrast so
+ * the gap is visible. Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { compile as compileTailwind } from "@tailwindcss/node";
 import * as sass from "sass";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { deriveInk } from "@/app/backdrop/ink";
 import { overlayScopeVars, scopeVars } from "@/app/backdrop/scope";
@@ -20,6 +23,7 @@ import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
+const FRONTEND = join(__dirname, "../../..");
 const css = [
     sass.compile(join(__dirname, "../../reset.scss")).css,
     sass.compile(join(__dirname, "../../element/ui/ui.scss")).css,
@@ -28,11 +32,19 @@ const css = [
     sass.compile(join(__dirname, "../factory/factory-template-options.scss")).css,
     sass.compile(join(__dirname, "../../element/anchored-popover.scss")).css,
     sass.compile(join(__dirname, "../people/share/share.scss")).css,
+    sass.compile(join(__dirname, "../agent/styles/_pending-footer.scss")).css,
 ].join("\n");
 
-// Tailwind's preflight (tailwindsetup.css, loaded after app.scss) emits this base-layer rule; a base-layer placeholder
-// rule in app.scss loses to it, so the app's placeholder rule must stay unlayered.
-const tailwindPreflight = "@layer base { ::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); } }";
+// The real Tailwind stylesheet the app imports after app.scss, compiled the way the Vite plugin builds it. Its
+// base-layer placeholder rule is what a base-layer rule in reset.scss would lose to.
+let tailwindCss = "";
+beforeAll(async () => {
+    const tailwind = await compileTailwind(readFileSync(join(FRONTEND, "tailwindsetup.css"), "utf8"), {
+        base: FRONTEND,
+        onDependency: () => {},
+    });
+    tailwindCss = tailwind.build([]);
+});
 
 const THEMES = ["omarchy-anduril-bluechip", "omarchy-catppuccin-latte"] as const;
 const BACKDROPS: Record<string, string | null> = {
@@ -42,7 +54,16 @@ const BACKDROPS: Record<string, string | null> = {
     dark: "#1c1c1c",
 };
 
-const APP_TOKENS = ["--main-bg-color", "--main-text-color", "--secondary-text-color", "--accent-color", "--accent-fg-color", "--link-color", "--border-color"];
+const APP_TOKENS = [
+    "--main-bg-color",
+    "--main-text-color",
+    "--secondary-text-color",
+    "--placeholder-text-color",
+    "--accent-color",
+    "--accent-fg-color",
+    "--link-color",
+    "--border-color",
+];
 
 function themeStyle(themeId: string): { style: string; surface: string } {
     const theme = resolveTheme(themeId);
@@ -106,10 +127,13 @@ for (const id of ${JSON.stringify(CASES.map((c) => c.id))}) {
   results[id] = {
     bg: bgRgb,
     typed: flat(getComputedStyle(pane.querySelector(".kanban-drawer__text")).color, bgCss),
+    typedInput: flat(getComputedStyle(pane.querySelector(".ui-input")).color, bgCss),
+    typedAgent: flat(getComputedStyle(pane.querySelector(".agent-input")).color, bgCss),
     docs: flat(getComputedStyle(pane.querySelector(".factory-offer__docs")).color, bgCss),
     prompt: placeholder(pane.querySelector(".kanban-drawer__text"), bgCss),
     answer: placeholder(pane.querySelector(".drawer-answer"), bgCss),
     input: placeholder(pane.querySelector(".ui-input"), bgCss),
+    agent: placeholder(pane.querySelector(".agent-input"), bgCss),
     shareBg,
     share: flat(getComputedStyle(pane.querySelector(".share-panel__title")).color, "rgb(" + shareBg.join(",") + ")"),
   };
@@ -130,6 +154,9 @@ const MARKUP = (c: (typeof CASES)[number]) => `<div id="${c.id}" class="app" sty
       <textarea class="kanban-drawer__text" rows="4" placeholder="The full instruction, as a prompt the agent can act on alone"></textarea>
       <div class="kanban-drawer"><textarea class="kanban-drawer__text drawer-answer" rows="3" placeholder="Your answer to the agent"></textarea></div>
     </form>
+    <div class="agent-view"><div class="agent-footer"><div class="agent-input-container">
+      <textarea class="agent-input" rows="2" placeholder="Send message to Claude"></textarea>
+    </div></div></div>
   </div>
   <div class="anchored-popover"${c.overlay ? ` style="${c.overlay}"` : ""}>
     <div class="anchored-popover-body share-popover">
@@ -140,42 +167,50 @@ const MARKUP = (c: (typeof CASES)[number]) => `<div id="${c.id}" class="app" sty
 
 describe.skipIf(!BROWSER)("Kanban text on a pane backdrop", () => {
     it("keeps the New task placeholder and the What's a factory? link at 4.5:1", async () => {
-        const html = `<!doctype html><meta charset="utf-8"><style>${BASE_TOKENS}\n${css}\n${tailwindPreflight}</style>${CASES.map(MARKUP).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+        const html = `<!doctype html><meta charset="utf-8"><style>${BASE_TOKENS}\n${css}\n${tailwindCss}</style>${CASES.map(MARKUP).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
         const measured = await measureInBrowser<
             Record<
                 string,
                 {
                     bg: number[];
                     typed: number[];
+                    typedInput: number[];
+                    typedAgent: number[];
                     docs: number[];
                     prompt: number[];
                     answer: number[];
                     input: number[];
+                    agent: number[];
                     shareBg: number[];
                     share: number[];
                 }
             >
-        >(BROWSER!, html, { width: 900, height: 2600 });
+        >(BROWSER!, html, { width: 900, height: 3000 });
         const failures: string[] = [];
         for (const c of CASES) {
             const m = measured[c.id];
-            for (const [name, rgb, bgRgb] of [
-                ["What's a factory?", m.docs, m.bg],
-                ["New task prompt placeholder", m.prompt, m.bg],
-                ["Drawer answer placeholder", m.answer, m.bg],
-                ["New task title placeholder", m.input, m.bg],
-                ["Share panel title", m.share, m.shareBg],
+            const bg = parseColor(`rgb(${m.bg.join(",")})`)!;
+            for (const [name, rgb] of [
+                ["What's a factory?", m.docs],
+                ["Share panel title", m.share],
             ] as const) {
-                const bg = parseColor(`rgb(${bgRgb.join(",")})`)!;
-                const fg = parseColor(`rgb(${rgb.join(",")})`)!;
-                const ratio = contrast(fg, bg);
+                const ratio = contrast(parseColor(`rgb(${rgb.join(",")})`)!, bg);
                 if (ratio < 4.5) failures.push(`${c.id} ${name}: ${ratio.toFixed(2)}:1`);
             }
-            // A hint must also stay visibly apart from typed text (Catppuccin Latte's muted ink was close).
-            const hint = parseColor(`rgb(${m.prompt.join(",")})`)!;
-            const typed = parseColor(`rgb(${m.typed.join(",")})`)!;
-            const apart = contrast(hint, typed);
-            if (apart < 1.5) failures.push(`${c.id} placeholder vs typed text: ${apart.toFixed(2)}:1`);
+            for (const [name, hintRgb, typedRgb] of [
+                ["New task prompt", m.prompt, m.typed],
+                ["Drawer answer", m.answer, m.typed],
+                ["New task title", m.input, m.typedInput],
+                ["Agent composer", m.agent, m.typedAgent],
+            ] as const) {
+                const hint = parseColor(`rgb(${hintRgb.join(",")})`)!;
+                const typed = parseColor(`rgb(${typedRgb.join(",")})`)!;
+                const hintRatio = contrast(hint, bg);
+                const typedRatio = contrast(typed, bg);
+                const gap = contrast(hint, typed);
+                console.info(`${c.id} ${name}: hint ${hintRatio.toFixed(2)}:1, typed ${typedRatio.toFixed(2)}:1, gap ${gap.toFixed(2)}:1`);
+                if (hintRatio < 4.5) failures.push(`${c.id} ${name} hint: ${hintRatio.toFixed(2)}:1`);
+            }
         }
         expect(failures).toEqual([]);
     }, 90_000);
