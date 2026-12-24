@@ -5,7 +5,8 @@
  * What an agent on a model route has spent today against its daily cap, as srv writes it to the pane's block meta
  * (`crates/srv/src/server/spend_watch.rs`, docs/specs/SPEC_ROUTE_AGENT_BRAKES_2026_11_10.md section 3):
  *
- * - `agent:spend_today`: the figure the chips show, `{day, spent, cap}`.
+ * - `agent:spend_today`: the figure the chips show, `{day, spent, cap}`, with `partial: true` when some of the day could
+ *   not be counted (`spend_watch_dsh.rs`), so the figure is the least it can be.
  * - `agent:spend_warning`: from 80% of the cap, a line above the composer.
  * - `agent:context_warning`: the context stayed far over its compaction budget after srv sent `/compact` twice; the same
  *   line, until the context is back under (`crates/srv/src/server/compact_backstop.rs`).
@@ -13,6 +14,7 @@
  *   today and Dismiss.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
@@ -46,6 +48,8 @@ interface SpendToday {
     spent: number;
     /** Null when the agent has no cap. */
     cap: number | null;
+    /** Some of the day could not be counted: the real figure may be higher. */
+    partial?: boolean;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -125,21 +129,23 @@ export function readSpendToday(meta: Record<string, unknown> | null | undefined,
     const r = raw as Record<string, unknown>;
     const spent = num(r.spent);
     if (spent == null || num(r.day) !== Math.floor(now / DAY_MS)) return null;
-    return { spent, cap: num(r.cap) };
+    return { spent, cap: num(r.cap), ...(r.partial === true ? { partial: true } : {}) };
 }
 
 const usd = (n: number): string => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
 
 /** "$4.20 of $20 today", or "$4.20 today" for an agent with no cap. */
 export function spendChipText(today: SpendToday): string {
-    return today.cap == null ? `${usd(today.spent)} today` : `${usd(today.spent)} of ${usd(today.cap)} today`;
+    const figure = today.cap == null ? `${usd(today.spent)} today` : `${usd(today.spent)} of ${usd(today.cap)} today`;
+    return today.partial ? t("agentSpend.chip.atLeast", { figure }) : figure;
 }
 
 /** The chip's tone: warn from 80% of the cap, error at the cap. */
 export function spendChipTone(today: SpendToday): "neutral" | "warn" | "error" {
-    if (today.cap == null || today.cap <= 0) return "neutral";
+    const short = today.partial ? "warn" : "neutral";
+    if (today.cap == null || today.cap <= 0) return short;
     const used = today.spent / today.cap;
-    return used >= 1 ? "error" : used >= 0.8 ? "warn" : "neutral";
+    return used >= 1 ? "error" : used >= 0.8 ? "warn" : short;
 }
 
 /**
@@ -152,6 +158,7 @@ export function spendChipTitle(today: SpendToday, outOfCredits = false, editable
     }
     const used = "What this agent has used today (UTC) through AgentMux's model gateway, on a model route or an API key.";
     const change = editable ? " Click to change its cap." : "";
+    if (today.partial) return `${t("agentSpend.chip.partialTitle")}${change}`;
     if (today.cap == null) return `${used} It has no daily cap.${change}`;
     return `${used} Its daily cap is ${usd(today.cap)}: the gateway stops its requests at the cap, and its leader or you can raise it.${change}`;
 }

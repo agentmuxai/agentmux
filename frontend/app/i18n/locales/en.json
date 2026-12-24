@@ -356,6 +356,8 @@
     "agentSpend.err.empty": "Type a number of dollars.",
     "agentSpend.err.number": "That is not a number of dollars.",
     "agentSpend.err.least": "A cap is at least $0.01. Use No cap to remove it.",
+    "agentSpend.chip.atLeast": "at least {{figure}}",
+    "agentSpend.chip.partialTitle": "Some of today's session logs could not be counted, so the real figure may be higher and the daily cap may not stop this agent in time.",
     "agentMove.action": "Move to computer…",
     "agentMove.bringBackAction": "Bring back…",
     "agentMove.subtitle": "Move to computer",

@@ -95,6 +95,21 @@ describe("the context warning", () => {
     });
 });
 
+describe("a day that could not be counted whole", () => {
+    it("is read from what srv writes", () => {
+        const meta = { [SPEND_TODAY_META_KEY]: { day: DAY, spent: 4.2, cap: 20, partial: true } };
+        expect(readSpendToday(meta, NOW)).toEqual({ spent: 4.2, cap: 20, partial: true });
+    });
+    it("says the figure is the least it can be, warns, and says why", () => {
+        const today = { spent: 4.2, cap: 20, partial: true };
+        expect(spendChipText(today)).toBe("at least $4.20 of $20 today");
+        expect(spendChipTone(today)).toBe("warn");
+        expect(spendChipTitle(today)).toContain("may be higher");
+        expect(spendChipTone({ spent: 20, cap: 20, partial: true })).toBe("error");
+        expect(spendChipTone({ spent: 1, cap: null, partial: true })).toBe("warn");
+    });
+});
+
 describe("the chip", () => {
     it("reads today's figure and says nothing about an earlier day", () => {
         const meta = { [SPEND_TODAY_META_KEY]: { day: DAY, spent: 4.2, cap: 20 } };
