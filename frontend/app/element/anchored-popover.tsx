@@ -265,7 +265,7 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
                     el,
                 );
                 if (disposed) return;
-                setShellStyle(holdBottomEdge(pos, el.getBoundingClientRect().height, window.innerHeight));
+                setShellStyle(holdBottomEdge(pos, pos.height ?? el.getBoundingClientRect().height, window.innerHeight));
                 setRoom(roomFor(pos.maxHeight, container, untrack(() => props.fitHeight), untrack(() => props.fitWidth), (pos.placement ?? placement).startsWith("top") ? reference.getBoundingClientRect().top : undefined));
                 shown();
             };
@@ -274,9 +274,14 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
             // autoUpdate watches the anchor and the panel, not the container: a pane resized under an open panel moves it.
             const observer = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
             if (container) observer?.observe(container);
+            // Nor does a capped body grow with its content, so content that arrives after a placement is watched for.
+            const capped = container || untrack(() => props.fitHeight);
+            const content = capped && body && typeof MutationObserver !== "undefined" ? new MutationObserver(() => void update()) : undefined;
+            if (body) content?.observe(body, { childList: true, subtree: true, characterData: true });
             stopAutoUpdate = () => {
                 stopFloating();
                 observer?.disconnect();
+                content?.disconnect();
             };
         });
     };

@@ -16,8 +16,10 @@ import {
     flip,
     offset,
     shift,
+    platform,
     size,
     type Placement,
+    type Platform,
 } from "@floating-ui/dom";
 import type { JSX } from "solid-js";
 import { isRegisteredPaneOverlay } from "@/app/platform/pane-overlay";
@@ -74,6 +76,8 @@ export interface MenuPositionResult {
     maxHeight: number;
     /** Cap when the menu is wider than the free space. */
     maxWidth: number;
+    /** For a contained menu above its anchor: the height it was placed for, which the one shown may not have yet. */
+    height?: number;
 }
 
 const DEFAULT_GUTTER = 8;
@@ -355,6 +359,24 @@ function naturalHeight(el: HTMLElement): number {
     return Math.max(shown, content);
 }
 
+/**
+ * A menu's height were its room not capping it. A panel is capped by an inline max-height on itself or on the body in
+ * it, so its own measure is then the cap, and measured capped it looks as if it fits where it was squeezed into. The cap
+ * is lifted for the measure and put back before anything is painted; a cap from a style sheet still counts.
+ */
+function uncappedHeight(el: HTMLElement): number {
+    const capped = [el, el.firstElementChild]
+        .filter((e): e is HTMLElement => e instanceof HTMLElement && e.style.maxHeight !== "")
+        .map((e) => ({ e, max: e.style.maxHeight, scrolled: e.scrollTop }));
+    for (const { e } of capped) e.style.maxHeight = "";
+    const height = el.scrollHeight;
+    for (const { e, max, scrolled } of capped) {
+        e.style.maxHeight = max;
+        e.scrollTop = scrolled;
+    }
+    return height;
+}
+
 /** The top of a menu of `height` opened at a point: just below it, or as far up as the menu needs to sit inside `boundary`. */
 export function slideToFit(boundary: DOMRect, point: DOMRect, height: number, gutter: number): number {
     return Math.max(boundary.top + gutter, Math.min(point.bottom + gutter, boundary.bottom - gutter - height));
@@ -423,16 +445,28 @@ async function computeContainedPosition(
         : request.anchor instanceof HTMLElement
           ? request.anchor
           : virtualReference(anchorRect);
-    // The menu's own size, not its last capped one: scrollHeight is the
-    // content's height even when the last update's max-height clips it.
-    const menu = { width: floatingEl.offsetWidth, height: floatingEl.scrollHeight };
+    // The menu's own size, not its last capped one.
+    const menu = { width: floatingEl.offsetWidth, height: uncappedHeight(floatingEl) };
     const boundary = containedBoundary(containerRect, viewport, menu);
     let maxHeight = viewport.height;
     let maxWidth = viewport.width;
+    // The flip and the room are judged by the whole menu, not by what the last cap left showing: floating-ui is told its
+    // whole height each time it measures it.
+    let judged = 0;
+    const whole: Platform = {
+        ...platform,
+        getDimensions: async (el) => {
+            const shown = await platform.getDimensions(el);
+            if (el !== floatingEl) return shown;
+            judged = Math.max(shown.height, menu.height);
+            return { width: shown.width, height: judged };
+        },
+    };
     // No flip unless asked: above a pane's bar is its header, and the button that opened it.
     const computed = await computePosition(reference as Element, floatingEl, {
         strategy: "fixed",
         placement,
+        platform: whole,
         middleware: [
             offset({
                 mainAxis: gutter,
@@ -453,6 +487,12 @@ async function computeContainedPosition(
     });
     // Opening below with too little room there: use the container's height, not the sliver under the anchor.
     let y = computed.y;
+    let height: number | undefined;
+    // Above the anchor it is held by its bottom edge, at the height its room leaves it.
+    if (computed.placement.startsWith("top")) {
+        height = Math.min(judged, maxHeight);
+        y += judged - height;
+    }
     if (computed.placement.startsWith("bottom") && menu.height > 0 && !fitsBelowAnchor(boundary, anchorRect, menu, gutter)) {
         const fit = slideUpInside(boundary, anchorRect, menu, gutter);
         y = fit.top;
@@ -463,6 +503,7 @@ async function computeContainedPosition(
         placement: computed.placement,
         maxHeight,
         maxWidth,
+        height,
     };
 }
 
