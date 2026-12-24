@@ -186,6 +186,11 @@ Factory pane is the whole picture.
 
 ### 4.4 Zoom and narrow panes
 
+**Update 2026-12-23.** The Factory pane draws the flow as one straight line, top to bottom, at every width, with the same
+component as the template view: stages as boxes, and each gate between them in that view's words ("Stops for you" or
+"Check"). A gate, and a stage that a Drone runs, can be pressed for its detail. There is no layout engine and no zoom or
+fit control of the graph's own; the pane's zoom applies. This replaces the gate diamonds of §4.2 and the Zoom bullet below.
+
 - **Zoom.** The graph pans and zooms (wheel/pinch and on-screen fit/reset controls), with a fit-to-pane action
   that restores the whole graph. Zoom level is per-pane view state, remembered like other pane state; it never
   changes the data.

@@ -149,3 +149,25 @@ fn only_a_move_asks_for_its_archive_to_be_kept_in_the_data_folder() {
     let body: ExportRequest = serde_json::from_value(json!({ "agent": "someone", "hand_over": true, "kept_by_move": true })).unwrap();
     assert!(!body.kept_by_move);
 }
+
+/// A copy made while the saved route can't be read would arrive with none, on its harness's own sign-in: no file is
+/// written and no agent is handed over.
+#[tokio::test]
+async fn an_agent_whose_saved_model_route_cannot_be_read_is_not_exported() {
+    use crate::backend::model_gateway::launch::CONTENT_TYPE;
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", "host", w_lead.path());
+    let worker = agent(&state, "Worker", "host", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let unreadable = crate::backend::storage::AgentContent { agent_id: worker.id.clone(), content_type: CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 };
+    state.mstore.agent_content_set(&unreadable).unwrap();
+
+    for body in [json!({ "agent": worker.slug }), json!({ "agent": worker.slug, "hand_over": true })] {
+        let (status, answer) = call(&state, Some(&lead), body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("saved model route can't be read"), "{answer}");
+    }
+    assert!(!w_lead.path().join("exports").exists(), "nothing was written");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
+}
