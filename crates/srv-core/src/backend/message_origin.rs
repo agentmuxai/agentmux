@@ -334,6 +334,8 @@ impl MessageOrigin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessCommands {
     /// Claude Code, persistent or per turn: [`is_cli_command`].
+    /// It takes each stdin line as a message of its own, so one written right after a command is not read as its
+    /// arguments, in a turn or out of one (checked on 2.1.354).
     Claude,
     /// Muse, and an ACP harness whose `compact` takes input: what `acp::is_compact_command` accepts, sent alone.
     Compact,
