@@ -27,6 +27,16 @@ fn harness_of(leader: &str, asked: Option<&str>) -> Result<String, SpawnError> {
     Ok(id.to_string())
 }
 
+/// The route a worker on its leader's harness takes from it. A saved one that can't be read refuses a spawn that names no
+/// route: the worker would start on the person's own account, which the leader may have left.
+fn inherited_route(state: &AppState, leader_id: &str, asked: Option<&str>) -> Result<Option<Choice>, SpawnError> {
+    match launch::saved_choice(&state.mstore, leader_id) {
+        Ok(choice) => Ok(choice),
+        Err(_) if asked.is_some_and(|r| !r.trim().is_empty()) => Ok(None),
+        Err(e) => Err(refuse(StatusCode::CONFLICT, format!("your saved model route can't be read ({e}): name the route for the worker, or have a model picked for you again"))),
+    }
+}
+
 /// The harness and runtime of a new worker: its model and effort over its leader's, on the leader's route unless
 /// `ask` names another. A worker on a route keeps the leader's mode and effort and takes the route's model; a worker
 /// on another harness takes none of its leader's remembered runtime, which is the leader's harness's.
@@ -34,7 +44,7 @@ pub(super) fn choose(state: &AppState, leader: &Leader, ask_route: &RouteAsk, mo
     let leader_harness = state.id_store.resolve_effective_provider_id(&leader.def);
     let harness = harness_of(&leader_harness, ask_route.harness.as_deref())?;
     let same = harness == leader_harness;
-    let inherited = if same { launch::choice_of(&state.mstore, &leader.def.id) } else { None };
+    let inherited = if same { inherited_route(state, &leader.def.id, ask_route.route.as_deref())? } else { None };
     let bad = |e: String| {
         let status = if e.starts_with("KEY_MISSING") { StatusCode::CONFLICT } else { StatusCode::BAD_REQUEST };
         refuse(status, if e.starts_with("KEY_MISSING") { e } else { format!("INVALID_ARG: {e}") })

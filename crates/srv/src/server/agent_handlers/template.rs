@@ -461,7 +461,9 @@ fn route_to_carry(mstore: &Store, source: &AgentDefinition, harness: &str) -> Re
     if retired_reason(harness).is_some() || superseded_by(harness).is_some() {
         return Ok(None);
     }
-    let Some(choice) = crate::backend::model_gateway::launch::choice_of(mstore, &source.id) else { return Ok(None) };
+    let saved = crate::backend::model_gateway::launch::saved_choice(mstore, &source.id)
+        .map_err(|e| format!("forkagentdefinition: {}'s saved model route can't be read ({e}). Pick a model for it, then fork it.", source.name))?;
+    let Some(choice) = saved else { return Ok(None) };
     crate::backend::model_gateway::catalog::validate(harness, &choice.route, &choice.model)
         .map_err(|e| format!("forkagentdefinition: {}'s model route can't be used: {e}. Pick another model for it, then fork it.", source.name))?;
     Ok(Some(choice))
