@@ -139,6 +139,32 @@ fn a_backlog_longer_than_one_batch_comes_over_in_one_round() {
     assert_eq!(a.vector(C), b.vector(C));
 }
 
+/// Loses the computer's lock after `left` steps.
+struct Losing<'a> {
+    node: Mine<'a>,
+    left: usize,
+}
+
+impl Session for Losing<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+        match self.left.checked_sub(1) {
+            Some(left) => self.left = left,
+            None => (self.node.0).active = false,
+        }
+        self.node.with(f)
+    }
+}
+
+#[test]
+fn a_round_that_loses_the_lock_takes_no_further_step() {
+    let (mut a, mut b, _) = three("kanban");
+    a.write(C, "task.1", "x");
+    let mut l = link(&b, &mut a);
+    let r = sync_collection(&mut Losing { node: Mine(&mut b), left: 1 }, &mut l, C, &NewestWins);
+    assert_eq!(r.ended, Ended::NotActive);
+    assert!(b.vector(C).is_empty(), "nothing was taken after the lock was gone");
+}
+
 #[test]
 fn an_install_without_the_lock_neither_asks_nor_answers() {
     let (mut a, mut b, _) = three("kanban");
