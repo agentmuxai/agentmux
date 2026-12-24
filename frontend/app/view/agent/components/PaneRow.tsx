@@ -80,6 +80,8 @@ interface PaneRowProps {
      *  `data-operator-only`, which agents' UI query, click and key presses leave out and refuse
      *  (crates/cef/src/browser_api/scripts/query.js). */
     operatorOnly?: boolean;
+    /** The title wraps to as many lines as it needs instead of ending in an ellipsis. A row with labelled actions always does. */
+    wrap?: boolean;
     /** Applies the expanded modifier and reveals the body slot. */
     expanded?: boolean;
     /** Clicking the summary (e.g. toggle-expand or switch-to). */
@@ -97,6 +99,7 @@ export const PaneRow = (props: PaneRowProps): JSX.Element => {
                 // Text-button rows (the failure-recovery row) wrap/stack on
                 // narrow panes; icon-only pin rows keep their single line.
                 "pane-row--labeled-actions": props.actions?.some((a) => a.label),
+                "pane-row--wrap": props.wrap,
             })}
         >
             <div

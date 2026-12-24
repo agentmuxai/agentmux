@@ -101,10 +101,10 @@ export function secondsLeft(c: SensitiveCountdown, now: number): number {
     return Math.max(0, Math.ceil((c.deadline_ms - now) / 1000));
 }
 
-/** "Parlo asked: install a widget (…). Approved by Y. Starts in 12 s." The words come from srv. */
+/** "Parlo asked: install a widget (…). Approved by Y. Starts in 12 s." A vetoed one says that first. The words come from srv. */
 export function countdownText(c: SensitiveCountdown, seconds: number): string {
+    if (c.recording) return `Vetoed by you, being recorded: ${c.summary}`;
     const who = c.requester || "An agent";
-    if (c.recording) return `${who} asked: ${c.summary}. Vetoed by you, being recorded.`;
     const review = c.approver ? `Approved by ${c.approver}.` : "No super agent reviewed this.";
     return `${who} asked: ${c.summary}. ${review} Starts in ${seconds} s.`;
 }
@@ -197,7 +197,7 @@ export function useSensitiveCountdowns(): { open: Accessor<SensitiveCountdown[]>
     };
 }
 
-/** Forget a countdown that srv says is too late to decide. */
+/** Forget a countdown that srv says is too late to decide. One being recorded stays: srv says when that is done. */
 export function dropCountdown(requestId: string): void {
-    setOpen((list) => withoutCountdown(list, requestId));
+    setOpen((list) => list.filter((c) => c.request_id !== requestId || c.recording));
 }

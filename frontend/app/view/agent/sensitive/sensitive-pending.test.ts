@@ -67,7 +67,7 @@ describe("sensitive countdowns", () => {
 
     it("a vetoed one says that it is being recorded, and a replay shows it past its deadline until it is cleared", () => {
         const vetoed = view({ status: "vetoed" });
-        expect(countdownText(parseCountdown(vetoed)!, 12)).toBe("Parlo asked: install a widget (widget acme.clock). Vetoed by you, being recorded.");
+        expect(countdownText(parseCountdown(vetoed)!, 12)).toBe("Vetoed by you, being recorded: install a widget (widget acme.clock)");
         const shown = replayCountdowns([view(), vetoed], [], 500_000);
         expect(shown.map((c) => [c.request_id, c.recording])).toEqual([["r1", true]]);
         expect(replayCountdowns([view(), vetoed], [{ request_id: "r1", outcome: "vetoed" }], 80_000)).toEqual([]);

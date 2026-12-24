@@ -427,9 +427,15 @@ pub(crate) async fn handle_host_widget_approval(
         // A no ends any agent's request to install that version. A no to a new version of an installed widget also removes
         // that copy; the installed one is untouched.
         "cancel" => {
-            super::widget_agent_handlers::refuse_installs(&state, &id, &hash);
-            service.decline_waiting(&id, &hash);
-            Ok(())
+            let (st, widget, version) = (state.clone(), id.clone(), hash.clone());
+            // Off the async workers: ending a request can wait for another program that holds the database.
+            match tokio::task::spawn_blocking(move || super::widget_agent_handlers::refuse_installs(&st, &widget, &version)).await {
+                Ok(()) => {
+                    service.decline_waiting(&id, &hash);
+                    Ok(())
+                }
+                Err(e) => Err(format!("the refusal stopped unexpectedly: {e}")),
+            }
         }
         // Settings → Widgets → Forget key: `id` names the publisher
         // (SPEC_WIDGET_SHARING_2026_10_10.md §2.3). Only the user can, like

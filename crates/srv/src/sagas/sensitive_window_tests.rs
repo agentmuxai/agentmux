@@ -431,6 +431,46 @@ mod decide {
         assert!(matches!(settled(&id).await.status, "done" | "failed"), "it ran without waiting 10 minutes");
     }
 
+    /// Another program holds the database: the windows are told before the wait for it is over, and a second press meanwhile
+    /// is the same veto.
+    #[tokio::test]
+    async fn a_veto_shows_while_the_database_is_locked() {
+        let mut h = harness(RpcContext::operator_for_tests());
+        let state = h.state.clone();
+        // Kept: the registry is this process's, and goes on using the file.
+        let file = tempfile::tempdir().unwrap().keep().join("objects.db");
+        let reg = requests::registry();
+        reg.settle_after_restart(Arc::new(crate::backend::storage::store::Store::open(&file).unwrap()), "1.0.0", now_ms());
+        let id = approved("tower_pair", &[("device", "a")]);
+        assert!(reg.get(&id).unwrap().on_disk);
+        open(&state, &id, Duration::from_secs(600)).unwrap();
+        let shown = || events(&state, EVENT_SENSITIVE_PENDING, &id).iter().filter(|e| e["status"] == "vetoed").count();
+
+        let other_program = rusqlite::Connection::open(&file).unwrap();
+        other_program.execute_batch("BEGIN IMMEDIATE").unwrap();
+        {
+            let answer = h.decide(&id, "veto");
+            tokio::pin!(answer);
+            let seen = async {
+                while shown() == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = &mut answer => panic!("nothing else ran until the wait for the database was over"),
+                _ = seen => {}
+            }
+            assert_eq!(veto(&state, &id), "vetoed");
+            assert!(events(&state, EVENT_SENSITIVE_CLEARED, &id).is_empty(), "it is not recorded yet");
+            other_program.execute_batch("ROLLBACK").unwrap();
+            assert_eq!(answer.await.unwrap()["outcome"], "vetoed");
+        }
+        assert_eq!(ended(&id).await, Status::Vetoed);
+        assert_eq!((shown(), events(&state, EVENT_SENSITIVE_CLEARED, &id).len()), (1, 1), "one veto");
+        assert_eq!(veto(&state, &id), "too_late", "once it is recorded");
+    }
+
     /// The note about a request nobody can say happened goes only when the person says so.
     #[tokio::test]
     async fn only_the_proven_window_says_that_the_person_saw_a_note() {

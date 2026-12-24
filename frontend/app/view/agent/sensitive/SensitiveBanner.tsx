@@ -46,20 +46,21 @@ export const SensitiveBanner = (): JSX.Element => {
     const { open, release } = useSensitiveCountdowns();
     onCleanup(release);
     const [now, setNow] = createSignal(Date.now());
-    const [deciding, setDeciding] = createSignal<string | null>(null);
+    // By request: one whose answer waits for srv leaves the others' buttons alone.
+    const [deciding, setDeciding] = createSignal<readonly string[]>([]);
     const timer = setInterval(() => setNow(Date.now()), 250);
     onCleanup(() => clearInterval(timer));
 
     const decide = (requestId: string, decision: "veto" | "approve_now") => {
-        if (deciding()) return;
-        setDeciding(requestId);
+        if (deciding().includes(requestId)) return;
+        setDeciding((ids) => [...ids, requestId]);
         RpcApi.SensitiveDecideCommand(TabRpcClient, { request_id: requestId, decision })
             .then((res) => {
                 // `too_late`: it has begun or ended. After a veto srv's events say when it is recorded, here as in every pane.
                 if (res?.outcome === "too_late") dropCountdown(requestId);
             })
             .catch((e) => console.error("[sensitive] decision failed:", e))
-            .finally(() => setDeciding(null));
+            .finally(() => setDeciding((ids) => ids.filter((id) => id !== requestId)));
     };
 
     return (
@@ -71,18 +72,19 @@ export const SensitiveBanner = (): JSX.Element => {
                         sigil="⏻"
                         accent="error"
                         title={countdownText(c, secondsLeft(c, now()))}
+                        wrap
                         actions={c.recording ? [] : [
                             {
                                 label: c.cancel_label,
                                 title: t("sensitiveBanner.stopTitle"),
                                 primary: true,
-                                disabled: deciding() !== null,
+                                disabled: deciding().includes(c.request_id),
                                 onClick: () => decide(c.request_id, "veto"),
                             },
                             {
                                 label: c.now_label,
                                 title: t("sensitiveBanner.nowTitle"),
-                                disabled: deciding() !== null,
+                                disabled: deciding().includes(c.request_id),
                                 onClick: () => decide(c.request_id, "approve_now"),
                             },
                         ]}

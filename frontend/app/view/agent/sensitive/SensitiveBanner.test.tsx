@@ -191,10 +191,38 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         expect(decide.mock.calls[0][1]).toEqual({ request_id: "r1", decision: "veto" });
         handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed" }));
         await flush();
-        expect(screen.getAllByText(/Vetoed by you, being recorded\./)).toHaveLength(2);
+        const rows = screen.getAllByText(/^Vetoed by you, being recorded: upgrade AgentMux/);
+        expect(rows).toHaveLength(2);
+        rows.forEach((row) => expect(row.closest(".pane-row--wrap"), "its words are never cut off").toBeTruthy());
         expect(screen.queryAllByRole("button")).toEqual([]);
         handlers.get("sensitive:cleared")!(cleared("r1"));
-        expect(screen.queryByText(/Parlo asked/)).toBeNull();
+        expect(screen.queryByText(/being recorded/)).toBeNull();
+    });
+
+    it("while one veto waits for srv, another countdown can be vetoed", async () => {
+        decide.mockReturnValue(new Promise(() => {}));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        handlers.get("sensitive:pending")!(pending("r2"));
+        // Looked up each time: a press draws the buttons anew.
+        const stops = () => screen.getAllByText("Don't upgrade").map((label) => label.closest("button")!);
+        fireEvent.click(stops()[0]);
+        expect(stops().map((b) => b.disabled)).toEqual([true, false]);
+        fireEvent.click(stops()[1]);
+        expect(decide.mock.calls.map((c) => c[1])).toEqual([
+            { request_id: "r1", decision: "veto" },
+            { request_id: "r2", decision: "veto" },
+        ]);
+    });
+
+    it("a press that comes too late doesn't take away the row of a veto still being recorded", async () => {
+        decide.mockResolvedValue({ outcome: "too_late" });
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Upgrade now"));
+        handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed" }));
+        await flush();
+        expect(screen.queryByText(/being recorded/)).toBeTruthy();
     });
 
     it("a veto still being recorded outlasts the deadline, makes no sound, and goes when another srv may have taken over", async () => {

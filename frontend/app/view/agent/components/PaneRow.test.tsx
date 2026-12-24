@@ -68,6 +68,16 @@ describe("PaneRow", () => {
         expect(container.querySelector(".pane-row--labeled-actions")).toBeInTheDocument();
     });
 
+    it("wraps a title that has to be read whole, and only then", () => {
+        const { container } = render(() => (
+            <>
+                <PaneRow sigil="⏻" title="a long one" wrap />
+                <PaneRow sigil="⟩" title="build" />
+            </>
+        ));
+        expect([...container.querySelectorAll(".pane-row")].map((r) => r.classList.contains("pane-row--wrap"))).toEqual([true, false]);
+    });
+
     it("does not mark icon-only pin rows as labelled-action rows", () => {
         const { container } = render(() => (
             <PaneRow sigil="⟩" title="dev" actions={[{ glyph: "■", title: "Stop", onClick: () => {} }]} />

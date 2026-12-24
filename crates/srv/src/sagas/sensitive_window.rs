@@ -146,7 +146,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only("only the person can veto or approve a sensitive request")?;
             let outcome = match cmd.decision.as_str() {
-                "veto" => veto(&state, &cmd.request_id),
+                // On a thread of its own: the veto can wait for another program that holds the database, and what shows it in
+                // the windows meanwhile has to be sent.
+                "veto" => tokio::task::spawn_blocking(move || veto(&state, &cmd.request_id)).await.map_err(|e| format!("the veto stopped unexpectedly: {e}"))?,
                 "approve_now" => approve_now(&cmd.request_id),
                 other => return Err(format!("INVALID_ARG: decision is 'veto' or 'approve_now', not '{}'", other.chars().take(20).collect::<String>())),
             };
@@ -429,10 +431,13 @@ fn end_then(request_id: &str, outcome: Status, recorded: impl FnOnce(Option<&Req
 async fn end_when_possible(request_id: &str, outcome: Status) -> Option<Request> {
     loop {
         tokio::time::sleep(END_RETRY).await;
-        match requests::registry().end(request_id, outcome, now_ms()) {
-            End::NotYet(..) => {}
-            End::Gone => return None,
-            End::Ended(request) => return Some(request),
+        let id = request_id.to_string();
+        // On a thread of its own: each try can wait for another program that holds the database.
+        match tokio::task::spawn_blocking(move || requests::registry().end(&id, outcome, now_ms())).await {
+            Ok(End::NotYet(..)) => {}
+            Ok(End::Gone) => return None,
+            Ok(End::Ended(request)) => return Some(request),
+            Err(e) => tracing::warn!(request_id, error = %e, "sensitive request: a try to record its end stopped unexpectedly"),
         }
     }
 }
@@ -514,6 +519,7 @@ async fn run(state: &AppState, request: Request) -> Result<(), String> {
 
 /// The person vetoes the countdown: `vetoed`, or `too_late` once it has begun
 /// or ended. It holds at once. The windows show that it is being recorded, and whoever asked hears of it only when it is.
+/// Pressed again before that, it is the same veto. BLOCKING: it can wait for another program that holds the database.
 pub fn veto(state: &AppState, request_id: &str) -> &'static str {
     let view = {
         let mut map = entries();
@@ -525,6 +531,7 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
                 e.wake.notify_one();
                 e.view.clone()
             }
+            Some(e) if e.view.status == "vetoed" && e.finished_at_ms.is_none() => return "vetoed",
             _ => return "too_late",
         }
     };
