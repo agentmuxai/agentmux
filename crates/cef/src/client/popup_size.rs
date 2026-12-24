@@ -35,8 +35,9 @@ impl NewWindow<'_> {
     pub fn place_sign_in(self, opener: Option<&Browser>, url: &impl std::fmt::Display) {
         let side = |set: i32, v: i32| (set != 0 && v > 0).then_some(v);
         let asked = self.features.map_or((None, None), |f| (side(f.width_set, f.width), side(f.height_set, f.height)));
-        let work = opener.and_then(middle_of).and_then(|(x, y)| crate::app::get_monitor_work_area(x, y));
-        let place = work.map(|work| sign_in_bounds(work, asked));
+        let at = opener.and_then(middle_of);
+        let work = at.and_then(|(x, y)| crate::app::get_monitor_work_area(x, y));
+        let place = at.zip(work).map(|(at, work)| in_window_units(sign_in_bounds(work, asked), scale_at(at)));
         if let (Some((x, y, width, height)), Some(info)) = (place, self.info) {
             info.bounds = Rect { x, y, width, height };
         }
@@ -44,16 +45,28 @@ impl NewWindow<'_> {
     }
 }
 
-/// The middle of the opener's window, as [`crate::app::get_monitor_work_area`] takes a point: a corner of a maximised window
-/// lies outside its own screen. A pane is a view of its window on macOS and Linux, and a child window on Windows.
-fn middle_of(browser: &Browser) -> Option<(i32, i32)> {
-    use cef::{browser_view_get_for_browser, ImplView};
-    let window = browser_view_get_for_browser(Some(&mut browser.clone())).and_then(|view| view.window());
-    window.map(|w| w.bounds()).map(|r| (r.x + r.width / 2, r.y + r.height / 2)).or_else(|| middle_of_handle(browser))
+/// `area` in the units a new window's place is given in, on a screen shown at `scale`: CEF reads it in screen pixels on
+/// Windows, where a display at 125% would else open the window a fifth too small and off the middle.
+fn in_window_units((x, y, w, h): Area, scale: f32) -> Area {
+    let to = |v: i32| (v as f32 * scale).round() as i32;
+    (to(x), to(y), to(w), to(h))
 }
 
+/// The scale of the screen at `at` for [`in_window_units`].
 #[cfg(target_os = "windows")]
-fn middle_of_handle(browser: &Browser) -> Option<(i32, i32)> {
+fn scale_at(at: (i32, i32)) -> f32 {
+    crate::app::dpi_scale_at(at.0, at.1)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn scale_at(_: (i32, i32)) -> f32 {
+    1.0
+}
+
+/// The middle of the opener's window, as [`crate::app::get_monitor_work_area`] takes a point: a corner of a maximised window
+/// lies outside its own screen. A pane is a child window on Windows, and a view of its window elsewhere.
+#[cfg(target_os = "windows")]
+fn middle_of(browser: &Browser) -> Option<(i32, i32)> {
     use cef::{ImplBrowser, ImplBrowserHost};
     use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
     let hwnd = browser.host()?.window_handle().0;
@@ -63,8 +76,10 @@ fn middle_of_handle(browser: &Browser) -> Option<(i32, i32)> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn middle_of_handle(_: &Browser) -> Option<(i32, i32)> {
-    None
+fn middle_of(browser: &Browser) -> Option<(i32, i32)> {
+    use cef::{browser_view_get_for_browser, ImplView};
+    let r = browser_view_get_for_browser(Some(&mut browser.clone()))?.window()?.bounds();
+    Some((r.x + r.width / 2, r.y + r.height / 2))
 }
 
 #[cfg(test)]
@@ -72,6 +87,14 @@ mod tests {
     use super::*;
 
     const SCREEN: Area = (0, 0, 1920, 1040);
+
+    #[test]
+    fn a_window_on_a_scaled_screen_is_as_large_as_on_any_other_and_in_its_middle() {
+        // A 2560x1380 work area at 125%.
+        let place = sign_in_bounds((0, 0, 2048, 1104), (Some(520), Some(640)));
+        assert_eq!(in_window_units(place, 1.25), (955, 290, 650, 800));
+        assert_eq!(in_window_units(place, 1.0), place);
+    }
 
     #[test]
     fn a_sign_in_window_is_tall_and_in_the_middle() {
