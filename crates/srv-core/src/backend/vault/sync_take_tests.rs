@@ -1177,3 +1177,93 @@ fn a_grant_made_without_having_heard_of_the_withdrawal_is_not_taken_whatever_its
     ship(&b, &mut a, &p, NOW + 20);
     assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap());
 }
+
+/// `on` lets go of what its log no longer needs, `other` having said it holds all of it.
+fn sweep(on: &Machine, other: &str, at: i64) {
+    let conn = on.store.conn().lock().unwrap();
+    let held = log::vector(&conn, VAULT).unwrap();
+    floor::record_ack(&conn, VAULT, other, &held, at).unwrap();
+    floor::compact(&conn, VAULT, &[other.to_string()], at).unwrap();
+}
+
+/// A machine that joins gets everything `from` still holds, what `from` let go of being skipped by the floors it states,
+/// and takes it.
+fn join(from: &Machine, to: &mut Machine, pins: &Pins, at: i64) {
+    let (records, floors) = {
+        let conn = from.store.conn().lock().unwrap();
+        let records = log::since(&conn, VAULT, &Vector::default(), 1000).unwrap();
+        let (floors, _) = floor::floors_for(&conn, VAULT, &records, &to.id).unwrap();
+        (records, floors)
+    };
+    {
+        let conn = to.store.conn().lock().unwrap();
+        VaultSource.with(&conn, &mut |adapter| {
+            for r in &records {
+                log::apply_remote_floored(&conn, r, pins, &mut to.clock, at, adapter, &floors).unwrap();
+            }
+        });
+    }
+    let own = key();
+    Taker { machine: &to.id, store: &to.store, ring: &to.ring, key: &own, profiles: &Known(&[]) }.take_arrived(VAULT, at).unwrap();
+    settle(to, at);
+}
+
+/// Long after the keeping time of anything ended at the start of a test.
+const LATE: i64 = NOW + 200 * DAY;
+
+#[test]
+fn a_grant_record_refused_as_withdrawn_is_ended_for_a_machine_that_joins_much_later() {
+    let (mut a, mut b, p) = diverged("sk_test_invented_0001");
+    b.store.vault_grant_add("entry-b", SITE, NOW + 2, 1).unwrap();
+    b.capture(VAULT, NOW + 3);
+    a.store.vault_grant_add("entry-a", SITE, NOW + 4, 1).unwrap();
+    a.capture(VAULT, NOW + 5);
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 6);
+    ship(&b, &mut a, &p, NOW + 10);
+    a.capture(VAULT, NOW + 20);
+    sweep(&a, &b.id, LATE);
+    let mut c = machine("c", 3);
+    let all: Pins = [(a.id.clone(), a.public), (b.id.clone(), b.public)].into_iter().collect();
+    join(&a, &mut c, &all, LATE);
+    let on_c = c.entry_of(P_A).expect("c has the entry");
+    assert!(!c.store.vault_grant_check(&on_c, SITE).unwrap());
+}
+
+#[test]
+fn withdrawing_a_grant_ends_its_record_under_every_id_the_entry_has() {
+    let (mut a, mut b, p) = diverged("sk_test_invented_0001");
+    ship(&b, &mut a, &p, NOW + 2);
+    assert_eq!(a.entry_of(P_B).as_deref(), Some("entry-a"), "a has learned b's id");
+    // b's grant is in a's log and not taken yet when a grants the site and withdraws it.
+    b.store.vault_grant_add("entry-b", SITE, NOW + 3, 1).unwrap();
+    b.capture(VAULT, NOW + 4);
+    arrive(&b, &mut a, &p, NOW + 5);
+    a.store.vault_grant_add("entry-a", SITE, NOW + 6, 1).unwrap();
+    a.capture(VAULT, NOW + 7);
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 8);
+    for id in [P_A, P_B] {
+        let now = log::current(&a.store.conn().lock().unwrap(), VAULT, &sync_grant::record_id(id, SITE)).unwrap();
+        assert!(now.expect("written").header.tombstone, "the record under {id} is ended");
+    }
+}
+
+#[test]
+fn an_ending_is_not_let_go_while_an_older_row_of_its_record_is_held() {
+    let (mut a, b, _p, _, _) = both_hold_one();
+    a.store.vault_grant_add("entry-a", SITE, NOW + 1, 1).unwrap();
+    a.capture(VAULT, NOW + 2);
+    let grant = sync_grant::record_id(&a.link("entry-a"), SITE);
+    let made = log::current(&a.store.conn().lock().unwrap(), VAULT, &grant).unwrap().expect("written").header;
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 10);
+    // The grant's row is held for another look, so a sweep does not let it go.
+    a.store.vault_run_sql_for_tests(&format!("INSERT INTO db_sync_recheck (collection, origin, seq) VALUES ('{VAULT}', '{}', {})", made.origin, made.seq));
+    sweep(&a, &b.id, LATE);
+    let mut c = machine("c", 3);
+    let all: Pins = [(a.id.clone(), a.public), (b.id.clone(), b.public)].into_iter().collect();
+    join(&a, &mut c, &all, LATE);
+    let on_c = c.entry_of(&a.link("entry-a")).expect("c has the entry");
+    assert!(!c.store.vault_grant_check(&on_c, SITE).unwrap());
+}
