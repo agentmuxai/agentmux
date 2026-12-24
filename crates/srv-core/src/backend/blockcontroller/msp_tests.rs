@@ -1003,6 +1003,33 @@ async fn a_message_that_could_not_be_written_takes_back_its_own_entry_only() {
     assert_eq!(parse(String::from_utf8(stored).unwrap().trim())["amx"]["origin"]["from"], "agent1");
 }
 
+#[tokio::test]
+async fn words_waiting_for_a_processs_echo_go_when_that_process_ends() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-ended";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, _stdin) = mpsc::channel(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+        inner.generation = 2;
+    }
+    let person = RecordOrigin::new(MessageOrigin::user());
+    c.send_message("one".into(), None, Some(&person)).unwrap();
+    c.send_message("two".into(), None, Some(&person)).unwrap();
+    // An older process's output closing late leaves the running one's words.
+    c.outlet().stdout_closed(1);
+    c.outlet().write(&echo("one"));
+    c.outlet().stdout_closed(2);
+    c.outlet().write(&echo("two"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    let lines: Vec<Value> = String::from_utf8(stored).unwrap().lines().map(parse).collect();
+    assert_eq!(lines[0]["amx"]["origin"]["kind"], "user", "{}", lines[0]);
+    assert!(lines[1].get("amx").is_none(), "{}", lines[1]);
+}
+
 #[test]
 fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
     use crate::backend::message_origin::MessageOrigin;

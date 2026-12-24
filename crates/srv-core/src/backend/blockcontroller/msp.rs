@@ -81,6 +81,11 @@ impl MspInner {
         self.session.chosen_model = model;
         init
     }
+
+    /// The process that was to echo them is gone: words still waiting for it go.
+    fn drop_unechoed(&mut self, block_id: &str) {
+        crate::backend::transcript::origin_ledger::forget(block_id);
+    }
 }
 
 /// The session a launch resumes: the pane's saved one, unless `Agents fresh` ended it (a message that raced the fresh start
@@ -226,6 +231,15 @@ impl Outlet {
 
     fn set_turn(&self, inner: &MspInner, active: bool) {
         publish_turn(&self.block_id, self.broker.as_ref(), &self.health, inner, active);
+    }
+
+    /// The process started as `generation` wrote its last line. A newer process's waiting words stay.
+    fn stdout_closed(&self, generation: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.generation == generation {
+            inner.drop_unechoed(&self.block_id);
+        }
+        tracing::info!(block_id = %self.block_id, "[msp] stdout closed");
     }
 }
 
@@ -486,6 +500,7 @@ impl MspController {
             inner.kill_tx = Some(kill_tx);
             inner.stdin_tx = Some(msg_tx.clone());
             inner.stderr_tail.clear();
+            inner.drop_unechoed(&self.block_id);
             Self::set_status(&mut inner, STATUS_RUNNING);
             let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume, model);
             (inner.generation, init)
@@ -546,7 +561,7 @@ impl MspController {
                     outlet.write(extra);
                 }
             }
-            tracing::info!(block_id = %outlet.block_id, "[msp] stdout closed");
+            outlet.stdout_closed(generation);
         });
 
         let outlet = self.outlet();

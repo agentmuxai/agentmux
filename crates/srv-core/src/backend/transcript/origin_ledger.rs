@@ -12,8 +12,9 @@
 //! `viewer::origin` pairs a phone's message. A line nobody expected gets no origin: it is untyped,
 //! and a viewer shows it in the container, never as the human.
 //!
-//! An entry nobody takes within [`KEEP`] (the provider never echoed it) is dropped, and a block
-//! holds at most [`PER_BLOCK`], so words typed faster than a provider echoes them can't grow it.
+//! A block's entries are dropped when its process ends ([`forget`]): it will echo nothing more. One
+//! nobody takes within [`KEEP`] goes too, and a block holds at most [`PER_BLOCK`], so words typed
+//! faster than a provider echoes them can't grow it.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -21,9 +22,9 @@ use std::time::{Duration, Instant};
 
 use crate::backend::message_origin::RecordOrigin;
 
-/// How long a delivered message waits for the provider's echo. A queued message is delivered when
-/// the provider starts, so this is generous.
-pub const KEEP: Duration = Duration::from_secs(600);
+/// How long a delivered message waits for the provider's echo. A message sent during a long turn is
+/// echoed only when its own turn starts, so this is long.
+pub const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The most entries kept for one block; the oldest goes first.
 pub const PER_BLOCK: usize = 64;
@@ -48,7 +49,6 @@ fn expected() -> &'static parking_lot::Mutex<Vec<Expected>> {
 
 fn prune(list: &mut Vec<Expected>, now: Instant) {
     list.retain(|e| now.duration_since(e.at) < KEEP);
-    WAITING.store(list.len(), Ordering::Release);
 }
 
 /// `text` was delivered to `block_id`'s provider, from `record`. Returns the entry, for [`retract`].
@@ -74,6 +74,16 @@ pub fn retract(entry: u64) {
     WAITING.store(list.len(), Ordering::Release);
 }
 
+/// `block_id`'s process ended: what still waits for its echo will not get one.
+pub fn forget(block_id: &str) {
+    if WAITING.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let mut list = expected().lock();
+    list.retain(|e| e.block_id != block_id);
+    WAITING.store(list.len(), Ordering::Release);
+}
+
 /// The record for the user line `text` of `block_id`'s output, taken out of the ledger; `None`
 /// when srv delivered no such message (or already paired it).
 pub fn take(block_id: &str, text: &str) -> Option<RecordOrigin> {
@@ -83,6 +93,7 @@ pub fn take(block_id: &str, text: &str) -> Option<RecordOrigin> {
     let text = text.trim();
     let mut list = expected().lock();
     prune(&mut list, Instant::now());
+    WAITING.store(list.len(), Ordering::Release);
     let at = list.iter().position(|e| e.block_id == block_id && e.text == text)?;
     let record = list.remove(at).record;
     WAITING.store(list.len(), Ordering::Release);
