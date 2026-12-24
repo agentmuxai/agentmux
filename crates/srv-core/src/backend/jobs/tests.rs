@@ -796,6 +796,46 @@ async fn a_late_one_time_job_whose_agent_is_away_is_delivered_when_it_is_back() 
     assert_eq!(rig.seen.lock().unwrap().len(), 2, "tried once at startup, delivered once after");
 }
 
+/// A one-time job due a minute ago whose run waits for its agent: its id.
+async fn once_waiting_for_its_agent(rig: &Rig, id: &str) -> (crate::backend::storage::cron::CronJob, String) {
+    let at = agentmux_common::time::now_ms() - MIN;
+    let mut job = test_job(id, "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(at);
+    rig.store.cron_create(&job).unwrap();
+    rig.answer(NOT_FOUND);
+    let run = rig.sched.fire(&job, Slot::Scheduled(at)).await.run_id.unwrap();
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().state, state::PENDING);
+    *rig.present.lock().unwrap() = true;
+    rig.answer(DELIVERED);
+    (job, run)
+}
+
+/// Given another time while its run waits, a one-time job sends at the new time only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_waiting_run_ends_when_the_job_is_given_another_time() {
+    let rig = rig();
+    let (mut job, run) = once_waiting_for_its_agent(&rig, "j-redated").await;
+    job.once_at_ms = Some(agentmux_common::time::now_ms() + HOUR);
+    rig.store.cron_update_definition(&job).unwrap();
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::EXPIRED, true));
+}
+
+/// A pause calls the message off, though a one-time job that fired was switched off already.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_one_time_job_ends_the_run_that_waits_for_its_agent() {
+    let rig = rig();
+    let (job, run) = once_waiting_for_its_agent(&rig, "j-called-off").await;
+    rig.store.cron_set_enabled(&job.id, false).unwrap();
+    rig.ledger.end_waiting_on_pause(&job);
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::PAUSED, true));
+}
+
 /// A run cut by a restart is an infrastructure failure: the job's retries are used.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_cut_by_a_restart_is_retried() {

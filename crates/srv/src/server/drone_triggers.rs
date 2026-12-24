@@ -286,6 +286,9 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
                     changed = true;
                     reschedule = true;
                 }
+                if prev.enabled && !job.enabled {
+                    super::cron::end_waiting_on_pause(state, &job);
+                }
             }
             None => {
                 store.cron_create(&job).map_err(|e| format!("drone triggers: {e}"))?;

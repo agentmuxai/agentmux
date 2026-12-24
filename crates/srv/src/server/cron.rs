@@ -1242,9 +1242,24 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         state.cron_scheduler.schedule_job(&edited);
     } else {
         state.cron_scheduler.cancel_job(id);
+        end_waiting_if_turned_off(state, &job, fields);
     }
     publish_cron_changed(state);
     (StatusCode::OK, Json(json!({"ok": true, "enabled": edited.enabled, "job": to_view(&edited), "notes": notes})))
+}
+
+/// End what a paused one-time job still has waiting to be sent.
+pub(crate) fn end_waiting_on_pause(state: &AppState, job: &CronJob) {
+    if let Some(ledger) = state.cron_scheduler.runs() {
+        ledger.end_waiting_on_pause(job);
+    }
+}
+
+/// An edit that turns a job off, or says off, is a pause; one that leaves a spent one-time job off is not.
+fn end_waiting_if_turned_off(state: &AppState, before: &CronJob, fields: &serde_json::Map<String, Value>) {
+    if before.enabled || fields.contains_key("enabled") {
+        end_waiting_on_pause(state, before);
+    }
 }
 
 /// Pause or resume job `id`.
@@ -1298,6 +1313,9 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     } else {
         state.cron_scheduler.cancel_job(id);
+        if let Some(job) = &current {
+            end_waiting_on_pause(state, job);
+        }
     }
     publish_cron_changed(state);
 

@@ -422,6 +422,12 @@ impl RunLedger {
                 self.changed(&job.id);
                 continue;
             }
+            // A one-time job given another time: this run was for the old one.
+            if is_fire && policy::once_retimed(&job, run.scheduled_for_ms) {
+                let _ = self.store.job_run_skip(&run.id, reason::EXPIRED, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
             // A paused job's scheduled runs end; a Run now, asked for by a person, and
             // the last run of a job whose schedule is done still get their place.
             if !job.enabled && run.trigger != super::TRIGGER_MANUAL && !schedule_finished(&job, now) {
@@ -464,6 +470,27 @@ impl RunLedger {
             }
         }
         out
+    }
+
+    /// Somebody paused `job`. A one-time job that has fired is switched off already, so the sweeps can't tell its pause
+    /// from that: the pause itself ends the run waiting for its agent and one waiting for its place. A Run now stays.
+    pub fn end_waiting_on_pause(&self, job: &CronJob) {
+        if job.trigger_kind != "once" {
+            return;
+        }
+        let now = now_ms();
+        for run in self.waiting_here().into_iter().filter(|r| r.job_id == job.id) {
+            if let Err(e) = self.store.job_run_end_one_pending(&run.id, reason::PAUSED, now) {
+                tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's pending fire");
+            }
+        }
+        let waiting = self.store.job_runs_waiting().unwrap_or_default();
+        for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL && self.recorded_here(r)) {
+            if let Err(e) = self.store.job_run_skip(&run.id, reason::PAUSED, 1, now) {
+                tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's waiting run");
+            }
+        }
+        self.changed(&job.id);
     }
 
     /// Whether a pending catch-up delivery of `job` may start now: the same

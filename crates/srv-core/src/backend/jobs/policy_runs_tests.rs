@@ -156,6 +156,34 @@ async fn a_waiting_run_of_a_finished_one_time_job_still_starts() {
     assert_eq!(run.state, state::RUNNING, "it started: {:?}", states(&rig, "j-once-w2"));
 }
 
+/// A one-time job's run that waits for its place is called off by a pause, and by a new time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_run_waiting_for_a_place_ends_on_a_pause_or_a_new_time() {
+    for paused in [true, false] {
+        let rig = rig();
+        let a = make(&rig, "j-off-a", |j| j.policy.group = Some("g".into()));
+        let mut b = make(&rig, "j-off-b", |j| {
+            j.policy.group = Some("g".into());
+            j.trigger_kind = "once".into();
+            j.once_at_ms = Some(SLOT0);
+        });
+        let busy = rig.sched.fire(&a, slot(0)).await.run_id.unwrap();
+        let waits = rig.sched.fire(&b, slot(0)).await.run_id.unwrap();
+        if paused {
+            rig.store.cron_set_enabled(&b.id, false).unwrap();
+            rig.ledger.end_waiting_on_pause(&b);
+        } else {
+            b.once_at_ms = Some(SLOT0 + 3_600_000);
+            rig.store.cron_update_definition(&b).unwrap();
+        }
+        end(&rig, &busy);
+        rig.sched.run_policy_pass().await;
+        let run = rig.store.job_run_get(&waits).unwrap().unwrap();
+        let why = if paused { reason::PAUSED } else { reason::EXPIRED };
+        assert_eq!((run.state.as_str(), run.reason.as_str()), (state::SKIPPED, why), "paused: {paused}");
+    }
+}
+
 /// A job whose run waits for its group doesn't queue a second one for the next
 /// slot: skip skips it, buffer_one keeps the one it has.
 #[tokio::test(flavor = "multi_thread")]

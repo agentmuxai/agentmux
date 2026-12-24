@@ -765,6 +765,28 @@ async fn a_job_without_a_creator_is_rewritten_only_by_the_operator() {
     state.cron_scheduler.cancel_job("jobs-nobody");
 }
 
+/// Pause calls off a one-time job's run that waits for its agent: the job, once fired, was switched off already.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_one_time_job_ends_its_waiting_run() {
+    let (state, owner, _other) = state();
+    let now = agentmux_common::time::now_ms();
+    let mut job = crate::backend::cron::test_job("jobs-once", "later", "jobs-other", "uid-jobs-other", "uid-jobs-owner");
+    job.created_at = now / 1000;
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now - 60_000);
+    job.enabled = false;
+    state.mstore.cron_create(&job).unwrap();
+    let ledger = state.cron_scheduler.runs().unwrap().clone();
+    let crate::backend::jobs::Begin::Run(run_id) = ledger.begin_cron(&job, "schedule", job.once_at_ms, "scheduler") else { panic!("no ledger row") };
+    state.identity_store.job_run_set_undelivered(&run_id, "pending", "target_stopped", now).unwrap();
+
+    let (status, v) = send(&state, Method::PATCH, Some(&owner), "/agentmux/jobs/jobs-once", Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), ("paused", true), "{run:?}");
+}
+
 // ── task and spawn jobs, and the other trigger kinds ────────────────────
 
 fn spawn_definition(leader: &str) -> Value {

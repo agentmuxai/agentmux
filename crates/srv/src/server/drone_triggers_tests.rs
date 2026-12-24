@@ -200,3 +200,26 @@ async fn an_edited_trigger_sent_as_on_does_not_switch_a_paused_one_on() {
     let t = &after.triggers()[0];
     assert_eq!((t.name.as_str(), t.enabled, t.paused_reason.as_str()), ("mornings", false, "paused by hand"));
 }
+
+/// A save that changes a one-time trigger and switches it off calls off the run that waits for its agent.
+#[tokio::test]
+async fn saving_a_one_time_trigger_as_off_ends_its_waiting_run() {
+    let state = state_with_jobs();
+    let ledger = crate::backend::jobs::RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger.clone());
+    let now = agentmux_common::time::now_ms();
+    let mut once = trigger("t-once", "later");
+    (once.kind, once.cron, once.at, once.enabled) = ("once".into(), String::new(), Some(now + 3_600_000), true);
+    let saved = upsert_drone(&state, drone("reminder", Some(vec![once]))).unwrap();
+    let row = crate::server::cron::jobs_store(&state).unwrap().cron_get("t-once").unwrap().unwrap();
+    let crate::backend::jobs::Begin::Run(run_id) = ledger.begin_cron(&row, "schedule", row.once_at_ms, "scheduler") else { panic!("no ledger row") };
+    state.identity_store.job_run_set_undelivered(&run_id, "pending", "target_stopped", now).unwrap();
+
+    let mut off = saved.clone();
+    let t = &mut off.triggers.as_mut().unwrap()[0];
+    (t.name, t.enabled) = ("not now".into(), false);
+    upsert_drone(&state, off).unwrap();
+    let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), ("paused", true), "{run:?}");
+}
