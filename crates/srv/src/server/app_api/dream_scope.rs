@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::AppState;
 use crate::backend::agent_seat::effective_seat_by_id;
-use crate::backend::memory::dream_groups::{never_ids, parse_groups, place, Facts, Place, SETTING_GROUPS, SETTING_NEVER};
+use crate::backend::memory::dream_groups::{never_ids, parse_groups, place, Facts, Group, Place, SETTING_GROUPS, SETTING_NEVER};
 use crate::backend::model_gateway::{catalog, launch};
 use crate::backend::runtime_adapter::RuntimeKind;
 use crate::backend::storage::AgentDefinition;
@@ -63,7 +63,15 @@ pub(crate) fn place_in(state: &AppState, settings: &HashMap<String, Value>, def:
             Vec::new()
         }
     };
-    place(&groups, &facts_of(state, settings, def))
+    // What an agent on its own sign-in shows as its model comes off `Agents list`, which is built for every agent, and this is
+    // asked of each in turn: it is read only when a group asks about models.
+    let facts = if asks_model(&groups) { facts_of(state, settings, def) } else { facts_with(state, settings, def, String::new) };
+    place(&groups, &facts)
+}
+
+/// Whether any of `groups` includes or excludes agents by their model.
+fn asks_model(groups: &[Group]) -> bool {
+    groups.iter().flat_map(|g| g.selector.include.iter().chain(&g.selector.exclude)).any(|c| c.model.is_some())
 }
 
 /// The refusal for an automatic dream of `def`, or `None` when it may dream.
