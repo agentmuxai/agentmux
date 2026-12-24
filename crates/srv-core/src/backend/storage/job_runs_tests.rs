@@ -271,3 +271,20 @@ fn the_last_good_run_is_found_behind_any_number_of_newer_ones() {
     assert_eq!(s.job_run_last_good("j1").unwrap().unwrap().id, "g2", "the newest good one: findings and ok both count, failed, unknown and a run still going do not");
     assert!(s.job_run_last_good("j2").unwrap().is_none(), "another job's runs are its own");
 }
+
+/// A run read while it waited may have been started by another AgentMux since: it is left running.
+#[test]
+fn skipping_a_waiting_run_leaves_one_that_has_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for id in ["started", "waiting"] {
+        assert!(s.job_run_insert(&slot_run(id, id, Some(NOW))).unwrap());
+    }
+    s.job_run_mark_running("started", "uid", "b1", "", "", NOW).unwrap();
+    for id in ["started", "waiting"] {
+        s.job_run_skip_waiting(id, reason::PAUSED, NOW + MIN).unwrap();
+    }
+    let row = |id: &str| s.job_run_get(id).unwrap().unwrap();
+    assert_eq!((row("started").state.as_str(), row("started").ended_at_ms), (state::RUNNING, None));
+    assert_eq!((row("waiting").state.as_str(), row("waiting").reason.as_str()), (state::SKIPPED, reason::PAUSED));
+}

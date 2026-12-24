@@ -485,7 +485,7 @@ impl RunLedger {
         }
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {
-            if let Err(e) = self.store.job_run_skip(&run.id, reason::PAUSED, 1, now) {
+            if let Err(e) = self.store.job_run_skip_waiting(&run.id, reason::PAUSED, now) {
                 tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's waiting run");
             }
         }

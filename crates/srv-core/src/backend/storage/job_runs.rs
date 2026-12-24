@@ -564,10 +564,22 @@ impl Store {
     /// second scheduler accounting for the same slot finds it leased and
     /// doesn't count it again. Returns the id of the row that shows the skip.
     pub fn job_run_skip(&self, id: &str, reason: &str, count: i64, now_ms: i64) -> Result<String, StoreError> {
+        self.skip_row_if(id, reason, count, now_ms, "1")
+    }
+
+    /// [`Self::job_run_skip`] for a run that another AgentMux may have started since it was read: only one still
+    /// scheduled is skipped.
+    pub fn job_run_skip_waiting(&self, id: &str, reason: &str, now_ms: i64) -> Result<String, StoreError> {
+        self.skip_row_if(id, reason, 1, now_ms, "state = 'scheduled' AND ended_at_ms IS NULL")
+    }
+
+    /// The skip, when the row meets `only`: checked and written under one write lock.
+    fn skip_row_if(&self, id: &str, reason: &str, count: i64, now_ms: i64, only: &str) -> Result<String, StoreError> {
         let mut conn = self.conn().lock().unwrap();
-        let tx = conn.transaction()?;
-        let job_id: Option<String> =
-            tx.query_row("SELECT job_id FROM db_job_runs WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let job_id: Option<String> = tx
+            .query_row(&format!("SELECT job_id FROM db_job_runs WHERE id = ?1 AND {only}"), params![id], |r| r.get(0))
+            .optional()?;
         let Some(job_id) = job_id else {
             return Ok(id.to_string());
         };
