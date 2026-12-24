@@ -112,6 +112,14 @@
          native pre-splash (Phase 4's other half, crates/launcher/src/splash.rs). */
       #startup-loading-headline {
         display: none;
+        /* Under the 96px mark and out of the column, so the mark stays where it is when the line appears. */
+        position: absolute;
+        top: calc(50% + 68px);
+        left: 16px;
+        right: 16px;
+        text-align: center;
+        /* The machine's own font: the app's has not loaded, and waiting for it blinks the line out. */
+        font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
         font-size: 14px;
         color: #b8b8c0;
         letter-spacing: 0.02em;
