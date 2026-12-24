@@ -632,3 +632,115 @@ async fn a_record_can_only_set_a_theme_and_an_opacity_on_a_restored_window() {
     state.mstore.update(&mut client).unwrap();
     assert_eq!(restored_window_name(&state.mstore, &restored).as_deref(), Some("Release work"));
 }
+
+/// Closes every pane of the workspace `ws`: its tabs stay, holding nothing.
+fn close_all_panes(state: &AppState, ws: &str) {
+    let workspace = state.mstore.get::<Workspace>(ws).unwrap().unwrap();
+    for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
+        let mut tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
+        for block_id in tab.blockids.drain(..) {
+            state.mstore.delete::<Block>(&block_id).unwrap();
+        }
+        state.mstore.update(&mut tab).unwrap();
+    }
+}
+
+/// The tab names and pane counts of the only workspace a restore of the stored record makes.
+async fn restored_shape(state: &AppState) -> Vec<(String, usize)> {
+    no_windows(state);
+    let (ws, _) = restore_last_session(state)
+        .await
+        .unwrap()
+        .expect("the empty window comes back");
+    let workspace = state.mstore.get::<Workspace>(&ws).unwrap().unwrap();
+    workspace
+        .tabids
+        .iter()
+        .map(|id| state.mstore.get::<Tab>(id).unwrap().unwrap())
+        .map(|tab| (tab.name, tab.blockids.len()))
+        .collect()
+}
+
+#[tokio::test]
+async fn closed_panes_stay_closed_when_the_window_was_empty_at_the_save() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, ws) = window(&state, "main", "agent", 0, 0).await;
+    save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
+    close_all_panes(&state, &ws);
+
+    let record = snapshot_session(&state.mstore, true).expect("an open window with no panes is still a window");
+    assert!(entry_views(&record).is_empty());
+    save_last_session_snapshot(&state.mstore, record);
+    assert_eq!(restored_shape(&state).await, [("agent tab".to_string(), 0)]);
+}
+
+#[tokio::test]
+async fn closed_panes_stay_closed_when_the_empty_window_is_the_last_one_closed() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, ws) = window(&state, "main", "agent", 0, 0).await;
+    save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
+    close_all_panes(&state, &ws);
+
+    save_on_last_close(&state.mstore, &ws, None, &Default::default());
+    assert!(entry_views(&load_last_session_snapshot(&state.mstore).unwrap()).is_empty());
+    assert_eq!(restored_shape(&state).await, [("agent tab".to_string(), 0)]);
+}
+
+#[tokio::test]
+async fn an_empty_window_beside_one_with_panes_is_left_out() {
+    let state = test_state();
+    no_windows(&state);
+    window(&state, "main", "agent", 0, 0).await;
+    let (_, emptied) = window(&state, "window-2", "sysinfo", 10, 20).await;
+    close_all_panes(&state, &emptied);
+
+    let record = snapshot_session(&state.mstore, true).unwrap();
+    assert_eq!(windows_of(&record).len(), 1);
+    assert_eq!(entry_views(&record), ["agent"]);
+}
+
+/// A pane floated out of the only window: the host lists no window for the floating one, so the quit would leave its
+/// row out while the main window holds nothing. Recording that window as empty would bring the pane back nowhere.
+#[tokio::test]
+async fn a_pane_floated_out_of_the_only_window_comes_back_after_a_quit() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    window(&state, "floating-1", "agent", 30, 40).await;
+    close_all_panes(&state, &main_ws);
+    let open: std::collections::HashSet<String> = [main_id.clone()].into();
+
+    if let Some(record) = snapshot_session_of(&state.mstore, true, Some(&open)) {
+        save_last_session_snapshot(&state.mstore, record);
+    }
+    // The quit closes the main window; the floating window's close never reaches srv.
+    state.mstore.delete::<Window>(&main_id).unwrap();
+    let mut client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    client.windowids.retain(|id| *id != main_id);
+    state.mstore.update(&mut client).unwrap();
+
+    // The next start: the first window takes a listed row, else restores the record.
+    forget_windows_left_by_quit(&state.mstore);
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    let shown = match client.windowids.first() {
+        Some(id) => state.mstore.get::<Window>(id).unwrap().unwrap().workspaceid,
+        None => restore_last_session(&state).await.unwrap().expect("a window comes back").0,
+    };
+    assert_eq!(views(&state, &shown), ["agent"], "the floating pane is in the window that opens");
+}
+
+#[tokio::test]
+async fn no_empty_record_is_made_while_a_subwindow_holds_a_pane() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    let (sub_id, _) = window(&state, "sub", "agent", 30, 40).await;
+    let mut sub = state.mstore.get::<Window>(&sub_id).unwrap().unwrap();
+    sub.kind = Some("subwindow".into());
+    state.mstore.update(&mut sub).unwrap();
+    close_all_panes(&state, &main_ws);
+
+    assert!(snapshot_session(&state.mstore, true).is_none());
+}

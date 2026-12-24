@@ -280,6 +280,11 @@ function barWmap(): Record<string, WidgetConfigType> {
 describe("a retired pin", () => {
     const wmap = () => ({ ...barWmap(), "defwidget@term": widget({ label: "Terminal", blockdef: { meta: { view: "term" } } }) });
 
+    it("reads a pin written with the Swarm pane's coming name", () => {
+        const withSwarm = { ...wmap(), "defwidget@swarm": widget({ label: "Swarm", blockdef: { meta: { view: "swarm" } } }) };
+        expect(getSavedPinNames({ "widget:pinned": ["term", "fleet"] }, withSwarm)).toEqual(["term", "swarm"]);
+    });
+
     it("keeps the Media pane's place on the bar as the Editor", () => {
         expect(getSavedPinNames({ "widget:pinned": ["term", "media", "agent"] }, wmap())).toEqual(["term", "editor", "agent"]);
     });

@@ -13,7 +13,7 @@ import { guideIn } from "@/layout/lib/dropGuides";
 import { resetDropOptions } from "@/layout/lib/dropOptions";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { pillStandIn } from "@/layout/lib/paneBodyDrop";
-import { placementDirection, previewPlacement, resetDropIntent, sideOfDirection, type PlacementInput } from "@/layout/lib/placementPreview";
+import { placementDirection, previewPlacement, resetDropIntent, sideOfDirection, wideDropOverOwnPane, type PlacementInput } from "@/layout/lib/placementPreview";
 import { DropDirection, FlexDirection, LayoutTreeActionType, type LayoutNode } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
 
@@ -208,6 +208,49 @@ describe("placementDirection at the left and the right middle of the layout", ()
         expect(direction).toBe(DropDirection.WideRight);
         expect(compute.direction).toBe(DropDirection.WideRight);
         expect(treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: LayoutTreeActionType.ComputeMove, direction: DropDirection.WideRight }));
+    });
+});
+
+describe("wideDropOverOwnPane: a layout-wide spot inside the dragged pane", () => {
+    /** Two panes stacked in a 1200 by 800 layout: `a` over `b`. */
+    function stackedPair() {
+        const m = threeInARow();
+        m.treeState.rootNode = { id: "r", size: 10, flexDirection: FlexDirection.Column, children: [leaf("a"), leaf("b")] } as LayoutNode;
+        m.updateTree();
+        resetDropIntent(m);
+        return m;
+    }
+
+    /** Where the tall set's spot for `direction` stands, read from the guide `dragged` shows over the other pane at the layout's edge. */
+    function tallSpot(m: LayoutModel, over_: string, dragged: string, edgeX: number, direction: DropDirection) {
+        placementDirection(m, over(m, over_, { x: edgeX, y: 400 }, { draggedId: dragged }));
+        return spot(m, direction);
+    }
+
+    it("finds the second tile of the stack, which lies inside the pane dragged from the bottom", () => {
+        const m = stackedPair();
+        const at = tallSpot(m, "a", "b", 1188, DropDirection.WideRight);
+        // The second of the stack is below the layout's middle: inside `b`, the pane being dragged.
+        const own = m.getNodeRectById("b");
+        expect(at.y).toBeGreaterThan(own.top);
+        expect(wideDropOverOwnPane(m, "b", at)).toMatchObject({ targetId: "a", direction: DropDirection.WideRight });
+    });
+
+    it("finds the first tile of the stack, which lies inside the pane dragged from the top", () => {
+        const m = stackedPair();
+        const at = tallSpot(m, "b", "a", 12, DropDirection.WideLeft);
+        const own = m.getNodeRectById("a");
+        expect(at.y).toBeLessThan(own.top + own.height);
+        expect(wideDropOverOwnPane(m, "a", at)).toMatchObject({ targetId: "b", direction: DropDirection.WideLeft });
+    });
+
+    it("finds nothing off every tile of the layout-wide sets, nor in a layout with no other pane", () => {
+        const m = stackedPair();
+        expect(wideDropOverOwnPane(m, "b", { x: 600, y: 600 })).toBeUndefined();
+        expect(wideDropOverOwnPane(m, "b", { x: 1188, y: 790 })).toBeUndefined();
+        m.treeState.rootNode = leaf("only");
+        m.updateTree();
+        expect(wideDropOverOwnPane(m, "only", { x: 1188, y: 400 })).toBeUndefined();
     });
 });
 

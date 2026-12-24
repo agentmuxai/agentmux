@@ -741,6 +741,10 @@ const zoomRatio = (refs: StripRefs): number => {
 const stripGap = (refs: StripRefs): number =>
     refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-2")) || 8) * zoomRatio(refs) : 8;
 
+/** The flex gap between a row's right-hand children (`--space-1-5`), which the jump arrow adds one of inside Shell, zoomed like the widths. */
+const shellChildGap = (refs: StripRefs): number =>
+    refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-1-5")) || 6) * zoomRatio(refs) : 6;
+
 // Re-measures every current slot whenever the pool changes shape OR
 // any slot's own content changes width (both flow through `slots()`
 // recomputing — e.g. ctx text ticking with token counts). Each
@@ -1114,8 +1118,12 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
     const stripWidth = useStripWidth(refs);
     const slotWidths = useSlotWidths(slots, stripWidth, refs);
     // Which slots show their compact form, from hidden probes of both forms (composer-forms-probes.tsx).
-    const forms = useSlotForms(slots, stripWidth, slotWidths, (widths) =>
-        rowCountFor(layoutSlots(), foldJumpWidth(widths, widths.jump ?? 0), stripWidth(), stripGap(refs)),
+    const forms = useSlotForms(
+        slots,
+        stripWidth,
+        slotWidths,
+        (widths) => rowCountFor(layoutSlots(), foldJumpWidth(widths, widths.jump ?? 0, shellChildGap(refs)), stripWidth(), stripGap(refs)),
+        () => shellChildGap(refs),
     );
     jumpShed.current = () => forms.compactKeys().has("jump");
     // The stats zone and its measured footprint (composer-stats-zone.tsx).

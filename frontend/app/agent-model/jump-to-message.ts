@@ -17,9 +17,50 @@ export function isPersonMessage(node: DocumentNode): node is UserMessageNode {
     return node.type === "user_message" && !node.isStartup && !node.system && !node.supervisor;
 }
 
-/** The person's own messages in document order. */
-export function personMessages(nodes: readonly DocumentNode[]): UserMessageNode[] {
-    return nodes.filter(isPersonMessage);
+/**
+ * A row Up stops at: the person's own message, or an "Earlier message", a record written before
+ * messages were signed, which is how the person's older words are shown.
+ */
+export function isJumpTarget(node: DocumentNode): boolean {
+    return isPersonMessage(node) || (node.type === "system_note" && node.source === "earlier");
+}
+
+/** Where the unbroken end of the document starts: after the last gap left by turns that rolled off. */
+function afterLastGap(nodes: readonly DocumentNode[]): number {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+        const node = nodes[i];
+        if (node.type === "history_link" && node.gap) return i + 1;
+    }
+    return 0;
+}
+
+export function hasGap(nodes: readonly DocumentNode[]): boolean {
+    return afterLastGap(nodes) > 0;
+}
+
+/** The messages the pane can walk, in document order: none from before a gap, which would skip what is missing there. */
+export function personMessages(nodes: readonly DocumentNode[]): DocumentNode[] {
+    return nodes.slice(afterLastGap(nodes)).filter(isJumpTarget);
+}
+
+/** The transcript line an id was built from (`user_<gen>_L<line>_<n>`), or null for a counter id. */
+export function transcriptLineOf(id: string): number | null {
+    const match = /_L(\d+)_\d+$/.exec(id);
+    return match ? Number(match[1]) : null;
+}
+
+/**
+ * Where the walkable messages stop, as a position to ask History for "the message before this". The
+ * oldest of them, else the first row that knows its line; a time, just before it, when no line is known.
+ */
+export function earlierPosition(nodes: readonly DocumentNode[]): { at_line?: number; at_ms?: number } | null {
+    const loaded = nodes.slice(afterLastGap(nodes));
+    const anchor = loaded.find(isJumpTarget) ?? loaded.find((n) => transcriptLineOf(n.id) !== null);
+    if (!anchor) return null;
+    const line = transcriptLineOf(anchor.id);
+    if (line !== null) return { at_line: line };
+    const at = (anchor as { timestamp?: number }).timestamp;
+    return at ? { at_ms: at - 1 } : null;
 }
 
 /** The jump cursor: the row currently held, and the newest person message the cursor was synced to. */

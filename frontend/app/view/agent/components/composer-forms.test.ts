@@ -122,7 +122,34 @@ describe("foldJumpWidth", () => {
     });
 
     it("does not add the arrow onto a Shell the strip is not drawing", () => {
-        expect(foldJumpWidth({ hostShell: 0, jump: 80 }, 80)).toEqual({ hostShell: 0, jump: 0 });
+        expect(foldJumpWidth({ hostShell: 0, jump: 80 }, 80, 6)).toEqual({ hostShell: 0, jump: 0 });
+    });
+
+    it("adds the row's gap with the arrow, as the strip spaces it from Shell's other children", () => {
+        expect(foldJumpWidth({ hostShell: 72, runtime: 168 }, 80, 6)).toEqual({ hostShell: 158, runtime: 168, jump: 0 });
+    });
+
+    it("adds no gap once the arrow has left", () => {
+        expect(foldJumpWidth({ hostShell: 72, jump: 0 }, 0, 6)).toEqual({ hostShell: 72, jump: 0 });
+    });
+
+    describe("in the form choice", () => {
+        // Full: 168 + 104 + 160 + 72 + 80 + 24 = 608, and 5 gaps of 8 make 648. Folding the arrow into Shell
+        // (80 + a 6 px gap) makes it 168 + 104 + 160 + 158 + 24 = 614 and, with 4 gaps, 646.
+        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, jump: 80, view: 24 };
+        const compact = { jump: 0, view: 24 };
+        const chosenAt = (width: number, gap: number) =>
+            [...chooseCompactKeys(COMPACT_ORDER, full, compact, (w) => rowsAt(width)(foldJumpWidth(w, w.jump ?? 0, gap)))];
+
+        it("sheds the arrow just under the true row, which only the gap shows", () => {
+            expect(chosenAt(645, 6)).toEqual(["jump"]);
+            expect(chosenAt(645, 0)).toEqual([]);
+        });
+
+        it("keeps the arrow when the row really fits, and sheds it at every width below that edge down to the one it saves", () => {
+            expect(chosenAt(646, 6)).toEqual([]);
+            for (let width = 645; width >= 600; width -= 5) expect(chosenAt(width, 6)).toEqual(["jump"]);
+        });
     });
 });
 
@@ -313,5 +340,26 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
         const plain = [...chooseCompactKeys(order, full, compact, rows)];
         expect([...chooseForms(order, full, compact, rows).keys]).toEqual(plain);
         expect([...chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle: {} }).keys]).toEqual(plain);
+    });
+});
+
+describe("the jump arrow in a strip that needs two rows", () => {
+    // Every compact form still makes two rows of 411 px, and collapsing the account alone reaches two.
+    const full = { runtime: 230, auth: 160, ctx: 256, hostShell: 150, jump: 80, view: 40 };
+    const compact = { auth: 32, ctx: 112, hostShell: 110, jump: 0, view: 40 };
+    const keysAt = (width: number, widths: Record<string, number> = full) =>
+        chooseForms(COMPACT_ORDER, widths, compact, (w) => rowsAt(width, 6)(foldJumpWidth(w, w.jump ?? 0, 6))).keys;
+
+    it("stays out of the strip", () => {
+        expect(keysAt(411).has("jump")).toBe(true);
+    });
+
+    it("stays while one row holds the strip", () => {
+        expect(keysAt(1000).has("jump")).toBe(false);
+    });
+
+    it("is not named when the strip has no arrow to show", () => {
+        const { jump: _, ...without } = full;
+        expect(keysAt(411, without).has("jump")).toBe(false);
     });
 });

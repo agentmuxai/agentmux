@@ -46,10 +46,15 @@ function sweep(text: string): { drops: string[]; settled: string } {
     const { container } = render(() => <Markdown text={view().text} streaming={view().streaming} scrollable={false} />);
     let prev = 0;
     const drops: string[] = [];
+    let hadTable = false;
     for (let i = 1; i <= text.length; i++) {
         setView({ text: text.slice(0, i), streaming: true });
         const len = (container.textContent ?? "").length;
-        if (len < prev - SLACK_CHARS) drops.push(`after ${JSON.stringify(text.slice(0, i).slice(-14))}: ${prev} -> ${len}`);
+        // Pipe rows turning into a table is the conversion itself, not a collapse: the syntax characters go and
+        // the cells take their place. Only the commit where the first table appears is excused.
+        const becameTable = !hadTable && container.querySelector("table") !== null;
+        hadTable ||= becameTable;
+        if (!becameTable && len < prev - SLACK_CHARS) drops.push(`after ${JSON.stringify(text.slice(0, i).slice(-14))}: ${prev} -> ${len}`);
         prev = len;
     }
     setView({ text, streaming: false });

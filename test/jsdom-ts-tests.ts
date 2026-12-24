@@ -56,6 +56,7 @@ export const JSDOM_TS_TESTS = [
     "frontend/app/store/contextmenu.test.ts",
     "frontend/app/store/focusManager.test.ts",
     "frontend/app/store/keymodel-dispatch.test.ts",
+    "frontend/app/store/person-zone.test.ts",
     "frontend/app/store/tab-actions-ungated.test.ts",
     "frontend/app/store/tab-actions.test.ts",
     "frontend/app/store/tab-switch-intent.test.ts",

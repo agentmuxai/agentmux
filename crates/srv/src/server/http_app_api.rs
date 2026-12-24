@@ -333,7 +333,7 @@ fn open_forwarded_window(state: &AppState, block_id: &str, signal: Option<String
 /// target. See `fleet_bulk_stop_impl`'s doc comment for the caller side. The
 /// request names its asker itself and cannot be checked, so it goes through this
 /// instance's own override window (banner, chime, Keep running) like
-/// `/agentmux/agent/stop-pending`: the stop happens after 30 s unless the user
+/// `/agentmux/agent/stop-pending`: the stop happens after 10 s unless the user
 /// keeps the agent running.
 pub(super) async fn handle_agent_stop_forward(
     State(state): State<AppState>,
@@ -371,6 +371,46 @@ pub(super) async fn handle_agent_memory_history(
         return app_api_response::<()>(Err(e));
     }
     app_api_response(app_api::memory_history_impl(&state, app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name"), &q.filename))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct AgentMemoryHistorySearchQuery {
+    pub(super) agent_id: String,
+    pub(super) query: String,
+    pub(super) kind: Option<String>,
+    pub(super) topic: Option<String>,
+    pub(super) limit: Option<usize>,
+}
+
+/// The most entries one history-layer search returns; `total` still counts every match.
+const HISTORY_SEARCH_LIMIT: usize = 50;
+const HISTORY_SEARCH_LIMIT_CAP: usize = 200;
+
+/// `GET /api/v1/agent/memory/history/search?agent_id=<slug>&query=<text>` — search the caller's own
+/// history layer (SPEC_DREAMS_V2 §5.7). The token proves the caller; `agent_id` is only the actor
+/// name the counters see, so an agent cannot name another agent's layer by writing its id.
+pub(super) async fn handle_agent_memory_history_search(
+    State(state): State<AppState>,
+    caller: Option<Extension<caller::Caller>>,
+    Query(q): Query<AgentMemoryHistorySearchQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = actor::require_token(
+        &state,
+        caller.as_deref(),
+        actor::ActorSite::MemoryHistorySearch,
+        &q.agent_id,
+    ) {
+        return app_api_response::<()>(Err(e));
+    }
+    let limit = q.limit.unwrap_or(HISTORY_SEARCH_LIMIT).clamp(1, HISTORY_SEARCH_LIMIT_CAP);
+    app_api_response(app_api::memory_history_search_impl(
+        &state,
+        app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name"),
+        &q.query,
+        q.kind.as_deref().filter(|s| !s.is_empty()),
+        q.topic.as_deref().filter(|s| !s.is_empty()),
+        limit,
+    ))
 }
 
 #[derive(serde::Deserialize)]

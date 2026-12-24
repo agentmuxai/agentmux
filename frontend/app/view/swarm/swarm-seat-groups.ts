@@ -22,7 +22,7 @@ export type SwarmGroupBy = "none" | "lead";
 export const GROUP_BY_META_KEY = "swarm:groupby";
 
 export function readGroupBy(meta: Record<string, unknown> | undefined): SwarmGroupBy {
-    return meta?.[GROUP_BY_META_KEY] === "lead" ? "lead" : "none";
+    return (meta?.[GROUP_BY_META_KEY] ?? meta?.["fleet:groupby"]) === "lead" ? "lead" : "none";
 }
 
 /** What grouping needs to know about one row. */

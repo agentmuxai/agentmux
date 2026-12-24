@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
+import { refusedSendOf, rememberRefusedSend } from "./failure/refused-send";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH, LEFT_AGENT_META, leavePaneAgent } from "./leave-pane-agent";
 
 describe("leavePaneAgent: an agent taken out of its pane in place", () => {
@@ -21,6 +22,12 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
         await leavePaneAgent("blk", { stop: async () => { throw new Error("no controller"); }, setMeta, warn });
         expect(setMeta).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("no controller"));
+    });
+
+    it("forgets a refused message, so the next agent's Retry can't send it", async () => {
+        rememberRefusedSend("blk", { text: "for the old agent", attachments: [] });
+        await leavePaneAgent("blk", { stop: async () => {}, setMeta: async () => {} });
+        expect(refusedSendOf("blk")).toBeUndefined();
     });
 
     it("clears everything that made the pane a container pane or the previous agent's launch", () => {

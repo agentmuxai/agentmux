@@ -127,6 +127,12 @@ pub struct Grant {
 }
 
 impl Grant {
+    /// What decides the access a session minted from this grant has. A session is handed out again only while this
+    /// reads the same.
+    pub fn mint_settings(&self) -> String {
+        format!("{:?} {:?} {} {} {:?}", self.tier, self.mint, self.default_seconds, self.max_seconds, self.caller_tag)
+    }
+
     /// Whether the agent with this slug may have the grant.
     pub fn open_to(&self, slug: &str) -> bool {
         self.agents.iter().any(|a| a == "*" || a.eq_ignore_ascii_case(slug))

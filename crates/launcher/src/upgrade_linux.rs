@@ -199,9 +199,100 @@ pub fn dismiss() {
     }
 }
 
+/// The user service (`foo.service` under `user@N.service`) a process lives in, from its `/proc/<pid>/cgroup`
+/// text; `None` for a desktop app scope, a login session, or a system service. systemd ends every process of a
+/// service when the service stops, so a version started from inside one is ended with it: the unit has to be
+/// left, not just the process group. The deepest `.service` or `.scope` part names the unit (a service may
+/// have sub-groups of its own, a scope never sits under a service).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn user_service_of(cgroup: &str) -> Option<String> {
+    let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
+    if !path.split('/').any(|p| p.starts_with("user@") && p.ends_with(".service")) {
+        return None;
+    }
+    let unit = path.rsplit('/').find(|p| p.ends_with(".service") || p.ends_with(".scope"))?;
+    (unit.ends_with(".service") && !unit.starts_with("user@")).then(|| unit.to_string())
+}
+
+/// `cmd` run in a scope of its own (`systemd-run --user --scope`): it keeps the environment and the
+/// working folder it was given, and systemd-run replaces itself with the program once the scope exists.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn in_own_scope(cmd: &std::process::Command, unit_id: &str) -> std::process::Command {
+    let mut run = std::process::Command::new("systemd-run");
+    run.args(["--user", "--scope", "--collect", "--quiet"]).arg(format!("--unit=agentmux-start-{unit_id}")).arg("--").arg(cmd.get_program()).args(cmd.get_args());
+    for (key, value) in cmd.get_envs() {
+        match value {
+            Some(v) => run.env(key, v),
+            None => run.env_remove(key),
+        };
+    }
+    if let Some(dir) = cmd.get_current_dir() {
+        run.current_dir(dir);
+    }
+    run
+}
+
+/// How `child` ended if it did within `window`, polled every 25 ms; `None` while it still runs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn exited_early(child: &mut std::process::Child, window: std::time::Duration) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if start.elapsed() < window => std::thread::sleep(std::time::Duration::from_millis(25)),
+            _ => return None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_that_fails_at_once_is_seen_and_one_that_keeps_running_is_not() {
+        let window = std::time::Duration::from_millis(1500);
+        let mut failing = std::process::Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let status = exited_early(&mut failing, window).expect("ended within the window");
+        assert_eq!(status.code(), Some(3));
+        let mut running = std::process::Command::new("sh").args(["-c", "sleep 5"]).spawn().unwrap();
+        assert!(exited_early(&mut running, std::time::Duration::from_millis(200)).is_none());
+        let _ = running.kill();
+        let _ = running.wait();
+    }
+
+    #[test]
+    fn a_process_in_a_user_service_is_found_and_an_app_scope_or_session_is_not() {
+        let svc = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/agentmux.service\n";
+        assert_eq!(user_service_of(svc).as_deref(), Some("agentmux.service"));
+        let sub = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/agentmux.service/agents\n";
+        assert_eq!(user_service_of(sub).as_deref(), Some("agentmux.service"), "a sub-group of the service");
+        let app = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-agentmux-4242.scope\n";
+        assert_eq!(user_service_of(app), None, "a desktop launcher's scope");
+        let session = "0::/user.slice/user-1000.slice/session-3.scope\n";
+        assert_eq!(user_service_of(session), None, "a login session");
+        let system = "0::/system.slice/agentmux.service\n";
+        assert_eq!(user_service_of(system), None, "a system service has no user manager to ask");
+        let init = "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n";
+        assert_eq!(user_service_of(init), None);
+        assert_eq!(user_service_of("12:cpu:/foo\n"), None, "cgroup v1 only");
+        assert_eq!(user_service_of(""), None);
+    }
+
+    #[test]
+    fn a_start_in_its_own_scope_keeps_the_program_arguments_environment_and_folder() {
+        let mut cmd = std::process::Command::new("/opt/AgentMux/agentmux");
+        cmd.arg("--flag").env("KEPT", "1").env_remove("DROPPED").current_dir("/opt/AgentMux");
+        let run = in_own_scope(&cmd, "1797915653-77");
+        assert_eq!(run.get_program(), "systemd-run");
+        let args: Vec<_> = run.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["--user", "--scope", "--collect", "--quiet", "--unit=agentmux-start-1797915653-77", "--", "/opt/AgentMux/agentmux", "--flag"]);
+        let envs: Vec<_> = run.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+        assert!(envs.contains(&("KEPT".to_string(), Some("1".to_string()))), "{envs:?}");
+        assert!(envs.contains(&("DROPPED".to_string(), None)), "{envs:?}");
+        assert_eq!(run.get_current_dir(), Some(Path::new("/opt/AgentMux")));
+    }
 
     #[test]
     fn appimage_names_are_the_release_s_or_srv_s_copy() {

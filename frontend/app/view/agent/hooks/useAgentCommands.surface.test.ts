@@ -792,9 +792,22 @@ describe("delivering one message", () => {
         forgetRefusedSend(BLOCK_ID);
     });
 
-    it("on any other failure keeps nothing for Move here", async () => {
+    it("on any other failure keeps the message too, so a Retry sends it and not an older one", async () => {
         hub.agentInput.mockRejectedValue(new Error("network down"));
         const m = mount();
+        started(m);
+        await m.commands.sendMessage("hi", false);
+        expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "hi", attachments: [] });
+        forgetRefusedSend(BLOCK_ID);
+    });
+
+    it("keeps nothing when the pane left that agent before the send failed", async () => {
+        let agentId: string | undefined = "agent-a";
+        hub.agentInput.mockImplementation(async () => {
+            agentId = undefined;
+            throw new Error("no controller");
+        });
+        const m = mount({ block: () => ({ meta: { agentId } }) });
         started(m);
         await m.commands.sendMessage("hi", false);
         expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
@@ -981,6 +994,13 @@ describe("back, and stopping the agent", () => {
         expect(paneSnapshot(BLOCK_ID)?.turnPhase.kind).toBe("Interrupting");
         expect(m.dispatched.mock.calls.find((c) => (c[0] as { type: string }).type === "RequestStop")?.[1]).toBe("user");
         expect(hub.controllerInput).toHaveBeenCalledWith(expect.anything(), { blockid: BLOCK_ID, signame: "SIGINT" });
+    });
+
+    it("Stop retrying reaches srv from an idle pane, which srv's own retry leaves it", () => {
+        const m = mount();
+        m.commands.stopRetrying();
+        expect(hub.controllerInput).toHaveBeenCalledWith(expect.anything(), { blockid: BLOCK_ID, signame: "SIGINT" });
+        expect(events(m, "RequestStop")).toHaveLength(0);
     });
 
     it("a refused signal is logged and the pane stops waiting for the stop", async () => {

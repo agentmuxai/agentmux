@@ -19,18 +19,20 @@ import {
 import {
     nextWorkspaceName,
     refreshWorkspaceList,
-    renameWorkspace,
     workspaceName,
 } from "@/app/store/user-workspace";
 import { windowId } from "@/app/store/window-identity";
 import { settingsAtom } from "@/store/config-signals";
-import { atoms, getApi, pushNotification } from "@/store/global";
+import { atoms, getApi, openFloatingPaneEntriesAtom, openWindowEntriesAtom, pushNotification } from "@/store/global";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
-import { DONT_ASK_AGAIN, warnsBeforeClosing, workingLine } from "./window-close";
+import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
+import { DONT_ASK_AGAIN, unsavedIn, warnsBeforeClosing, workingLine } from "./window-close";
 import { WindowCloseConfirm } from "./window-close-confirm";
-import { DeleteWorkspaceConfirm, WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
+import { requestWorkspacePanel } from "@/app/statusbar/workspace-panel-request";
+import { WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
 
 /** `kept: false` for the confirmation of the person's own click (deleted, exported), which the history does not keep. */
 function notify(type: "info" | "warning" | "error", title: string, message: string, kept = true): void {
@@ -101,9 +103,27 @@ async function finishSwitch(switched: WorkspaceSwitched): Promise<void> {
     void refreshWorkspaceList();
 }
 
-/** Run a switch srv makes (`run`), after the warning if one is due. */
+/** A switch rebuilds this window and closes the others, and unsaved Editor text lives only in their pages. This
+ *  window's Editors are asked, each in its own pane. Another window's can't be, so the workspace stays open (said
+ *  under `failure`) when its record says it holds some, or can't be read. */
+async function confirmUnsaved(failure: string): Promise<boolean> {
+    const own = atoms.muxWindow()?.oid;
+    // A window with no id yet is still loading: nothing has been typed in it.
+    const others = [...openWindowEntriesAtom(), ...openFloatingPaneEntriesAtom()].flatMap((w) =>
+        w.windowId && w.windowId !== own ? [w.windowId] : []
+    );
+    const counts = await Promise.all(others.map(unsavedIn));
+    if (counts.some((count) => count !== 0)) {
+        const held = counts.some((count) => (count ?? 0) > 0);
+        notify("warning", failure, t(held ? "workspaces.unsavedElsewhere" : "workspaces.unsavedUnchecked"));
+        return false;
+    }
+    return confirmClosingUnsaved(unsavedBlocks(), revealForQuestion);
+}
+
+/** Run a switch srv makes (`run`), after the questions that are due. */
 async function switchWith(run: () => Promise<WorkspaceSwitched>, failure: string): Promise<WorkspaceSwitched | null> {
-    if (!(await confirmLeaving())) return null;
+    if (!(await confirmUnsaved(failure)) || !(await confirmLeaving())) return null;
     let switched: WorkspaceSwitched;
     try {
         switched = await run();
@@ -147,15 +167,9 @@ export async function openWorkspacePicker(): Promise<void> {
     });
 }
 
-/** Rename workspace…: the open one. */
+/** Rename workspace…: the open one, in the status bar panel's heading. */
 export function renameWorkspacePrompt(): void {
-    openModal(WorkspaceNameModal, {
-        title: t("workspaces.renameTitle"),
-        initial: currentName(),
-        confirmLabel: t("tabMenu.rename"),
-        onSubmit: (name: string) =>
-            renameWorkspace(name).catch((err: unknown) => notify("error", t("workspaces.renameFailed"), errorText(err))),
-    });
+    requestWorkspacePanel("rename");
 }
 
 /** Delete `w`, a workspace that isn't open. */
@@ -170,20 +184,14 @@ export async function deleteWorkspace(w: UserWorkspaceInfo): Promise<void> {
     notify("info", t("workspaces.deleted", { name: w.name }), t("workspaces.agentsKept"), false);
 }
 
-/** Delete workspace…: choose one of the others, then confirm. */
+/** Delete workspace…: choose one of the others, then confirm, in the status bar panel. */
 export async function deleteWorkspacePrompt(): Promise<void> {
     const others = (await refreshWorkspaceList()).filter((w) => !w.current);
     if (others.length === 0) {
         notify("info", t("workspaces.noOther"), t("workspaces.openCantDelete", { name: currentName() }));
         return;
     }
-    openModal(WorkspacePickerModal, {
-        title: t("workspaceModals.delete.confirm"),
-        description: t("workspaces.openAnotherFirst"),
-        workspaces: others,
-        onPick: (w: UserWorkspaceInfo) =>
-            openModal(DeleteWorkspaceConfirm, { workspace: w, onConfirm: () => deleteWorkspace(w) }),
-    });
+    requestWorkspacePanel("delete");
 }
 
 /** Export…: write the open workspace to a file the user picks. */

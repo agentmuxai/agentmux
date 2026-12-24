@@ -432,6 +432,21 @@ fn a_checking_dream_goes_on_to_applied_partly_applied_refused_or_ready_and_a_dec
     assert!(!state::can_move(state::RUNNING, state::PARTLY) && !state::can_move(state::RUNNING, state::REFUSED));
     assert!(state::can_move(state::READY, state::PARTLY), "a person may apply a dream with refused operations");
     assert!(state::is_applied(state::PARTLY) && state::is_applied(state::APPLIED) && !state::is_applied(state::READY));
+    assert!(state::can_move(state::READY, state::REVERTED), "an apply that stopped part way is taken back");
+}
+
+#[test]
+fn the_mark_of_an_apply_stays_on_a_dream_handed_to_a_person_and_goes_when_it_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    run_to(&s, "d1", state::CHECKING);
+    assert!(s.dream_mark_applying("d1").unwrap());
+    assert!(s.dream_move("d1", state::CHECKING, state::READY, "", "", NOW + 3).unwrap());
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().hold_reason, APPLYING);
+    assert!(s.dream_move("d1", state::READY, state::APPLIED, "", "person", NOW + 4).unwrap());
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().hold_reason, "");
+    assert!(!s.dream_mark_applying("d1").unwrap(), "a decided dream takes no mark");
 }
 
 #[test]

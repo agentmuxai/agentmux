@@ -39,6 +39,7 @@ let settings: Record<string, unknown> = {};
 let firewall: { status: string } | null = null;
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings, lanFirewallAtom: () => firewall }));
 
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { ago, DevicesSection } from "./devices-section";
 
 const HOUR = 3_600_000;
@@ -264,3 +265,32 @@ describe("DevicesSection", () => {
     });
 });
 
+
+describe("DevicesSection in a cloud workspace", () => {
+    beforeEach(() => {
+        settings = {};
+        listDevices.mockReset();
+        listDevices.mockResolvedValue({ devices: [] });
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never", "relay.connect": "no", "container.agents": "no", "secrets.store": "workspace-files" } });
+    });
+    afterEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION });
+    });
+
+    it("says in one sentence that nothing can connect to it, and offers no switch or list that needs a connection", () => {
+        render(() => <DevicesSection />);
+        expect(screen.getByText("Phones and other computers can't connect to a cloud workspace yet.")).toBeTruthy();
+        expect(document.querySelectorAll("[id^='setting-devices.']")).toHaveLength(3);
+        for (const gone of ["Paired devices", "Computers you watch", "Hidden from devices", "Cloud presence", "Pinned senders", "This install's Jekt card"]) {
+            expect(screen.queryByText(gone), gone).toBeNull();
+        }
+    });
+
+    it("keeps what works in a workspace", () => {
+        render(() => <DevicesSection />);
+        for (const id of ["devices.tokenless_jekts", "devices.muxbus", "devices.statusbar_muxbus_cloud"]) {
+            expect(document.getElementById(`setting-${id}`), id).not.toBeNull();
+        }
+    });
+});

@@ -24,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-use super::{audit, expire_now, leases, page_snapshot, text, AppState, Ended, Refusal, Switch, Who, AUDIT_ACTION};
+use super::{audit, expire_now, leases, page_snapshot_in, text, AppState, Ended, Refusal, Switch, Who, AUDIT_ACTION};
 
 const DEFAULT_SECONDS: u64 = 10;
 const MIN_SECONDS: u64 = 2;
@@ -127,8 +127,10 @@ impl Look {
     }
 }
 
-async fn look(state: &AppState, uid: &str) -> Look {
-    let (page, _) = page_snapshot(state, uid, &["typing".to_string(), "frames".to_string()], false).await;
+/// One look at the page. `window` is the window the profile runs in once it has started: the look is read there, never in the window
+/// that holds the pane now, so a pane that moved mid-profile does not mix two windows' running totals.
+async fn look(state: &AppState, uid: &str, window: Option<&str>) -> Look {
+    let (page, _) = page_snapshot_in(state, uid, &["typing".to_string(), "frames".to_string()], false, window).await;
     Look::of(&page)
 }
 
@@ -213,7 +215,7 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
     if machine_busy_now().await {
         return Err(Refusal { error: "busy", message: "the machine is busy (processor or free memory): a profile would only add to it, so try again in a few seconds".into(), retry_after_ms: Some(BUSY_RETRY_MS) });
     }
-    let before = look(state, &who.uid).await;
+    let before = look(state, &who.uid, None).await;
     if let Err(wait_ms) = quiet_for(before.since_last_key_ms, QUIET_BEFORE_MS) {
         return Err(Refusal { error: "busy", message: "the person is typing in your window: a profile waits until they stop".into(), retry_after_ms: Some(wait_ms + 1) });
     }
@@ -224,7 +226,7 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
     running.started = Some((state.clone(), block.clone(), window.clone()));
     audit_note(state, &lease, &format!("profile started for up to {seconds} s"));
     let began = Instant::now();
-    let early = watch_run(state, &who.uid, &lease.id, seconds, before.baseline_ms_per_s()).await;
+    let early = watch_run(state, &who.uid, &lease.id, seconds, before.baseline_ms_per_s(), window.as_deref()).await;
     running.started = None;
     if early == Some(Early::AttachEnded) {
         let _ = host(state, &block, "abort", window.as_deref()).await;
@@ -272,7 +274,7 @@ enum Early {
 }
 
 /// Waits out the run, checking each second that the attach still stands, the person is not typing and the page is not slower.
-async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, baseline: Option<f64>) -> Option<Early> {
+async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, baseline: Option<f64>, window: Option<&str>) -> Option<Early> {
     let began = Instant::now();
     let mut looks: Vec<(f64, f64)> = Vec::new();
     let mut busy: Vec<bool> = Vec::new();
@@ -290,7 +292,7 @@ async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, ba
         if busy_for(&busy, BUSY_FOR_LOOKS) {
             return Some(Early::MachineBusy);
         }
-        let seen = look(state, uid).await;
+        let seen = look(state, uid, window).await;
         if typed_in_the_gap(seen.since_last_key_ms, looked.duration_since(last_look).as_millis() as u64) {
             return Some(Early::PersonTyping);
         }

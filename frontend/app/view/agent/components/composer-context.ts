@@ -36,7 +36,8 @@ export interface ComposerCallbacks {
      * nothing is queued does it fall back to sending SIGINT (equivalent to
      * Ctrl+C in a terminal). See SPEC_AGENT_ESCAPE_STEER_QUEUED_MESSAGE_2026_07_06.md.
      */
-    onStopAgent?: () => void;
+    /** Returns false when there was nothing to stop. */
+    onStopAgent?: () => boolean | void;
     /**
      * Recall the most-recently queued ("send now") message — invoked on
      * ArrowUp when the composer is empty (Claude-Code-CLI un-queue gesture).
@@ -62,6 +63,8 @@ export interface ComposerCtx {
     hist: { pos: number; draft: string };
     /** Draft cleared by Esc, held for Undo. One level deep: Esc-clear is the only destructive programmatic edit. */
     escClearedDraft: string | null;
+    /** What the box holds while that snapshot can be restored: nothing after an Esc-clear, the pick after Ctrl+R. */
+    undoWhile: string;
     /** True between compositionstart and compositionend. */
     composing: boolean;
     typingScrollPending: boolean;

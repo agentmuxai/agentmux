@@ -256,7 +256,11 @@ async fn probe_http(config: &Value) -> ProbeResult {
             }
         }
     }
-    let client = match crate::http_client::builder().default_headers(headers).timeout(PROBE_TIMEOUT).build() {
+    let mut builder = crate::http_client::builder().default_headers(headers).timeout(PROBE_TIMEOUT);
+    if crate::http_client::is_this_computer(url) {
+        builder = builder.no_proxy();
+    }
+    let client = match builder.build() {
         Ok(c) => c,
         Err(e) => return ProbeResult::invalid(format!("failed to build http client: {e}")),
     };

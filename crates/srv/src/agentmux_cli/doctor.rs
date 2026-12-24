@@ -181,22 +181,23 @@ fn windows_service_check(w: &WindowsService, installed_version: &str) -> Check {
 
 /// The LAN firewall rules, on Windows. A missing rule is said here, with the one command that makes it: without it the server
 /// keeps its LAN listener off and says nothing else.
-fn lan_firewall_check(status: &agentmux_lan_firewall::Status) -> Option<Check> {
+fn lan_firewall_check(status: &agentmux_lan_firewall::Status, port: u16) -> Option<Check> {
     use agentmux_lan_firewall::Status;
+    let ports = format!("{port},{}", port.saturating_add(1));
     match status {
         Status::NotWindows => None,
         Status::Open => Some(check("lan firewall", Level::Ok, "the two Windows Firewall rules on AgentMux's ports are in place (a new version keeps them); a setting such as \"block all incoming connections\" would still override them, and the LAN status in the app says whether peers can reach it", None)),
         Status::NeedsSetup => Some(check(
             "lan firewall",
             Level::Warn,
-            "Windows Firewall's rules for AgentMux are not as the setup makes them (a port rule is missing, or an old version's rule is left), so other computers on your private networks may not reach AgentMux (this computer's own use is not affected)",
-            Some("run `agentmux --configure-lan-firewall` once: Windows asks for administrator permission, and no version change asks again"),
+            format!("Windows Firewall's rules for AgentMux are not as the setup makes them (a port rule is missing or does not name ports {ports}, or an old version's rule is left), so other computers on your private networks may not reach AgentMux (this computer's own use is not affected)"),
+            Some(&format!("run `agentmux --configure-lan-firewall --lan-tcp-ports {ports}` once: Windows asks for administrator permission, and no version change asks again")),
         )),
         Status::Managed => Some(check(
             "lan firewall",
             Level::Warn,
             "a policy decides this computer's firewall rules, so AgentMux cannot open its LAN ports",
-            Some("ask the administrator to allow AgentMux's ports (TCP 29700-29799, UDP 5353, 29700 and 47891) on private networks"),
+            Some(&format!("ask the administrator to allow AgentMux's ports (TCP {ports} and 29700-29799, UDP 5353, 29700 and 47891) on private networks")),
         )),
         Status::Unknown(why) => Some(check("lan firewall", Level::Warn, format!("the firewall's rules could not be read: {why}"), None)),
     }
@@ -347,7 +348,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(w) = &f.windows_service {
         out.push(windows_service_check(w, f.installed_version));
     }
-    out.extend(f.lan_firewall.as_ref().and_then(lan_firewall_check));
+    out.extend(f.lan_firewall.as_ref().and_then(|s| lan_firewall_check(s, f.port)));
     // A computer whose Headless is a Windows service is not told to set up a login service as well.
     if f.windows_service.is_none() || f.service_installed {
         out.push(login_service_check(f));
@@ -560,7 +561,9 @@ mod tests {
         assert_eq!(level_of(&missing, "lan firewall"), vec![Level::Warn]);
         assert!(!failed(&missing));
         let fix = missing.iter().find(|c| c.name == "lan firewall").and_then(|c| c.fix.clone()).unwrap_or_default();
-        assert!(fix.contains("--configure-lan-firewall"), "{fix}");
+        // The command names the server's ports, and the warning says which are not open.
+        assert!(fix.contains("--configure-lan-firewall --lan-tcp-ports 7380,7381"), "{fix}");
+        assert!(missing.iter().any(|c| c.name == "lan firewall" && c.detail.contains("7380,7381")), "{missing:?}");
         assert_eq!(level_of(&with(Status::Managed), "lan firewall"), vec![Level::Warn]);
         assert_eq!(level_of(&with(Status::Unknown("x".into())), "lan firewall"), vec![Level::Warn]);
         assert!(level_of(&with(Status::NotWindows), "lan firewall").is_empty(), "nothing to say where there is no Windows Firewall");

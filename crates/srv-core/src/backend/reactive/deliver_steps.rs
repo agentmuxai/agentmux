@@ -106,7 +106,7 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 //      SENSITIVE by delivery tier alone. As of the 2026-08-15
 //      narrowing this is NOT a distinct check anymore — it's simply
 //      rule 1 not matching (`Some(true)` isn't `Some(false)`).
-//      `Some(true)` only ever means the trusted `reagent-v1` key:
+//      `Some(true)` only ever means a trusted key:
 //      the verifiers use `verify_trusted_reagent_jekt`, and
 //      `deliver_audited` downgrades any other key to `Some(false)`.
 //      Rules 3/4 below still apply on top: a verified reagent

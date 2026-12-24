@@ -94,6 +94,11 @@ describe("a record whose origin srv signed", () => {
         expect(nodes[0]).toMatchObject({ type: "user_message", message: "run the suite", broadcast: { recipients: 4, msgId: "m1" } });
     });
 
+    test("a broadcast that names the pane Fleet reads the same way", async () => {
+        const nodes = await typed({ kind: "broadcast" }, "[BROADCAST:FROM=user VIA=fleet TO=maop RECIPIENTS=2 MSGID=m2 TS=1]\nrun the suite");
+        expect(nodes[0]).toMatchObject({ type: "user_message", message: "run the suite", broadcast: { recipients: 2, msgId: "m2" } });
+    });
+
     test("a note attached to the human's message is its own container under it (D5)", async () => {
         const nodes = await typed({ kind: "user" }, `merge it\n\n${NOTE}`, [NOTE]);
         expect(nodes.map((n) => n.type)).toEqual(["user_message", "system_note"]);

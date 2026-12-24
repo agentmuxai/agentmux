@@ -6,6 +6,7 @@
 import { Show, type JSX } from "solid-js";
 import { Button, Card, CardGrid, Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { hostHas } from "@/util/host-caps";
 import type { Bundle } from "@/app/store/rpc-api";
 import type { BundleActions } from "./bundle-manager-actions";
 import type { BundleViewModel } from "./bundle-model";
@@ -44,9 +45,12 @@ export function BundleList(props: { model: BundleViewModel; act: BundleActions }
                 <Button tone="accent" icon="plus" density="compact" onClick={act.handleNew}>
                     {t("bundleMgr.new")}
                 </Button>
-                <Button density="compact" onClick={act.handleImportBundle}>
-                    {t("bundleMgr.import")}
-                </Button>
+                {/* Import reads a file picked in a dialog, which AgentMux Web doesn't have. */}
+                <Show when={hostHas("nativeDialogs")}>
+                    <Button density="compact" onClick={act.handleImportBundle}>
+                        {t("bundleMgr.import")}
+                    </Button>
+                </Show>
             </div>
             <Show when={model.errorAtom()}>
                 <div class="bundle-view-error">{model.errorAtom()}</div>

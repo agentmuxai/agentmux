@@ -458,6 +458,21 @@ fn read(p: &Path, offset: u64, len: u32) -> io::Result<Reply> {
     Ok(Reply::Read { data, eof })
 }
 
+/// The temp file [`write_atomic`] writes into. When it replaces a file it is
+/// created owner-only, and gets that file's permissions once written.
+fn create_temp(tmp: &Path, replacing: bool) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if replacing {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = replacing;
+    opts.open(tmp)
+}
+
 /// Replace `p` with `data`: write a temp file beside it, sync it, give it the
 /// old file's permissions, and rename it over. A reader never sees half a
 /// file, and a failure leaves the old one as it was. A symlink is written
@@ -489,10 +504,7 @@ fn write_atomic(p: &Path, data: &[u8]) -> io::Result<()> {
         ));
     }
     let result = (|| {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
+        let mut f = create_temp(&tmp, old.is_some())?;
         f.write_all(data)?;
         f.sync_all()?;
         if let Some(m) = &old {
@@ -529,6 +541,24 @@ mod tests {
                 reply
             })
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_of_a_replaced_file_is_owner_only_and_the_old_mode_comes_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let tmp = dir.path().join("t.tmp");
+        drop(create_temp(&tmp, true).unwrap());
+        assert_eq!(mode(&tmp) & 0o077, 0);
+
+        let target = dir.path().join(".env");
+        fs::write(&target, b"old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&target, b"new").unwrap();
+        assert_eq!(mode(&target), 0o640);
+        assert_eq!(fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

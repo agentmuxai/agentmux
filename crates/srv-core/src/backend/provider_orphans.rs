@@ -310,12 +310,13 @@ pub(super) fn sweep_orphans(fs: &FileStore, roots: &Roots, policy: &Policy, now_
                 continue;
             }
         };
-        let Some(written) = SessionFiles::at(&o.project_dir, &o.sid).as_ref().and_then(newest_modified_ms) else { continue };
+        let Some(files) = SessionFiles::at(&o.project_dir, &o.sid) else { continue };
+        let Some(written) = newest_modified_ms(&files) else { continue };
         let idle = now_ms - written;
         if idle < GRACE_MS || (newest && idle < i64::from(policy.idle_days) * DAY_MS) {
             continue;
         }
-        let ended = Ended { agent_uid: uid.clone(), definition_id, sid: o.sid.clone(), project_dir: o.project_dir.clone(), reason: Reason::Orphan };
+        let ended = Ended { agent_uid: uid.clone(), definition_id, sid: o.sid.clone(), harness: Harness::Claude, files, reason: Reason::Orphan };
         report.ended += 1;
         if admit.hold(&uid).is_none() {
             report.skipped += 1;

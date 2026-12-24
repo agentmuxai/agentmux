@@ -243,7 +243,6 @@ async fn read_range_once(
 
     let limit = cmd.limit.min(10_000) as usize;
     let offset = cmd.offset as usize;
-    let end = offset.saturating_add(limit);
 
     // Cross-channel fallback: when this channel has no local `output`
     // for the block, read the agent's GLOBAL transcript zone
@@ -269,7 +268,11 @@ async fn read_range_once(
     clock.gen_before_ms = ms_since(lap);
     if let Some(expected) = &cmd.expect_gen {
         if gen_before.as_deref() != Some(expected.as_str()) {
-            return Ok(read_steps::mismatch(&stream, gen_before));
+            // With where the line after the range is now, so a pane can go on reading above what it shows.
+            let moved = line_now(&filestore, &read_block, expected, gen_before.as_deref(), cmd.offset.saturating_add(cmd.limit)).await;
+            let mut answer = read_steps::mismatch(&stream, gen_before);
+            answer.offset = moved;
+            return Ok(answer);
         }
     }
     // A transcript's `amx` is shown only as srv signed it (`origin_sig`).
@@ -312,19 +315,12 @@ async fn read_range_once(
         None => read_steps::ring_buffer_lines(&broker, &cmd),
     };
 
-    let total = all_lines.len() as u64;
-    let clamped_offset = offset.min(all_lines.len());
-    let clamped_end = end.min(all_lines.len());
-    let lines: Vec<String> = if clamped_offset >= clamped_end {
-        Vec::new()
-    } else {
-        all_lines[clamped_offset..clamped_end].to_vec()
-    };
+    let window = read_steps::window_of(&all_lines, offset, limit);
 
     let lap = std::time::Instant::now();
     let gen_after = if transcript { db_generation(&filestore, &read_block).await } else { None };
     clock.gen_after_ms = ms_since(lap);
-    let result = range.finish(BlockfileReadRangeResult { lines, total, ..Default::default() }, gen_after);
+    let result = range.finish(window, gen_after);
     clock.log_done(&cmd.block_id, offset, limit, "whole_file", started, &result);
     Ok(result)
 }
@@ -856,6 +852,25 @@ async fn db_generation(fs: &Arc<crate::backend::storage::filestore::FileStore>, 
     let (fs, zone) = (fs.clone(), zone.to_string());
     tokio::task::spawn_blocking(move || {
         crate::backend::blockcontroller::shell::output_now(&fs, &zone).and_then(|(_, gen)| gen)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Where counted line `line` of generation `then` is in generation `now`, when the rewrites between them left
+/// their maps (`consol.rs`).
+async fn line_now(
+    fs: &Arc<crate::backend::storage::filestore::FileStore>,
+    zone: &str,
+    then: &str,
+    now: Option<&str>,
+    line: u64,
+) -> Option<u64> {
+    let (fs, zone, then, now) = (fs.clone(), zone.to_string(), then.to_string(), now?.to_string());
+    tokio::task::spawn_blocking(move || {
+        use crate::backend::transcript::consol;
+        consol::translate_line(&consol::maps(&fs, &zone), &then, &now, line)
     })
     .await
     .ok()
