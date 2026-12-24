@@ -127,7 +127,7 @@ fn the_marks_survive_a_restart_through_their_file() {
     first.open(file.clone());
     first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
     first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
-    first.clear("b2").1.unwrap().write();
+    first.clear("b2").2.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
     assert_eq!(second.held.len(), 1);
@@ -347,14 +347,15 @@ fn the_mark_of_a_block_that_is_gone_is_removed_and_what_it_carried_stands() {
     let mut marks = Marks::default();
     marked_at(&mut marks, "gone", "m-1", 1_000, "");
     marked_at(&mut marks, "carried", "m-2", 2_000, "gone");
-    assert_eq!(marks.drop_blocks(&["gone".to_string(), "never-marked".to_string()]).0, vec!["gone".to_string()]);
+    assert_eq!(marks.drop_blocks(&["gone".to_string(), "never-marked".to_string()], 3_000).0, vec!["gone".to_string()]);
     assert_eq!(held_in(&marks), vec!["carried"]);
     assert!(marks.held["carried"].roots.is_empty());
 }
 
 /// A message of work carried to `block` from `roots`, as `mark_carried` takes it.
 fn carried(marks: &mut Marks, block: &str, msg: &str, roots: &[String]) {
-    let holder = Holder { from: format!("sender-of-{msg}"), trust: "network-claimed".into(), msg_id: msg.into(), roots: roots.to_vec() };
+    let roots = roots.iter().filter(|r| *r != block).cloned().collect();
+    let holder = Holder { from: format!("sender-of-{msg}"), trust: "network-claimed".into(), msg_id: msg.into(), roots };
     if marks.held.contains_key(block) {
         marks.hold(block, holder, 2_000);
     } else {
@@ -447,6 +448,65 @@ fn a_releasing_person_leaves_what_another_root_holds() {
     assert!(marks.clear("a").0);
     assert_eq!(held_in(&marks), vec!["b", "d"]);
     assert_eq!(passed_on(&marks, "b"), ["d"]);
+}
+
+#[test]
+fn a_message_carried_from_a_gone_root_and_a_standing_one_stays_after_the_standing_one_is_answered() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "a", "m-a", 1_000, "");
+    marked_at(&mut marks, "d", "m-d", 1_000, "");
+    let roots = passed_on(&marks, "a");
+    carried(&mut marks, "b", "m-ab", &roots);
+    let roots = passed_on(&marks, "d");
+    carried(&mut marks, "b", "m-db", &roots);
+    let roots = passed_on(&marks, "b");
+    carried(&mut marks, "c", "m-bc", &roots);
+    marks.drop_blocks(&["a".to_string()], 3_000);
+    assert!(marks.confirm("d", "m-d").0);
+    assert_eq!(held_in(&marks), vec!["b", "c"]);
+    assert!(marks.held["c"].is_root(), "nobody can answer for a, so it stands as c's own");
+}
+
+#[test]
+fn what_becomes_its_own_when_a_root_is_gone_has_a_day_from_then() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "gone", "m-1", 1_000, "");
+    marked_at(&mut marks, "carried", "m-2", 2_000, "gone");
+    marks.drop_blocks(&["gone".to_string()], 1_000 + EXPIRE_MS);
+    assert!(marks.expire(1_000 + EXPIRE_MS).0.ended.is_empty());
+    assert_eq!(marks.expire(1_000 + 2 * EXPIRE_MS).0.ended, vec!["carried".to_string()]);
+}
+
+#[test]
+fn two_agents_with_messages_of_their_own_that_keep_sending_each_other_work_still_end() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "a", "m-a", 1_000, "");
+    marked_at(&mut marks, "d", "m-d", 1_000, "");
+    for n in 0..8 {
+        let (from, to) = if n % 2 == 0 { ("a", "d") } else { ("d", "a") };
+        let roots = passed_on(&marks, from);
+        carried(&mut marks, to, &format!("m-x{n}"), &roots);
+    }
+    assert!(marks.expire(1_000 + EXPIRE_MS - 1).0.ended.is_empty());
+    marks.expire(1_000 + EXPIRE_MS);
+    assert!(held_in(&marks).is_empty());
+}
+
+#[test]
+fn what_was_carried_stands_as_long_as_its_root_does() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "root", "m-1", 1_000, "");
+    marked_at(&mut marks, "carried", "m-2", 1_000, "root");
+    marks.hold("root", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-3".into(), roots: Vec::new() }, 9_000);
+    assert!(marks.expire(1_000 + EXPIRE_MS).0.ended.is_empty());
+    assert_eq!(held_in(&marks), vec!["carried", "root"]);
+}
+
+#[test]
+fn what_was_carried_from_an_agent_that_is_no_root_ends() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "carried", "m-2", 2_000, "nobody");
+    assert_eq!(marks.expire(2_000).0.ended, vec!["carried".to_string()]);
 }
 
 #[test]

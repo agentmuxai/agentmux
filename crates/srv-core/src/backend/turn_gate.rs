@@ -7,8 +7,8 @@
 //!
 //! - **The mark** is set where the message is delivered, by the decision that renders the marker, and lifted by the person's own
 //!   input in the agent's pane ([`person_spoke`]). It is kept with the agent's block and survives a restart of AgentMux. Under
-//!   `shadow` it also ends a day after the last message that holds it, and the mark of a block that no longer exists is removed
-//!   ([`expire_marks`]).
+//!   `shadow` a message of the agent's own also ends a day after the last of them, and the mark of a block that no longer
+//!   exists is removed ([`expire_marks`]).
 //! - **The calls** are the rows of [`ROWS`]: one table, by method and route. A call that is on no row is free.
 //! - **The mode** is the setting `turn_gate`: `off`, `shadow` (the default: the gate only counts what it would refuse) or `enforce`.
 
@@ -189,8 +189,8 @@ struct Touched {
     renamed: Vec<String>,
 }
 
-/// How long a mark stands under `shadow` after the last message that holds it, with nobody to lift it: a mark that never ends
-/// marks every agent it was carried to for good, and then says nothing.
+/// How long a message of the agent's own holds its mark under `shadow` after the last of them, with nobody to lift it: a mark
+/// that never ends marks every agent it was carried to for good, and then says nothing. What was carried ends with its roots.
 pub const EXPIRE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The marks, by the agent's block.
@@ -250,12 +250,14 @@ impl Marks {
         (true, touched, self.snapshot())
     }
 
-    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named; the mark's day runs
-    /// again from it.
+    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named. One of the agent's
+    /// own starts the mark's day again; a carried one does not, or two agents that send each other work would never see it end.
     fn hold(&mut self, block_id: &str, holder: Holder, at_ms: u64) -> Option<Snapshot> {
         let mark = self.held.get_mut(block_id)?;
+        if holder.roots.is_empty() {
+            mark.at_ms = mark.at_ms.max(at_ms);
+        }
         mark.hold(holder);
-        mark.at_ms = mark.at_ms.max(at_ms);
         self.snapshot()
     }
 
@@ -274,26 +276,50 @@ impl Marks {
         });
     }
 
-    /// Remove the marks whose day is over at `now_ms`, with what [`Self::end_root`] ends. The blocks that lost one.
+    /// End the messages of its own that a mark holds once its day is over at `now_ms`, then what was carried from an agent
+    /// that is no root: what was carried from one that still is ends with it, however old. What the other marks lost.
     fn expire(&mut self, now_ms: u64) -> (Touched, Option<Snapshot>) {
-        let aged: Vec<String> = self.held.iter().filter(|(_, m)| now_ms.saturating_sub(m.at_ms) >= EXPIRE_MS).map(|(block, _)| block.clone()).collect();
-        for block in &aged {
-            self.held.remove(block);
+        let mut touched = Touched::default();
+        let mut changed = false;
+        self.held.retain(|block, mark| {
+            if now_ms.saturating_sub(mark.at_ms) < EXPIRE_MS || !mark.is_root() {
+                return true;
+            }
+            changed = true;
+            mark.earlier.retain(|h| !h.roots.is_empty());
+            if !mark.roots.is_empty() {
+                return true;
+            }
+            let held = mark.name_next();
+            let list = if held { &mut touched.renamed } else { &mut touched.ended };
+            list.push(block.clone());
+            held
+        });
+        let carried = self.held.values().flat_map(|m| m.roots.iter().chain(m.earlier.iter().flat_map(|h| &h.roots)));
+        let mut stale: Vec<String> = carried.filter(|root| !self.held.get(root.as_str()).is_some_and(Mark::is_root)).cloned().collect();
+        stale.sort_unstable();
+        stale.dedup();
+        for root in &stale {
+            self.end_root(root, &mut touched);
         }
-        let mut touched = Touched { ended: aged.clone(), renamed: Vec::new() };
-        for block in &aged {
-            self.end_root(block, &mut touched);
-        }
-        let snapshot = if aged.is_empty() { None } else { self.snapshot() };
+        let snapshot = if changed || !stale.is_empty() { self.snapshot() } else { None };
         (touched, snapshot)
     }
 
-    /// Remove the marks of the blocks in `blocks`, which no longer exist. What was carried from one stays, as its own.
-    fn drop_blocks(&mut self, blocks: &[String]) -> (Vec<String>, Option<Snapshot>) {
+    /// Remove the marks of the blocks in `blocks`, which no longer exist. A message carried from one of them, alone or with
+    /// others, can no longer be answered at every root: it stays, as its receiver's own, with a day from `now_ms`.
+    fn drop_blocks(&mut self, blocks: &[String], now_ms: u64) -> (Vec<String>, Option<Snapshot>) {
         let gone: Vec<String> = blocks.iter().filter(|block| self.held.remove(block.as_str()).is_some()).cloned().collect();
         for mark in self.held.values_mut() {
+            let mut orphaned = false;
             for roots in std::iter::once(&mut mark.roots).chain(mark.earlier.iter_mut().map(|h| &mut h.roots)) {
-                roots.retain(|root| !gone.contains(root));
+                if roots.iter().any(|root| gone.contains(root)) {
+                    roots.clear();
+                    orphaned = true;
+                }
+            }
+            if orphaned {
+                mark.at_ms = mark.at_ms.max(now_ms);
             }
         }
         let snapshot = if gone.is_empty() { None } else { self.snapshot() };
@@ -448,17 +474,18 @@ pub fn confirm_message(block_id: &str, msg_id: &str) -> bool {
     lifted
 }
 
-/// End the marks that end without the person, each with its panel and Allows: under `shadow`, those whose day is over at
-/// `now_ms`; in every mode, those of blocks for which `gone` says the block no longer exists. Not the person's answer: a message
-/// that waits on them still does. How many ended.
+/// End the marks that end without the person, each with its panel and Allows: under `shadow`, those no message holds once
+/// the day of their own messages is over at `now_ms`; in every mode, those of blocks for which `gone` says the block no
+/// longer exists. Not the person's answer: a message that waits on them still does. How many ended.
 pub fn expire_marks(mode: GateMode, now_ms: u64, gone: impl Fn(&str) -> bool) -> usize {
     // `gone` reads the store and the registrations, whose locks are held while a mark is set: asked with the marks let go.
     let marked: Vec<String> = with_marks(|marks| marks.held.keys().cloned().collect());
     let missing: Vec<String> = marked.into_iter().filter(|block| gone(block)).collect();
-    let (dropped, snapshot) = with_marks(|marks| marks.drop_blocks(&missing));
+    let (dropped, snapshot) = with_marks(|marks| marks.drop_blocks(&missing, now_ms));
     if let Some(snapshot) = snapshot {
         snapshot.write();
     }
+    super::turn_gate_send::roots_gone(&dropped);
     let mut touched = Touched { ended: dropped, renamed: Vec::new() };
     if mode == GateMode::Shadow {
         let (aged, snapshot) = with_marks(|marks| marks.expire(now_ms));

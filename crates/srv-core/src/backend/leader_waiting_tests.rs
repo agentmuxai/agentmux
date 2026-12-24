@@ -383,11 +383,11 @@ fn a_confirm_of_one_message_leaves_the_mark_another_message_holds() {
     assert!(live.clear_gate("lw-order", "m-b"));
     // Work carried to an agent that is already marked holds its mark too.
     mark("lw-held", "drone", "self-declared", "m-c", now);
-    mark_carried("lw-held", "beeb", "self-declared", "task-1", now + 1, "lw-held-root");
+    mark_carried("lw-held", "beeb", "self-declared", "task-1", now + 1, &["lw-held-root".to_string()]);
     assert!(!live.clear_gate("lw-held", "m-c"));
     assert!(mark_of("lw-held").is_some());
     // A message that lands on a carried mark does not make it one a confirm can lift.
-    mark_carried("lw-onto", "beeb", "self-declared", "task-2", now, "lw-onto-root");
+    mark_carried("lw-onto", "beeb", "self-declared", "task-2", now, &["lw-onto-root".to_string()]);
     mark("lw-onto", "drone", "self-declared", "m-d", now + 1);
     assert!(!live.clear_gate("lw-onto", "m-d"));
     // More messages than the mark keeps by id: only the person lifts it.
@@ -489,7 +489,7 @@ fn clearing_the_mark_decides_the_rows_of_that_pane_and_of_the_panes_carried_from
     crate::backend::leader_waiting::install(s.clone());
     let env = Fake::new();
     mark("lw-release-root", "drone", "self-declared", "m-1", 1);
-    mark_carried("lw-release-carried", "beeb", "self-declared", "m-2", 2, "lw-release-root");
+    mark_carried("lw-release-carried", "beeb", "self-declared", "m-2", 2, &["lw-release-root".to_string()]);
     let new = |msg: &'static str, block: &'static str| NewWaiting { block_id: block, ..waiting(msg, "drone") };
     record(&s, &env, &new("m-1", "lw-release-root"), "Beeb", NOW).unwrap();
     record(&s, &env, &new("m-2", "lw-release-carried"), "Beeb", NOW).unwrap();
@@ -505,9 +505,9 @@ fn a_leaders_confirm_lifts_the_mark_and_those_carried_from_it_that_nothing_else_
     let s = store();
     let live = Live(&s);
     mark("lw-root", "drone", "self-declared", "m-1", 1);
-    mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, "lw-root");
-    mark_carried("lw-also-held", "beeb", "self-declared", "m-10", 2, "lw-root");
-    mark_carried("lw-also-held", "korp", "self-declared", "m-11", 3, "lw-other-root");
+    mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, &["lw-root".to_string()]);
+    mark_carried("lw-also-held", "beeb", "self-declared", "m-10", 2, &["lw-root".to_string()]);
+    mark_carried("lw-also-held", "korp", "self-declared", "m-11", 3, &["lw-other-root".to_string()]);
     assert!(!live.clear_gate("lw-root", "m-other"), "another message's mark stays");
     assert!(mark_of("lw-root").is_some());
     assert!(live.clear_gate("lw-root", "m-1"));

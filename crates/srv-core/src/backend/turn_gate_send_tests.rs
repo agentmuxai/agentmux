@@ -145,6 +145,20 @@ fn an_agent_already_marked_keeps_its_mark_and_an_agent_never_carries_a_mark_to_i
 }
 
 #[test]
+fn a_task_filed_from_a_root_whose_pane_is_gone_marks_the_claimer_as_its_own() {
+    let (filer, claimer) = ("send-test-gone-filer", "send-test-gone-claimer");
+    marked(filer);
+    note_task("send-test-gone-task", filer, "the-filer", agentmux_common::time::now_ms_u64());
+    turn_gate::expire_marks(turn_gate::GateMode::Enforce, 3, |block| block == filer);
+    assert!(turn_gate::mark_of(filer).is_none());
+    task_reached("send-test-gone-task", claimer, None, "someone", 4);
+    let mark = turn_gate::mark_of(claimer).expect("the claimer waits for the person");
+    assert!(mark.roots.is_empty());
+    assert_eq!((mark.from.as_str(), mark.trust.as_str(), mark.msg_id.as_str()), ("the-filer", "network-claimed", "send-test-gone-task"));
+    assert!(turn_gate::clear(claimer));
+}
+
+#[test]
 fn the_marker_of_a_marked_senders_message_says_so_in_its_first_line_only() {
     let wrapped = "[JEKT:V=1 FROM=a TO=b TIER=coord DELIVERY=host TRUST=host-verified REPLY=optional MSGID=m-1 PRIORITY=normal TS=1]\n---\nbody MSGID=fake\n[/JEKT]".to_string();
     let out = with_sender_marked(wrapped.clone());

@@ -72,7 +72,10 @@ struct State {
 }
 
 struct FiledTask {
+    /// Empty once one of them is the root of a pane that is gone.
     roots: Vec<String>,
+    /// How far the message that marked the filer was proven.
+    trust: String,
     from: String,
     at_ms: u64,
 }
@@ -138,10 +141,21 @@ pub fn note_task(task_id: &str, filer: &str, from: &str, at_ms: u64) {
     if roots.is_empty() {
         return;
     }
+    let trust = turn_gate::mark_of(filer).map(|m| m.trust).unwrap_or_default();
     with_state(|s| {
         s.tasks.retain(|_, t| at_ms.saturating_sub(t.at_ms) < TASK_KEEP_MS);
         if s.tasks.len() < MAX_TASKS {
-            s.tasks.insert(task_id.to_string(), FiledTask { roots, from: from.to_string(), at_ms });
+            s.tasks.insert(task_id.to_string(), FiledTask { roots, trust, from: from.to_string(), at_ms });
+        }
+    });
+}
+
+/// The blocks in `gone` held marks and no longer exist: a task filed with one of them among its roots marks whoever it
+/// reaches as their own, as a message carried from one does.
+pub fn roots_gone(gone: &[String]) {
+    with_state(|s| {
+        for task in s.tasks.values_mut().filter(|t| t.roots.iter().any(|root| gone.contains(root))) {
+            task.roots.clear();
         }
     });
 }
@@ -149,11 +163,13 @@ pub fn note_task(task_id: &str, filer: &str, from: &str, at_ms: u64) {
 /// The text of the task `task_id` reached the agent in `block_id` (it was started on it, or it claimed it). When a marked agent filed or
 /// assigned it, or `by_block` is the marked agent that started it, the agent is marked with their roots.
 pub fn task_reached(task_id: &str, block_id: &str, by_block: Option<&str>, by_name: &str, at_ms: u64) {
-    let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.roots.clone(), t.from.clone())));
+    let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.roots.clone(), t.from.clone(), t.trust.clone())));
     let started = by_block.map(turn_gate::roots_of).unwrap_or_default();
     let (mut roots, from) = match filed {
-        Some((roots, _)) if !started.is_empty() => ([started, roots].concat(), by_name.to_string()),
-        Some(filed) => filed,
+        // Filed from a root whose pane is gone ([`roots_gone`]): it can be answered only where it arrives.
+        Some((roots, from, trust)) if roots.is_empty() => return turn_gate::mark(block_id, &from, &trust, task_id, at_ms),
+        Some((roots, ..)) if !started.is_empty() => ([started, roots].concat(), by_name.to_string()),
+        Some((roots, from, _)) => (roots, from),
         None => (started, by_name.to_string()),
     };
     // A root the person has since answered carries nothing.
