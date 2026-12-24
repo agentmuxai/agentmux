@@ -500,18 +500,21 @@ fn clearing_the_mark_decides_the_rows_of_that_pane_and_of_the_panes_carried_from
 }
 
 #[test]
-fn a_leaders_confirm_lifts_the_mark_of_that_message_and_leaves_a_mark_carried_from_it() {
+fn a_leaders_confirm_lifts_the_mark_and_those_carried_from_it_that_nothing_else_holds() {
     use crate::backend::turn_gate::{mark, mark_carried, mark_of};
     let s = store();
     let live = Live(&s);
     mark("lw-root", "drone", "self-declared", "m-1", 1);
     mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, "lw-root");
+    mark_carried("lw-also-held", "beeb", "self-declared", "m-10", 2, "lw-root");
+    mark_carried("lw-also-held", "korp", "self-declared", "m-11", 3, "lw-other-root");
     assert!(!live.clear_gate("lw-root", "m-other"), "another message's mark stays");
     assert!(mark_of("lw-root").is_some());
     assert!(live.clear_gate("lw-root", "m-1"));
     assert!(mark_of("lw-root").is_none());
-    assert!(mark_of("lw-carried").is_some(), "the mark carried from it is another message's STOP: the lead never saw that message");
-    crate::backend::turn_gate::clear("lw-carried");
+    assert!(mark_of("lw-carried").is_none(), "nothing else held it");
+    assert!(mark_of("lw-also-held").is_some(), "another message holds it");
+    crate::backend::turn_gate::clear("lw-also-held");
 }
 
 /// What the pane `block` is told was passed to the person, and what its lead has.

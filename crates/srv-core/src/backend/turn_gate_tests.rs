@@ -322,3 +322,26 @@ fn a_carried_mark_another_message_holds_outlives_its_root() {
     assert!(marks.held["carried"].root.is_empty(), "it stands on its own now");
     assert_eq!(marks.expire(9_000 + EXPIRE_MS).0, vec!["carried".to_string()]);
 }
+
+// Under `enforce` nothing ends by age, so this can run on the shared marks: a mark from long ago stands, also after the mode
+// was `shadow`.
+#[test]
+fn under_enforce_an_old_mark_stands_and_off_ends_none_by_age_either() {
+    mark("gate-test-enforce", "someone", "network-claimed", "msg-old", 1);
+    let now = agentmux_common::time::now_ms_u64();
+    for mode in [GateMode::Enforce, GateMode::Off] {
+        assert_eq!(expire_marks(mode, now, |_| false), 0, "{mode:?}");
+        assert!(mark_of("gate-test-enforce").is_some(), "{mode:?}");
+    }
+    assert!(clear("gate-test-enforce"));
+}
+
+#[test]
+fn the_mark_of_a_block_that_is_gone_is_removed_and_what_it_carried_stands() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "gone", "m-1", 1_000, "");
+    marked_at(&mut marks, "carried", "m-2", 2_000, "gone");
+    assert_eq!(marks.drop_blocks(&["gone".to_string(), "never-marked".to_string()]).0, vec!["gone".to_string()]);
+    assert_eq!(held_in(&marks), vec!["carried"]);
+    assert!(marks.held["carried"].root.is_empty());
+}

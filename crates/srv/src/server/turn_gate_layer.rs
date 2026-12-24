@@ -31,6 +31,11 @@ pub(super) fn mode(state: &AppState) -> GateMode {
     mode
 }
 
+/// Whether no agent is registered in the block and the store has no such block. A store that can't be read says nothing is gone.
+fn block_is_gone(state: &AppState, block_id: &str) -> bool {
+    state.reactive_handler.get_agent_by_block(block_id).is_none() && matches!(state.mstore.get::<crate::backend::obj::Block>(block_id), Ok(None))
+}
+
 /// Start the gate: the marks kept across a restart, and who is marked announced to the windows while the setting is `shadow` or `enforce`
 /// (the panel itself is drawn only under `enforce`).
 pub(crate) fn start(state: &AppState) {
@@ -41,10 +46,15 @@ pub(crate) fn start(state: &AppState) {
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => TIMER.call_once(|| {
             let store = state.mstore.clone();
+            let swept = state.clone();
             runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    let _ = tokio::task::spawn_blocking(|| turn_gate::expire_marks(agentmux_common::time::now_ms_u64())).await;
+                    let gate = swept.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        turn_gate::expire_marks(mode(&gate), agentmux_common::time::now_ms_u64(), |block| block_is_gone(&gate, block))
+                    })
+                    .await;
                     let store = store.clone();
                     let _ = tokio::task::spawn_blocking(move || crate::backend::leader_waiting::tick(&store)).await;
                 }
