@@ -588,14 +588,14 @@ pub(crate) async fn run_windows(
                 startup_events::StartupStatus::Error,
                 Some("spawn failed".to_string()),
             );
-            // First-launch failure is fatal. Happy path: drop(job) →
-            // KILL_ON_JOB_CLOSE reaps srv. Degraded path (J0 absent):
-            // kill srv explicitly or it orphans (kill_on_drop is false).
+            // First-launch failure is fatal. drop(job) → KILL_ON_JOB_CLOSE reaps srv; without J0 it is killed or it orphans.
+            // The single-instance pipe goes before the box, so a start made while the box is up starts.
             log("FATAL: could not start CEF host — terminating");
             if job.is_none() {
                 let _ = srv_child.start_kill();
             }
             drop(job);
+            ipc::server::stop(ipc_handle).await;
             crate::install_gate::host_start_failed();
             std::process::exit(1);
         }
