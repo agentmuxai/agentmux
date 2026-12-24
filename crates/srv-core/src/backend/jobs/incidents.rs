@@ -659,7 +659,7 @@ pub fn task_body(run: &JobRun) -> String {
     }
     lines.push(String::new());
     lines.push(format!(
-        "Every run of the job is in Warden > Jobs > {}. While the job keeps failing, each failure is added to this \
+        "Every run of the job is in Drone > Runs > {}. While the job keeps failing, each failure is added to this \
          task's history; its next success adds \"recovered\", and the task stays open for you to finish.",
         one_line(&run.job_name)
     ));
@@ -671,7 +671,7 @@ pub fn task_body(run: &JobRun) -> String {
 pub fn note_text(run: &JobRun, task_num: Option<i64>) -> String {
     let task = task_num.map(|n| format!(" Kanban #{n} is yours to look into.")).unwrap_or_default();
     format!(
-        "[AgentMux] Job \"{}\" failed at {} ({}).{task} Its runs are in Warden > Jobs.",
+        "[AgentMux] Job \"{}\" failed at {} ({}).{task} Its runs are in Drone > Runs.",
         quote_in_system_note(&run.job_name),
         clock(failed_at(run)),
         failure_words(run)

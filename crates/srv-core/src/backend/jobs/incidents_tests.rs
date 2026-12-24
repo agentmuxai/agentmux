@@ -91,7 +91,7 @@ fn a_failure_opens_one_incident_and_later_failures_only_add_to_its_task() {
     assert!(!task.card.review_required, "its owner finishes it");
     assert_eq!((task.card.requested_by_kind.as_str(), task.card.filed_by.as_str()), ("other", FILED_BY));
     assert!(task.item.payload.contains("State: missed (target_stopped)"), "{}", task.item.payload);
-    assert!(task.item.payload.contains("Warden > Jobs > Nightly build"), "{}", task.item.payload);
+    assert!(task.item.payload.contains("Drone > Runs > Nightly build"), "{}", task.item.payload);
     let linked = rig.store.job_run_get(&first.id).unwrap().unwrap();
     assert_eq!(linked.links["kanban_task"]["num"], num);
 
