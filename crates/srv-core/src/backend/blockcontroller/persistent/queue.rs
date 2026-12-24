@@ -158,6 +158,23 @@ impl PersistentSubprocessController {
         Ok(())
     }
 
+    /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let before = inner.deferred_deliveries.len() + inner.pending_send_messages.len();
+        inner.deferred_deliveries.retain(|d| {
+            let theirs = d.record.from_other_person_in(person_ids);
+            if theirs {
+                // srv's own notes that went with it are held again for the next message.
+                crate::backend::reactive::held_notes::put_back(&self.block_id, d.notes.clone());
+            }
+            !theirs
+        });
+        inner.pending_send_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+        before - inner.deferred_deliveries.len() - inner.pending_send_messages.len()
+    }
+
     /// Releases the exclusive spawn claim taken by `decide_send_action`
     /// returning `BecomeSpawner`. `spawn_succeeded` distinguishes two very
     /// different situations:
@@ -213,23 +230,6 @@ impl PersistentSubprocessController {
     /// frontend the turn ended — the ORIGINAL exit deliberately suppressed
     /// its own terminal-status publish expecting the retry to eventually
     /// publish one.
-    /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
-    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
-        let mut inner = self.inner.lock().unwrap();
-        let inner = &mut *inner;
-        let before = inner.deferred_deliveries.len() + inner.pending_send_messages.len();
-        inner.deferred_deliveries.retain(|d| {
-            let theirs = d.record.from_other_person_in(person_ids);
-            if theirs {
-                // srv's own notes that went with it are held again for the next message.
-                crate::backend::reactive::held_notes::put_back(&self.block_id, d.notes.clone());
-            }
-            !theirs
-        });
-        inner.pending_send_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
-        before - inner.deferred_deliveries.len() - inner.pending_send_messages.len()
-    }
-
     pub(super) fn release_spawn_claim_and_drain_queue(&self, spawn_succeeded: bool, retry_config: PersistentSpawnConfig, own_seq: u64) {
         if !spawn_succeeded {
             // Discard only the `own_seq` entry — see this function's own doc

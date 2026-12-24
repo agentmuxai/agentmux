@@ -659,8 +659,8 @@ impl AcpController {
     /// (`prompt_record`) once the agent has them; with no `record` nothing is stored.
     pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         let words = record.map(|_| message.clone());
-        // What waits here is joined into one prompt, so another person's message is not kept waiting: it could not be
-        // taken out again if they were removed.
+        // What waits here is joined into one prompt, so another person's message is not kept waiting for a turn or a
+        // session: it could not be taken out again if they were removed.
         let may_wait = !record.is_some_and(RecordOrigin::from_other_person);
         let outcome = self.submit(BlockInputUnion::data(message.into_bytes()), may_wait)?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
