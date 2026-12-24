@@ -76,6 +76,20 @@ describe("Connect Google", () => {
         await waitFor(() => expect(openLink).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?x"));
     });
 
+    it("never opens the empty link a start answers with, and offers Reopen only once there is an address", async () => {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue(BUILTIN);
+        rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status: { status: "url-available", authUrl: "" } });
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "url-available", authUrl: "https://accounts.google.com/o/oauth2/v2/auth?x" });
+        render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
+        fireEvent.click(await readyConnect());
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        expect(openLink).not.toHaveBeenCalled();
+        expect(screen.queryByText("Reopen browser ↗")).toBeNull();
+        // The first poll, two seconds on, brings the address: srv has opened it, so only a click does here.
+        fireEvent.click(await screen.findByText("Reopen browser ↗", {}, { timeout: 4000 }));
+        expect(openLink.mock.calls).toEqual([["https://accounts.google.com/o/oauth2/v2/auth?x"]]);
+    });
+
     it("still uses a client saved earlier, without showing it", async () => {
         rpc.AccountOAuthClientGetCommand.mockResolvedValue(SAVED);
         render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);

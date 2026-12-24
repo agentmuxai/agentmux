@@ -91,7 +91,9 @@ function createFlowSession(props: OAuthConnectPanelProps) {
         setStatus(s);
         if (s.status === "url-available" && !opened) {
             opened = true;
-            openLink(s.authUrl);
+            // The start reply holds an empty address until the flow has built the real one. srv opens the
+            // browser for that flow itself, so it counts as opened and only the empty address is left out.
+            if (s.authUrl) openLink(s.authUrl);
         }
         if (s.status === "success") {
             stopPolling();

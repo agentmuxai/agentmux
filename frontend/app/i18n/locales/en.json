@@ -170,6 +170,7 @@
     "agentCreate.agyRoutes.label": "Ways agy gets model access",
     "agentCreate.agyRoutes.note": "agy can use a Google account, a Vertex AI project, or a Gemini API key. Choose the mode whose quota and billing owner you understand. When its allowance runs out, requests stop until you change the mode, add allowance, or wait for the provider reset.",
     "agentCreate.duplicateName": "You already have an agent named {{name}}. Choose another name.",
+    "agentCreate.formerName": "Another agent still answers to {{name}}. Choose another name.",
     "agentCreate.hint": "{{name}} is the <strong>harness</strong>: the machine on your factory floor that does the work, uses the tools and edits your files. The <strong>model</strong> is the brain that drives it. Pick a model below; the harness stays the same, and you can change the model later.",
     "agentCreate.name.label": "Name",
     "agentCreate.name.placeholder": "Choose a name",

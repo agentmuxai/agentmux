@@ -432,6 +432,30 @@ describe("AgentCreateForm", () => {
         expect(nameInput().value).toBe("Reviewer");
     });
 
+    it("says a name another agent still answers to in words", async () => {
+        vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mockRejectedValue(
+            new Error('agentdefcreatefromtemplate: "test-agent" still addresses another agent'),
+        );
+        renderForm();
+        await settle();
+        fireEvent.input(nameInput(), { target: { value: "test-agent" } });
+        fireEvent.click(submitButton());
+        const err = await screen.findByTestId("create-from-template-error");
+        expect(err.textContent).toBe("Another agent still answers to test-agent. Choose another name.");
+    });
+
+    it("shows any other refusal without the server's method name", async () => {
+        vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mockRejectedValue(
+            new Error("agentdefcreatefromtemplate: name must be ≤200 characters"),
+        );
+        renderForm({ name: "Reviewer" });
+        await settle();
+        fireEvent.click(submitButton());
+        const err = await screen.findByTestId("create-from-template-error");
+        expect(err.textContent).not.toContain("agentdefcreatefromtemplate");
+        expect(err.textContent).toContain("name must be ≤200 characters");
+    });
+
     it("trims whitespace and rejects empty names", async () => {
         renderForm();
         await settle();
