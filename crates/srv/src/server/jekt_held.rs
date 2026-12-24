@@ -47,6 +47,11 @@ pub(crate) fn mark_needs_login(uid: &str) {
     needs_login().lock().unwrap().insert(uid.to_string(), std::time::Instant::now());
 }
 
+/// A turn the spawn gate refused and a sign-in or another model lets through: signed out, or a model route that can't be used.
+pub(super) fn waits_for_the_gate(error: &str) -> bool {
+    is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
+}
+
 /// What the replay should do about a target's sign-in, given when its gate was
 /// last checked (`None`: never refused).
 #[derive(Debug, PartialEq, Eq)]
@@ -384,7 +389,7 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     // Not signed in, or on a model route that can't be used now: wait for the spawn gate, uncounted (G6 counted it, so
     // a signed-out receiver lost its messages after 20 tries). Signing in or picking a model opens it, and a saved route
     // that could not be read may read the next time.
-    if is_spawn_gate_refusal(&error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) {
+    if waits_for_the_gate(&error) {
         mark_needs_login(&row.target_uid);
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
