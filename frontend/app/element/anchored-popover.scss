@@ -65,6 +65,12 @@
     position: relative;
 }
 
+// A panel lives on document.body outside its pane, so it otherwise inherits the window's text colour instead of the
+// overlay ink its scoped shell carries. Giving the body the panel's ink covers every panel, including the Share one.
+.anchored-popover-body {
+    color: var(--main-text-color);
+}
+
 // A menu's rows start at the top of the panel: `.menu`'s flex-end would put the overflow of a scrolled
 // panel out of reach.
 .anchored-popover--menu > .menu {
