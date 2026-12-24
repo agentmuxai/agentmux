@@ -958,6 +958,11 @@ impl TurnActivityTracker {
         }
     }
 
+    /// The turn that is about to be published as ended failed ([`crate::backend::turn_failed`]). Said before the end is.
+    pub fn note_turn_failed(&self) {
+        crate::backend::turn_failed::note(&self.block_id);
+    }
+
     /// Why the last turn ended, if one has ended and no later one has started.
     pub fn last_end(&self) -> Option<TurnEnd> {
         self.inner.lock().unwrap().ledger.as_ref().and_then(|l| l.end)

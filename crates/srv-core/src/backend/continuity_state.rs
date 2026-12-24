@@ -757,7 +757,7 @@ mod tests {
         mstore.insert(&mut block).unwrap();
         let change = Change { name: Some("Nightly build".to_string()), aim: Some("It stays green.".to_string()), ..Change::default() };
         initiative::add(&mstore, "def-aims", SetBy { rank: Rank::Own, by: "a".to_string(), at_ms: 1 }, change).unwrap();
-        let line = "# Your initiatives\nThe lasting aims you keep to:\n- Nightly build (set by you): It stays green.";
+        let line = "# Your initiatives\nThe lasting aims you keep to:\n- set by you: \"Nightly build\": \"It stays green.\"";
         let out = with_state_after_compaction(&mstore, "pane-aims", reinjection(COMPACTION_CLAUSE));
         assert!(out.contains(line), "{out}");
         assert_eq!(out.matches("</system-reminder>").count(), 1);

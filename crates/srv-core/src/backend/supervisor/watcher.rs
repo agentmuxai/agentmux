@@ -109,6 +109,12 @@ fn parse_turn_ended(data: &serde_json::Value) -> Option<TurnEnded> {
     })
 }
 
+/// The pane of a turn that ended by its process exiting, from an `agentturn` payload.
+fn parse_turn_exited(data: &serde_json::Value) -> Option<String> {
+    let t = PublishedTurn::deserialize(data).ok()?;
+    matches!(t.end, Some(TurnEnd::Exited)).then_some(t.block_id)
+}
+
 /// A turn that has not ended, from an `agentturn` payload: the pane and when the turn started.
 fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
     let t = PublishedTurn::deserialize(data).ok()?;
@@ -122,6 +128,8 @@ fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
 enum Seen {
     Started(String),
     Ended(TurnEnded),
+    /// Its process exited under it: not judged, but the initiatives' books hear of it.
+    Exited(String),
 }
 
 /// Whether a turn is AgentMux's own hidden memory turn: none of the agent's, so nothing about the pane changes with it.
@@ -258,6 +266,8 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         let Some(data) = ev.data.as_ref() else { return };
         if let Some(end) = parse_turn_ended(data) {
             let _ = tx.send(Seen::Ended(end));
+        } else if let Some(block_id) = parse_turn_exited(data) {
+            let _ = tx.send(Seen::Exited(block_id));
         } else if let Some((block_id, started_ms)) = parse_turn_running(data) {
             watching.stuck.running(&block_id, started_ms);
             if starts.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.clone(), started_ms) != Some(started_ms) {
@@ -274,6 +284,11 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
                     sup.turn_started(&block_id);
                     continue;
                 }
+                Seen::Exited(block_id) => {
+                    crate::backend::turn_failed::note(&block_id);
+                    sup.aims_turn_ended(&block_id);
+                    continue;
+                }
                 Seen::Ended(end) => end,
             };
             if !sup.first_sighting(&end) {
@@ -286,6 +301,9 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             if !hidden_turn(&end.block_id, end.trigger) {
                 sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
                 sup.aims_turn_ended(&end.block_id);
+            } else {
+                // AgentMux's own turn: a failure of it says nothing about the agent's next.
+                crate::backend::turn_failed::take(&end.block_id);
             }
             let sup = sup.clone();
             tokio::spawn(async move {
@@ -1266,6 +1284,11 @@ pub(super) fn fingerprint(digest_text: &str) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     digest_text[at..].trim().hash(&mut h);
     format!("{:016x}", h.finish())
+}
+
+#[cfg(test)]
+pub(super) fn parse_turn_exited_for_test(data: &serde_json::Value) -> Option<String> {
+    parse_turn_exited(data)
 }
 
 #[cfg(test)]

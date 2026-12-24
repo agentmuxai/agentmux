@@ -407,6 +407,8 @@ impl Supervisor {
     /// a busy agent is its evaluation's part, which follows.
     pub(super) fn aims_turn_ended(&self, block_id: &str) {
         let now_ms = now();
+        // Taken whether or not a reminder waits, so that it is no later turn's.
+        let failed = crate::backend::turn_failed::take(block_id);
         self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), now_ms);
         let Some(block) = self.block(block_id) else { return };
         let agent_id = agent_of(&block);
@@ -420,8 +422,10 @@ impl Supervisor {
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
         let answers = |i: &Initiative| i.reminded_at_ms > 0 && !i.ran_since_reminder;
         if all.iter().any(answers) {
-            // A turn the person stopped shows nothing about what reminders lead to.
-            let work = (!stopped).then(|| self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text)));
+            // A turn the person stopped, or one that a limit, a lost sign-in or an error cut off, shows nothing about what
+            // reminders lead to: it is looked at again when the gap between reminders has passed.
+            let cut_off = stopped || failed || agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms).is_some();
+            let work = (!cut_off).then(|| self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text)));
             for one in all.iter().filter(|i| answers(i)) {
                 let mut reminders_stopped = false;
                 initiative::update(&self.mstore, &one.id, |stored| match work {

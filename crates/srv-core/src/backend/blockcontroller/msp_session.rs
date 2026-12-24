@@ -20,6 +20,8 @@ use super::msp_protocol as proto;
 /// What one line from the host asks of the controller.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Effects {
+    /// The turn that just ended did so in an error.
+    pub turn_failed: bool,
     /// Lines to write to the host's stdin, in order.
     pub send: Vec<String>,
     /// Keep the line out of the transcript: an error the client recovered
@@ -312,7 +314,9 @@ impl MspSession {
                         self.ended_turns.insert(t.to_string());
                     }
                 }
-                self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
+                let terminal = params.and_then(|p| p.get("terminal")).and_then(Value::as_str);
+                self.last_turn_clean = terminal == Some("completed");
+                fx.turn_failed = terminal == Some("failed");
                 fx.sign_in_refused = params.and_then(|p| p.get("error")).and_then(auth_required);
                 fx.quota_refused = params.and_then(|p| p.get("error")).and_then(quota_refused);
                 self.settle(fx);
@@ -400,6 +404,7 @@ impl MspSession {
             }
             if !self.turn_active() && error.is_some() {
                 // Refused: no `turn/completed` will come for it.
+                fx.turn_failed = true;
                 fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
             }
             self.settle(fx);

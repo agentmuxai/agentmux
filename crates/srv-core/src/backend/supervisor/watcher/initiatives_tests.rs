@@ -172,6 +172,31 @@ async fn a_reminders_turn_that_the_person_stopped_does_not_count_against_reminde
     assert_eq!((after.ran_since_reminder, after.unproductive), (true, 0));
 }
 
+#[tokio::test]
+async fn a_reminders_turn_that_failed_counts_neither_way_and_it_is_looked_at_again() {
+    let (store, sup, pane) = idle("agent-failed-turn");
+    aim(&store, "agent-failed-turn", "Nightly build");
+    for round in 1..=3u64 {
+        let asked = initiative::list(&store, "agent-failed-turn");
+        let at = round * 10 * HOUR;
+        sup.take_findings(&pane, "agent-failed-turn", &asked, &slipped(), at, Call::Alone).await;
+        crate::backend::turn_failed::note(&pane);
+        sup.aims_turn_ended(&pane);
+        let after = initiative::list(&store, "agent-failed-turn").remove(0);
+        assert_eq!((after.ran_since_reminder, after.unproductive), (true, 0), "round {round}");
+        assert!(after.may_remind(at + initiative::REMIND_GAP_MS), "round {round}");
+    }
+    assert_eq!(reminders(&sup), 3);
+}
+
+#[test]
+fn a_turn_whose_process_exited_is_heard_of() {
+    let turn = |end: &str| json!({ "block_id": "b", "turn_id": 1, "end": end });
+    assert_eq!(super::super::parse_turn_exited_for_test(&turn("exited")).as_deref(), Some("b"));
+    assert_eq!(super::super::parse_turn_exited_for_test(&turn("completed")), None);
+    assert_eq!(super::super::parse_turn_exited_for_test(&turn("cancelled")), None);
+}
+
 /// Waits for the look a turn's end started, and says whether one came.
 async fn looked(store: &Store, agent: &str) -> bool {
     for _ in 0..300 {
@@ -344,7 +369,7 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 10 * HOUR, Call::Alone).await;
     sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 20 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 1, "no turn in between");
-    assert!(sup.sent_reminders.lock().unwrap()[0].1.contains("Initiative \"Nightly build\" (set by your lead, builder): nothing has looked at the build."));
+    assert!(sup.sent_reminders.lock().unwrap()[0].1.contains("An initiative set by your lead, builder: \"Nightly build\". The last look found: nothing has looked at the build."));
     assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": true }));
     let log: Vec<String> = store.supervisor_log_list(Some("agent-remind"), 0, 10).unwrap().into_iter().map(|r| r.outcome).collect();
     assert_eq!(log, ["aims", "reminded", "aims"]);

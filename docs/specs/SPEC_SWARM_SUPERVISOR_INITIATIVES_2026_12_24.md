@@ -60,9 +60,11 @@ An "on course" answer doubles the wait to the next idle look (60, 120, then ever
 
 One short note, delivered the way the quiet watch's note is, which starts a turn if the agent is idle:
 
-> [AgentMux] Initiative "Nightly build green" (set by your lead, <name>): nothing has looked at the build since the failure at 09:10. If that is still the course, pick it up. If something else comes first, carry on and say so.
+> [AgentMux] An initiative set by your lead, <name>: "Nightly build green". The last look found: nothing has looked at the build since the failure at 09:10. If that is still the course, pick it up. If something else comes first, carry on and say so.
 
 - It names the initiative, who set it and what seems to have slipped. It tells the agent nothing it was not already aiming at.
+- **Nothing typed reads as who set it:** who set it comes first, and the name, the aim and the judge's sentence follow without quotes or brackets, the typed words inside AgentMux's own quotes. The same holds for the lines after a compaction.
+- **A reminder's turn that was cut off** (a usage limit, a lost sign-in, an API error, a process that exited, or a Stop by the person) counts neither as work nor as none. The initiative is looked at again after the usual gap.
 - **It is not repeated while nothing changed:** no second reminder for an initiative until the agent has run a turn and a new look finds it slipped again. At most one reminder per initiative in four hours.
 - **Two reminders in a row that led to no work** (D1's count) pause reminders for that initiative and tell the lead once, or show it on the chip when there is no lead (D11).
 - Releases, deletions, money, secrets and prompts waiting for a person stay as they are.

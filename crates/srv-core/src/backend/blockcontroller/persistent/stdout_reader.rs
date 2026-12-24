@@ -639,6 +639,9 @@ impl StdoutReader {
         // replaced process's late frame, which would free its replacement's hold.
         if self.inner_read.lock().unwrap().spawn_generation == self.my_generation_read {
             crate::identity::token_warmup::release(&self.block_id_read);
+            if parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
+                self.health_read.note_turn_failed();
+            }
         }
         // A runtime-config change (model/effort/permission)
         // arrived mid-turn and was deferred rather than

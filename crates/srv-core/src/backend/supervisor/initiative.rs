@@ -171,7 +171,7 @@ impl Initiative {
     fn set_by_words(&self) -> String {
         let who = |by: &SetBy| match by.rank {
             Rank::Person => "the person".to_string(),
-            Rank::Lead => format!("your lead, {}", by.by),
+            Rank::Lead => format!("your lead, {}", plain(&by.by)),
             Rank::Own => "you".to_string(),
         };
         let set = format!("set by {}", who(&self.set_by));
@@ -181,14 +181,16 @@ impl Initiative {
         }
     }
 
-    /// The note that reminds the agent of it (spec I4).
+    /// The note that reminds the agent of it (spec I4). Who set it comes first; what was typed, and what the judge said of
+    /// it, follow as [`plain`] text, so none of it reads as AgentMux saying who set it.
     pub fn reminder(&self) -> String {
-        let why = self.finding_why.trim_end_matches(['.', ' ']);
-        let slipped = if why.is_empty() { "it seems to have slipped".to_string() } else { why.to_string() };
+        let why = plain(&self.finding_why);
+        let why = why.trim_end_matches(['.', ' ']);
+        let slipped = if why.is_empty() { "it seems to have slipped" } else { why };
         let text = format!(
-            "Initiative \"{}\" ({}): {slipped}. If that is still the course, pick it up. If something else comes first, carry on and say so.",
-            self.name,
-            self.set_by_words()
+            "An initiative {}: \"{}\". The last look found: {slipped}. If that is still the course, pick it up. If something else comes first, carry on and say so.",
+            self.set_by_words(),
+            plain(&self.name)
         );
         format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&text))
     }
@@ -258,7 +260,8 @@ pub fn view(store: &Store, agent_id: &str, now_ms: u64) -> SupervisorInitiatives
 
 /// The line per active initiative that follows a compaction, or `None` when there is none.
 pub fn standing_lines(initiatives: &[Initiative], now_ms: u64) -> Option<String> {
-    let lines: Vec<String> = initiatives.iter().filter(|i| i.live(now_ms)).map(|i| format!("- {} ({}): {}", i.name, i.set_by_words(), i.aim)).collect();
+    let line = |i: &Initiative| format!("- {}: \"{}\": \"{}\"", i.set_by_words(), plain(&i.name), plain(&i.aim));
+    let lines: Vec<String> = initiatives.iter().filter(|i| i.live(now_ms)).map(line).collect();
     (!lines.is_empty()).then(|| format!("The lasting aims you keep to:\n{}", lines.join("\n")))
 }
 
@@ -351,6 +354,16 @@ fn field(value: &str, what: &str, max: usize, needed: bool) -> Result<String, St
         return Err(format!("INVALID_ARG: {what} is longer than {max} characters"));
     }
     Ok(line)
+}
+
+/// The quotes and brackets a note to an agent is written with.
+const NOTE_MARKS: &str = "\"“”„‟«»‹›＂()[]{}<>（）［］｛｝⟨⟩【】〔〕「」『』";
+
+/// Words someone typed, as a note to an agent carries them: one line, without quotes or brackets, so that they can neither
+/// close the quotes AgentMux puts around them nor look like its own words about who set an initiative.
+pub fn plain(text: &str) -> String {
+    let kept: String = text.chars().filter(|c| !NOTE_MARKS.contains(*c)).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What a change asks for; a field left out stays.

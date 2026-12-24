@@ -71,6 +71,7 @@ pub fn tell_reminders_stopped(mstore: &Store, block: &Block, initiative: &str) {
 }
 
 fn stopped_text(agent: &str, initiative: &str) -> String {
+    let initiative = super::initiative::plain(initiative);
     format!("Reminders of {agent}'s initiative \"{initiative}\" have stopped: the last two led to no work. Changing or resuming it starts them again.")
 }
 

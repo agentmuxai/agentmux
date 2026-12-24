@@ -218,6 +218,24 @@ struct Outlet {
 }
 
 impl Outlet {
+    /// What a line of the host's said of the turn: whether it failed, and whether one runs now.
+    fn turn_of(&self, inner: &MspInner, fx: &Effects) {
+        if fx.turn_failed {
+            self.health.note_turn_failed();
+        }
+        if let Some(active) = fx.turn_active {
+            self.set_turn(inner, active);
+        }
+    }
+
+    /// The process is gone, so no turn runs. One it took with it failed.
+    fn turn_lost(&self, inner: &MspInner, with_work: bool) {
+        if with_work {
+            self.health.note_turn_failed();
+        }
+        self.set_turn(inner, false);
+    }
+
     fn write(&self, line: &str) {
         if let Some(ref broker) = self.broker {
             let data = format!("{line}\n");
@@ -544,9 +562,7 @@ impl MspController {
                             }
                         }
                     }
-                    if let Some(active) = fx.turn_active {
-                        outlet.set_turn(&inner, active);
-                    }
+                    outlet.turn_of(&inner, &fx);
                     fx
                 };
                 apply_effects(&outlet.block_id, &fx, outlet.broker.as_deref(), &mstore, &event_bus);
@@ -589,7 +605,7 @@ impl MspController {
             crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
             let had_work = inner.session.process_ended();
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
-            outlet.set_turn(&inner, false);
+            outlet.turn_lost(&inner, exited.is_some() && had_work);
             drop(inner);
             tracing::info!(block_id = %outlet.block_id, exit_code, killed = exited.is_none(), "[msp] muse serve ended");
             // Exited by itself with work in hand: say why, and end the turn.
