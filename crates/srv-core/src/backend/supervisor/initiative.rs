@@ -83,6 +83,9 @@ pub struct Initiative {
     pub set_by: SetBy,
     /// The highest rank that has written it: only that rank or a higher one changes it.
     pub held: Rank,
+    /// Who last rewrote its words, when that was not who set it.
+    #[serde(default)]
+    pub changed_by: Option<SetBy>,
     #[serde(default)]
     pub finding: Option<Finding>,
     /// The judge's sentence about a slipped aim.
@@ -164,12 +167,17 @@ impl Initiative {
         self
     }
 
-    /// Who set it, as the agent is told: it must never read as the person's words.
+    /// Who set it, and who rewrote it since, as the agent is told: it must never read as the person's words.
     fn set_by_words(&self) -> String {
-        match self.set_by.rank {
-            Rank::Person => "set by the person".to_string(),
-            Rank::Lead => format!("set by your lead, {}", self.set_by.by),
-            Rank::Own => "set by you".to_string(),
+        let who = |by: &SetBy| match by.rank {
+            Rank::Person => "the person".to_string(),
+            Rank::Lead => format!("your lead, {}", by.by),
+            Rank::Own => "you".to_string(),
+        };
+        let set = format!("set by {}", who(&self.set_by));
+        match &self.changed_by {
+            Some(by) => format!("{set}, rewritten by {}", who(by)),
+            None => set,
         }
     }
 
@@ -396,6 +404,7 @@ pub fn add(store: &Store, agent_id: &str, actor: SetBy, change: Change) -> Resul
         until_ms: change.until_ms.unwrap_or(0),
         state: InitiativeState::Active,
         held: actor.rank,
+        changed_by: None,
         set_by: actor,
         finding: None,
         finding_why: String::new(),
@@ -421,6 +430,8 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     }
     let now_ms = actor.at_ms;
     let was_live = initiative.live(now_ms);
+    let words = |i: &Initiative| (i.name.clone(), i.aim.clone(), i.signs.clone());
+    let was = words(&initiative);
     if let Some(name) = &change.name {
         initiative.name = field(name, "name", NAME_MAX, true)?;
     }
@@ -438,6 +449,10 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     }
     if !was_live && initiative.live(now_ms) && active_count(&all, now_ms) >= ACTIVE_MAX {
         return Err(format!("LIMIT: an agent has at most {ACTIVE_MAX} active initiatives; pause or end one first"));
+    }
+    if words(&initiative) != was {
+        let another = actor.rank != initiative.set_by.rank || actor.by != initiative.set_by.by;
+        initiative.changed_by = another.then(|| actor.clone());
     }
     // A change is a fresh start: what was found about the old words, and the reminders they got, no longer count.
     (initiative.finding, initiative.finding_at_ms, initiative.unproductive) = (None, 0, 0);
@@ -460,7 +475,13 @@ pub fn carried(store: &Store, agent_id: &str) -> Option<Vec<Initiative>> {
 /// Keep what an archive carried for the agent that arrived. One kept here from before and not in it has ended since. The
 /// limits hold here too.
 pub fn arrive(store: &Store, agent_id: &str, body: &[u8], now_ms: u64) -> Result<(), String> {
-    let carried: Vec<Initiative> = serde_json::from_slice(body).map_err(|e| format!("they could not be read: {e}"))?;
+    let mut carried: Vec<Initiative> = serde_json::from_slice(body).map_err(|e| format!("they could not be read: {e}"))?;
+    // All of it is checked before anything here changes.
+    for one in &mut carried {
+        one.name = field(&one.name, "name", NAME_MAX, true)?;
+        one.aim = field(&one.aim, "aim", AIM_MAX, true)?;
+        one.signs = field(&one.signs, "signs", SIGNS_MAX, false)?;
+    }
     for mut stale in list(store, agent_id).into_iter().filter(|i| !carried.iter().any(|c| c.id == i.id)) {
         stale.state = InitiativeState::Ended;
         save(store, &stale)?;
@@ -471,9 +492,6 @@ pub fn arrive(store: &Store, agent_id: &str, body: &[u8], now_ms: u64) -> Result
         // By the other computer's clock: never later than now by this one.
         one.reminded_at_ms = one.reminded_at_ms.min(now_ms);
         one.agent_id = agent_id.to_string();
-        one.name = field(&one.name, "name", NAME_MAX, true)?;
-        one.aim = field(&one.aim, "aim", AIM_MAX, true)?;
-        one.signs = field(&one.signs, "signs", SIGNS_MAX, false)?;
         if one.live(now_ms) {
             active += 1;
             if active > ACTIVE_MAX {

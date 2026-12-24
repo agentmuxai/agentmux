@@ -18,7 +18,7 @@ use crate::backend::supervisor::initiative_judge::Said;
 use crate::backend::supervisor::settings::{self, JudgeChoice, JudgeSettings, SupervisorSettings};
 use crate::backend::supervisor::{SupervisorMode, META_INITIATIVES, META_MODE};
 
-use super::super::{for_test, Supervisor};
+use super::super::{for_test, JudgeNote, Supervisor};
 use super::{set_wake_source, Call};
 
 const HOUR: u64 = 60 * 60_000;
@@ -222,6 +222,19 @@ fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
     crate::backend::reactive::get_global_handler().register_agent("agent-arrives", &pane, None).unwrap();
     assert!(sup.sweep_initiatives(now + 5 * HOUR).is_empty(), "arrived again");
     assert!(!due(now + 5 * HOUR));
+}
+
+#[tokio::test]
+async fn a_look_beside_a_verdict_adds_no_judge_figures_of_its_own() {
+    let (store, sup, pane) = idle("agent-figures");
+    aim(&store, "agent-figures", "Nightly build");
+    let asked = initiative::list(&store, "agent-figures");
+    let note = JudgeNote { model: "m".to_string(), tokens_in: 5, ..JudgeNote::default() };
+    sup.judged_by.lock().unwrap().insert(pane.clone(), note);
+    sup.take_beside(&block(&store, &pane), &asked, &slipped(), true).await;
+    let rows = store.supervisor_log_list(Some("agent-figures"), 0, 10).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.model.is_empty() && r.tokens_in == 0), "the verdict's row has them");
 }
 
 #[tokio::test]

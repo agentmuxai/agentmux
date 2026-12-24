@@ -144,6 +144,33 @@ fn a_move_takes_those_that_have_not_ended_and_ends_what_was_left_behind() {
 }
 
 #[test]
+fn a_reminder_says_who_rewrote_the_words() {
+    let s = Store::open_in_memory().unwrap();
+    let id = add(&s, "x", by(Rank::Own, 1), named("a")).unwrap().id;
+    let aim = |to: &str| Change { aim: Some(to.to_string()), ..Change::default() };
+    let kept = change(&s, "x", &id, &by(Rank::Person, 2), aim("Tighter.")).unwrap();
+    assert!(kept.reminder().contains("(set by you, rewritten by the person)"), "{}", kept.reminder());
+    let paused = change(&s, "x", &id, &by(Rank::Person, 3), state(InitiativeState::Paused)).unwrap();
+    assert_eq!(paused.changed_by, kept.changed_by, "a pause rewrites nothing");
+    let lead = add(&s, "y", by(Rank::Lead, 1), named("a")).unwrap().id;
+    assert_eq!(change(&s, "y", &lead, &by(Rank::Lead, 2), aim("Again.")).unwrap().changed_by, None, "by who set it");
+}
+
+#[test]
+fn an_archive_with_one_unreadable_entry_changes_nothing_here() {
+    let s = Store::open_in_memory().unwrap();
+    add(&s, "x", by(Rank::Person, 1), named("from before")).unwrap();
+    let other = Store::open_in_memory().unwrap();
+    add(&other, "x", by(Rank::Person, 1), named("fine")).unwrap();
+    add(&other, "x", by(Rank::Person, 1), named("too long")).unwrap();
+    let mut taken = carried(&other, "x").unwrap();
+    taken[1].name = "n".repeat(NAME_MAX + 1);
+    assert!(arrive(&s, "x", &serde_json::to_vec(&taken).unwrap(), 4).is_err());
+    let here: Vec<(String, InitiativeState)> = list(&s, "x").into_iter().map(|i| (i.name, i.state)).collect();
+    assert_eq!(here, [("from before".to_string(), InitiativeState::Active)]);
+}
+
+#[test]
 fn a_day_has_room_for_twenty_four_looks() {
     let mut clock = LookClock::default();
     for _ in 0..LOOKS_PER_DAY {

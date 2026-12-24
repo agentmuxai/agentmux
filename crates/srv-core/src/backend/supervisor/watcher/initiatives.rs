@@ -284,7 +284,7 @@ impl Supervisor {
         clock.took(now_ms, day);
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
         let Some(judged) = judged else {
-            return self.log_aims(block_id, "aims", &why_not);
+            return self.log_aims(block_id, "aims", &why_not, true);
         };
         // While the judge read the conversation, a turn ended or the person or an agent changed the Supervisor here.
         if !self.is_current(block_id, generation) || self.moved_on(block_id, &block) {
@@ -335,7 +335,8 @@ impl Supervisor {
         if found.is_empty() {
             return;
         }
-        self.log_aims(block_id, "aims", &words.join("; "));
+        // A verdict's call is logged, with what it used, on the verdict's own row.
+        self.log_aims(block_id, "aims", &words.join("; "), call == Call::Alone);
         let remind = found
             .iter()
             .enumerate()
@@ -346,7 +347,7 @@ impl Supervisor {
         if let Some(at) = remind.filter(|_| call != Call::Verdict { continued: true } && self.may_speak(block_id, agent_id)) {
             if self.send_reminder(block_id, found[at].reminder()).await {
                 reminded = Some(at);
-                self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why));
+                self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why), false);
             }
         }
         // Onto each as it is now: it may have been ended, paused or rewritten while the reminder went.
@@ -449,17 +450,17 @@ impl Supervisor {
         clock.paused = why.to_string();
         initiative::keep_clock(&self.mstore, agent_id, &clock);
         if new {
-            self.log_aims(block_id, "aims", &format!("no look: {why}"));
+            self.log_aims(block_id, "aims", &format!("no look: {why}"), false);
         }
         self.show_aims(block_id, agent_id);
     }
 
-    /// A row of the decision log about a look at initiatives, or a reminder.
-    fn log_aims(&self, block_id: &str, outcome: &str, reason: &str) {
+    /// A row of the decision log about a look at initiatives, or a reminder. `judged` when a call of its own was made for
+    /// it: only then does the row say which judge ran and what it used.
+    fn log_aims(&self, block_id: &str, outcome: &str, reason: &str, judged: bool) {
         let Some(block) = self.block(block_id) else { return };
         let state = SupervisorState::from_meta(&block.meta).unwrap_or_else(|| SupervisorState::new(SupervisorMode::from_meta(&block.meta), now()));
         let decision = SupervisorDecision { at_ms: now(), action: SupervisorAction::Waited, verdict: None, reason: reason.to_string() };
-        let judged = outcome == "aims";
         let row = self.row(block_id, &block, &state, &decision, judged, outcome);
         self.write_row(block_id, row, judged);
     }
