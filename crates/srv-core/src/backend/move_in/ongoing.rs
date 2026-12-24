@@ -309,9 +309,10 @@ fn poll_after_scan(
     };
     found.sessions.retain(|row| still.tools.contains(&row.tool));
     let report = ingest::run(fs, &found, data_dir)?;
-    // What is new reaches the agent made for its project, not only the store.
-    if let Some(mut ready) = plan::read_ready(data_dir, &state.plan_id)? {
-        if super::create::take_new_sessions(&mut ready, &found.sessions) > 0 {
+    // What is new reaches the agent made for its folder, not only the store; with no domain map, it reaches nobody.
+    let made = plan::read_ready(data_dir, &state.plan_id)?;
+    if let (Some(mut ready), Some(map)) = (made, plan::read_domains(data_dir, &state.plan_id)?) {
+        if super::create::take_new_sessions(&mut ready, &map, &found.sessions) > 0 {
             plan::write_ready(data_dir, &ready).map_err(|e| format!("the agents could not be given the new sessions: {e}"))?;
         }
     }
@@ -338,6 +339,7 @@ fn request_from(inventory: &Inventory, state: &State, home: Home, now_ms: i64) -
 mod tests {
     use super::*;
     use crate::backend::move_in::plan::Consent;
+    use crate::backend::move_in::domains::{self, DomainState};
     use crate::backend::move_in::stores::Os;
     use crate::backend::move_in::{inventory, Tool};
     use std::path::Path;
@@ -451,18 +453,23 @@ mod tests {
         assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
     }
 
-    #[test]
-    fn a_new_session_of_an_agents_project_is_given_to_that_agent() {
+    /// What an agent made for `/work/site` holds after a second session appears there and one check runs, with
+    /// the domain map changed by `edit` first.
+    fn held_after_a_new_session(edit: impl FnOnce(&mut DomainState)) -> Vec<String> {
         let home = tempfile::tempdir().unwrap();
         let inv = scanned(home.path());
         let data = data_dir(home.path());
         let fs = FileStore::open_in_memory().unwrap();
         plan::write(&data, &inv).unwrap();
         start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let mut map = domains::build(&inv, 1);
+        let own = map.domains[0].id.clone();
+        edit(&mut map);
+        plan::write_domains(&data, &map).unwrap();
         let ready: super::super::create::ReadyState = serde_json::from_value(serde_json::json!({
             "version": 1, "planId": inv.plan_id, "createdMs": 1, "undoneMs": null,
             "agents": [{
-                "proposedId": "a-1", "domainId": "d-1", "domainName": "Site", "definitionId": "def-1", "slug": "webby",
+                "proposedId": "a-1", "domainId": own, "domainName": "Site", "definitionId": "def-1", "slug": "webby",
                 "name": "Webby", "provider": "claude", "workspace": "/work/site", "workspaceCreated": false,
                 "instanceStubId": null, "createdMs": 1,
                 "sessions": [{ "tool": "claude_code", "sessionId": "s1", "path": "/p", "cwd": "/work/site", "startedMs": 1, "endedMs": 2, "messages": 1 }],
@@ -476,7 +483,30 @@ mod tests {
         poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
 
         let held = plan::read_ready(&data, &inv.plan_id).unwrap().unwrap().agents[0].sessions.clone();
-        assert_eq!(held.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(), ["s1", "s2"]);
+        held.into_iter().map(|s| s.session_id).collect()
+    }
+
+    #[test]
+    fn a_new_session_of_an_agents_project_is_given_to_that_agent() {
+        assert_eq!(held_after_a_new_session(|_| {}), ["s1", "s2"]);
+    }
+
+    #[test]
+    fn a_new_session_is_given_to_no_agent_unless_the_folder_is_wholly_its_own() {
+        // Part of the folder's work was split off into another domain.
+        let shared = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-other".into();
+                other.private = private;
+                other.sessions[0].session_id = "s0".into();
+                map.domains.push(other);
+            }
+        };
+        assert_eq!(held_after_a_new_session(shared(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(shared(false)), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].private = true), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].skipped = true), ["s1"]);
     }
 
     #[test]
