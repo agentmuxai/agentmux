@@ -13,16 +13,19 @@ import { WorkspaceService } from "@/app/store/services";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
-import { EarlierPlans, ReadyUndo, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
+import { EarlierPlans, ReadyUndo, RemoveKept, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
 import { choicesFromConsent, type RunConsent } from "./move-in-choices";
 import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
+import { DomainsPanel, formatDay, type Domain, type DomainEdit, type DomainSession, type DomainState } from "./move-in-domains";
 import { MoveInSummaryFromSource, type SummaryAgent, type SummaryOngoing, type SummaryOngoingStore, type SummaryProps } from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import "./move-in.scss";
+
+export { formatDay };
 
 /** A store the srv side knows, with the paths it resolved to on this computer. */
 export type StoreRow = {
@@ -79,42 +82,6 @@ export type ImportReport = {
 };
 
 /** One session in a domain, as the map names it in the store. */
-type DomainSession = {
-    tool: string;
-    sessionId: string;
-    path: string;
-    cwd: string | null;
-    startedMs: number | null;
-    endedMs: number | null;
-    messages: number;
-};
-
-/** One group of the person's work, with the evidence that decided it (§8). */
-type Domain = {
-    id: string;
-    name: string;
-    key: string;
-    folders: string[];
-    sessions: DomainSession[];
-    firstMs: number | null;
-    lastMs: number | null;
-    confidence: "clear" | "mixed" | "weak";
-    private: boolean;
-    skipped: boolean;
-};
-
-type DomainState = { version: number; planId: string; updatedMs: number; domains: Domain[] };
-
-/** An edit the person makes to the map. */
-type DomainEdit =
-    | { op: "rename"; id: string; name: string }
-    | { op: "private"; id: string; value: boolean }
-    | { op: "skip"; id: string; value: boolean }
-    | { op: "merge"; from: string; into: string }
-    | { op: "move"; tool: string; session_id: string; to: string }
-    | { op: "split"; id: string; name: string; sessions: DomainSession[] }
-    | { op: "add"; name: string };
-
 /** One instruction drawn from corrections repeated in two or more sessions (§9). */
 type Instruction = { text: string; sessions: string[] };
 
@@ -178,6 +145,8 @@ type UndoResult = {
     workspaces: string[];
     tabs?: string[];
     imported?: number;
+    /** Imported sessions an undo that kept the agents left with them. */
+    importsKept?: number;
     boardTasks?: number;
     vaultRequests?: number;
     notes: string[];
@@ -345,6 +314,7 @@ async function restoreLast(
     setVaultRequests: (value: VaultRequestRecord[]) => void,
     setOngoing: (value: SummaryOngoing | null) => void,
     setEarlier: (value: EarlierPlan[]) => void,
+    setKeptImports: (value: number) => void,
     planId = "",
 ): Promise<void> {
     try {
@@ -360,6 +330,7 @@ async function restoreLast(
             vaultRequests?: VaultRequestRecord[];
             ongoing?: SummaryOngoing | null;
             earlier?: EarlierPlan[];
+            importUndone?: { kept: number } | null;
         }>("/api/v1/move-in/status", planId ? { planId } : {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
@@ -371,14 +342,24 @@ async function restoreLast(
         if (last.vaultRequests) setVaultRequests(last.vaultRequests);
         if (last.ongoing !== undefined) setOngoing(last.ongoing);
         if (last.earlier) setEarlier(last.earlier);
+        if (last.importUndone !== undefined) setKeptImports(last.importUndone?.kept ?? 0);
     } catch {
         // No last run is not an error.
     }
 }
-/** A stamp as the date only: the inventory's ranges are day precision. */
-export function formatDay(ms: number | null): string {
-    if (ms == null || !Number.isFinite(ms)) return "—";
-    return new Date(ms).toISOString().slice(0, 10);
+/** An import with no agent made has no ready panel to be undone from: its undo is offered here. */
+function ImportUndo(props: { report: ImportReport | null; ready: ReturnType<typeof useReady> }): JSX.Element {
+    const offered = () => {
+        const report = props.report;
+        const made = props.ready.state()?.agents.length ?? 0;
+        const undone = props.ready.state()?.undoneMs != null || props.ready.undoResult()?.undone;
+        return !!report && report.imported + report.appended + report.skipped > 0 && made === 0 && !undone;
+    };
+    return (
+        <Show when={offered()}>
+            <ReadyUndo ready={props.ready} importOnly />
+        </Show>
+    );
 }
 
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
@@ -446,6 +427,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
+            <ImportUndo report={props.report} ready={props.ready} />
             <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
@@ -475,13 +457,6 @@ function InventoryPanel(props: {
             />
         </section>
     );
-}
-
-/** The tag colour for how sure a grouping is. */
-function confidenceTone(confidence: string): "ok" | "warn" | "neutral" {
-    if (confidence === "clear") return "ok";
-    if (confidence === "mixed") return "warn";
-    return "neutral";
 }
 
 /** Run a call with the panel's busy flag and error line around it: the same shape for every action. */
@@ -600,14 +575,19 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     const [state, setState] = createSignal<ReadyState | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
+    // What the ready step could not do (a tab, the board), in srv's words.
+    const [notes, setNotes] = createSignal<string[]>([]);
     const [confirming, setConfirming] = createSignal(false);
     // `planGone`: the undo was clean and kept no record, so there is no plan to show any more.
-    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean }) | null>(null);
+    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean; keptAgents?: boolean }) | null>(null);
+    // The imported sessions an undo left with the agents it kept: they can still be removed.
+    const [keptImports, setKeptImports] = createSignal(0);
     const make = async () => {
         const answer = await settling(setBusy, setError, () => createAgents(planId(), workspace()?.oid));
         if (!answer) return;
         setState(answer.ready);
         setFailed(answer.failed);
+        setNotes(answer.environmentNotes ?? []);
         setUndoResult(null);
         onMade?.(answer);
     };
@@ -616,13 +596,14 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents, keepRecord));
         if (!answer) return;
         setState(answer.ready);
-        setUndoResult({ ...answer, planGone: answer.undone && !keepRecord });
+        if (answer.undone) setKeptImports(answer.importsKept ?? 0);
+        setUndoResult({ ...answer, keptAgents: keepAgents, planGone: answer.undone && !keepRecord && !answer.importsKept });
     };
     const open = async (agent: CreatedAgent) => {
         const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
         if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
     };
-    return { state, setState, busy, failed, confirming, setConfirming, undoResult, setUndoResult, make, undo, open };
+    return { state, setState, busy, failed, notes, confirming, setConfirming, undoResult, setUndoResult, keptImports, setKeptImports, make, undo, open };
 }
 
 /** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
@@ -746,7 +727,7 @@ function usePanelState() {
 function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelState>) {
     const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, setEarlier, summary, domains, team, ready, dreaming } = s;
     const restore = (planId?: string) =>
-        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, planId);
+        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, ready.setKeptImports, planId);
     const loadPanel = async () => {
         await loadStores(setStores, setChosen, setError);
         // A panel opened after a dry run shows that run rather than an empty form.
@@ -788,6 +769,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         team.reset();
         ready.setState(null);
         ready.setUndoResult(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
         // The plan just left may have made agents: it is offered again under the new one.
@@ -812,6 +794,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         domains.reset();
         team.reset();
         ready.setState(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
     };
@@ -882,143 +865,6 @@ function usePanel(ctx: PaneTabHostContext) {
         changeVault: summary.changeVault,
         refreshSummary: summary.refreshSummary,
     };
-}
-
-/** The map: one row per domain, with the evidence, and the edits that need no second pick. */
-function DomainsPanel(props: {
-    domains: {
-        state: () => DomainState | null;
-        busy: () => boolean;
-        error: () => string | null;
-        build: () => void | Promise<void>;
-        edit: (edit: DomainEdit) => Promise<boolean>;
-    };
-    onEdited: () => void;
-}): JSX.Element {
-    // A change to the map makes the team proposal describe the old grouping: clear it so the person can
-    // propose again from the map they just changed (the server rebuilds and keeps their choices).
-    const edit = async (change: DomainEdit): Promise<boolean> => {
-        const ok = await props.domains.edit(change);
-        if (ok) props.onEdited();
-        return ok;
-    };
-    // Grouping successfully also fixes the cause of a team error left by pressing Propose before any domains
-    // existed, so it clears the stale team (and its error) the same way an edit does.
-    const build = async () => {
-        await props.domains.build();
-        if (props.domains.state()) props.onEdited();
-    };
-    return (
-        <div class="move-in-domains" data-testid="move-in-domains">
-            <h2>{t("moveIn.domains.title")}</h2>
-            <Show when={props.domains.error()}>
-                <p class="move-in-error" role="alert">
-                    {t("moveIn.error", { error: props.domains.error() ?? "" })}
-                </p>
-            </Show>
-            <Show
-                when={props.domains.state()}
-                fallback={
-                    <>
-                        <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
-                        <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build} data-testid="move-in-group">
-                                {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
-                            </Button>
-                        </div>
-                    </>
-                }
-            >
-                {(state) => (
-                    <For each={state().domains}>
-                        {(domain) => <DomainRow domain={domain} onEdit={edit} />}
-                    </For>
-                )}
-            </Show>
-        </div>
-    );
-}
-
-/** One domain: its name (editable), the evidence, and whether it is included or private. */
-function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promise<boolean> }): JSX.Element {
-    const [name, setName] = createSignal(props.domain.name);
-    const save = async () => {
-        const next = name().trim();
-        if (!next || next === props.domain.name) {
-            setName(props.domain.name);
-            return;
-        }
-        // The row survives its own save now (the map reconciles by id), so show the saved (trimmed) name here;
-        // a rejected rename puts the saved name back, so the input never shows a name the map does not have.
-        if (await props.onEdit({ op: "rename", id: props.domain.id, name: next })) setName(next);
-        else setName(props.domain.name);
-    };
-    return (
-        <div
-            classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}
-            data-testid="move-in-domain-row"
-            data-domain-id={props.domain.id}
-            data-domain-name={props.domain.name}
-            data-domain-private={props.domain.private ? "true" : "false"}
-            data-domain-skipped={props.domain.skipped ? "true" : "false"}
-            data-domain-folders={props.domain.folders.join("\n")}
-        >
-            <TextInput
-                class="move-in-domain-name"
-                value={name()}
-                title={name()}
-                aria-label={t("moveIn.domains.rename")}
-                data-testid="move-in-domain-name"
-                onInput={(e) => setName(e.currentTarget.value)}
-                onBlur={() => void save()}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter") void save();
-                }}
-            />
-            <Tag tone={confidenceTone(props.domain.confidence)}>{t("moveIn.domains.confidence." + props.domain.confidence)}</Tag>
-            <span class="move-in-muted">
-                {t("moveIn.domains.evidenceSessions", { count: props.domain.sessions.length })} ·{" "}
-                {t("moveIn.domains.evidenceFolders", { count: props.domain.folders.length })} ·{" "}
-                {t("moveIn.domains.evidenceRange", {
-                    from: formatDay(props.domain.firstMs),
-                    to: formatDay(props.domain.lastMs),
-                })}
-            </span>
-            <span class="move-in-domain-flags">
-                <label class="move-in-domain-flag">
-                    <input
-                        type="checkbox"
-                        checked={!props.domain.skipped}
-                        data-testid="move-in-domain-include"
-                        onChange={(e) => {
-                            const input = e.currentTarget;
-                            void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
-                                if (!ok) input.checked = !props.domain.skipped;
-                            });
-                        }}
-                    />
-                    {t("moveIn.domains.include")}
-                </label>
-                <label class="move-in-domain-flag">
-                    <input
-                        type="checkbox"
-                        checked={props.domain.private}
-                        data-testid="move-in-domain-private-toggle"
-                        onChange={(e) => {
-                            const input = e.currentTarget;
-                            void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
-                                if (!ok) input.checked = props.domain.private;
-                            });
-                        }}
-                    />
-                    {t("moveIn.domains.private")}
-                </label>
-            </span>
-            <Show when={props.domain.folders.length > 0}>
-                <span class="move-in-path">{props.domain.folders.join(" · ")}</span>
-            </Show>
-        </div>
-    );
 }
 
 /** The team proposal (§9): one agent per included domain, reviewed and chosen before anything is created. */
@@ -1113,6 +959,9 @@ function ReadyPanel(props: {
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
             <h2>{t("moveIn.ready.title")}</h2>
             <Show when={props.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
+            <Show when={undone() && props.ready.keptImports() > 0}>
+                <RemoveKept busy={props.ready.busy()} onRemove={() => props.ready.undo(false, false)} />
+            </Show>
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
                 <div class="move-in-actions">
@@ -1125,6 +974,11 @@ function ReadyPanel(props: {
                         <For each={props.ready.failed()}>
                             {(failure) => <li>{t("moveIn.ready.failed", { name: failure.name, reason: failure.reason })}</li>}
                         </For>
+                    </ul>
+                </Show>
+                <Show when={props.ready.notes().length > 0}>
+                    <ul class="move-in-failures" data-testid="move-in-ready-notes">
+                        <For each={props.ready.notes()}>{(note) => <li>{note}</li>}</For>
                     </ul>
                 </Show>
                 <Show when={made().length > 0}>

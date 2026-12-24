@@ -41,6 +41,9 @@ vi.mock("../remembered-runtime", () => ({ rememberRuntime: (...a: unknown[]) => 
 const patchRuntime = vi.fn();
 vi.mock("../runtime-apply", () => ({ patchRuntime: (...a: unknown[]) => patchRuntime(...a), applyRuntimeChange: vi.fn() }));
 
+const dropRouteRow = vi.fn();
+vi.mock("../failure/unusable-route-row", () => ({ dropUnusableRouteFailure: (...a: unknown[]) => dropRouteRow(...a) }));
+
 const LEVELS = [
     { value: "xhigh", label: "Extra High" },
     { value: "high", label: "High" },
@@ -237,6 +240,16 @@ describe("AgentRuntimeDropup model routes for an ACP harness", () => {
         expect(moved).toHaveBeenCalledTimes(1);
         await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
         expect(moved).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes down the pane's saved-route failure once a model is picked", async () => {
+        modelPanel.mockResolvedValue(routed());
+        dropRouteRow.mockClear();
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        expect(dropRouteRow).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("option", { name: /GLM 5/ }));
+        expect(dropRouteRow).toHaveBeenCalledWith("block-1");
     });
 
     it("offers the routes to a harness that has reported no model of its own", async () => {

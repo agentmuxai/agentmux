@@ -657,6 +657,8 @@ async fn admit(
     }
 
     if let Some(expired) = Box::pin(lan_order::take_turn(req, &mut replay)).await { return Err(*expired); } super::jekt_files::prepare(req).await;
+    // Another person's message may have waited since the gate passed it.
+    if let Err(refused) = super::lan_gate::jekt::still_stands(state, req) { super::jekt_files::settle(req, false); return Err(refused); }
     Ok(replay)
 }
 

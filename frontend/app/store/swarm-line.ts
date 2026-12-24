@@ -31,8 +31,10 @@
  * docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md section 5.4.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { readSwarmSummary, TITLE_SHOWN_MAX_MS } from "./activitySummary";
 import { META_AWAITING_BROWSER, META_AWAITING_CONFIRM, rankAgentStatus, type AgentStatus } from "./agent-status";
+import { isUnusableRoute } from "./agent-unavailable";
 import { isUsableTitle } from "./ambient-title";
 import { META_TITLE_AT } from "./meta-keys";
 import { supervisorPauseReason } from "./supervisor";
@@ -272,6 +274,7 @@ export function awaitsBrowserAnswer(meta: Record<string, unknown> | undefined, s
 
 /** The title of the failure srv keeps on the block while the agent's last turn is the one that failed. */
 function lastFailureTitle(meta: Record<string, unknown> | undefined): string | null {
+    if (isUnusableRoute(meta?.["agent:last_failure"])) return t("unavailable.title.routeUnusable");
     const title = (meta?.["agent:last_failure"] as { title?: unknown } | null | undefined)?.title;
     return typeof title === "string" && title.trim() ? title.trim() : null;
 }
