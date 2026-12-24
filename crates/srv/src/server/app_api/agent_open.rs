@@ -556,7 +556,8 @@ fn write_rendered_config_files(
     };
 
     let base_path = std::path::Path::new(&expanded_dir);
-    if !base_path.exists() {
+    // `is_dir`, so a file where the folder should be fails here, saying so, and not at the first write.
+    if !base_path.is_dir() {
         std::fs::create_dir_all(base_path) // workdir-fs: creates the workdir itself
             .map_err(|e| format!("failed to create working dir: {e}"))?;
     }
