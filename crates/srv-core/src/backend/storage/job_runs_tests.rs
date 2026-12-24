@@ -277,14 +277,20 @@ fn the_last_good_run_is_found_behind_any_number_of_newer_ones() {
 fn skipping_a_waiting_run_leaves_one_that_has_started() {
     let dir = tempfile::tempdir().unwrap();
     let s = store_at(&dir);
-    for id in ["started", "waiting"] {
+    for id in ["started", "admitted", "waiting"] {
         assert!(s.job_run_insert(&slot_run(id, id, Some(NOW))).unwrap());
+        assert!(s.job_run_set_wait(id, reason::GROUP_BUSY).unwrap());
+    }
+    // Admitted: it has its place and is being delivered, and is marked running only when that ends.
+    for id in ["started", "admitted"] {
+        assert!(s.job_run_admit(id, reason::GROUP_BUSY, NOW).unwrap());
     }
     s.job_run_mark_running("started", "uid", "b1", "", "", NOW).unwrap();
-    for id in ["started", "waiting"] {
+    for id in ["started", "admitted", "waiting"] {
         s.job_run_skip_waiting(id, reason::PAUSED, NOW + MIN).unwrap();
     }
     let row = |id: &str| s.job_run_get(id).unwrap().unwrap();
     assert_eq!((row("started").state.as_str(), row("started").ended_at_ms), (state::RUNNING, None));
+    assert_eq!((row("admitted").state.as_str(), row("admitted").ended_at_ms), (state::SCHEDULED, None));
     assert_eq!((row("waiting").state.as_str(), row("waiting").reason.as_str()), (state::SKIPPED, reason::PAUSED));
 }

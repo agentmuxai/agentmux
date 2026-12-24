@@ -567,10 +567,10 @@ impl Store {
         self.skip_row_if(id, reason, count, now_ms, "1")
     }
 
-    /// [`Self::job_run_skip`] for a run that another AgentMux may have started since it was read: only one still
-    /// scheduled is skipped.
+    /// [`Self::job_run_skip`] for a run that another AgentMux may have taken since it was read: only one still waiting
+    /// is skipped. An admitted one is `scheduled` too, with no reason, until its delivery ends.
     pub fn job_run_skip_waiting(&self, id: &str, reason: &str, now_ms: i64) -> Result<String, StoreError> {
-        self.skip_row_if(id, reason, 1, now_ms, "state = 'scheduled' AND ended_at_ms IS NULL")
+        self.skip_row_if(id, reason, 1, now_ms, "state = 'scheduled' AND ended_at_ms IS NULL AND reason <> ''")
     }
 
     /// The skip, when the row meets `only`: checked and written under one write lock.
