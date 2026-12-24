@@ -277,6 +277,7 @@ mod tests {
     fn an_agent_with_no_known_state_still_gets_the_note() {
         use super::super::app_api::agent_attach::{DESIRED_RUNNING, DESIRED_STOPPED, META_DESIRED};
         let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
         let register = |name: &str, desired: &str| {
             let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
             block.meta.insert(META_DESIRED.to_string(), json!(desired));
