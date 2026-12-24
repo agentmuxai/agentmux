@@ -204,11 +204,13 @@ fn drop_unrestored(node: &mut LayoutNode) -> bool {
         node.children.retain_mut(drop_unrestored);
         return !node.children.is_empty();
     };
+    // Where the visible tab stood among those that came back: the tab now there is shown, else the one before it.
+    let at = data.block_stack.iter().take_while(|id| **id != data.block_id).filter(|id| placeholder_idx(id).is_none()).count();
     data.block_stack.retain(|id| placeholder_idx(id).is_none());
     if placeholder_idx(&data.block_id).is_some() {
-        let Some(next) = data.block_stack.first() else { return false };
+        let Some(next) = crate::backend::layout::next_visible_member(&data.block_stack, at, |_| true) else { return false };
         data.block_id = next.clone();
-        data.active_block_id = next.clone();
+        data.active_block_id = next;
     }
     true
 }
@@ -1316,6 +1318,24 @@ mod tests {
 
     /// A pane that can't be recreated (a browser profile that is gone) leaves the layout: the panes saved after it
     /// keep their own places, and a magnify that named it is dropped.
+    #[test]
+    fn a_missing_visible_tab_gives_way_to_its_right_hand_neighbour() {
+        let missing = placeholder(2);
+        let mut pane = LayoutNode {
+            id: "p".into(),
+            data: Some(agentmux_common::LayoutNodeData {
+                block_id: missing.clone(),
+                active_block_id: missing.clone(),
+                block_stack: vec![placeholder(0), "b".into(), missing, "d".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(drop_unrestored(&mut pane));
+        let data = pane.data.unwrap();
+        assert_eq!((data.block_id.as_str(), data.active_block_id.as_str()), ("d", "d"));
+    }
+
     #[tokio::test]
     async fn a_pane_that_cannot_come_back_does_not_shift_the_panes_after_it() {
         let state = test_state();
