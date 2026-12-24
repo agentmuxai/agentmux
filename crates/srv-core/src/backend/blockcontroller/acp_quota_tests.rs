@@ -367,6 +367,22 @@ async fn a_short_reply_that_quotes_the_refusal_is_not_a_failure() {
     }
 }
 
+/// A harness marks its error line: the refusal behind the mark is still one. A quoted one is not.
+#[test]
+fn a_refusal_behind_a_warning_sign_is_still_one() {
+    use crate::agents::failure::leads_with_route_refusal;
+    for said in [
+        "\u{26A0}\u{FE0F} HTTP 401: the model gateway needs the agent's gateway token",
+        "\u{274C} API Error: 403 {\"message\":\"Bedrock refused the request\"}",
+        "Non-retryable error: HTTP 401: this gateway token is not current",
+    ] {
+        assert!(leads_with_route_refusal(said), "{said}");
+    }
+    for said in ["> \u{26A0} HTTP 401: this gateway token is not current", "\"Bedrock refused\" is what it said"] {
+        assert!(!leads_with_route_refusal(said), "{said}");
+    }
+}
+
 /// The words of one turn do not carry into the next.
 #[tokio::test]
 async fn the_reply_of_one_turn_is_not_the_next_ones() {
