@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, test } from "vitest";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
-import { lastUserMessage } from "./offline/failed-turn";
+import { retryMessage } from "./offline/failed-turn";
 import { ClaudeCodeStreamParser } from "./stream-parser";
 import type { DocumentNode, JektMessageNode, SystemNoteNode, UserMessageEvent, UserMessageNode } from "../../agent-model/types";
 
@@ -71,7 +71,8 @@ describe("a record whose origin srv signed", () => {
         expect(nodes).toHaveLength(1);
         expect(nodes[0]).toMatchObject({ type: "user_message", message: startup, isStartup: true, system: true });
         // So a Retry re-sends it as AgentMux's own message, not the person's.
-        expect(lastUserMessage(nodes)).toEqual({ text: startup, system: true });
+        const own = { rowId: nodes[0].id, text: startup, system: true };
+        expect(retryMessage(nodes, own)).toEqual({ text: startup, system: true });
         // Another system note is still a note, and only the system's own mark makes the setup line.
         expect((await typed({ kind: "system" }, "[AgentMux] hello"))[0].type).toBe("system_note");
         expect(humanNodes(await typed({ kind: "service", from: "cron" }, startup))).toHaveLength(0);
