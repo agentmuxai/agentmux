@@ -288,7 +288,7 @@ fn stem_is_ours(kind: Kind, stem: &str) -> bool {
 }
 
 /// Total size of the files under `dir`, never following a symlink.
-fn dir_size(dir: &Path) -> u64 {
+pub(crate) fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
