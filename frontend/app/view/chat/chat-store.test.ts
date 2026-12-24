@@ -68,6 +68,48 @@ describe("the chat store", () => {
         expect(hasOlder("gen")).toBe(false);
     });
 
+    it("keeps the older messages when a conversation is opened while a reconnect is still reading it", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            if (q.before) await held;
+            return page;
+        };
+        for (const run of reconnect) run();
+        const opened = loadMessages("gen");
+        await settle();
+        answer();
+        await opened;
+        await settle();
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
+    it("takes nothing from a read that a later reconnect has replaced", async () => {
+        await loadMessages("gen");
+        const real = fake.read;
+        const answers: (() => void)[] = [];
+        fake.read = async (q) => {
+            const page = await real(q);
+            await new Promise<void>((r) => answers.push(r));
+            return page;
+        };
+        for (const run of reconnect) run();
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), { id: "01J99999999", conversation: "gen", author: ann, body: "between", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() }]);
+        for (const run of reconnect) run();
+        await settle();
+        for (const answer of answers) {
+            answer();
+            await settle();
+        }
+        expect(messagesOf("gen").map((m) => m.body)).toContain("between");
+    });
+
     it("reads what was posted while the connection was down, without the pane closing", async () => {
         await loadMessages("gen");
         // Stored by srv, but its event never reached this window.

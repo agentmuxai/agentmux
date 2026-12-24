@@ -49,6 +49,10 @@ const stale = new Set<string>();
 const rejoin = new Set<string>();
 /** How often the last pane has closed: a read that was under way through one is stale too. */
 let closes = 0;
+/** Moves at a reconnect and when the last pane closes: a read started before is not the one to wait for. */
+let epoch = 0;
+/** The read of each conversation that is under way. */
+const reading = new Map<string, { epoch: number; done: Promise<void> }>();
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
 let stopReconnect: (() => void) | null = null;
@@ -182,6 +186,7 @@ function onChanged(event: ChatChanged): void {
 /** The websocket came back: what was pushed while it was down is lost, so the list and the cached messages are read again. */
 function catchUp(): void {
     void refresh();
+    epoch += 1;
     for (const conversation of Object.keys(messages())) {
         stale.add(conversation);
         rejoin.add(conversation);
@@ -205,6 +210,7 @@ export function retainChat(): () => void {
         stopWatch = onChatClientChange(() => {
             // A different client: what was read from the old one is not this one's.
             stale.clear();
+            reading.clear();
             batch(() => {
                 setMessages({});
                 setMore({});
@@ -227,6 +233,7 @@ export function retainChat(): () => void {
             for (const conversation of Object.keys(messages())) stale.add(conversation);
             rejoin.clear();
             closes += 1;
+            epoch += 1;
             // The list's counts go out of date too. A pane opened later waits for the list as it is then: a timeline
             // reads its unread count as it opens, and an old count of none would open it at the end and mark all read.
             generation += 1;
@@ -261,12 +268,27 @@ async function readNewest(c: ChatClient, conversation: string, until: string | u
 }
 
 /** Reads the newest page of a conversation if none has been read, or none since the last pane closed. */
-export async function loadMessages(conversation: string): Promise<void> {
+export function loadMessages(conversation: string): Promise<void> {
+    const under = reading.get(conversation);
+    // One read at a time: a second, shallower one would end first and drop the older messages this one is bringing.
+    if (under?.epoch === epoch) return under.done;
+    const mine = { epoch, done: Promise.resolve() };
+    reading.set(conversation, mine);
+    mine.done = readConversation(conversation, mine).finally(() => {
+        if (reading.get(conversation) === mine) reading.delete(conversation);
+    });
+    return mine.done;
+}
+
+async function readConversation(conversation: string, mine: { done: Promise<void> }): Promise<void> {
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
     const until = rejoin.delete(conversation) ? messages()[conversation]?.find((m) => !isLocalOnly(m))?.id : undefined;
     const { page, older } = await readNewest(c, conversation, until);
+    const latest = reading.get(conversation);
+    // A later read replaced this one: what that one brings is what there is.
+    if (latest !== mine) return latest?.done;
     const again = stale.delete(conversation);
     batch(() => {
         setMessages((all) => {
@@ -493,6 +515,7 @@ export function resetChatStore(): void {
     generation += 1;
     stale.clear();
     rejoin.clear();
+    reading.clear();
     clearTimeout(jumpTimer);
     batch(() => {
         setJump(null);
