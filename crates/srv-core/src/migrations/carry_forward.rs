@@ -416,12 +416,17 @@ fn carry_viewer_certificate(from: &Path, to: &Path) {
 /// turn into "no record of the move" while the archive stays behind in a folder nobody reads.
 const DATA_ROOT_DIRS: [&str; 2] = ["move-journals", "move-archives"];
 
+/// In a version's `data/db/`: what [`carry_data_root_dirs`] carried, one `<sha256> <folder>/<file>` a line. A copy may
+/// be gone by the time its original is retired (a move resumed or brought back deletes it), so this is what tells.
+const CARRIED_FILES: &str = "carried-files";
+
 /// Copies the files of [`DATA_ROOT_DIRS`] from the data root of `source` into the one of `db_dir`, owner-only. The older
 /// version's files stay where they are until this version's data is prepared ([`retire_carried_dirs`]), so an update that
 /// fails or is undone at any moment loses nothing. A file the new version already has stays, unless the older version has
 /// changed it since it was copied; one that cannot be copied is logged. Best-effort.
 fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
     let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+    let mut carried = String::new();
     for name in DATA_ROOT_DIRS {
         let (src_dir, dst_dir) = (from.join(name), to.join(name));
         let Ok(entries) = std::fs::read_dir(&src_dir) else { continue };
@@ -432,13 +437,38 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
         for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
             let (src, dst) = (entry.path(), dst_dir.join(entry.file_name()));
             if dst.exists() && !changed_after(&src, &dst) {
+                // Carried by a start that was cut short, or this version's own file under the same name.
+                if !same_bytes(&src, &dst) {
+                    continue;
+                }
+            } else if let Err(e) = copy_private(&src, &dst) {
+                tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder");
                 continue;
             }
-            if let Err(e) = copy_private(&src, &dst) {
-                tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder");
+            if let Some(digest) = digest_of(&dst) {
+                carried.push_str(&carried_line(&digest, name, &entry.file_name()));
+                carried.push('\n');
             }
         }
     }
+    // Without the record the originals stay, which loses nothing.
+    if let Err(e) = std::fs::write(db_dir.join(CARRIED_FILES), carried) {
+        tracing::warn!(error = %e, "carry-forward: couldn't record what was carried; the older version keeps its files");
+    }
+}
+
+/// A line of [`CARRIED_FILES`].
+fn carried_line(digest: &str, folder: &str, file: &std::ffi::OsStr) -> String {
+    format!("{digest} {folder}/{}", file.to_string_lossy())
+}
+
+/// The SHA-256 of a file's content, read a piece at a time: an archive can be gigabytes.
+fn digest_of(path: &Path) -> Option<String> {
+    use sha2::Digest as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = sha2::Sha256::new();
+    std::io::copy(&mut file, &mut hasher).ok()?;
+    Some(hex::encode(hasher.finalize()))
 }
 
 /// Whether `a` was written after `b`; `false` when either cannot be asked.
@@ -449,16 +479,19 @@ fn changed_after(a: &Path, b: &Path) -> bool {
 
 /// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
 /// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
-/// a file this version holds with the same bytes goes.
+/// a file that was carried and is still as it was then goes, whether or not this version still has its copy.
 fn retire_carried_dirs(data_dir: &Path) {
     let Some(from) = carried_from(&data_dir.join("db")).filter(|from| from != PRE_VERSIONING) else { return };
     let Some(versions) = data_dir.parent().and_then(Path::parent) else { return };
     let older = versions.join(from).join("data");
+    let Ok(carried) = std::fs::read_to_string(data_dir.join("db").join(CARRIED_FILES)) else { return };
+    let carried: std::collections::HashSet<&str> = carried.lines().collect();
     for name in DATA_ROOT_DIRS {
-        let Ok(entries) = std::fs::read_dir(data_dir.join(name)) else { continue };
+        let Ok(entries) = std::fs::read_dir(older.join(name)) else { continue };
         for entry in entries.flatten() {
-            let src = older.join(name).join(entry.file_name());
-            if same_bytes(&src, &entry.path()) {
+            let src = entry.path();
+            let Some(digest) = digest_of(&src) else { continue };
+            if carried.contains(carried_line(&digest, name, &entry.file_name()).as_str()) {
                 let _ = std::fs::remove_file(src);
             }
         }
@@ -808,6 +841,45 @@ mod tests {
             assert_eq!(std::fs::metadata(new_data.join("move-archives")).unwrap().permissions().mode() & 0o077, 0, "owner-only folder");
             assert_eq!(std::fs::metadata(new_data.join("move-archives").join("worker-5.abf")).unwrap().permissions().mode() & 0o077, 0, "owner-only file");
         }
+    }
+
+    #[test]
+    fn a_carried_move_the_new_version_has_already_removed_still_leaves_the_older_versions_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        let journal = ("move-journals", "agent-1.json");
+        let carried = ("move-archives", "worker-5.abf");
+        let own = ("move-archives", "worker-6.abf");
+        let rewritten = ("move-archives", "worker-7.abf");
+        let write = |data: &Path, (dir, file): (&str, &str), body: &str| {
+            std::fs::create_dir_all(data.join(dir)).unwrap();
+            std::fs::write(data.join(dir).join(file), body).unwrap();
+        };
+        for file in [journal, carried, own, rewritten] {
+            write(&old_data, file, "as it was");
+        }
+        write(&new_data, own, "this version's");
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+        // The moves are resumed while the copy is provisional: this version's copies go.
+        for (dir, file) in [journal, carried, rewritten] {
+            std::fs::remove_file(new_data.join(dir).join(file)).unwrap();
+        }
+        write(&old_data, rewritten, "written since");
+        let later = ("move-archives", "worker-8.abf");
+        write(&old_data, later, "made since");
+        confirm_copy(&new_data);
+
+        let there = |(dir, file): (&str, &str)| old_data.join(dir).join(file).exists();
+        assert!(!there(journal) && !there(carried), "what was carried leaves, though the copy is gone");
+        assert!(there(own), "a file that was never carried stays");
+        assert!(there(rewritten), "one the older version has written since stays");
+        assert!(there(later), "one made since the copy stays");
     }
 
     /// The older version's database is written to, after the copy was made.
