@@ -496,3 +496,19 @@ fn a_delivered_key_is_kept_only_when_a_member_signed_it_for_this_machine_and_it_
     assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &ans)), 1);
     assert_eq!(b.open(&after).as_deref(), Some(&b"after the removal"[..]));
 }
+
+#[test]
+fn a_recovery_member_is_given_the_keys_though_it_has_no_signing_key() {
+    let secret = [9u8; 32];
+    let box_key = curve25519_dalek::montgomery::MontgomeryPoint::mul_base_clamped(secret).to_bytes();
+    let recovery = Subject::recovery(&box_key, "sealed");
+    let key = seal::generate_key().unwrap();
+    let sealed = keys::seal_to(&key, C, 0, "", &recovery).unwrap();
+    assert_eq!(*keys::open_recovery(&sealed, secret, C, 0, "").unwrap(), *key);
+    assert!(keys::open_recovery(&sealed, [8; 32], C, 0, "").is_none(), "nobody else opens it");
+    assert!(keys::open_recovery(&sealed, secret, C, 1, "").is_none(), "nor at another epoch");
+
+    let mut a = n(1);
+    a.found("kanban", Policy::Approve);
+    assert_eq!(a.with(|ctx| ctx.keys.keys_for(C, &recovery)).len(), 1);
+}
