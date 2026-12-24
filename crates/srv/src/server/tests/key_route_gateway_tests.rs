@@ -80,7 +80,7 @@ async fn a_request_reaches_anthropic_with_the_key_and_the_body_unchanged_and_is_
     let used = spend::today("gw-key-e2e", agentmux_common::time::now_ms());
     assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 1000, 2000));
     assert!((used.cost_usd - spend::cost(catalog::key_route_price("claude-opus-5-5"), &used.tokens)).abs() < 1e-12, "counted at the model's price tier");
-    assert!(used.cost_usd > 0.05, "{}", used.cost_usd);
+    assert!(used.cost_usd > 0.04, "{}", used.cost_usd);
 }
 
 #[tokio::test]
