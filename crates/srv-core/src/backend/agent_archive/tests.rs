@@ -283,6 +283,7 @@ fn definition() -> PortableDefinition {
         cli_source: None,
         soul: None,
         agentmd: None,
+        left_out: None,
         source_os: "windows".into(),
     }
 }

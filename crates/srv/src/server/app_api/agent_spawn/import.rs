@@ -140,12 +140,12 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
     let headline = format!("{} is importing an agent, {}", one_line(&leader.def.name, 60), one_line(&plan.name, 60));
     let body = format!(
-        "From an archive ({}) {}. It adds {} memory files and {} conversations ({} MiB) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
+        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
         one_line(&loaded.manifest.source.os, 12),
         origin_line(&plan, &loaded),
-        plan.memory.len(),
-        plan.conversations(),
-        (size >> 20).max(1),
+        counted(plan.memory.len(), "memory file"),
+        counted(plan.conversations(), "conversation"),
+        size_words(size),
         one_line(&plan.name, 60),
     ) + &plan.route_line;
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
@@ -312,12 +312,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             definition.harness
         ));
     }
-    if !definition.parent_id.is_empty() {
-        warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
-    }
-    if definition.seat.as_ref().is_some_and(|s| s.lead.is_some() || !s.also_leads.is_empty()) {
-        warnings.push("its seat's lead and further leads are not carried: a lead is another agent, who may not be here".to_string());
-    }
+    warnings.extend(left_behind(definition));
 
     let mut memory = Vec::new();
     let mut sessions = Vec::new();
@@ -479,6 +474,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         app_version: loaded.manifest.source.app_version.clone(),
         signature: origin_line(&plan, loaded),
         dropped: loaded.parsed.dropped.clone(),
+        left_out: loaded.parsed.definition.left_out.and_then(|left| left.words()),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
     };
@@ -646,9 +642,41 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
     out
 }
 
+/// What the agent had that does not come with it, a sentence each.
+fn left_behind(definition: &PortableDefinition) -> Vec<String> {
+    let mut said = Vec::new();
+    if !definition.parent_id.is_empty() {
+        said.push("it was a fork or a worker of another agent; that link is not carried".to_string());
+    }
+    if definition.seat.as_ref().is_some_and(|s| s.lead.is_some() || !s.also_leads.is_empty()) {
+        said.push("its seat's lead and further leads are not carried: a lead is another agent, who may not be here".to_string());
+    }
+    if let Some(what) = definition.left_out.and_then(|left| left.words()) {
+        said.push(format!("it had {what}, which the file does not hold: add them again here"));
+    }
+    said
+}
+
+/// "1 memory file", "3 conversations".
+fn counted(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A size as a person reads it: in KiB below a MiB.
+fn size_words(bytes: u64) -> String {
+    if bytes < 1 << 20 {
+        format!("{} KiB", (bytes >> 10).max(1))
+    } else {
+        format!("{} MiB", bytes >> 20)
+    }
+}
+
 #[cfg(test)]
 #[path = "import/cli_source_tests.rs"]
 mod cli_source_tests;
+#[cfg(test)]
+#[path = "import/left_out_tests.rs"]
+mod left_out_tests;
 #[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;

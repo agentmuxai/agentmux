@@ -1,0 +1,53 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What an archive does not hold is said on the computer the agent arrives on, not only where it was exported.
+
+use super::cli_source_tests::archive_of;
+use super::*;
+use crate::backend::storage::agents::test_agent_def;
+use crate::server::tests::test_state;
+
+#[tokio::test]
+async fn the_importing_computer_is_told_what_the_file_does_not_hold() {
+    let source = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let mut def = test_agent_def("agent-with-a-set", "Reader", "claude", "host", 1, "");
+    source.mstore.agent_def_insert(&mut def).unwrap();
+    source.mstore.agent_bundles_set(&def.id, &["b1".to_string()]).unwrap();
+    let (path, _) = archive_of(&source, &def, dir.path());
+
+    let dest = test_state();
+    let loaded = load(&path).unwrap();
+    let plan = make_plan_on(&dest, &loaded, Mode::Copy, None, &Where::native(), false).map_err(|e| e.message).unwrap();
+    let said = |warnings: &[String]| warnings.iter().any(|w| w.contains("1 picked instruction set") && w.contains("add them again here"));
+    assert!(said(&plan.warnings), "{:?}", plan.warnings);
+    let answer = report(&loaded, &plan, true, None);
+    assert!(said(&serde_json::from_value::<Vec<String>>(answer["warnings"].clone()).unwrap()), "{answer}");
+}
+
+#[test]
+fn a_size_and_a_count_read_as_a_person_says_them() {
+    assert_eq!(counted(1, "conversation"), "1 conversation");
+    assert_eq!(counted(3, "memory file"), "3 memory files");
+    assert_eq!(size_words(11 * 1024), "11 KiB");
+    assert_eq!(size_words(0), "1 KiB");
+    assert_eq!(size_words(5 << 20), "5 MiB");
+}
+
+#[test]
+fn the_arrival_note_says_what_did_not_come() {
+    let facts = NoteFacts {
+        name: "Reader".into(),
+        host_hint: String::new(),
+        os: "linux".into(),
+        app_version: "0.0.0".into(),
+        signature: "not signed".into(),
+        dropped: Vec::new(),
+        left_out: Some("1 skill".into()),
+        memory_files: 0,
+        sessions: 0,
+    };
+    let note = place::arrival_note(&facts);
+    assert!(note.contains("It also had 1 skill, which did not come."), "{note}");
+}

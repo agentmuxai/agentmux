@@ -279,4 +279,6 @@ fn an_agents_own_instructions_travel_and_what_does_not_is_named() {
     assert_eq!(parsed.definition.agentmd.as_deref(), Some("always use pnpm"));
     assert!(parsed.dropped.is_empty(), "{:?}", parsed.dropped);
     assert!(report.warnings.iter().any(|w| w.contains("1 picked instruction set")), "{:?}", report.warnings);
+    // The file says so too, for the computer it arrives on.
+    assert_eq!(parsed.definition.left_out.and_then(|left| left.words()).as_deref(), Some("1 picked instruction set"));
 }

@@ -11,7 +11,7 @@ use std::io::{Seek, Write};
 
 use serde_json::Value;
 
-use super::definition::{PortableDefinition, RouteChoice};
+use super::definition::{LeftOut, PortableDefinition, RouteChoice};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
@@ -151,12 +151,13 @@ fn add_instructions(portable: &mut PortableDefinition, def: &AgentDefinition, in
             }
         }
     }
-    let count = |n: usize, one: &str| (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }));
-    let skills = inputs.mstore.agent_skill_list(&def.id).map_or(0, |s| s.len());
-    let sets = inputs.mstore.agent_bundle_ids(&def.id).map_or(0, |s| s.len());
-    let left: Vec<String> = [count(skills, "skill"), count(sets, "picked instruction set")].into_iter().flatten().collect();
-    if !left.is_empty() {
-        warnings.push(format!("not carried: its {}; add them again where it arrives", left.join(" and ")));
+    let left = LeftOut {
+        skills: inputs.mstore.agent_skill_list(&def.id).map_or(0, |s| s.len()),
+        instruction_sets: inputs.mstore.agent_bundle_ids(&def.id).map_or(0, |s| s.len()),
+    };
+    if let Some(what) = left.words() {
+        warnings.push(format!("not carried: its {what}; add them again where it arrives"));
+        portable.left_out = Some(left);
     }
 }
 

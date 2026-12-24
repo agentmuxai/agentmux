@@ -24,6 +24,23 @@ pub struct RouteChoice {
     pub model: String,
 }
 
+/// What the agent had that the file does not hold, so the computer it arrives on can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeftOut {
+    pub skills: usize,
+    pub instruction_sets: usize,
+}
+
+impl LeftOut {
+    /// "1 skill and 2 picked instruction sets"; `None` when nothing was left out.
+    pub fn words(&self) -> Option<String> {
+        let count = |n: usize, one: &str| (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }));
+        let left: Vec<String> = [count(self.skills, "skill"), count(self.instruction_sets, "picked instruction set")].into_iter().flatten().collect();
+        (!left.is_empty()).then(|| left.join(" and "))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortableDefinition {
@@ -55,6 +72,8 @@ pub struct PortableDefinition {
     pub soul: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agentmd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
     /// The kind of computer it was exported from (`windows`, `linux`, `macos`), for the arrival note: the paths in the
     /// conversation refer to it.
     pub source_os: String,
@@ -80,6 +99,7 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "cli_source",
     "soul",
     "agentmd",
+    "left_out",
     "source_os",
 ];
 
@@ -134,6 +154,7 @@ impl PortableDefinition {
             // Read and cleaned by the builder too.
             soul: None,
             agentmd: None,
+            left_out: None,
             source_os: std::env::consts::OS.to_string(),
         }
     }
