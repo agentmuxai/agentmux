@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::session_windows::settle_floating_windows;
 use super::window::handle_window_service;
 use super::window_create::handle_create_window;
-use crate::backend::obj::{Client, Tab, Window, Workspace};
+use crate::backend::obj::{Block, Client, Tab, Window, Workspace};
 use crate::backend::service::WebCallType;
 use crate::server::tests::test_state;
 use crate::server::AppState;
@@ -45,9 +45,23 @@ fn clear_panes(state: &AppState, workspace_id: &str) {
     }
 }
 
+/// Makes the pane of `workspace_id`'s first tab a `view`.
+fn set_view(state: &AppState, workspace_id: &str, view: &str) {
+    let ws = state.mstore.get::<Workspace>(workspace_id).unwrap().unwrap();
+    let tab = state.mstore.get::<Tab>(&ws.tabids[0]).unwrap().unwrap();
+    let mut block = state.mstore.get::<Block>(&tab.blockids[0]).unwrap().unwrap();
+    block.meta.insert("view".to_string(), json!(view));
+    state.mstore.update(&mut block).unwrap();
+}
+
 /// A window made through the service, with one pane in a tab called `name`.
 async fn window(state: &AppState, name: &str) -> Window {
-    let ret = handle_create_window(state, &call("CreateWindow", vec![Value::Null, json!("")])).await;
+    labelled_window(state, name, name).await
+}
+
+/// The same, for a window the host labels `label`.
+async fn labelled_window(state: &AppState, name: &str, label: &str) -> Window {
+    let ret = handle_create_window(state, &call("CreateWindow", vec![Value::Null, json!(""), json!(label)])).await;
     assert!(ret.success, "CreateWindow failed: {:?}", ret.error);
     let win: Window = serde_json::from_value(ret.data.unwrap()).unwrap();
     let ws = state.mstore.get::<Workspace>(&win.workspaceid).unwrap().unwrap();
@@ -60,11 +74,15 @@ async fn window(state: &AppState, name: &str) -> Window {
     win
 }
 
-/// The same, marked as the tear-off marks a floating pane's window.
+/// A floating pane's window as a pooled one ends up: labelled `floating-…`, its row saying a full window, and its
+/// workspace marked by the tear-off.
 async fn floating(state: &AppState, name: &str) -> Window {
-    let win = window(state, name).await;
+    let win = labelled_window(state, name, &format!("floating-{name}")).await;
     super::pin::mark_floating_window(state, &win.workspaceid).await;
-    win
+    let mut row = state.mstore.get::<Window>(&win.oid).unwrap().unwrap();
+    row.kind = Some("full_instance".to_string());
+    state.mstore.update(&mut row).unwrap();
+    row
 }
 
 fn record_tab_name(state: &AppState) -> Option<String> {
@@ -105,6 +123,30 @@ async fn a_floating_panes_close_never_becomes_the_session() {
     assert_eq!(record_tab_name(&state).as_deref(), Some("real"), "a floating pane does not replace it");
 }
 
+/// No slow machine needed: a pane floats, the person closes the main window with its X, and AgentMux ends. The next
+/// start shows the main window's panes, whether or not the floating window's close reached srv.
+#[tokio::test]
+async fn closing_the_main_window_while_a_pane_floats_keeps_the_main_windows_panes() {
+    for floating_close_arrives in [true, false] {
+        let state = test_state();
+        let bootstrap = client(&state).windowids[0].clone();
+        close(&state, &bootstrap).await;
+        let main = labelled_window(&state, "real", "main").await;
+        // The default panes with no agent chosen: nothing `keep_workspace` keeps, so only the record brings them back.
+        set_view(&state, &main.workspaceid, "sysinfo");
+        let pane = floating(&state, "floated").await;
+
+        close(&state, &main.oid).await;
+        if floating_close_arrives {
+            close(&state, &pane.oid).await;
+        }
+
+        settle_floating_windows(&state.mstore);
+        assert!(client(&state).windowids.is_empty(), "the next start restores the session ({floating_close_arrives})");
+        assert_eq!(record_tab_name(&state).as_deref(), Some("real"), "which is the main window ({floating_close_arrives})");
+    }
+}
+
 #[tokio::test]
 async fn a_cold_start_never_gives_a_floating_row_the_first_window() {
     let state = test_state();
@@ -116,7 +158,7 @@ async fn a_cold_start_never_gives_a_floating_row_the_first_window() {
     settle_floating_windows(&state.mstore);
     assert_eq!(client(&state).windowids, vec![main.oid.clone(), pane.oid.clone()]);
 
-    // Alone, with the real window to bring back, it is forgotten and its pane is kept.
+    // Alone, with something to bring back, it is forgotten and its pane is kept.
     list_windows(&state, &[&pane.oid]);
     settle_floating_windows(&state.mstore);
     assert!(client(&state).windowids.is_empty(), "the first window restores the session");
@@ -130,6 +172,11 @@ async fn a_cold_start_forgets_an_empty_floating_row() {
     let main = window(&state, "real").await;
     let pane = floating(&state, "floating").await;
     clear_panes(&state, &pane.workspaceid);
+    // A row that lost its label and kind is still known by the tear-off's mark.
+    let mut row = state.mstore.get::<Window>(&pane.oid).unwrap().unwrap();
+    row.meta.remove("host:label");
+    row.kind = None;
+    state.mstore.update(&mut row).unwrap();
     list_windows(&state, &[&main.oid, &pane.oid]);
 
     settle_floating_windows(&state.mstore);

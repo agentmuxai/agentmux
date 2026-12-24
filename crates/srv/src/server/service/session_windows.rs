@@ -131,9 +131,13 @@ pub(crate) fn window_name(w: &Window) -> Option<String> {
 /// window within seconds, and one that stalls longer than this was abandoned.
 const QUIT_RECORD_KEPT_FOR_MS: i64 = 120_000;
 
-/// Whether `w` is a floating pane's window: the tear-off marked its workspace. The row's own `kind` is not enough,
-/// as a slow srv can lose that write; a floating workspace opened again as a full window says so there.
+/// Whether `w` is a floating pane's window. The host labels those `floating-…`, pooled ones too. The row's `kind`
+/// does not tell: a pooled floating window registers as a full one. A row with no label falls back to the tear-off's
+/// mark on its workspace, unless it says it is a full window.
 pub(crate) fn is_floating_window(store: &Store, w: &Window) -> bool {
+    if let Some(label) = w.meta.get("host:label").and_then(|v| v.as_str()) {
+        return label.starts_with("floating-");
+    }
     w.kind.as_deref() != Some("full_instance")
         && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some_and(|ws| {
             ws.meta.get(super::pin::FLOATING_WORKSPACE_META).and_then(|v| v.as_bool()) == Some(true)
@@ -150,8 +154,9 @@ pub(crate) fn lists_a_main_window(store: &Store) -> bool {
 
 /// At a cold start, before anything reads the windows, for the floating panes' rows still listed: each is a pane
 /// that was open when AgentMux stopped, or one whose close never reached srv. Such a row is never to be the first
-/// window. One with no pane is forgotten. When no other window is listed and there are other panes to bring back,
-/// all are forgotten and their tabs kept, so the first window restores the session. Those that stay go last.
+/// window. One with no pane is forgotten. When no other window is listed and there is something to bring back (a
+/// saved session record, or panes of another window), all are forgotten and their tabs kept, so the first window
+/// restores the session. Those that stay go last.
 /// Not for a srv the launcher restarted: its floating panes are on screen. Returns how many it forgot.
 pub(crate) fn settle_floating_windows(store: &Store) -> usize {
     let Some(mut client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
@@ -165,8 +170,10 @@ pub(crate) fn settle_floating_windows(store: &Store) -> usize {
     }
     let empty = |ws: &str| super::window_close::store_block_ids(store, ws).is_empty();
     let floating_ws: std::collections::HashSet<String> = floating.iter().filter_map(row).map(|w| w.workspaceid).collect();
+    // The record counts on its own: a main window of untouched default panes is deleted when it closes.
+    let other_panes = || store.get_all::<Workspace>().unwrap_or_default().iter().any(|ws| !floating_ws.contains(&ws.oid) && !empty(&ws.oid));
     let alone = kept.iter().all(|id| row(id).is_none())
-        && store.get_all::<Workspace>().unwrap_or_default().iter().any(|ws| !floating_ws.contains(&ws.oid) && !empty(&ws.oid));
+        && (super::session_restore::load_last_session_snapshot(store).is_some() || other_panes());
     let mut forgot = 0;
     for id in floating {
         let Some(w) = row(&id) else { continue };
@@ -206,7 +213,7 @@ pub(crate) fn live_windows(store: &Store) -> Vec<(Window, String)> {
         .windowids
         .iter()
         .filter_map(|id| store.get::<Window>(id).ok().flatten())
-        .filter(|w| w.kind.as_deref() != Some("subwindow") && !is_floating_window(store, w))
+        .filter(|w| w.kind.as_deref() != Some("subwindow"))
         .filter(|w| store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some())
         .filter(|w| seen.insert(w.workspaceid.clone()))
         .map(|w| {
