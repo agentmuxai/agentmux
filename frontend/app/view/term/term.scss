@@ -67,6 +67,9 @@
         zoom: var(--pane-zoom, 1);
         container-type: inline-size;
         flex-wrap: wrap;
+        // A short pane: the notice stops at its top edge and scrolls, so its label and Retry stay reachable.
+        max-height: calc(100% - 2 * var(--space-2));
+        overflow-y: auto;
 
         // A long message must not take a row by its length: only the narrow case moves it.
         .ui-notice-body {

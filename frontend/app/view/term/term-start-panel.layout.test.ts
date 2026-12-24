@@ -20,24 +20,24 @@ const css = [
     sheet("term.scss"),
 ].join("\n");
 const TOKENS = `:root{--space-1:4px;--space-1-5:6px;--space-2:8px;--text-xs:11px;--z-xterm-overlay:5}
-body{margin:0;font:11px monospace}.view-term{position:relative;height:400px}`;
+body{margin:0;font:11px monospace}.view-term{position:relative}`;
 const MEASURE = `
 const out = {};
 for (const pane of document.querySelectorAll("[data-case]")) {
   const box = (s) => { const r = pane.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }; }; // perf:allow-layout-read — measured once in the test's own browser
   const panel = pane.querySelector(".term-start-panel");
-  out[pane.dataset.case] = { view: box(".term-start-panel").left - pane.getBoundingClientRect().left, fits: panel.scrollWidth <= panel.clientWidth + 1, panel: box(".term-start-panel"), head: box(".prompt-frame__head"), body: box(".ui-notice-body"), actions: box(".ui-notice-actions") }; // perf:allow-layout-read — measured once in the test's own browser
+  out[pane.dataset.case] = { top: panel.getBoundingClientRect().top - pane.getBoundingClientRect().top, scrolls: panel.scrollHeight > panel.clientHeight + 1, view: box(".term-start-panel").left - pane.getBoundingClientRect().left, fits: panel.scrollWidth <= panel.clientWidth + 1, panel: box(".term-start-panel"), head: box(".prompt-frame__head"), body: box(".ui-notice-body"), actions: box(".ui-notice-actions") }; // perf:allow-layout-read — measured once in the test's own browser
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
 `;
 const MESSAGE = `The terminal couldn't start: failed to spawn command: /var/folders/xx/${"a".repeat(40)}/not-executable`;
-const pane = (name: string, width: number, zoom = 1) =>
-    `<div data-case="${name}" class="view-term" style="width:${width}px;--pane-zoom:${zoom}"><div class="ui-notice ui-notice--danger term-start-panel" data-prompt-class="blocked">` +
+const pane = (name: string, width: number, zoom = 1, height = 400) =>
+    `<div data-case="${name}" class="view-term" style="width:${width}px;height:${height}px;--pane-zoom:${zoom}"><div class="ui-notice ui-notice--danger term-start-panel" data-prompt-class="blocked">` +
     `<div class="prompt-frame__head prompt-frame__head--inline"><i></i><span class="prompt-frame__label">Not started</span></div>` +
     `<div class="ui-notice-body">${MESSAGE}</div><div class="ui-notice-actions"><button type="button">Retry</button></div></div></div>`;
 
 type Box = { top: number; bottom: number; left: number; right: number; width: number };
-type Measured = Record<"panel" | "head" | "body" | "actions", Box> & { view: number; fits: boolean };
+type Measured = Record<"panel" | "head" | "body" | "actions", Box> & { view: number; fits: boolean; top: number; scrolls: boolean };
 
 describe.skipIf(!BROWSER)("the start notice's layout", () => {
     it("gives the message its own row when narrow, and keeps one line of parts when wide", async () => {
@@ -74,5 +74,17 @@ describe.skipIf(!BROWSER)("the start notice's layout", () => {
         const { head, body, actions } = r.narrow200;
         expect(body.top).toBeGreaterThanOrEqual(Math.max(head.bottom, actions.bottom) - 1);
         expect(r.wide200.body.left).toBeGreaterThanOrEqual(r.wide200.head.right);
+    });
+
+    it("stays inside a short pane and scrolls, with the label and Retry in view", async () => {
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${pane("short", 302, 2, 317)}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+        const { short } = await measureInBrowser<Record<"short", Measured>>(BROWSER!, html, { width: 800, height: 900 });
+
+        expect(short.top).toBeGreaterThanOrEqual(0);
+        expect(short.scrolls).toBe(true);
+        for (const part of [short.head, short.actions]) {
+            expect(part.top).toBeGreaterThanOrEqual(short.panel.top);
+            expect(part.bottom).toBeLessThanOrEqual(short.panel.bottom);
+        }
     });
 });
