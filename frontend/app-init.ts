@@ -68,6 +68,7 @@ import {
     replacedWindow,
 } from "@/app/init/reload-window-id";
 import { isHostApp } from "@/app/init/host-detect";
+import { dropUnsavedText } from "@/app/view/editor/editor-unsaved-text";
 import { failStartup, showStartupError, StartupFailureHandled } from "@/app/init/error-display";
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
 import { withTimeout } from "@/app/init/timeout";
@@ -548,6 +549,12 @@ export function initApp(): Promise<void> {
     return (initAppOnce ??= initAppInner());
 }
 
+/** Whatever window this renderer was before, it is about to be another. */
+function forgetThisWindow(): void {
+    forgetWindowId();
+    dropUnsavedText();
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -667,8 +674,7 @@ async function initAppInner() {
         // initHostNewWindow branches on workspaceId presence automatically.
         const { isPoolMode, awaitPoolPromote, isPanePoolMode, awaitPanePoolPromote, markPoolWaiting } = await import("@/app/init/pool");
         if (isPoolMode()) {
-            // Whatever window this renderer was before, it's about to be another.
-            forgetWindowId();
+            forgetThisWindow();
             markPoolWaiting("window");
             getApi().sendLog("[initApp] pool mode — deferring init until pool:promote or pool:new-window");
             const { initialView, initialMeta } = await awaitPoolPromote();
@@ -679,7 +685,7 @@ async function initAppInner() {
             // Window" on a widget opens with ONLY that widget.
             await initHostNewWindow(initialView, initialMeta);
         } else if (isPanePoolMode()) {
-            forgetWindowId();
+            forgetThisWindow();
             markPoolWaiting("pane");
             // Pane pool: wait for pool:pane-promote which injects floatingPaneId+workspaceId
             // into the URL, then initHostNewWindow reattaches and wave renders FloatingPaneWorkspace.
@@ -764,6 +770,14 @@ if (!isHostApp()) {
     }
 }
 
+/** Whether this page has drawn the app once. */
+let rendered = false;
+
+function drawApp(elem: HTMLElement) {
+    render(() => containBindingErrors(App, (message) => { console.error(message); getApi().sendLog(message); }), elem);
+    rendered = true;
+}
+
 async function initMuxWrap(initOpts: AgentMuxInitOpts) {
     try {
         if (savedInitOpts) {
@@ -785,16 +799,12 @@ async function initMuxWrap(initOpts: AgentMuxInitOpts) {
     } catch (e) {
         getApi().sendLog("Error in initMux " + e.message + "\n" + e.stack);
         console.error("Error in initMux", e);
-        // A fatal startup failure must not be swallowed here. This catch
-        // deliberately tolerates late, non-essential failures (the reducers
-        // and crash-release wiring at the end of this function) so one of
-        // them cannot take the whole window down — but swallowing EVERYTHING
-        // meant a missing core object left `initHostMux`'s `showStartupError`
-        // card unreachable, while the `finally` below still revealed the
-        // body. The user got a blank window and a console line. Re-throwing
-        // only the fatal class keeps the tolerance for the former and gets
-        // the latter in front of someone.
-        if (e instanceof MuxInitFatalError) {
+        // Until the first render there is nothing on screen, so any failure is a
+        // blank window with no card and no reload key: it goes to the caller,
+        // which reloads or shows the card. After it, a late step (the reducers
+        // and crash-release wiring above) may fail without taking the window
+        // down; a missing core object is fatal whenever it happens.
+        if (!rendered || e instanceof MuxInitFatalError) {
             throw e;
         }
     } finally {
@@ -1237,7 +1247,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
 
     t = performance.now();
     const elem = document.getElementById("main");
-    render(() => containBindingErrors(App, (message) => { console.error(message); getApi().sendLog(message); }), elem);
+    drawApp(elem);
     tlog("SolidJS render", t);
 
     for (const [name, loaded] of windowServices) {

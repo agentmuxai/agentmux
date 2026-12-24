@@ -8,10 +8,10 @@
 // the person.
 
 import { DEFAULT_KEYBINDINGS } from "./defaults";
-import { choicesOf, isPlainKey, ownWhen, planChange } from "./edit";
+import { choicesOf, isPlainKey, ownWhen, planChange, planReset, type Conflict } from "./edit";
 import { formatKey, parseKey, type KeyPlatform } from "./keys";
 import { englishCommandLabel } from "./labels";
-import { bindingsView, defaultKeysOf, validEntries } from "./registry";
+import { bindingsView, validEntries } from "./registry";
 import { reservedFor } from "./reserved";
 
 export interface AgentSetRequest {
@@ -51,6 +51,13 @@ export type AgentEdit =
     | { changed: false; reason: string; taken?: Taken[] };
 
 const refuse = (reason: string, taken?: Taken[]): AgentEdit => ({ changed: false, reason, ...(taken ? { taken } : {}) });
+
+/** The refusal for keys another command has. The conflict's own label is in the person's language; an agent is told
+ *  the English one. */
+function refuseTaken(blocking: Conflict[], platform: KeyPlatform): AgentEdit {
+    const taken = blocking.map((c) => ({ command: c.command, label: englishCommandLabel(c.command), key: c.key }));
+    return refuse(`${taken.map((c) => `${formatKey(c.key, platform)} is ${c.label}`).join("; ")}; an agent does not take a key from another command (ask the person, or use another key)`, taken);
+}
 
 const isTableCommand = (command: string): boolean => DEFAULT_KEYBINDINGS.some((r) => r.command === command);
 const same = (a: unknown[], b: unknown[]): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -110,11 +117,7 @@ export function planAgentSet(entries: unknown[], req: AgentSetRequest, platform:
         return refuse(`"${req.when}" is not a place a shortcut can work: use textInputFocus, textInputFilled, terminalFocus, docTabsHost or viewType == <pane>, each optionally with !, joined with &&`);
     }
     const blocking = plan.conflicts.filter((c) => c.blocking);
-    if (blocking.length > 0) {
-        // The conflict's own label is in the person's language; an agent is told the English one.
-        const taken = blocking.map((c) => ({ command: c.command, label: englishCommandLabel(c.command), key: c.key }));
-        return refuse(`${taken.map((c) => `${formatKey(c.key, platform)} is ${c.label}`).join("; ")}; an agent does not take a key from another command (ask the person, or use another key)`, taken);
-    }
+    if (blocking.length > 0) return refuseTaken(blocking, platform);
     if (same(plan.entries, entries)) return refuse(`${englishCommandLabel(command)} already has ${keys.length > 0 ? keys.map((k) => formatKey(k, platform)).join(", ") : "no key"}`);
     const now = choicesOf(plan.entries, command, platform).map((c) => c.key);
     return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${englishCommandLabel(command)}: ${now.length > 0 ? now.map((k) => formatKey(k, platform)).join(", ") : "no key"}` };
@@ -133,7 +136,8 @@ export function planAgentReset(entries: unknown[], req: AgentResetRequest, platf
     }
     const command = req.command?.trim();
     if (!command || !isTableCommand(command)) return refuse(`unknown command "${req.command ?? ""}": give a command, or \`all\` to reset every shortcut`);
-    const plan = planChange(entries, command, defaultKeysOf(command, platform), platform);
+    const plan = planReset(entries, command, platform);
+    if (plan.conflicts.length > 0) return refuseTaken(plan.conflicts, platform);
     if (same(plan.entries, entries)) return refuse(`${englishCommandLabel(command)} is already on its defaults`);
     const now = choicesOf(plan.entries, command, platform).map((c) => c.key);
     return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${englishCommandLabel(command)} back on its default: ${now.map((k) => formatKey(k, platform)).join(", ") || "no key"}` };

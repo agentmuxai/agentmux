@@ -606,6 +606,8 @@ pub(crate) fn hold_wan_for_unavailable(
         || carries_service(req)
         || req.source_agent.as_deref() == Some("cron")
         || (req.files.is_none() && req.files_delivery.is_some())
+        // The person's words ride only a delivery, so a request for a sensitive action is not kept: it goes back to the relay.
+        || super::jekt_terms::refuse_hold_of_action(req).is_some()
     {
         return false;
     }

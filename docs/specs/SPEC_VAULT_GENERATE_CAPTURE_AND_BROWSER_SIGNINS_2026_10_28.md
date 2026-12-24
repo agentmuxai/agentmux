@@ -213,7 +213,11 @@ The script of §5.1 also marks a **new-password field**:
 - two `type=password` fields in one form where the second's label, name or `autocomplete` says confirm, repeat or retype; or
 - a form with a password field and a submit button labelled like "Create account", "Sign up", "Register" or "Join", with no `current-password` field.
 
-A form that also holds a `current-password` field is a **password change** (§7.3).
+A form that also asks for the current password is a **password change** (§7.3). That field is the one marked `current-password`; else one called current or old; else, in a form that marks nothing, the first of its password fields when the second is called new or there are three, and the second is not a confirmation of the first.
+
+On such a form an agent fills the current password with `signin`, naming that field by its ref: only the form's current-password field takes the saved password, and no user name is typed.
+
+A new account asked for on a site that already has a saved sign-in in the tab's profile is asked every time, with no *Always*, and silence is a no: the form may be a password change that looks like a sign-up.
 
 ### 6.2 "Use a strong password"
 
@@ -248,6 +252,8 @@ The operator's rule (2026-10-25) is that agents may do anything except speak in 
 ### 7.3 Password changes need the person
 
 On a form with a `current-password` field (a password change), `generate_password` asks the person every time, in the approval window, and "Always" is not offered. That is the one place where an agent's mistake costs the person their own account: the site's old password stops working. The old value is kept as the previous version (§4.4), so a change the person approves by mistake can still be undone at the site. This is a new guard. It is kept because a rotated personal password locks the person out, which the countdown alone can't undo once the form is sent. It doesn't stop a forged operator voice, so it is flagged here for the operator's call (§12 question 3).
+
+**A value the page had is kept.** Once a new password is typed into the page, or may have been (the fill failed partway, or its answer was lost), it is kept beside the saved one with no 7 days, as one that was sent is, until another change is taken or the person settles it. It is dropped only when the host says nothing went into the page. A send is also noticed from a page's own button ("Change password", "Save changes") where a new password is typed.
 
 **As built (D1):**
 - **The action.** `Browser` `generate_password` takes `ref` (the sign-up form's first password field, from a snapshot or find), a `reason` (8 to 300 characters, as for `signin`) and optionally `username`. The host's `signup_probe` finds the element, answers with its frame's origin (from the host's own frame map) and the field's `passwordrules`, `minlength` and `maxlength`, and marks it with a fresh token, by the rules the page's listener uses (§6.1). The agent is told the entry and the site, never the value, and the filled fields are tainted as for the person's own offer.

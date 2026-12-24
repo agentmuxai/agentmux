@@ -174,6 +174,41 @@ function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => voi
     });
 }
 
+/**
+ * The calls srv answers, on the pane's session with srv. The session is opened on the first such call; srv checks every
+ * call against the package again. srv keeps sessions in memory, so after a restart the old one is gone: a new one goes
+ * through the same package check, and the refused call, which never ran, is made once more.
+ */
+function widgetSession(pkg: WidgetPackageInfo, blockId: string): { srv: BridgeHost["srv"]; end: () => void } {
+    let session: Promise<string> | null = null;
+    const sessionToken = (): Promise<string> =>
+        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: blockId })
+            .then((r) => r.token)
+            .catch((e) => {
+                session = null;
+                throw bridgeErrorOf(e);
+            }));
+    const srv: BridgeHost["srv"] = async (method, params) => {
+        const call = async (token: Promise<string>) =>
+            (await RpcApi.WidgetsCallCommand(TabRpcClient, { token: await token, method, params })).result;
+        const used = sessionToken();
+        try {
+            return await call(used);
+        } catch (e) {
+            const error = bridgeErrorOf(e);
+            if (!error.message.includes("session ended")) throw error;
+            if (session === used) session = null;
+            try {
+                return await call(sessionToken());
+            } catch (again) {
+                throw bridgeErrorOf(again);
+            }
+        }
+    };
+    const end = () => void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
+    return { srv, end };
+}
+
 function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, ctx: PaneTabHostContext): PaneTabInstance {
     const [title, setTitle] = createSignal<{ text: string; icon?: string } | null>(null);
     const [actions, setActions] = createSignal<{ id: string; icon: string; title: string }[]>([]);
@@ -199,16 +234,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         for (const c of pendingCommands.splice(0)) notify("command", c);
     };
 
-    // The pane's session with srv, for the calls srv answers. Opened on the
-    // first such call; srv checks every call against the package again.
-    let session: Promise<string> | null = null;
-    const sessionToken = (): Promise<string> =>
-        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: ctx.blockId })
-            .then((r) => r.token)
-            .catch((e) => {
-                session = null;
-                throw bridgeErrorOf(e);
-            }));
+    const session = widgetSession(pkg, ctx.blockId);
 
     const host: BridgeHost = {
         pkg,
@@ -245,14 +271,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         agentmuxVersion: () => UI_VERSION,
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
-        srv: async (method, params) => {
-            const token = await sessionToken();
-            try {
-                return (await RpcApi.WidgetsCallCommand(TabRpcClient, { token, method, params })).result;
-            } catch (e) {
-                throw bridgeErrorOf(e);
-            }
-        },
+        srv: session.srv,
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
         saveFile: (name, type, data) => saveFile(name, type, data),
         writeClipboard: (text) => writeText(text),
@@ -399,7 +418,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
             unsubscribeStorage();
             stopTheme();
             closeWithGrace(iframe, state.ready, () => notify("dispose", {}), () => {
-                void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
+                session.end();
                 closePort();
             });
         },

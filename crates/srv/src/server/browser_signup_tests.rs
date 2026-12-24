@@ -388,3 +388,58 @@ async fn a_posted_sign_in_the_site_takes_stays_confirmed_when_a_later_page_has_a
     crate::server::browser_signin_fill::form(&s, &p, &origin);
     assert!(kept(&s, &origin)[0].2.is_empty());
 }
+
+#[tokio::test]
+async fn a_form_that_returns_after_the_watch_has_ended_takes_nothing_back() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    let long_ago = Instant::now().checked_sub(WATCHED_FOR + Duration::from_secs(1)).expect("the machine has been up that long");
+    LEFT.lock().get_mut(&p).expect("held while the form can come back").at = long_ago;
+    form_back(&s, &p);
+    assert!(kept(&s, &origin)[0].2.is_empty(), "the entry stays confirmed");
+    assert!(question(&s, &p).is_null(), "nothing is asked");
+}
+
+#[tokio::test]
+async fn a_confirmed_sign_up_s_password_is_dropped_when_the_watch_ends() {
+    let s = state();
+    let (p, _) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    assert!(LEFT.lock().contains_key(&p));
+    tokio::time::pause();
+    tokio::time::sleep(WATCHED_FOR + Duration::from_secs(1)).await;
+    assert!(!LEFT.lock().contains_key(&p), "with nothing else happening in any pane");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_confirmed_a_sign_up_is_dropped_when_it_can_no_longer_be_taken_back() {
+    use crate::server::browser_signin_offer::holds_confirmed;
+    let s = state();
+    let (p, _, _) = signed_in_with_it(&s).await;
+    assert!(holds_confirmed(&p));
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert!(!holds_confirmed(&p), "with nothing else happening in any pane");
+}
+
+/// Who History says marked `entry` as taken, newest last.
+fn confirmed_by(s: &AppState, entry: &str) -> Vec<String> {
+    let lines = s.identity_store.vault_activity_all().unwrap();
+    lines.into_iter().filter(|l| l.entry_id == entry && l.action == "sent on sign-up").map(|l| l.actor).collect()
+}
+
+#[tokio::test]
+async fn a_sign_up_the_app_sees_taken_is_recorded_as_agentmux_and_one_the_person_saves_as_theirs() {
+    use crate::server::browser_signin_offer::{answer, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    assert_eq!(confirmed_by(&s, &kept(&s, &origin)[0].0), ["AgentMux"]);
+
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::Save).unwrap();
+    assert_eq!(confirmed_by(&s, &kept(&s, &origin)[0].0), ["you"]);
+}

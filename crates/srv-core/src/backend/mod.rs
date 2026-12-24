@@ -31,6 +31,7 @@ pub mod signin_link_event;
 pub mod agent_config;
 pub mod startup_fit;
 pub mod git_exclude;
+pub mod agent_outside_files;
 pub mod agent_skill_files;
 pub mod agent_registry_lookup;
 pub mod agent_resolve;
@@ -226,6 +227,7 @@ pub mod computer_use_skill;
 pub mod app_version;
 pub mod skill_catalog;
 pub mod skill_file;
+pub mod skill_command;
 pub mod skill_import;
 pub mod skill_slugs;
 /// What of Personal Memory fits in a delivery, and what the agent is told about the rest.

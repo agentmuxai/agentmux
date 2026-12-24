@@ -155,6 +155,7 @@ impl ProcessWaiter {
             }
             // Notify health monitor so Stalled/Dead watchdog stops.
             self.health.set_exited(exit_code);
+            self.end_background_subagents();
 
             self.deregister_from_muxbus();
 
@@ -177,7 +178,7 @@ impl ProcessWaiter {
             _ => false,
         });
         if record.turn_cut_off && !spoken_for {
-            let failure = crate::agents::failure::classify(Some(exit_code), signal, "", None);
+            let failure = crate::agents::failure::classify_cut_off(exit_code, signal, "");
             surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
         }
     }
@@ -356,6 +357,20 @@ impl ProcessWaiter {
         // This process no longer drives the agent: release
         // its single-live-instance lease (on the last `Arc`).
         inner.agent_lease = None;
+    }
+
+    /// A subagent the gone process ran in the background ended with it (`subagent_watcher`). Call it once
+    /// the turn is recorded as over: the pass leaves alone a session whose turn is running.
+    fn end_background_subagents(&self) {
+        let session_id = {
+            let inner = self.inner.lock().unwrap();
+            // A fresh session has taken the id; the one it ended is kept as poisoned.
+            inner.session_id.clone().or_else(|| inner.resume_poisoned.clone())
+        };
+        if let (Some(sid), Some(watcher)) = (session_id, crate::backend::subagent_watcher::global()) {
+            let block_id = self.block_id.clone();
+            tokio::task::spawn_blocking(move || watcher.reconcile_stale_subagents(&block_id, &sid));
+        }
     }
 
     /// The process is gone: say so, whatever else the arm publishes.
@@ -684,6 +699,7 @@ impl ProcessWaiter {
             // generations, gated the same way as in
             // `on_exited`.
             self.health.set_exited(-1);
+            self.end_background_subagents();
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.

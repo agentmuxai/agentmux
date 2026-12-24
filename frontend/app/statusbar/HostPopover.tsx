@@ -78,7 +78,9 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
                 lanDiscoveryEnabled={props.lanDiscoveryEnabled}
             />
 
-            <PublishPresenceRow p={props} />
+            <Show when={!serverCapIs("relay.connect", "no")}>
+                <PublishPresenceRow p={props} />
+            </Show>
             <AwayRows />
             <MuxBusCloud p={props} t={t} />
             <NetworkSettingsLink p={props} />

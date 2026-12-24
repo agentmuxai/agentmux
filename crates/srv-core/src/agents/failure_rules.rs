@@ -367,8 +367,9 @@ const COPILOT_FEATURE_REFUSAL: &str = "unauthorized: not authorized to use this 
 
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
-    // A quota refusal is the plan's limit, whatever status or word comes with it: it falls through to `usage_limit`.
-    if names_quota_refusal(&ev.hay) {
+    // A quota refusal or a plan limit is the plan's, whatever status or word comes with it: it falls through to
+    // `usage_limit`.
+    if names_quota_refusal(&ev.hay) || names_plan_limit(&ev.hay) {
         return None;
     }
     // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
@@ -422,10 +423,12 @@ fn context_exceeded(ev: &Evidence<'_>) -> Option<AgentFailure> {
     // "Prompt is too long · automatic compaction failed: You've hit your weekly limit": the CLI
     // couldn't compact because the account is out of quota, so the limit is the cause, and
     // a move to an account with quota (failover) is what fixes it. It falls through to the `usage_limit` rule.
-    if !names_plan_limit(&ev.hay)
-        && (ev.hay.contains("model_context_window_exceeded")
-            || ev.hay.contains("prompt is too long")
-            || (ev.hay.contains("context") && (ev.hay.contains("exceed") || ev.hay.contains("window") || ev.hay.contains("too long"))))
+    // Go's "context deadline exceeded" is a timeout, nothing to do with the conversation's size.
+    let hay = ev.hay.replace("context deadline", "");
+    if !names_plan_limit(&hay)
+        && (hay.contains("model_context_window_exceeded")
+            || hay.contains("prompt is too long")
+            || (hay.contains("context") && (hay.contains("exceed") || hay.contains("window") || hay.contains("too long"))))
     {
         return Some(ev.failure(
             FailureClass::ContextExceeded,
@@ -524,6 +527,17 @@ pub(super) fn fallback(ev: &Evidence<'_>) -> AgentFailure {
         FailureClass::UnknownNonZero,
         "Agent failed",
         "The agent exited with a non-zero status and no recognized error. The raw stderr tail is included below.",
+        false,
+    )
+}
+
+/// No rule named a cause, and the process ended while its turn ran. Outside Unix a kill looks like any other exit.
+pub(super) fn cut_off(ev: &Evidence<'_>) -> AgentFailure {
+    let code = if ev.exit_code == Some(0) { FailureClass::NoOutput } else { FailureClass::UnknownNonZero };
+    ev.failure(
+        code,
+        super::CUT_OFF_TITLE,
+        "It crashed, quit, or was stopped from outside AgentMux; the exit code does not say which.",
         false,
     )
 }

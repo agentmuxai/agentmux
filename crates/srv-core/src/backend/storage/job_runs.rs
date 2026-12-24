@@ -391,6 +391,22 @@ impl Store {
             .optional()?)
     }
 
+    /// The row of Drone run `drone_run_id` when it has ended: `None` while one is open, or when there is none.
+    pub fn job_run_ended_for_drone(&self, drone_run_id: &str) -> Result<Option<JobRun>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let newest = conn
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM db_job_runs WHERE json_extract(links, '$.drone_run_id') = ?1
+                      ORDER BY ended_at_ms IS NULL DESC, ended_at_ms DESC LIMIT 1"
+                ),
+                params![drone_run_id],
+                row_to_run,
+            )
+            .optional()?;
+        Ok(newest.filter(|run| run.ended_at_ms.is_some()))
+    }
+
     /// A job's runs, newest first, at most `limit`, started before `before`
     /// when given (for paging).
     pub fn job_runs_for_job(&self, job_id: &str, limit: i64, before: Option<i64>) -> Result<Vec<JobRun>, StoreError> {

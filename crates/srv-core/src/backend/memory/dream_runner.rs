@@ -134,8 +134,19 @@ pub struct Checker<G> {
     /// Set once the proposer has answered: `false` means that model has not earned autonomy, so the pass is checked and waits for
     /// a person whatever `autonomous` says. `None`: the caller knew before the call.
     pub proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// What the checker's call costs, when its route is priced: the call is held back when the proposer's cost and the most the
+    /// check could cost would pass the pass's cap. `None`: no price known.
+    pub price: Option<CheckerPrice>,
     /// Makes the checker's call: the prompt in, the answer out.
     pub call: G,
+}
+
+/// A priced checker: its prices per million tokens and the most tokens it may answer with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckerPrice {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+    pub max_output_tokens: u64,
 }
 
 impl<G> Checker<G> {
@@ -300,10 +311,37 @@ where
                     finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
                     return Ok(End::Held(why));
                 }
+                // And the check is not made when, at its worst, it would take the pass past the cap.
+                if check_would_pass_the_cap(pass, &built, &omitted, &outcome, c.price, answer.cost_usd) {
+                    let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
+                    finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                    return Ok(End::Held(why));
+                }
                 check_and_record(store, pass, &built, &omitted, outcome, c, now_ms).await
             }
         },
     }
+}
+
+/// Whether the proposer's cost and the most the checker could cost on this proposal would reach the pass's cap. A proposer
+/// with no price, a checker with none, or a proposal the checker would be shown nothing of, never does.
+fn check_would_pass_the_cap(
+    pass: &Pass<'_>,
+    built: &Built,
+    omitted: &[String],
+    outcome: &dream_proposal::Outcome,
+    price: Option<CheckerPrice>,
+    spent_usd: Option<f64>,
+) -> bool {
+    let (Some(price), Some(spent)) = (price, spent_usd) else { return false };
+    let (clean, _) = dream_check::split_flagged(outcome.ops.clone());
+    if clean.is_empty() {
+        return false;
+    }
+    let prompt = dream_check::build(pass.dream_id, &clean, &built.included, omitted);
+    let tokens = agentmux_common::tokens::estimate_tokens(&prompt.text);
+    let worst = super::dream_budget::call_usd(tokens, price.max_output_tokens, price.input_per_million, price.output_per_million);
+    super::dream_budget::pass_cap_reached(Some(spent + worst), pass.caps.max_pass_micro_usd)
 }
 
 /// What an answer came to once it was held to the rules.

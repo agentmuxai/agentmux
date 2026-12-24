@@ -545,6 +545,8 @@ fn carry_attachments(from_version: &Path, current_data: &Path, how: &Carry) -> R
                 let _ = std::fs::remove_file(&tmp);
                 return Err(format!("copy to {}: {e}", to.display()));
             }
+            // It keeps its date: an upgrade is not a use of it, and what may be cleaned up goes by when a file was used.
+            let _ = entry.metadata().and_then(|m| m.modified()).and_then(|t| std::fs::File::options().write(true).open(&tmp)?.set_modified(t));
             match publish(&tmp, &to) {
                 Ok(true) => bytes += size,
                 // The running store wrote the same file after the check above: its newer copy
