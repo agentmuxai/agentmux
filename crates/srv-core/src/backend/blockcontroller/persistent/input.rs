@@ -640,24 +640,23 @@ impl PersistentSubprocessController {
     /// therefore not yet visible — surfacing "N waiting" is a UI question
     /// tracked as spec §8 Q3.
     pub(super) fn append_delivered_message(&self, json_str: &str, record: &RecordOrigin) {
-        let Some(ref broker) = self.broker else { return };
+        if self.broker.is_none() {
+            return;
+        }
         // A line with inline images is stored without their base64, as
         // `persist_message_to_blockfile` stores one.
         let json_str = &*crate::backend::attachments::prompt::persisted_line(json_str);
         let global_zone =
             crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-        // A paired device's message is stored with who sent it
-        // (`viewer::origin`); the agent's stdin got it without.
-        let stamped = crate::backend::viewer::origin::stamp(&self.block_id, json_str.as_bytes())
-            .and_then(|l| String::from_utf8(l).ok());
-        // Then where it came from and the notes that went with it.
-        let stored = crate::backend::message_origin::stamp_line(stamped.as_deref().unwrap_or(json_str), record);
-        crate::backend::transcript::append::append_output_line(
-            broker,
+        // Stored as srv's record of a message no pane typed: who sent it (a paired device among them; the
+        // agent's stdin got it without), where it came from and the notes that went with it, signed.
+        crate::backend::transcript::append::persist_injected_user_line(
+            self.broker.as_deref(),
             &self.block_id,
-            &stored,
+            format!("{json_str}\n").as_bytes(),
             self.filestore.as_ref(),
             global_zone.as_deref(),
+            Some(record),
         );
     }
 
