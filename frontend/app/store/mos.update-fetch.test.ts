@@ -78,6 +78,38 @@ describe("mos: an object that arrives as an update", () => {
         expect(MOS.getObjectValue("block:b1")).toEqual(block(5));
     });
 
+    it("keeps a newer update over a re-read that lands after it, and hands that to the reader", async () => {
+        let land!: (v: unknown) => void;
+        h.fetch.mockImplementationOnce(
+            () => new Promise((resolve) => (land = (data) => resolve({ ok: true, json: () => Promise.resolve({ data }) })))
+        );
+        const MOS = await import("./mos");
+        MOS.updateMuxObject(update(block(5)));
+
+        const read = MOS.reloadMuxObject("block:b1");
+        MOS.updateMuxObject(update(block(6)));
+        land(block(5));
+
+        await expect(read).resolves.toEqual(block(6));
+        expect(MOS.getObjectValue("block:b1")).toEqual(block(6));
+    });
+
+    it("does not bring back an object deleted while it was being re-read", async () => {
+        let land!: (v: unknown) => void;
+        h.fetch.mockImplementationOnce(
+            () => new Promise((resolve) => (land = (data) => resolve({ ok: true, json: () => Promise.resolve({ data }) })))
+        );
+        const MOS = await import("./mos");
+        MOS.updateMuxObject(update(block(5)));
+
+        const read = MOS.reloadMuxObject("block:b1");
+        MOS.updateMuxObject({ updatetype: "delete", otype: "block", oid: "b1" } as any);
+        land(block(5));
+
+        await expect(read).resolves.toBeNull();
+        expect(MOS.getObjectValue("block:b1")).toBeNull();
+    });
+
     it("is still fetched by a later read when the update was not a usable object", async () => {
         h.fetch.mockImplementation(() => new Promise(() => {}));
         const MOS = await import("./mos");

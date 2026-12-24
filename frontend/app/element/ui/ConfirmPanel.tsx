@@ -70,6 +70,8 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
             class={clsx("ui-confirm-panel", props.destructive && "ui-confirm-panel--destructive", props.class)}
             data-prompt-class={cls()}
             data-operator-only={props.operatorOnly ? "" : undefined}
+            // A popover around it leaves Escape to it (anchored-popover.tsx).
+            data-takes-escape=""
             role="group"
             aria-labelledby={titleId}
             tabIndex={-1}

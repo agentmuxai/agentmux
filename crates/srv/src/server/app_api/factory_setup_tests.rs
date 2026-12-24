@@ -142,3 +142,14 @@ async fn a_taken_slug_is_refused_before_a_second_record_is_written() {
     assert!(create(&state, &tess, again).is_err());
     assert_eq!(state.work_store.factory_records_list().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_count_of_one_is_written_in_the_singular() {
+    let state = test_state();
+    let out = create(&state, &Actor::operator(), by_template("personal", "Just mine")).unwrap();
+    let slug = out["board"]["slug"].as_str().unwrap().to_string();
+    let summary = ledger(&state, &Actor::operator(), &slug).unwrap()["changes"][0]["summary"].as_str().unwrap().to_string();
+    assert!(summary.ends_with("4 stages, 1 gate, 1 seat suggested"), "{summary}");
+    let said: Vec<&str> = out["steps"].as_array().unwrap().iter().filter_map(|s| s["detail"].as_str()).collect();
+    assert!(said.contains(&"wrote the factory record (1 gate)") && said.contains(&"1 seat suggested, none created"), "{said:?}");
+}
