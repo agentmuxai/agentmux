@@ -45,7 +45,7 @@ pub(crate) mod session_slots;
 #[cfg(test)]
 mod floating_close_tests;
 pub(crate) mod session_windows;
-pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open_workspace_ids};
+pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open_workspace_ids, settle_floating_windows};
 pub(crate) mod user_workspace;
 pub(crate) mod user_workspace_files;
 mod user_workspace_switch;

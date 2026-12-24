@@ -151,6 +151,11 @@ pub(super) fn ensure_initial_data(mstore: &Arc<Store>) {
     }
     // A window whose close a quit outran: the session record restores it.
     crate::server::service::forget_windows_left_by_quit(mstore);
+    // A floating pane's row left listed never takes the first window. Not for a srv restarted under a running host,
+    // whose floating panes are on screen.
+    if std::env::var_os(agentmux_common::incidents::RESTART_ID_ENV).is_none() {
+        crate::server::service::settle_floating_windows(mstore);
+    }
     crate::server::service::user_workspace::adopt_current(mstore, opened_workspace);
 
     // Seed ~/.agentmux/.gitignore so accidental git operations inside the

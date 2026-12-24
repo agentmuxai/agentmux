@@ -131,9 +131,67 @@ pub(crate) fn window_name(w: &Window) -> Option<String> {
 /// window within seconds, and one that stalls longer than this was abandoned.
 const QUIT_RECORD_KEPT_FOR_MS: i64 = 120_000;
 
-/// Settles the floating panes' rows left listed at a cold start.
-pub(crate) fn settle_floating_windows(_store: &Store) -> usize {
-    0
+/// Whether `w` is a floating pane's window: the tear-off marked its workspace. The row's own `kind` is not enough,
+/// as a slow srv can lose that write; a floating workspace opened again as a full window says so there.
+pub(crate) fn is_floating_window(store: &Store, w: &Window) -> bool {
+    w.kind.as_deref() != Some("full_instance")
+        && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some_and(|ws| {
+            ws.meta.get(super::pin::FLOATING_WORKSPACE_META).and_then(|v| v.as_bool()) == Some(true)
+        })
+}
+
+/// Whether a window other than a floating pane's is listed; `true` when the list can't be read.
+pub(crate) fn lists_a_main_window(store: &Store) -> bool {
+    let Some(client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
+        return true;
+    };
+    client.windowids.iter().filter_map(|id| store.get::<Window>(id).ok().flatten()).any(|w| !is_floating_window(store, &w))
+}
+
+/// At a cold start, before anything reads the windows, for the floating panes' rows still listed: each is a pane
+/// that was open when AgentMux stopped, or one whose close never reached srv. Such a row is never to be the first
+/// window. One with no pane is forgotten. When no other window is listed and there are other panes to bring back,
+/// all are forgotten and their tabs kept, so the first window restores the session. Those that stay go last.
+/// Not for a srv the launcher restarted: its floating panes are on screen. Returns how many it forgot.
+pub(crate) fn settle_floating_windows(store: &Store) -> usize {
+    let Some(mut client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
+        return 0;
+    };
+    let row = |id: &String| store.get::<Window>(id).ok().flatten();
+    let (floating, mut kept): (Vec<String>, Vec<String>) =
+        client.windowids.iter().cloned().partition(|id| row(id).is_some_and(|w| is_floating_window(store, &w)));
+    if floating.is_empty() {
+        return 0;
+    }
+    let empty = |ws: &str| super::window_close::store_block_ids(store, ws).is_empty();
+    let floating_ws: std::collections::HashSet<String> = floating.iter().filter_map(row).map(|w| w.workspaceid).collect();
+    let alone = kept.iter().all(|id| row(id).is_none())
+        && store.get_all::<Workspace>().unwrap_or_default().iter().any(|ws| !floating_ws.contains(&ws.oid) && !empty(&ws.oid));
+    let mut forgot = 0;
+    for id in floating {
+        let Some(w) = row(&id) else { continue };
+        let blank = empty(&w.workspaceid);
+        if !blank && !alone {
+            kept.push(id);
+            continue;
+        }
+        let _ = store.delete::<Window>(&id);
+        if blank {
+            let _ = crate::backend::wcore::delete_workspace(store, &w.workspaceid);
+        }
+        forgot += 1;
+    }
+    if kept != client.windowids {
+        client.windowids = kept;
+        if let Err(e) = store.update(&mut client) {
+            tracing::warn!(error = %e, "session_restore: couldn't settle the floating panes' windows");
+            return 0;
+        }
+    }
+    if forgot > 0 {
+        tracing::info!(windows = forgot, "session_restore: forgot floating panes' windows left listed");
+    }
+    forgot
 }
 
 /// The live full windows, the main one first, each with its workspace.
@@ -148,7 +206,7 @@ pub(crate) fn live_windows(store: &Store) -> Vec<(Window, String)> {
         .windowids
         .iter()
         .filter_map(|id| store.get::<Window>(id).ok().flatten())
-        .filter(|w| w.kind.as_deref() != Some("subwindow"))
+        .filter(|w| w.kind.as_deref() != Some("subwindow") && !is_floating_window(store, w))
         .filter(|w| store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some())
         .filter(|w| seen.insert(w.workspaceid.clone()))
         .map(|w| {
