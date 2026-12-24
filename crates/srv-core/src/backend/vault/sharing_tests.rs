@@ -717,6 +717,58 @@ fn a_stop_that_failed_at_any_step_ends_as_one_that_did_not_when_asked_again() {
 }
 
 #[test]
+fn stopping_on_two_computers_one_after_the_other_leaves_an_entry_made_on_one_of_them_on_both() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    // The computer that made the Vault is off from here.
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert_eq!(c.pass(NOW + 3).taken, 1);
+    // Each has said to the other what it holds.
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&b, &c, &collection).ended, Ended::Synced));
+
+    stop(&b, &on_b, NOW + 4).unwrap();
+    stop(&c, &on_c, NOW + 5).unwrap();
+    assert!(held(&b, &on_b, "Made here").is_some(), "b still has it");
+    assert!(held(&c, &on_c, "Made here").is_some(), "c still has it");
+    assert!(held(&c, &on_c, "Invoice provider key").is_none(), "what the computer that made the Vault wrote is a copy");
+}
+
+#[test]
+fn an_entry_written_by_the_computer_that_made_the_vault_is_kept_once_that_computer_is_removed() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    // Each asks the other, so c knows of the removal and has heard what b holds.
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&b, &c, &collection).ended, Ended::Synced));
+    c.pass(NOW + 3);
+
+    let stopped = stop(&c, &on_c, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert!(held(&c, &on_c, "Invoice provider key").is_some());
+}
+
+#[test]
+fn an_entry_deleted_on_another_computer_and_still_here_is_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    assert_eq!(a.pass(NOW + 2).captured.tombstoned, 1);
+    // The delete is in b's log and not yet in b's Vault.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+}
+
+#[test]
 fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     let (_a, b, c, collection, on_b, _) = three_in_work();
     b.add_entry("entry-new", "Made here", &on_b);
