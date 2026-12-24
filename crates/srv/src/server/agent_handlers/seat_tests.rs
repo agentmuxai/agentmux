@@ -443,6 +443,22 @@ async fn clearing_a_seat_ends_the_duty() {
 }
 
 #[tokio::test]
+async fn a_flag_left_on_an_agent_with_no_seat_does_not_come_back_beside_the_new_steward() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    h.agent("a-2", "Birch");
+    duty(&h, &[("a-1", "specialist", Some(true))]).unwrap();
+    // As a build that does not know the duty clears a seat: the flag stays.
+    h.state.mstore.agent_seat_set("a-1", None).unwrap();
+    assert!(h.state.mstore.agent_steward_flag("a-1"));
+    duty(&h, &[("a-2", "worker", Some(true))]).unwrap();
+    duty(&h, &[("a-1", "specialist", None)]).unwrap();
+    assert!(!h.state.mstore.agent_steward_flag("a-1"), "the old flag is gone");
+    assert_eq!(steward_of(&h).as_deref(), Some("a-2"));
+    assert_eq!(h.listed("a-1").steward, None);
+}
+
+#[tokio::test]
 async fn a_steward_that_left_this_computer_holds_no_duty_and_another_may_take_it() {
     let h = harness(None);
     h.agent("a-1", "Alder");

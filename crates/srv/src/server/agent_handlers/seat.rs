@@ -274,9 +274,12 @@ fn one_steward(mstore: &Store, defs: &[AgentDefinition], planned: &mut Vec<Plann
         }
         if let Some(i) = change {
             planned[i].steward = Some(false);
-        } else if let Some(seat) = mstore.agent_seat_get(&def.id) {
-            let also_leads_before = seat.also_leads.clone();
-            planned.push(PlannedSeat { agent_id: def.id.clone(), name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat), steward: Some(false), also_leads_before });
+        } else {
+            // With no seat too: an older build can clear a seat and leave the flag, which would count again once the
+            // agent is given a seat.
+            let seat = mstore.agent_seat_get(&def.id);
+            let also_leads_before = seat.as_ref().map(|s| s.also_leads.clone()).unwrap_or_default();
+            planned.push(PlannedSeat { agent_id: def.id.clone(), name: def.name.clone(), slug: def.slug.clone(), seat, steward: Some(false), also_leads_before });
         }
     }
     Ok(())
