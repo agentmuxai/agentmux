@@ -10,6 +10,8 @@ use std::cell::Cell;
 
 use cef::{Browser, PopupFeatures, Rect, WindowInfo};
 
+use crate::browser_pane::identity::address_for_log;
+
 /// `(x, y, width, height)`, in DIP.
 type Area = (i32, i32, i32, i32);
 
@@ -55,8 +57,8 @@ pub(crate) struct NewWindow<'a> {
 
 impl NewWindow<'_> {
     /// Gives the sign-in popup `opener` opens its place, on the opener's screen. Where that screen isn't known (its
-    /// work area, on Linux) the browser places and sizes the window itself, as it did. `url` is the popup's address as it may be logged.
-    pub fn place_sign_in(self, opener: Option<&Browser>, url: &impl std::fmt::Display) {
+    /// work area, on Linux) the browser places and sizes the window itself, as it did. `url` is the popup's address, `block` the pane that opens it.
+    pub fn place_sign_in(self, opener: Option<&Browser>, block: &str, url: &str) {
         let side = |set: i32, v: i32| (set != 0 && v > 0).then_some(v);
         let asked = self.features.map_or((None, None), |f| (side(f.width_set, f.width), side(f.height_set, f.height)));
         let at = opener.and_then(middle_of);
@@ -67,7 +69,7 @@ impl NewWindow<'_> {
         if let (Some((x, y, width, height)), Some(info)) = (place, self.info) {
             info.bounds = Rect { x, y, width, height };
         }
-        tracing::info!(target: "oauth-popup", %url, ?asked, ?place, "[oauth-popup] step 1/4: on_before_popup: a known provider's sign-in, allowing a native CEF child popup");
+        tracing::info!(target: "oauth-popup", url = %address_for_log(block, url), ?asked, ?place, "[oauth-popup] step 1/4: on_before_popup: a known provider's sign-in, allowing a native CEF child popup");
     }
 }
 

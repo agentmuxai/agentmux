@@ -825,7 +825,7 @@ impl AgentMuxHandler {
                 match decided {
                     Route::NativeWindow => {
                         if sign_in {
-                            window.place_sign_in(browser.as_deref(), &address_for_log(opener.as_deref().unwrap_or(""), &url));
+                            window.place_sign_in(browser.as_deref(), opener.as_deref().unwrap_or(""), &url);
                         }
                         // Count the popup about to be created and remember who
                         // opened it; the matching on_after_created on this
