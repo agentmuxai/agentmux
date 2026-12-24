@@ -782,7 +782,8 @@ export class IdentityViewModel implements ViewModel {
                 requireRevoke: revokesOnDelete(account),
             });
         } finally {
-            this.setPendingDelete(null);
+            // Only this account's question: another may have been asked while this delete ran.
+            this.setPendingDelete((asked) => (asked?.id === account.id ? null : asked));
         }
     };
 
