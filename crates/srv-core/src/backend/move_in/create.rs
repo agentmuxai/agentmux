@@ -57,6 +57,10 @@ pub struct ReadyState {
     /// When undo ran, if it has. An undone record keeps what it made, so the panel can say what went.
     pub undone_ms: Option<i64>,
     pub agents: Vec<CreatedAgent>,
+    /// Agents that an undo which could not finish did remove: no longer listed, and kept here so that the next
+    /// try still takes their folders back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<CreatedAgent>,
 }
 
 /// Why one approved agent was not made. The others are still made.
@@ -101,7 +105,7 @@ pub struct Prepared {
 
 /// A fresh record for a plan.
 pub fn new_ready(plan_id: &str, now_ms: i64) -> ReadyState {
-    ReadyState { version: READY_VERSION, plan_id: plan_id.to_string(), created_ms: now_ms, undone_ms: None, agents: Vec::new() }
+    ReadyState { version: READY_VERSION, plan_id: plan_id.to_string(), created_ms: now_ms, undone_ms: None, agents: Vec::new(), removed: Vec::new() }
 }
 
 /// The approved proposals this record does not hold yet, in the proposal's order.
@@ -111,7 +115,7 @@ pub fn pending<'a>(team: &'a TeamState, ready: &ReadyState) -> Vec<&'a ProposedA
 
 /// Whether a proposal is already in the record.
 pub fn holds(ready: &ReadyState, proposed_id: &str) -> bool {
-    ready.agents.iter().any(|agent| agent.proposed_id == proposed_id)
+    ready.agents.iter().chain(&ready.removed).any(|agent| agent.proposed_id == proposed_id)
 }
 
 /// Add one made agent to the record.
@@ -128,7 +132,19 @@ pub fn forget(ready: &mut ReadyState, proposed_id: &str) {
 
 /// The record an undo leaves: what it made stays named, and `undone_ms` says it was undone.
 pub fn undone(ready: &ReadyState, now_ms: i64) -> ReadyState {
-    ReadyState { undone_ms: Some(now_ms), ..ready.clone() }
+    let mut all = ReadyState { undone_ms: Some(now_ms), ..ready.clone() };
+    all.agents.append(&mut all.removed);
+    all
+}
+
+/// The record an undo that could not finish leaves: only the agents it could not remove are still listed, so a
+/// pane opened again does not offer the ones that are gone.
+pub fn part_undone(ready: &ReadyState, failed: &std::collections::BTreeSet<String>) -> ReadyState {
+    let (agents, gone): (Vec<CreatedAgent>, Vec<CreatedAgent>) =
+        ready.agents.iter().cloned().partition(|agent| failed.contains(&agent.proposed_id));
+    let mut removed = ready.removed.clone();
+    removed.extend(gone);
+    ReadyState { agents, removed, ..ready.clone() }
 }
 
 /// Refuse two approved agents that would take one name, before either is made: the later one is named.
@@ -241,7 +257,8 @@ pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[sup
             continue;
         }
         let holds = |s: &SessionRef| s.tool == row.tool && s.session_id == row.session_id;
-        if ready.agents.iter().any(|a| a.sessions.iter().any(holds)) {
+        // A removed agent's session is not new either: an unfinished Undo lists it apart.
+        if ready.agents.iter().chain(&ready.removed).any(|a| a.sessions.iter().any(holds)) {
             continue;
         }
         let Some(agent) = ready.agents.iter_mut().find(|a| a.domain_id == domain.id) else { continue };
@@ -539,5 +556,61 @@ mod tests {
         let after = undone(&ready, 9);
         assert_eq!(after.undone_ms, Some(9));
         assert_eq!(after.agents, ready.agents, "the panel can still say what went");
+    }
+
+    #[test]
+    fn an_undo_that_could_not_finish_lists_only_the_agents_still_there() {
+        let mut ready = new_ready("p1", 5);
+        record(&mut ready, created_of("a-1", "Webby"));
+        record(&mut ready, created_of("a-2", "Finny"));
+        let left = part_undone(&ready, &std::collections::BTreeSet::from(["a-2".to_string()]));
+        assert_eq!(left.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Finny"]);
+        assert_eq!(left.removed.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Webby"]);
+        assert_eq!(left.undone_ms, None);
+        assert!(holds(&left, "a-1"), "a removed agent is not made again while the undo is unfinished");
+        // The try that finishes names them all.
+        let after = undone(&part_undone(&left, &std::collections::BTreeSet::new()), 9);
+        assert_eq!(after.agents.len(), 2);
+        assert!(after.removed.is_empty());
+    }
+
+    #[test]
+    fn a_session_a_removed_agent_holds_is_not_given_to_another() {
+        use crate::backend::move_in::domains::Confidence;
+        use crate::backend::move_in::inventory::{RowState, SessionRow};
+
+        let mut ready = new_ready("p1", 5);
+        record(&mut ready, created_of("a-1", "Webby"));
+        record(&mut ready, CreatedAgent { sessions: Vec::new(), ..created_of("a-2", "Finny") });
+        let mut left = part_undone(&ready, &std::collections::BTreeSet::from(["a-2".to_string()]));
+        // The person has since moved Webby's session into Finny's domain.
+        let domain = Domain {
+            id: "d-a-2".into(),
+            name: "Site".into(),
+            key: "/w/site".into(),
+            folders: vec!["/w/site".into()],
+            sessions: vec![session("s1")],
+            first_ms: None,
+            last_ms: None,
+            confidence: Confidence::Clear,
+            private: false,
+            skipped: false,
+        };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain] };
+        let found = [SessionRow {
+            tool: "claude_code".into(),
+            session_id: "s1".into(),
+            path: "/h/s1.jsonl".into(),
+            cwd: Some("/w/site".into()),
+            started_ms: Some(1),
+            ended_ms: Some(2),
+            messages: 3,
+            bytes: 1,
+            state: RowState::Parsed,
+            content_hash: None,
+            reason: None,
+        }];
+        assert_eq!(take_new_sessions(&mut left, &map, &found), 0);
+        assert!(left.agents[0].sessions.is_empty());
     }
 }
