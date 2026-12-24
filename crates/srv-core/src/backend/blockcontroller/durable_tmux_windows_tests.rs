@@ -34,6 +34,7 @@ fn pane(state: &CoreParts, block: &str) -> TmuxClient {
             env: Vec::new(),
         },
         session: "amx-windows-exit".to_string(),
+        had_helper_session: false,
         size: (80, 24),
         broker: Some(state.broker.clone()),
         filestore: Some(state.filestore.clone()),

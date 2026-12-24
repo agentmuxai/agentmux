@@ -1266,6 +1266,7 @@ impl Run {
             conn: self.conn.clone(),
             host: self.host.clone(),
             session: self.session.clone(),
+            had_helper_session: self.read_offset() > 0,
             size: self.size,
             broker: self.broker.clone(),
             filestore: self.filestore.clone(),

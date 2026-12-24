@@ -31,6 +31,7 @@ use super::durable_ssh::{
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps;
 use crate::backend::remote::host::HostSsh;
+use crate::backend::remote::sessions;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
@@ -42,6 +43,8 @@ const CHILD_POLL: Duration = Duration::from_millis(250);
 /// it, and the longest that is waited for.
 const DRAIN_QUIET: Duration = Duration::from_millis(250);
 const DRAIN_MAX: Duration = Duration::from_secs(2);
+/// How long ending the shell a pane had through the helper may take.
+const END_OLD_LIMIT: Duration = Duration::from_secs(10);
 
 #[path = "durable_tmux_attach.rs"]
 mod attach;
@@ -65,6 +68,9 @@ pub(super) struct TmuxClient {
     pub conn: String,
     pub host: HostSsh,
     pub session: String,
+    /// The pane showed this session through AgentMux's helper before it came to tmux: that shell may still be
+    /// there, under an earlier helper.
+    pub had_helper_session: bool,
     pub size: (u16, u16),
     pub broker: Option<Arc<mps::Broker>>,
     pub filestore: Option<Arc<FileStore>>,
@@ -272,7 +278,41 @@ impl TmuxClient {
             self.conn
         ))
         .await;
+        self.say_the_old_shell_is_there().await;
         Some((path, name, version, stopped))
+    }
+
+    /// The pane had a session through the helper that an earlier one still holds, and it could not be upgraded:
+    /// this tmux shell is a new one. Said, so the other is not left running unseen.
+    async fn say_the_old_shell_is_there(&self) {
+        if self.had_helper_session && sessions::older_helper_holds(&self.host, &self.session).await {
+            self.note(&format!(
+                "This is a new shell. The one this pane had is still running on {}, under AgentMux's earlier helper; closing this pane ends it too.",
+                self.conn
+            ))
+            .await;
+        }
+    }
+
+    /// End the shell this pane had through the helper, if a helper on the host still holds it: a closed pane must
+    /// not leave it running there. The person is told when it may still be.
+    async fn end_the_old_shell(&self) {
+        if !self.had_helper_session {
+            return;
+        }
+        let run = |cmd: String| {
+            let host = &self.host;
+            async move { host.run(&cmd, None, END_OLD_LIMIT).await }
+        };
+        let Err(why) = sessions::end_held(run, &self.session).await else { return };
+        tracing::warn!(connection = %self.conn, session = %self.session, "a closed pane's earlier session could not be ended");
+        if let Some(router) = self.broker.as_ref().and_then(crate::backend::notify::router::get) {
+            let line = format!(
+                "The session this pane had on {} may still be running there ({why}). End it from Connectors > Remotes > Sessions.",
+                self.conn
+            );
+            router.session_left_running(&format!("session:{}", self.session), &self.conn, line);
+        }
     }
 
     /// A probe that cannot log in. One line, the pane shown done with the session kept, and no
@@ -666,6 +706,7 @@ impl TmuxClient {
     /// End the pane's tmux session on the host (§4.4): `kill-session` over one short ssh. Best
     /// effort and bounded; a session already gone is not an error.
     async fn kill_session(&self, program: &str, name: &SessionName) {
+        self.end_the_old_shell().await;
         let mut words = tmux::Socket::agentmux().options();
         words.extend(tmux::kill_session_argv(name));
         let Some(remote) = crate::backend::remote::ssh::remote_command(program, &words, "") else {

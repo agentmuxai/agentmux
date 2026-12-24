@@ -286,7 +286,11 @@ argv = shlex.split(sys.argv[-1])
 with open(os.environ['FAKE_TMUX_LOG'], 'a') as log:
     log.write(' '.join(argv) + '\n')
 if 'new-session' not in argv:
-    os.execvp(argv[0], argv)
+    argv[0] = os.path.expanduser(argv[0])
+    try:
+        os.execvp(argv[0], argv)
+    except FileNotFoundError:
+        sys.exit(127)
 path = os.path.join(os.environ['FAKE_TMUX_STATE'], 'attaches')
 n = int(open(path).read()) if os.path.exists(path) else 0
 open(path, 'w').write(str(n + 1))
@@ -349,6 +353,7 @@ os.execvp(argv[0], argv)
                 env,
             },
             session: session.to_string(),
+            had_helper_session: false,
             size: (100, 30),
             broker: Some(state.broker.clone()),
             filestore: Some(state.filestore.clone()),
@@ -508,5 +513,47 @@ os.execvp(argv[0], argv)
         assert!(ended.is_none(), "a detach leaves without ending the session");
         assert!(sessions(&socket_dir, &bin).contains(session), "the session is still there for the next start");
         run_tmux(&socket_dir, &bin, &["kill-server"]);
+    }
+
+    /// A pane that had a helper session an earlier helper still holds gets a new tmux shell: it says the other is
+    /// there, and closing the pane ends that one too.
+    #[tokio::test]
+    async fn a_new_shell_beside_a_held_one_says_so_and_closing_ends_both() {
+        let _ = require_tmux!();
+        let dir = tempfile::tempdir().unwrap();
+        let Some(ssh) = write_fake_ssh(dir.path()) else {
+            eprintln!("skipped: no python to stand in for ssh");
+            return;
+        };
+        let bin_text = tmux_bin().display().to_string();
+        let found = tmux::probe("local", Some(&bin_text)).await.expect("the tmux on this machine");
+        let socket_dir = dir.path().join("sockets");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        // An earlier helper on the "host", holding this pane's session.
+        let helper_dir = dir.path().join(".agentmux-remote/bin/0.0.1");
+        std::fs::create_dir_all(&helper_dir).unwrap();
+        let helper = helper_dir.join("agentmux-remote");
+        let script = "#!/bin/sh\ncase \"$1\" in\nlist) echo \"amx-held 1 -\" ;;\nend) echo \"$*\" >> \"$HOME/ended\"; echo ok ;;\nesac\n";
+        std::fs::write(&helper, script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let state = core_parts();
+        let block = "tmux-e2e-held";
+        let mut env = fake_env(dir.path(), &socket_dir, None);
+        env.push(("HOME".to_string(), dir.path().display().to_string()));
+        let mut client = e2e_client(&state, block, "amx-e2e-held-host", "amx-held", ssh, env, (bin_text, found.version()));
+        client.had_helper_session = true;
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+
+        until_term(&state, block, "The one this pane had is still running on amx-e2e-held-host").await;
+        assert!(!dir.path().join("ended").exists(), "nothing is ended while the pane is open");
+        leave_tx.send(Leave::End).unwrap();
+        drop(input_tx);
+        tokio::time::timeout(Duration::from_secs(30), run).await.expect("the pane closes").unwrap();
+        let ended = std::fs::read_to_string(dir.path().join("ended")).unwrap_or_default();
+        assert_eq!(ended.trim(), "end --session amx-held");
     }
 }
