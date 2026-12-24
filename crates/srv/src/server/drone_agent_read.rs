@@ -448,7 +448,8 @@ fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
                 (Some("approval"), _) => {
                     w.insert("answered_by".to_string(), json!("the person, in their AgentMux window"));
                 }
-                (Some("wait"), Some(key)) => {
+                // With the graph not kept there is no kind to read: a key that `resume` would take is one to show.
+                (kind, Some(key)) if kind == Some("wait") || (kind.is_none() && !crate::backend::drone_wait::is_for_person(key)) => {
                     w.insert("resume_key".to_string(), json!(key));
                 }
                 _ => {}
