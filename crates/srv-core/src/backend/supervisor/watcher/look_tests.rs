@@ -17,7 +17,7 @@ use crate::backend::obj::Block;
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::settings::{self, SupervisorSettings};
-use crate::backend::supervisor::policy::{Action, TurnFacts};
+use crate::backend::supervisor::policy::{self, Action, TurnFacts};
 use crate::backend::supervisor::send_gate;
 use crate::backend::supervisor::{runner, SupervisorAction, SupervisorMode, SupervisorState, SupervisorStatus, Verdict, META_MODE, META_STATE};
 
@@ -371,4 +371,48 @@ async fn with_no_quiet_time_and_no_cooldown_it_is_judged_at_once() {
     settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, hourly: 0, ..SupervisorSettings::default() });
     turn_ends(&sup, &pane).await;
     assert_eq!(state(&store, &pane).reason, runner::NO_JUDGE);
+}
+
+/// Conclude `verdict` on the pane with `reason`, as a judge's answer would, with notices on.
+async fn judge_says(sup: &Arc<Supervisor>, pane: &str, state: &mut SupervisorState, verdict: Verdict, reason: &str) {
+    let facts = TurnFacts {
+        trigger: Some(TriggerKind::Agent),
+        steps: 2,
+        ending: TurnEnding::Statement,
+        supervisor_cancelled: false,
+        background_running: false,
+        reply: "r".to_string(),
+        now_ms: agentmux_common::time::now_ms_u64(),
+        unavailable: None,
+        limits: None,
+    };
+    let action = policy::decide(state, SupervisorMode::Steady, Some((verdict, reason)), &facts);
+    let generation = sup.new_generation_for_test(pane);
+    sup.conclude(pane, generation, state, action, Some(verdict), "", &facts, SupervisorMode::Steady, true, None).await;
+}
+
+#[tokio::test]
+async fn a_question_for_the_person_reaches_the_lead_once_and_stays_through_a_wait() {
+    let (_store, sup, pane) = answered("agent-asks");
+    let told = || sup.told_leads.lock().unwrap().clone();
+    let mut state = SupervisorState::new(SupervisorMode::Steady, agentmux_common::time::now_ms_u64());
+    let first = "Waiting for the person to pick which costs to cut";
+    let again = "It waits for the person to pick the costs to cut";
+
+    judge_says(&sup, &pane, &mut state, Verdict::NeedsUser, first).await;
+    judge_says(&sup, &pane, &mut state, Verdict::NeedsUser, again).await;
+    assert_eq!(told(), [(pane.clone(), first.to_string())], "once for one question, however it is worded");
+
+    // A later turn that only waits does not take the question off the pane.
+    judge_says(&sup, &pane, &mut state, Verdict::Waiting, "a compile elsewhere").await;
+    assert_eq!((state.status, state.reason.as_str()), (SupervisorStatus::Paused, again));
+
+    // Another question is told as its own.
+    judge_says(&sup, &pane, &mut state, Verdict::NeedsUser, "A two-factor code is needed to sign in").await;
+    assert_eq!(told().len(), 2);
+
+    // Once the person has written, nothing is open.
+    state.reset_run();
+    judge_says(&sup, &pane, &mut state, Verdict::Waiting, "a compile elsewhere").await;
+    assert_eq!(state.status, SupervisorStatus::Waiting);
 }

@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Telling an agent's lead that the Supervisor could not judge it: a run of turns that ended with no verdict means the
-//! agent stopped as usual, and nobody was told. The count is per agent and in memory; the note goes out once per run.
+//! The notes an agent's lead gets from the Supervisor. One that it could not judge the agent: a run of turns that ended
+//! with no verdict means the agent stopped as usual, and nobody was told (the count is per agent and in memory; the note
+//! goes out once per run). One that the agent waits on the person, once per question.
 
 use std::collections::HashMap;
 
@@ -65,6 +66,29 @@ pub fn tell(mstore: &Store, block: &Block, why: &str) {
             tracing::warn!(target: "supervisor", agent = %name, error = %e, "supervisor: could not tell the lead that its turns were not judged");
         }
     }
+}
+
+/// Tell the lead of `block`'s agent that it waits on the person, with the question. The note joins a turn the lead is
+/// running; a lead that is idle gets it at once. With no lead open here nobody is told: the person already was.
+pub fn tell_needs_you(mstore: &Store, block: &Block, question: &str) {
+    let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+    let Some(lead) = crate::backend::worker_notes::leader_pane_of(mstore, &def_id) else { return };
+    let name = mstore.agent_def_get(&def_id).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| def_id.clone());
+    let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&needs_you_text(&name, question)));
+    let busy = crate::backend::blockcontroller::get_block_controller_status(&lead).is_some_and(|s| s.turn_active);
+    if busy {
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(&lead, &format!("supervisor-needs-you:{}", block.oid), &text);
+    } else if let Some(target) = crate::backend::worker_notes::note_target(&lead) {
+        if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
+            tracing::warn!(target: "supervisor", agent = %name, error = %e, "supervisor: could not tell the lead that its agent waits on the person");
+        }
+    }
+}
+
+/// What the lead is told of an agent that waits on the person.
+pub fn needs_you_text(agent: &str, question: &str) -> String {
+    let question = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("The Supervisor says {agent} is waiting on the person: {question}")
 }
 
 /// The open pane of the fallback agent, when `def_id` is not that agent itself.

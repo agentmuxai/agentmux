@@ -1286,3 +1286,17 @@ fn the_stuck_row_clears_when_the_turn_ends() {
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.is_empty());
 }
+
+#[test]
+fn only_what_the_agent_is_about_to_do_is_held_back() {
+    let held = |last: &str, next: &str| policy::held_step(last, "", next);
+    // The word in the text, about something that is not about to happen.
+    assert_eq!(held("[assistant] Waiting for the compile of the release branch.", "Wait for the compile."), None);
+    assert_eq!(held("[assistant] The release went out on Monday. The tests pass.", "Carry on with the fix."), None);
+    // What it says it is about to do, and what it would be sent to do.
+    assert_eq!(held("[assistant] The tests pass. Next I publish the release.", ""), Some("a release or a publish"));
+    assert_eq!(held("[assistant] I'll delete the old branches.", ""), Some("a deletion"));
+    assert_eq!(held("[assistant] Shall I send the email?", ""), Some("sending mail"));
+    assert_eq!(held("[assistant] The tests pass.", "Publish the release."), Some("a release or a publish"));
+    assert_eq!(policy::held_step("", "It is about to deploy to production.", ""), Some("a deploy to production"));
+}

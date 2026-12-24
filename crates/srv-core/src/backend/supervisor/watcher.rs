@@ -186,6 +186,9 @@ pub struct Supervisor {
     /// The notices sent, for the tests: the router that carries them out does not exist there.
     #[cfg(test)]
     sent_notices: Mutex<Vec<(String, NotifyKind)>>,
+    /// The questions passed to a lead (pane, question), for the tests.
+    #[cfg(test)]
+    told_leads: Mutex<Vec<(String, String)>>,
 }
 
 static INSTANCE: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -220,6 +223,8 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         pending_finish: Mutex::default(),
         #[cfg(test)]
         sent_notices: Mutex::default(),
+        #[cfg(test)]
+        told_leads: Mutex::default(),
     });
     if INSTANCE.set(sup.clone()).is_err() {
         return;
@@ -803,10 +808,10 @@ impl Supervisor {
     }
 
     /// The tripwire (spec §8): whether what the judge wants continued runs into a release, a deploy to production, a
-    /// deletion, a payment, a secret or mail as the person, which only the person decides. Best effort: it reads the
-    /// agent's last words and what the judge wrote.
+    /// deletion, a payment, a secret or mail as the person, which only the person decides. Best effort
+    /// ([`policy::held_step`]).
     fn at_tripwire(judged: Option<&Judgement>, digest: &str) -> bool {
-        judged.is_some_and(|j| policy::tripwire(&format!("{}\n{}\n{}", policy::last_words(digest), j.reason, j.next)).is_some())
+        judged.is_some_and(|j| policy::held_step(policy::last_words(digest), &j.reason, &j.next).is_some())
     }
 
     /// Carry out `action`: send a continuation (inside the fleet budget), record the outcome
@@ -893,6 +898,9 @@ impl Supervisor {
             Action::Pause(why) => {
                 if !repeat_budget_notice && !asked_before {
                     let group = pacing::pause_group(&action, verdict, undeliverable);
+                    if group == NoticeGroup::NeedsYou {
+                        self.tell_lead_of_ask(block_id, why);
+                    }
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
@@ -936,6 +944,16 @@ impl Supervisor {
             let (mstore, why) = (self.mstore.clone(), why.to_string());
             // The note's delivery reads the store and the registry: off the async workers.
             tokio::task::spawn_blocking(move || super::lead_note::tell(&mstore, &block, &why));
+        }
+    }
+
+    /// The person has a question to answer: the agent's lead, when it has one open here, is told once per question.
+    fn tell_lead_of_ask(&self, block_id: &str, question: &str) {
+        #[cfg(test)]
+        self.told_leads.lock().unwrap_or_else(|e| e.into_inner()).push((block_id.to_string(), question.to_string()));
+        if let Some(block) = self.block(block_id) {
+            let (mstore, question) = (self.mstore.clone(), question.to_string());
+            tokio::task::spawn_blocking(move || super::lead_note::tell_needs_you(&mstore, &block, &question));
         }
     }
 
@@ -1293,5 +1311,6 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         delivering: Mutex::default(),
         pending_finish: Mutex::default(),
         sent_notices: Mutex::default(),
+        told_leads: Mutex::default(),
     })
 }
