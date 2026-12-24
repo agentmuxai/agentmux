@@ -206,7 +206,7 @@ pub(super) fn publish_today(state: &AppState, def_id: &str, agent: &str, cap: Op
         last.insert(agent.to_string(), now);
     }
     let mut value = json!({ "day": now.div_euclid(86_400_000), "spent": spent, "cap": cap });
-    if super::spend_watch_dsh::is_partial(def_id) {
+    if crate::backend::dsh_spend::container::is_partial(def_id, now) {
         value["partial"] = json!(true);
     }
     for block_id in worker_notes::live_panes_of(&state.mstore, def_id) {

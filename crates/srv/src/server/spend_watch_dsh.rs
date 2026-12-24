@@ -52,13 +52,11 @@ struct Day {
     read: spend::Spend,
     /// The same, call by call, for the Kanban's per-task token tally.
     found: Vec<FoundCall>,
-    /// False when some of the day could not be counted.
-    whole: bool,
 }
 
 /// Reads the agent's day from everywhere its blocks name. `tally`: the calls are wanted too. Blocking.
 fn read_day(def_id: &str, logs: &Logs, now: i64, tally: bool) -> Day {
-    let mut day = Day { read: Default::default(), found: Vec::new(), whole: true };
+    let mut day = Day { read: Default::default(), found: Vec::new() };
     for (home, folder) in &logs.host {
         dsh_spend::add(&mut day.read, &dsh_spend::today(Path::new(home), folder, now));
         if tally {
@@ -67,7 +65,7 @@ fn read_day(def_id: &str, logs: &Logs, now: i64, tally: bool) -> Day {
     }
     if !logs.containers.is_empty() {
         for container in &logs.containers {
-            day.whole &= sync_container(def_id, container, now);
+            sync_container(def_id, container, now);
         }
         dsh_spend::add(&mut day.read, &dsh_spend::container::today(def_id, now));
         if tally {
@@ -77,30 +75,11 @@ fn read_day(def_id: &str, logs: &Logs, now: i64, tally: bool) -> Day {
     day
 }
 
-/// Reads what `container` has logged since the last read. False when some of the day in it is not counted. One that can't
-/// be read now, as one that is not running, keeps what was read of it. Blocking: the watcher is off the async workers.
-fn sync_container(def_id: &str, container: &str, now: i64) -> bool {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return true };
-    runtime.block_on(dsh_spend::container::sync(def_id, container, now)).unwrap_or_else(|why| {
-        tracing::debug!(def_id, container, %why, "spend watch: a container agent's session logs were not read");
-        true
-    })
-}
-
-/// Agents some of whose day could not be counted at the last read: the figure on their panes is the least it can be.
-static PARTIAL: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
-
-pub(super) fn is_partial(def_id: &str) -> bool {
-    PARTIAL.lock().unwrap().contains(def_id)
-}
-
-fn set_partial(def_id: &str, partial: bool) {
-    let mut agents = PARTIAL.lock().unwrap();
-    if !partial {
-        agents.remove(def_id);
-    } else if agents.insert(def_id.to_string()) {
-        tracing::warn!(def_id, "spend watch: some of an agent's day could not be counted, so its figure is the least it can be");
-    }
+/// Reads what `container` has logged since the last read. One that is not running keeps what was last known of it, and
+/// whether some of the day in it is not counted is kept with what was read. Blocking: the watcher is off the async workers.
+fn sync_container(def_id: &str, container: &str, now: i64) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.block_on(dsh_spend::container::sync(def_id, container, now));
 }
 
 /// Removes the copies of containers' logs an earlier version made on this computer, where one was stopped mid-read.
@@ -124,8 +103,7 @@ pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefi
     }
     // Nothing counts this harness's calls as they pass through the transcript, so this is where they enter the token tally;
     // a call read twice is counted once. Read only once the ledger's store is open, so that no call is handed out and lost.
-    let Day { read, found, whole } = read_day(&def.id, &logs, now, crate::backend::work_store_handle::get().is_some());
-    set_partial(&def.id, !whole);
+    let Day { read, found } = read_day(&def.id, &logs, now, crate::backend::work_store_handle::get().is_some());
     if !found.is_empty() {
         crate::backend::token_ledger::note_found(&crate::backend::agent_session::agent_current_zone(&def.id), &found);
     }
@@ -249,6 +227,6 @@ mod tests {
         let day = spend::today_on("boxed-dsh", dsh_spend::ROUTE, now);
         assert_eq!((day.requests, day.tokens.input), (1, 1_000_000), "{day:?}");
         assert!(day.cost_usd > 0.0);
-        assert!(!is_partial("dsh-boxed"));
+        assert!(!dsh_spend::container::is_partial("dsh-boxed", now));
     }
 }

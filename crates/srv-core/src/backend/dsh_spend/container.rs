@@ -20,8 +20,9 @@ use crate::backend::container::mounts::read_exec;
 use crate::backend::model_gateway::spend::Spend;
 use crate::backend::token_ledger::FoundCall;
 
-/// Lists the logs under `$1` written since `$2` (Unix seconds): size, time and path. No folder yet is no log.
-const LIST: &str = r#"cd "$1" 2>/dev/null || exit 0; exec find . -type f -name 'session.*.jsonl.zstd' -newermt "@$2" -printf '%s %T@ %P\n'"#;
+/// Lists the logs under `$1` written since `$2` (Unix seconds): size, time and path. No folder yet is no log; one that
+/// can't be entered is an error.
+const LIST: &str = r#"[ -e "$1" ] || exit 0; cd "$1" || exit 1; exec find . -type f -name 'session.*.jsonl.zstd' -newermt "@$2" -printf '%s %T@ %P\n'"#;
 /// The most the list of logs may be.
 const MOST_LISTED: usize = 1 << 20;
 /// The most one log may be as it is stored, compressed, to be copied out. Each is copied by itself: there is no total.
@@ -36,6 +37,36 @@ const LIMIT: Duration = Duration::from_secs(30);
 fn left_out() -> &'static Mutex<HashMap<PathBuf, (SystemTime, u64)>> {
     static LEFT_OUT: OnceLock<Mutex<HashMap<PathBuf, (SystemTime, u64)>>> = OnceLock::new();
     LEFT_OUT.get_or_init(Default::default)
+}
+
+/// The containers some of whose day could not be counted, by agent and container, with that day.
+fn partial() -> &'static Mutex<HashMap<(String, String), i64>> {
+    static PARTIAL: OnceLock<Mutex<HashMap<(String, String), i64>>> = OnceLock::new();
+    PARTIAL.get_or_init(Default::default)
+}
+
+/// Whether some of what `def_id` logged today in a container is not counted: its figure is then the least it can be.
+pub fn is_partial(def_id: &str, now_ms: i64) -> bool {
+    let day = now_ms.div_euclid(DAY_MS);
+    partial().lock().unwrap().iter().any(|((agent, _), on)| agent == def_id && *on == day)
+}
+
+fn mark(def_id: &str, container: &str, now_ms: i64, whole: bool) {
+    let key = (def_id.to_string(), container.to_string());
+    let day = now_ms.div_euclid(DAY_MS);
+    let mut marked = partial().lock().unwrap();
+    if whole {
+        marked.remove(&key);
+    } else if marked.insert(key, day) != Some(day) {
+        tracing::warn!(def_id, container, "some of a container agent's day could not be counted, so its figure is the least it can be");
+    }
+}
+
+/// Whether a read failed because the container is not running (stopped, gone, or no runtime), so that nothing is spent in
+/// it meanwhile. Any other failure, a timeout among them, leaves what it logged unread.
+fn not_running(why: &str) -> bool {
+    // 404 is the runtime's answer for no such container, 409 for one that is stopped or paused.
+    why == read_exec::NOT_RUNNING || why == read_exec::NO_RUNTIME || why.contains("status code 404") || why.contains("status code 409")
 }
 
 /// The name an agent's container logs are kept under. Under the agent and not the container, so that two containers that
@@ -88,10 +119,26 @@ pub fn found_today(def_id: &str, now_ms: i64) -> Vec<FoundCall> {
     found
 }
 
-/// Reads the logs of `container`, one of `def_id`'s, that were written today and have changed since they were last read.
-/// `Ok(false)` when some of the day in them is not counted. `Err` when the container gave no list, as one that is not
-/// running does: what was read before stands. Decompresses as it goes, so it is not for an async worker.
-pub async fn sync(def_id: &str, container: &str, now_ms: i64) -> Result<bool, String> {
+/// Reads the logs of `container`, one of `def_id`'s, that were written today and have changed since they were last read,
+/// and keeps whether that left some of the day uncounted ([`is_partial`]): `Some(true)` when it did not. `None` when the
+/// container is not running: what was last known of it stands. Decompresses as it goes, so it is not for an async worker.
+pub async fn sync(def_id: &str, container: &str, now_ms: i64) -> Option<bool> {
+    let whole = match read_changed(def_id, container, now_ms).await {
+        Ok(whole) => whole,
+        Err(why) => {
+            tracing::debug!(def_id, container, %why, "a container agent's session logs were not listed");
+            if not_running(&why) {
+                return None;
+            }
+            false
+        }
+    };
+    mark(def_id, container, now_ms, whole);
+    Some(whole)
+}
+
+/// The read itself. `Ok(false)` when some of the day in the logs is not counted. `Err` when there is no list at all.
+async fn read_changed(def_id: &str, container: &str, now_ms: i64) -> Result<bool, String> {
     let sessions = format!("{}/sessions", provider_home("dsh"));
     let day = now_ms.div_euclid(DAY_MS);
     let since = (day * DAY_MS / 1000).to_string();
@@ -101,13 +148,21 @@ pub async fn sync(def_id: &str, container: &str, now_ms: i64) -> Result<bool, St
         Err(why) if why.contains("more than can be read") => return Ok(false),
         other => other?,
     };
-    if listed.exit != Some(0) {
-        return Err(format!("listing the session logs failed ({:?}): {}", listed.exit, String::from_utf8_lossy(&listed.stderr).trim()));
+    // `find` ends with an error when any one thing in the tree can't be read, having printed the rest: that is counted.
+    let mut whole = listed.exit == Some(0);
+    if !whole {
+        let said = String::from_utf8_lossy(&listed.stderr);
+        tracing::debug!(def_id, container, exit = ?listed.exit, said = %said.trim(), "the list of session logs ended with an error");
     }
     let under = kept_under(def_id);
     let mut logs: Vec<_> = String::from_utf8_lossy(&listed.stdout)
         .lines()
-        .filter_map(entry)
+        .filter_map(|line| {
+            let read = entry(line);
+            // A line that is refused is a log that is not counted.
+            whole &= read.is_some();
+            read
+        })
         .map(|(len, modified, path)| {
             let key = under.join(path);
             // The time, size and number of calls of what was read of it today.
@@ -118,7 +173,7 @@ pub async fn sync(def_id: &str, container: &str, now_ms: i64) -> Result<bool, St
     // Those never read go first: what is missing of one of them is all of its spend, of a changed one only its latest.
     logs.sort_by_key(|log| (log.4.is_some(), Reverse(log.2)));
     let mut held: usize = reads(def_id, now_ms).iter().map(|(_, _, calls)| calls.len()).sum();
-    let (mut left, mut whole) = (MAX_READ, true);
+    let mut left = MAX_READ;
     for (key, path, modified, len, before) in logs {
         if before.is_some_and(|b| (b.0, b.1) == (modified, len)) {
             continue;
@@ -142,7 +197,7 @@ pub async fn sync(def_id: &str, container: &str, now_ms: i64) -> Result<bool, St
             Ok(out) if out.exit == Some(0) => out.stdout,
             other => {
                 tracing::debug!(def_id, path = %path, got = ?other.map(|o| o.exit), "a container's session log was not read");
-                whole &= before.is_some();
+                whole = false;
                 continue;
             }
         };
