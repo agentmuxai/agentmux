@@ -834,6 +834,18 @@ async fn a_one_time_jobs_waiting_run_ends_when_the_job_is_given_another_time() {
     assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::EXPIRED, true));
 }
 
+/// A one-time job past its age limit sends nothing, though its agent is back within the day.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_waiting_run_ends_at_the_jobs_age_limit() {
+    let rig = rig();
+    let (mut job, run) = once_waiting_for_its_agent(&rig, "j-aged").await;
+    job.max_age_secs = Some(0);
+    rig.store.cron_update_definition(&job).unwrap();
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::EXPIRED, true));
+}
+
 /// A pause calls the message off, though a one-time job that fired was switched off already.
 #[tokio::test(flavor = "multi_thread")]
 async fn pausing_a_one_time_job_ends_the_run_that_waits_for_its_agent() {

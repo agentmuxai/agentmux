@@ -78,6 +78,20 @@ async fn a_stopped_run_that_reports_no_cost_counts_its_cap() {
     assert!(rig.sched.fire(&job, slot(2)).await.run_id.is_some(), "$1 spent + $4 fits $6");
 }
 
+/// A stopped run whose figure, when it comes, is nothing holds no cap from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_that_later_reports_nothing_holds_no_cap() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-nil", 4.0, 6.0, |_| {});
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    let nothing = RunCost { cost_usd: 0.0, cost_known: true, output_tokens: 0, steps: 0 };
+    assert!(rig.store.job_run_late_cost(&run, nothing).unwrap());
+    assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "$4 more fits $6");
+}
+
 /// A stopped run that could not have spent anything is recorded as costing nothing, and holds no cap.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_run_known_to_cost_nothing_holds_no_cap() {

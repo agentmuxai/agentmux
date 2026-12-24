@@ -780,9 +780,12 @@ impl CronScheduler {
         for run in waiting {
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
             let expired = match (&job, run.scheduled_for_ms) {
-                // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does.
+                // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does,
+                // or its age limit.
                 (Some(job), Some(slot)) if job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE => {
-                    now - slot > ONCE_LATE_LIMIT_MS || jobs::policy::once_retimed(job, Some(slot))
+                    now - slot > ONCE_LATE_LIMIT_MS
+                        || is_expired_by_age(job.created_at, job.max_age_secs, now / 1000)
+                        || jobs::policy::once_retimed(job, Some(slot))
                 }
                 (Some(job), Some(slot)) => {
                     // A pause ends it at once; an age bound only once passed;
