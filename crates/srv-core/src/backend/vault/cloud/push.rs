@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! The push that founds a cloud copy: this machine alone in the member list with its sealed copy of the keys, every record
-//! sealed into one part, and the head that names it all. A copy is founded with a key made for it, never one the Vault
-//! already uses elsewhere. What is built passes the checks a reader applies before it is handed back, and a copy that does
-//! not fit is not built in part.
+//! sealed into as few parts as their order fills, and the head that names it all. A copy is founded with a key made for
+//! it, never one the Vault already uses elsewhere. What is built passes the checks a reader applies before it is handed
+//! back, and a copy that does not fit is not built in part.
+
+use std::collections::HashMap;
 
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::chain::{self, Mark};
@@ -56,21 +58,38 @@ impl<'a> Sealing<'a> {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PartData {
     pub n: u32,
     pub data: String,
     pub sha256: String,
 }
 
-/// The body of a push, as it is sent.
-#[derive(Debug, Clone, Serialize)]
+/// A push as it is built, and kept until it is answered. Its parts go up first, each on its own; what is then posted is
+/// [`Push::posted`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Push {
     pub base_generation: u64,
     pub head: Head,
     pub member_list: Option<MemberList>,
     pub records: Vec<RecordHeader>,
+    /// The parts that changed. The head names the others as they are.
     pub parts: Vec<PartData>,
+}
+
+/// A push without the bytes of its parts.
+#[derive(Serialize)]
+pub struct Posted<'a> {
+    base_generation: u64,
+    head: &'a Head,
+    member_list: &'a Option<MemberList>,
+    records: &'a [RecordHeader],
+}
+
+impl Push {
+    pub fn posted(&self) -> Posted<'_> {
+        Posted { base_generation: self.base_generation, head: &self.head, member_list: &self.member_list, records: &self.records }
+    }
 }
 
 /// A founding push, the mark this machine holds once the service has taken it, and the copy's key to keep.
@@ -114,15 +133,25 @@ fn seal_all(sealing: &Sealing<'_>, origin: &str, items: &[Item<'_>]) -> Result<(
     Ok((headers, sealed))
 }
 
-/// The one part as the head names it and as it is sent; nothing for a copy with no records.
-fn one_part(collection: &str, bytes: &[u8]) -> (Vec<PartRef>, Vec<PartData>) {
-    if bytes.is_empty() {
-        return (Vec::new(), Vec::new());
+/// Packs the sealed records into the parts of a founding, writes in each header the part its record is in, and gives the
+/// parts as the head names them and as they are sent; none for a copy with no records.
+fn in_parts(collection: &str, records: &mut [RecordHeader], sealed: &Sealed) -> Result<(Vec<PartRef>, Vec<PartData>), TooLarge> {
+    let frames: Vec<(&str, &[u8])> = sealed.iter().map(|(id, bytes)| (id.as_str(), bytes.as_slice())).collect();
+    let (mut named, mut parts, mut part_of) = (Vec::new(), Vec::new(), HashMap::new());
+    for (n, held) in (0u32..).zip(part::split(&frames)?) {
+        part_of.extend(held.iter().map(|(id, _)| (*id, n)));
+        let bytes = part::pack(&held)?;
+        let sha256 = canon::sha256_hex(&bytes);
+        let version_id = wire::part_version_id(collection, 0, n, &sha256);
+        named.push(PartRef { n, version_id, bytes: bytes.len() as u64, sha256: sha256.clone() });
+        parts.push(PartData { n, data: canon::b64u(&bytes), sha256 });
     }
-    let sha256 = canon::sha256_hex(bytes);
-    let version_id = wire::part_version_id(collection, 0, 0, &sha256);
-    let named = PartRef { n: 0, version_id, bytes: bytes.len() as u64, sha256: sha256.clone() };
-    (vec![named], vec![PartData { n: 0, data: canon::b64u(bytes), sha256 }])
+    for record in records {
+        if let Some(n) = part_of.get(record.record_id.as_str()) {
+            record.part = *n;
+        }
+    }
+    Ok((named, parts))
 }
 
 fn member_list(founder: &Founder<'_>, sealing: &Sealing<'_>, me: &str) -> Option<MemberList> {
@@ -151,9 +180,8 @@ pub fn founding(founder: &Founder<'_>, items: &[Item<'_>]) -> Result<Founding, N
     }
     let me = key_id(&canon::public_of(founder.seed));
     let sealing = Sealing::new(founder.collection).ok_or(NotBuilt::Failed)?;
-    let (records, sealed) = seal_all(&sealing, &me, items)?;
-    let frames: Vec<(&str, &[u8])> = sealed.iter().map(|(id, bytes)| (id.as_str(), bytes.as_slice())).collect();
-    let (named, parts) = one_part(founder.collection, &part::pack(&frames).map_err(NotBuilt::TooLarge)?);
+    let (mut records, sealed) = seal_all(&sealing, &me, items)?;
+    let (named, parts) = in_parts(founder.collection, &mut records, &sealed).map_err(NotBuilt::TooLarge)?;
     let list = member_list(founder, &sealing, &me).ok_or(NotBuilt::Failed)?;
     let head = Head {
         v: 1,

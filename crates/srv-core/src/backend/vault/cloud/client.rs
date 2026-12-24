@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::push::Push;
-use super::{canon, request};
+use super::{canon, request, wire};
 use crate::backend::storage::store::Store;
 use crate::muxbus::discovery::{self, CognitoSettings};
 use crate::muxbus::gateway::{self, Gateway};
@@ -42,7 +42,7 @@ pub struct SignIn {
 /// Why a call brought nothing back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
-    /// No answer that can be used: nothing changes here, and it is asked again later.
+    /// No answer that can be used, or one that says to wait: nothing changes here, and it is asked again later.
     Away,
     /// The sign-in is not one staging issued: nothing was sent.
     OtherSignIn,
@@ -154,14 +154,35 @@ impl Client {
         serde_json::from_slice::<Answer>(&body).map(|a| a.collections).map_err(|_| Failed::Away)
     }
 
-    /// Sends a push of the collection `collection`. The service takes it only if the head it starts from is still the
-    /// current one.
+    /// Sends a push of the collection `collection`: its parts, each on its own, and then the push that names them. The
+    /// service takes it only if the head it starts from is still the current one. When it says a named part is not
+    /// there, the parts and the push are sent once more.
     pub async fn push(&self, sign_in: &SignIn, collection: &str, push: &Push) -> Result<(), Failed> {
         if !is_collection_id(collection) {
             return Err(Failed::Away);
         }
-        let body = serde_json::to_vec(push).map_err(|_| Failed::Away)?;
-        self.call(sign_in, Method::POST, &format!("/c/{collection}/push"), body).await.map(|_| ())
+        let body = serde_json::to_vec(&push.posted()).map_err(|_| Failed::Away)?;
+        let route = format!("/c/{collection}/push");
+        self.upload(sign_in, collection, push).await?;
+        match self.call(sign_in, Method::POST, &route, body.clone()).await {
+            Err(Failed::Refused { status: 409, code }) if code == "part-missing" => {
+                self.upload(sign_in, collection, push).await?;
+                self.call(sign_in, Method::POST, &route, body).await.map(|_| ())
+            }
+            answer => answer.map(|_| ()),
+        }
+    }
+
+    /// Sends the parts of `push`, each under the name its bytes give it.
+    async fn upload(&self, sign_in: &SignIn, collection: &str, push: &Push) -> Result<(), Failed> {
+        let base = push.base_generation;
+        for part in &push.parts {
+            let version_id = wire::part_version_id(collection, base, part.n, &part.sha256);
+            let route = format!("/c/{collection}/parts/{}?v={version_id}&base={base}", part.n);
+            let body = json!({ "data": part.data, "sha256": part.sha256 });
+            self.call(sign_in, Method::PUT, &route, body.to_string().into_bytes()).await?;
+        }
+        Ok(())
     }
 
     /// One signed request. `route` is what follows the base, with its query if it has one; what is signed is the path,
@@ -193,7 +214,7 @@ impl Client {
         let body = read_capped(answer).await?;
         if status.is_success() {
             Ok(body)
-        } else if status.is_client_error() {
+        } else if status.is_client_error() && status != reqwest::StatusCode::TOO_MANY_REQUESTS {
             Err(Failed::Refused { status: status.as_u16(), code: code_of(&body) })
         } else {
             Err(Failed::Away)

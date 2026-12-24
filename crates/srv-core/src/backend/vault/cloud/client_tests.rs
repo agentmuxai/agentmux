@@ -9,6 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 use crate::backend::vault::cloud::push;
+use crate::backend::vault::cloud::record::Content;
+use crate::backend::vault::sync_seal::Version;
 use crate::muxbus::discovery::STAGING_HOSTS;
 
 const SEED: [u8; 32] = [3u8; 32];
@@ -36,8 +38,16 @@ fn whole(bytes: &[u8]) -> bool {
     body.len() >= length.unwrap_or(0)
 }
 
+/// A status, extra headers and a body.
+type Answer = (&'static str, String, &'static str);
+
 /// A stand-in that answers every request with `status`, `extra` headers and `body`.
 async fn stand_in(status: &'static str, extra: String, body: &'static str) -> (String, Seen) {
+    stand_in_in_turn(vec![(status, extra, body)]).await
+}
+
+/// A stand-in that gives `answers` in turn, and the last of them from then on.
+async fn stand_in_in_turn(answers: Vec<Answer>) -> (String, Seen) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen: Seen = Seen::default();
@@ -52,7 +62,12 @@ async fn stand_in(status: &'static str, extra: String, body: &'static str) -> (S
                     Ok(n) => got.extend_from_slice(&buf[..n]),
                 }
             }
-            record.lock().unwrap().push(String::from_utf8_lossy(&got).into_owned());
+            let nth = {
+                let mut record = record.lock().unwrap();
+                record.push(String::from_utf8_lossy(&got).into_owned());
+                record.len() - 1
+            };
+            let (status, extra, body) = &answers[nth.min(answers.len() - 1)];
             let answer = format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             let _ = stream.write_all(answer.as_bytes()).await;
         }
@@ -136,6 +151,8 @@ async fn no_answer_and_an_answer_that_cannot_be_used_are_away() {
     assert_eq!(client("http://127.0.0.1:1/vault-sync").register(&sign_in()).await, Err(Failed::Away));
     let (broken, _) = stand_in("500 Internal Server Error", String::new(), "{}").await;
     assert_eq!(client(&broken).register(&sign_in()).await, Err(Failed::Away));
+    let (busy, _) = stand_in("429 Too Many Requests", String::new(), r#"{"error":"rate-limited"}"#).await;
+    assert_eq!(client(&busy).register(&sign_in()).await, Err(Failed::Away));
     let (page, _) = stand_in("200 OK", String::new(), "<!doctype html>").await;
     assert_eq!(client(&page).collections(&sign_in()).await, Err(Failed::Away));
 }
@@ -191,4 +208,37 @@ async fn a_push_goes_to_its_collection_and_an_id_that_is_not_one_is_not_sent() {
     assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
     client(&base).push(&sign_in(), &collection, &push).await.unwrap();
     assert!(seen.lock().unwrap()[0].starts_with(&format!("POST /vault-sync/c/{collection}/push HTTP/1.1\r\n")));
+}
+
+#[tokio::test]
+async fn parts_go_up_before_the_push_that_names_them_and_again_when_one_is_not_there() {
+    let ok: Answer = ("200 OK", String::new(), "{}");
+    let missing: Answer = ("409 Conflict", String::new(), r#"{"error":"part-missing","missing":[0]}"#);
+    let (base, seen) = stand_in_in_turn(vec![ok.clone(), missing, ok]).await;
+    let collection = "ab".repeat(16);
+    let version = Version::new(1_800_000_000_000, 0, "machine-a");
+    let item = push::Item { id: "e_0000000000000001", version: &version, base: None, seq: 1, content: Content::Body(b"made-up") };
+    let built = push::founding(&push::Founder { collection: &collection, seed: &SEED }, &[item]);
+    let push = built.ok().expect("it is built").push;
+    client(&base).push(&sign_in(), &collection, &push).await.unwrap();
+
+    let sent = seen.lock().unwrap().clone();
+    let put = format!("PUT /vault-sync/c/{collection}/parts/0?v={}&base=0 HTTP/1.1", push.head.parts[0].version_id);
+    let post = format!("POST /vault-sync/c/{collection}/push HTTP/1.1");
+    let lines: Vec<&str> = sent.iter().filter_map(|request| request.lines().next()).collect();
+    assert_eq!(lines, [put.as_str(), post.as_str(), put.as_str(), post.as_str()]);
+    let body = |request: &str| serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body(&sent[0]), json!({ "data": push.parts[0].data, "sha256": push.parts[0].sha256 }));
+    assert!(body(&sent[1]).get("parts").is_none(), "the push carries no part");
+}
+
+#[tokio::test]
+async fn a_push_that_is_refused_for_another_reason_is_not_sent_again() {
+    let (base, seen) = stand_in("409 Conflict", String::new(), r#"{"error":"conflict"}"#).await;
+    let collection = "ab".repeat(16);
+    let built = push::founding(&push::Founder { collection: &collection, seed: &SEED }, &[]);
+    let push = built.ok().expect("it is built").push;
+    let refused = Failed::Refused { status: 409, code: "conflict".into() };
+    assert_eq!(client(&base).push(&sign_in(), &collection, &push).await, Err(refused));
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }

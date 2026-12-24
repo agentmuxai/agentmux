@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
 use super::canon;
-use super::part::{MAX_PART_BYTES, MAX_RECORDS};
+use super::part::{MAX_PARTS, MAX_PART_BYTES, MAX_RECORDS};
 
 pub const LABEL_HEAD: &str = "av-head-v1";
 pub const LABEL_MEMBERS: &str = "av-members-v1";
@@ -188,14 +188,14 @@ impl Head {
     }
 
     /// Whether the head is one a Vault can have: its digests are digests, its parts are numbered once each and in
-    /// order and are within the size limit, and it counts no more records than a Vault may hold.
+    /// order and are within the limits on their number and size, and it counts no more records than a Vault may hold.
     pub fn well_formed(&self) -> bool {
         self.v == 1
             && self.generation >= 1
             && self.epoch >= 1
             && self.rec_count <= MAX_RECORDS as u64
             && self.parts.windows(2).all(|pair| pair[0].n < pair[1].n)
-            && self.parts.iter().all(|p| (1..=MAX_PART_BYTES as u64).contains(&p.bytes) && is_digest(&p.sha256))
+            && self.parts.iter().all(|p| (p.n as usize) < MAX_PARTS && (1..=MAX_PART_BYTES as u64).contains(&p.bytes) && is_digest(&p.sha256))
             && [&self.prev, &self.members_ref, &self.rec_digest].into_iter().all(|d| is_digest(d))
             && self.recovery_ref.as_deref().map_or(true, is_digest)
     }

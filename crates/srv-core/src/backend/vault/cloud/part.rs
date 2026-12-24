@@ -8,6 +8,8 @@ use super::wire::RecordHeader;
 
 /// The most a part may hold.
 pub const MAX_PART_BYTES: usize = 61_440;
+/// The most parts a Vault may have, numbered from 0.
+pub const MAX_PARTS: usize = 64;
 /// The most record headers a Vault may have.
 pub const MAX_RECORDS: usize = 2_000;
 
@@ -16,8 +18,41 @@ const LENGTH_BYTES: usize = 4;
 /// Why a Vault does not fit the cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TooLarge {
+    /// More records than a Vault may have.
     Records,
+    /// One record does not fit in a part.
     Part,
+    /// The records fill more parts than a Vault may have.
+    Parts,
+}
+
+/// Which records go in which part: in record order, a part filled before the next is begun.
+pub fn split<'a>(records: &[(&'a str, &'a [u8])]) -> Result<Vec<Vec<(&'a str, &'a [u8])>>, TooLarge> {
+    if records.len() > MAX_RECORDS {
+        return Err(TooLarge::Records);
+    }
+    let mut sorted = records.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    let mut parts: Vec<Vec<(&str, &[u8])>> = Vec::new();
+    let mut room = 0;
+    for record in sorted {
+        let framed = LENGTH_BYTES + record.1.len();
+        if framed > MAX_PART_BYTES {
+            return Err(TooLarge::Part);
+        }
+        if framed > room {
+            if parts.len() == MAX_PARTS {
+                return Err(TooLarge::Parts);
+            }
+            parts.push(Vec::new());
+            room = MAX_PART_BYTES;
+        }
+        room -= framed;
+        if let Some(part) = parts.last_mut() {
+            part.push(record);
+        }
+    }
+    Ok(parts)
 }
 
 /// One part from sealed records, given by id.
