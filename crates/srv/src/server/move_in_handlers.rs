@@ -1030,6 +1030,9 @@ type PlanStatus = (
     Vec<plan::EarlierPlan>,
 );
 
+/// What status read: a plan's progress, or, with no current plan, only the earlier ones with agents.
+type StatusRead = Result<PlanStatus, Vec<plan::EarlierPlan>>;
+
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
 /// MuxAPI `status` action (§15).
 pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<StatusBody>) -> Response {
@@ -1038,11 +1041,11 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
     if !asked.is_empty() && !plan::valid_plan_id(&asked) {
         return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
     }
-    let joined = tokio::task::spawn_blocking(move || -> Result<Option<PlanStatus>, String> {
+    let joined = tokio::task::spawn_blocking(move || -> Result<StatusRead, String> {
         let inventory = if asked.is_empty() {
             match plan::read_last(&data_dir) {
                 Some(inventory) => inventory,
-                None => return Ok(None),
+                None => return Ok(Err(plan::plans_with_agents(&data_dir, ""))),
             }
         } else {
             plan::read(&data_dir, &asked).ok_or_else(|| "that plan could not be read".to_string())?
@@ -1068,11 +1071,11 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
         let ongoing = super::move_in_ongoing::status_json(&data_dir);
         let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier)))
+        Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier)))) => {
+        Ok(Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1094,7 +1097,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
             }))
             .into_response()
         }
-        Ok(Ok(None)) => {
+        Ok(Ok(Err(earlier))) => {
             Json(json!({
                 "ok": true,
                 "inventory": null,
@@ -1107,6 +1110,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "environment": null,
                 "vaultRequests": [],
                 "ongoing": null,
+                "earlier": earlier,
             }))
             .into_response()
         }
@@ -1389,6 +1393,37 @@ mod tests {
             let response = handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{plan_id}");
         }
+    }
+
+    /// An Undo that keeps no record leaves no current plan, while earlier plans still have their agents.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_no_current_plan_the_earlier_ones_are_still_listed() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+        let mut ready = create::new_ready("p-earlier", 7);
+        ready.agents.push(create::CreatedAgent {
+            proposed_id: "a-1".into(),
+            domain_id: "d-1".into(),
+            domain_name: "Site".into(),
+            definition_id: "def-1".into(),
+            slug: "webby".into(),
+            name: "Webby".into(),
+            provider: "claude_code".into(),
+            workspace: "/w/site".into(),
+            workspace_created: false,
+            instance_stub_id: None,
+            sessions: Vec::new(),
+            created_ms: 7,
+        });
+        plan::write_ready(&data_dir, &ready).unwrap();
+
+        let response = handle_status(State(state), Json(StatusBody { plan_id: String::new() })).await;
+        let answer = ok_json(response, "status").await;
+
+        assert_eq!(answer["inventory"], Value::Null);
+        assert_eq!(answer["earlier"], json!([{ "planId": "p-earlier", "createdMs": 7, "agents": 1 }]));
     }
 
     #[test]
