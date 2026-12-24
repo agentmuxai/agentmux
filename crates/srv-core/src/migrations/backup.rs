@@ -12,6 +12,10 @@ const PARTIAL: &str = ".partial";
 /// Another AgentMux of this computer shares the backups folder, so what was made this lately is not pruned as "between".
 const RECENT_SECS: u64 = 60 * 60;
 
+/// The file in a backup that says which data folder it was made from. The desktop app and Headless share the backups
+/// folder and each has its own `objects.db`, so only backups of one data folder stand between each other.
+const SOURCE: &str = "source-data-dir";
+
 /// Copy the stores a migration batch may write to
 /// `<home>/shared/backups/pre-migration-<version>-<ts>/`, as a splash step.
 /// `objects.db` is skipped when this process copied it forward from the
@@ -36,7 +40,10 @@ fn backup_stores_to(home: &Path, shared_store_path: &Path, data_dir: &Path, skip
     let partial = backups.join(format!("pre-migration-{version}-{ts}.{}{PARTIAL}", std::process::id()));
     std::fs::create_dir_all(&partial)?;
     let copied = copy_stores(shared_store_path, &identity_store, data_dir, &partial, skip_objects)
-        .and_then(|()| name_backup(&partial, &backups, version, ts));
+        .and_then(|()| {
+            mark_source(&partial, data_dir);
+            name_backup(&partial, &backups, version, ts)
+        });
     match copied {
         // Pruned only after a good copy: after a failed one (a full disk) the older backups may be all there are.
         Ok(()) => prune_old_backups(&state),
@@ -46,6 +53,16 @@ fn backup_stores_to(home: &Path, shared_store_path: &Path, data_dir: &Path, skip
         }
     }
     copied
+}
+
+/// Writes [`SOURCE`], before the copy gets its name, so no backup is named without it. A backup without one is still
+/// good; pruning keeps it until it is old.
+fn mark_source(backup_dir: &Path, data_dir: &Path) {
+    let Ok(resolved) = std::fs::canonicalize(data_dir) else { return };
+    let file = backup_dir.join(SOURCE);
+    if std::fs::write(&file, resolved.as_os_str().as_encoded_bytes()).is_err() {
+        let _ = std::fs::remove_file(&file);
+    }
 }
 
 /// Give a whole copy its name, or the next second's when another AgentMux has taken this one. A scanner may hold a new
@@ -80,9 +97,10 @@ fn copy_stores(shared_store_path: &Path, identity_store: &Path, data_dir: &Path,
     Ok(())
 }
 
-/// Removes backups older than 30 days, and of each version all but the first (from before anything of that version ran)
-/// and the newest: a start that fails and is retried would otherwise add a full copy of the stores each time. One of
-/// those made within the last hour stays, and so does an unfinished copy that young: its start may still be running.
+/// Removes backups older than 30 days, and of each version and data folder all but the first (from before anything of
+/// that version ran there) and the newest: a start that fails and is retried would otherwise add a full copy of the stores
+/// each time. One of those made within the last hour stays, one that does not say its data folder stays, and so does an
+/// unfinished copy that young: its start may still be running.
 fn prune_old_backups(state: &Path) {
     let backups_dir = state.join("backups");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -90,7 +108,7 @@ fn prune_old_backups(state: &Path) {
     let recent = now.saturating_sub(RECENT_SECS);
 
     let Ok(entries) = std::fs::read_dir(&backups_dir) else { return };
-    let mut per_version: std::collections::HashMap<String, Vec<(u64, std::path::PathBuf)>> = Default::default();
+    let mut alike: std::collections::HashMap<(String, Vec<u8>), Vec<(u64, std::path::PathBuf)>> = Default::default();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_dir() {
@@ -110,10 +128,11 @@ fn prune_old_backups(state: &Path) {
         if ts < cutoff {
             let _ = std::fs::remove_dir_all(&path);
         } else if let Some(version) = of.strip_prefix("pre-migration-") {
-            per_version.entry(version.to_string()).or_default().push((ts, path));
+            let Some(from) = std::fs::read(path.join(SOURCE)).ok().filter(|from| !from.is_empty()) else { continue };
+            alike.entry((version.to_string(), from)).or_default().push((ts, path));
         }
     }
-    for mut backups in per_version.into_values() {
+    for mut backups in alike.into_values() {
         backups.sort();
         backups.pop();
         for (ts, between) in backups.into_iter().skip(1) {
@@ -149,7 +168,7 @@ mod tests {
         db(&home.path().join("shared/identity-store.db"));
         db(&data.path().join("db/objects.db"));
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
-        assert_eq!(backed_up(home.path()), vec!["identity-store.db", "objects.db", "store.db"]);
+        assert_eq!(backed_up(home.path()), vec!["identity-store.db", "objects.db", SOURCE, "store.db"]);
     }
 
     #[test]
@@ -164,6 +183,7 @@ mod tests {
         let other = format!("pre-migration-0.1.0-{}", now - 400);
         for name in earlier.iter().chain([&other]) {
             std::fs::create_dir_all(backups.join(name)).unwrap();
+            mark_source(&backups.join(name), data.path());
         }
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
         let left: Vec<String> = std::fs::read_dir(&backups).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -195,6 +215,42 @@ mod tests {
         let version = env!("CARGO_PKG_VERSION");
         let earlier: Vec<String> = [300, 200, 100].iter().map(|ago| format!("pre-migration-{version}-{}", secs_ago(*ago))).collect();
         let (home, data) = home_with(&earlier);
+        made_from(home.path(), &earlier, data.path());
+        backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        assert!(earlier.iter().all(|name| there(home.path(), name)), "{earlier:?}");
+    }
+
+    /// Says that each of the backups `names` was made from `data`.
+    fn made_from(home: &Path, names: &[String], data: &Path) {
+        for name in names {
+            mark_source(&home.join("shared/backups").join(name), data);
+        }
+    }
+
+    /// Names of backups of this version made so many seconds ago.
+    fn made_ago(ago: &[u64]) -> Vec<String> {
+        ago.iter().map(|ago| format!("pre-migration-{}-{}", env!("CARGO_PKG_VERSION"), secs_ago(*ago))).collect()
+    }
+
+    /// The desktop app and Headless share the backups folder, and each has its own `objects.db`.
+    #[test]
+    fn another_data_folders_only_backup_is_not_taken_as_between() {
+        let earlier = made_ago(&[30_000, 20_000, 10_000]);
+        let (home, data) = home_with(&earlier);
+        let other = tempfile::tempdir().unwrap();
+        made_from(home.path(), &earlier, data.path());
+        made_from(home.path(), &earlier[1..2], other.path());
+        backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        assert!(there(home.path(), &earlier[1]), "the only backup of the other data folder");
+        assert!(there(home.path(), &earlier[0]), "the first of this one");
+        assert!(!there(home.path(), &earlier[2]), "between, of this one");
+    }
+
+    #[test]
+    fn a_backup_that_does_not_say_its_data_folder_is_kept() {
+        let earlier = made_ago(&[30_000, 20_000, 10_000]);
+        let (home, data) = home_with(&earlier);
+        std::fs::write(home.path().join("shared/backups").join(&earlier[1]).join(SOURCE), "").unwrap();
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
         assert!(earlier.iter().all(|name| there(home.path(), name)), "{earlier:?}");
     }
@@ -205,6 +261,7 @@ mod tests {
         let named = |ago: u64, end: &str| format!("pre-migration-{version}-{}{end}", secs_ago(ago));
         let folders = [named(30_000, ".99.partial"), named(20_000, ""), named(10_000, ""), named(10, ".98.partial")];
         let (home, data) = home_with(&folders);
+        made_from(home.path(), &folders, data.path());
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
         let [left_behind, first, between, running] = &folders;
         assert!(!there(home.path(), left_behind), "an old unfinished copy goes");
@@ -239,6 +296,6 @@ mod tests {
         db(&home.path().join("shared/store.db"));
         db(&data.path().join("db/objects.db"));
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), true).unwrap();
-        assert_eq!(backed_up(home.path()), vec!["store.db"]);
+        assert_eq!(backed_up(home.path()), vec![SOURCE, "store.db"]);
     }
 }
