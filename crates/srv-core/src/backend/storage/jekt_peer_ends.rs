@@ -44,8 +44,9 @@ impl Store {
               WHERE request_id = ?1 AND target_uid LIKE 'peer:%' AND source_agent <> ''",
             params![request_id, state, now_ms],
         )?;
-        // The hold can run out while the send is still waiting for its answer: an arrival replaces that "expired".
-        if state == "delivered" {
+        // The hold can run out while the send is still waiting for its answer: an arrival, or a hand-over, replaces that
+        // "expired", so its sender doesn't send the same thing again.
+        if matches!(state, "delivered" | "passed on") {
             conn.execute("UPDATE db_jekt_peer_ends SET state = ?2, at_ms = ?3, told = 0 WHERE request_id = ?1 AND state = 'expired'", params![request_id, state, now_ms])?;
         }
         conn.execute("DELETE FROM db_jekt_peer_ends WHERE at_ms < ?1", params![now_ms - KEEP_MS])?;
