@@ -1158,7 +1158,9 @@
     display: none;
 }
 
-.swarm-supervisor-chip--slipped .swarm-supervisor-aims {
+// One has slipped, or its reminders stopped: the words, or the number that stands for them in a narrow pane.
+.swarm-supervisor-chip--slipped .swarm-supervisor-aims,
+.swarm-supervisor-chip--slipped .swarm-supervisor-aims-count {
     color: var(--warning-color);
     opacity: 1;
 }
