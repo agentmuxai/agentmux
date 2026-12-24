@@ -99,6 +99,12 @@ pub(super) async fn open_pane_floating(
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
     let (ahead, slot) = floaters_under_the_cap(state, cmd).await?;
+    // A background session's place, under caps of its own. Each place is held until `note_opened` has recorded the
+    // pane, or the open failed.
+    let background_slot = match cmd.opener.as_deref().filter(|_| cmd.background) {
+        Some(agent) => Some(super::floater_place::reserve_background(state, agent).await?),
+        None => None,
+    };
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -129,8 +135,9 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
-    // On the agent's record now, which the cap counts.
+    // On the agent's record now, which the caps count.
     drop(slot);
+    drop(background_slot);
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id.clone(), view, true);
     if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, ahead).await {
         drop_refused_floater(state, &new_tab_id, &new_ws_id, &block_id).await;
@@ -163,9 +170,10 @@ pub(crate) async fn delete_floater_workspace(state: &AppState, workspace_id: &st
 }
 
 /// An agent has at most `MAX_FLOATERS` floating panes open: a place is taken before anything is made. Returns how
-/// many are ahead of this one, and the place (the person's own opens take none).
+/// many are ahead of this one, and the place. The person's own opens take none, and neither does a background
+/// session: no screen shows it, and it has caps of its own.
 async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<(usize, Option<super::floater_place::Slot>), String> {
-    let Some(agent) = cmd.opener.as_deref() else { return Ok((0, None)) };
+    let Some(agent) = cmd.opener.as_deref().filter(|_| !cmd.background) else { return Ok((0, None)) };
     let (ahead, slot) = super::floater_place::reserve(state, agent).await?;
     Ok((ahead, Some(slot)))
 }
