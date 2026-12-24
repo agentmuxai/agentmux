@@ -42,6 +42,13 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Whether this computer ever made an offer.
+    pub fn away_offer_any(&self) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_away_offers", [], |row| row.get(0))?;
+        Ok(n > 0)
+    }
+
     /// The person disconnected this pairing: it is never let in again, across restarts. Kept (not deleted), so the cloud can be
     /// told again after a failure. Returns whether this computer made the offer.
     pub fn away_offer_end(&self, pairing_id: &str, ended_ms: i64) -> Result<bool, StoreError> {

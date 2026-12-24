@@ -28,6 +28,10 @@ pub struct AwayPairingInfo {
     pub check_code: Option<String>,
     /// The person has compared the codes and confirmed: the browser can be let in.
     pub confirmed: bool,
+    /// Disconnected on this computer, which already refuses it, while the cloud still lists it as paired: Disconnect again.
+    pub ended_here: bool,
+    /// The device id to allow again, when the person stopped this browser's viewing.
+    pub stopped_device: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
