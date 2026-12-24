@@ -19,7 +19,7 @@ use super::record::{Header, FloorProof, Record};
 use super::members::Subject;
 use super::seal::KeyRing;
 use zeroize::Zeroizing;
-use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use super::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 
 /// The calls of `asker` to `host`, answered by the real ops of `host`.
 struct Link<'a> {
@@ -287,6 +287,25 @@ impl PeerCalls for Answering<'_> {
     fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
         self.inner.push(req)
     }
+}
+
+#[test]
+fn an_entry_only_held_beside_the_chain_is_a_change_to_tell_of() {
+    // Apart: A removes B, C removes B, and B removes A. B's removal does not count, and A's person is asked.
+    let (mut a, mut b, mut c) = three("kanban");
+    let without_b = ended(&[(&a, 0), (&c, 0)]);
+    ops::change(&mut a.ctx(), C, Change::Remove { id: b.id.clone(), ended: without_b.clone() }).unwrap();
+    ops::change(&mut c.ctx(), C, Change::Remove { id: b.id.clone(), ended: without_b }).unwrap();
+    let without_a = ended(&[(&b, 0), (&c, 0)]);
+    ops::change(&mut b.ctx(), C, Change::Remove { id: a.id.clone(), ended: without_a }).unwrap();
+    round(&mut a, &mut c);
+    let chain = a.chains[C].entries.clone();
+    let mut l = link(&a, &mut b);
+    let r = tell_removed(&mut Mine(&mut a), &mut l, C);
+    assert_eq!(a.chains[C].entries, chain, "the chain is as it was");
+    assert_eq!(r.entries_taken, 0, "{r:?}");
+    assert!(a.chains[C].verdict(C, &a.id).asks());
+    assert!(r.changed(), "{r:?}");
 }
 
 #[test]
