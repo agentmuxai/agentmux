@@ -194,6 +194,43 @@ async fn scenario() {
     blockcontroller::delete_controller(&block_id);
 }
 
+/// A chat bridge only logs a refusal, so its messages are kept until the sign-in is free: each arrives once, in order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_message_that_meets_a_sign_in_renewal_is_kept_and_delivered_once_in_order() {
+    if !has_node() {
+        eprintln!("jekt_held_sign_in_tests: `node` not on PATH, skipping");
+        return;
+    }
+    let t = renewing_agent("node");
+    let got = t.dir.path().join("stub.js.received");
+    let first = crate::identity::token_warmup::ambient_gate(Some(&t.dir.path().to_string_lossy())).await;
+
+    for (id, words) in [("bridge-1", "the first words"), ("bridge-2", "the second words")] {
+        let req = InjectionRequest {
+            target_agent: t.slug.clone(),
+            message: words.to_string(),
+            source_agent: Some("slack".to_string()),
+            request_id: Some(id.to_string()),
+            delivery_tier: Some("wan".to_string()),
+            ..Default::default()
+        };
+        let answer = crate::server::bridge_wait::inject_or_keep(t.state.reactive_handler, req);
+        assert!(answer.success, "kept, not dropped: {:?}", answer.error);
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!got.exists(), "nothing reached the CLI while the folder was taken");
+
+    drop(first);
+    until("both messages to reach the CLI", || received(&got, "the first words") > 0 && received(&got, "the second words") > 0).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((received(&got, "the first words"), received(&got, "the second words")), (1, 1));
+    let said = std::fs::read_to_string(&got).unwrap();
+    assert!(said.find("the first words") < said.find("the second words"), "out of order: {said}");
+
+    crate::sagas::agent_teardown::stop_now(&t.block_id, false).unwrap();
+    blockcontroller::delete_controller(&t.block_id);
+}
+
 /// The other way a note can end: its start fails after the wait. It is kept for the agent's next turn, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_note_whose_start_fails_after_the_wait_is_kept_once() {
