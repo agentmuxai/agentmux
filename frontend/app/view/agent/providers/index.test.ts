@@ -129,9 +129,12 @@ describe("gemini provider", () => {
         expect(gemini.cliCommand).toBe("gemini");
     });
 
-    test("has correct auth commands", () => {
-        expect(gemini.authCheckCommand).toEqual(["auth", "status"]);
-        expect(gemini.authLoginCommand).toEqual(["auth", "login"]);
+    // Gemini CLI has no `auth` command: it would take the words as a prompt for the model.
+    test("runs nothing to check or to start a sign-in, and says what to add", () => {
+        expect(gemini.authCheckCommand).toEqual([]);
+        expect(gemini.authLoginCommand).toEqual([]);
+        expect(gemini.signInHelp).toContain("GEMINI_API_KEY");
+        expect(gemini.signInHelp).toContain("Antigravity CLI");
     });
 
     test("has correct npm package", () => {

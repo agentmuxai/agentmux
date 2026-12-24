@@ -71,6 +71,7 @@ vi.mock("@/app/store/mos", () => ({
     getObjectValue: () => ({ meta: { "cmd:env": { AGENTMUX_AGENT_ID: "loap" } } }),
 }));
 
+import { PROVIDERS } from "../providers";
 import { loginBackend } from "./login-backend";
 import { runProviderLogin as runProviderLoginImpl } from "./run-provider-login";
 
@@ -1347,5 +1348,40 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(2_000);
 
         expect(await promise).toBe("inapp-timeout");
+    });
+});
+
+describe("runProviderLogin, a harness with no sign-in command (Gemini CLI)", () => {
+    const run = () =>
+        runProviderLogin({
+            provider: PROVIDERS.gemini,
+            cliPath: "gemini",
+            authEnv: { GEMINI_API_KEY: "vault:k" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+    const startsNothing = () => {
+        expect(hub.runCliLogin).not.toHaveBeenCalled();
+        expect(hub.openLoginTerminal).not.toHaveBeenCalled();
+    };
+
+    it("starts nothing and saves no account when there is no key", async () => {
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        expect(await run()).toBe("no-sign-in");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("starts nothing and saves the account when a key is there", async () => {
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not call it signed out when the check can't tell", async () => {
+        hub.checkCliAuthCommand.mockRejectedValue(new Error("can't tell"));
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
     });
 });
