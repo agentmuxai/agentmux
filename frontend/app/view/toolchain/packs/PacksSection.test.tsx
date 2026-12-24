@@ -71,6 +71,8 @@ function ask(over: Partial<PackAsk> = {}): PackAsk {
             },
         ],
         removedWidgets: [],
+        deletesData: [],
+        stagedBy: null,
         otherFiles: [],
         skipped: [],
         ...over,
@@ -143,6 +145,17 @@ describe("AgentMux Packs", () => {
         show();
         await screen.findByText("Go back from Acme Desk 1.0.0 to 0.9.0?");
         expect(screen.getByText("The older version may not understand data the newer one saved.")).toBeInTheDocument();
+    });
+
+    it("says who asked, what installing would delete, and warns of another key", async () => {
+        const other = { state: "key_changed" as const, publisher: "acme", fingerprint: "cd34", pinned: "ab12" };
+        const waiting = ask({ change: "install", fromVersion: null, signature: other, stagedBy: "Robin", deletesData: ["acme.board"] });
+        srv({ waiting: [waiting] });
+        show();
+        await screen.findByText("Robin asked for this.");
+        expect(screen.getByText("Installing this deletes what Board saved earlier.")).toBeInTheDocument();
+        expect(screen.getByText(/a different key than acme/)).toBeInTheDocument();
+        expect(button("Install anyway")).toBeInTheDocument();
     });
 
     it("shows a refusal as srv words it", async () => {

@@ -14,8 +14,9 @@ export function packMaker(pack: { signature: WidgetSignatureInfo | null; unknown
     if (!sig || sig.state === "unsigned") return { text: t("toolchain.packs.maker.unsigned"), warning: true };
     const who = { publisher: sig.publisher, key: sig.fingerprint ?? "" };
     if (sig.state === "signed_new") return { text: t("toolchain.packs.maker.first", who), warning: false };
-    // A pack that comes with another key is refused before any question, so this is a signature that matches.
-    return { text: t("toolchain.packs.maker.signed", who), warning: sig.state === "key_changed" };
+    // Only a first install gets here with another key: an installed pack's update is refused before any question.
+    if (sig.state === "key_changed") return { text: t("toolchain.packs.maker.otherKey", who), warning: true };
+    return { text: t("toolchain.packs.maker.signed", who), warning: false };
 }
 
 /** Whether removing this pack can leave its panes' data for a later install: only when its maker can be told apart. */

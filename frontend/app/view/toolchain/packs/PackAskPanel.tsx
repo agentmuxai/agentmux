@@ -35,6 +35,11 @@ function paneEntry(w: PackAskWidget, showChange: boolean): JSX.Element {
     );
 }
 
+function confirmLabel(ask: PackAsk): string {
+    const label = t(`toolchain.packs.ask.${ask.change}.confirm`);
+    return ask.signature?.state === "key_changed" ? t("settingsWidgetApproval.anyway", { label }) : label;
+}
+
 function title(ask: PackAsk): string {
     const values = { name: ask.name, version: ask.version, from: ask.fromVersion ?? "" };
     return t(`toolchain.packs.ask.${ask.change}.title`, values);
@@ -53,6 +58,7 @@ export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean)
         }
     };
     const changed = () => props.ask.change !== "install";
+    const names = (ids: string[]) => ids.map((id) => props.ask.widgets.find((w) => w.id === id)?.name ?? id).join(", ");
     const gained = () => props.ask.widgets.filter((w) => changed() && w.addedPermissions.length > 0);
     const adopted = () => props.ask.widgets.filter((w) => w.replacesInstalledWidget);
     return (
@@ -61,11 +67,14 @@ export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean)
                 class="pack-ask"
                 operatorOnly
                 title={title(props.ask)}
-                confirmLabel={t(`toolchain.packs.ask.${props.ask.change}.confirm`)}
+                confirmLabel={confirmLabel(props.ask)}
                 cancelLabel={t("toolchain.packs.cancel")}
                 onConfirm={() => answer(true)}
                 onCancel={() => void answer(false)}
             >
+                <Show when={props.ask.stagedBy}>
+                    {(agent) => <p>{t("toolchain.packs.stagedBy", { agent: agent() })}</p>}
+                </Show>
                 <p classList={{ "pack-warning": packMaker(props.ask).warning }}>{packMaker(props.ask).text}</p>
                 <p class="pack-muted">{props.ask.summary}</p>
                 <Show when={props.ask.change === "downgrade"}>
@@ -86,6 +95,9 @@ export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean)
                 </Show>
                 <For each={props.ask.widgets}>{(w) => paneEntry(w, changed())}</For>
                 <For each={adopted()}>{(w) => <p>{t("toolchain.packs.adopts", { name: w.name })}</p>}</For>
+                <Show when={props.ask.deletesData.length > 0}>
+                    <p class="pack-warning">{t("toolchain.packs.deletesData", { names: names(props.ask.deletesData) })}</p>
+                </Show>
                 <Show when={props.ask.removedWidgets.length > 0}>
                     <p>{t("toolchain.packs.removedPanes", { names: props.ask.removedWidgets.join(", ") })}</p>
                 </Show>

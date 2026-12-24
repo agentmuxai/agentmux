@@ -53,6 +53,10 @@ export interface PackAsk extends PackFacts {
     fromVersion: string | null;
     widgets: PackAskWidget[];
     removedWidgets: string[];
+    /** Widgets whose earlier saved data (another maker's, kept) this install deletes. */
+    deletesData: string[];
+    /** The agent that staged it, or null when the person did. */
+    stagedBy: string | null;
     otherFiles: string[];
     skipped: string[];
 }
