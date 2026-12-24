@@ -6,6 +6,7 @@
 import { createSignal } from "solid-js";
 
 import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { packsApi, type PackAsk, type PackList, type PackRow } from "./packs-api";
 
 const [packs, setPacks] = createSignal<PackRow[]>([]);
@@ -43,8 +44,7 @@ export function addPackAsk(ask: PackAsk): void {
 export function startPacks(): void {
     if (!following) {
         following = true;
-        // Not in the generated event types until srv defines it.
-        onMuxEvent("packs:changed" as Parameters<typeof onMuxEvent>[0], () => void refreshPacks());
+        onMuxEvent(WpsEvent.PacksChanged, () => void refreshPacks());
     }
     void refreshPacks();
 }

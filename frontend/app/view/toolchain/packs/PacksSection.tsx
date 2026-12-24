@@ -45,7 +45,7 @@ function packCard(pack: PackRow, props: PacksSectionProps): JSX.Element {
             class="toolchain-card"
             data-pack={pack.id}
             aria-label={`${pack.name}, ${cardStatus(pack).label}`}
-            icon={<i class="fa-solid fa-box" />}
+            icon={<i class={`fa-solid fa-${pack.icon ?? "box"}`} />}
             title={pack.name}
             tooltip={pack.name}
             subtitle={

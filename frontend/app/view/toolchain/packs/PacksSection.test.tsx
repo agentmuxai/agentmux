@@ -31,6 +31,9 @@ function row(over: Partial<PackRow> = {}): PackRow {
         name: "Acme Desk",
         summary: "A made-up pack",
         version: "1.0.0",
+        icon: null,
+        skills: [],
+        plan: null,
         hash: "h1",
         signature: signed,
         unknownMaker: false,
@@ -54,6 +57,11 @@ function ask(over: Partial<PackAsk> = {}): PackAsk {
         name: "Acme Desk",
         summary: "A made-up pack",
         version: "1.1.0",
+        icon: null,
+        skills: [],
+        plan: null,
+        rollback: false,
+        source: "C:/packs/acme-desk",
         hash: "h2",
         signature: signed,
         unknownMaker: false,
@@ -66,6 +74,7 @@ function ask(over: Partial<PackAsk> = {}): PackAsk {
                 name: "Board",
                 version: "1.1.0",
                 permissions: ["agents:read", "storage"],
+                hasData: true,
                 change: "updated",
                 addedPermissions: ["storage"],
                 droppedPermissions: [],
@@ -112,6 +121,14 @@ describe("AgentMux Packs", () => {
         show();
         await screen.findByText("A pack is a set of panes you install, update and remove together.");
         expect(button("Install from a folder…")).toBeInTheDocument();
+    });
+
+    it("shows the icon a pack gave, and a box for one that gave none", async () => {
+        srv({ packs: [row({ icon: "rocket" }), row({ id: "acme.other", name: "Acme Other" })] });
+        show();
+        const given = await screen.findByRole("button", { name: /Acme Desk/ });
+        expect(given.querySelector("i.fa-rocket")).not.toBeNull();
+        expect(button(/Acme Other/).querySelector("i.fa-box")).not.toBeNull();
     });
 
     it("says what srv says when a pack change was left unfinished", async () => {
@@ -210,7 +227,7 @@ describe("AgentMux Packs", () => {
     });
 
     it("keeps the data of a damaged pack whose signature and saved data can't be read", async () => {
-        const widgets = [{ id: "acme.board", name: "Board", version: "1.0.0", permissions: [] }];
+        const widgets = [{ id: "acme.board", name: "Board", version: "1.0.0", permissions: [], hasData: null }];
         srv({ packs: [row({ state: "broken", signature: null, canKeepData: null, widgets })] });
         show();
         await open();
