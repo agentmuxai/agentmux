@@ -144,16 +144,29 @@ pub(super) async fn dock(state: &AppState, agent: &str, req: &PanePlaceRequest) 
         Err(e) => return refuse(StatusCode::BAD_GATEWAY, format!("the pane could not be docked: {e}")),
     };
     let at = ret.get("placed").cloned().unwrap_or(json!(null));
-    (StatusCode::OK, Json(json!({ "pane": target, "docked": true, "tab_id": tgt_tab, "placed_by": at }))).into_response()
+    // Docking to where it was torn from can pick another tab than the caller's: name the one it landed in.
+    let landed = ret.get("target_tab_id").cloned().unwrap_or_else(|| json!(tgt_tab));
+    (StatusCode::OK, Json(json!({ "pane": target, "docked": true, "tab_id": landed, "placed_by": at }))).into_response()
 }
 
 /// `float`: a docked pane the caller opened gets a window of its own, placed as an open's `floating` places one
 /// (the same size, spot, x and y; none gives the default, a browser's 1040 x 760 flush right).
 pub(super) async fn float(state: &AppState, agent: &str, req: &PanePlaceRequest) -> Response {
-    match float_pane(state, agent, &req.target_id, &req.place).await {
+    match float_pane(state, agent, req.block_id.as_deref(), &req.target_id, &req.place).await {
         Ok(body) => (StatusCode::OK, Json(body)).into_response(),
         Err((status, text)) => refuse(status, text),
     }
+}
+
+/// The workspace whose window is to open a floater: the one holding the caller's pane `own` when a window shows it,
+/// else the floated pane's `src_ws`, if a window shows that. `None` when neither has a window.
+async fn announcing_ws(state: &AppState, own: Option<&str>, src_ws: &str) -> Option<String> {
+    let own_ws = match own {
+        Some(block) => home_of(state, block).await.map(|(_, ws)| ws),
+        None => None,
+    };
+    let s = state.srv_state.lock().await;
+    own_ws.into_iter().chain([src_ws.to_string()]).find(|ws| s.windows.iter().any(|(_, w)| &w.workspace_id == ws))
 }
 
 /// Float the docked pane `target`, which `agent` opened: the answer of a `float` call, or the status and text it is
@@ -161,6 +174,7 @@ pub(super) async fn float(state: &AppState, agent: &str, req: &PanePlaceRequest)
 pub(crate) async fn float_pane(
     state: &AppState,
     agent: &str,
+    own: Option<&str>,
     target: &str,
     place: &agentmux_common::place_args::PlaceArgs,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
@@ -186,6 +200,10 @@ pub(crate) async fn float_pane(
     };
     let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     super::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
+    // Asked before the tear-off: with no window to open it, the pane would be left in a workspace nobody shows.
+    let Some(via_ws) = announcing_ws(state, own, &src_ws).await else {
+        return Err((StatusCode::CONFLICT, "NO_WINDOW: no window shows your pane or that one, so it stays where it is".to_string()));
+    };
     let view = state.mstore.get::<Block>(target).ok().flatten().map(|b| crate::backend::obj::meta_get_string(&b.meta, "view", "")).unwrap_or_default();
     if view == "browser" {
         cmd.floater_max_share = floater_place::browser_defaults(&mut cmd);
@@ -206,7 +224,7 @@ pub(crate) async fn float_pane(
     // On the agent's record now, which the cap counts.
     drop(slot);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
-    if let Err(why) = super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, ahead).await {
+    if let Err(why) = super::app_api::pane::announce_floater(state, &via_ws, &new_ws, &cmd, &mut result, ahead).await {
         let end = undo_float(state, target, &new_ws, (&src_tab, &src_ws)).await;
         return Err((StatusCode::BAD_GATEWAY, format!("the window could not open the floating pane ({why}); {end}")));
     }
@@ -244,7 +262,7 @@ pub(crate) async fn float_for_handoff(state: &AppState, asked: Option<bool>, age
     if super::pane_openers::opened_by(pane, agent) && super::pane_openers::is_floating(pane) {
         return Some(json!({ "floated": true }));
     }
-    Some(match float_pane(state, agent, pane, &Default::default()).await {
+    Some(match float_pane(state, agent, None, pane, &Default::default()).await {
         Ok(_) => json!({ "floated": true }),
         Err((_, why)) => json!({ "floated": false, "why": why }),
     })

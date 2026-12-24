@@ -47,6 +47,8 @@ pub(crate) struct OpenLinkRequest {
 pub(crate) struct CallerFacts {
     /// The agent's id (its slug).
     pub agent_id: String,
+    /// The uid of its token: what the rate limit counts by, as placing a pane does.
+    pub uid: String,
     pub container: bool,
     pub block_id: Option<String>,
     pub tab_id: Option<String>,
@@ -278,7 +280,7 @@ pub(crate) fn guard(req: &OpenLinkRequest, who: &CallerFacts, pane_tab: impl Fn(
     check_rules(&mut link, who)?;
     let (target, note) = resolve_target(req.target.as_deref(), who, pane_tab)?;
     check_path(&mut link)?;
-    check_rate(&who.agent_id)?;
+    check_rate(&who.uid)?;
     link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref(), link.host.as_deref());
     Ok((link, target, note))
 }
@@ -306,7 +308,7 @@ fn facts_of(state: &AppState, uid: &str, container: bool) -> CallerFacts {
     let block_id = own.as_ref().map(|o| o.block.oid.clone());
     let tab_id = own.and_then(|o| o.tab_id);
     let window_id = tab_id.as_deref().and_then(|t| window_of_tab(state, t));
-    CallerFacts { agent_id, container, block_id, tab_id, window_id }
+    CallerFacts { agent_id, uid: uid.to_string(), container, block_id, tab_id, window_id }
 }
 
 fn window_of_tab(state: &AppState, tab_id: &str) -> Option<String> {
@@ -381,7 +383,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str) -> CallerFacts {
-        CallerFacts { agent_id: id.into(), container: false, block_id: Some("b-own".into()), tab_id: Some("t-own".into()), window_id: Some("w1".into()) }
+        CallerFacts { agent_id: id.into(), uid: id.into(), container: false, block_id: Some("b-own".into()), tab_id: Some("t-own".into()), window_id: Some("w1".into()) }
     }
 
     fn parse(link: &str) -> ParsedLink {
@@ -504,6 +506,15 @@ mod tests {
         std::os::unix::fs::symlink(&target, &alias).unwrap();
         let real = canonical_path(&alias.to_string_lossy(), false).unwrap();
         assert!(real.ends_with("/real.md"), "{real}");
+    }
+
+    #[test]
+    fn a_deep_link_shares_the_ten_a_minute_with_the_agents_placements() {
+        let mut who = agent("its-slug");
+        who.uid = format!("uid-{}", uuid::Uuid::new_v4());
+        while check_place_rate(&who.uid).is_ok() {}
+        let open = OpenLinkRequest { link: "agentmux://help".into(), target: None };
+        assert_eq!(guard(&open, &who, |_| None).unwrap_err().code, "rate_limited");
     }
 
     #[test]
