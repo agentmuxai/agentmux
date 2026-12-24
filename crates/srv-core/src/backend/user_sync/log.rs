@@ -259,7 +259,9 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
 /// stored as void under a removal that then lost a fork counts now and is merged as it would have been, and one that
 /// no longer counts stops being its record's state. What counts is merged oldest version first, as the adapter would
 /// have taken the records in; what `me` wrote is kept whether or not it counts (it is written again at the current
-/// epoch, which supersedes it). Answers how many records' state moved.
+/// epoch, which supersedes it). An adapter may read the log, so a record's rows are put back one at a time as they are
+/// replayed: what a void row, or one still to come, says it replaced is not held yet. Answers how many records' state
+/// moved.
 pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     let records: Vec<String> = {
@@ -281,13 +283,16 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         };
         counted.retain(|r| r.header.origin == me || standing.get(&(r.header.origin.clone(), r.header.seq)).copied().unwrap_or(false));
         counted.sort_by(|a, b| a.header.version.cmp(&b.header.version));
+        set_aside(&tx, collection, &record)?;
         let mut state: Option<&Header> = None;
         for r in &counted {
+            put_back(&tx, &r.header)?;
             match adapter.merge(state, &r.header) {
                 Merge::Applied | Merge::Conflict { current: Side::Incoming } => state = Some(&r.header),
                 Merge::KeptLocal | Merge::Conflict { current: Side::Local } => {}
             }
         }
+        put_back_rest(&tx)?;
         let was = current(&tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
         if was != state.map(|h| (h.origin.clone(), h.seq)) {
             moved += 1;
@@ -302,6 +307,24 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
     tx.execute("DELETE FROM db_sync_recheck WHERE collection = ?1", params![collection])?;
     tx.commit()?;
     Ok(moved)
+}
+
+/// Moves the rows of `record` out of the log, into a table of this connection's own.
+fn set_aside(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS sync_aside AS SELECT * FROM db_sync_log WHERE 0")?;
+    conn.execute("INSERT INTO temp.sync_aside SELECT * FROM db_sync_log WHERE collection = ?1 AND record = ?2", params![collection, record])?;
+    conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND record = ?2", params![collection, record])?;
+    Ok(())
+}
+
+fn put_back(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO db_sync_log SELECT * FROM temp.sync_aside WHERE origin = ?1 AND seq = ?2", params![h.origin, h.seq as i64])?;
+    Ok(())
+}
+
+/// Puts back the rows [`set_aside`] moved and [`put_back`] did not.
+fn put_back_rest(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("INSERT OR IGNORE INTO db_sync_log SELECT * FROM temp.sync_aside; DELETE FROM temp.sync_aside")
 }
 
 /// The last sequence its origin had written at the epoch `h` is at, as the membership change that ended the epoch
