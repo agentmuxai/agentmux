@@ -1386,7 +1386,7 @@ fn while_members_have_removed_each_other_the_pane_says_paused_and_a_removal_that
     sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
     assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
 
     // What the pane lists.
     let shown = vaults::list_for(&c.store, Some(&c.id)).unwrap().into_iter().find(|v| v.id == on_c).unwrap().sharing.unwrap();
@@ -1413,13 +1413,21 @@ fn say(m: &Machine, vault: &str, out: &[&Machine], at: i64) -> Result<(), ShareE
     sharing_question::answer(&m.store, &identity(m), &seal::test_key(), vault, &question.asked, &out, at)
 }
 
+/// `m` has put `gone` out on another's word, so the loop's call to it is the one that tells a removed computer. That call
+/// ends as synced and brings `gone`'s own removal: `m` is asked.
+fn takes_its_removal_on_the_call(m: &Machine, vault: &str, gone: &Machine, collection: &str) {
+    let r = round(m, gone, collection);
+    assert!(matches!(r.ended, Ended::Synced) && r.entries_taken > 0, "{r:?}");
+    assert!(shown(m, vault).question.is_some(), "a person is asked");
+}
+
 /// `a` and `b` have each removed the other before hearing of it, and `c` has heard both.
 fn two_removed_each_other() -> (Machine, Machine, Machine, String, String, String) {
     let (a, b, c, collection, on_b, on_c) = three_in_work();
     sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
     assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
     (a, b, c, collection, on_b, on_c)
 }
 
@@ -1551,7 +1559,7 @@ fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer
     sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
     assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
     c.add_entry("entry-2", "Mail login", &on_c);
     c.pass(NOW + 10);
     let had = a.records(&collection);
@@ -1846,6 +1854,26 @@ fn one_removed_both_others() -> Vec<(Machine, String)> {
     let computers = vec![(a, WORK.to_string()), (b, on_b), (c, on_c)];
     all_hear(&computers, &collection);
     computers
+}
+
+/// `a` removed `b`, and `b`, not having heard, removed `c`.
+fn removed_one_that_had_removed_another() -> Vec<(Machine, String)> {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b), (c, on_c)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+#[test]
+fn an_answer_names_a_computer_that_is_already_out() {
+    let computers = removed_one_that_had_removed_another();
+    let (a, on_a) = &computers[0];
+    let question = shown(a, on_a).question.expect("a is asked");
+    let mut named: Vec<usize> = question.choices.iter().map(|c| c.names.len()).collect();
+    named.sort();
+    assert_eq!(named, [1, 2], "b stays out, alone or with c: {:?}", question.choices);
 }
 
 /// Presses each answer each computer of `setup` offers, on a fresh set of them each time.
