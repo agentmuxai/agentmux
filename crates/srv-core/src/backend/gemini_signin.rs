@@ -77,7 +77,7 @@ fn check_in(
         return found("set in the environment");
     }
 
-    let Some(home) = var("GEMINI_CLI_HOME").map(PathBuf::from).or(user_home) else {
+    let Some(home) = cli_home(var("GEMINI_CLI_HOME"), user_home) else {
         return (SignIn::Unknown, None);
     };
     let folder = home.join(".gemini");
@@ -101,6 +101,12 @@ fn check_in(
         return (SignIn::Unknown, None);
     }
     (SignIn::SignedOut, None)
+}
+
+/// The CLI's home: the one set for it, with a `~` expanded as the launch expands it, else the person's.
+fn cli_home(set: Option<String>, user_home: Option<PathBuf>) -> Option<PathBuf> {
+    set.map(|v| crate::backend::base::expand_home_dir_safe(&v))
+        .or(user_home)
 }
 
 /// The folder the agent runs in, as sent with the check: the pane writes it as the launch takes it, so maybe with a `~`.
