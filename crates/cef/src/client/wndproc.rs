@@ -55,9 +55,9 @@ pub(crate) fn invisible_activation(
 #[cfg(any(target_os = "windows", test))]
 mod unasked;
 #[cfg(target_os = "windows")]
-pub(crate) use unasked::note_unasked;
+pub(crate) use unasked::{asked_for, note_unasked};
 #[cfg(target_os = "windows")]
-use unasked::{asked_for, counts_as_seen, is_unasked};
+use unasked::{counts_as_seen, is_unasked};
 
 /// The window an invisible activation took focus from, waiting for
 /// `WM_AGENTMUX_HAND_BACK_ACTIVATION` to give it back. 0 = none.

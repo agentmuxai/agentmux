@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Floating panes an agent opened, which the focus hook does not let take the foreground until the person clicks one.
+//! Floating panes an agent opened, which the focus hook does not let take the foreground until the person clicks or
+//! raises one.
 
 /// Whether an activated window counts as one the person can see. A floating pane an agent opened does not until the
 /// person clicks it: the activation it gets while its browser is created was asked for by nobody.
@@ -33,9 +34,9 @@ pub(super) fn is_unasked(hwnd: *mut std::ffi::c_void) -> bool {
     UNASKED.lock().is_ok_and(|map| map.get(&(hwnd as usize)).is_some_and(|since| since.elapsed() < UNASKED_FOR))
 }
 
-/// The person clicked it: it is theirs from now on.
+/// The person clicked it, or raised it from AgentMux (`focus_on_ui`): it is theirs from now on.
 #[cfg(target_os = "windows")]
-pub(super) fn asked_for(hwnd: *mut std::ffi::c_void) {
+pub(crate) fn asked_for(hwnd: *mut std::ffi::c_void) {
     if let Ok(mut map) = UNASKED.lock() {
         map.remove(&(hwnd as usize));
     }
