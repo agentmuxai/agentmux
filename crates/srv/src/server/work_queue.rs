@@ -173,6 +173,12 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
     let item = new_work_item(&req, target_agent_uid, caller, now);
+    // The factory rules' line for the filer, when it files for someone its lead should hear of first.
+    let reminder = remote.is_none().then(|| {
+        let filer = if item.created_by_uid.is_empty() { &item.created_by } else { &item.created_by_uid };
+        crate::backend::factory_reminders::on_filing(&state.mstore, filer, &target.0)
+    });
+    let reminder = reminder.flatten().map(|line| json!({ "reminder": line }));
     let filer = super::turn_gate_tasks::TaskFiler::of_caller(&state, caller); // a task a marked agent files carries its mark to whoever it reaches
 
     let after = match super::work_tasks::resolve_after(&state, &req.after) {
@@ -202,7 +208,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
                 let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
-                let body = super::availability_view::with_note(body, note);
+                let body = super::availability_view::with_note(super::availability_view::with_note(body, note), reminder);
                 (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
@@ -210,7 +216,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     };
     let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
     filer.remember_filed(&answer);
-    (status, Json(super::availability_view::with_note(answer.0, privacy)))
+    let answer = super::availability_view::with_note(answer.0, reminder);
+    (status, Json(super::availability_view::with_note(answer, privacy)))
 }
 
 /// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
@@ -353,6 +360,7 @@ async fn file_pair(
 /// its spec's path here.
 fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
     let after = state.work_store.work_deps_of(&item.id).unwrap_or_default();
+    let reminder = claim_reminder(state, item, !after.is_empty());
     let (task_ref, board) = super::work_tasks::ref_of(state, &item.id).unzip();
     let mut body = json!({
         "claimed": true, "attempt": item.attempts, "num": num, "ref": task_ref, "board": board, "item": item, "after": after,
@@ -373,7 +381,20 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
              offer it to you again."
         );
     }
+    if let Some(reminder) = reminder {
+        body["reminder"] = json!(reminder);
+    }
     body
+}
+
+/// The factory rules' line for this claim, if the claimer strays from them.
+fn claim_reminder(state: &AppState, item: &WorkItem, starts_after_something: bool) -> Option<String> {
+    use crate::backend::storage::work_queue::work_state;
+    let agent = if item.claimed_by_uid.is_empty() { &item.claimed_by } else { &item.claimed_by_uid };
+    let held = state.work_store.work_queue_list(work_state::CLAIMED, 500).unwrap_or_default();
+    let busy = held.into_iter().filter(|i| i.id != item.id).map(|i| i.claimed_by_uid).collect();
+    let claim = crate::backend::factory_reminders::Claim { agent, kind: &item.kind, starts_after_something, busy: &busy };
+    crate::backend::factory_reminders::on_claim(&state.mstore, &claim)
 }
 
 /// The answer to a claim that took: the body above, after the claim's title is written to the agent's

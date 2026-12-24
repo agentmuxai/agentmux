@@ -5,8 +5,11 @@
 //! seat, someone new answering to it, or a new lead. A seat has several writers (the app, the `Agents` tool, another
 //! AgentMux on this computer, a spawn), so this compares what each agent would be told now with what it was last,
 //! on [`super::startup_refresh`]'s checks. The note waits for the agent's next message and starts no turn.
+//!
+//! It also adds the rules' reminder to the answer of a message sent past the sender's lead (section 5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 use crate::backend::global_recipient::Recipient;
 use crate::backend::obj::{self, Block};
@@ -16,6 +19,22 @@ use crate::server::AppState;
 /// the same kind replaces the earlier one, and a line never replaces the whole text.
 const RULES_KEY: &str = "factory-rules-changed";
 const SEAT_KEY: &str = "factory-seat-changed";
+
+/// Who has been reminded about writing to whom: once is enough.
+static REMINDED: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Default::default);
+
+/// Adds `reminder` to `answer` when the message an agent just sent, and srv took, went past the agent's lead.
+pub(super) fn on_send(state: &AppState, sender_uid: &str, recipient: &str, answer: &mut serde_json::Value) {
+    let took = ["success", "held"].iter().any(|key| answer.get(key).and_then(serde_json::Value::as_bool) == Some(true));
+    if sender_uid.is_empty() || !took {
+        return;
+    }
+    let Some(line) = crate::backend::factory_reminders::on_message(&state.mstore, sender_uid, recipient) else { return };
+    let pair = (sender_uid.to_string(), recipient.to_ascii_lowercase());
+    if REMINDED.lock().unwrap_or_else(|e| e.into_inner()).insert(pair) {
+        answer["reminder"] = serde_json::json!(line);
+    }
+}
 
 /// What each running agent was told at the last check, `""` for no rules.
 #[derive(Debug, Clone, Default)]

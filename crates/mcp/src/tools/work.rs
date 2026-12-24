@@ -104,6 +104,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let name = task_name(&v, &id);
     // srv adds a note when the target can't work now (limited or signed out): the task still waits.
     let wait = v.get("note").and_then(|n| n.as_str()).map(|n| format!(" Note: {n}")).unwrap_or_default();
+    let wait = wait + &crate::tool_helpers::reminder_line(&v);
     if let Some(build) = v.get("build_num").and_then(|n| n.as_i64()) {
         let whose = if for_me { "your backlog" } else { "the queue" };
         let build = v.get("build_ref").and_then(|r| r.as_str()).map(str::to_string).unwrap_or_else(|| format!("#{build}"));
@@ -228,7 +229,7 @@ async fn claim_answer(v: &Value, named: Option<&str>, self_id: &str, cx: &ToolCt
         Some(repo) => clone_behind::clone_line(repo, claim_workdir()).await,
         None => String::new(),
     };
-    Ok(claimed_text(v, &item, id, attempt, &clone))
+    Ok(claimed_text(v, &item, id, attempt, &clone) + &crate::tool_helpers::reminder_line(v))
 }
 
 /// Where the agent's clones are looked for: its workspace (`AGENTMUX_AGENT_WORKDIR`), else this process's directory.
