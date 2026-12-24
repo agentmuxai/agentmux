@@ -16,6 +16,14 @@
 //! PASSIVE copies what it can and never blocks; pages a reader still needs
 //! stay in the WAL until a later pass.
 //!
+//! **The log's length is bounded here too.** PASSIVE never restarts the log, and
+//! SQLite restarts it by itself only when a write starts while no reader is on
+//! it, a moment that reads which overlap never leave. So once the log holds
+//! [`RESTART_FRAMES`], this thread restarts it by force: it waits for the reads
+//! already running to end (later ones go to the database, so they are not in the
+//! way), holding writes back for at most [`RESTART_WAIT`]. A log it can't restart
+//! is said, with its size.
+//!
 //! **When it runs** is decided by the frames the WAL holds that have not been
 //! copied back yet (`mxFrame - nBackfill`, read from the WAL index), not by the
 //! WAL *file's* size: a WAL file never shrinks once it has grown, so a size test
@@ -45,6 +53,17 @@ const POLL: Duration = Duration::from_millis(250);
 /// An idle srv then looks every two seconds instead of four times a second, and each look on
 /// Windows opens, reads and closes two files.
 const IDLE_BACKOFF: u32 = 8;
+/// A log this long, in frames (256 MB of 4 KB pages), is restarted by force.
+pub(super) const RESTART_FRAMES: u32 = 65_536;
+/// How long between forced restarts while the log stays that long.
+const RESTART_RETRY: Duration = Duration::from_secs(5);
+/// How long a forced restart waits for the reads on the log and for the write lock. Writes wait behind it, so it
+/// is well under their own 5 s busy timeout.
+const RESTART_WAIT: Duration = Duration::from_secs(1);
+/// How often a log that still can't be restarted is said again.
+const SAY_EVERY: Duration = Duration::from_secs(10 * 60);
+/// The checkpoint connection's busy timeout otherwise.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cap the WAL file at 64 MB when a writer restarts the log after a complete
 /// checkpoint. It is per connection, so every connection to the store sets it.
 pub(super) const JOURNAL_SIZE_LIMIT: &str = "PRAGMA journal_size_limit=67108864;";
@@ -107,6 +126,49 @@ pub(super) fn run_quick_check(conn: &rusqlite::Connection, record: &Mutex<Option
     }
 }
 
+/// Copy the whole log back and cut it to nothing, waiting [`RESTART_WAIT`] for what is in the way. `false`: a
+/// read or a write stayed, or another checkpoint was running.
+fn restart_log(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    conn.busy_timeout(RESTART_WAIT)?;
+    let busy = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| r.get::<_, i64>(0));
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(busy? == 0)
+}
+
+/// When to restart a long log by force, and what was last said about one that wouldn't.
+struct Bound {
+    over: u32,
+    retry: Duration,
+    next: std::time::Instant,
+    said: Option<std::time::Instant>,
+    refused: Arc<AtomicU64>,
+}
+
+impl Bound {
+    /// One look at a log of `frames`: restart it if it is too long and it is time to try.
+    fn look(&mut self, conn: &rusqlite::Connection, frames: u32, pass: &Mutex<()>) {
+        if frames < self.over || std::time::Instant::now() < self.next {
+            return;
+        }
+        let running = pass.lock().unwrap_or_else(|e| e.into_inner());
+        let restarted = restart_log(conn);
+        drop(running);
+        self.next = std::time::Instant::now() + self.retry;
+        let mb = u64::from(frames) * 4096 / (1024 * 1024);
+        if matches!(restarted, Ok(true)) {
+            tracing::info!(frames, mb, "filestore: the write-ahead log was too long and has been restarted");
+            self.said = None;
+            return;
+        }
+        self.refused.fetch_add(1, Ordering::Relaxed);
+        if self.said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+            self.said = Some(std::time::Instant::now());
+            let error = restarted.err().map(|e| e.to_string()).unwrap_or_default();
+            tracing::warn!(frames, mb, error = %error, "filestore: the write-ahead log is too long and could not be restarted; a read or a write stayed in the way");
+        }
+    }
+}
+
 pub(super) struct Checkpointer {
     stop: Arc<AtomicBool>,
     /// The last `quick_check` (at start, then every [`QUICK_CHECK_EVERY`]).
@@ -116,6 +178,9 @@ pub(super) struct Checkpointer {
     /// Checkpoints this thread has run. Only the tests read it.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     runs: Arc<AtomicU64>,
+    /// Forced restarts of a long log that were refused. Only the tests read it.
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+    refused: Arc<AtomicU64>,
     /// Held while this thread's pass runs, and by the store's writer for a pass
     /// of its own ([`Checkpointer::hold_pass`]).
     pass: Arc<Mutex<()>>,
@@ -135,6 +200,11 @@ impl Checkpointer {
 
     /// [`Self::start_with`] with the time between structural checks given.
     pub(super) fn start_checking(db: &Path, poll: Duration, threshold: u32, check_every: Duration) -> Option<Self> {
+        Self::start_bounded(db, poll, threshold, check_every, (RESTART_FRAMES, RESTART_RETRY))
+    }
+
+    /// [`Self::start_checking`] with the length that forces a restart, and the time between tries, given.
+    pub(super) fn start_bounded(db: &Path, poll: Duration, threshold: u32, check_every: Duration, (over, retry): (u32, Duration)) -> Option<Self> {
         let conn = rusqlite::Connection::open(db).ok()?;
         conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {JOURNAL_SIZE_LIMIT} {SECURE_DELETE}")).ok()?;
         let wal = sidecar(db, "-wal");
@@ -145,6 +215,8 @@ impl Checkpointer {
         let integrity = Arc::new(Mutex::new(None));
         let interrupt = conn.get_interrupt_handle();
         let (thread_stop, thread_runs, thread_pass) = (Arc::clone(&stop), Arc::clone(&runs), Arc::clone(&pass));
+        let refused = Arc::new(AtomicU64::new(0));
+        let mut bound = Bound { over, retry, next: std::time::Instant::now(), said: None, refused: Arc::clone(&refused) };
         let thread_integrity = Arc::clone(&integrity);
         let slowest = poll * IDLE_BACKOFF;
         let thread = std::thread::Builder::new()
@@ -168,9 +240,14 @@ impl Checkpointer {
                         next_check = std::time::Instant::now() + check_every;
                     }
                     let written = std::fs::metadata(&wal).and_then(|m| m.modified()).ok();
-                    let backlog = wal_backlog(&shm);
+                    let index = wal_index(&shm);
+                    let backlog = index.map(|(frames, copied)| frames.saturating_sub(copied));
                     wait = next_wait(wait, poll, slowest, last_look != Some((backlog, written)));
                     last_look = Some((backlog, written));
+                    // Before the backlog test: a log that is all copied back can still be too long.
+                    if let Some((frames, _)) = index {
+                        bound.look(&conn, frames, &thread_pass);
+                    }
                     if !due(backlog, threshold, written, &mut last_written) {
                         continue;
                     }
@@ -188,7 +265,7 @@ impl Checkpointer {
                 }
             })
             .ok()?;
-        Some(Self { stop, integrity, interrupt, runs, pass, thread: Some(thread) })
+        Some(Self { stop, integrity, interrupt, runs, refused, pass, thread: Some(thread) })
     }
 
     /// The last structural check, or `None` before the first one has finished.
@@ -213,6 +290,12 @@ impl Checkpointer {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn runs(&self) -> u64 {
         self.runs.load(Ordering::Relaxed)
+    }
+
+    /// Forced restarts refused so far.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 }
 
@@ -273,9 +356,14 @@ fn due(backlog: Option<u32>, threshold: u32, written: Option<SystemTime>, last_w
 /// the likeliest to be hit). One read-only handle per file is kept for the life of the
 /// process instead (https://www.sqlite.org/howtocorrupt.html §2.2).
 pub(super) fn wal_backlog(shm: &Path) -> Option<u32> {
+    wal_index(shm).map(|(frames, copied)| frames.saturating_sub(copied))
+}
+
+/// The same read, as (frames in the log, frames copied back).
+pub(super) fn wal_index(shm: &Path) -> Option<(u32, u32)> {
     let mut head = [0u8; 100];
     read_index_head(shm, &mut head)?;
-    backlog_from_index(&head)
+    from_index(&head)
 }
 
 #[cfg(unix)]
@@ -309,13 +397,13 @@ fn read_index_head(shm: &Path, head: &mut [u8; 100]) -> Option<()> {
     std::fs::File::open(shm).ok()?.read_exact(head).ok()
 }
 
-fn backlog_from_index(head: &[u8; 100]) -> Option<u32> {
+fn from_index(head: &[u8; 100]) -> Option<(u32, u32)> {
     // WAL index version 3007000, initialised; the two header copies agree.
     let word = |at: usize| u32::from_ne_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     if word(0) != 3_007_000 || head[12] != 1 || head[..48] != head[48..96] {
         return None;
     }
-    Some(word(16).saturating_sub(word(96)))
+    Some((word(16), word(96)))
 }
 
 pub(super) fn sidecar(db: &Path, suffix: &str) -> PathBuf {
@@ -341,19 +429,21 @@ mod tests {
 
     #[test]
     fn the_backlog_is_the_frames_after_the_last_one_copied_back() {
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 5000, 4200)), Some(800));
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 0, 0)), Some(0));
+        let backlog = |head| from_index(&head).map(|(frames, copied)| frames.saturating_sub(copied));
+        assert_eq!(from_index(&index(3_007_000, 1, 5000, 4200)), Some((5000, 4200)));
+        assert_eq!(backlog(index(3_007_000, 1, 5000, 4200)), Some(800));
+        assert_eq!(backlog(index(3_007_000, 1, 0, 0)), Some(0));
         // The log restarted (mxFrame 0) before the checkpoint info was reset.
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 0, 9)), Some(0));
+        assert_eq!(backlog(index(3_007_000, 1, 0, 9)), Some(0));
     }
 
     #[test]
     fn an_index_that_is_not_valid_or_is_being_rewritten_gives_no_backlog() {
-        assert_eq!(backlog_from_index(&index(3_006_000, 1, 5000, 0)), None, "another version");
-        assert_eq!(backlog_from_index(&index(3_007_000, 0, 5000, 0)), None, "not initialised");
+        assert_eq!(from_index(&index(3_006_000, 1, 5000, 0)), None, "another version");
+        assert_eq!(from_index(&index(3_007_000, 0, 5000, 0)), None, "not initialised");
         let mut torn = index(3_007_000, 1, 5000, 0);
         torn[50] ^= 0xff;
-        assert_eq!(backlog_from_index(&torn), None, "the two copies differ");
+        assert_eq!(from_index(&torn), None, "the two copies differ");
     }
 
     #[test]

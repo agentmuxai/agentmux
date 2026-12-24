@@ -5,10 +5,11 @@
 //! size (checkpointer.rs): an idle store runs none. And the shared store's WAL is
 //! cut back by one srv, off the writer's mutex.
 
-use super::checkpointer::{sidecar, wal_backlog, Checkpointer, FRAMES_THRESHOLD, JOURNAL_SIZE_LIMIT};
+use super::checkpointer::{sidecar, wal_backlog, wal_index, Checkpointer, FRAMES_THRESHOLD, JOURNAL_SIZE_LIMIT, QUICK_CHECK_EVERY};
 use super::*;
 use rusqlite::Connection;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -114,6 +115,98 @@ fn a_large_wal_file_with_nothing_waiting_is_left_alone() {
     let checkpointer = Checkpointer::start_with(&path, Duration::from_millis(10), FRAMES_THRESHOLD).unwrap();
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(checkpointer.runs(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// A log that reads never let restart is restarted by force once it is too long.
+// ---------------------------------------------------------------------------
+
+/// The length, in frames, that the tests below call too long.
+const LONG: u32 = 2000;
+
+fn bounded(path: &std::path::Path) -> Checkpointer {
+    let every = Duration::from_millis(50);
+    Checkpointer::start_bounded(path, Duration::from_millis(10), FRAMES_THRESHOLD, QUICK_CHECK_EVERY, (LONG, every)).unwrap()
+}
+
+/// `wal_db`, without a wait for the disk at each row: these tests write thousands.
+fn quick_db() -> (tempfile::TempDir, PathBuf, Connection) {
+    let (dir, path, conn) = wal_db();
+    conn.execute_batch("PRAGMA synchronous=OFF;").unwrap();
+    (dir, path, conn)
+}
+
+fn add_row(conn: &Connection) {
+    conn.execute("INSERT INTO t (b) VALUES (zeroblob(3000))", []).unwrap();
+}
+
+/// A read that lasts until `COMMIT`.
+fn start_read(conn: &Connection) {
+    conn.execute_batch("BEGIN").unwrap();
+    conn.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+}
+
+/// Two readers that take turns, so that one is always in the middle of a read: what a busy machine does all day.
+fn overlapping_readers(path: &std::path::Path, stop: &Arc<AtomicBool>) -> Vec<std::thread::JoinHandle<()>> {
+    let reader = |late_ms: u64| {
+        let (path, stop) = (path.to_path_buf(), Arc::clone(stop));
+        std::thread::spawn(move || {
+            let conn = Connection::open(path).unwrap();
+            std::thread::sleep(Duration::from_millis(late_ms));
+            while !stop.load(Ordering::Relaxed) {
+                start_read(&conn);
+                std::thread::sleep(Duration::from_millis(50));
+                conn.execute_batch("COMMIT").unwrap();
+            }
+        })
+    };
+    vec![reader(0), reader(25)]
+}
+
+#[test]
+fn a_long_log_is_restarted_although_reads_overlap_without_a_gap() {
+    let (_dir, path, conn) = quick_db();
+    let shm = sidecar(&path, "-shm");
+    add_row(&conn);
+    let stop = Arc::new(AtomicBool::new(false));
+    let readers = overlapping_readers(&path, &stop);
+    let _checkpointer = bounded(&path);
+
+    // Writes go on all the while. The log passes the bound and then starts again.
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut longest = 0;
+    loop {
+        add_row(&conn);
+        // `None` while the index is being rewritten.
+        let frames = wal_index(&shm).map_or(longest, |(frames, _)| frames);
+        if longest >= LONG && frames < longest / 2 {
+            break;
+        }
+        longest = longest.max(frames);
+        assert!(Instant::now() < until, "the log only grew: {longest} frames");
+    }
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.join().unwrap();
+    }
+}
+
+#[test]
+fn a_read_that_stays_delays_the_restart_and_writes_go_on() {
+    let (_dir, path, conn) = quick_db();
+    let wal = sidecar(&path, "-wal");
+    add_row(&conn);
+    let reader = Connection::open(&path).unwrap();
+    start_read(&reader);
+    let checkpointer = bounded(&path);
+    write_until(&conn, &sidecar(&path, "-shm"), LONG);
+
+    wait_for("a refused restart", || checkpointer.refused() >= 1);
+    add_row(&conn);
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0, "the read still holds the log");
+
+    reader.execute_batch("COMMIT").unwrap();
+    wait_for("the restart once the read ended", || std::fs::metadata(&wal).is_ok_and(|m| m.len() == 0));
 }
 
 #[test]
