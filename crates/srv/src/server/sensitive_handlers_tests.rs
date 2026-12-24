@@ -113,6 +113,35 @@ async fn a_steward_approves_an_upgrade_on_a_host_no_window_was_ever_opened_on() 
     assert_eq!(requests::registry().get(&id).unwrap().status, requests::Status::Pending);
 }
 
+/// The super agent approved it, and its countdown can't be opened: the super agent hears so, and the request ends.
+#[tokio::test]
+async fn an_approval_whose_countdown_can_not_be_opened_ends_the_request() {
+    let _turn = turn();
+    let f = fixture();
+    let (asker, boss) = (f.agent("asker"), f.agent("boss"));
+    f.make_super(&boss.0);
+    run_nothing();
+    let id = f.call(&asker, "request", repin("c0")).await.unwrap()["id"].as_str().unwrap().to_string();
+    // Read before the step, for the step and to approve it; the fourth reading is the countdown's.
+    requests::registry().fail_next(&id, &[false, false, false, true], &[]);
+    let err = f.call(&boss, "approve", json!({ "id": id })).await.unwrap_err();
+    assert!(err.contains("could not be read"), "{err}");
+    assert_eq!(requests::registry().get(&id).unwrap().status, requests::Status::Failed);
+    assert!(window::status(&id).is_none());
+}
+
+/// A request that can't be read now is not one that doesn't exist.
+#[tokio::test]
+async fn a_request_that_can_not_be_read_now_is_not_called_unknown() {
+    let f = fixture();
+    let asker = f.agent("asker");
+    let id = f.call(&asker, "request", repin("c1")).await.unwrap()["id"].as_str().unwrap().to_string();
+    requests::registry().fail_next(&id, &[true], &[]);
+    let err = f.call(&asker, "status", json!({ "id": id })).await.unwrap_err();
+    assert!(err.contains("try again") && !err.starts_with("no request"), "{err}");
+    assert_eq!(f.call(&asker, "status", json!({ "id": id })).await.unwrap()["status"], "asked");
+}
+
 #[tokio::test]
 async fn only_the_super_agent_approves() {
     let _turn = turn();

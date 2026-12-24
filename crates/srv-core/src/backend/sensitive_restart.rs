@@ -7,7 +7,11 @@
 //!
 //! Who has to be told is kept with the request until the note went through, so an agent that starts much later, or
 //! after a second restart, still hears it. The person is told until they answer that they saw it ([`seen`]). Both texts
-//! are made of AgentMux's own words and the operation's label, never of text from the stored row.
+//! are made of AgentMux's own words, the operation's label and the time it was asked, never of text from the stored row.
+//!
+//! Each version keeps its own database. After an upgrade the old version's still says that the upgrade is under way, so when
+//! the person goes back to that version, it finds a request that may well have happened, and its note says so. It may also find
+//! some that the newer version told everybody of already, weeks ago: each note says when the request was asked.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -131,7 +135,13 @@ fn person_note(u: &Untold) -> SensitiveUnknownEvent {
     } else {
         "It was under way when AgentMux stopped, and AgentMux can't say whether it happened."
     };
-    SensitiveUnknownEvent { request_id: u.id.clone(), text: format!("An agent asked to {what}. {how}"), open: true }
+    let who = asked_at(u).map_or_else(|| "An agent".to_string(), |at| format!("On {at} an agent"));
+    SensitiveUnknownEvent { request_id: u.id.clone(), text: format!("{who} asked to {what}. {how}"), open: true }
+}
+
+/// When it was asked, in the person's zone: "Dec 3 at 2:22 PM". `None` for a number that is no time.
+fn asked_at(u: &Untold) -> Option<String> {
+    crate::backend::person_zone::format(u.created_ms, "%b %-d at %-I:%M %p")
 }
 
 fn tell_all() {
@@ -199,33 +209,40 @@ fn note_text(mine: &[Untold]) -> String {
 fn line(u: &Untold) -> String {
     let what = sensitive_ops::spec(&u.op).map_or("do something that needs approval", |s| s.label);
     // The id is of use only if it is one: `Sensitive` with action `status` takes it.
-    let id = uuid::Uuid::parse_str(&u.id).map(|id| format!(" (request {id})")).unwrap_or_default();
+    let id = uuid::Uuid::parse_str(&u.id).ok().map(|id| format!("request {id}"));
+    let about: Vec<String> = [id, asked_at(u).map(|at| format!("asked on {at}"))].into_iter().flatten().collect();
+    let about = if about.is_empty() { String::new() } else { format!(" ({})", about.join(", ")) };
     let how = match u.status {
         Status::Unknown if u.why == LOST_UNDER_WAY => "was under way, and its record can't be read any more. Check whether it happened before you ask again.",
         Status::Unknown => "was under way when AgentMux stopped, and AgentMux can't say whether it happened. Check before you ask again.",
-        Status::Failed => "was under way when AgentMux stopped, and AgentMux is not that version now. Ask again if you still need it.",
+        Status::Failed => "was under way when AgentMux stopped, and AgentMux is not that version now. It may have happened and been undone since. Check before you ask again.",
         // The record can't be asked whether it was started, so the note doesn't say that it wasn't.
         _ if u.why == UNREADABLE => "ended: its stored record could not be read. Check that it didn't happen before you ask again.",
         _ if u.why == NO_KEY => "ended and was not done: AgentMux could not open its record before it was decided. Ask again if you still need it.",
         _ => "ended and was not done: AgentMux restarted before it was decided. Ask again if you still need it.",
     };
-    format!("Your request to {what}{id} {how}")
+    format!("Your request to {what}{about} {how}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::sensitive_requests::RESTARTED;
+    use crate::backend::person_zone::test_zone;
+    use crate::backend::sensitive_requests::{OTHER_VERSION, RESTARTED};
+
+    /// 2026-12-03 22:22 UTC.
+    const ASKED: i64 = 1_796_336_520_000;
 
     fn owed(id: &str, op: &str, status: Status, why: &str, uids: &[&str]) -> Untold {
-        Untold { id: id.into(), op: op.into(), status, why: why.into(), uids: uids.iter().map(|u| u.to_string()).collect() }
+        Untold { id: id.into(), op: op.into(), status, why: why.into(), uids: uids.iter().map(|u| u.to_string()).collect(), created_ms: ASKED }
     }
 
     #[test]
     fn the_note_says_what_became_of_each_request() {
+        let _zone = test_zone::person_in("America/Los_Angeles");
         let id = "6f0c9d0e-3f1b-4c55-9d53-0f1f6a3c1a11";
         let text = note_text(&[owed(id, "widget_install", Status::Expired, RESTARTED, &["u"]), owed(id, "disk_cleanup", Status::Unknown, "", &["u"])]);
-        assert!(text.starts_with(&format!("[AgentMux] Your request to install a widget (request {id}) ended and was not done")), "{text}");
+        assert!(text.starts_with(&format!("[AgentMux] Your request to install a widget (request {id}, asked on Dec 3 at 2:22 PM) ended and was not done")), "{text}");
         assert!(text.contains("can't say whether it happened"), "{text}");
         assert!(line(&owed(id, "upgrade", Status::Expired, UNREADABLE, &[])).contains("could not be read"));
         assert!(line(&owed(id, "upgrade", Status::Expired, NO_KEY, &[])).contains("was not done: AgentMux could not open"));
@@ -234,12 +251,33 @@ mod tests {
     /// Only a request that is known not to have been started may be asked for again without a look.
     #[test]
     fn one_that_may_have_happened_is_never_told_to_ask_again_first() {
-        for (status, why) in [(Status::Unknown, LOST_UNDER_WAY), (Status::Unknown, ""), (Status::Expired, UNREADABLE)] {
+        for (status, why) in [(Status::Unknown, LOST_UNDER_WAY), (Status::Unknown, ""), (Status::Expired, UNREADABLE), (Status::Failed, OTHER_VERSION)] {
             let text = line(&owed("a", "upgrade", status, why, &[]));
             assert!(text.contains("Check") && !text.contains("Ask again"), "{text}");
         }
         let live = line(&owed("a", "upgrade", Status::Unknown, LOST_UNDER_WAY, &[]));
         assert!(!live.contains("stopped") && !live.contains("restarted"), "AgentMux is still running: {live}");
+    }
+
+    /// Back on the version an upgrade left: its own database still says that the upgrade was under way.
+    #[test]
+    fn an_upgrade_that_was_undone_is_not_called_one_that_failed() {
+        let text = line(&owed("a", "upgrade", Status::Failed, OTHER_VERSION, &[]));
+        assert!(text.contains("is not that version now") && text.contains("may have happened and been undone"), "{text}");
+        assert!(!text.contains("failed"), "{text}");
+    }
+
+    /// Weeks can pass before a note is delivered, so each says when the request was asked, unless the row's time is none.
+    #[test]
+    fn every_note_says_when_the_request_was_asked() {
+        let _zone = test_zone::person_in("America/Los_Angeles");
+        for status in [Status::Unknown, Status::Failed, Status::Expired] {
+            let text = line(&owed("a", "upgrade", status, "", &[]));
+            assert!(text.starts_with("Your request to upgrade AgentMux (asked on Dec 3 at 2:22 PM) "), "{text}");
+        }
+        let never = Untold { created_ms: i64::MAX, ..owed("a", "upgrade", Status::Unknown, "", &[PERSON]) };
+        assert!(line(&never).starts_with("Your request to upgrade AgentMux was under way"), "{}", line(&never));
+        assert!(person_note(&never).text.starts_with("An agent asked to upgrade AgentMux."));
     }
 
     #[test]
@@ -251,8 +289,9 @@ mod tests {
     /// The person is told what was asked and that nobody can say whether it happened, in AgentMux's own words.
     #[test]
     fn the_persons_note_says_what_and_how_and_nothing_from_the_row() {
+        let _zone = test_zone::person_in("America/Los_Angeles");
         let stopped = person_note(&owed("a", "widget_install", Status::Unknown, "", &[PERSON]));
-        assert_eq!(stopped.text, "An agent asked to install a widget. It was under way when AgentMux stopped, and AgentMux can't say whether it happened.");
+        assert_eq!(stopped.text, "On Dec 3 at 2:22 PM an agent asked to install a widget. It was under way when AgentMux stopped, and AgentMux can't say whether it happened.");
         assert!(stopped.open);
         let live = person_note(&owed("a", "widget_install", Status::Unknown, LOST_UNDER_WAY, &[PERSON])).text;
         assert!(live.contains("can't be read") && !live.contains("stopped"), "AgentMux is still running: {live}");

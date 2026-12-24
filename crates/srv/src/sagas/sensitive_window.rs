@@ -156,9 +156,13 @@ pub fn pending() -> Vec<SensitiveView> {
 }
 
 /// Start the countdown for the approved request `request_id`, running `window`.
-/// One already counting for the request is returned as it is: the clock never restarts.
+/// One already counting for the request is returned as it is: the clock never restarts. When it can't start, the request ends
+/// and its agents are told, so none is left approved with nobody counting for it.
 pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<SensitiveView, String> {
-    let request = requests::registry().get(request_id).ok_or_else(|| format!("no request {request_id}"))?;
+    let request = match requests::registry().look(request_id) {
+        Ok(found) => found.ok_or_else(|| format!("no request {request_id}"))?,
+        Err(e) => return status(request_id).ok_or_else(|| could_not_read(request_id, e)),
+    };
     if request.status != Status::Pending {
         return Err(format!("request {request_id} has not been approved"));
     }
@@ -256,10 +260,29 @@ fn could_not_count(request: Request, error: String) -> String {
     let ended = end_request(&request.id, Status::Failed, |_| {});
     // Withdrawn or stopped just now: whoever did that said so.
     if !ended.is_some_and(|r| matches!(r.status, Status::Cancelled | Status::Vetoed)) {
-        let note = ran_note(&request, &Err(error.clone()));
-        report(&request, Settled::Failed(error.clone()), &note);
+        say_failed(&request, &error);
     }
     error
+}
+
+/// Something has to be done with a request that nobody else looks after yet, and it can't be read: it ends, now or as soon as
+/// that can be written, and its agents are told. Returns why.
+pub(crate) fn could_not_read(request_id: &str, error: String) -> String {
+    let error = format!("its record could not be read: {error}");
+    let why = error.clone();
+    let say = move |r: &Request| {
+        if matches!(r.status, Status::Failed | Status::Asked | Status::Pending) {
+            say_failed(r, &why);
+        }
+    };
+    if let Some(r) = end_request(request_id, Status::Failed, say.clone()) {
+        say(&r);
+    }
+    error
+}
+
+fn say_failed(request: &Request, error: &str) {
+    report(request, Settled::Failed(error.to_string()), &ran_note(request, &Err(error.to_string())));
 }
 
 /// The countdown ended, and the request did not start: it was withdrawn in the last moment, or its start could not be
@@ -283,12 +306,12 @@ fn could_not_start(state: &AppState, v: &SensitiveView, opened: Request, error: 
     set_status(&v.request_id, "failed", Some(error.clone()));
     cleared(state, &v.request_id, "cancelled");
     audit(state, v, "sensitive.run", false, Some(&error), "failed", Some(&request.facts));
-    let note = ran_note(&request, &Err(error.clone()));
-    report(&request, Settled::Failed(error), &note);
+    say_failed(&request, &error);
 }
 
-/// How often an end that could not be written is tried again.
-const END_RETRY: Duration = Duration::from_secs(30);
+/// How often an end that could not be written is tried again: well within the shortest countdown, so a request the person said
+/// no to has ended before one that starts meanwhile is over.
+const END_RETRY: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(10) };
 
 /// End the request, and return it as it ended, its facts included. What ends it here has already happened, so an end that
 /// can't be written now is tried again: a request left open would be joined by the next one like it. `None` when it can't be
@@ -333,13 +356,23 @@ fn set_status(request_id: &str, status: &'static str, error: Option<String>) {
 /// so none runs it a second time, and tell the agents that asked.
 pub fn answered_by_another(state: &AppState, op: &str, key: &str, value: &str, how: &str) {
     for request in requests::registry().open_matching(op, key, value) {
-        if request.status == Status::Pending {
-            cancelled(state, &request.id);
+        let what = crate::backend::reactive::sanitize::quote_in_system_note(&request.summary);
+        done_another_way(state, &request, format!("[AgentMux] {how}, so your request to {what} is no longer needed."));
+    }
+}
+
+/// What the open `request` asks for was done another way: it ends, its countdown included, and its agents hear `note`.
+pub(crate) fn done_another_way(state: &AppState, request: &Request, note: String) {
+    if request.status == Status::Pending {
+        cancelled(state, &request.id);
+    }
+    let say = move |r: &Request| {
+        if matches!(r.status, Status::Done | Status::Asked | Status::Pending) {
+            report(r, Settled::Ended, &note);
         }
-        if requests::registry().finish(&request.id, Status::Done, now_ms()).is_ok() {
-            let what = crate::backend::reactive::sanitize::quote_in_system_note(&request.summary);
-            report(&request, Settled::Ended, &format!("[AgentMux] {how}, so your request to {what} is no longer needed."));
-        }
+    };
+    if let Some(r) = end_request(&request.id, Status::Done, say.clone()) {
+        say(&r);
     }
 }
 
@@ -413,19 +446,29 @@ fn say_vetoed(r: &Request) {
 }
 
 /// The person said no, in the app, to what `request_id` asks for: it ends as their veto of it does, whether it is counting
-/// down or still under review. One already under way is left to finish.
+/// down or still under review. One already under way is left to finish. A no that can't be written now is tried again.
 pub fn refused_by_person(state: &AppState, request_id: &str) {
     if veto(state, request_id) == "vetoed" {
         return;
     }
-    let registry = requests::registry();
-    let Some(r) = registry.get(request_id).filter(|r| matches!(r.status, Status::Asked | Status::Pending)) else { return };
-    if registry.finish(request_id, Status::Vetoed, now_ms()).is_err() {
-        return;
+    // One that can't be read now may still be open.
+    if let Ok(found) = requests::registry().look(request_id) {
+        if !found.is_some_and(|r| matches!(r.status, Status::Asked | Status::Pending)) {
+            return;
+        }
     }
-    tell_askers(&r, &vetoed_note(&r));
-    let note = format!("{}: {} | requested by {} | vetoed", r.op, r.summary, r.requester_slug);
-    state.reactive_handler.log_sensitive_op_audit(Some("operator"), &r.requester_slug, "sensitive.veto", true, None, &r.id, Some(&note), None, None, None, false);
+    let state = state.clone();
+    let say = move |r: &Request| {
+        if !matches!(r.status, Status::Vetoed | Status::Asked | Status::Pending) {
+            return;
+        }
+        tell_askers(r, &vetoed_note(r));
+        let note = format!("{}: {} | requested by {} | vetoed", r.op, r.summary, r.requester_slug);
+        state.reactive_handler.log_sensitive_op_audit(Some("operator"), &r.requester_slug, "sensitive.veto", true, None, &r.id, Some(&note), None, None, None, false);
+    };
+    if let Some(r) = end_request(request_id, Status::Vetoed, say.clone()) {
+        say(&r);
+    }
 }
 
 /// The request was withdrawn (see `Registry::cancel`) while the countdown ran:

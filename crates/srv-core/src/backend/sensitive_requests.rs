@@ -147,6 +147,8 @@ pub struct Untold {
     pub status: Status,
     pub why: String,
     pub uids: Vec<String>,
+    /// When it was asked. A note can come weeks later: each version has its own database, and going back to one finds what it left.
+    pub created_ms: i64,
 }
 
 /// What filing a request came to.
@@ -241,6 +243,9 @@ pub struct Registry {
     /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
     filing: Mutex<()>,
     known: Mutex<Memory>,
+    /// Which of the next readings and changes of a request fail, by its id.
+    #[cfg(any(test, feature = "test-support"))]
+    failing: Mutex<HashMap<String, [VecDeque<bool>; 2]>>,
 }
 
 impl Default for Registry {
@@ -278,7 +283,36 @@ impl Registry {
     fn with_keys(key: fn() -> Option<seal::Key>, key_at_start: fn() -> Option<seal::Key>) -> Self {
         let memory = Connection::open_in_memory().expect("an in-memory database");
         memory.execute_batch(approvals::SCHEMA).expect("the approvals table");
-        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()), known: Mutex::default() }
+        Self {
+            memory: Mutex::new(memory),
+            disk: OnceLock::new(),
+            key,
+            key_at_start,
+            unsettled: Mutex::new(None),
+            filing: Mutex::new(()),
+            known: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            failing: Mutex::default(),
+        }
+    }
+
+    /// Whether each of the next readings, and each of the next changes, of the request `id` fails, as with a busy database.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_next(&self, id: &str, readings: &[bool], changes: &[bool]) {
+        let next = [readings, changes].map(|fails| fails.iter().copied().collect());
+        self.failing.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), next);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn fails_now(&self, id: &str, change: bool) -> Result<(), StoreError> {
+        let mut failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        let fails = failing.get_mut(id).and_then(|next| next[usize::from(change)].pop_front()).unwrap_or(false);
+        if fails { Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery)) } else { Ok(()) }
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn fails_now(&self, _id: &str, _change: bool) -> Result<(), StoreError> {
+        Ok(())
     }
 
     /// Keep requests in `store`, with nothing settled first: another AgentMux that has the file open.
@@ -344,6 +378,7 @@ impl Registry {
     /// The row of `id`, or `None` when there is none. An error means that a database can't be read now, and the row isn't in the
     /// other one: then nobody knows.
     fn find(&self, id: &str) -> Result<Option<(Place, ApprovalRow)>, StoreError> {
+        self.fails_now(id, false)?;
         let mut unread = None;
         for place in self.places() {
             match self.with(place, |c| approvals::get(c, id)) {
@@ -760,13 +795,14 @@ impl Registry {
             edit(&mut next)?;
             let after = self.row_after(place, &row, &next).map_err(not_recorded)?;
             let starts = next.status == Status::Running && place == Place::Disk;
-            let written = self.with(place, |c| {
+            let write = |c: &Connection| {
                 if starts {
                     approvals::with_full_sync(c, || approvals::replace(c, &row, &after))
                 } else {
                     approvals::replace(c, &row, &after)
                 }
-            });
+            };
+            let written = self.fails_now(id, true).and_then(|()| self.with(place, write));
             if written.map_err(|e| not_recorded(e.to_string()))? {
                 self.remember(&after);
                 return Ok(next);
@@ -891,7 +927,7 @@ impl Registry {
         for (_, row) in self.rows(approvals::untold) {
             let uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
             if let Some(status) = status_of(&row.state) {
-                found.push(Untold { id: row.id, op: row.op, status, why: row.deny_reason, uids });
+                found.push(Untold { id: row.id, op: row.op, status, why: row.deny_reason, uids, created_ms: row.created });
             }
         }
         found

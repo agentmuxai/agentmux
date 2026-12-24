@@ -227,6 +227,57 @@ async fn a_request_whose_countdown_can_not_be_recorded_ends() {
     assert!(status(&id).is_none());
 }
 
+/// Waits until the request `id` has ended, and says how.
+async fn ended(id: &str) -> Status {
+    for _ in 0..400 {
+        match requests::registry().look(id) {
+            Ok(Some(r)) if !r.status.is_open() => return r.status,
+            _ => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    panic!("request {id} never ended");
+}
+
+/// Approved, and then it can't be read to count down for it, nor to end it: it ends once it can be.
+#[tokio::test]
+async fn an_approved_request_that_can_not_be_read_ends_as_soon_as_it_can() {
+    let state = test_state();
+    let id = approved("tower_pair", &[("device", "phone")]);
+    requests::registry().fail_next(&id, &[true, true, true, true], &[]);
+    let err = open(&state, &id, Duration::from_secs(1)).unwrap_err();
+    assert!(err.contains("could not be read"), "{err}");
+    assert_eq!(ended(&id).await, Status::Failed);
+    assert!(status(&id).is_none(), "nothing counted down");
+}
+
+/// One that counts down already isn't ended by a second try to open it.
+#[tokio::test]
+async fn a_countdown_that_runs_goes_on_when_its_request_can_not_be_read() {
+    let state = test_state();
+    let id = approved("tower_pair", &[("device", "phone")]);
+    let first = open(&state, &id, Duration::from_secs(600)).unwrap();
+    requests::registry().fail_next(&id, &[true], &[]);
+    assert_eq!(open(&state, &id, Duration::from_secs(1)).unwrap().deadline_ms, first.deadline_ms);
+    assert_eq!(requests::registry().get(&id).unwrap().status, Status::Pending);
+    veto(&state, &id);
+}
+
+/// The person's no to a request still under review holds, although it could not be written at once.
+#[tokio::test]
+async fn a_refusal_that_can_not_be_written_is_tried_again() {
+    let state = test_state();
+    let reg = requests::registry();
+    let failing: [(&[bool], &[bool]); 2] = [(&[], &[true, true]), (&[true, true, true], &[])];
+    for (readings, changes) in failing {
+        let device = format!("d-{}", uuid::Uuid::new_v4().simple());
+        let id = reg.request("u-asker", "asker", "tower_pair", &facts(&[("device", &device)]), "", now_ms()).unwrap().id;
+        reg.fail_next(&id, readings, changes);
+        refused_by_person(&state, &id);
+        assert_eq!(ended(&id).await, Status::Vetoed, "{readings:?} {changes:?}");
+        assert_eq!(audit_row_for(&state, &id).event_kind, "sensitive.veto");
+    }
+}
+
 #[tokio::test]
 async fn a_request_withdrawn_during_the_countdown_does_not_run() {
     let state = test_state();
@@ -410,9 +461,11 @@ async fn a_request_for_what_something_else_just_did_is_ended_and_its_countdown_s
     reg.approve(&counting, "boss", now_ms()).unwrap();
     open(&state, &counting, Duration::from_secs(60)).unwrap();
     let other = file("t3", "someone-else");
+    // Its end can't be written at first: it still ends.
+    reg.fail_next(&asked, &[], &[true]);
 
     answered_by_another(&state, "job_template_install", "publisher", &publisher, "The person did it");
-    assert_eq!(reg.get(&asked).unwrap().status, Status::Done, "waiting for review: ended");
+    assert_eq!(ended(&asked).await, Status::Done, "waiting for review: ended");
     assert_eq!(reg.get(&counting).unwrap().status, Status::Done, "counting down: ended");
     assert_eq!(status(&counting).unwrap().status, "cancelled", "and its countdown stopped");
     assert_eq!(reg.get(&other).unwrap().status, Status::Asked, "a different one is left alone");

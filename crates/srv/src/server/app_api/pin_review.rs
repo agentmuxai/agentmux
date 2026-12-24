@@ -226,13 +226,9 @@ pub(crate) fn pin_changed(state: &AppState, kind: &str, agent: &str, channel: &s
     let pin = pin_label(kind, channel);
     for op in [OP_MOVE, OP_FORGET] {
         for r in requests::registry().open_matching(op, "agent", &agent.to_lowercase()).into_iter().filter(|r| r.facts.get("pin").is_some_and(|p| *p == pin) && Some(r.id.as_str()) != except) {
-            if r.status == Status::Pending {
-                window::cancelled(state, &r.id);
-            }
-            if requests::registry().finish(&r.id, Status::Done, agentmux_common::time::now_ms()).is_ok() {
-                take(&r.id);
-                window::tell_askers(&r, &format!("[AgentMux] The pin for {} was changed another way, so your request to {} is no longer needed.", crate::backend::reactive::sanitize::quote_in_system_note(agent), crate::backend::reactive::sanitize::quote_in_system_note(&r.summary)));
-            }
+            take(&r.id);
+            let (name, what) = (crate::backend::reactive::sanitize::quote_in_system_note(agent), crate::backend::reactive::sanitize::quote_in_system_note(&r.summary));
+            window::done_another_way(state, &r, format!("[AgentMux] The pin for {name} was changed another way, so your request to {what} is no longer needed."));
         }
     }
 }

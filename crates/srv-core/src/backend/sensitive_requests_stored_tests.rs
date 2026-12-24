@@ -598,6 +598,22 @@ fn an_end_that_can_not_be_written_is_owed_too() {
     assert!(matches!(reg.end(&id, Status::Done, 400), End::Ended(_)));
 }
 
+/// The old version's own database after an upgrade that was undone since: the upgrade is not called one to ask for again, and
+/// what is still owed says when it was asked.
+#[test]
+fn going_back_to_the_version_an_upgrade_left_tells_when_it_was_asked() {
+    let disk = Disk::new();
+    let old = disk.srv();
+    let id = upgrade(&old, "10.0.0");
+    old.begun(&id);
+    drop(old);
+    let back = disk.srv();
+    back.settle(VERSION, 1_000_000);
+    let owed = back.untold();
+    assert_eq!(owed.len(), 1);
+    assert_eq!((owed[0].status, owed[0].why.as_str(), owed[0].created_ms), (Status::Failed, OTHER_VERSION, 100));
+}
+
 /// Somebody tries to start what the last run left counting down, all the while AgentMux starts.
 #[test]
 fn while_agentmux_starts_nothing_left_open_can_be_started() {

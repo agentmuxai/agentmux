@@ -119,7 +119,12 @@ pub(crate) async fn file_request(state: &AppState, uid: &str, slug: &str, op: &s
 /// AgentMux's own words, never the requester's.
 pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str, evidence: Option<&str>) -> Result<Value, String> {
     let filed = requests::registry().request(uid, slug, op, facts, reason, now_ms())?;
-    let request = requests::registry().get(&filed.id).ok_or("no request (it ended just now)")?;
+    let request = match requests::registry().look(&filed.id) {
+        Ok(found) => found.ok_or("no request (it ended just now)")?,
+        Err(e) if filed.joined => return Err(format!("you joined the open request {}, and it can't be read now: {e}", filed.id)),
+        // Nobody was asked, and nobody watches it yet.
+        Err(e) => return Err(format!("the request ended before anybody was asked: {}", window::could_not_read(&filed.id, e))),
+    };
     let review = if filed.joined {
         "joined a request for the same thing that was already open".to_string()
     } else {
@@ -195,7 +200,9 @@ fn must_get(id: &str) -> Result<Request, String> {
     if id.is_empty() {
         return Err("INVALID_ARG: this needs the request's id".to_string());
     }
-    requests::registry().get(id).ok_or_else(|| format!("no request {}", id.chars().take(40).collect::<String>()))
+    let short: String = id.chars().take(40).collect();
+    let found = requests::registry().look(id).map_err(|e| format!("request {short} can't be read now, try again: {e}"))?;
+    found.ok_or_else(|| format!("no request {short}"))
 }
 
 /// The uid of the agent holding the `super` seat, if any.
