@@ -590,9 +590,11 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
     let failures = 0;
     // A reset (a new plan, or an undone one) drops the answer of a poll still on its way.
     let generation = 0;
+    // A closed pane polls no more, whatever was still on its way when it closed.
+    let closed = false;
     function schedule() {
         stop();
-        if (!active()) return;
+        if (closed || !active()) return;
         timer = setTimeout(
             () => {
                 void refresh();
@@ -628,7 +630,10 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
             setError(String(e instanceof Error ? e.message : e));
         }
     }
-    onCleanup(stop);
+    onCleanup(() => {
+        closed = true;
+        stop();
+    });
     const start = async (proposedId: string) => {
         const answer = await settling(setBusy, setError, () => startDreams(planId(), proposedId));
         if (!answer) return;

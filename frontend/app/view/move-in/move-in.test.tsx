@@ -939,6 +939,23 @@ describe("MoveInView dry run", () => {
         vi.useRealTimers();
     });
 
+    it("stops polling a memory pass once the pane is closed, with a poll still on its way", async () => {
+        let fail: (reason: Error) => void = () => {};
+        const { asked, unmount } = await openOnARunningPass(
+            () =>
+                new Promise((_, reject) => {
+                    fail = reject;
+                })
+        );
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(asked).toHaveLength(1);
+        unmount();
+        fail(new Error("srv is restarting"));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(asked).toHaveLength(1);
+        vi.useRealTimers();
+    });
+
     it("keeps polling a memory pass after a failed poll, waiting longer, and clears the error", async () => {
         let polls = 0;
         const { asked, container } = await openOnARunningPass(async () => {
