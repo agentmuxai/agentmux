@@ -403,8 +403,9 @@ jobs:
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
-    # Windows leg: recent successful PR runs took 6.4-7.6 min (median 7.0), so 15 is about twice 7.0.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 15 }}
+    # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
+    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -1314,6 +1315,9 @@ jobs:
       # two PRs stop conflicting on the same tail. Report-only until the one-time re-sort lands; then `--check`.
       - name: Locale keys are in one order (report only until the re-sort)
         run: node scripts/check-locale-order.mjs
+      # The Swarm pane is called Fleet: no English string, widget label or settings heading says the old name.
+      - name: No visible text says Swarm
+        run: node scripts/check-no-swarm-strings.mjs
       - name: The palette's before-paint path reads no layout and calls no host or srv
         run: node scripts/check-instant-path.mjs
       - name: Agent workdir writes go through workdir_fs
@@ -1744,7 +1748,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: generator and classifier tests
-        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs
+        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
       - name: Specs index is current (changed specs only)
         run: node scripts/gen-docs-index.mjs --check
       - name: bash wrapper reaches the same generator

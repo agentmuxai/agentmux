@@ -220,6 +220,29 @@ fn a_claim_from_an_earlier_run_is_replaced_and_one_from_this_run_is_respected() 
 }
 
 #[test]
+fn a_note_another_running_agentmux_holds_is_not_handed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    scratch_meta(dir.path(), "a", now, None);
+    let candidates = || scratch::scan_candidates(dir.path(), None, now);
+
+    // Another process's claim: its token, and the lock it holds while it runs.
+    std::fs::write(dir.path().join("a.md.claim"), "token-of-the-other").unwrap();
+    let other = std::fs::File::create(dir.path().join("a.md.claim.lock")).unwrap();
+    other.try_lock().unwrap();
+    assert!(scratch::claim_most_recent(dir.path(), candidates(), "this-run").is_none());
+
+    // An expired note it holds is not pruned either.
+    let later = now + 31 * 24 * 60 * 60 * 1000;
+    assert!(scratch::scan_candidates(dir.path(), None, later).is_empty());
+    assert!(dir.path().join("a.md").exists());
+
+    // It ends: the note is free again.
+    drop(other);
+    assert_eq!(scratch::claim_most_recent(dir.path(), candidates(), "this-run").unwrap().0, "a");
+}
+
+#[test]
 fn saving_a_scratch_buffer_moves_it_and_removes_its_sidecars() {
     let home = tempfile::tempdir().unwrap();
     let made = scratch::create_scratch_file(home.path(), CreateScratchFileReq::default()).unwrap();
@@ -234,7 +257,7 @@ fn saving_a_scratch_buffer_moves_it_and_removes_its_sidecars() {
     assert!(moved.file_path.ends_with("saved.md"));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "draft");
     let dir = Path::new(&made.file_path).parent().unwrap();
-    for ext in ["md", "md.meta", "md.claim"] {
+    for ext in ["md", "md.meta", "md.claim", "md.claim.lock"] {
         assert!(!dir.join(format!("{}.{ext}", made.scratch_id)).exists(), "{ext}");
     }
 }

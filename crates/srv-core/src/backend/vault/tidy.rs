@@ -31,6 +31,8 @@ pub const RESTORED: &str = "restored from archive";
 pub const MERGED: &str = "merged duplicates";
 /// The history action of the removal after the 30 days.
 pub const REMOVED: &str = "removed after 30 days archived";
+/// The history's word for the person's own Delete.
+pub const DELETED: &str = "deleted";
 /// The most entries one merge takes.
 const MOST_MERGED: usize = 10;
 /// The longest reason a line carries (`history::MAX_REASON`).
@@ -381,7 +383,8 @@ pub fn restore(store: &Store, id: &str) -> Result<String, String> {
     Ok(row.label)
 }
 
-/// Deletes the entries archived more than 30 days ago, each with a line saying so.
+/// Deletes from this machine the entries archived more than 30 days ago, each with a line saying so. Other machines that
+/// share the Vault keep them.
 pub fn purge(store: &Store) {
     let gone = store.vault_purge_archived(now_ms() - KEEP_MS).unwrap_or_default();
     for (id, label) in gone {

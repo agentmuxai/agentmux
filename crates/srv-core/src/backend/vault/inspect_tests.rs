@@ -323,6 +323,20 @@ fn an_agent_changing_where_an_api_key_is_meant_to_go_is_held_until_approved_and_
     let cleared = create(&s, entry("Keyed too", &[("service", "https://api.example.test")])).unwrap();
     let mut req = asked(&cleared);
     req.fields = BTreeMap::from([("service".to_string(), String::new())]);
-    update_details(&s, &req, "builder").unwrap();
+    let done = update_details(&s, &req, "builder");
+    assert_eq!(done.unwrap().held.len(), 1, "a key with no service is filled on any site, so removing it waits");
+    assert_eq!(show(&s, &cleared, Some("builder"), &key(), today()).unwrap().fields.get("service").map(String::as_str), Some("https://api.example.test"));
+    update_details_approved(&s, &req, "builder", None).unwrap();
+    assert!(!show(&s, &cleared, Some("builder"), &key(), today()).unwrap().fields.contains_key("service"));
     assert!(agent_set::is_unseen(&s, &cleared), "clearing the service is a change of place too");
+}
+
+#[test]
+fn an_agent_cannot_mark_a_login_as_approved_for_the_sign_in_box() {
+    let s = store();
+    let id = create(&s, entry("Keyed", &[])).unwrap();
+    let mut req = asked(&id);
+    req.tags = Some(vec![signins::APPROVED_USE.to_uppercase()]);
+    let refused = update_details(&s, &req, "builder").unwrap_err();
+    assert!(refused.contains("not by an agent"), "{refused}");
 }

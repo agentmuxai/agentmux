@@ -134,6 +134,10 @@ rm -f "$log"
 env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" CI_FINAL_JOBS=2 bash "$SCRIPT" --attempt > /dev/null 2>&1
 if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- '--no-run --profile ci' "$log")"; then ok "CI_FINAL_JOBS sets the last build's jobs"; else bad "CI_FINAL_JOBS sets the last build's jobs" "$(cat "$log")"; fi
 rm -f "$log"
+env PATH="$STUB_BIN:$PATH" IN_QUEUE=true CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+if grep -q 'CARGO_BUILD_JOBS=1$' <<< "$(grep -E -- '--profile queue' "$log")"; then ok "the queue lane's last build runs with one job"; else bad "the queue lane's last build runs with one job" "$(cat "$log")"; fi
+if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- '--no-run .*--bin agentmux-srv:' "$log")"; then ok "the server layer's build before it keeps the attempt's jobs"; else bad "the server layer's build before it keeps the attempt's jobs" "$(cat "$log")"; fi
+rm -f "$log"
 env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
 if ! grep -q 'CARGO_BUILD_JOBS=2' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
 

@@ -116,7 +116,7 @@ fn lines_of(data: &[u8], from: u64, mid_line: bool, from_end: bool, max: usize) 
 }
 
 /// Whether the agent's zone is still the copy being written: false when the block's own copy is clearly newer
-/// (the zone stopped receiving lines), so a watch reads what the agent is writing now and agrees with
+/// and holds the zone's last lines (the zone stopped receiving them), so a watch reads what the agent is writing now and agrees with
 /// `Agents transcript` (`TranscriptSource::resolve`, the same rule), not hours-old lines from the zone.
 fn zone_is_live(
     gfs: &crate::backend::storage::filestore::FileStore,
@@ -126,7 +126,8 @@ fn zone_is_live(
     slack_ms: i64,
 ) -> bool {
     let stat = |fs: &crate::backend::storage::filestore::FileStore, zone: &str| fs.stat(zone, OUTPUT_FILE).ok().flatten().map(|f| (f.size, f.modts));
-    !crate::backend::transcript::source::own_is_newer(stat(own_fs, block_id), stat(gfs, zone), slack_ms)
+    use crate::backend::transcript::source::{holds_zone_tail, own_is_newer};
+    !(own_is_newer(stat(own_fs, block_id), stat(gfs, zone), slack_ms) && holds_zone_tail(own_fs, block_id, gfs, zone))
 }
 
 /// The transcript, whole in memory (an archived session) or read in spans from the file store the pane

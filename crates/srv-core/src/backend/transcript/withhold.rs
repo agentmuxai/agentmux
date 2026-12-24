@@ -31,6 +31,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use regex::{NoExpand, Regex, RegexBuilder};
 
+use crate::backend::vault::scrub;
+
 /// What a withheld value is replaced by.
 pub const MARK: &str = "[withheld]";
 
@@ -120,7 +122,7 @@ impl Interim {
     /// Every spelling of every value, longest first.
     fn spelled(&self) -> &[String] {
         self.spelled.get_or_init(|| {
-            let mut needles: Vec<String> = self.values.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
+            let mut needles: Vec<String> = self.values.iter().flat_map(|v| spellings(v)).collect();
             needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             needles.dedup();
             needles
@@ -132,7 +134,8 @@ impl Interim {
 /// line of it that [`is_secret_line`], since a tool can print it with line numbers or in part. A value over
 /// [`MAX_POOLED_LEN`] is searched one spelling at a time, so its lines are not added: they would be tens of thousands.
 fn spellings(value: &str) -> Vec<String> {
-    let mut out = crate::backend::vault::scrub::forms(value);
+    let mut out = scrub::forms(value);
+    out.retain(|f| f.len() >= MIN_LEN);
     if value.len() <= MAX_POOLED_LEN && value.lines().nth(1).is_some() {
         for line in value.lines().map(str::trim).filter(|l| is_secret_line(l)) {
             // As it is, and as JSON holds it.
@@ -146,7 +149,8 @@ fn spellings(value: &str) -> Vec<String> {
 
 /// A line of a value that is withheld on its own: key material, not the words and punctuation around it, which stand in
 /// ordinary text too. That is one word of mixed characters, or a line holding a long encoded run (a key inside JSON).
-/// The `BEGIN` and `END` lines of a key say nothing and are left.
+/// A line is taken from the length the Vault's scrubber takes one ([`scrub::MIN_LINE`]). The `BEGIN` and `END` lines of
+/// a key say nothing and are left.
 fn is_secret_line(line: &str) -> bool {
     const RUN: usize = 32;
     let mixed = |s: &str| {
@@ -154,7 +158,7 @@ fn is_secret_line(line: &str) -> bool {
             || (s.bytes().any(|b| b.is_ascii_uppercase()) && s.bytes().any(|b| b.is_ascii_lowercase()))
     };
     let encoded = |c: char| c.is_ascii_alphanumeric() || "+/=_-".contains(c);
-    line.len() >= MIN_LEN
+    line.len() >= scrub::MIN_LINE
         && !line.starts_with("-----")
         && ((!line.contains(char::is_whitespace) && mixed(line))
             || line.split(|c: char| !encoded(c)).any(|run| run.len() >= RUN && mixed(run)))
@@ -676,7 +680,7 @@ pub fn release_all(owner: &str) {
 /// is [`Matcher::Closed`]. The larger values are held apart and searched exactly. `None` when nothing is registered.
 fn build(values: &[&str], regex_limit: usize, exact_limit: usize) -> Option<Built> {
     let (large, pooled): (Vec<&str>, Vec<&str>) = values.iter().partition(|v| v.len() > MAX_POOLED_LEN);
-    let mut large_needles: Vec<String> = large.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
+    let mut large_needles: Vec<String> = large.iter().flat_map(|v| spellings(v)).collect();
     large_needles.sort_by(|a, b| b.len().cmp(&a.len()));
     large_needles.dedup();
     let small = build_pooled(&pooled, regex_limit, exact_limit);
@@ -690,7 +694,7 @@ fn build_pooled(values: &[&str], regex_limit: usize, exact_limit: usize) -> Opti
     let mut needles: Vec<String> = Vec::new();
     for value in values {
         for form in spellings(value) {
-            if form.len() >= MIN_LEN && !needles.contains(&form) {
+            if !needles.contains(&form) {
                 needles.push(form);
             }
         }

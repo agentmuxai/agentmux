@@ -159,7 +159,7 @@ pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) ->
     let repeats = would_repeat(state, &row, from_step);
     let by = label(who.1);
     let started = replay_drone_run_as(state, ReplayRunReq { run_id: row.id.clone(), from_step, do_it_for_real: real }, Some(&by)).await?;
-    let note = if real { "do_it_for_real: the steps with effects ran again" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
+    let note = if real { "do_it_for_real: the steps with effects run again; an Approval they are behind asks the person again first" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
     Ok(json!({ "run_id": started.run_id, "forked_from": started.forked_from, "from_step": started.from_step, "real": started.real, "repeats": repeats, "recorded_as": by, "note": note }))
 }
 

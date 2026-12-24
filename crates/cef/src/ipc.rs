@@ -1020,35 +1020,9 @@ async fn route_command(
             else { relay_popup_take_back(state, &id).await?; }
             Ok(serde_json::json!(true))
         }
-        "browser_pane_auth_submit" => {
-            // Renderer collected credentials from the modal. Resolve the
-            // CEF AuthCallback parked under request_id and continue.
-            // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
-            let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
-            let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
-            let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
-            // Don't log username/password length — host logs are
-            // retained 7 days per CLAUDE.md and the length is sensitive
-            // metadata that could narrow a brute-force window.
-            // request_id alone is enough to trace flow.
-            tracing::info!(
-                "[browser-pane-auth] submit request_id={}",
-                request_id,
-            );
-            if let Some(cb) = crate::browser_pane::auth::take(request_id) {
-                use cef::ImplAuthCallback;
-                let u = cef::CefString::from(username);
-                let p = cef::CefString::from(password);
-                cb.cont(Some(&u), Some(&p));
-                Ok(serde_json::json!(true))
-            } else {
-                tracing::warn!(
-                    "[browser-pane-auth] submit for unknown request_id {} — already resolved?",
-                    request_id
-                );
-                Ok(serde_json::json!(false))
-            }
-        }
+        // Renderer collected credentials from the modal: continue the parked CEF AuthCallback.
+        // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
+        "browser_pane_auth_submit" => Ok(serde_json::json!(crate::credential_broker::submit_from_box(state, args))),
         "browser_pane_auth_cancel" => {
             let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
             tracing::info!("[browser-pane-auth] cancel request_id={}", request_id);
@@ -1261,7 +1235,7 @@ mod access_tests {
     #[test]
     fn the_log_carries_the_arguments_of_window_commands_only() {
         let args = serde_json::json!({ "passphrase": "correct horse battery", "password": "hunter2" });
-        for cmd in ["vault_key_backup", "vault_export", "vault_confirm_passphrase", "browser_pane_auth_submit", "vault_op", "no_such_command"] {
+        for cmd in ["vault_key_backup", "vault_export", "vault_confirm_passphrase", "browser_pane_auth_submit", "vault_op", "set_provider_auth", "ssh_approval_decide", "no_such_command"] {
             assert_eq!(request_line(cmd, &args), format!("IPC request: cmd={cmd}"));
         }
         assert_eq!(request_line("set_zoom_factor", &serde_json::json!({ "factor": 1.5 })), r#"IPC request: cmd=set_zoom_factor args={"factor":1.5}"#);

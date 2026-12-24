@@ -374,14 +374,16 @@
       "paths": [
         "secrets/",
         "identity-store.db",
-        "agents/definitions/"
+        "agents/definitions/",
+        "vault-key-reset-*.json"
       ],
-      "why": "A Vault key backup or restore on a headless host reads and writes the same shared secret store and checks the same shared identity store and definition environments the server uses (SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14).",
-      "gate": "Restore checks the candidate key against every sealed row in the channel's stores, the shared identity store, shared definition environments and the file store before writing the key; an unknown format version or a key fingerprint mismatch is refused.",
-      "lock": "Restore runs only with the channel's server stopped (the CLI checks its process record and refuses while it runs); a desktop restore takes the in-process Vault write lock across check and write; the key file is written via temp file and rename, owner-only.",
+      "why": "A Vault key backup or restore on a headless host reads and writes the same shared secret store and checks the same shared identity store and definition environments the server uses (SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14). A reset of a lost key, on the person's yes, discards from the same places what was sealed with it, after writing that sealed text to one file beside the identity store (SPEC_VAULT_KEY_RESET_2026_12_22).",
+      "gate": "Restore checks the candidate key against every sealed row in the channel's stores, the shared identity store, shared definition environments and the file store before writing the key; an unknown format version or a key fingerprint mismatch is refused. Reset is refused while the key can be had or read, and while another AgentMux server is running on the same data; the kept file carries a format name and version, and AgentMux never reads it.",
+      "lock": "Restore runs only with the channel's server stopped (the CLI checks its process record and refuses while it runs); a desktop restore takes the in-process Vault write lock across check and write; a reset holds the same Vault write lock from its check to the new key; the key file is written via temp file and rename, owner-only.",
       "users": [
         "crates/srv-core/src/backend/storage/seal_probe.rs",
         "crates/srv-core/src/backend/vault/key_backup.rs",
+        "crates/srv-core/src/backend/vault/key_reset.rs",
         "crates/srv/src/agentmux_cli/vault_key.rs",
         "crates/srv/src/config.rs",
         "crates/srv/src/open_cli.rs",

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
+import { hostHas } from "@/util/host-caps";
 
 // Patterns ordered by specificity — earlier matches take priority
 const FILE_PATH_REGEXES: RegExp[] = [
@@ -125,6 +126,12 @@ export class FilePathLinkProvider implements ILinkProvider {
         }
         return results;
     }
+}
+
+/** Make `terminal`'s file paths links, on a host that can open them: in AgentMux Web a click would do nothing. */
+export function registerFilePathLinks(terminal: Terminal, getCwd: () => string | undefined): void {
+    if (!hostHas("nativeDialogs")) return;
+    terminal.registerLinkProvider(new FilePathLinkProvider(terminal, makeFilePathHandler(getCwd)));
 }
 
 /**

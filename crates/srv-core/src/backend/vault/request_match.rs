@@ -42,11 +42,21 @@ pub struct Match {
 }
 
 fn words(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = text
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 1 && !FILLER.contains(w))
-        .map(str::to_string)
+    let lower = text.to_lowercase();
+    // A possessive's "s" says nothing. Any other single letter or digit can be what tells two entries apart.
+    let tokens: Vec<&str> = lower
+        .split_whitespace()
+        .map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric()))
+        .map(|w| w.strip_suffix("'s").or_else(|| w.strip_suffix("\u{2019}s")).unwrap_or(w))
+        .flat_map(|w| w.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut out: Vec<String> = tokens
+        .iter()
+        .enumerate()
+        // "a" before another word is the article; at the end it names something ("plan A").
+        .filter(|&(i, w)| !FILLER.contains(w) && !(*w == "a" && i + 1 < tokens.len()))
+        .map(|(_, w)| w.to_string())
         .collect();
     out.sort();
     out.dedup();

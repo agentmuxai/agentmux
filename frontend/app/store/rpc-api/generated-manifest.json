@@ -349,6 +349,10 @@
             "method": "AttachmentsCancelCommand"
         },
         {
+            "command": "attachments.clean-up-sent-files",
+            "method": "AttachmentsCleanUpSentFilesCommand"
+        },
+        {
             "command": "attachments.copy-to-workdir",
             "method": "AttachmentsCopyToWorkdirCommand"
         },
@@ -359,6 +363,10 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.sent-files",
+            "method": "AttachmentsSentFilesCommand"
         },
         {
             "command": "auth.cancel",
@@ -1535,6 +1543,10 @@
         {
             "command": "capture.mask.report",
             "method": "CaptureMaskReportCommand"
+        },
+        {
+            "command": "person.timezone",
+            "method": "PersonTimeZoneCommand"
         },
         {
             "command": "pane.open",

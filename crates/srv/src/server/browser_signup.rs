@@ -39,6 +39,7 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use crate::backend::vault::generate::{self, RulesRequest};
+use crate::backend::vault::setting_key::AGENTMUX;
 use crate::backend::vault::signins::Space;
 use crate::backend::vault::{signups, PERSON};
 
@@ -185,14 +186,14 @@ pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, pro
     let password = new_password(&field)?;
     let (origin, field_token) = (field.origin.clone(), field.field.clone());
     let space = Space { profile, origin: origin.clone(), realm: String::new(), proxy: false };
-    let (store, value) = (state.identity_store.clone(), password.clone());
+    let (store, value, who) = (state.identity_store.clone(), password.clone(), actor.to_string());
     let (entry, label) = tokio::task::spawn_blocking(move || {
         if let Some(id) = earlier {
-            if let Some(label) = signups::replace(&store, &id, &value)? {
+            if let Some(label) = signups::replace_by(&store, &id, &value, &who)? {
                 return Ok((id, label));
             }
         }
-        signups::create_tagged(&store, &space, &field.username, &value, extra)
+        signups::create_by(&store, &space, &field.username, &value, extra, &who)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -310,16 +311,27 @@ pub(crate) fn form_gone(state: &AppState, block_id: &str) {
     };
     let Some(sent) = gone else { return };
     if confirm(state, &sent) {
-        let mut left = LEFT.lock();
-        left.retain(|_, w| w.at.elapsed() <= WATCHED_FOR);
-        left.insert(block_id.to_string(), sent);
+        keep_for_return(block_id.to_string(), sent);
     }
+}
+
+/// Holds `sent` for as long as its form can still come back, and no longer: it carries the password.
+fn keep_for_return(block_id: String, sent: Waiting) {
+    let at = sent.at;
+    LEFT.lock().insert(block_id.clone(), sent);
+    tokio::spawn(async move {
+        tokio::time::sleep(WATCHED_FOR.saturating_sub(at.elapsed())).await;
+        let mut left = LEFT.lock();
+        if left.get(&block_id).is_some_and(|w| w.at == at) {
+            left.remove(&block_id);
+        }
+    });
 }
 
 /// The sign-up form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
 /// told. The entry is unconfirmed again.
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
-    let Some(sent) = LEFT.lock().remove(block_id) else { return };
+    let Some(sent) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= WATCHED_FOR) else { return };
     match signups::unconfirm(&state.identity_store, &sent.entry, &sent.password) {
         Ok(true) => {
             super::vault_handlers::publish(state);
@@ -345,7 +357,7 @@ pub(crate) fn landed(state: &AppState, block_id: &str, form: bool, ok: bool) {
 /// The site took the sign-up: the entry records the user name sent and loses its tag. Only while it still holds the
 /// password that was sent; true if it did.
 fn confirm(state: &AppState, sent: &Waiting) -> bool {
-    match signups::confirm(&state.identity_store, &sent.entry, &sent.username, &sent.password) {
+    match signups::confirm_by(&state.identity_store, &sent.entry, &sent.username, &sent.password, AGENTMUX) {
         Ok(true) => {
             super::vault_handlers::publish(state);
             true

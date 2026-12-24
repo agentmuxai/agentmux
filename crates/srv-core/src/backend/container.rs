@@ -20,6 +20,7 @@
 pub mod drift;
 pub mod limits;
 pub mod oom;
+pub mod keychain_credentials;
 pub mod own_login;
 pub mod mount_source;
 pub mod mounts;

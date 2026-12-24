@@ -11,6 +11,7 @@
  */
 
 import { makeWindowFocusSignal } from "@/app/window/window-focus";
+import { createSignal } from "solid-js";
 
 const viewed = new Map<string, string>();
 let inFront: (() => boolean) | null = null;
@@ -32,6 +33,16 @@ export function conversationInViewAndFocused(conversation: string, windowInFront
 function defaultInFront(): boolean {
     inFront ??= makeWindowFocusSignal();
     return inFront();
+}
+
+const [asked, setAsked] = createSignal<{ paneId: string } | null>(null);
+
+/** The pane last asked, from outside it, to show the conversation it was given. Each ask is a change. */
+export const chatPaneAsked = asked;
+
+/** A pane given the conversation it already had sees no change, so a narrow one is asked to leave its list. */
+export function askChatPane(paneId: string): void {
+    setAsked({ paneId });
 }
 
 /** For tests. */

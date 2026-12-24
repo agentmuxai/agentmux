@@ -207,7 +207,7 @@ fn seen_all_clears_the_strip_and_the_marks_and_the_persons_own_lines_are_never_i
     capture_over(&s, &b, "builder", "sk_agents_000001");
     assert_eq!(agent_changes::list(&s, None, false).unwrap().len(), 2);
     assert!(history::history_for(&s, &b, history::Asker::Person, 20).unwrap().iter().any(|l| l.actor_kind != "agent"), "the person's own creation line exists and is not a change");
-    agent_changes::seen_all(&s).unwrap();
+    agent_changes::seen_all(&s, i64::MAX).unwrap();
     assert!(agent_changes::list(&s, None, false).unwrap().is_empty());
     assert!(!agent_set::is_unseen(&s, &a) && !agent_set::is_unseen(&s, &b));
     // A later change is new again.
@@ -216,6 +216,25 @@ fn seen_all_clears_the_strip_and_the_marks_and_the_persons_own_lines_are_never_i
     // And a deleted entry has nothing to look at.
     delete(&s, &b).unwrap();
     assert!(agent_changes::list(&s, None, false).unwrap().is_empty());
+}
+
+#[test]
+fn seen_all_covers_only_the_changes_the_person_was_shown() {
+    let s = store();
+    let id = key(&s, "GitHub", "ghp_persons_old_000");
+    capture_over(&s, &id, "builder", "ghp_agents_new_111");
+    let shown = agent_changes::list(&s, None, false).unwrap()[0].seq;
+    capture_over(&s, &id, "builder", "ghp_agents_new_222");
+
+    agent_changes::seen_all(&s, shown).unwrap();
+    let left = agent_changes::list(&s, None, false).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].seq > shown);
+    assert!(agent_set::is_unseen(&s, &id), "the change the person never saw still waits for a yes");
+
+    agent_changes::seen_all(&s, left[0].seq).unwrap();
+    assert!(agent_changes::list(&s, None, false).unwrap().is_empty());
+    assert!(!agent_set::is_unseen(&s, &id));
 }
 
 #[test]
@@ -252,7 +271,7 @@ fn seen_all_leaves_a_pending_proposal_in_the_strip_to_accept_or_dismiss() {
     let late = key(&s, "Late", "sk_late_0000000");
     capture_over(&s, &late, "builder", "sk_agents_000002");
 
-    agent_changes::seen_all(&s).unwrap();
+    agent_changes::seen_all(&s, i64::MAX).unwrap();
     let left = agent_changes::list(&s, None, false).unwrap();
     assert_eq!(left.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["proposal"], "{left:?}");
     assert!(!agent_set::is_unseen(&s, &early) && !agent_set::is_unseen(&s, &late), "the changes after the proposal are seen too");

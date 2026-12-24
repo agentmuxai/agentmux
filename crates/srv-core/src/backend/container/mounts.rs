@@ -97,7 +97,7 @@ impl ContainerMountSpec {
     /// its Personal Memory. A `~/...` working dir (what `agent.open` records for an agent with
     /// none of its own) is expanded here, against the AgentMux home an isolated instance
     /// overrides: Docker takes only an absolute bind source.
-    pub fn for_agent(env_vars: &std::collections::HashMap<String, String>, working_dir: &str) -> Self {
+    pub fn for_agent(env_vars: &std::collections::HashMap<String, String>, working_dir: &str, agent: &str) -> Self {
         let working_dir = crate::backend::base::expand_home_dir_safe(working_dir).to_string_lossy().into_owned();
         let working_dir = working_dir.as_str();
         let config_dir = env_vars.get("CLAUDE_CONFIG_DIR").map(String::as_str).filter(|d| !d.is_empty());
@@ -113,7 +113,7 @@ impl ContainerMountSpec {
             claude_config_host_dir: login_dir.and_then(super::own_login::login_dir_for),
             workspace_host_dir: Some(working_dir.to_string()).filter(|d| !d.is_empty()),
             memory_host_dir: config_dir.and_then(|dir| personal_memory_host_dir(Some(dir), working_dir)),
-            mcp_config_host_dir: crate::backend::mcp_config_file::relocated_path(working_dir)
+            mcp_config_host_dir: crate::backend::mcp_config_file::relocated_path(working_dir, agent)
                 .filter(|path| path.is_file())
                 .and_then(|path| path.parent().map(|dir| dir.to_string_lossy().into_owned())),
             github_hooks_host_dir: crate::identity::github_tokens::container_git_hooks().map(|d| d.to_string_lossy().into_owned()),
@@ -342,6 +342,26 @@ mod tests {
         assert!(bind_at(&agent_home_mounts("agentmux-abc", &without), crate::backend::container::CONTAINER_MCP_CONFIG_DIR).is_none());
     }
 
+    /// A container of no agent is given a folder of its own, never one that holds another agent's config.
+    #[test]
+    fn a_container_of_no_agent_is_not_given_another_agents_config() {
+        use crate::backend::mcp_config_file::{relocated_path, with_data_home};
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        with_data_home(data.path(), || {
+            let dir = project.path().to_string_lossy().into_owned();
+            let own = relocated_path(&dir, "").expect("a project's config");
+            let others = relocated_path(&dir, "agent-a").expect("a project's config");
+            for path in [&own, &others] {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "{}").unwrap();
+            }
+            let spec = ContainerMountSpec::for_agent(&HashMap::new(), &dir, "");
+            let mounted = std::path::PathBuf::from(spec.mcp_config_host_dir.expect("its own config folder"));
+            assert_eq!(Some(mounted.as_path()), own.parent());
+            assert!(!others.starts_with(&mounted), "{mounted:?} holds {others:?}");
+        });
+    }
+
     #[test]
     fn the_git_hooks_are_a_read_only_bind_and_only_when_there_are_some() {
         let with = ContainerMountSpec { github_hooks_host_dir: Some("/host/github-hooks".into()), ..Default::default() };
@@ -362,15 +382,15 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let env = |dir: &std::path::Path| HashMap::from([("CLAUDE_CONFIG_DIR".to_string(), dir.to_string_lossy().into_owned())]);
         // The same whether or not the host account holds a file: the host's login plays no part.
-        let without = ContainerMountSpec::for_agent(&env(account.path()), "").claude_config_host_dir.expect("a bound account has a container login");
+        let without = ContainerMountSpec::for_agent(&env(account.path()), "", "").claude_config_host_dir.expect("a bound account has a container login");
         std::fs::write(account.path().join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
-        let with = ContainerMountSpec::for_agent(&env(account.path()), "").claude_config_host_dir.expect("a bound account has a container login");
+        let with = ContainerMountSpec::for_agent(&env(account.path()), "", "").claude_config_host_dir.expect("a bound account has a container login");
         assert_eq!(with, without);
         assert!(!std::path::Path::new(&with).starts_with(account.path()), "never the account's own folder");
         assert!(std::path::Path::new(&with).starts_with(super::super::own_login::logins_home().unwrap().join(super::super::own_login::LOGIN_ROOT)));
         // Another account, another login; no bound account, none.
-        assert_ne!(ContainerMountSpec::for_agent(&env(other.path()), "").claude_config_host_dir, Some(with));
-        assert_eq!(ContainerMountSpec::for_agent(&HashMap::new(), "").claude_config_host_dir, None);
+        assert_ne!(ContainerMountSpec::for_agent(&env(other.path()), "", "").claude_config_host_dir, Some(with));
+        assert_eq!(ContainerMountSpec::for_agent(&HashMap::new(), "", "").claude_config_host_dir, None);
     }
 
     #[test]
@@ -381,12 +401,12 @@ mod tests {
         std::fs::write(default_dir.path().join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
         let work = tempfile::tempdir().unwrap();
         let mut env = HashMap::from([("CLAUDE_CONFIG_DIR".to_string(), default_dir.path().to_string_lossy().into_owned())]);
-        let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
+        let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
         assert!(plan.claude_config_host_dir.is_some(), "a plan account has a login of its own in the container");
         let key_token = token::renew_for_account("km-slug", "km-def", KEY_ROUTE_ID, "km-acct", None);
         env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), key_token);
         env.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}{KEY_ROUTE_ID}"));
-        let key = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
+        let key = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
         assert_eq!(key.claude_config_host_dir, None, "no credentials file is given to a key agent's container");
         assert_eq!(key.memory_host_dir, plan.memory_host_dir, "its Personal Memory folder is shared as before");
         assert!(key.memory_host_dir.is_some());
@@ -394,7 +414,7 @@ mod tests {
         let mut model = env.clone();
         model.insert("ANTHROPIC_AUTH_TOKEN".to_string(), token::token_for("km-model-slug", "km-model-def", "openrouter"));
         model.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}openrouter"));
-        assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap()).claude_config_host_dir.is_some());
+        assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap(), "").claude_config_host_dir.is_some());
         token::revoke("km-model-def", "openrouter");
         token::revoke("km-def", KEY_ROUTE_ID);
     }
@@ -413,10 +433,10 @@ mod tests {
         let (a, b) = (root.path().join("claude-endpoint").join("lolly-0a1b2c3d"), root.path().join("claude-endpoint").join("lolly-ffeeddcc"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::write(a.join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
-        let plan = ContainerMountSpec::for_agent(&env_for(a.to_str().unwrap()), work.path().to_str().unwrap());
+        let plan = ContainerMountSpec::for_agent(&env_for(a.to_str().unwrap()), work.path().to_str().unwrap(), "");
         assert_eq!(plan.claude_config_host_dir, None, "the person's login is not mounted");
         assert_eq!(plan.claude_volume_key.as_deref(), Some("0a1b2c3d"));
-        let other = ContainerMountSpec::for_agent(&env_for(b.to_str().unwrap()), work.path().to_str().unwrap());
+        let other = ContainerMountSpec::for_agent(&env_for(b.to_str().unwrap()), work.path().to_str().unwrap(), "");
         let volume = |spec: &ContainerMountSpec| agent_home_mounts("agentmux-x", spec).into_iter().find(|m| m.target.as_deref() == Some(CONTAINER_CLAUDE_DIR)).and_then(|m| m.source);
         assert_eq!(volume(&plan).as_deref(), Some("agentmux-claude-agentmux-x-0a1b2c3d"));
         assert_ne!(volume(&plan), volume(&other), "another server, another volume: its conversations are not resumed there");
@@ -424,7 +444,7 @@ mod tests {
         // An agent that is not on its own server keeps the container's volume.
         let mut plain = env_for(a.to_str().unwrap());
         plain.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}openrouter"));
-        assert_eq!(ContainerMountSpec::for_agent(&plain, work.path().to_str().unwrap()).claude_volume_key, None);
+        assert_eq!(ContainerMountSpec::for_agent(&plain, work.path().to_str().unwrap(), "").claude_volume_key, None);
         assert_eq!(volume(&ContainerMountSpec::default()).as_deref(), Some("agentmux-claude-agentmux-x"));
     }
 
@@ -464,7 +484,7 @@ mod tests {
             if let Some(t) = token {
                 env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), t);
             }
-            let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
+            let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
             assert_eq!(plan.claude_config_host_dir, None, "the person's own sign-in is never mounted for a key agent");
         }
     }
@@ -528,9 +548,9 @@ mod tests {
         let fake = tempfile::tempdir().unwrap();
         let prior = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", fake.path());
-        let isolated = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria");
+        let isolated = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria", "");
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
-        let normal = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria");
+        let normal = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria", "");
         if let Some(p) = prior {
             std::env::set_var("AGENTMUX_HOME_OVERRIDE", p);
         }
@@ -541,7 +561,7 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_claude_config_dir_gets_no_memory_mount() {
-        let spec = ContainerMountSpec::for_agent(&HashMap::new(), "/some/work");
+        let spec = ContainerMountSpec::for_agent(&HashMap::new(), "/some/work", "");
         assert_eq!(spec.memory_host_dir, None);
         assert_eq!(spec.workspace_host_dir.as_deref(), Some("/some/work"));
     }

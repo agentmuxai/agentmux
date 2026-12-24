@@ -57,6 +57,9 @@ pub(super) fn locations(home: &Home, installs: &[Install], def: &Def, new_slug: 
     for g in name_only["grants"].as_array().into_iter().flatten() {
         out.push(loc("K13", text(&g["db"]), format!("trust grant {} -> {} ({})", text(&g["agent_id"]), text(&g["peer"]), text(&g["tier"]))));
     }
+    for k in name_only["blocks"].as_array().into_iter().flatten() {
+        out.push(loc("K13", text(&k["db"]), format!("a Chat block names {}", text(&k["id"]))));
+    }
     let identity = before(&ctx, &a, Step::S7)?;
     for r in identity["rows"].as_array().into_iter().flatten() {
         let what = if text(&r["table"]) == "db_client" { "layout snapshot" } else { "pane" };

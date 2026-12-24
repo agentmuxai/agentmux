@@ -19,8 +19,10 @@ pub mod approval;
 pub(crate) mod challenge_kind;
 mod ask;
 mod remembered;
+mod settle;
 
-pub(crate) use ask::{close_surface, decide, pending};
+pub(crate) use ask::{clear_in, close_surface, decide, pending};
+pub(crate) use settle::{boxes_settled, on_navigation, page_moved_on, submit_from_box};
 pub(crate) use remembered::from_ipc as remembered_from_ipc;
 
 use agentmux_common::AUTH_KEY_HEADER;
@@ -161,6 +163,10 @@ pub fn on_auth_challenge(
 /// No saved sign-in could answer: the prompt for the person, and an agent driving the pane is told so (the page stays
 /// blank while the prompt waits, and there is nothing the agent can do to answer it). A person's pane is told nothing.
 fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str, origin: &str, host: &str, port: i32, realm: &str, is_proxy: bool) {
+    // The page moved on while the Vault was asked.
+    if !crate::browser_pane::auth::is_parked(request_id) {
+        return;
+    }
     crate::client::agent_notice::auth_notice(state, block_id, "auth_required", origin, host, port, realm, is_proxy);
     fall_through_to(state, block_id, request_id, origin, host, port, realm, is_proxy);
 }
@@ -237,16 +243,22 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             let key = recent_fill::key(&resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy);
             // A page loading says the answer was taken only where the page's own document asked for it: for anything
             // else on the page, the document loads whatever the password was.
-            let panes = resolved.auth_requests.iter().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
+            // A box already up for this site and realm in one of these panes takes the same answer and comes down.
+            let blocks: Vec<&str> = resolved.auth_requests.iter().map(|p| p.block_id.as_str()).collect();
+            let space = crate::browser_pane::auth::Space { origin: resolved.origin.clone(), realm: resolved.realm.clone(), is_proxy: resolved.is_proxy };
+            let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&blocks, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
+            let all = || resolved.auth_requests.iter().chain(&boxed);
+            let panes = all().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
             recent_fill::mark(key, &resolved.origin, panes);
             let u = cef::CefString::from(username.as_str());
             let p = cef::CefString::from(password.as_str());
-            for parked in &resolved.auth_requests {
+            for parked in all() {
                 if let Some(cb) = crate::browser_pane::auth::take(&parked.request_id) {
                     cb.cont(Some(&u), Some(&p));
                     tell_parked(state, parked, "auth_answered", resolved);
                 }
             }
+            boxes_settled(state, &all().map(|p| p.request_id.clone()).collect::<Vec<_>>());
         }
         Err(e) => {
             // The secret could not be read after the yes (deleted meanwhile, keychain or srv failure). Cancelling would
@@ -370,6 +382,10 @@ pub(crate) fn fall_through_to(
     realm: &str,
     is_proxy: bool,
 ) {
+    let space = crate::browser_pane::auth::Space { origin: origin.to_string(), realm: realm.to_string(), is_proxy };
+    if !crate::browser_pane::auth::show(request_id, space) {
+        return;
+    }
     crate::events::emit_event_to_top_level_windows(
         state,
         "browser-pane-auth-required",

@@ -87,7 +87,7 @@ import { fadeOutBackdrop } from "./modal-exit-fade";
 import { createBackdropDismiss, createModalCaret, type ModalCaret } from "./modal-caret";
 import { firstFocusable, lastFocusable } from "./modal-focus-trap";
 import { holdCaret } from "./modal-caret-guard";
-import { ModalTitleIdContext } from "./modal-parts";
+import { FocusSentinel, ModalTitleIdContext } from "./modal-parts";
 import { acquireRegionLock, releaseRegionLock } from "./modal-region-lock";
 import { push, remove, isReachable, type StackEntry } from "./modal-stack";
 
@@ -225,6 +225,9 @@ export interface ModalProps {
      *  by the sentinels, the caret by modal-caret-guard.ts, and the panes' own focus code and the composer's stand back
      *  while a modal covers them (focusManager, `modalCovers`). */
     lockPage?: boolean;
+    /** The modal is mounted over part of a pane, and the rest of the pane stays live: Tab may leave the dialog (no
+     *  sentinels hold it) and it isn't announced as modal. */
+    coversPart?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
     panelClass?: string;
@@ -389,10 +392,8 @@ export const Modal: Component<ModalProps> = (props) => {
         setResolvedScope(resolved.scope);
         setFellBackFrom(resolved.fellBackFrom ?? null);
 
-        // Acquire the per-region scroll + inert lock. Reference-counted
-        // per lock-region element: the first modal in a region performs
-        // the real lock; later modals just bump the count so the lock
-        // stays active until the *last* modal in that region closes.
+        // Acquire the per-region scroll + inert lock. Reference-counted per lock-region element: the first modal in a
+        // region performs the real lock, later ones bump the count, and it stays until the last one there closes.
         if (lockRegion) acquireRegionLock(lockRegion);
 
         // Register in the scope-aware stack so ESC / backdrop dispatch
@@ -471,6 +472,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             ref={(el) => {
                                 rootRef = el;
                                 setThemeScopeActive(el, true);
+                                if (props.coversPart) el.setAttribute("aria-modal", "false");
                                 props.rootRef?.(el);
                                 onCleanup(() => props.rootRef?.(null));
                             }}
@@ -492,12 +494,7 @@ export const Modal: Component<ModalProps> = (props) => {
                         >
                             <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} /></Show>
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
-                            <span
-                                class="modal-focus-sentinel"
-                                tabindex="0"
-                                aria-hidden="true"
-                                onFocus={onSentinelStartFocus}
-                            />
+                            <FocusSentinel off={props.coversPart} onFocus={onSentinelStartFocus} />
                             <div
                                 ref={panelRef}
                                 class={`modal-panel ${props.panelClass ?? ""}`}
@@ -514,12 +511,7 @@ export const Modal: Component<ModalProps> = (props) => {
                                 </Show>
                                 {props.children}
                             </div>
-                            <span
-                                class="modal-focus-sentinel"
-                                tabindex="0"
-                                aria-hidden="true"
-                                onFocus={onSentinelEndFocus}
-                            />
+                            <FocusSentinel off={props.coversPart} onFocus={onSentinelEndFocus} />
                         </div>
                     </ModalTitleIdContext.Provider>
                 </Portal>

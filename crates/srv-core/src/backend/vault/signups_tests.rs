@@ -170,3 +170,16 @@ fn marking_a_sign_up_sent_or_taking_it_back_is_recorded_as_agentmux() {
     assert!(unconfirm(&s, &made, "made-1").unwrap());
     assert_eq!((by("you"), by("AgentMux")), (persons, 3), "taken back: the change and why");
 }
+
+#[test]
+fn a_sign_up_s_lines_name_whoever_did_each_step() {
+    let s = store();
+    let (made, _) = create_by(&s, &space(), "", "made-1", None, "Agent1").unwrap();
+    let by = |actor: &str| s.vault_activity_all().unwrap().into_iter().filter(|l| l.entry_id == made && l.actor == actor).count();
+    assert_eq!((by("you"), by("agent:Agent1")), (0, 1), "made for the agent");
+    assert!(replace_by(&s, &made, "made-2", "Agent1").unwrap().is_some());
+    assert_eq!(by("you"), 0, "replaced for the agent");
+    assert!(confirm_by(&s, &made, "alex", "made-2", "AgentMux").unwrap());
+    assert_eq!(by("you"), 0, "confirmed by the app itself");
+    assert!(by("AgentMux") >= 1);
+}

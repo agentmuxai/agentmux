@@ -18,12 +18,15 @@ export interface DiskVolume {
      *  custom PagingFiles entry can place the page file on a different
      *  volume. Only meaningful when `isWatch` is true. */
     isSystemDrive: boolean;
+    /** True for the volume that holds AgentMux's own data (its history among it); not always the watch volume on Windows,
+     *  where the watch volume is the page file's drive. */
+    isData: boolean;
 }
 
 // Matches disk:vol:<mount>:<field> — the mount itself may contain colons and
 // backslashes ("C:\"), so the field suffix anchors the parse and the mount is
 // whatever sits between the fixed prefix and the last-colon suffix.
-const VOL_KEY = /^disk:vol:(.+):(free_gb|total_gb|watch|is_system_drive)$/;
+const VOL_KEY = /^disk:vol:(.+):(free_gb|total_gb|watch|is_system_drive|data)$/;
 
 /** Trim a mount point for display: "C:\" → "C:", "/home/" stays "/home", "/" stays "/". */
 function displayLabel(mount: string): string {
@@ -39,7 +42,7 @@ function displayLabel(mount: string): string {
  * rather than rendered with a fabricated 0.
  */
 export function parseDiskVolumes(vals: Record<string, number>): DiskVolume[] {
-    const partial = new Map<string, { freeGb?: number; totalGb?: number; isWatch?: boolean; isSystemDrive?: boolean }>();
+    const partial = new Map<string, { freeGb?: number; totalGb?: number; isWatch?: boolean; isSystemDrive?: boolean; isData?: boolean }>();
     for (const key in vals) {
         const m = VOL_KEY.exec(key);
         if (!m) continue;
@@ -48,6 +51,7 @@ export function parseDiskVolumes(vals: Record<string, number>): DiskVolume[] {
         if (m[2] === "free_gb") entry.freeGb = vals[key];
         else if (m[2] === "total_gb") entry.totalGb = vals[key];
         else if (m[2] === "watch") entry.isWatch = (vals[key] ?? 0) > 0;
+        else if (m[2] === "data") entry.isData = (vals[key] ?? 0) > 0;
         else entry.isSystemDrive = (vals[key] ?? 0) > 0;
         partial.set(mount, entry);
     }
@@ -60,6 +64,7 @@ export function parseDiskVolumes(vals: Record<string, number>): DiskVolume[] {
             totalGb: e.totalGb,
             isWatch: !!e.isWatch,
             isSystemDrive: !!e.isSystemDrive,
+            isData: !!e.isData,
         });
     }
     out.sort((a, b) => a.label.localeCompare(b.label));

@@ -221,6 +221,13 @@ pub fn vault_for(store: &Store, profile: &str) -> Result<String, String> {
     })
 }
 
+/// Whether `s` keeps a sign-in for the site that was sent to it (one made on a sign-up never sent doesn't count).
+/// Not being able to read counts as keeping one.
+pub fn any_sent(store: &Store, s: &Space) -> bool {
+    let unsent = |row: &VaultRow| tags_of(row).iter().any(|t| t == super::signups::UNCONFIRMED);
+    held(store, s).map_or(true, |rows| rows.iter().any(|row| !unsent(row)))
+}
+
 /// The sign-ins kept for `s`, newest first.
 pub(super) fn held(store: &Store, s: &Space) -> Result<Vec<VaultRow>, String> {
     let vault = vault_for(store, &s.profile)?;
@@ -858,6 +865,8 @@ fn move_to_personal(store: &Store, id: &str, profile: &str, name: &str) -> Resul
         let vault = vault_for(store, PERSONAL)?;
         if row.vault_id != vault {
             store.vault_move_entry(&row.id, &vault).map_err(|e| e.to_string())?;
+            // A profile deleted here deletes nothing on the other machines: they keep their copy.
+            super::sync_capture::moved_to(store, &row.id, &vault, false)?;
         }
         let mut tags = tags_of(&row);
         if tags.len() < super::MAX_TAGS {

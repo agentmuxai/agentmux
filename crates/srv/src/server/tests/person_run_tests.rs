@@ -256,7 +256,8 @@ fn only_a_client_attached_to_the_tmux_a_process_runs_in_is_asked_about() {
     };
     let on = attached.attach();
     let clients_of = |tmux: &Tmux| -> Vec<u32> {
-        tmux_clients(&crate::server::confirm_peer::with_ancestors(tmux.pane())).iter().map(|chain| chain[0]).collect()
+        let chain = crate::server::confirm_peer::with_ancestors(tmux.pane());
+        clients_of(tmux_server(&chain).expect("its server"), &chain).iter().map(|chain| chain[0]).collect()
     };
     assert_eq!(clients_of(&attached), [on.client]);
     assert_eq!(clients_of(&alone), [0u32; 0], "nobody is attached to it");

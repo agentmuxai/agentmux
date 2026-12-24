@@ -33,6 +33,7 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
@@ -206,7 +207,7 @@ export interface UseAgentCommands {
      * Esc on an empty composer: a message held behind the running turn goes out now, otherwise
      * the turn is stopped. Never both: stopping would kill the session the delivery wrote into.
      */
-    escapeOnEmptyComposer: () => void;
+    escapeOnEmptyComposer: () => boolean;
     /**
      * Deliver any messages held while the agent was busy (the "send now"
      * queue). Called by the agent view at the next tool-call boundary (or
@@ -239,6 +240,11 @@ export interface UseAgentCommands {
      * See SPEC_AGENT_PANE_FOLLOWUPS_2026_04_13.md item #9.
      */
     stopAgent: () => void;
+    /**
+     * The `Stop retrying` button. A turn srv sends again after a wait leaves
+     * the pane idle, so this signals whatever the phase.
+     */
+    stopRetrying: () => void;
     /**
      * Inline picker state. Non-null when a slash command needs to
      * resolve a required enum/dynamic arg via the picker UI. The
@@ -312,6 +318,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         hasHeldMessages: () => s.heldQueue.length > 0,
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
+        stopRetrying: () => stopRetrying(opts),
         pickerSpec: picker.pickerSpec,
         resolvePicker: picker.resolvePicker,
         dismissPicker: picker.dismissPicker,
@@ -1123,6 +1130,8 @@ async function postToBackend(
         const left = opts.block()?.meta?.["agentId"] !== sentTo;
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
+        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
@@ -1144,6 +1153,17 @@ async function postToBackend(
         return false;
     }
     return true;
+}
+
+/** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
+const REFUSAL_ROW_WAIT_MS = 1_000;
+
+/** A refused message with no failure row has no Retry and no Dismiss, so nothing would offer it again: it goes back
+ *  to the composer with its attachments and no copy is kept. With a row it stays kept, and Dismiss gives it back. */
+function giveBackWithoutRow(opts: UseAgentCommandsOptions): void {
+    setTimeout(() => {
+        if (!paneSnapshot(opts.blockId)?.failure) void restoreRefusedSend(opts.blockId);
+    }, REFUSAL_ROW_WAIT_MS);
 }
 
 function armPendingExpiry(opts: UseAgentCommandsOptions, s: CommandsState, messageId: string): void {
@@ -1351,11 +1371,11 @@ async function back(opts: UseAgentCommandsOptions): Promise<void> {
     await opts.backToPicker();
 }
 
-function stopAgent(opts: UseAgentCommandsOptions): void {
+function stopAgent(opts: UseAgentCommandsOptions): boolean {
     // Only stop a working turn: Esc on an idle pane should be a quiet
     // no-op, not a SIGINT that lands nowhere and logs "stop failed".
     const phase = paneSnapshot(opts.blockId)?.turnPhase ?? { kind: "Idle" as const };
-    if (!workingFromPhase(phase)) return;
+    if (!workingFromPhase(phase)) return false;
 
     // turnPhase → Interrupting shows "Stopping…" at once. `useAgentStream`
     // finalizes: on `session_end` it dispatches TurnEnd (Done.stopped) and
@@ -1368,6 +1388,16 @@ function stopAgent(opts: UseAgentCommandsOptions): void {
     }).catch((err) => {
         opts.log("warn", `stop failed: ${err?.message ?? String(err)}`, "warn");
         opts.model.dispatchPane({ type: "StopFailed" });
+    });
+    return true;
+}
+
+function stopRetrying(opts: UseAgentCommandsOptions): void {
+    // A working turn is stopped as Stop does it.
+    if (stopAgent(opts)) return;
+    // No turn to show as "Stopping…": srv only drops the retry it is waiting on.
+    RpcApi.ControllerInputCommand(TabRpcClient, { blockid: opts.blockId, signame: "SIGINT" }).catch((err) => {
+        opts.log("warn", `stop failed: ${err?.message ?? String(err)}`, "warn");
     });
 }
 
@@ -1384,12 +1414,13 @@ function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message:
     return sendMessage(opts, s, message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend);
 }
 
-function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState): void {
+/** False when there was nothing to deliver or stop, so the key is left for others (restoring a maximized pane). */
+function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState): boolean {
     if (s.heldQueue.length > 0) {
         void flushHeldMessages(opts, s);
-        return;
+        return true;
     }
-    stopAgent(opts);
+    return stopAgent(opts);
 }
 
 /**

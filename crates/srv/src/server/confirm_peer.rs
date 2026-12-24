@@ -9,7 +9,7 @@
 //! - one in the person's own terminal pane, and the tray helper this server started, are the person's;
 //! - on Linux any other is the person's when its parents or its control group show it (`person_run`: a terminal, the
 //!   desktop, ssh), then an agent's when it carries an agent's environment, then the person's when a client of theirs is
-//!   attached to the tmux it runs in, and unknown otherwise;
+//!   attached to the tmux it runs in (or to the one that client runs in, and so on), and unknown otherwise;
 //! - on macOS and Windows any other is the person's when it is in no agent's process tree.
 //!
 //! One whose process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy
@@ -69,25 +69,68 @@ fn classify_now(state: &AppState, conn: Conn) -> ConfirmHow {
 /// How a confirm sent by process `pid` was sent.
 fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> ConfirmHow {
     let Some(chain) = ancestors_of(pid) else { return ConfirmHow::Unknown };
-    if let Some(how) = shown(state, registry, &chain) {
+    if let Some(how) = whose(state, registry, &chain) {
         return how;
-    }
-    if let Some(block) = registry.agent_block_holding(&chain) {
-        return refused(state, block);
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(block) = registry.agent_block_in_environment(&chain) {
-        return refused(state, block);
     }
     // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
     #[cfg(target_os = "linux")]
-    if person_run::tmux_clients(&chain).iter().any(|client| shown(state, registry, client).is_some_and(|how| how.is_taken())) {
+    if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, |client| whose(state, registry, client)) {
         return ConfirmHow::Outside(Proof::Tmux);
     }
     if cfg!(target_os = "linux") {
         return ConfirmHow::Unknown;
     }
     ConfirmHow::Outside(Proof::NoAgentsTree)
+}
+
+/// How many tmux servers are asked about for one confirm.
+#[cfg(target_os = "linux")]
+const TMUX_SERVERS: usize = 16;
+
+/// Whether a client that is the person's is attached to the tmux `chain` runs in. A client that runs in a tmux itself, and is
+/// not told otherwise by `whose`, is as much the person's as that tmux is, however deep they are nested; an agent's client
+/// shows nothing. Each server is asked about once, so servers attached to each other come to an end, and past
+/// [`TMUX_SERVERS`] of them the answer is no.
+#[cfg(target_os = "linux")]
+fn attached_by_the_person(
+    chain: Vec<u32>,
+    server_of: impl Fn(&[u32]) -> Option<u32>,
+    clients_of: impl Fn(u32, &[u32]) -> Vec<Vec<u32>>,
+    whose: impl Fn(&[u32]) -> Option<ConfirmHow>,
+) -> bool {
+    let mut asked = Vec::new();
+    let mut open = std::collections::VecDeque::from([chain]);
+    while let Some(chain) = open.pop_front() {
+        let Some(server) = server_of(&chain).filter(|server| !asked.contains(server)) else { continue };
+        if asked.len() == TMUX_SERVERS {
+            return false;
+        }
+        asked.push(server);
+        for client in clients_of(server, &chain) {
+            match whose(&client) {
+                Some(how) if how.is_taken() => return true,
+                Some(_) => {}
+                None => open.push_back(client),
+            }
+        }
+    }
+    false
+}
+
+/// Whose process the first of `chain` is, by the chain itself: what [`shown`] says, then an agent's when it is in the agent's
+/// tree or carries its environment.
+fn whose(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Option<ConfirmHow> {
+    if let Some(how) = shown(state, registry, chain) {
+        return Some(how);
+    }
+    if let Some(block) = registry.agent_block_holding(chain) {
+        return Some(refused(state, block));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(block) = registry.agent_block_in_environment(chain) {
+        return Some(refused(state, block));
+    }
+    None
 }
 
 /// Whose process the first of `chain` is, where something shows it.

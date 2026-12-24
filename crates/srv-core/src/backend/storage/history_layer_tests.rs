@@ -111,3 +111,93 @@ fn a_kind_the_layer_does_not_have_is_refused() {
     assert!(s.history_entry_put(&Entry { kind: "opinion".into(), ..entry("a", "bad", "t", "x", "p", 1) }).is_err());
     assert_eq!(s.history_entries("a", None).unwrap().len(), 4);
 }
+
+fn topic(agent: &str, id: &str, name: &str, description: &str, at: i64) -> Topic {
+    Topic { agent_id: agent.into(), id: id.into(), name: name.into(), description: description.into(), last_seen_ms: at }
+}
+
+fn search(s: &Store, agent: &str, query: &str, kind: Option<&str>, topic: Option<&str>, limit: usize) -> SearchResult {
+    s.history_search(agent, query, kind, topic, limit).unwrap()
+}
+
+#[test]
+fn a_search_reads_only_the_named_agents_own_current_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.history_topic_put(&topic("a", "t1", "Deploy", "release decisions", 10)).unwrap();
+    s.history_topic_put(&topic("b", "t1", "Deploy", "another agent's topic", 20)).unwrap();
+    s.history_entry_put(&entry("a", "e1", "t1", "kept wording", "p1", 10)).unwrap();
+    s.history_entry_put(&entry("b", "e1", "t1", "another agent's decision", "p2", 20)).unwrap();
+
+    let found = search(&s, "a", "another agent", None, None, 10);
+    assert!(found.entries.is_empty(), "never another agent's entry");
+    assert!(found.topics.is_empty(), "never another agent's topic");
+    assert_eq!(found.total, 0);
+    assert_eq!(found.query, "another agent");
+    let other = search(&s, "b", "another agent", None, None, 10);
+    assert_eq!(texts(&other.entries), ["another agent's decision"]);
+    assert_eq!(other.topics.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+    assert_eq!(other.total, 1);
+}
+
+#[test]
+fn a_search_matches_an_entry_or_its_topics_words_and_narrows_by_kind_and_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.history_topic_put(&topic("a", "t1", "Nightly work", "dreams and history", 10)).unwrap();
+    s.history_topic_put(&topic("a", "t2", "Other", "unrelated", 20)).unwrap();
+    let mut fact = entry("a", "e1", "t1", "a plain sentence", "p", 10);
+    fact.kind = kind::FACT.into();
+    s.history_entry_put(&fact).unwrap();
+    s.history_entry_put(&entry("a", "e2", "t2", "Nightly work in another topic", "p", 20)).unwrap();
+    s.history_entry_put(&entry("a", "e3", "t2", "nothing to do with the query", "p", 30)).unwrap();
+
+    let by_topic_words = search(&s, "a", "dreams", None, None, 10);
+    assert_eq!(texts(&by_topic_words.entries), ["a plain sentence"], "a topic's description finds its entries");
+    assert_eq!(by_topic_words.topics.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+    assert_eq!(texts(&search(&s, "a", "nightly", None, None, 10).entries), ["Nightly work in another topic", "a plain sentence"], "entry text and topic names both match");
+    assert_eq!(texts(&search(&s, "a", "nightly", Some(kind::FACT), None, 10).entries), ["a plain sentence"]);
+    assert_eq!(texts(&search(&s, "a", "nightly", None, Some("t2"), 10).entries), ["Nightly work in another topic"]);
+    assert!(search(&s, "a", "nightly", None, Some("missing"), 10).entries.is_empty());
+}
+
+#[test]
+fn a_search_finds_the_current_version_after_a_rewrite_and_an_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.history_entry_put(&entry("a", "e1", "t1", "old searchable wording", "p1", 10)).unwrap();
+    s.history_entry_put(&entry("a", "e1", "t1", "new wording", "p2", 20)).unwrap();
+    assert!(search(&s, "a", "old", None, None, 10).entries.is_empty(), "an earlier version is not found while the new one is current");
+    assert_eq!(texts(&search(&s, "a", "new", None, None, 10).entries), ["new wording"]);
+    s.history_undo_pass("a", "p2", 30).unwrap();
+    assert!(search(&s, "a", "new", None, None, 10).entries.is_empty(), "an undone version is gone from the current view");
+    assert_eq!(texts(&search(&s, "a", "old", None, None, 10).entries), ["old searchable wording"], "undo shows the earlier version again");
+}
+
+#[test]
+fn a_search_quotes_wildcards_and_limits_entries_but_counts_all_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.history_entry_put(&entry("a", "e1", "t1", "100% literal_text \\ kept", "p", 10)).unwrap();
+    s.history_entry_put(&entry("a", "e2", "t1", "100 percent of literal text", "p", 20)).unwrap();
+    s.history_entry_put(&entry("a", "e3", "t1", "nothing", "p", 30)).unwrap();
+    assert_eq!(texts(&search(&s, "a", "100% literal_text \\", None, None, 10).entries), ["100% literal_text \\ kept"]);
+    assert_eq!(texts(&search(&s, "a", "100%", None, None, 10).entries), ["100% literal_text \\ kept"], "% is a literal, not a wildcard");
+    assert_eq!(texts(&search(&s, "a", "literal_text", None, None, 10).entries), ["100% literal_text \\ kept"], "_ is a literal, not a wildcard");
+    assert_eq!(texts(&search(&s, "a", "nothing", None, None, 10).entries), ["nothing"]);
+
+    let limited = search(&s, "a", "a", None, None, 1);
+    assert_eq!(limited.entries.len(), 1);
+    assert!(limited.total >= 2, "the total counts every match, not only the returned page");
+}
+
+#[test]
+fn an_empty_search_matches_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.history_entry_put(&entry("a", "e1", "t1", "some text", "p", 10)).unwrap();
+    let found = search(&s, "a", "", None, None, 10);
+    assert!(found.entries.is_empty());
+    assert!(found.topics.is_empty());
+    assert_eq!(found.total, 0);
+}

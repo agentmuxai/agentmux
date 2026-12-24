@@ -35,6 +35,8 @@ export type DemoStoryState = {
     moves?: Record<string, { agent: string; rank?: number }>;
     /** Cards the visitor started on an agent, by card id. */
     started?: Record<string, string>;
+    /** The agents the visitor shut down, by slug. */
+    stopped?: string[];
 };
 
 function row(otype: string, oid: string, extra: Obj): Obj {
@@ -275,7 +277,7 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
         const done = agent.slug === "endpoint-tests" && (story?.phase ?? 0) >= STORY_DONE;
         return {
             agent_id: `demo-uid-${agent.slug}`,
-            state: asking ? "waiting_on_user" : done ? "idle" : agent.state,
+            state: story?.stopped?.includes(agent.slug) ? "stopped" : asking ? "waiting_on_user" : done ? "idle" : agent.state,
             block_id: agent.blockId,
             desired: "running",
             name: agent.name,

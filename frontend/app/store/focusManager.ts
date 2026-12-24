@@ -5,7 +5,7 @@
 // SolidJS migration: Jotai derived atom → plain function (reactive when called inside SolidJS tracking context)
 
 import { createEffect, createRoot, on } from "solid-js";
-import { atoms } from "@/app/store/global";
+import { atoms, getApi } from "@/app/store/global";
 import { pinnedLayoutModelInFocus } from "@/app/store/pin-focus";
 import { pinnedPane } from "@/app/store/pin-state";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
@@ -13,7 +13,7 @@ import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
 import { gatingNodeIds, tabSwitching } from "@/app/store/tab-reveal";
 import { caretInEditableOutsidePanes, focusedBlockId, userCaretInBlock } from "@/util/focusutil";
-import { userInThisWindow } from "@/app/store/input-owner";
+import { inputOwnerReport, userInThisWindow } from "@/app/store/input-owner";
 import { onPaneOverlayReleased, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/index";
 import { focusHeldPlace, onClaimEnded } from "@/util/link-focus";
@@ -220,11 +220,12 @@ class FocusManager {
         if (userCaretInBlock(blockId)) return;
         // A place a link just opened in the pane outranks the pane's own first field (util/link-focus.ts).
         if (focusHeldPlace(blockId)) {
+            bringKeysToCaret(blockId);
             cancelFocusRetry();
             return;
         }
         // The pane took it: the frames still trying its target on its behalf would only ask again.
-        if (giveFocus()) cancelFocusRetry();
+        if (viewTookFocus(blockId, giveFocus)) cancelFocusRetry();
     }
 }
 
@@ -286,6 +287,7 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
     // pane (its shortcuts work) instead of on <body>, and the target is tried
     // again on the next frames in case the view is still mounting.
     document.getElementById(`${blockId}-dummy-focus`)?.focus({ preventScroll: true });
+    bringKeysToCaret(blockId);
     scheduleFocusRetry(blockId, model);
 }
 
@@ -307,8 +309,12 @@ function selectedBlockId(model?: LayoutModelLike): string | undefined {
  * input, for views without a `giveFocus` of their own). True when one took it.
  */
 function focusBlockTarget(blockId: string): boolean {
-    if (focusHeldPlace(blockId)) return true;
-    if (blockComponentModelMap.get(blockId)?.viewModel?.giveFocus?.()) return true;
+    if (focusHeldPlace(blockId)) {
+        bringKeysToCaret(blockId);
+        return true;
+    }
+    const viewModel = blockComponentModelMap.get(blockId)?.viewModel;
+    if (viewTookFocus(blockId, () => viewModel?.giveFocus?.() === true)) return true;
     const el = paneFocusElement(blockId);
     if (el == null) return false;
     el.focus({ preventScroll: true });
@@ -316,7 +322,29 @@ function focusBlockTarget(blockId: string): boolean {
     // typing replaces it (a click into the box itself places the caret instead:
     // giveBlockFocus leaves a caret the user put in the pane alone).
     if (el instanceof HTMLInputElement) el.select();
+    bringKeysToCaret(blockId);
     return document.activeElement === el;
+}
+
+/** Run a view's own `giveFocus`. A browser pane's asks the host to give its page the keyboard; any other view's puts
+ *  the caret in this document. */
+function viewTookFocus(blockId: string, giveFocus: () => boolean): boolean {
+    if (!giveFocus()) return false;
+    if (blockComponentModelMap.get(blockId)?.viewModel?.viewType !== "browser") bringKeysToCaret(blockId);
+    return true;
+}
+
+/**
+ * The caret was put in pane `blockId`: ask the host for the app's keyboard if a browser pane's page has it. A document
+ * without focus fires no focus event for the element that takes the caret, so block.tsx's `handleChildFocus`, which
+ * asks on every other path, doesn't run, and what the person types for this pane goes to the web page (a terminal
+ * opened from a menu over the page). Not while the person is in another window.
+ */
+function bringKeysToCaret(blockId: string): void {
+    if (document.hasFocus() || !inputOwnerReport()?.active) return;
+    if (document.activeElement?.closest<HTMLElement>("[data-blockid]")?.dataset.blockid !== blockId) return;
+    const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    getApi().reclaimWindowFocus(windowLabel).catch(() => {});
 }
 
 function paneFocusElement(blockId: string): HTMLElement | null {

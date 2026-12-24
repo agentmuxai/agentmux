@@ -6,7 +6,10 @@
 //! `db_vault_activity` (what was done with them, never a value).
 //! docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.5.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest as _, Sha256};
 
 use super::error::StoreError;
 use super::seal_probe::{column_exists, table_exists, SealedProbe};
@@ -14,36 +17,73 @@ use super::store::Store;
 
 use crate::backend::vault::seal;
 
-/// Opens every sealed Vault row (every entry in every Vault, archived or not, and every earlier value)
-/// with `key`; a row that is still plain passes (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md`).
-pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
-    let mut probe = SealedProbe::default();
-    if table_exists(conn, "db_vault_entries")? && column_exists(conn, "db_vault_entries", "sealed")? {
-        let mut stmt = conn.prepare("SELECT id, sealed FROM db_vault_entries")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
-        for row in rows {
-            let (id, sealed) = row?;
-            if sealed.is_empty() {
-                continue;
-            }
-            probe.note_checked(1);
-            if seal::open(key, &id, &sealed).is_err() {
-                probe.note_failure(format!("the Vault entry {id:?}"));
-            }
+/// The tables that hold a sealed Vault value, the column naming its entry, and how a failure is described.
+const SEALED_TABLES: [(&str, &str, &str); 2] = [
+    ("db_vault_entries", "id", "the Vault entry"),
+    ("db_vault_versions", "entry_id", "an earlier value of the Vault entry"),
+];
+
+/// Values a person-initiated key reset left behind, by the digest of their sealed text, in the store that holds them.
+const LEFT_TABLE: &str = "db_vault_left_by_reset";
+
+/// Every sealed value in `conn`'s Vault tables, with its entry and how a failure is described.
+fn sealed_values(conn: &Connection) -> Result<Vec<(&'static str, String, Vec<u8>)>, StoreError> {
+    let mut found = Vec::new();
+    for (table, id, what) in SEALED_TABLES {
+        if !table_exists(conn, table)? || !column_exists(conn, table, "sealed")? {
+            continue;
         }
-    }
-    if table_exists(conn, "db_vault_versions")? && column_exists(conn, "db_vault_versions", "sealed")? {
-        let mut stmt = conn.prepare("SELECT entry_id, sealed FROM db_vault_versions")?;
+        let mut stmt = conn.prepare(&format!("SELECT {id}, sealed FROM {table} WHERE length(sealed) > 0"))?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
         for row in rows {
             let (entry_id, sealed) = row?;
-            if sealed.is_empty() {
-                continue;
-            }
-            probe.note_checked(1);
-            if seal::open(key, &entry_id, &sealed).is_err() {
-                probe.note_failure(format!("an earlier value of the Vault entry {entry_id:?}"));
-            }
+            found.push((what, entry_id, sealed));
+        }
+    }
+    Ok(found)
+}
+
+fn left_by_reset(conn: &Connection) -> Result<HashSet<String>, StoreError> {
+    if !table_exists(conn, LEFT_TABLE)? {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = conn.prepare(&format!("SELECT digest FROM {LEFT_TABLE}"))?;
+    let digests = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+    Ok(digests)
+}
+
+fn digest(sealed: &[u8]) -> String {
+    hex::encode(Sha256::digest(sealed))
+}
+
+/// Records every sealed Vault value in `conn` as left behind by a key reset, so a later restore is not checked
+/// against what no key here opens. A value sealed afterwards is checked as usual.
+pub(crate) fn leave_behind(conn: &Connection) -> Result<(), StoreError> {
+    let values = sealed_values(conn)?;
+    if values.is_empty() {
+        return Ok(());
+    }
+    conn.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {LEFT_TABLE} (digest TEXT PRIMARY KEY)"))?;
+    for (_, _, sealed) in values {
+        conn.execute(&format!("INSERT OR IGNORE INTO {LEFT_TABLE} (digest) VALUES (?1)"), params![digest(&sealed)])?;
+    }
+    Ok(())
+}
+
+/// Opens every sealed Vault row (every entry in every Vault, archived or not, and every earlier value)
+/// with `key`; a row that is still plain passes (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md`). A row a
+/// key reset left behind counts only when `key` opens it.
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    let left = left_by_reset(conn)?;
+    for (what, entry_id, sealed) in sealed_values(conn)? {
+        let opened = seal::open(key, &entry_id, &sealed).is_ok();
+        if !opened && left.contains(&digest(&sealed)) {
+            continue;
+        }
+        probe.note_checked(1);
+        if !opened {
+            probe.note_failure(format!("{what} {entry_id:?}"));
         }
     }
     Ok(probe)
@@ -368,6 +408,16 @@ impl Store {
     }
 
     pub fn vault_delete_bound(&self, id: &str, link_id: Option<&str>) -> Result<bool, StoreError> {
+        self.delete_entry(id, link_id, false)
+    }
+
+    /// [`vault_delete`](Self::vault_delete) for the cleanup of the archive, which is this machine's as the archive was:
+    /// what the sync layer wrote of the entry is forgotten in the same step, so nothing of it is ended for other machines.
+    pub(super) fn vault_delete_cleaned_up(&self, id: &str) -> Result<bool, StoreError> {
+        self.delete_entry(id, None, true)
+    }
+
+    fn delete_entry(&self, id: &str, link_id: Option<&str>, cleaned_up: bool) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         if let Some(link_id) = link_id {
@@ -388,6 +438,11 @@ impl Store {
         tx.execute("DELETE FROM db_vault_link_aliases WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_link_ids WHERE entry_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM db_vault_entries WHERE id = ?1", params![id])?;
+        for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+            if cleaned_up && super::seal_probe::table_exists(&tx, table)? {
+                tx.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![id])?;
+            }
+        }
         tx.commit()?;
         Ok(n > 0)
     }

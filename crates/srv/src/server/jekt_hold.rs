@@ -305,11 +305,10 @@ pub(super) fn needs_login_refusal(body: serde_json::Value) -> serde_json::Value 
     with_refusal(body, crate::backend::agent_availability::WaitReason::NeedsLogin, None)
 }
 
-/// "Sun 7:00 PM": a reset time in this machine's zone, as the Kanban and
+/// "Sun 7:00 PM": a reset time in the person's zone, as the Kanban and
 /// Swarm show it (`agent_state::Unavailable::reason`).
 pub(super) fn local_time_label(ms: u64) -> Option<String> {
-    let t = chrono::DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)?;
-    Some(t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
+    crate::backend::person_zone::format(i64::try_from(ms).ok()?, "%a %-I:%M %p")
 }
 
 /// The held message is kept: its replay pass is done, the sender is told it was accepted, and the hold is counted.
@@ -331,7 +330,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -527,11 +526,26 @@ pub(super) fn held_assistant_row(req: &InjectionRequest, request_id: String, now
 
 /// The WAN verdict a held message from an approved install keeps, as JSON ('' for any other).
 fn wan_json_of(req: &InjectionRequest) -> String {
+    if let Some(kept) = proven_drone_json(req) {
+        return kept;
+    }
     if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {
         return String::new();
     }
     // What is owed the sender (a receipt it asked for) rides the row, so how the message ends is still told.
     serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance, "owed": crate::backend::jekt_receipts::Owed::of(req) })).unwrap_or_default()
+}
+
+/// The drone run a message of this AgentMux's own drone executor was proven to come from, as the row keeps it: what
+/// `prove_drone` would count as proven now (a drone id, the sender `drone`, the host tier, no failed check), so the replay gives the message
+/// the same job and coord cap. The hold runs before the handler proves it, so the same check is made here on a copy. `None` for any
+/// other message: the row then keeps no drone fact.
+fn proven_drone_json(req: &InjectionRequest) -> Option<String> {
+    req.drone_run.as_ref()?;
+    let mut copy = req.clone();
+    copy.prove_drone();
+    let run = copy.drone_run?;
+    Some(json!({ "drone": { "drone_id": run.drone_id, "run_id": run.run_id, "job_run_id": run.job_run_id, "owner": run.owner, "editor": run.editor } }).to_string())
 }
 
 /// A message from another machine that proved who sent it (the cross-machine operations spec, §4.5):
@@ -551,14 +565,24 @@ pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
 /// and an id to key the row by. A LAN or WAN caller fills the hold only for an agent
 /// that can't work, and only with proof of its sender (`hold_applies_to_peer`).
 pub(super) fn hold_applies(
+    state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
     auth_via == super::ReactiveAuthVia::FullAuthKey
+        && !carries_service(req)
         && req.delivery_tier.as_deref() == Some("host")
         && req.source_agent.as_deref() != Some("cron")
+        && !is_one_step_message(state, req)
         && !resp.request_id.is_empty()
+}
+
+/// Whether `req` carries a service's delivery (`TRUST=service-verified`, `SERVICE=`). A held row keeps neither the service nor its tier, so a
+/// replay would show such a message as `self-declared`, `coord`: the generic hold does not keep one. The one hold that keeps a service is an
+/// outside assistant's message to its leader (`held_assistant_row`), built by the assistant gate and judged apart from this check.
+pub(super) fn carries_service(req: &InjectionRequest) -> bool {
+    req.v2.as_ref().is_some_and(|d| d.service.is_some())
 }
 
 /// A verified WAN message to an agent here that can't work: kept for 24 h, as a local one is, and
@@ -579,8 +603,11 @@ pub(crate) fn hold_wan_for_unavailable(
     };
     if req.delivery_tier.as_deref() != Some("wan")
         || !verified_peer(req)
+        || carries_service(req)
         || req.source_agent.as_deref() == Some("cron")
         || (req.files.is_none() && req.files_delivery.is_some())
+        // The person's words ride only a delivery, so a request for a sensitive action is not kept: it goes back to the relay.
+        || super::jekt_terms::refuse_hold_of_action(req).is_some()
     {
         return false;
     }
@@ -636,6 +663,17 @@ pub(crate) fn agent_unavailable(
     holding_unavailable(mstore, &reg.block_id).is_some()
 }
 
+/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
+/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot. A one-step
+/// Message drone a person or agent fired (no job run) still holds as before.
+fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone")
+        && req.drone_run.as_ref().is_some_and(|run| {
+            !run.job_run_id.is_empty()
+                && crate::server::drone_handlers::one_step_kind_of(state, &run.drone_id).as_deref() == Some("message")
+        })
+}
+
 /// [`hold_applies`] for a verified message from another machine ([`verified_peer`]): the same
 /// exclusions (a cron fire, no id to key the row by), without the full-key, host-tier condition. A
 /// message with files is held with them: the files route reads them into the attachment store first
@@ -644,7 +682,7 @@ fn hold_applies_to_peer(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
-    verified_peer(req) && req.source_agent.as_deref() != Some("cron") && !resp.request_id.is_empty()
+    verified_peer(req) && !carries_service(req) && req.source_agent.as_deref() != Some("cron") && !resp.request_id.is_empty()
 }
 
 /// Whether a message with files from another machine, to an agent here that can't work, waits for it
@@ -768,6 +806,36 @@ mod tests {
     }
 
     #[test]
+    fn a_held_drone_run_message_keeps_its_proof_and_only_a_proven_one_does() {
+        use crate::backend::reactive::types::{DroneRun, DRONE_SENDER};
+        let run = || Some(Box::new(DroneRun { drone_id: "d-1".into(), run_id: "r-1".into(), ..Default::default() }));
+        let drone = InjectionRequest { target_agent: "lazo".into(), source_agent: Some(DRONE_SENDER.into()), message: "report".into(), drone_run: run(), delivery_tier: Some("host".into()), ..Default::default() };
+        let row = held_row(&drone, "r-drone".into(), 1);
+        let mut back = super::super::jekt_held::request_from_held(&row);
+        assert_eq!(back.drone_run.as_deref().map(|r| (r.drone_id.as_str(), r.run_id.as_str())), Some(("d-1", "r-1")), "kept in the row, restored on replay");
+        back.prove_drone();
+        assert_eq!(back.sig_verified, Some(true), "the replay is proven as the delivery would have been");
+        // Not kept: a sender that only names itself, a peer's message, a failed check, an empty drone id.
+        let named = InjectionRequest { source_agent: Some("klon".into()), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&named, "r-n".into(), 1)).drone_run.is_none());
+        let failed = InjectionRequest { sig_verified: Some(false), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&failed, "r-f".into(), 1)).drone_run.is_none());
+        let empty = InjectionRequest { drone_run: Some(Box::new(DroneRun::default())), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&empty, "r-e".into(), 1)).drone_run.is_none());
+        let lan = InjectionRequest { lan_verified: Some(true), delivery_tier: Some("lan".into()), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&lan, "r-l".into(), 1)).drone_run.is_none(), "not on the host tier");
+        // A row of another sender, or of another tier, never gets it back whatever its text says.
+        let mut forged = row.clone();
+        forged.source_agent = "klon".into();
+        assert!(super::super::jekt_held::request_from_held(&forged).drone_run.is_none());
+        forged.source_agent = DRONE_SENDER.into();
+        forged.delivery_tier = "lan".into();
+        assert!(super::super::jekt_held::request_from_held(&forged).drone_run.is_none());
+        // An ordinary held message has none.
+        assert!(super::super::jekt_held::request_from_held(&held_row(&peer("lan"), "r-o".into(), 1)).drone_run.is_none());
+    }
+
+    #[test]
     fn an_unproven_or_host_message_is_held_and_replayed_as_host_never_raised_to_more() {
         let row = held_row(&peer("lan"), "r3".into(), 1);
         assert_eq!(row.delivery_tier, "host", "stored as before; a peer without proof is not held at all");
@@ -805,6 +873,58 @@ mod tests {
         assert!(hold_applies_to_peer(&with_files, &resp), "its files are kept in the store first, so it is held with them");
         let no_id = crate::backend::reactive::types::InjectionResponse { request_id: String::new(), ..resp };
         assert!(!hold_applies_to_peer(&lan, &no_id));
+    }
+
+    /// A held row keeps neither a service's name nor its tier, so a replay would show the message as `self-declared`, `coord`: a request that
+    /// carries a service is not kept by the generic hold. The one hold that keeps a service (`held_assistant_row`, an outside assistant's message to its
+    /// leader, built by the assistant gate) is built apart from this check and still keeps it.
+    #[tokio::test]
+    async fn a_request_that_carries_a_service_is_not_held_by_the_generic_hold_and_the_assistants_own_row_still_keeps_it() {
+        let state = crate::server::tests::test_state();
+        let resp = answer("agent not found: lazo", "id-svc");
+        let plain = InjectionRequest { target_agent: "lazo".into(), source_agent: Some("a".into()), delivery_tier: Some("host".into()), request_id: Some("id-svc".into()), ..Default::default() };
+        assert!(hold_applies(&state, crate::server::ReactiveAuthVia::FullAuthKey, &plain, &resp), "control: an ordinary request is held");
+        let service = InjectionRequest { v2: crate::backend::jekt_v2::outside_assistant_delivery("assistant-x", "info", false), ..plain.clone() };
+        assert!(carries_service(&service) && !carries_service(&plain));
+        assert!(!hold_applies(&state, crate::server::ReactiveAuthVia::FullAuthKey, &service, &resp), "a service's message is not kept without its name");
+        let lan = InjectionRequest { lan_verified: Some(true), ..peer("lan") };
+        let lan_service = InjectionRequest { v2: service.v2.clone(), ..lan.clone() };
+        assert!(hold_applies_to_peer(&lan, &resp) && !hold_applies_to_peer(&lan_service, &resp));
+        let row = held_assistant_row(&service, "r-assistant".into(), 1);
+        assert!(row.wan_json.contains("assistant-x"), "the assistant's own hold keeps what makes it one: {}", row.wan_json);
+    }
+
+    #[tokio::test]
+    async fn only_a_job_started_one_step_message_drone_skips_the_hold() {
+        use crate::backend::storage::drone_store::DroneStore;
+        use crate::drone::types::{DroneDefinition, DroneGraph, FlowNode};
+        let mut state = crate::server::tests::test_state();
+        let node = |id: &str, data: serde_json::Value| FlowNode { id: id.into(), position: Default::default(), data, node_type: None };
+        let drone = DroneDefinition {
+            id: "prompt".into(),
+            name: "prompt".into(),
+            graph: DroneGraph {
+                nodes: vec![
+                    node("act", json!({ "kind": "message", "to": "agenty", "body": "hi" })),
+                    node("out", json!({ "kind": "response", "template": "" })),
+                ],
+                edges: vec![],
+            },
+            ..Default::default()
+        };
+        state.id_store.drone_upsert(&drone).unwrap();
+        let req = |job_run_id: &str| InjectionRequest {
+            source_agent: Some("drone".into()),
+            drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
+                drone_id: "prompt".into(),
+                run_id: "dr-1".into(),
+                job_run_id: job_run_id.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is not held");
+        assert!(!is_one_step_message(&state, &req("")), "a person or agent firing the same drone still holds");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A tmux server of a test's own, on a socket of its own, and a client attached to it on a terminal. Both end with the test.
+//! A tmux server of a test's own, on a socket of its own, and a client attached to it on a terminal or from a pane of another. They end with
+//! the test.
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -40,13 +41,26 @@ impl Tmux {
         let attach = format!("tmux -S {} attach", self.0.display());
         let terminal = Command::new("script").args(["-qc", &attach, "/dev/null"]).env("TERM", "xterm-256color").env_remove("TMUX").stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
         let mut attached = Attached { terminal: terminal.expect("start script"), client: 0 };
+        attached.client = self.first_client();
+        attached
+    }
+
+    /// Attaches a client that runs in a pane of `outer`, and answers its process.
+    pub(super) fn attach_from(&self, outer: &Tmux) -> u32 {
+        let attach = format!("exec env -u TMUX tmux -S {} attach", self.0.display());
+        outer.run(&["new-window", "-d", &attach], &[]).expect("open a window");
+        self.first_client()
+    }
+
+    fn first_client(&self) -> u32 {
         let until = Instant::now() + Duration::from_secs(10);
-        while attached.client == 0 {
+        loop {
+            if let Some(client) = self.number(&["list-clients", "-F", "#{client_pid}"]) {
+                return client;
+            }
             assert!(Instant::now() < until, "the client did not attach");
             std::thread::sleep(Duration::from_millis(50));
-            attached.client = self.number(&["list-clients", "-F", "#{client_pid}"]).unwrap_or(0);
         }
-        attached
     }
 }
 

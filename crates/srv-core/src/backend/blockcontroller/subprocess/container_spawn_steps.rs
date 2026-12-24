@@ -41,9 +41,8 @@ pub(super) struct Turn {
     user_record: super::super::UserRecordSink,
     self_ref_done: std::sync::Weak<SubprocessController>,
     session_id_field: String,
-    /// The session this turn's argv told the CLI to resume, with the message's own config to run again on a new one when that
-    /// session turns out not to exist (resume_gone.rs).
-    resumed: Option<(String, SubprocessSpawnConfig)>,
+    /// The session this turn's argv resumes, for a CLI that resumes by flag.
+    pub(super) resumed: Option<String>,
 }
 
 /// What reading the exec's output left behind.
@@ -71,6 +70,8 @@ pub(super) struct Read {
     /// that the silence watchdog is gone, so this is its only path.
     last_result_frame: Option<serde_json::Value>,
     last_inband_error: Option<serde_json::Value>,
+    /// A `result` that reported a failure, whose figures the turn takes when it closes.
+    failed_result: Option<serde_json::Value>,
     /// The CLI's `result` came and its exec is still alive (a command the model sent to the background keeps it
     /// up): the pass is over. A `system/init` after a finished background task's notice starts the next one.
     pass_over: bool,
@@ -128,8 +129,33 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     turn.prompt_path = prompt_path_for_kill.clone();
     let crate::backend::container::ExecSession { exec_id, input, output } = exec_session;
     drop(input);
-    let read = turn.read_output(output, &mut kill_rx, &prompt_path_for_kill).await;
+    let mut exec_id = exec_id;
+    let mut read = turn.read_output(output, &mut kill_rx, &prompt_path_for_kill).await;
+    // A session the container does not have (a fork's starts with none): the same message again, in a new one.
+    if let Some(sid) = turn.resumed.take().filter(|_| !read.killed && no_such_conversation(&read)) {
+        turn.start_over(&sid);
+        let again = match turn.open_exec(false, &mut prompt_path_for_kill).await {
+            Ok(s) => s,
+            Err(e) => {
+                turn.fail_exec(e).await;
+                return;
+            }
+        };
+        turn.prompt_path = prompt_path_for_kill.clone();
+        drop(again.input);
+        exec_id = again.exec_id;
+        read = turn.read_output(again.output, &mut kill_rx, &prompt_path_for_kill).await;
+    }
     turn.finish(exec_id, read, oom_before).await;
+}
+
+/// Whether the CLI refused to resume: Claude Code's answer for a session it does not have, in its error result or on
+/// stderr. A successful answer that quotes the words is not one.
+fn no_such_conversation(read: &Read) -> bool {
+    const SAID: &str = "No conversation found with session ID";
+    let failed = read.last_result_frame.as_ref().filter(|f| f.get("is_error").and_then(|v| v.as_bool()) == Some(true));
+    let in_frame = failed.and_then(|f| f.get("errors")).is_some_and(|errors| errors.to_string().contains(SAID));
+    in_frame || read.stderr_tail.iter().any(|line| line.contains(SAID))
 }
 
 /// Name a failure from the exit code and what the CLI said, on stdout or stderr.
@@ -152,19 +178,13 @@ fn classify_failure(exit_code: i32, read: &Read) -> Option<crate::agents::failur
         let inband_is_api_error = last_inband_error.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
             let tail = stderr_tail.join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = last_inband_error.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 None, // container exec has no OS process signal
-                &combined_tail,
+                &tail,
+                &inband_text,
                 last_result_frame.as_ref(),
             ));
         }
@@ -201,7 +221,6 @@ impl SubprocessController {
         // clears any recorded by an earlier run on the host.
         core::attach_model_api(&self.block_id, &std::collections::HashMap::new(), &self.mstore, &self.event_bus);
 
-        let resumed = super::super::resume_gone::resumed_by(&cmd, config).map(|sid| (sid, config.clone()));
         // Snapshot container params for the queue-drain path before base_cmd is consumed.
         let cm_for_drain = cm.clone();
         let container_name_for_drain = container_name.clone();
@@ -251,12 +270,37 @@ impl SubprocessController {
             user_record,
             self_ref_done,
             session_id_field: config.session_id_field.clone(),
-            resumed,
+            resumed: None,
         }
     }
 }
 
 impl Turn {
+    /// Let go of a session that cannot be resumed, tell the pane a new one starts, and set this turn up to run the
+    /// CLI without it. The message is already in the transcript, so it is not recorded again.
+    fn start_over(&mut self, sid: &str) {
+        tracing::warn!(block_id = %self.block_id, session_id = %sid, "container turn: no such conversation in this container, starting a new session");
+        {
+            let mut inner = self.inner_arc.lock().unwrap();
+            inner.session_id = None;
+            inner.retired_sessions.push(sid.to_string());
+        }
+        core::persist_session_id(&self.block_id, "", &self.mstore, &self.event_bus);
+        if let Some(broker) = &self.broker {
+            let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+            shell::handle_append_block_file(
+                broker,
+                &self.block_id,
+                SUBPROCESS_OUTPUT_SUBJECT,
+                crate::backend::blockcontroller::persistent::outcome_line::fresh_by_choice_line().as_bytes(),
+                self.filestore.as_ref(),
+                zone.as_deref(),
+            );
+        }
+        self.cmd = self.base_cmd_for_drain.clone();
+        self.user_record.mstore = None;
+    }
+
     /// Install the kill channel, mark the turn running and tell the pane. Returns the receiving end.
     fn begin(&self) -> tokio::sync::oneshot::Receiver<bool> {
         let inner_arc = &self.inner_arc;
@@ -283,17 +327,19 @@ impl Turn {
         // including the prompt-file cleanup. The failure paths in `fail_exec` and the closing steps
         // clear `kill_tx` again, so nothing is left dangling.
         let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<bool>();
-        {
+        let resumed = {
             let mut inner = inner_arc.lock().unwrap();
             inner.kill_tx = Some(kill_tx);
             inner.pass.begin_turn();
             SubprocessController::set_status(&mut inner, STATUS_RUNNING);
-        }
+            inner.session_id.clone()
+        };
         // turn_active=true on the start publish — the start edge the
         // notification Router needs (same as host_spawn).
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
-        health_monitor.note_spawned();
+        let unpriced = super::super::session::harness_price_unknown(&self.mstore, block_id);
+        health_monitor.note_turn_spawned(resumed.as_deref(), unpriced);
         // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
         super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {
@@ -548,11 +594,15 @@ impl Turn {
         let flipped = match (kind, subtype) {
             // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
             // `finish`, which classifies it: ending the pass here would record the turn as completed first.
-            (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => false,
+            (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => {
+                read.failed_result = Some(frame.clone());
+                false
+            }
             (Some("result"), _) => {
                 read.pass_over = true;
                 self.inner_arc.lock().unwrap().pass.ended();
-                self.health_monitor.end_pass(None);
+                self.health_monitor.end_turn_pass(&frame);
+                read.failed_result = None;
                 super::super::yield_to_queue::watch(&self.inner_arc, &self.block_id);
                 true
             }
@@ -628,39 +678,14 @@ impl Turn {
             read.alive = !self.wait_exec_ended(&exec_id).await;
         }
         let exit_code = self.exit_code_of(&exec_id, &read).await;
-        if self.start_over_if_session_missing(exit_code, &read) {
-            return;
-        }
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
-        self.mark_done(exit_code, &run_failure);
+        self.mark_done(exit_code, &run_failure, read.failed_result.as_ref());
         self.record_outcome(&run_failure);
         if read.alive {
             self.wait_exec_gone(&exec_id).await;
         }
         self.release_and_drain();
-    }
-
-    /// The turn's `--resume` named a session the CLI does not have: the turn is not a failure to show. Its message runs again first
-    /// in the queue, on a new session (resume_gone.rs), and the turn ends here as any other does. False for any other end.
-    fn start_over_if_session_missing(&self, exit_code: i32, read: &Read) -> bool {
-        let Some((sid, config)) = self.resumed.clone().filter(|_| !read.killed && !read.yielded && exit_code != 0) else { return false };
-        if !super::super::resume_gone::is_missing(&read.stderr_tail, read.last_result_frame.as_ref()) {
-            return false;
-        }
-        let controller = super::super::resume_gone::Controller {
-            inner: &self.inner_arc,
-            block_id: &self.block_id,
-            mstore: &self.mstore,
-            event_bus: &self.event_bus,
-            broker: &self.broker,
-            filestore: &self.filestore,
-        };
-        super::super::resume_gone::start_over(&controller, &sid, config);
-        self.mark_done(exit_code, &None);
-        core::persist_last_failure(&self.block_id, None, &self.mstore, &self.event_bus);
-        self.release_and_drain();
-        true
     }
 
     /// Wait for the exec ended for a waiting message to exit, TERM first and then KILL, each for a bounded time. The queue
@@ -804,7 +829,7 @@ impl Turn {
     }
 
     /// Record the exit, mark the turn done and publish the status.
-    fn mark_done(&self, exit_code: i32, run_failure: &Option<crate::agents::failure::AgentFailure>) {
+    fn mark_done(&self, exit_code: i32, run_failure: &Option<crate::agents::failure::AgentFailure>, failed_result: Option<&serde_json::Value>) {
         let inner_arc = &self.inner_arc;
         let broker = &self.broker;
         let health_monitor = &self.health_monitor;
@@ -821,7 +846,7 @@ impl Turn {
 
         {
             let inner = inner_arc.lock().unwrap();
-            health_monitor.set_turn_exited(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none());
+            health_monitor.set_turn_exited_with(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none(), failed_result);
         }
 
         if let Some(ref b) = broker {
@@ -955,25 +980,18 @@ impl QueueDrain {
             let mut inner = inner_arc.lock().unwrap();
             inner.pending_messages.pop_front()
         };
-        if let Some(cfg) = next_config {
-            if let Some(ctrl) = self_ref_done.upgrade() {
-                tracing::info!(block_id = %block_id, "draining queued container message via spawn_container_turn");
-                if let Err(e) = ctrl.spawn_container_turn(
-                    cm_for_drain.clone(),
-                    container_name_for_drain.clone(),
-                    base_cmd_for_drain.clone(),
-                    cfg,
-                ) {
+        if let Some(ctrl) = self_ref_done.upgrade() {
+            ctrl.start_queued(
+                next_config,
+                |cfg| {
+                    tracing::info!(block_id = %block_id, "draining queued container message via spawn_container_turn");
+                    ctrl.spawn_container_turn(cm_for_drain.clone(), container_name_for_drain.clone(), base_cmd_for_drain.clone(), cfg)
+                },
+                |e| {
                     tracing::warn!(error = %e, "failed to spawn queued container turn");
-                    SubprocessController::publish_queued_spawn_error(
-                        block_id,
-                        &e,
-                        broker,
-                        filestore,
-                        mstore,
-                    );
-                }
-            }
+                    SubprocessController::publish_queued_spawn_error(block_id, e, broker, filestore, mstore);
+                },
+            );
         }
     }
 }

@@ -210,7 +210,7 @@ describe("what the status line says", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Stop and update" }));
         await waitFor(() =>
             expect(screen.getByRole("status")).toHaveTextContent(
-                "Stopping the panes. Each can still be kept running from its own pane for 30 s."
+                "Stopping the panes. Each can still be kept running from its own pane for 10 s."
             )
         );
         expect(screen.queryByRole("button", { name: "Stop and update" })).not.toBeInTheDocument();

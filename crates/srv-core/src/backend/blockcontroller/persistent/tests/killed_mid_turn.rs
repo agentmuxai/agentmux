@@ -5,7 +5,7 @@
 //! as exited. A stop somebody asked for, and an exit between turns, are no failure.
 
 use super::super::*;
-use crate::agents::failure::FailureClass;
+use crate::agents::failure::{FailureClass, CUT_OFF_TITLE};
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::blockcontroller::health::TurnEnd;
 use crate::backend::obj::Block;
@@ -122,19 +122,26 @@ impl Pane {
         self.mstore.get::<Block>(&self.block_id).ok().flatten().and_then(|b| failure_of_block(&b)).map(|f| f.code)
     }
 
+    /// The title of the last failure the pane was told of.
+    fn said(&self) -> String {
+        let events = self.broker.read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.block_id), 1);
+        events[0].data.as_ref().unwrap()["title"].as_str().unwrap().to_string()
+    }
+
     fn end(&self) -> Option<TurnEnd> {
         self.c.health_monitor.last_end()
     }
 }
 
-#[cfg(unix)]
-fn sigkill(pid: u32) {
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
-}
+/// A kill leaves a signal on Unix. On Windows it leaves only an exit code, which the process could have chosen itself.
+const KILLED: (&str, FailureClass, &str) = if cfg!(unix) {
+    ("killed", FailureClass::Killed, "Agent process was killed")
+} else {
+    ("unknown_non_zero", FailureClass::UnknownNonZero, CUT_OFF_TITLE)
+};
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cli_killed_in_a_turn_is_one_failure_that_says_killed() {
+async fn a_cli_killed_in_a_turn_is_one_failure_that_says_so() {
     let Some(pane) = Pane::told("work") else { return };
     let events: Arc<Mutex<Vec<String>>> = Arc::default();
     let heard = Arc::clone(&events);
@@ -143,11 +150,13 @@ async fn a_cli_killed_in_a_turn_is_one_failure_that_says_killed() {
             heard.lock().unwrap().push(e.data.as_ref().unwrap()["code"].to_string());
         }
     }));
-    sigkill(pane.working().await);
+    agentmux_common::process::force_kill_tree(pane.working().await).unwrap();
     pane.gone().await;
-    assert_eq!(*events.lock().unwrap(), ["\"killed\""], "one failure, published once");
-    assert_eq!(pane.failures(), ["killed"]);
-    assert_eq!(pane.stored(), Some(FailureClass::Killed), "the pane still says so after a reload");
+    let (code, class, title) = KILLED;
+    assert_eq!(*events.lock().unwrap(), [format!("\"{code}\"")], "one failure, published once");
+    assert_eq!(pane.failures(), [code]);
+    assert_eq!(pane.said(), title);
+    assert_eq!(pane.stored(), Some(class), "the pane still says so after a reload");
     assert_eq!(pane.end(), Some(TurnEnd::Exited));
 }
 
@@ -156,6 +165,7 @@ async fn a_cli_that_exits_in_a_turn_is_one_failure() {
     let Some(pane) = Pane::told("leave") else { return };
     pane.gone().await;
     assert_eq!(pane.failures(), ["unknown_non_zero"]);
+    assert_eq!(pane.said(), CUT_OFF_TITLE);
     assert_eq!(pane.end(), Some(TurnEnd::Exited));
 }
 
@@ -169,13 +179,12 @@ async fn a_stop_in_a_turn_is_no_failure() {
     assert_eq!(pane.stored(), None);
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cli_killed_between_turns_is_no_failure() {
     let Some(pane) = Pane::told("hello") else { return };
     until("the turn to end", || pane.end() == Some(TurnEnd::Completed)).await;
     let pid = pane.c.inner.lock().unwrap().current_pid.expect("the process stays up");
-    sigkill(pid);
+    agentmux_common::process::force_kill_tree(pid).unwrap();
     pane.gone().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
     assert_eq!(pane.end(), Some(TurnEnd::Completed), "the finished turn stays finished");

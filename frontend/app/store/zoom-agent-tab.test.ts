@@ -22,13 +22,22 @@ vi.mock("@/app/store/block-component-registry", () => ({
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetMetaCommand: () => Promise.resolve(undefined) } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const history: { id?: string; message?: string }[] = [];
+const actions = new Map<string, () => void>();
+vi.mock("@/app/notification/notification-history", async (orig) => ({
+    ...(await orig<object>()),
+    recordNotification: (n: { id?: string; message?: string; history?: boolean }) => void (n.history !== false && history.push(n)),
+    markNotificationRead: () => {},
+}));
+vi.mock("@/app/notification/usenotification", () => ({ setNotificationAction: (key: string, fn: () => void) => void actions.set(key, fn) }));
 
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 registerPaneTab(stubPaneTab("kanban", { capabilities: { paneZoom: {} } }));
 registerPaneTab(stubPaneTab("widgetview"));
 
-import { zoomCheck, zoomFit, zoomPrompt } from "./zoom-agent";
+import { getBlockZoom } from "./zoom";
+import { zoomCheck, zoomFit, zoomPrompt, zoomSet } from "./zoom-agent";
 
 /** A laid-out pane body, which jsdom has no layout for. */
 function pane(id: string, view: string): void {
@@ -100,5 +109,16 @@ describe("the window's prompt check, asked by srv before it zooms a browser pane
         document.querySelector('[data-blockid="k1"]')!.append(prompt);
         expect(zoomPrompt({ block: "b1" })).toEqual({ ok: true });
         expect(zoomPrompt({ block: "k1" })).toMatchObject({ error: "person_prompt_showing" });
+    });
+});
+
+describe("an agent that zooms a pane twice", () => {
+    it("has one Undo back to the first value, and a history row for each change", () => {
+        zoomSet({ agent: "jory", target: "pane", block: "k1", value: 0.8 });
+        zoomSet({ agent: "jory", target: "pane", block: "k1", value: 0.9 });
+        expect(history).toHaveLength(2);
+        expect(new Set(history.map((n) => n.id)).size).toBe(2);
+        actions.get("zoom-agent:jory:undo")!();
+        expect(getBlockZoom("k1") ?? 1).toBe(1);
     });
 });

@@ -8,7 +8,6 @@ import { beginPageCut } from "@/app/drag/page-cut-gate";
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
 import { usePaneOverlay, usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
-import { useModalLayer } from "@/element/modal-layer";
 import { BrainSpinner } from "@/app/element/BrainSpinner";
 import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
 import type { BrowserViewModel } from "./browser-model";
@@ -18,7 +17,7 @@ import { useFreezeFrame } from "./use-freeze-frame";
 import { usePaneSleep } from "./use-pane-sleep";
 import { useLoadingOverlay, useSleepCard, type LoadingOverlay } from "./use-load-overlay";
 import { useBlankLogo } from "./use-blank-logo";
-import { useBrowserAuth } from "./use-browser-auth";
+import { BrowserSignInArea } from "./browser-signin-area";
 import { Button } from "@/app/element/ui";
 import { BrowserSigninOffer, BrowserSigninPending } from "./browser-signin-offer";
 import { BrowserCredentialApproval } from "./browser-credential-approval";
@@ -116,9 +115,8 @@ function BrowserDragHole(props: { pageRect: Accessor<OverlayRect | undefined>; o
 }
 
 /**
- * The browser pane. Its `useModalLayer()` (the HTTP Basic / Digest auth modal on a 401-protected URL) resolves
- * to the block frame's pane layer, so that modal locks only this pane: everything else in the tab (sibling
- * panes, tab bar, title bar) stays interactive.
+ * The browser pane. The HTTP Basic / Digest auth modal on a 401-protected URL covers the page only
+ * (`BrowserSignInArea`): the pane's own bar and strips, and everything else in the tab, stay interactive.
  * SPEC_LAUNCH_MODAL_PANE_SCOPE_2026_05_25.md §5 (browser-auth follow-up),
  * SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md D3.
  */
@@ -144,12 +142,15 @@ export function BrowserViewComponent(props: { model: BrowserViewModel }): JSX.El
 /**
  * Shown in place of a hibernated pane's page while it wakes: what is
  * restoring, about how long it takes, and why it slept
- * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A `data-pane-overlay`, so
- * it stays above the native page that is loading under it. No AgentMux mark:
+ * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A pane overlay, so it stays
+ * above the native page that is loading under it: `data-pane-overlay` does that
+ * on Windows alone, `usePaneOverlay` on every platform. No AgentMux mark:
  * a sleeping or restoring pane shows only this panel, never a logo over it
  * (task #49770).
  */
 function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number; onKeepAwake: () => void }): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
     const [now, setNow] = createSignal(performance.now());
     const tick = setInterval(() => setNow(performance.now()), 250);
     onCleanup(() => clearInterval(tick));
@@ -160,7 +161,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
             ? t("browserView.stillLoading")
             : etaLabel(expectedMs());
     return (
-        <div class="browser-sleep-card" role="status" data-pane-overlay>
+        <div class="browser-sleep-card" role="status" data-pane-overlay ref={box}>
             <div class="browser-sleep-card-body">
                 <div class="browser-sleep-card-head">
                     <Show when={props.sleep.favicon} fallback={<i class="fa-solid fa-moon" aria-hidden="true" />}>
@@ -210,7 +211,6 @@ function focusPageOnPress(model: BrowserViewModel, paneCreated: Accessor<boolean
 
 function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     const model = props.model;
-    const modalLayer = useModalLayer();
     const _diagTag = `[browser-pane:diag][${model.blockId.slice(0, 7)}]`;
     const diag = (msg: string): void => { console.log(`${_diagTag} ${msg}`); };
     // Captured once at mount — same window_label that createPane uses for
@@ -254,7 +254,6 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
         unavailable: () => !sl.visible() || sl.sleeping() || sl.freezer.isFrozen(),
         diag,
     });
-    useBrowserAuth({ model, modalLayer, diag });
     const loadingOverlay = useLoadingOverlay(model);
     const blankLogo = useBlankLogo(model);
     const sleepCard = useSleepCard({ model, sl, paneCreated: rectSync.paneCreated, diag });
@@ -288,23 +287,25 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
                 <div class="browser-error">{model.errorAtom()}</div>
             </Show>
 
-            <div
-                class="browser-placeholder"
-                ref={placeholderRef}
-                onMouseDown={() => focusPageOnPress(model, rectSync.paneCreated)}
-            >
-                <BrowserPageOverlays
-                    model={model}
-                    paneCreated={rectSync.paneCreated}
-                    freeze={freeze}
-                    sleepCard={sleepCard}
-                    wakeStartedAt={sl.wakeStartedAt}
-                    loadingOverlay={loadingOverlay}
-                    blankLogo={blankLogo}
-                    takeSnapshot={dragSnapshot.take}
-                    pageRect={rectSync.pageRectCss}
-                />
-            </div>
+            <BrowserSignInArea model={model} diag={diag}>
+                <div
+                    class="browser-placeholder"
+                    ref={placeholderRef}
+                    onMouseDown={() => focusPageOnPress(model, rectSync.paneCreated)}
+                >
+                    <BrowserPageOverlays
+                        model={model}
+                        paneCreated={rectSync.paneCreated}
+                        freeze={freeze}
+                        sleepCard={sleepCard}
+                        wakeStartedAt={sl.wakeStartedAt}
+                        loadingOverlay={loadingOverlay}
+                        blankLogo={blankLogo}
+                        takeSnapshot={dragSnapshot.take}
+                        pageRect={rectSync.pageRectCss}
+                    />
+                </div>
+            </BrowserSignInArea>
         </div>
     );
 }
@@ -318,6 +319,18 @@ function BlankPageLogo(): JSX.Element {
     return (
         <div class="browser-blank-logo" data-pane-overlay aria-hidden="true" ref={box}>
             <EmptyPaneLogo />
+        </div>
+    );
+}
+
+/** The cover over a pane's first load. Registered like `BlankPageLogo`: the tag alone cuts the page away on Windows
+ *  only, and elsewhere the cover would be drawn under the page. */
+function BrowserLoadingOverlay(props: { fading: boolean }): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
+    return (
+        <div class="browser-loading-overlay" classList={{ "is-fading": props.fading }} data-pane-overlay ref={box}>
+            <BrainSpinner />
         </div>
     );
 }
@@ -390,9 +403,7 @@ function BrowserPageOverlays(props: {
                 )}
             </Show>
             <Show when={loadingOverlay.spinnerMounted() && !loadingOverlay.hasPaintedOnce() && !sleepCard()}>
-                <div class="browser-loading-overlay" classList={{ "is-fading": loadingOverlay.spinnerFading() }} data-pane-overlay>
-                    <BrainSpinner />
-                </div>
+                <BrowserLoadingOverlay fading={loadingOverlay.spinnerFading()} />
             </Show>
             <Show when={pageCutAway()}>
                 <BrowserDragCatcher takeSnapshot={props.takeSnapshot} pageRect={props.pageRect} />

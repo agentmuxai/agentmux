@@ -22,6 +22,16 @@ fn a_line_srv_builds_or_compares_is_left_as_it_is_while_matching_is_closed() {
 }
 
 #[test]
+fn a_line_of_a_value_is_withheld_from_the_length_the_vault_scrubs_one() {
+    super::hold("short-lines-test", "first-line-of-three-7c1\nq7Zk2Lm\nzz9qp", None);
+    let second = super::text(r#"{"content":"got q7Zk2Lm here"}"#).into_owned();
+    let shorter = super::text("got zz9qp here").into_owned();
+    super::release("short-lines-test");
+    assert_eq!(second, format!(r#"{{"content":"got {} here"}}"#, super::MARK));
+    assert_eq!(shorter, "got zz9qp here");
+}
+
+#[test]
 fn the_words_around_a_key_stay_readable() {
     let account = "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCwq3pLm9x\\n-----END KEY-----\",\n  \"token_uri\": \"https://oauth2.example.com/token\"\n}";
     super::hold("words-test", account, None);
