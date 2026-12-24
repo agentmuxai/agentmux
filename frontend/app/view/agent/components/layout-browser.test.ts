@@ -113,6 +113,12 @@ describe("findBrowser", () => {
             "/usr/bin/google-chrome"
         );
     });
+
+    it("finds google-chrome-stable on Linux", () => {
+        expect(findBrowser(lookup({ platform: "linux", files: ["/usr/bin/google-chrome-stable"] }))).toBe(
+            "/usr/bin/google-chrome-stable"
+        );
+    });
 });
 
 describe("measureInBrowser", () => {
