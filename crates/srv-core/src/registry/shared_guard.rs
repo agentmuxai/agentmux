@@ -77,6 +77,20 @@ pub fn state_dir() -> Option<PathBuf> {
     agentmux_common::DataPaths::from_env().map(|p| p.state_dir)
 }
 
+/// Set by a Headless on the `migrate --prepare` it runs: that process's place in the shared folder is a Headless's. A
+/// subcommand otherwise reads as a desktop, and a Headless starting beside a copy that was left running would refuse to
+/// start for a desktop app that is not there.
+pub const PREPARE_FOR_HEADLESS_ENV: &str = "AGENTMUX_PREPARE_FOR_HEADLESS";
+
+/// Was this process started to prepare a Headless's data ([`PREPARE_FOR_HEADLESS_ENV`])?
+pub(crate) fn prepares_for_headless() -> bool {
+    std::env::var_os(PREPARE_FOR_HEADLESS_ENV).is_some()
+}
+
+pub(super) fn counts_as_headless(hostless: bool, prepares_for_headless: Option<&std::ffi::OsStr>) -> bool {
+    hostless || prepares_for_headless.is_some()
+}
+
 /// A srv that uses the shared folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Writer {
@@ -102,7 +116,7 @@ impl Writer {
             start_mark: start_mark(pid),
             version: version.to_string(),
             channel: std::env::var("AGENTMUX_INSTANCE_CHANNEL").unwrap_or_default(),
-            headless: agentmux_common::server_kind::server_kind().is_hostless(),
+            headless: counts_as_headless(agentmux_common::server_kind::server_kind().is_hostless(), std::env::var_os(PREPARE_FOR_HEADLESS_ENV).as_deref()),
         }
     }
 
@@ -353,6 +367,35 @@ pub(crate) fn too_new_incident(db: &str, found: i64, expected: i64, me: &Writer)
     i
 }
 
+/// The words the person is told when a shared database did not open for any other reason.
+pub(crate) fn unavailable_incident(db: &str, why: &str, version: &str) -> agentmux_common::incidents::Incident {
+    let mut i = agentmux_common::incidents::Incident::new(
+        "shared_store_unavailable",
+        format!("AgentMux {version} could not open {db}, so it started without it. Restart AgentMux to try again."),
+        "srv",
+    );
+    i.cause = Some(why.to_string());
+    i.did = vec![
+        "It tried more than once, then went on without that file.".to_string(),
+        "While it stands in, accounts and credentials are not saved.".to_string(),
+    ];
+    i.lost = vec!["Until a restart opens it, what that file holds is not shown.".to_string()];
+    i
+}
+
+/// A shared database this start gave up on: the person is told, whatever the cause.
+pub fn note_gave_up(db: &str, e: &StoreError) {
+    match e {
+        StoreError::SchemaTooNew { .. } => note_open_failure(e),
+        _ => note_unavailable(db, &e.to_string()),
+    }
+}
+
+/// [`note_gave_up`] for a cause the store never saw, such as its folder not being made.
+pub fn note_unavailable(db: &str, why: &str) {
+    record(&unavailable_incident(db, why, env!("CARGO_PKG_VERSION")));
+}
+
 fn record(incident: &agentmux_common::incidents::Incident) {
     tracing::warn!(target: "incidents", kind = %incident.kind, what = %incident.what, "incident recorded");
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
@@ -571,7 +614,7 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         _ => None,
     };
     // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
-    // starts as itself: `migrate` is a subcommand that reads as a desktop whatever server it prepares for, so it asks nothing here
+    // starts as itself: `migrate` is a subcommand, not a server of either kind, so it asks nothing here
     // (the Headless's `agentmux run` asks before it prepares, `desktop_beside_headless`, and the srv asks again when it starts).
     if ask_update && std::env::var_os(one::ALLOW_ENV).is_none() {
         if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {

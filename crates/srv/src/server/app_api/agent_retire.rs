@@ -152,7 +152,7 @@ fn proposal_json(p: Proposal) -> Value {
     }
 }
 
-/// The agent's lead, a leader or the super agent, or a person at this computer.
+/// The agent's lead, a leader, the foreman or the super agent, or a person at this computer.
 fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> bool {
     if actor.is_person() {
         return true;
@@ -160,7 +160,7 @@ fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> 
     if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
-    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
+    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| crate::backend::agent_seat::leads_the_roster(&s.role))
 }
 
 /// What is true of each agent now, for the rules. Reads the roster, the seats, the tasks and the history; asks no model.
@@ -313,12 +313,17 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
 async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<Option<String>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
-    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
+    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true), None).await.map_err(|r| r.message)?;
+    // What the file left out, such as a saved model route that can't be read: the file is what a retired agent leaves behind,
+    // so this is logged and kept on the retirement's row.
+    for warning in &report.warnings {
+        tracing::warn!(agent = %def.id, "retire: {warning}");
+    }
     let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let by = if r.accelerated_by.is_empty() { r.proposed_by.clone() } else { r.accelerated_by.clone() };
     set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
     let place = file.to_string_lossy().replace('\\', "/");
-    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &[], now_ms).map_err(|e| e.to_string())? {
+    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &report.warnings, now_ms).map_err(|e| e.to_string())? {
         // Not retired by this call. Shown again only when someone kept it meanwhile: a retirement another channel finished
         // stays finished.
         if state.id_store.retirement_get(&r.id).map_err(|e| e.to_string())?.is_some_and(|row| row.state == record::state::KEPT) {

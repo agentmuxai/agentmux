@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use super::agent_lifecycle::{acting, refuse, Actor, Refusal};
 use crate::backend::agent_archive::manifest::CHUNK_BYTES;
 use crate::backend::agent_move::seal::{self, ContentKey, MoveBinding, Sealer};
-use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
+use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, RouteRef, SignedOffer};
 use crate::registry::Handover;
 use crate::server::caller::Caller;
 use crate::server::remote_ops::move_audit;
@@ -129,12 +129,67 @@ impl Drop for MoveClaim {
     }
 }
 
+fn journals_dir() -> PathBuf {
+    crate::backend::base::get_mux_data_dir().join("move-journals")
+}
+
 fn journal_path(uid: &str) -> PathBuf {
-    crate::backend::base::get_mux_data_dir().join("move-journals").join(format!("{uid}.json"))
+    journals_dir().join(format!("{uid}.json"))
 }
 
 fn read_journal(uid: &str) -> Option<Journal> {
-    serde_json::from_slice(&std::fs::read(journal_path(uid)).ok()?).ok()
+    read_journal_at(&journal_path(uid), &super::agent_move_archive::dir())
+}
+
+/// The journal at `path`, its archive looked for in `archives` when it was written in another version's folder.
+fn read_journal_at(path: &Path, archives: &Path) -> Option<Journal> {
+    let mut journal: Journal = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    journal.file = super::agent_move_archive::rebased(&journal.file, archives);
+    Some(journal)
+}
+
+/// At a start, removes the archives and journals that no move needs any more. A move needs its journal for as long as its agent
+/// is still handed over by that move (the manifest the mark names is the journal's, or the mark cannot be read), whether or not
+/// the archive file is still there: the journal is what makes `bring_back` ask the destination first. It needs its archive
+/// while the file exists. A journal whose agent was brought back, moved on or deleted, and any archive no journal names, are
+/// removed. Returns how many files were removed. Nothing is removed while a move runs, and a file written after the sweep
+/// looked at the folder is not looked at. Nothing is removed either when the shared definitions are not attached (they did
+/// not open at this start): the marks live there, so none can be read.
+pub(crate) fn sweep_unneeded(mstore: &crate::backend::storage::store::Store) -> usize {
+    sweep_in(mstore, &journals_dir(), &super::agent_move_archive::dir(), &|| !moving().is_empty())
+}
+
+/// [`sweep_unneeded`] over the named folders; `a_move_runs` says whether any move is running now.
+fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, archives: &Path, a_move_runs: &dyn Fn() -> bool) -> usize {
+    if a_move_runs() || mstore.shared_def_registry().is_none() {
+        return 0;
+    }
+    // The archives that are there now: a move that begins after this writes its archive after the list was made.
+    let candidates = super::agent_move_archive::files_in(archives);
+    let mut keep = std::collections::HashSet::new();
+    let mut removed = 0;
+    for entry in std::fs::read_dir(journals).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(uid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|e| e == "json")) else { continue };
+        let Some(journal) = read_journal_at(&path, archives) else { continue };
+        // A mark that cannot be read is not "no move needs it": the journal and the archive stay.
+        let needed = match mstore.agent_handover_get(uid) {
+            Ok(mark) => mark.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash),
+            Err(_) => true,
+        };
+        if needed {
+            keep.insert(journal.file);
+        } else if move_in_flight(uid) {
+            // A move that ends between this look and the last check of `a_move_runs` keeps its archive.
+            keep.insert(journal.file);
+        } else {
+            removed += usize::from(std::fs::remove_file(&journal.file).is_ok()) + usize::from(std::fs::remove_file(&path).is_ok());
+        }
+    }
+    if a_move_runs() {
+        return removed;
+    }
+    removed + super::agent_move_archive::remove_unlisted(&candidates, &keep)
 }
 
 fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
@@ -144,10 +199,21 @@ fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
 }
 
 pub(crate) async fn handle_agent_move(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<MoveRequest>) -> Response {
-    match run(&state, caller.map(|Extension(c)| c).as_ref(), req).await {
+    let caller = caller.map(|Extension(c)| c);
+    match to_completion(async move { run(&state, caller.as_ref(), req).await }).await {
         Ok(body) => Json(body).into_response(),
         Err(r) => (r.status, Json(json!({ "error": r.message }))).into_response(),
     }
+}
+
+/// `work` as a task of its own, only waited for here. A move outlasts the callers that ask for it (the Agents tool gives
+/// up after 400 s), and a request dropped with its connection would drop the move halfway: the agent stopped and handed
+/// over, arriving nowhere.
+async fn to_completion<F>(work: F) -> Result<Value, Refusal>
+where
+    F: std::future::Future<Output = Result<Value, Refusal>> + Send + 'static,
+{
+    tokio::spawn(work).await.unwrap_or_else(|e| Err(internal(format!("the move's task failed: {e}"))))
 }
 
 fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {
@@ -181,8 +247,20 @@ pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &sup
     if move_in_flight(&target.id) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
     }
-    let Some(journal) = read_journal(&target.id) else { return Ok(()) };
-    let handed_over = super::agent_handover::current_mark(state, &target)?.is_some_and(|m| m.state == Handover::HANDED_OVER);
+    let mark = super::agent_handover::current_mark(state, &target)?;
+    let handed_over = mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER);
+    let Some(journal) = read_journal(&target.id) else {
+        // A hand-over to a computer with no record of where the move stands (the record was lost, or an upgrade left it behind): the
+        // agent may be running there, so it is not brought back without asking for that to be said on purpose.
+        let to = mark.as_ref().filter(|m| handed_over && !req.force).map(|m| m.to.as_str()).filter(|to| !to.is_empty() && *to != "a file");
+        if let Some(to) = to {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{} was handed over to {to} and there is no record here of where the move stands, so it may be running there: bring_back with force: true only if it is not.", target.name),
+            ));
+        }
+        return Ok(());
+    };
     if handed_over && !req.force {
         let operator = actor.slug().to_string();
         let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
@@ -381,9 +459,22 @@ fn contents_of(body: &Value) -> Vec<String> {
     let files = body["memory_files"].as_u64().unwrap_or(0);
     let sessions = body["sessions"].as_u64().unwrap_or(0);
     let mut lines = vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")];
-    // What the export cut or left out is said to the person who decides, not only in the source's answer.
-    lines.extend(body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| w.starts_with("history/")).map(|w| format!("note: {w}")));
+    // What the export cut or left out is said to the person who decides, and again in the move's answer (`warnings_of`).
+    let notes: Vec<&str> = body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    lines.extend(notes.iter().take(NOTES_NAMED).map(|w| format!("note: {w}")));
+    if notes.len() > NOTES_NAMED {
+        lines.push(format!("note: and {} more things were cut or left out", notes.len() - NOTES_NAMED));
+    }
     lines
+}
+
+/// How many of an export's notes the offer and the answer name one by one.
+const NOTES_NAMED: usize = 20;
+
+/// The move's warnings: what the export here cut or left out, as the kept offer holds it, then what the destination said.
+fn warnings_of(contents: &[String], registered: &Value) -> Vec<Value> {
+    let here = contents.iter().filter_map(|line| line.strip_prefix("note: ")).map(|w| json!(w));
+    here.chain(registered["warnings"].as_array().into_iter().flatten().cloned()).collect()
 }
 
 /// What the history store holds of the agent, said before anything is stopped: how many conversations, how large, and what
@@ -515,10 +606,24 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
     }
 }
 
+/// The harness the agent runs on and the model route it has picked, as the offer tells the destination. An agent with no
+/// provider of its own runs on its bundle's (the resolver the launch uses): sending the empty name would drop its route there.
+fn offered_harness(state: &AppState, target: &crate::backend::storage::AgentDefinition, saved: Option<crate::backend::model_gateway::launch::Choice>) -> (String, Option<RouteRef>) {
+    let own = state.id_store.resolve_effective_provider_id(target);
+    let harness = crate::backend::providers::resolve_provider_alias(&own).to_string();
+    let route = saved
+        .map(|c| RouteRef { harness: harness.clone(), route: c.route, model: c.model });
+    (harness, route)
+}
+
 async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Result<Value, Refusal> {
     let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "move")?;
     if !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(StatusCode::CONFLICT, "an agent cannot move itself: it keeps running until it is stopped. Ask the agent that leads it, or the person in My Agents."));
+    }
+    // A first move and its dry run are refused here, before the other computer is looked for; a resume at its offer.
+    if !req.resume {
+        super::agent_export::route_to_copy(state, &target, "export or move it")?;
     }
     let host = req.host.trim().to_string();
     // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
@@ -552,6 +657,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let binding = MoveBinding::new(&journal.move_id, journal.attempt, &journal.manifest_hash, &me.instance_id, &dest.install_id, chunk_count(size)).map_err(internal)?;
     let key = ContentKey::generate().map_err(internal)?;
     let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
+    let route = super::agent_export::route_to_copy(state, &target, "resume the move").map_err(stopped)?;
+    let (harness, route) = offered_harness(state, &target, route);
     let summary = OfferSummary {
         move_id: journal.move_id.clone(),
         attempt: journal.attempt,
@@ -571,9 +678,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         dest_install: dest.install_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
-        route: crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id)
-            .map(|c| crate::backend::agent_move::signed::RouteRef { harness: target.provider.clone(), route: c.route, model: c.model }),
-        harness: target.provider.clone(),
+        route,
+        harness,
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
@@ -596,7 +702,6 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     }
     let mut body = finish(state, &target, &host, &journal, &committed, &tell).await?;
     body["resumed"] = json!(resumed);
-    body["warnings"] = committed["warnings"].clone();
     Ok(body)
 }
 
@@ -661,6 +766,7 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
         "agent": target.name,
         "agent_id": target.id,
         "to": host,
+        "warnings": warnings_of(&journal.contents, registered),
         "note": if brought_back {
             "The agent is registered at the destination, but its hand-over was cleared here while the move ran, so it may be running here now: stop it here. It is marked moved and starts nowhere here from now on."
         } else {

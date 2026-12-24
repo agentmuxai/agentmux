@@ -69,6 +69,9 @@ mod chat_lan_tests;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;
+pub mod person_text;
+#[cfg(test)]
+mod person_text_tests;
 #[cfg(test)]
 mod private_meta_tests;
 #[cfg(test)]
@@ -85,6 +88,7 @@ pub mod filestore;
 pub mod history;
 pub mod host_lan_keys;
 pub mod identities;
+pub mod stand_in;
 pub mod managed;
 pub mod project_instructions;
 pub mod mcp_origin;

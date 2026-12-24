@@ -714,7 +714,7 @@ fn apply_views_clip_to_pane(
     // remains as the fallback when the overlay NSWindow can't
     // be found. See ui_tasks/pane_hole_mask.rs.
     let holes = overlay_holes::holes_in_pane(pane_rect, overlay_rects, passive);
-    let hole_rects: Vec<(i32, i32, i32, i32)> = holes.iter().map(|h| h.rect).collect();
+    let hole_rects = overlay_holes::without_overlap(&holes);
     let wnum = state
         .browser_pane_overlay_wnums
         .lock()

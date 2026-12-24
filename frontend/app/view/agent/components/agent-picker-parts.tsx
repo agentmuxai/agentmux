@@ -14,7 +14,8 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { onMount, Show, type JSX } from "solid-js";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
+import { For, onMount, Show, type JSX } from "solid-js";
 import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
@@ -27,12 +28,13 @@ import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
 import { RetiredAgentsSection } from "./RetiredAgentsSection";
 import { MyAgentsList } from "./MyAgentsList";
 import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
+import { outsideLines } from "./agent-picker-outside";
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
 /** The intro above the harness cards. The words are the operator-approved draft: short
- * paragraphs and lists, with the important words in bold. The Windows item stays in the
- * list on every platform, as the previous sentence did. */
+ * paragraphs and lists, with the important words in bold. What AgentMux does outside its
+ * folders is listed per system (agent-picker-outside.ts). */
 const TemplatesIntro = (): JSX.Element => (
     <div class="agent-picker-templates-intro">
         <div data-testid="agent-templates-hint">
@@ -48,6 +50,31 @@ const TemplatesIntro = (): JSX.Element => (
                 </li>
             </ul>
         </div>
+        <div data-testid="agent-templates-roles">
+            <p>
+                <Rich k="agentPicker.templates.intro.operator" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.foreman" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.leader" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.worker" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.specialist" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.tester" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.direct" />
+            </p>
+        </div>
         <div data-testid="agent-templates-managed-note">
             <p>
                 <Rich k="agentPicker.templates.intro.ownCopy" />
@@ -57,21 +84,22 @@ const TemplatesIntro = (): JSX.Element => (
             </p>
             <p>
                 <Rich k="agentPicker.templates.intro.files" />
+                <Show when={outsideLines().length > 0}>
+                    {" "}
+                    <Rich k="agentPicker.templates.intro.filesOutside" />
+                </Show>
             </p>
-            <ul>
-                <li>
-                    <Rich k="agentPicker.templates.intro.path" />
-                </li>
-                <li>
-                    <Rich k="agentPicker.templates.intro.start" />
-                </li>
-                <li>
-                    <Rich k="agentPicker.templates.intro.pairing" />
-                </li>
-                <li>
-                    <Rich k="agentPicker.templates.intro.vault" />
-                </li>
-            </ul>
+            <Show when={outsideLines().length > 0}>
+                <ul data-testid="agent-templates-outside">
+                    <For each={outsideLines()}>
+                        {(k) => (
+                            <li>
+                                <Rich k={k} />
+                            </li>
+                        )}
+                    </For>
+                </ul>
+            </Show>
             <p>
                 <Rich k="agentPicker.templates.intro.agents" />
             </p>
@@ -392,6 +420,9 @@ function TemplateMenu(part: { s: AgentPickerState }): JSX.Element {
                     anchor={{ x: m.x, y: m.y }}
                     aria-label={t("agentPicker.menu.label")}
                     items={[
+                        ...(m.selected.trim()
+                            ? [{ label: t("blockFrame.copy"), icon: MENU_ICON.copy, onSelect: () => void clipboardWriteText(m.selected) }]
+                            : []),
                         {
                             label: t("agentPicker.menu.hide", { name: m.agent.name || m.agent.slug || m.agent.id }),
                             icon: MENU_ICON.hide,

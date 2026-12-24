@@ -8,6 +8,10 @@
  * docs/specs/SPEC_FILE_BROWSER_PANE_2026_10_01.md §5–§9, §11.
  */
 
+import { deriveBuiltin } from "@/app/backdrop/builtins";
+import type { ResolvedBackdrop } from "@/app/backdrop/meta";
+import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
+import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -169,7 +173,7 @@ const HOME = "C:\\Users\\a";
 
 /** `frameContextMenu` stands in for the pane frame, which listens above the view
  *  with a Solid handler (so it takes part in Solid's delegated bubbling). */
-function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseEvent) => void) {
+function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseEvent) => void, backdrop?: ResolvedBackdrop) {
     const [m, setM] = createSignal<Record<string, unknown>>(meta);
     const [visibility, setVisibility] = createSignal<"active" | "dormant" | "windowHidden">("active");
     const ctx: PaneTabHostContext = {
@@ -188,9 +192,11 @@ function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseE
     };
     const model = new FilesModel(ctx);
     const r = render(() => (
-        <div onContextMenu={frameContextMenu}>
-            <FilesView model={model} ctx={ctx} />
-        </div>
+        <PaneBackdropContext.Provider value={() => backdrop}>
+            <div onContextMenu={frameContextMenu}>
+                <FilesView model={model} ctx={ctx} />
+            </div>
+        </PaneBackdropContext.Provider>
     ));
     const names = () => [...r.container.querySelectorAll(".files-rows .files-name")].map((n) => n.textContent);
     const list = () => r.container.querySelector(".files-list") as HTMLElement;
@@ -1067,12 +1073,32 @@ describe("the Files pane: copy and move (Phase 2a)", () => {
         await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
         opEvent({
             state: "conflict",
-            conflict: { source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
+            conflict: { question: 1, source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
         });
         await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
         fireEvent.click(screen.getByLabelText(/Do this for every conflict/));
         fireEvent.click(screen.getByText("Keep both"));
-        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", choice: "keep_both", apply_to_all: true });
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 1, choice: "keep_both", apply_to_all: true });
+    });
+
+    it("takes one answer for a conflict, so a double click can't answer the next one", async () => {
+        const v = mount();
+        await waitFor(() => expect(v.names()).toHaveLength(4));
+        setClipboard({ kind: "copy", paths: ["D:\\b.txt"] });
+        fireEvent.keyDown(v.list(), { key: "v", ctrlKey: true });
+        await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
+        const clash = (question: number, name: string) =>
+            opEvent({ state: "conflict", conflict: { question, source: `D:\\${name}`, dest: `${HOME}\\${name}`, source_is_dir: false, dest_is_dir: false } });
+        const before = h.rpc.FsOpResolveCommand.mock.calls.length;
+        clash(1, "b.txt");
+        await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.calls.length).toBe(before + 1);
+        clash(2, "c.txt");
+        await waitFor(() => expect(screen.getByText("“c.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 2, choice: "replace", apply_to_all: false });
     });
 
     it("a click outside the conflict question doesn't stop the copy", async () => {
@@ -1391,6 +1417,24 @@ describe("the Files pane: git markers", () => {
 
 describe("the Files pane: touched by an agent (§8.4)", () => {
     afterEach(resetTouchedForTests);
+
+    it("moves the badge's colour to read on the pane's backdrop, in the list and in the grid", async () => {
+        const derived = deriveBuiltin("yellow", "light")!;
+        const pale = { id: "yellow", derived } as unknown as ResolvedBackdrop;
+        const hexOf = (rgb: string) => "#" + rgb.match(/\d+/g)!.map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+        const readsOnPane = (dot: HTMLElement) => {
+            for (const layer of Object.values(derived.surfaces)) expect(contrastRatio(hexOf(dot.style.backgroundColor), layer)).toBeGreaterThanOrEqual(4.5);
+        };
+        noteToolCall({ blockId: "agent-1", agentName: "Korp", color: "#fde047" }, { id: "w1", tool: "Write", params: { file_path: `${HOME}\\b.txt` } });
+        noteToolResult("w1", "success");
+        const list = mount({}, undefined, pale);
+        await waitFor(() => expect(list.row("b.txt")?.querySelector(".files-touch")).toBeTruthy());
+        readsOnPane(list.row("b.txt").querySelector(".files-touch") as HTMLElement);
+        list.unmount();
+        const grid = mount({ "files:view": "grid" }, undefined, pale);
+        await waitFor(() => expect(grid.container.querySelector(".files-tile-touch")).not.toBeNull());
+        readsOnPane(grid.container.querySelector(".files-tile-touch") as HTMLElement);
+    });
 
     it("badges a file an agent just wrote, and the folder holding one, in the agent's colour", async () => {
         const v = mount();
