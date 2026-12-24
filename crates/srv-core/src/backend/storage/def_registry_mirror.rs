@@ -439,6 +439,26 @@ impl Store {
         reg.handover_of(id).map_err(|e| StoreError::Other(format!("the shared definition record of agent {id} could not be read: {e}")))
     }
 
+    /// What the record of a DELETED agent `id` says of its hand-over mark: deleting an agent keeps its shared record, with its mark,
+    /// in `retired/`. `Absent` when there is no shared store or no kept record. `Err`: the kept record could not be read.
+    pub fn agent_retired_mark_get(&self, id: &str) -> Result<crate::registry::RetiredMark, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(crate::registry::RetiredMark::Absent) };
+        reg.retired_mark_of(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be read: {e}")))
+    }
+
+    /// Bring deleted agent `id`'s kept shared record back as the active one, so the agent is listed again and survives a restart
+    /// (a write skips an id whose record is kept in `retired/`). No shared store or no kept record is not an error.
+    pub fn agent_retired_restore(&self, id: &str) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(()) };
+        reg.unretire(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be brought back: {e}")))
+    }
+
+    /// Put `id`'s shared record back where a deletion keeps it: undoes [`Self::agent_retired_restore`] when the restore failed later.
+    pub fn agent_retired_keep_again(&self, id: &str) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(()) };
+        reg.retire(id).map_err(|e| StoreError::Other(format!("the definition record of agent {id} could not be kept again: {e}")))
+    }
+
     /// Set (`Some`) or clear (`None`) agent `id`'s hand-over mark on its shared definition record, the only place it is
     /// kept. An agent with no shared record can't be handed over, and that is an error.
     pub fn agent_handover_set(&self, id: &str, mark: Option<&crate::registry::Handover>) -> Result<(), StoreError> {
@@ -623,6 +643,26 @@ mod tests {
 
     fn seat(role: &str) -> crate::registry::AgentSeat {
         crate::registry::AgentSeat { role: role.to_string(), qualifier: Some("product".into()), set_at_ms: 5, ..Default::default() }
+    }
+
+    /// A build that does not know a role (an older one, given "foreman") keeps it: a definition save and a content
+    /// write leave the seat, role and all, as they found it.
+    #[test]
+    fn a_seat_with_a_role_this_build_does_not_know_survives_its_writes() {
+        let store = Store::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        store.set_def_registry(Arc::new(DefinitionStore::open(tmp.path().join("definitions")).unwrap()));
+        let mut def = local_def("agent-1", "Seated");
+        store.agent_def_insert(&mut def).unwrap();
+        store.agent_seat_set("agent-1", Some(&seat("a-newer-role"))).unwrap();
+
+        let mut edited = store.agent_def_list().unwrap().into_iter().find(|d| d.id == "agent-1").unwrap();
+        edited.name = "Renamed".into();
+        assert!(store.agent_def_update(&mut edited).unwrap());
+        store
+            .agent_content_set(&AgentContent { agent_id: "agent-1".into(), content_type: "ui:zoom".into(), content: "1.2".into(), updated_at: 2 })
+            .unwrap();
+        assert_eq!(store.agent_seat_get("agent-1"), Some(seat("a-newer-role")));
     }
 
     /// The seat lives on the shared record: `agent_def_list`'s overlay reads

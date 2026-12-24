@@ -406,6 +406,15 @@ fn target_of(state: &AppState, to: &str) -> (String, String) {
     }
 }
 
+/// Gives a cron trigger that names no zone the person's (`person_zone`: UTC unless their page said one).
+fn name_the_zone(definition: &mut Value) {
+    let trigger = &mut definition["trigger"];
+    let unnamed = trigger["tz"].as_str().is_none_or(|tz| tz.trim().is_empty());
+    if trigger["kind"] == jobs::definition::trigger_kind::CRON && unnamed {
+        trigger["tz"] = json!(crate::backend::person_zone::schedule_zone_name());
+    }
+}
+
 /// The definition the cron shape describes: a `cron` trigger in `tz` and a
 /// `message` action to the target.
 fn legacy_definition(req: &CronCreateRequest, check: Check) -> Result<JobDefinition, String> {
@@ -424,7 +433,7 @@ fn legacy_definition(req: &CronCreateRequest, check: Check) -> Result<JobDefinit
     let mut def = json!({
         "jobVersion": jobs::definition::JOB_VERSION,
         "name": req.name,
-        "trigger": { "kind": "cron", "cron": req.expression, "tz": req.tz.as_deref().unwrap_or("UTC") },
+        "trigger": { "kind": "cron", "cron": req.expression, "tz": req.tz },
         "action": { "kind": "message", "to": to, "brief": req.prompt },
         "policy": policy,
     });
@@ -433,6 +442,7 @@ fn legacy_definition(req: &CronCreateRequest, check: Check) -> Result<JobDefinit
             def[key] = v.clone();
         }
     }
+    name_the_zone(&mut def);
     jobs::from_template::apply(&mut def, None)?;
     JobDefinition::parse(&def, check)
 }
@@ -501,6 +511,9 @@ fn parse_create_definition(
         None => {
             let mut body = body.clone();
             jobs::from_template::apply(&mut body, None)?;
+            if body["trigger"].is_object() {
+                name_the_zone(&mut body);
+            }
             JobDefinition::parse(&body, check)?
         }
     };
@@ -1229,9 +1242,24 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         state.cron_scheduler.schedule_job(&edited);
     } else {
         state.cron_scheduler.cancel_job(id);
+        end_waiting_if_turned_off(state, &job, fields);
     }
     publish_cron_changed(state);
     (StatusCode::OK, Json(json!({"ok": true, "enabled": edited.enabled, "job": to_view(&edited), "notes": notes})))
+}
+
+/// End what a paused one-time job still has waiting to be sent.
+pub(crate) fn end_waiting_on_pause(state: &AppState, job: &CronJob) {
+    if let Some(ledger) = state.cron_scheduler.runs() {
+        ledger.end_waiting_on_pause(job);
+    }
+}
+
+/// An edit that turns a job off, or says off, is a pause; one that leaves a spent one-time job off is not.
+fn end_waiting_if_turned_off(state: &AppState, before: &CronJob, fields: &serde_json::Map<String, Value>) {
+    if before.enabled || fields.contains_key("enabled") {
+        end_waiting_on_pause(state, before);
+    }
 }
 
 /// Pause or resume job `id`.
@@ -1285,6 +1313,9 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     } else {
         state.cron_scheduler.cancel_job(id);
+        if let Some(job) = &current {
+            end_waiting_on_pause(state, job);
+        }
     }
     publish_cron_changed(state);
 

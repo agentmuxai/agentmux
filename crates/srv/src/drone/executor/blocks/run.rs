@@ -21,8 +21,8 @@
 //!                stops the step before it starts.
 //!   * `cwd`      optional, a directory inside the container.
 //!   * `image`    optional, the container image; this AgentMux's base image when absent.
-//!   * `where`    `"container"` (the default). `"host"` is refused: it needs a named allowance that
-//!                this build has no way to give.
+//!   * `where`    `"container"` (the default) or `"host"`: a step on this computer, which has its own, narrower settings
+//!                and runs only once the person has let that exact command run (`run_host`).
 //!   * `ok_exit_codes`  optional, the exit codes that are not a failure (`[0]` when absent).
 //!   * `timeout_seconds`  how long it may run: 5 minutes when absent, at most 60 minutes.
 //!
@@ -33,7 +33,7 @@
 //!
 //! **A secret is only ever in `env`, never in argv** (argv is visible to other processes). Its value is never in the graph,
 //! the run's state, a checkpoint, the Jobs row or the Vault's Activity (which name the entry). The output has the value
-//! taken out before anything keeps it, but **that hides accidental prints and nothing more**: a command can encode a value
+//! taken out before it is cut and before anything keeps it, but **that hides accidental prints and nothing more**: a command can encode a value
 //! past any filter. What protects the value is the grant: the entries the step names, for that one run.
 //!
 //! The container has no network, no host folders but the `mounts`, a read-only root, no capabilities and limits on
@@ -47,7 +47,8 @@
 use serde_json::{json, Value};
 
 use crate::backend::container::image::{resolve_container_image, DEFAULT_AGENT_IMAGE};
-use crate::backend::container::oneshot::{OneShot, OneShotOutcome};
+use crate::backend::container::oneshot::{OneShot, OneShotOutcome, OUTPUT_CAP};
+use crate::backend::vault::scrub::Scrubber;
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
 
@@ -94,7 +95,8 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
     }
     match data.get("where").and_then(Value::as_str).map(str::trim) {
         None | Some("") | Some("container") => {}
-        Some("host") => return Err("run block: `where: host` needs a named allowance that this build can't give yet; use `where: container`".to_string()),
+        // A step on this computer is `run_host`'s: never composed for a container.
+        Some("host") => return Err("run block: a step on this computer is not a container step".to_string()),
         Some(other) => return Err(format!("run block: `where` is `container` or `host`, not `{other}`")),
     }
     let command: Vec<String> = data
@@ -171,6 +173,9 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
 
 /// The block is set rightly. Called when a graph is checked.
 pub fn check(node: &FlowNode) -> Result<(), String> {
+    if super::run_host::is_host(node) {
+        return super::run_host::parse(node).map(|_| ());
+    }
     parse(node).map(|_| ())
 }
 
@@ -203,6 +208,9 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
 }
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
+    if super::run_host::is_host(node) {
+        return super::run_host::run(node, scope).await;
+    }
     let (mut one, ok_codes) = compose(node, scope)?;
     let state = crate::drone::host::state()?;
     let spec = parse(node)?;
@@ -215,11 +223,11 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let (secrets, scrubber) = secrets_for(&state, node, scope, &one.argv[0]).await?;
     one.env.extend(secrets);
     let manager = state.container_manager.get_or_explain().await.map_err(|e| format!("run block: {e}"))?;
-    let mut outcome = manager.run_oneshot(&one).await.map_err(|e| format!("run block: {e}"))?;
+    // Read past the limit by the longest thing looked for, so a value at the limit is whole when it is looked for.
+    let keep = OUTPUT_CAP + scrubber.as_ref().map_or(0, Scrubber::longest);
+    let mut outcome = manager.run_oneshot_keeping(&one, keep).await.map_err(|e| format!("run block: {e}"))?;
     if let Some(scrubber) = scrubber {
-        // Hides what a command prints by accident; it does not make a leak impossible (see the module comment).
-        outcome.stdout = scrubber.scrub(&outcome.stdout).into_owned();
-        outcome.stderr = scrubber.scrub(&outcome.stderr).into_owned();
+        hide(&mut outcome, &scrubber);
     }
     outcome_of(&outcome, &ok_codes)
 }
@@ -230,7 +238,7 @@ async fn secrets_for(
     node: &FlowNode,
     scope: &ExecutionScope,
     program: &str,
-) -> Result<(Vec<(String, String)>, Option<crate::backend::vault::scrub::Scrubber>), String> {
+) -> Result<(Vec<(String, String)>, Option<Scrubber>), String> {
     let wanted = parse(node)?.secrets;
     if wanted.is_empty() {
         return Ok((Vec::new(), None));
@@ -242,7 +250,17 @@ async fn secrets_for(
         keep.push((entry.clone(), got.value.to_string()));
         env.push((name.clone(), got.value.to_string()));
     }
-    Ok((env, Some(crate::backend::vault::scrub::Scrubber::new(&keep))))
+    Ok((env, Some(Scrubber::new(&keep))))
+}
+
+/// The output as the step keeps it: the Vault values taken out, then cut to [`OUTPUT_CAP`]. This hides what a command
+/// prints by accident; it does not make a leak impossible (see the module comment).
+fn hide(outcome: &mut OneShotOutcome, scrubber: &Scrubber) {
+    for text in [&mut outcome.stdout, &mut outcome.stderr] {
+        let (kept, cut) = scrubber.scrub_to(text, OUTPUT_CAP);
+        *text = kept;
+        outcome.truncated |= cut;
+    }
 }
 
 /// What the command came to, as the block's output; a code that is not an ok one fails the block.

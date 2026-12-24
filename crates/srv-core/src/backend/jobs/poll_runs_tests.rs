@@ -171,6 +171,34 @@ async fn include_existing_runs_for_what_is_there_and_a_flood_is_taken_a_few_at_a
     until_runs(&rig, "j-all", 25).await;
 }
 
+/// An item that the overlap policy refuses is not used up: the next look offers it again, and the ones after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_was_refused_is_offered_again() {
+    let rig = rig();
+    let open: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (sink, ledger) = (open.clone(), rig.ledger.clone());
+    // Each run stays open until the test ends it.
+    rig.sched.install_actions(Arc::new(move |_, run_id| {
+        sink.lock().unwrap().push(run_id.clone());
+        ledger.drone_attached(&run_id, &format!("dr-{run_id}"), &Value::Null, agentmux_common::time::now_ms());
+        Box::pin(async { ActionOutcome::Drone })
+    }));
+    let job = poll_job(&rig, "j-refused", json!({ "query": "tasks", "every_minutes": 1 }));
+    let answer = Arc::new(Mutex::new(tasks(&[])));
+    let check = fake(&answer, &Arc::default());
+    let all = [job];
+    let t0 = agentmux_common::time::now_ms();
+    let mut state = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut state, t0).await, 0);
+    *answer.lock().unwrap() = tasks(&[3, 4, 5]);
+    for look in 1..=3 {
+        assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut state, t0 + look * MIN).await, 1, "look {look}");
+        let run = open.lock().unwrap().last().cloned().unwrap();
+        rig.ledger.drone_finished(&run, true, &Default::default(), "");
+    }
+    assert_eq!(open.lock().unwrap().len(), 3, "one run for each item");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_that_fails_is_skipped_and_an_edited_question_starts_from_what_is_there() {
     let rig = rig();
@@ -228,8 +256,92 @@ async fn the_first_look_is_remembered_past_the_weeks_sweep_of_event_ids() {
     }
     let sweep_at = t0 + 8 * 24 * 60 * MIN;
     rig.store.job_events_forget_before(sweep_at - KEEP_MS).unwrap();
+    poll::poll_due(&rig.sched, &all, &check, &mut PollState::default(), sweep_at).await;
     assert!(!rig.store.job_event_claim("j-marker", &marker, "", sweep_at).unwrap(), "the marker went through the sweep");
     assert_eq!(rig.store.job_events_since("j-marker", 0).unwrap(), 0, "and it is not a run the job admitted");
+}
+
+/// What a job has handled stays handled for as long as it is on the list, so a restart weeks later starts nothing again.
+/// An id that left the list is forgotten by the job's own looks, a week after the last that found it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_still_on_the_list_is_not_new_again_after_the_weeks_sweep_and_a_restart() {
+    use crate::backend::storage::job_events::KEEP_MS;
+    let day = 24 * 60 * MIN;
+    let rig = rig();
+    allow_runs(&rig);
+    // One job took note of the first list, the other ran for it: both have to remember it.
+    let noted = poll_job(&rig, "j-noted", json!({ "query": "tasks", "every_minutes": 5 }));
+    let ran = poll_job(&rig, "j-ran", json!({ "query": "tasks", "every_minutes": 5, "include_existing": true }));
+    let answer = Arc::new(Mutex::new(tasks(&[1, 2, 9])));
+    let check = fake(&answer, &Arc::default());
+    let all = [noted, ran];
+    let t0 = agentmux_common::time::now_ms();
+    let mut before = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut before, t0).await, 3, "only the job that runs for what is there");
+    until_runs(&rig, "j-ran", 3).await;
+    *answer.lock().unwrap() = tasks(&[1, 2]);
+    for at in [3, 6, 8] {
+        assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut before, t0 + at * day).await, 0);
+    }
+    rig.store.job_events_forget_before(t0 + 8 * day - KEEP_MS).unwrap();
+
+    let mut after = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut after, t0 + 8 * day + 5 * MIN).await, 0, "nothing on the list is new");
+    assert!(rig.store.job_event_claim("j-ran", "poll:tasks:9", "", t0 + 8 * day).unwrap(), "what left the list a week ago is forgotten");
+}
+
+/// AgentMux was off for longer than the ids are kept. The first poll job to find something new forgets old ids on the way,
+/// and must not take what the jobs after it, which have not looked yet, still know.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_jobs_new_item_after_ten_days_off_does_not_make_another_job_forget_its_list() {
+    let rig = rig();
+    allow_runs(&rig);
+    let first = poll_job(&rig, "j-first", json!({ "query": "tasks", "every_minutes": 5, "state": "todo", "include_existing": true }));
+    let ran = poll_job(&rig, "j-ran", json!({ "query": "tasks", "every_minutes": 5, "state": "done", "include_existing": true }));
+    let noted = poll_job(&rig, "j-noted", json!({ "query": "tasks", "every_minutes": 5, "state": "review" }));
+    let now = agentmux_common::time::now_ms();
+    let last_look = now - 10 * 24 * 60 * MIN;
+    for id in ["poll:tasks:1", "poll:tasks:2"] {
+        assert!(rig.store.job_event_claim("j-ran", id, "run-then", last_look).unwrap());
+    }
+    let marker = poll::marker_of_for_test(&noted).unwrap();
+    assert!(rig.store.job_event_claim_baseline("j-noted", &marker, &["poll:tasks:1".to_string()], last_look).unwrap());
+
+    // The first job finds task 3; the list of the second is as it was; the third has one task more than it took note of.
+    let check: Check = Arc::new(|ask| {
+        let list = match ask["state"].as_str() {
+            Some("todo") => tasks(&[3]),
+            Some("done") => tasks(&[1, 2]),
+            _ => tasks(&[1, 4]),
+        };
+        Box::pin(async move { Ok(list) })
+    });
+    let started = poll::poll_due(&rig.sched, &[first, ran, noted], &check, &mut PollState::default(), now).await;
+    until_runs(&rig, "j-first", 1).await;
+    until_runs(&rig, "j-noted", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!((rig.runs("j-first").len(), rig.runs("j-ran").len(), rig.runs("j-noted").len()), (1, 0, 1), "one for task 3, none again, one for task 4");
+    assert_eq!(started, 2);
+}
+
+/// The ids of a job that is gone go with the week's sweep; those of a job that is only switched off wait for its next look.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_poll_jobs_ids_are_forgotten_and_a_switched_off_ones_are_kept() {
+    let rig = rig();
+    allow_runs(&rig);
+    let first = poll_job(&rig, "j-first", json!({ "query": "tasks", "every_minutes": 5, "include_existing": true }));
+    poll_job(&rig, "j-off", json!({ "query": "tasks", "every_minutes": 5 }));
+    poll_job(&rig, "j-gone", json!({ "query": "tasks", "every_minutes": 5 }));
+    let now = agentmux_common::time::now_ms();
+    for job in ["j-off", "j-gone"] {
+        assert!(rig.store.job_event_claim(job, "poll:tasks:1", "", now - 10 * 24 * 60 * MIN).unwrap());
+    }
+    assert!(rig.store.cron_delete("j-gone").unwrap());
+
+    let check = fake(&Arc::new(Mutex::new(tasks(&[3]))), &Arc::default());
+    assert_eq!(poll::poll_due(&rig.sched, &[first], &check, &mut PollState::default(), now).await, 1, "a new event sweeps");
+    assert!(!rig.store.job_event_claim("j-off", "poll:tasks:1", "", now).unwrap(), "still known");
+    assert!(rig.store.job_event_claim("j-gone", "poll:tasks:1", "", now).unwrap(), "forgotten");
 }
 
 /// A poll of a site outside AgentMux: written out, https, asked at most every few minutes, with no key of the call's own.

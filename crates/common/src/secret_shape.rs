@@ -22,6 +22,17 @@ fn is_access_key_id(t: &str) -> bool {
     t.len() == 20 && (t.starts_with("AKIA") || t.starts_with("ASIA")) && t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// Whether `text` holds a key by what it says it is, not by its shape alone: a PEM header, a cloud access key id, or a
+/// word that starts with a known key prefix. [`has_key_shape`] is this and the one-time shape.
+pub fn has_known_key(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("-----begin")
+        || text.split_whitespace().any(|t| {
+            let t = t.trim_matches(|c: char| !c.is_alphanumeric());
+            let lower = t.to_ascii_lowercase();
+            is_access_key_id(t) || (t.len() >= 12 && KEY_PREFIXES.iter().any(|p| lower.starts_with(p)))
+        })
+}
+
 /// Whether `text` holds something shaped like a secret: what a page shows once, a key with a known prefix, an
 /// access key id or a PEM header.
 pub fn has_key_shape(text: &str) -> bool {

@@ -322,7 +322,8 @@ fn sticky_password_logins_are_joined_to_their_accounts_and_groups() {
     let login = find(&i, "Example");
     assert_eq!((login.parts["password"].as_str(), login.fields["username"].as_str(), login.fields["site"].as_str()), (" pw & 1 ", "bob", "https://example.test/login"));
     assert_eq!(login.tags, ["Work/Servers"]);
-    assert_eq!(text_of(&i, "Example (notes)"), "first\nsecond");
+    // The second line starts lowercase, so the note also keeps the text as the export wrote it.
+    assert_eq!(text_of(&i, "Example (notes)"), "first\nsecond\n\nAs the export wrote it (each /n above was read as a line break):\nfirst/nsecond");
     assert_eq!(find(&i, "amy.test").parts["password"], "s3cret", "a login whose account has no title is named for its address");
     assert!(!i.entries.iter().any(|e| e.fields.get("username").is_some_and(|u| u == "nobody")), "a login with no id is left out");
     assert!(i.skipped.iter().any(|(l, why)| l == "empty" && why.contains("no password")), "{:?}", i.skipped);

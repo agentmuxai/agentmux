@@ -325,6 +325,16 @@ impl Store {
 }
 
 #[cfg(test)]
+impl Store {
+    /// Every later insert into the waiting table fails, as a full or broken disk would make it.
+    pub(crate) fn jekt_waiting_refuse_inserts(&self) {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn).unwrap();
+        conn.execute_batch("CREATE TRIGGER refuse_jekt_waiting BEFORE INSERT ON db_jekt_waiting BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;").unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -25,6 +25,8 @@ use zeroize::Zeroizing;
 
 use super::{ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE};
 
+pub(crate) mod remove;
+
 /// Folder under the AgentMux root that holds one staging folder per container.
 pub(crate) const STAGING_ROOT: &str = "container-credentials";
 const META_FILE: &str = "meta.json";
@@ -681,6 +683,11 @@ impl SecurityCli {
     fn run(args: &[&str], stdin: Option<&str>) -> Result<(i32, Zeroizing<String>), String> {
         use std::io::{Read as _, Write as _};
         use std::process::{Command, Stdio};
+        // A test finds no login in the person's Keychain and puts none there.
+        #[cfg(any(test, feature = "test-support"))]
+        if !crate::identity::secret_store::stand_in::real_is_asked_for() {
+            return if args.first() == Some(&"find-generic-password") { Ok((44, Zeroizing::default())) } else { Err("a test doesn't change the login Keychain".to_string()) };
+        }
         let mut command = Command::new("/usr/bin/security");
         command
             .args(args)

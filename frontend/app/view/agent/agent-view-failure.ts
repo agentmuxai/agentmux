@@ -17,10 +17,12 @@ import type { useSending } from "./agent-view-sending";
 import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
+import { refusedSendOf } from "./failure/refused-send";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
-import { lastUserMessage, useOfflineInput } from "./offline/useOfflineInput";
+import { ownSendOf } from "./offline/own-send";
+import { retryMessage, useOfflineInput } from "./offline/useOfflineInput";
 import { createSpendCards } from "./spend-stopped";
 import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
 
@@ -39,10 +41,13 @@ export function useFailureHandling(p: {
     const { status, loginStatus } = turn;
     const { commands } = p.sending;
 
-    // The failure row's Retry: re-send the last user message with its attachments. With none (the agent failed
-    // on its first launch) relaunch the agent, rather than dismissing the row silently (spec §5.1).
+    // The failure row's Retry: re-send the message that started the failed turn, with its attachments, when this window
+    // sent it, and ask the agent to go on otherwise (`retryMessage`; an older message is never sent again). With none (the
+    // agent failed on its first launch) relaunch the agent, rather than dismissing the row silently (spec §5.1).
     const retryLastTurn = () => {
-        const last = lastUserMessage(p.shown.getDocument());
+        const unsent = refusedSendOf(model.blockId); // Refused, so never in the conversation: it goes first, as new.
+        if (unsent) return void commands.sendWithState(unsent.text, unsent.attachments, unsent.system);
+        const last = retryMessage(p.shown.getDocument(), ownSendOf(model.blockId));
         if (last) {
             // The conversation holds it from the first send: a retry delivers it again but adds no second copy.
             void commands.sendWithState(last.text, last.attachments, last.system, true);
@@ -103,7 +108,7 @@ export function useFailureHandling(p: {
         // Retry now on a tracked network failure goes through the same guarded recovery as the
         // failure row's Retry (offline/failed-turn.ts), not a bare re-send.
         recovery: offline.recovery,
-        onStop: commands.stopAgent,
+        onStop: commands.stopRetrying,
         log,
     });
 

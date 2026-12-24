@@ -81,6 +81,7 @@ pub const ALWAYS: &[&str] = &[
     "assistantact",
     "assistantmint",
     "assistantscopes",
+    "attachments.clean-up-sent-files",
     "attachments.copy-to-workdir",
     "attachments.ingest",
     "auth.cancel",
@@ -214,7 +215,6 @@ pub const ALWAYS: &[&str] = &[
     "people.revoke",
     "people.split",
     "pins.adopt",
-    "pins.ask.answer",
     "pins.forget",
     "provider.ensureauthdir",
     "remoteadd",
@@ -286,6 +286,7 @@ pub const ALWAYS: &[&str] = &[
     "upsertidentityaccount",
     "upsertmemory",
     "upsertsystemmemory",
+    "vault.deepseek_key",
     "viewer.can-send",
     "viewer.pair-start",
     "viewer.revoke",
@@ -372,6 +373,7 @@ pub const UNLESS_OPERATOR: &[&str] = &[
     "pane.moveTabs",
     "pane.open",
     "pane.removeTab",
+    "person.timezone",
     "presence.publish-now",
     "record.page",
     "remotepane.close",
@@ -436,6 +438,7 @@ pub const READ_ONLY: &[&str] = &[
     "app_skills.here",
     "assistantactivity",
     "attachments.info",
+    "attachments.sent-files",
     "audit.query",
     "auth.poll",
     "away.pairings",
@@ -519,6 +522,7 @@ pub const READ_ONLY: &[&str] = &[
     "gpu.sample",
     "history.agent_sessions",
     "history.agents",
+    "history.entry_location",
     "history.locate",
     "history.usage",
     "host.facts",
@@ -577,7 +581,6 @@ pub const READ_ONLY: &[&str] = &[
     "people.get",
     "people.list",
     "people.shared",
-    "pins.asks",
     "pins.list",
     "presence.status",
     "providers.models",
@@ -644,6 +647,10 @@ const WRITES_ONLY_WITH: &[(&str, &str)] = &[("agentlastruntime", "runtime")];
 
 /// Whether this request, of a command that can write, only reads.
 pub fn is_a_read(command: &str, data: &serde_json::Value) -> bool {
+    // Reading back which keys are waited for writes nothing; saving and declining are the operations recorded.
+    if command == crate::backend::rpc_types::COMMAND_VAULT_DEEPSEEK_KEY {
+        return data.get("op").and_then(serde_json::Value::as_str) == Some("request");
+    }
     WRITES_ONLY_WITH
         .iter()
         .any(|(c, field)| *c == command && data.get(*field).map_or(true, serde_json::Value::is_null))

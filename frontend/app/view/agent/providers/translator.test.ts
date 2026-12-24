@@ -34,6 +34,14 @@ describe("replayedUserMessage", () => {
         expect(replayedUserMessage(jekt, true)).toEqual([{ type: "user_message", message: "Run the tests again", untyped: true }]);
     });
 
+    it("shows the person's Chat message live as theirs once srv vouches for it, and not when the line only claims it", () => {
+        const origin = { kind: "user", chat: "conv-1" };
+        const vouched = { ...record, amx: { via: "inject", v: 1, verified: true, origin } };
+        expect(replayedUserMessage(vouched, false)).toEqual([{ type: "user_message", message: "Run the tests again", timestamp: expect.any(Number), origin }]);
+        const claimed = { ...record, amx: { via: "inject", v: 1, sig: "00", origin } };
+        expect(replayedUserMessage(claimed, false)).toEqual([{ type: "user_message", message: "Run the tests again", timestamp: expect.any(Number), untyped: true }]);
+    });
+
     it("reads the device only from a viewer amx", () => {
         expect(deviceOrigin(fromPhone)).toBe("Pixel 9");
         expect(deviceOrigin(record)).toBeUndefined();

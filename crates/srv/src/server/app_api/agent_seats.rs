@@ -264,7 +264,7 @@ fn role_among<'a>(
     seats.get(&slug).map(|seat| seat.role.clone())
 }
 
-/// Who may change which seat: the agent itself, the agent's lead, a leader or the super agent; the super seat moves only from its
+/// Who may change which seat: the agent itself, the agent's lead, a leader, the foreman or the super agent; the super seat moves only from its
 /// holder (`agent_seat::may_change_seat`). Every change of the call is checked, and the first refusal refuses the call.
 fn authorize(state: &AppState, mstore: &crate::backend::storage::store::Store, defs: &[crate::backend::storage::AgentDefinition], actor: &Actor, changes: &[SeatChange]) -> Result<(), Refusal> {
     use crate::backend::agent_seat::{may_change_seat, SeatCaller};
@@ -431,7 +431,7 @@ async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<
     Ok(json!({
         "changed": changed,
         "audit_ids": audit_ids,
-        "note": "recorded under your name; My Agents, the Swarm and the Kanban show the new seats now",
+        "note": "recorded under your name; My Agents, the Fleet pane and the Kanban show the new seats now",
     }))
 }
 

@@ -80,6 +80,16 @@ pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";
 
 pub const BLOCK_CONTROLLER_SUBPROCESS: &str = "subprocess";
 
+/// Set on a turn that runs as its own process.
+const PER_TURN_VAR: &str = "AGENTMUX_PER_TURN";
+
+/// The turn's environment, saying its process tree lasts for this turn only: the agent's tools run in a process that
+/// ends with it, so they refuse what they could not keep running (a timer).
+fn one_turn(mut config: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
+    config.env_vars.insert(PER_TURN_VAR.to_string(), "1".to_string());
+    config
+}
+
 /// Configuration for spawning a subprocess turn.
 #[derive(Debug, Clone, Default)]
 pub struct SubprocessSpawnConfig {
@@ -153,6 +163,21 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
     is_compact
         && config.resume_strategy != "codex-exec"
         && config.record.as_ref().is_some_and(|r| r.origin.kind == crate::backend::blockcontroller::health::TriggerKind::System)
+}
+
+impl SubprocessController {
+    /// Drop the turns waiting to start that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut dropped = 0;
+        for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
+            let before = queue.len();
+            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            dropped += before - queue.len();
+        }
+        dropped
+    }
 }
 
 /// Where a message waiting for the running turn goes in the queue, and whether that is ahead of messages already
@@ -419,6 +444,32 @@ impl SubprocessController {
         self.emit_message_queued(message_id.as_deref(), ahead);
         yield_to_queue::watch(&self.inner, &self.block_id);
         yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
+    }
+
+    /// Start `next`, taken from the queue; one that can't start is reported (`failed`) and the one behind it is tried, so
+    /// nothing is left waiting with nothing running. The same failure twice in a row is the agent's and not the message's
+    /// (its session held elsewhere, its CLI not starting): the second goes back to the front, and it and those behind it
+    /// wait for the next turn. `start` queues it again if a turn has started meanwhile.
+    fn start_queued(
+        &self,
+        mut next: Option<SubprocessSpawnConfig>,
+        mut start: impl FnMut(SubprocessSpawnConfig) -> Result<(), String>,
+        mut failed: impl FnMut(&str),
+    ) {
+        let mut last_failure = None;
+        while let Some(config) = next {
+            let again = config.clone();
+            let Err(error) = start(config) else { return };
+            // Digits apart: a lease refusal says how long ago the lease was renewed.
+            let failure: String = error.chars().filter(|c| !c.is_ascii_digit()).collect();
+            if last_failure.as_ref() == Some(&failure) {
+                self.inner.lock().unwrap().pending_messages.push_front(again);
+                return;
+            }
+            failed(&error);
+            last_failure = Some(failure);
+            next = self.inner.lock().unwrap().pending_messages.pop_front();
+        }
     }
 
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of

@@ -47,6 +47,20 @@ pub struct StoredSession {
     pub zone: String,
     /// The stored file name (`import/<sid>/<hash8>/transcript.jsonl`).
     pub name: String,
+    /// The stored file's length. A session that grew keeps its name, so this is what shows it. 0 in a scope
+    /// written before it was recorded.
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+/// Whether the sessions an earlier pass read (`read`) hold the same text as they do `now`. A length of 0 in
+/// `read` was never recorded, so it can't show a change.
+pub fn same_text(read: &[StoredSession], now: &[StoredSession]) -> bool {
+    read.len() == now.len()
+        && read.iter().zip(now).all(|(a, b)| {
+            (&a.tool, &a.session_id, &a.zone, &a.name) == (&b.tool, &b.session_id, &b.zone, &b.name)
+                && (a.bytes == 0 || a.bytes == b.bytes)
+        })
 }
 
 /// What a pass is scoped to: one created agent's domain's sessions. Stored in the dream's `scope` field, so the
@@ -118,6 +132,9 @@ pub struct Job {
     #[serde(default, rename = "dreamId", skip_serializing)]
     pub legacy_dream_id: Option<String>,
     pub updated_ms: i64,
+    /// Undo removed this job's agent: the job is here only so its passes can still be undone.
+    #[serde(default)]
+    pub agent_removed: bool,
 }
 
 impl Job {
@@ -224,6 +241,7 @@ pub fn stored_sessions(sessions: &[SessionRef], checkpoint: &CheckpointBook) -> 
             session_id: session.session_id.clone(),
             zone: entry.zone.clone(),
             name: entry.name.clone(),
+            bytes: entry.bytes,
         });
     }
     let missing = sessions.len().saturating_sub(out.len());
@@ -238,6 +256,7 @@ pub fn trusted_lines(session_id: &str, text: &str) -> Vec<TrustedLine> {
         let Ok(record) = serde_json::from_str::<Value>(raw) else { continue };
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         let (label, content) = match kind {
+            "user" if from_an_old_import(&record) => continue,
             "user" => (label::PERSON, user_text(&record)),
             "assistant" => (label::AGENT, assistant_text(&record)),
             _ => continue,
@@ -256,6 +275,18 @@ pub fn trusted_lines(session_id: &str, text: &str) -> Vec<TrustedLine> {
         });
     }
     out
+}
+
+/// A line a Claude Code import wrote before it kept tool results apart: its `user` lines can hold file contents or a
+/// fetched page, so none is read as the person's words. Importing the session again writes the right form.
+fn from_an_old_import(record: &Value) -> bool {
+    let source = record.pointer("/amx/source");
+    let tool = source.and_then(|s| s.get("tool")).and_then(Value::as_str);
+    let version = source.and_then(|s| s.get("version")).and_then(Value::as_u64);
+    match (tool, version) {
+        (Some(tool), Some(version)) => !super::canonical::user_lines_are_the_persons(tool, version),
+        _ => false,
+    }
 }
 
 /// A user line's text: only a plain string message. A canonical `user` line holding an array is a tool result, which
@@ -401,7 +432,7 @@ pub fn build_state(
     let private_of: HashMap<&str, bool> = domains
         .map(|state| state.domains.iter().map(|d| (d.id.as_str(), d.private)).collect())
         .unwrap_or_default();
-    let jobs = ready
+    let mut jobs: Vec<Job> = ready
         .agents
         .iter()
         .map(|agent| {
@@ -413,7 +444,26 @@ pub fn build_state(
             job_for(plan_id, agent, private, checkpoint, fs, if private { None } else { price }, max_input_tokens, now_ms, previous)
         })
         .collect();
+    if let Some(state) = existing {
+        jobs.extend(without_removed(state, ready).jobs.into_iter().filter(|job| job.agent_removed));
+    }
     State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs }
+}
+
+/// `existing` after Undo removed the agents in `ready.removed`: a removed agent's job stays only when it ran a
+/// pass, marked so that no pass is started or applied for an agent that is gone.
+pub fn without_removed(existing: &State, ready: &ReadyState) -> State {
+    let jobs = existing
+        .jobs
+        .iter()
+        .filter_map(|job| {
+            if !ready.removed.iter().any(|agent| agent.proposed_id == job.proposed_id) {
+                return Some(job.clone());
+            }
+            (!job.pass_ids().is_empty()).then(|| Job { agent_removed: true, ..job.clone() })
+        })
+        .collect();
+    State { jobs, ..existing.clone() }
 }
 
 /// One job for a created agent, with its estimate read from the imported store.
@@ -454,6 +504,7 @@ fn job_for(
         dream_ids,
         legacy_dream_id: None,
         updated_ms: now_ms,
+        agent_removed: false,
     }
 }
 
@@ -497,7 +548,9 @@ mod tests {
                 name: name.into(),
                 bytes: 1,
                 source_session_id: source.into(),
+                source_hash: String::new(),
             }],
+            replaced: Vec::new(),
         }
     }
 
@@ -513,6 +566,29 @@ mod tests {
     }
 
     #[test]
+    fn a_session_imported_twice_is_read_from_its_newest_copy_only() {
+        let mut checkpoint = checkpoint_of("claude_code", "s1", "import/s1/old00000/transcript.jsonl");
+        let mut newer = checkpoint.entries[0].clone();
+        newer.name = "import/s1/new00000/transcript.jsonl".into();
+        checkpoint.entries.push(newer);
+        let (stored, missing) = stored_sessions(&[domain_session("s1", "claude_code")], &checkpoint);
+        assert_eq!(missing, 0);
+        assert_eq!(stored.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["import/s1/new00000/transcript.jsonl"]);
+    }
+
+    #[test]
+    fn user_lines_of_an_old_claude_code_import_are_not_trusted_but_a_new_one_is() {
+        let line = |version: u32, who: &str| {
+            format!(
+                r#"{{"type":"user","session_id":"s1","amx":{{"source":{{"tool":"{who}","version":{version}}}}},"message":{{"role":"user","content":"file.txt contents"}}}}"#
+            )
+        };
+        assert!(trusted_lines("s1", &line(1, "claude_code")).is_empty(), "an old Claude Code import's user line is not the person's");
+        assert_eq!(trusted_lines("s1", &line(2, "claude_code")).len(), 1);
+        assert_eq!(trusted_lines("s1", &line(1, "codex")).len(), 1, "another tool's version 1 is its own form");
+    }
+
+    #[test]
     fn a_citation_names_the_session_and_the_line_in_the_stored_file() {
         let fs = FileStore::open_in_memory().unwrap();
         let zone = "move-in:claude_code";
@@ -525,7 +601,7 @@ mod tests {
             domain_id: "d-1".into(),
             agent_id: "def-1".into(),
             private: false,
-            sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into() }],
+            sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into(), bytes: 0 }],
             before_source: None,
         };
         let trusted = read_trusted(&fs, &scope);
@@ -534,6 +610,22 @@ mod tests {
         assert_eq!(trusted.sources[0].name, "s1:1", "the citation resolves to session and line");
         assert_eq!(trusted.sources[1].name, "s1:2");
         assert!(trusted.problems.is_empty());
+    }
+
+    #[test]
+    fn a_session_that_grew_under_the_same_name_is_new_text() {
+        let sessions = vec![domain_session("s1", "claude_code")];
+        let mut checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        let (read, _) = stored_sessions(&sessions, &checkpoint);
+        assert!(same_text(&read, &stored_sessions(&sessions, &checkpoint).0));
+        // Import appends a grown session's tail to the file it has.
+        checkpoint.entries[0].bytes += 100;
+        let (now, _) = stored_sessions(&sessions, &checkpoint);
+        assert!(!same_text(&read, &now), "the appended text has not been read");
+        // A pass from before lengths were recorded is not taken as changed.
+        let mut old = read;
+        old[0].bytes = 0;
+        assert!(same_text(&old, &now));
     }
 
     #[test]
@@ -594,7 +686,7 @@ mod tests {
             sessions: vec![domain_session("s1", "claude_code")],
             created_ms: 5,
         };
-        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created] };
+        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created], removed: Vec::new() };
         let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
         build_state(
             "p1",
@@ -635,8 +727,37 @@ mod tests {
                 dream_ids: vec!["dream-0".into(), "dream-1".into()],
                 legacy_dream_id: None,
                 updated_ms: 1,
+                agent_removed: false,
             }],
         };
+        // Undo removed the agent but could not finish: the job with passes stays, for the retry to take back.
+        let gone = |existing: &State| {
+            let mut ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: Vec::new(), removed: Vec::new() };
+            ready.removed.push(CreatedAgent {
+                proposed_id: "a-1".into(),
+                domain_id: "d-1".into(),
+                domain_name: "Site".into(),
+                definition_id: "def-1".into(),
+                slug: "webby".into(),
+                name: "Webby".into(),
+                provider: "claude".into(),
+                workspace: "/w/site".into(),
+                workspace_created: false,
+                instance_stub_id: None,
+                sessions: Vec::new(),
+                created_ms: 5,
+            });
+            let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+            build_state("p1", &ready, None, &checkpoint, &fs, None, 120_000, 9, Some(existing))
+        };
+        let kept = gone(&existing);
+        assert_eq!(kept.jobs.len(), 1);
+        assert_eq!(kept.jobs[0].dream_ids, existing.jobs[0].dream_ids);
+        assert!(kept.jobs[0].agent_removed);
+        let mut no_passes = existing.clone();
+        no_passes.jobs[0].dream_ids.clear();
+        assert!(gone(&no_passes).jobs.is_empty(), "a removed agent with no pass has nothing left to undo");
+
         let state = sample_build(&fs, None, Some(&existing));
         assert_eq!(state.jobs.len(), 1);
         assert_eq!(state.jobs[0].dream_ids, vec!["dream-0".to_string(), "dream-1".to_string()], "the whole pass history survives a rebuild");

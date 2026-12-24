@@ -90,7 +90,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
     let hostname = state.hostname.clone();
     let own_url = state.local_web_url.clone();
     let lan_discovery = state.lan_discovery.clone();
-    let http = state.http_client.clone();
+    let http = state.local_http_client.clone();
     let id_store = state.id_store.clone();
     // The response stays `Value`: the frontend models the snapshot with its own
     // types (swarm-remote.ts), which the stub keeps (generated-manifest.json `returns`).
@@ -383,7 +383,7 @@ fn refuse_spawn_gate(
     gate: &crate::identity::resolver::SpawnGateError,
 ) -> String {
     show_refused_spawn(state, block_id, &gate.to_string());
-    format!("identity spawn gate: {gate}")
+    gate.turn_error()
 }
 
 /// As `agentinput` does first: a harness other than Claude Code is not started on the host in a folder a

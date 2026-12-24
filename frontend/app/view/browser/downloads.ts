@@ -9,7 +9,7 @@
 
 import { formatBytes } from "@/util/format-bytes";
 
-export type DownloadState = "running" | "done" | "failed" | "cancelled";
+export type DownloadState = "running" | "done" | "failed" | "cancelled" | "interrupted";
 
 /** The host's `pane-download-update` payload (crates/cef/src/client/downloads.rs). */
 export type DownloadUpdate = {
@@ -109,6 +109,12 @@ export function dismissDownload(rows: DownloadRow[], key: string): DownloadRow[]
     return rows.filter((r) => r.key !== key);
 }
 
+/** Its page was closed, so the host stopped sending updates: no running row can finish now. */
+export function interruptDownloads(rows: DownloadRow[]): DownloadRow[] {
+    if (!rows.some((r) => r.state === "running")) return rows;
+    return rows.map((r) => (r.state === "running" ? { ...r, state: "interrupted" } : r));
+}
+
 /** The most past downloads the pane's Downloads menu keeps; the oldest go first. */
 export const PAST_MAX = 30;
 
@@ -153,6 +159,7 @@ export function shortName(name: string, max = MENU_NAME_MAX): string {
 export function pastStatus(row: DownloadRow): string {
     if (row.state === "done") return row.reason ?? (row.total > 0 ? formatBytes(row.total) : formatBytes(row.received));
     if (row.state === "cancelled") return "cancelled";
+    if (row.state === "interrupted") return "interrupted";
     return row.reason ?? "failed";
 }
 

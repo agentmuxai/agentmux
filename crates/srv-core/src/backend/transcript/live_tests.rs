@@ -26,7 +26,7 @@ impl Env {
     /// Append `lines` as one call, as the stdout reader does for each line the CLI writes.
     fn write(&self, broker: Option<&mps::Broker>, lines: &[String]) {
         let data = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
-        append_transcript(broker, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
+        append_transcript(broker, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), Some(ZONE), None);
     }
 
     fn text(&self, fs: &FileStore, zone: &str, name: &str) -> Option<String> {
@@ -237,7 +237,7 @@ fn a_cut_off_reply_of_a_writer_with_only_the_blocks_own_copy_is_recovered_from_i
     // and a defined agent's other writes (one shared copy) leave no second copy to recover from.
     let e = env("blk-10");
     let write = |l: String| append_transcript(None, "blk-10", format!("{l}
-").as_bytes(), Some(&e.fs), None, true, None);
+").as_bytes(), Some(&e.fs), None, Some(ZONE), None);
     for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "kept only in the block's copy")] {
         write(l);
     }
@@ -259,7 +259,7 @@ fn settling_a_zone_with_no_live_file_is_a_success() {
 fn a_write_without_an_agent_stream_is_not_split() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());
     let frag = start("m1");
-    append_transcript(None, "term-1", format!("{frag}\n").as_bytes(), Some(&fs), None, false, None);
+    append_transcript(None, "term-1", format!("{frag}\n").as_bytes(), Some(&fs), None, None, None);
     assert!(fs.read_file("term-1", LIVE_FILE).unwrap().is_none());
     assert!(String::from_utf8(fs.read_file("term-1", "output").unwrap().unwrap()).unwrap().contains("stream_event"));
 }
@@ -419,7 +419,7 @@ fn a_quick_launch_streams_block_copy_that_lacks_the_end_is_a_prefix_not_more_fra
     // Both copies are written the same; the block's store refuses a later fragment while the shared one takes it.
     let (fs, gfs) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(FileStore::open_in_memory().unwrap()));
     let (block_id, zone) = ("blk-ql-1", "agent:claude:current");
-    let w = |l: String| append_transcript(None, block_id, format!("{l}\n").as_bytes(), Some(&fs), Some((&gfs, zone)), true, None);
+    let w = |l: String| append_transcript(None, block_id, format!("{l}\n").as_bytes(), Some(&fs), Some((&gfs, zone)), Some(zone), None);
     for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "early ")] {
         w(l);
     }
@@ -451,4 +451,52 @@ fn a_kill_between_the_catch_up_and_the_deletion_does_not_replay_the_held_fragmen
     let out = e.output();
     assert!(out.contains("early held part"), "{out}");
     assert_eq!(out.matches("held part").count(), 1, "each fragment once: {out}");
+}
+
+/// A block that goes to another conversation: its record holds only its own lines.
+#[test]
+fn a_reply_in_progress_stays_with_the_conversation_it_belongs_to() {
+    const OTHER: &str = "agent:def-live-other:current";
+    let e = env("blk-zone-1");
+    e.write(None, &[user("go")]);
+    e.write(None, &[start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "part of the first reply")]);
+
+    let data = format!("{}\n", init());
+    append_transcript(None, &e.block, data.as_bytes(), Some(&e.fs), Some((&e.gfs, OTHER)), Some(OTHER), None);
+
+    let other = e.text(&e.gfs, OTHER, "output").unwrap_or_default();
+    assert_eq!(kinds(&other), vec!["system"], "only the second conversation's own line: {other}");
+    assert!(!other.contains("part of the first reply"));
+    assert!(e.live().contains("part of the first reply"), "the first conversation's live file stays for its own recovery");
+    forget(&e.block);
+}
+
+/// A reply cut off before an archive is in the archive only, not in the conversation that follows.
+#[test]
+fn an_archived_partial_reply_is_in_the_archive_only() {
+    let e = env("blk-zone-2");
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "cut before the archive")] {
+        e.write(None, &[l]);
+    }
+    let archived = crate::backend::agent_session::archive::archive_session_in(&e.fs, Some(&e.gfs), "def-live").unwrap().unwrap();
+    assert!(e.text(&e.gfs, &archived.0, "output").unwrap().contains("cut before the archive"));
+
+    e.write(None, &[init()]);
+
+    assert_eq!(kinds(&e.output()), vec!["system"], "{}", e.output());
+    forget(&e.block);
+}
+
+#[test]
+fn a_withheld_value_split_across_fragments_is_masked_in_a_cut_off_reply() {
+    let secret = "s3cret-split-across-deltas-93d";
+    crate::backend::transcript::withhold::hold("live-test", secret, None);
+    let e = env("blk-withheld");
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, &secret[..9]), text_delta(0, &secret[9..]), init()] {
+        e.write(None, &[l]);
+    }
+    let out = e.output();
+    crate::backend::transcript::withhold::release("live-test");
+    assert!(out.contains("interrupted") && !out.contains(secret), "{out}");
+    forget(&e.block);
 }

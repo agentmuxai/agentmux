@@ -98,7 +98,8 @@ pub enum AgentEvent {
     /// Final cost + token accounting. Emitted once per run, before
     /// `Done`.
     Cost {
-        cost_usd: f64,
+        /// `None` when the CLI did not say.
+        cost_usd: Option<f64>,
         tokens: TokenCounts,
     },
     /// Run completed successfully. `response` is the final assistant
@@ -180,7 +181,8 @@ pub struct AgentTurn {
 pub struct AgentRunResult {
     pub response: String,
     pub tokens: TokenCounts,
-    pub cost_usd: f64,
+    /// `None` when the CLI did not say.
+    pub cost_usd: Option<f64>,
     pub transcript: Vec<AgentTurn>,
     /// Terminal stream-json `result` frame when it reported an error
     /// (`is_error` / `error_*` subtype). Internal only — `#[serde(skip)]`
@@ -260,7 +262,7 @@ mod tests {
     #[test]
     fn agent_event_cost_shape() {
         let ev = AgentEvent::Cost {
-            cost_usd: 0.0123,
+            cost_usd: Some(0.0123),
             tokens: TokenCounts {
                 input: 100,
                 output: 50,
@@ -351,7 +353,7 @@ mod tests {
         let r = AgentRunResult {
             response: "hi".into(),
             tokens: TokenCounts::default(),
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             transcript: vec![],
             error_frame: None,
         };

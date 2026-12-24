@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+use agentmux_common::server_kind::VaultRequests;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -210,6 +211,31 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
     }
 }
 
+/// `key_reset_status`: what a reset of a lost Vault key would discard, or no offer while a key can be had.
+/// `key_reset`: the person's yes to discarding what that key sealed and making a new one.
+fn op_key_reset(state: &AppState, store: &Store, op: &str, body: &Value) -> OpResult {
+    if op == "key_reset_status" {
+        return Ok((json!({ "offer": vault::key_reset::offer(store, &state.mstore)? }), false));
+    }
+    let confirmed = body.get("confirmed").and_then(Value::as_bool) == Some(true);
+    const ACTION: &str = "reset the Vault key";
+    match vault::key_reset::reset(store, &state.mstore, confirmed) {
+        Ok(done) => {
+            let kept = done.kept_file.clone().unwrap_or_default();
+            vault::key_backup::record_activity(store, ACTION, &kept, "done");
+            // Nothing sealed is left that the new key can't open: clear the signing keys' refusal and drop the
+            // discarded agent tokens from the index.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!(done), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, ACTION, "", &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
 /// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
@@ -285,7 +311,8 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
             let name = if every { "Every agent".to_string() } else { defs.iter().find(|d| &d.id == who).map_or_else(|| "an agent that is gone".to_string(), |d| d.name.clone()) };
             // The person's "Always" for a sign-in the browser answers a prompt with, in this agent's own profile (A11).
             let profile = format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(who));
-            let always = !every && vault::shares::prompt_always(store, &row, who, &profile);
+            let slug = defs.iter().find(|d| &d.id == who).map_or("", |d| d.slug.as_str());
+            let always = !every && vault::shares::prompt_always(store, &row, (slug, who), &profile);
             json!({ "agent": who, "name": name, "uses": mine.len(), "last_used_ms": mine.iter().copied().max().unwrap_or(0), "always": always })
         })
         .collect();
@@ -321,7 +348,7 @@ fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), Str
         return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
     }
     let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
-    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+    Ok((json!({ "entries_deleted": stopped.entries_deleted, "entries_kept": stopped.entries_kept }), true))
 }
 
 /// The person allows a machine that asked to join a shared Vault (`sync_join_allow`). The person's own act, never an agent's.
@@ -343,7 +370,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "vault_delete" => {
-            vault::vaults::remove(store, &s("id"))?;
+            vault::vaults::remove_by_person(store, &s("id"))?;
             Ok((json!({}), true))
         }
         "move_entry" => {
@@ -403,7 +430,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "changes_seen_all" => {
-            vault::agent_changes::seen_all(store)?;
+            vault::agent_changes::seen_all(store, body.get("through").and_then(Value::as_i64).ok_or("seen all needs the newest change shown")?)?;
             Ok((json!({}), true))
         }
         "change_undo" => {
@@ -482,29 +509,26 @@ fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// The edit form's save. `opened_at` is the entry's `updated_at` as the form opened.
+fn op_update(store: &Store, body: Value) -> OpResult {
+    let opened_at = body.get("opened_at").and_then(Value::as_i64);
+    let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
+    vault::update_from_form(store, change, opened_at)?;
+    Ok((json!({}), true))
+}
+
 /// One operation of the pane's route, by name.
 fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     match op {
         "list" => op_list(state, store),
         "create" => op_create(store, body),
-        "update" => {
-            let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
-            vault::update(store, change)?;
-            Ok((json!({}), true))
-        }
+        "update" => op_update(store, body),
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
         "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
-        "pass" => {
-            let action = text_arg(&body, "action");
-            if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
-                return Err(shape_error("a pass"));
-            }
-            vault::pass::issue(&text_arg(&body, "id"), &text_arg(&body, "part"), &action);
-            Ok((json!({}), false))
-        }
+        "pass" => op_pass(&body),
         // The host's report on a copy, after it tried the clipboard.
         "record_copy" => {
             vault::record_copy(store, &text_arg(&body, "id"), &text_arg(&body, "part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
@@ -537,6 +561,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
         "agent_use_off" => {
             vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            super::vault_agent_grant::end_for_off_agent(state, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
             Ok((json!({}), true))
         }
         "agent_use_on" => {
@@ -556,6 +581,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
         "key_backup" => op_key_backup(store, &body),
         "key_restore" => op_key_restore(state, store, &body),
+        "key_reset_status" | "key_reset" => op_key_reset(state, store, op, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
@@ -581,6 +607,15 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
+}
+
+fn op_pass(body: &Value) -> OpResult {
+    let action = text_arg(body, "action");
+    if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
+        return Err(shape_error("a pass"));
+    }
+    vault::pass::issue(&text_arg(body, "id"), &text_arg(body, "part"), &action);
+    Ok((json!({}), false))
 }
 
 fn op_list(state: &AppState, store: &Store) -> OpResult {
@@ -691,6 +726,7 @@ fn op_grants(store: &Store) -> OpResult {
         .into_iter()
         .filter_map(|r| {
             let g = grants.remove(&r.id)?;
+            let g: Vec<String> = g.into_iter().map(vault::setting_key::shown_grant).collect();
             Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
         })
         .collect();
@@ -698,7 +734,7 @@ fn op_grants(store: &Store) -> OpResult {
 }
 
 fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
-    let (entry, origin) = (text_arg(body, "entry_id"), text_arg(body, "origin"));
+    let (entry, origin) = (text_arg(body, "entry_id"), vault::setting_key::stored_grant(&text_arg(body, "origin")));
     if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
         return Err("there is no such grant".into());
     }
@@ -937,6 +973,15 @@ pub(super) fn asking_agent(
     }
 }
 
+const NOBODY_CAN_GIVE_IT: &str =
+    "this kind of entry can't be given in a web workspace yet: ask the person to use the AgentMux desktop app";
+
+/// Whether a request could ever be answered here (`vault.requests`). Where only the page's one key can be given, an
+/// agent asking for anything else is told so at once instead of waiting for nobody.
+pub(super) fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
+    requests == VaultRequests::Any || super::vault_person_key::is_the_key(kind, label)
+}
+
 /// `POST /api/v1/vault/request`: ask the person for a new entry; answer when
 /// they save or dismiss it, or when the wait runs out (the request stays
 /// open in the Vault, and the agent finds the entry with `list` later).
@@ -990,6 +1035,9 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
     };
     if !found.is_empty() {
         return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
+    }
+    if !someone_can_give(agentmux_common::server_kind::caps().vault_requests, &body.kind, &label) {
+        return error(StatusCode::CONFLICT, NOBODY_CAN_GIVE_IT);
     }
     let req = requests::VaultRequest {
         vault: vault_id,

@@ -347,6 +347,21 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
         });
     });
 
+    it("drops the countdown when a fresh message takes the row away, so that message is not sent again", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { model } = mkUI(onRetry);
+            await Promise.resolve();
+
+            failingTurn(); // the countdown is running
+            simulateFreshTurnStartClearingFailure(model);
+            vi.advanceTimersByTime(600000);
+            expect(onRetry).not.toHaveBeenCalled();
+
+            dispose();
+        });
+    });
+
     it("does NOT reset the budget when Retry itself clears the row (same episode)", async () => {
         await createRoot(async (dispose) => {
             const onRetry = vi.fn();
@@ -1036,7 +1051,7 @@ describe("useAgentFailure — a network failure that waits for its API", () => {
         });
     });
 
-    it("dismissing any other row drops a stale kept message and does not put it in the composer", async () => {
+    it("dismissing any other row gives a kept message back too", async () => {
         await createRoot(async (dispose) => {
             restoreRefusedSendMock.mockClear();
             rememberRefusedSend(BLOCK_ID, { text: "old", attachments: [] });
@@ -1044,8 +1059,7 @@ describe("useAgentFailure — a network failure that waits for its API", () => {
             await Promise.resolve();
             fire("agentfailure", transient());
             ui.row()!.actions.find((a) => a.title === "Dismiss")!.onClick();
-            expect(restoreRefusedSendMock).not.toHaveBeenCalled();
-            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
+            expect(restoreRefusedSendMock).toHaveBeenCalledWith(BLOCK_ID);
             forgetRefusedSend(BLOCK_ID);
             dispose();
         });

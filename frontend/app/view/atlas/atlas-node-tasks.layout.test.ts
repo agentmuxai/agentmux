@@ -146,8 +146,7 @@ interface Measured {
 let measured: Record<string, Measured> = {};
 const at = (id: string, z: number) => measured[`${id}@${z}`];
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const panes = ZOOMS.map(
         (z) =>
             `<div class="pane" data-zoom="${z}" style="zoom:${z}"><div class="atlas-viewport" style="position:absolute;inset:0">` +

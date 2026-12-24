@@ -142,6 +142,8 @@ pub mod reason {
     pub const RETRY_WAIT: &str = "retry_wait";
     /// An event's run, waiting out the trigger's `delay` (`links.due_at_ms` is when it may start).
     pub const DELAY_WAIT: &str = "delay_wait";
+    /// The job had already started as many runs as its maximum allows.
+    pub const MAX_FIRES: &str = "max_fires";
     /// The run was stopped at the job's `timeout_minutes`.
     pub const TIMEOUT: &str = "timeout";
     /// The job's spend today, with the run's own cap, would pass its daily
@@ -391,6 +393,22 @@ impl Store {
             .optional()?)
     }
 
+    /// The row of Drone run `drone_run_id` when it has ended: `None` while one is open, or when there is none.
+    pub fn job_run_ended_for_drone(&self, drone_run_id: &str) -> Result<Option<JobRun>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let newest = conn
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM db_job_runs WHERE json_extract(links, '$.drone_run_id') = ?1
+                      ORDER BY ended_at_ms IS NULL DESC, ended_at_ms DESC LIMIT 1"
+                ),
+                params![drone_run_id],
+                row_to_run,
+            )
+            .optional()?;
+        Ok(newest.filter(|run| run.ended_at_ms.is_some()))
+    }
+
     /// A job's runs, newest first, at most `limit`, started before `before`
     /// when given (for paging).
     pub fn job_runs_for_job(&self, job_id: &str, limit: i64, before: Option<i64>) -> Result<Vec<JobRun>, StoreError> {
@@ -546,10 +564,22 @@ impl Store {
     /// second scheduler accounting for the same slot finds it leased and
     /// doesn't count it again. Returns the id of the row that shows the skip.
     pub fn job_run_skip(&self, id: &str, reason: &str, count: i64, now_ms: i64) -> Result<String, StoreError> {
+        self.skip_row_if(id, reason, count, now_ms, "1")
+    }
+
+    /// [`Self::job_run_skip`] for a run that another AgentMux may have taken since it was read: only one still waiting
+    /// is skipped. An admitted one is `scheduled` too, with no reason, until its delivery ends.
+    pub fn job_run_skip_waiting(&self, id: &str, reason: &str, now_ms: i64) -> Result<String, StoreError> {
+        self.skip_row_if(id, reason, 1, now_ms, "state = 'scheduled' AND ended_at_ms IS NULL AND reason <> ''")
+    }
+
+    /// The skip, when the row meets `only`: checked and written under one write lock.
+    fn skip_row_if(&self, id: &str, reason: &str, count: i64, now_ms: i64, only: &str) -> Result<String, StoreError> {
         let mut conn = self.conn().lock().unwrap();
-        let tx = conn.transaction()?;
-        let job_id: Option<String> =
-            tx.query_row("SELECT job_id FROM db_job_runs WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let job_id: Option<String> = tx
+            .query_row(&format!("SELECT job_id FROM db_job_runs WHERE id = ?1 AND {only}"), params![id], |r| r.get(0))
+            .optional()?;
         let Some(job_id) = job_id else {
             return Ok(id.to_string());
         };

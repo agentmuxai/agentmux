@@ -22,6 +22,7 @@ import type { OpacityControlComponent } from "./InstancePanelRows";
 import type { AboutDetails, WorkspaceRename } from "./instance-panel-state";
 import { keyLabel } from "@/app/keybindings";
 import { AboutMore } from "./InstancePanelDetails";
+import { RowTrash } from "./RowTrash";
 
 /** "About" metadata: version, the channel its data is in, commit, CEF, runtime and build time, each only when the host reports it, then how it was installed, its updates and its data folder (`AboutMore`). */
 export const AboutSection = (props: { about: Accessor<AboutDetails> }): JSX.Element => {
@@ -168,7 +169,11 @@ const handleFocusPane = async (label: string) => {
 };
 
 /** The floating panes: each focuses on click, with the same inline opacity control as a window. */
-export const FloatingPanesSection = (props: { entries: Accessor<FloatingPaneEntry[]>; OpacityControl: OpacityControlComponent }): JSX.Element => (
+export const FloatingPanesSection = (props: {
+    entries: Accessor<FloatingPaneEntry[]>;
+    OpacityControl: OpacityControlComponent;
+    remove: (entry: FloatingPaneEntry) => void;
+}): JSX.Element => (
     <div class="instance-panel-section">
         <div class="instance-panel-section-title">
             {t("instancePanel.floating", { count: props.entries().length })}
@@ -207,6 +212,10 @@ export const FloatingPanesSection = (props: { entries: Accessor<FloatingPaneEntr
                             label={entry.label}
                             persistWindowId={null}
                             currentOpacity={() => liveWindowOpacity(entry.label) ?? 1.0}
+                        />
+                        <RowTrash
+                            label={t("instancePanel.closeFloating", { name: resolveFloatingName(entry, i()) })}
+                            onRemove={() => props.remove(entry)}
                         />
                     </div>
                 )}

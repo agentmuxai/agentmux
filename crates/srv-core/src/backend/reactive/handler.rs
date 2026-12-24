@@ -1497,4 +1497,4 @@ pub fn get_global_handler() -> &'static ReactiveHandler {
 
 #[cfg(test)]
 #[path = "handler_needs_review_tests.rs"] mod needs_review_hook_tests;
-#[path = "handler_if_absent.rs"] mod if_absent;
+#[path = "handler_if_absent.rs"] pub mod if_absent;

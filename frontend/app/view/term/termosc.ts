@@ -5,15 +5,21 @@
 // Terminal OSC escape sequence handlers.
 // Extracted from termwrap.ts — pure functions, no TermWrap dependency.
 
-import { authHeaders } from "@/app/store/auth-headers";
 import { MOS, atoms } from "@/app/store/global";
 import * as services from "@/app/store/services";
-import { getWebServerEndpoint } from "@/util/endpoints";
 import { fireAndForget } from "@/util/util";
 import { Terminal } from "@xterm/xterm";
 import { handleAgentIdChange } from "./termagent";
-import { setBlockMeta } from "@/app/store/block-meta";
-import { META_OSC_TITLE } from "@/app/store/meta-keys";
+import { blockEnv } from "@/app/store/block-meta";
+import { META_OSC_TITLE, META_REPORTED_AGENT } from "@/app/store/meta-keys";
+
+/** A write asked for by text a terminal printed. srv keeps only the pane's title, folder and reported agent name. */
+function writeFromOutput(blockId: string, meta: Record<string, string | null>): Promise<void> {
+    return services.ObjectService.UpdateOutputMeta(MOS.makeORef("block", blockId), meta as MetaType);
+}
+
+/** What `setmeta` in a terminal's output may set: the pane's title and folder. */
+const OUTPUT_SETMETA_KEYS = ["frame:title", "cmd:cwd"];
 
 // OSC 9283 — AgentMux meta commands
 export function handleOscMuxCommand(data: string, blockId: string, loaded: boolean): boolean {
@@ -47,9 +53,14 @@ export function handleOscMuxCommand(data: string, blockId: string, loaded: boole
         return true;
     }
 
-    fireAndForget(() => {
-        return services.ObjectService.UpdateObjectMeta(MOS.makeORef("block", blockId), meta);
-    });
+    const kept: Record<string, string | null> = {};
+    for (const key of OUTPUT_SETMETA_KEYS) {
+        const value = meta?.[key];
+        if (typeof value === "string" || value === null) kept[key] = value;
+    }
+    if (Object.keys(kept).length > 0) {
+        fireAndForget(() => writeFromOutput(blockId, kept));
+    }
     return true;
 }
 
@@ -94,11 +105,7 @@ export function handleOsc7Command(data: string, blockId: string, loaded: boolean
     }
 
     setTimeout(() => {
-        fireAndForget(async () => {
-            await services.ObjectService.UpdateObjectMeta(MOS.makeORef("block", blockId), {
-                "cmd:cwd": pathPart,
-            });
-        });
+        fireAndForget(() => writeFromOutput(blockId, { "cmd:cwd": pathPart }));
     }, 0);
     return true;
 }
@@ -132,11 +139,7 @@ export function handleOscTitleCommand(data: string, blockId: string, loaded: boo
 
     const timeout = setTimeout(() => {
         titleUpdateDebounceMap.delete(blockId);
-        fireAndForget(async () => {
-            await services.ObjectService.UpdateObjectMeta(MOS.makeORef("block", blockId), {
-                [META_OSC_TITLE]: activity,
-            } as any);
-        });
+        fireAndForget(() => writeFromOutput(blockId, { [META_OSC_TITLE]: activity }));
     }, TITLE_UPDATE_DEBOUNCE_MS);
 
     titleUpdateDebounceMap.set(blockId, timeout);
@@ -152,8 +155,7 @@ type Osc16162Command =
     | { command: "D"; data: { exitcode?: number } }
     | { command: "I"; data: { inputempty?: boolean } }
     | { command: "R"; data: {} }
-    | { command: "E"; data: { [key: string]: string } }
-    | { command: "X"; data: { muxbus_url?: string; muxbus_token?: string } };
+    | { command: "E"; data: { [key: string]: string } };
 
 export function handleOsc16162Command(data: string, blockId: string, loaded: boolean, terminal: Terminal): boolean {
     if (!loaded) {
@@ -186,54 +188,23 @@ export function handleOsc16162Command(data: string, blockId: string, loaded: boo
             }
             break;
         case "E":
-            if (cmd.data && Object.keys(cmd.data).length > 0) {
-                setTimeout(() => {
-                    fireAndForget(async () => {
-                        await setBlockMeta(blockId, { "cmd:env": cmd.data }).catch((e) => console.log("error setting cmd:env (OSC 16162 E)", e));
-                    });
-                }, 0);
-
-                const agentId = cmd.data["AGENTMUX_AGENT_ID"] as string | undefined;
-                const tabId = atoms.staticTabId();
-                handleAgentIdChange(blockId, agentId, tabId);
-            } else {
-                // Empty payload: clear agent identity
-                setTimeout(() => {
-                    fireAndForget(async () => {
-                        await setBlockMeta(blockId, { "cmd:env": null }).catch((e) => console.log("error clearing cmd:env", e));
-                    });
-                }, 0);
-                handleAgentIdChange(blockId, undefined, atoms.staticTabId());
-            }
-            break;
-        case "X":
-            fireAndForget(async () => {
-                try {
-                    const url = getWebServerEndpoint() + "/agentmux/reactive/poller/config";
-                    // X-AuthKey required after audit C1/C2 fix moved
-                    // /agentmux/reactive/* under auth_middleware.
-                    const headers = authHeaders({ "Content-Type": "application/json" });
-                    const response = await fetch(url, {
-                        method: "POST",
-                        headers,
-                        body: JSON.stringify({
-                            muxbus_url: cmd.data.muxbus_url || "",
-                            muxbus_token: cmd.data.muxbus_token || "",
-                        }),
-                    });
-                    if (!response.ok) {
-                        const data = await response.json();
-                        console.error("[reactive] failed to configure agentmux:", data.error || response.status);
-                    } else {
-                        const data = await response.json();
-                        console.log("[reactive] agentmux configured:", data.running ? "running" : "stopped");
-                    }
-                } catch (e) {
-                    console.error("[reactive] error configuring agentmux:", e);
-                }
-            });
+            reportAgent(blockId, cmd.data);
             break;
     }
 
     return true;
+}
+
+/** The agent name the pane's shell reports (`E`, from shell integration). It is shown and registered; it is never written
+ *  to the pane's environment, and a pane that already has an identity there keeps it. */
+function reportAgent(blockId: string, data: Record<string, unknown> | null | undefined): void {
+    const raw = data?.["AGENTMUX_AGENT_ID"];
+    const reported = typeof raw === "string" && raw !== "" ? raw : undefined;
+    const env = blockEnv(blockId);
+    const own = env["AGENTMUX_AGENT_ID"] || env["WAVEMUX_AGENT_ID"];
+    if (own && own !== reported) return;
+    setTimeout(() => {
+        fireAndForget(() => writeFromOutput(blockId, { [META_REPORTED_AGENT]: reported ?? null }));
+    }, 0);
+    handleAgentIdChange(blockId, reported, atoms.staticTabId());
 }

@@ -23,7 +23,7 @@ use axum::response::Json;
 use serde_json::{json, Value};
 
 use crate::backend::jobs::caps::{self, Limits};
-use crate::backend::jobs::definition::{Action, JobDefinition};
+use crate::backend::jobs::definition::{action_kind, Action, JobDefinition};
 use crate::backend::jobs::reservation::Target;
 use crate::backend::jobs::RunLedger;
 use crate::backend::obj::{self, Block};
@@ -125,22 +125,48 @@ pub(crate) fn no_cost_provider(state: &AppState, job: &CronJob) -> Option<String
     action_provider(state, &action).filter(|p| !p.is_empty() && !caps::reports_cost(p))
 }
 
+/// `job` as what it does: a one-step drone's message or spawn under that kind and with its target, so it is weighed as
+/// the job it stands for. Any other job as it is.
+fn acting_job(state: &AppState, job: &CronJob) -> CronJob {
+    let mut acting = job.clone();
+    if job.action_kind != action_kind::DRONE {
+        return acting;
+    }
+    match job_action(state, job) {
+        Action::Message { to, .. } => {
+            acting.action_kind = action_kind::MESSAGE.to_string();
+            (acting.target, acting.target_uid) = match agent_named(state, &to) {
+                Some(def) => (def.slug, def.id),
+                None => (to, String::new()),
+            };
+        }
+        action @ Action::Spawn { .. } => {
+            acting.action_kind = action_kind::SPAWN.to_string();
+            acting.action = serde_json::to_value(&action).unwrap_or_default();
+        }
+        _ => {}
+    }
+    acting
+}
+
 /// Where `job`'s next run would go: a message's target pane (its account and
 /// its provider), the account a spawn would pick.
 fn target_of(state: &AppState, job: &CronJob) -> Target {
-    match job.action_kind.as_str() {
+    let job = &acting_job(state, job);
+    let target = match job.action_kind.as_str() {
         "" | "message" => pane_target(state, job),
         "spawn" => match serde_json::from_value::<Action>(job.action.clone()) {
             Ok(Action::Spawn { leader, account, .. }) => {
                 let asked = Some(account.as_str()).filter(|a| !a.is_empty());
                 agent_spawn::account_for_job(state, &leader, asked)
-                    .map(|(account, provider)| Target { account, provider })
+                    .map(|(account, provider)| Target { account, provider, ..Default::default() })
                     .unwrap_or_default()
             }
             _ => Target::default(),
         },
         _ => Target::default(),
-    }
+    };
+    Target { sends_to_another: caps::sends_to_another(job), ..target }
 }
 
 fn pane_target(state: &AppState, job: &CronJob) -> Target {
@@ -154,7 +180,7 @@ fn pane_target(state: &AppState, job: &CronJob) -> Target {
     let provider = agent_named(state, &obj::meta_get_string(&block.meta, "agentId", ""))
         .map(|def| provider_of(state, &def))
         .unwrap_or_default();
-    Target { account, provider }
+    Target { account, provider, ..Default::default() }
 }
 
 fn refuse(status: StatusCode, body: Value) -> Answer {

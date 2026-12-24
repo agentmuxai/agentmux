@@ -168,6 +168,7 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
     };
     state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&view, vec![], REPLAY_EVENTS);
     raise_toast(state, &view);
+    let asking = announce(state, &request);
     tracing::info!(request_id, op = %view.op, requester = %view.requester, "sensitive request: the person has {} s to veto it", window.as_secs());
 
     let wake = entries().get(request_id).map(|e| e.wake.clone());
@@ -179,6 +180,8 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
                 _ = wake.notified() => {}
             }
         }
+        // The countdown is over, however it ended.
+        drop(asking);
         // Exactly one of the window running out and a veto wins.
         if !begin(&v.request_id) {
             return;
@@ -210,6 +213,17 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         audit(&state, &v, "sensitive.run", error.is_none(), error.as_deref(), status, Some(&request.facts));
     });
     Ok(view)
+}
+
+/// A drone's countdown is also announced as the asking agent waiting for the person, in its pane. The banner shows in agent
+/// panes only; this is what says it is counting when another tab is in front: the tone, the status bar's waiting light and
+/// the notice in the app that takes the person there.
+fn announce(state: &AppState, request: &Request) -> Option<crate::backend::user_attention::Asking> {
+    (request.op == "drone_fire").then(|| {
+        let block = state.reactive_handler.block_for_uid(&request.requester_uid).unwrap_or_default();
+        let text = format!("{} asked to run or change a drone. It goes ahead unless you stop it.", request.requester_slug);
+        crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &block, "countdown", &text)
+    })
 }
 
 /// `pending` → `proceeding`, atomically.
@@ -298,6 +312,9 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
         crate::server::drone_fire::note_stopped(r);
     }
     if let Some(r) = &request {
+        crate::server::app_api::pin_review::note_vetoed(r);
+    }
+    if let Some(r) = &request {
         if !crate::server::app_api::desktop::settled(r, crate::server::app_api::desktop_group::Settled::Vetoed) {
             tell_askers(r, &vetoed_note(r));
         }
@@ -306,6 +323,22 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
     audit(state, &view, "sensitive.veto", true, None, "vetoed", request.as_ref().map(|r| &r.facts));
     tracing::info!(request_id, "sensitive request: vetoed by the person");
     "vetoed"
+}
+
+/// The person said no, in the app, to what `request_id` asks for: it ends as their veto of it does, whether it is counting
+/// down or still under review. One already under way is left to finish.
+pub fn refused_by_person(state: &AppState, request_id: &str) {
+    if veto(state, request_id) == "vetoed" {
+        return;
+    }
+    let registry = requests::registry();
+    let Some(r) = registry.get(request_id).filter(|r| matches!(r.status, Status::Asked | Status::Pending)) else { return };
+    if registry.finish(request_id, Status::Vetoed, now_ms()).is_err() {
+        return;
+    }
+    tell_askers(&r, &vetoed_note(&r));
+    let note = format!("{}: {} | requested by {} | vetoed", r.op, r.summary, r.requester_slug);
+    state.reactive_handler.log_sensitive_op_audit(Some("operator"), &r.requester_slug, "sensitive.veto", true, None, &r.id, Some(&note), None, None, None, false);
 }
 
 /// The request was withdrawn (see `Registry::cancel`) while the countdown ran:

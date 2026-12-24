@@ -4,7 +4,7 @@
 /** Keys, focus and the pointer: what submits or cancels, and what counts as activity that defers the timeout. */
 
 import { noteQuestionActivity } from "@/app/store/question-timer";
-import { usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
+import { isComposingKey, usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
 import type { QuestionAnswers } from "./question-panel-answers";
 import type { QuestionTimeout } from "./question-panel-timeout";
 import type { QuestionState } from "./question-panel-state";
@@ -17,6 +17,7 @@ export function useQuestionActivity(s: QuestionState, a: QuestionAnswers, t: Que
     // a key would stop the timeout forever.
     const handleKey = (e: KeyboardEvent, { inPanel, editable }: PanelKeyContext) => {
         if (!e.repeat) noteQuestionActivity(s.timerKey);
+        if (isComposingKey(e)) return;
 
         if (e.key === "Enter" && !e.shiftKey) {
             // Outside the panel, don't hijack Enter from a real editable

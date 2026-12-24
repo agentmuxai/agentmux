@@ -446,11 +446,11 @@ jobs:
                 curl -fsSL "$REPO_URL/agentmux-archive-keyring.gpg" -o /usr/share/keyrings/agentmux-archive-keyring.gpg
                 curl -fsSL "$REPO_URL/agentmux.sources" -o /etc/apt/sources.list.d/agentmux.sources
                 apt-get -o Acquire::Retries=5 update
-                apt-cache madison agentmux | awk "{print \$3}" | grep -qx "$V"' ;;
+                apt-cache madison agentmux | awk "{print \$3}" | grep -qx "$V"' ;; # quiet-grep: run by sh, no pipefail
             fedora:*)
               script='curl -fsSL "$REPO_URL/agentmux.repo" -o /etc/yum.repos.d/agentmux.repo
                 dnf -y -q makecache
-                dnf -q repoquery agentmux | grep -qF ":$V-1."' ;;
+                dnf -q repoquery agentmux | grep -qF ":$V-1."' ;; # quiet-grep: run by sh, no pipefail
             archlinux:*)
               # pacman with the signature checks on, as a user sets it up (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md §5): the
               # key is added and signed locally, the section is the one the repository serves, and the package is downloaded and
@@ -467,7 +467,7 @@ jobs:
             *)
               script='zypper --non-interactive addrepo "$REPO_URL/agentmux.repo" >/dev/null
                 zypper --non-interactive --gpg-auto-import-keys refresh
-                zypper --non-interactive search -s agentmux | grep -q "$V"' ;;
+                zypper --non-interactive search -s agentmux | grep -q "$V"' ;; # quiet-grep: run by sh, no pipefail
           esac
           # The CDN may serve the old index for a minute after the invalidation is made.
           for attempt in 1 2 3 4 5 6; do

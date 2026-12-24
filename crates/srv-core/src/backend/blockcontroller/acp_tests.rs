@@ -345,6 +345,21 @@ fn resolve_prompt_and_check_idle_is_a_harmless_no_op_for_an_untracked_id() {
 /// reader to send once the session exists, never sent with an empty
 /// session id (#4447).
 #[tokio::test]
+async fn stop_during_a_busy_wait_drops_the_retry_and_keeps_the_harness() {
+    let c = controller();
+    let status = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.last_prompt = Some("hello".into());
+        inner.busy_retry = Some(7);
+        inner.proc_status.clone()
+    };
+    c.submit_input(BlockInputUnion::signal("SIGINT")).unwrap();
+    let inner = c.inner.lock().unwrap();
+    assert!(inner.busy_retry.is_none() && inner.last_prompt.is_none(), "the timer finds nothing to send");
+    assert_eq!(inner.proc_status, status, "the harness is not stopped");
+}
+
+#[tokio::test]
 async fn a_message_before_the_session_exists_is_queued_not_sent() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);
@@ -852,4 +867,29 @@ async fn a_message_after_a_fresh_start_waits_for_the_next_launch() {
     assert!(!c.health_monitor.is_active_turn(), "no turn was started on it");
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"));
+}
+
+/// A message from another person is not kept waiting where its sender is not kept with it, so removing that person leaves
+/// nothing of theirs to deliver.
+#[tokio::test]
+async fn another_persons_message_is_refused_where_it_would_wait() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+    let theirs = RecordOrigin::new(origin);
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+
+    // Before the session exists.
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+    // During a turn.
+    c.inner.lock().unwrap().session_id = Some("s1".to_string());
+    assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
+    assert!(rx.try_recv().is_ok());
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    assert!(rx.try_recv().is_err());
 }
