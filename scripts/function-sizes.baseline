@@ -19,7 +19,7 @@
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
 193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
-394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
+390 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
@@ -29,7 +29,7 @@
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
-165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
+162 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
 113 crates/cef/src/client/navigation.rs::render_load_error_html
@@ -91,7 +91,7 @@
 123 crates/launcher/src/host_spawn.rs::spawn_host_supervised
 150 crates/launcher/src/ipc/mod.rs::ensure_ipc_socket_dir
 283 crates/launcher/src/ipc/server.rs::enforce_register_first
-467 crates/launcher/src/ipc/server.rs::handle_connection
+450 crates/launcher/src/ipc/server.rs::handle_connection
 160 crates/launcher/src/main.rs::launcher_main
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
@@ -220,7 +220,7 @@
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
 215 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
-202 frontend/app/block/widget-bridge.ts::answer
+199 frontend/app/block/widget-bridge.ts::answer
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
@@ -308,10 +308,10 @@
 126 frontend/app/view/swarm/swarm-fleet-toolbar.tsx::SuperviseActions
 128 frontend/app/view/swarm/swarm-view.tsx::SubagentRow
 127 frontend/app/view/sysinfo/sysinfo-model.ts::sampleReducer
-290 frontend/app/view/term/term.tsx::TerminalView
+265 frontend/app/view/term/term.tsx::TerminalView
 207 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
 110 frontend/app/view/term/termwrap.ts::TermWrap::constructor
-268 frontend/app/view/term/termwrap.ts::TermWrap::init
+186 frontend/app/view/term/termwrap.ts::TermWrap::init
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline
 105 frontend/app/view/tower/tower-agents.tsx::Detail

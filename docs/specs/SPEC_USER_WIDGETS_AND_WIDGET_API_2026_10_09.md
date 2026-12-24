@@ -243,7 +243,7 @@ A dormant widget keeps running (it's an iframe), but should pause timers and pol
 | -32700, -32600, -32601, -32602 | JSON-RPC parse, invalid request, method not found, invalid params | As JSON-RPC defines |
 | 1001 | `permission_denied` | The package wasn't granted what the method needs; `data.permission` names it |
 | 1002 | `limit_exceeded` | A size, count or rate limit; `data.limit` names it |
-| 1003 | `not_found` | An unknown agent, view or storage key |
+| 1003 | `not_found` | An unknown agent, or a status item the manifest doesn't declare. An unknown storage key is no error: `storage.get` answers `null` |
 | 1004 | `network_error` | `net.fetch` failed before a response (DNS, refused, timeout, a disallowed redirect) |
 | 1005 | `unavailable` | This host can't do it (`files.pick` on a host without dialogs) |
 | 1006 | `cancelled` | The user cancelled a dialog |

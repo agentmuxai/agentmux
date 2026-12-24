@@ -25,12 +25,39 @@ pub struct UsageTap {
     cost_usd: Option<f64>,
     /// The five-minute and one-hour cache writes, when the usage block separates them.
     cache_split: Option<(u64, u64)>,
+    /// How many bytes of the answer's own text (and reasoning, and tool arguments) have passed: what an unfinished stream's
+    /// output is estimated from.
+    read: usize,
+    /// Whether the stream has given its closing count.
+    counted: bool,
 }
 
 impl UsageTap {
     /// `stream`: the response is `text/event-stream`.
     pub fn new(stream: bool) -> Self {
-        Self { stream, pending: Vec::new(), body: Vec::new(), counts: TokenCounts::default(), model: None, cost_usd: None, cache_split: None }
+        Self { stream, pending: Vec::new(), body: Vec::new(), counts: TokenCounts::default(), model: None, cost_usd: None, cache_split: None, read: 0, counted: false }
+    }
+
+    /// A stream that has not given its closing count: it was stopped, or the connection dropped.
+    pub fn unfinished(&self) -> bool {
+        self.stream && !self.counted
+    }
+
+    /// Bytes of the answer's text that have passed (see `read`).
+    pub fn read_bytes(&self) -> usize {
+        self.read
+    }
+
+    /// The closing event of a stream, or the chunk that carries its count. A count of nothing but zeros is none: a stream
+    /// translated from one that ended without a count closes with that.
+    fn closing(&mut self, usage: Option<&Value>) {
+        self.counted |= usage.and_then(Value::as_object).is_some_and(|u| u.values().any(|v| v.as_u64().is_some_and(|n| n > 0)));
+        self.usage(usage);
+    }
+
+    fn text(&mut self, holder: Option<&Value>, keys: &[&str]) {
+        let Some(holder) = holder else { return };
+        self.read += keys.iter().filter_map(|key| holder.get(key).and_then(Value::as_str)).map(str::len).sum::<usize>();
     }
 
     pub fn push(&mut self, chunk: &[u8]) {
@@ -65,24 +92,34 @@ impl UsageTap {
                 self.model = message.get("model").and_then(Value::as_str).map(str::to_string);
                 self.usage(message.get("usage"));
             }
-            Some("message_delta") => self.usage(event.get("usage")),
+            Some("content_block_delta") => self.text(event.get("delta"), &["text", "partial_json", "thinking"]),
+            Some("message_delta") => self.closing(event.get("usage")),
             // An answer the gateway ended in an error was still generated and charged: its error carries what it used.
-            Some("error") => self.usage(event.get("usage")),
+            Some("error") => self.closing(event.get("usage")),
             // The event that ends a Responses stream holds the whole response.
             Some("response.completed" | "response.incomplete" | "response.failed") => {
                 let response = event.get("response").unwrap_or(&Value::Null);
                 if let Some(model) = response.get("model").and_then(Value::as_str) {
                     self.model = Some(model.to_string());
                 }
-                self.usage(response.get("usage"));
+                self.closing(response.get("usage"));
             }
             // A Chat Completions chunk has no `type`; its usage is `null` until the last one.
             None => {
                 if let Some(model) = event.get("model").and_then(Value::as_str) {
                     self.model = Some(model.to_string());
                 }
-                self.usage(event.get("usage"));
+                for choice in event.get("choices").and_then(Value::as_array).into_iter().flatten() {
+                    let delta = choice.get("delta");
+                    self.text(delta, &["content", "reasoning", "reasoning_content"]);
+                    for call in delta.and_then(|d| d.get("tool_calls")).and_then(Value::as_array).into_iter().flatten() {
+                        self.text(call.get("function"), &["arguments"]);
+                    }
+                }
+                self.closing(event.get("usage"));
             }
+            // The other events of a Responses stream that add to the answer (`response.output_text.delta` and its kin).
+            Some(kind) if kind.ends_with(".delta") => self.text(Some(event), &["delta"]),
             _ => {}
         }
     }
@@ -152,6 +189,17 @@ impl UsageTap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_that_closes_with_a_count_of_zeros_has_given_none() {
+        let mut tap = UsageTap::new(true);
+        tap.push(b"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"half an ans\"}}\n");
+        tap.push(b"data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}\n");
+        assert!(tap.unfinished());
+        assert_eq!(tap.read_bytes(), 11);
+        tap.push(b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\n");
+        assert!(!tap.unfinished());
+    }
 
     const STREAM: &str = concat!(
         "event: message_start\n",

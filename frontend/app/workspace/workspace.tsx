@@ -35,7 +35,7 @@ import {
 import { creatingTabId, switchIntentTabId } from "@/store/tab-actions";
 import { focusManager } from "@/store/focusManager";
 import { markLoadedTabsShownWhenSettled } from "@/app/tab/tab-content-settled";
-import { paneContentSettled, paneContentTracked } from "@/store/pane-content-holds";
+import { tabContentReady } from "@/store/pane-content-holds";
 import { drainWhenIdle, installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
 import { refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 import { startAgentPrewarm } from "./agent-prewarm-driver";
@@ -77,12 +77,14 @@ const COVER_SETTLE_FRAMES = 3;
  * their turns, so a cold tab gets there over several frames), and no pane that reports its own loading still
  * holding its content. Views that do not report loading (a terminal, an editor) cannot be waited on past their
  * mount, so they settle on the mounted check plus the frames. Also waits for fonts, then resolves.
- * `stillCurrent` is re-checked each frame: a newer switch, or the store's cap, ends the wait.
+ * `stillCurrent` is re-checked each frame: a newer switch, or the store's cap, ends the wait. With `waitShows`
+ * (the end of a maximize) a pane still redrawing behind its own cover holds it too.
  */
 async function whenTabSwitchSettled(
     tabId: string,
     tabEls: Map<string, HTMLDivElement>,
-    stillCurrent: () => boolean
+    stillCurrent: () => boolean,
+    waitShows: boolean
 ): Promise<boolean> {
     const start = performance.now();
     let stable = 0;
@@ -90,12 +92,7 @@ async function whenTabSwitchSettled(
         if (!stillCurrent()) return false;
         const model = peekLayoutModelForTab(tabId);
         const expected = model ? model.leafOrder().map((leaf) => leaf.blockid) : null;
-        const mounted = mountedPaneIds(tabEls.get(tabId));
-        const ready =
-            expected != null &&
-            expected.every((id) => mounted.has(id)) &&
-            expected.every((id) => !paneContentTracked(id) || paneContentSettled(id));
-        stable = ready ? stable + 1 : 0;
+        stable = tabContentReady(expected, mountedPaneIds(tabEls.get(tabId)), waitShows) ? stable + 1 : 0;
         if (stable >= COVER_SETTLE_FRAMES) {
             await whenFontsReady(300);
             return stillCurrent();
@@ -127,7 +124,7 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                 const gen = cover.gen;
                 const mine = ++seq;
                 const stillCurrent = () => mine === seq && tabSwitchCover().gen === gen && tabSwitchCover().phase === "covered";
-                void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then(async (settled) => {
+                void whenTabSwitchSettled(cover.target, tabEls, stillCurrent, !!cover.waitShows).then(async (settled) => {
                     if (!settled) return;
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
                     // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
