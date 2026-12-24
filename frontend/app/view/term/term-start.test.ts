@@ -2,13 +2,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resyncRpc = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ControllerResyncCommand: resyncRpc } }));
 
-import { createTermStartProblem, TERM_START_SLOW_MS, TermStartWatch, type TermStartProblem } from "./term-start";
+import { TERM_START_SLOW_MS, TermStartWatch, type TermStartProblem } from "./term-start";
+import { TermViewModel } from "./termViewModel";
 import { TermWrap } from "./termwrap";
 
 /** A terminal with the parts `resyncController` touches. */
@@ -61,20 +61,37 @@ describe("a terminal that doesn't start", () => {
         resyncRpc.mockRejectedValueOnce(new Error("resync_controller: controller already exited (respawn suppressed)"));
 
         await term.resyncController("page reconnected", { norespawn: true });
-        expect(last()).toBeNull();
+        expect(report).not.toHaveBeenCalled();
     });
 
-    it("is forgotten once the shell is reported running, however it was started", () => {
-        const [status, setStatus] = createSignal("done");
-        const { problem, setProblem, dispose } = createRoot((dispose) => {
-            const [problem, setProblem] = createTermStartProblem(status);
-            return { problem, setProblem, dispose };
-        });
-        setProblem({ kind: "failed", message: "no such shell" });
-        expect(problem()).not.toBeNull();
-        setStatus("running");
-        expect(problem()).toBeNull();
-        dispose();
+    it("keeps a failure shown when a reconnect finds the shell left ended", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockRejectedValueOnce(new Error("failed to spawn command: no such file"));
+        await term.resyncController("init");
+        resyncRpc.mockRejectedValueOnce(new Error("resync_controller: controller already exited (respawn suppressed)"));
+
+        await term.resyncController("page reconnected", { norespawn: true });
+
+        expect(last()).toMatchObject({ kind: "failed" });
+    });
+
+    it("clears a failure when the header's restart works", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockRejectedValueOnce(new Error("failed to spawn command: no such file"));
+        await term.resyncController("init");
+        resyncRpc.mockResolvedValueOnce(undefined);
+        const model = Object.assign(Object.create(TermViewModel.prototype), {
+            blockId: "starting-block",
+            termRef: { current: term },
+            isRestarting: () => false,
+            triggerRestartAtom: () => {},
+        }) as TermViewModel;
+
+        model.forceRestartController();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(last()).toBeNull();
+        expect(resyncRpc.mock.calls[1][1]).toMatchObject({ forcerestart: true });
     });
 
     it("says it hasn't started when no answer comes in time, until one does", async () => {
@@ -84,7 +101,7 @@ describe("a terminal that doesn't start", () => {
 
         const asked = term.resyncController("init");
         await vi.advanceTimersByTimeAsync(TERM_START_SLOW_MS - 1);
-        expect(last()).toBeNull();
+        expect(report).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(last()).toEqual({ kind: "slow" });
 

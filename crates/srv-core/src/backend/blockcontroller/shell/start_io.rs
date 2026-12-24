@@ -58,6 +58,18 @@ impl ShellController {
         input_rx
     }
 
+    /// Ends a start that failed: the pane is done, with no exit code, and can be started again. Published, because
+    /// "running" went out before the process existed and the page would go on showing it.
+    pub(super) fn end_failed_start(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        Self::set_status(&mut inner, STATUS_DONE);
+        inner.proc_exit_code = -1;
+        inner.input_tx = None;
+        drop(inner);
+        self.unlock_run();
+        self.publish_status();
+    }
+
     /// Opens the PTY at the size the pane asked for.
     pub(super) fn open_pty(&self, rt_opts: &Option<serde_json::Value>) -> Result<PtyPair, String> {
         // Real PTY path.
@@ -76,11 +88,7 @@ impl ShellController {
 
         let pair = pty_system.openpty(pty_size).map_err(|e| {
             tracing::error!(block_id = %self.block_id, error = %e, "failed to open PTY");
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to open PTY: {e}")
         })?;
         tracing::info!(block_id = %self.block_id, rows = pty_size.rows, cols = pty_size.cols, "PTY opened");
@@ -101,11 +109,7 @@ impl ShellController {
         let argv: Vec<String> = cmd.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let child = pair.slave.spawn_command(cmd).map_err(|e| {
             tracing::error!(block_id = %self.block_id, error = %e, cmd = %cmd_str, "spawn failed");
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to spawn command: {e}")
         })?;
         tracing::info!(block_id = %self.block_id, "process spawned successfully");
@@ -125,21 +129,13 @@ impl ShellController {
         // Get reader/writer from master
         let reader = pair.master.try_clone_reader().map_err(|e| {
             let _ = child.kill();
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to clone PTY reader: {e}")
         })?;
 
         let writer = pair.master.take_writer().map_err(|e| {
             let _ = child.kill();
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to take PTY writer: {e}")
         })?;
         Ok((reader, writer))

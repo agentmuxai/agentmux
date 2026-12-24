@@ -489,12 +489,16 @@ class TermViewModel {
             rows: this.termRef.current?.terminal?.rows,
             cols: this.termRef.current?.terminal?.cols,
         };
-        const prtn = RpcApi.ControllerResyncCommand(TabRpcClient, {
-            tabid: atoms.staticTabId(),
-            blockid: this.blockId,
-            forcerestart: true,
-            rtopts: { termsize: termsize },
-        });
+        const send = () =>
+            RpcApi.ControllerResyncCommand(TabRpcClient, {
+                tabid: atoms.staticTabId(),
+                blockid: this.blockId,
+                forcerestart: true,
+                rtopts: { termsize: termsize },
+            });
+        // Through the terminal's start watch, so a restart from here replaces or clears its start notice too.
+        const watch = this.termRef.current?.startWatch;
+        const prtn = watch ? watch.run(send) : send();
         prtn.catch((e) => console.log("error controller resync (force restart)", e));
     }
 }
