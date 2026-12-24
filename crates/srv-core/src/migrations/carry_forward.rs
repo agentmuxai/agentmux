@@ -39,7 +39,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::storage::db_copy::copy_database;
-use super::carry_missed;
+use super::carry_missed::{self, same_bytes};
 
 /// The databases copied, `objects.db` last: its presence is what marks a
 /// version as started, so a copy cut short is tried again on the next start.
@@ -67,6 +67,24 @@ const SET_ASIDE_DIR: &str = "db.unfinished";
 /// In a version's `data/`: where a copy that had run goes when the person went back to the older version. It holds work
 /// of its own, so nothing here removes it; a later one goes beside it (`db.undone.2`, ...).
 const UNDONE_DIR: &str = "db.undone";
+
+/// Whether the data folder `data_dir` holds a copy that had run and was undone ([`UNDONE_DIR`], or one of its numbered
+/// neighbours): work that was never carried anywhere. An error when that cannot be told.
+pub(crate) fn holds_undone_work(data_dir: &Path) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        let Some(rest) = name.to_str().and_then(|name| name.strip_prefix(UNDONE_DIR)) else { continue };
+        if rest.is_empty() || rest.strip_prefix('.').is_some_and(|n| n.parse::<u32>().is_ok()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// `major.minor.patch` of a version or version directory name.
 pub(crate) fn version_core(v: &str) -> Option<(u64, u64, u64)> {
@@ -177,12 +195,13 @@ pub(crate) fn make_provisional(data_dir: &Path) {
     }
 }
 
-/// The version of `data_dir` has served long enough: its data is its own from here, and what was copied for it to hold
-/// in one place leaves the older version.
+/// The version of `data_dir` has served long enough: its data is its own from here, what was copied for it to hold
+/// in one place leaves the older version, and the copy an unfinished update left is removed.
 pub fn confirm_copy(data_dir: &Path) {
     if std::fs::remove_file(data_dir.join("db").join(PROVISIONAL_FILE)).is_ok() {
         retire_carried_dirs(data_dir);
     }
+    remove_unfinished_copy(data_dir);
     crate::backend::move_in::older_copies::forget_settled(data_dir);
 }
 
@@ -190,6 +209,25 @@ pub fn confirm_copy(data_dir: &Path) {
 pub(crate) fn copy_is_confirmed(data_dir: &Path) -> bool {
     let db = data_dir.join("db");
     !db.join(UNFINISHED_FILE).exists() && !db.join(PROVISIONAL_FILE).exists()
+}
+
+/// Removes [`SET_ASIDE_DIR`] of `data_dir`, the copy an update that was cut short left: it never ran, and this version
+/// has since served on a whole one. [`UNDONE_DIR`] holds a person's work and is never touched. Only a real folder of
+/// that name is removed: a link is left alone, with what it points at. Best-effort.
+fn remove_unfinished_copy(data_dir: &Path) {
+    let db = data_dir.join("db");
+    if db.join(UNFINISHED_FILE).exists() || !db.join("objects.db").is_file() {
+        return;
+    }
+    let aside = data_dir.join(SET_ASIDE_DIR);
+    if !std::fs::symlink_metadata(&aside).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let bytes = crate::backend::old_versions::dir_size(&aside);
+    match std::fs::remove_dir_all(&aside) {
+        Ok(()) => tracing::info!(bytes, "carry-forward: removed the copy an unfinished update left"),
+        Err(e) => tracing::warn!(bytes, error = %e, "carry-forward: couldn't remove {}", aside.display()),
+    }
 }
 
 /// Whether an older version has started in this channel since `copied` was written: the person went back to it. Its
@@ -207,7 +245,7 @@ fn started_again_since(versions_dir: &Path, current: (u64, u64, u64), copied: &P
 }
 
 /// Where the databases in `db_dir` were copied from, if a copy-forward seeded them.
-fn carried_from(db_dir: &Path) -> Option<String> {
+pub(crate) fn carried_from(db_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(db_dir.join(CARRIED_FROM_FILE)).ok()?;
     Some(text.trim().to_string()).filter(|s| !s.is_empty())
 }
@@ -470,12 +508,6 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<String> {
 /// that holds it is not cleared away, every start tries the copy again, and the next update takes the record along.
 pub(super) const CARRY_MISSED_FILE: &str = "carry-missed.json";
 
-/// Whether `a` was written after `b`; `false` when either cannot be asked.
-pub(super) fn changed_after(a: &Path, b: &Path) -> bool {
-    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    matches!((at(a), at(b)), (Some(a), Some(b)) if a > b)
-}
-
 /// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
 /// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
 /// a file this version holds with the same bytes goes.
@@ -491,29 +523,6 @@ fn retire_carried_dirs(data_dir: &Path) {
                 let _ = std::fs::remove_file(src);
             }
         }
-    }
-}
-
-/// Whether two files hold the same bytes, read a piece at a time: an archive can be gigabytes.
-pub(super) fn same_bytes(a: &Path, b: &Path) -> bool {
-    use std::io::{BufRead, BufReader};
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
-    if size(a).is_none() || size(a) != size(b) {
-        return false;
-    }
-    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
-    let (mut a, mut b) = (BufReader::with_capacity(1 << 16, a), BufReader::with_capacity(1 << 16, b));
-    loop {
-        let (Ok(x), Ok(y)) = (a.fill_buf(), b.fill_buf()) else { return false };
-        let n = x.len().min(y.len());
-        if n == 0 {
-            return x.len() == y.len();
-        }
-        if x[..n] != y[..n] {
-            return false;
-        }
-        a.consume(n);
-        b.consume(n);
     }
 }
 
@@ -642,7 +651,8 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
 /// each holds what was carried beside its databases.
 pub(crate) fn set_aside_copies(data_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(data_dir) else { return Vec::new() };
-    let is_one = |name: &str| name.starts_with(SET_ASIDE_DIR) || name.starts_with(UNDONE_DIR);
+    let numbered = |rest: &str| rest.is_empty() || rest.strip_prefix('.').is_some_and(|n| n.parse::<u32>().is_ok());
+    let is_one = |name: &str| name == SET_ASIDE_DIR || name.strip_prefix(UNDONE_DIR).is_some_and(numbered);
     entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && e.file_name().to_str().is_some_and(is_one))
@@ -980,6 +990,89 @@ mod tests {
         assert!(!journal.exists(), "the stopped move is kept in one place");
         started_again(root.path(), "0.59.26");
         assert!(source_for(&new, "0.59.27").is_none(), "a later return to the older version replaces nothing");
+    }
+
+    /// A version whose first copy was cut short and whose second try was prepared: the first is set aside beside it.
+    fn updated_at_the_second_try(root: &Path) -> PathBuf {
+        drop(seed(root, "0.59.26", "previous"));
+        record_start(root, "0.59.26");
+        let new = db_dir(root, "0.59.27");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        // Not marked prepared: the start was stopped here, and the next one copies again.
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        let data = new.parent().unwrap().to_path_buf();
+        assert!(data.join(SET_ASIDE_DIR).join("objects.db").is_file());
+        data
+    }
+
+    #[test]
+    fn the_copy_an_unfinished_update_left_is_removed_once_the_version_is_confirmed_and_not_before() {
+        let root = tempfile::tempdir().unwrap();
+        let data = updated_at_the_second_try(root.path());
+        std::fs::create_dir_all(data.join(UNDONE_DIR)).unwrap();
+        std::fs::write(data.join(UNDONE_DIR).join("work"), "a person's").unwrap();
+
+        // The copy that is here is not prepared yet: the one set aside stays.
+        confirm_copy(&data);
+        assert!(data.join(SET_ASIDE_DIR).exists());
+        mark_prepared(&data);
+        assert!(data.join(SET_ASIDE_DIR).exists(), "preparing is not serving");
+
+        confirm_copy(&data);
+        assert!(!data.join(SET_ASIDE_DIR).exists());
+        assert_eq!(std::fs::read_to_string(data.join(UNDONE_DIR).join("work")).unwrap(), "a person's");
+        assert_eq!(marker(&data.join("db")), "previous");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_is_left_and_the_confirmation_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let data = updated_at_the_second_try(root.path());
+        make_provisional(&data);
+        mark_prepared(&data);
+        let aside = data.join(SET_ASIDE_DIR);
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(aside.join("objects.db")).unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o500)).unwrap();
+            // Run as root the permissions stop nothing, so there is no failed removal to look at: skipped, and said.
+            if std::fs::write(aside.join("probe"), b"").is_ok() {
+                eprintln!("skipped: folder permissions do not apply here (running as root)");
+                return;
+            }
+        }
+
+        confirm_copy(&data);
+
+        assert!(aside.join("objects.db").exists());
+        assert!(!data.join("db").join(PROVISIONAL_FILE).exists(), "confirmed all the same");
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_by_the_name_of_the_set_aside_copy_is_left_with_what_it_points_at() {
+        let root = tempfile::tempdir().unwrap();
+        let data = updated_at_the_second_try(root.path());
+        mark_prepared(&data);
+        let elsewhere = root.path().join("elsewhere");
+        std::fs::rename(data.join(SET_ASIDE_DIR), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, data.join(SET_ASIDE_DIR)).unwrap();
+
+        confirm_copy(&data);
+
+        assert!(data.join(SET_ASIDE_DIR).join("objects.db").is_file());
     }
 
     #[test]

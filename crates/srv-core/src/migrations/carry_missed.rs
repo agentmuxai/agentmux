@@ -9,8 +9,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use super::carry_forward::{
-    carried_from_name, changed_after, copy_private, make_dir_private, same_bytes, CARRY_MISSED_FILE, DATA_ROOT_COPIED_DIRS,
-    DATA_ROOT_DIRS, PRE_VERSIONING, WRITE_ONCE_DIRS,
+    carried_from_name, copy_private, make_dir_private, CARRY_MISSED_FILE, DATA_ROOT_COPIED_DIRS, DATA_ROOT_DIRS,
+    PRE_VERSIONING, WRITE_ONCE_DIRS,
 };
 
 /// Folders under a data root that are not taken whole: their own entries are. An agent's Antigravity folder is
@@ -257,6 +257,35 @@ fn copy_private_dir(src: &Path, dst: &Path, write_once: bool) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// Whether `a` was written after `b`; `false` when either cannot be asked.
+fn changed_after(a: &Path, b: &Path) -> bool {
+    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((at(a), at(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Whether two files hold the same bytes, read a piece at a time: an archive can be gigabytes.
+pub(super) fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    if size(a).is_none() || size(a) != size(b) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (mut a, mut b) = (BufReader::with_capacity(1 << 16, a), BufReader::with_capacity(1 << 16, b));
+    loop {
+        let (Ok(x), Ok(y)) = (a.fill_buf(), b.fill_buf()) else { return false };
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return x.len() == y.len();
+        }
+        if x[..n] != y[..n] {
+            return false;
+        }
+        a.consume(n);
+        b.consume(n);
+    }
 }
 
 /// The names of the version folders that hold something not yet in `data`. `None` when the record cannot be read.

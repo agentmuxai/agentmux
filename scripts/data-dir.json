@@ -32,6 +32,8 @@
         {"name": "channels", "answer": "left", "why": "not a name in this folder: a path to another version's data folder"},
         {"name": "config", "answer": "left", "why": "the fallback only when no settings folder is named; settings are the channel's"},
         {"name": "container-snapshots", "answer": "left", "why": "copies made for one look at a container"},
+        {"name": "db.undone", "answer": "left", "why": "the copy of an update that ran and was undone; it stays there, and that folder is never cleared away", "unseen": true},
+        {"name": "db.unfinished", "answer": "left", "why": "the copy of an update that did not finish; what it was made from is still in the older version"},
         {"name": "debug-attach", "answer": "left", "why": "raw readings of a debug attach"},
         {"name": "gemini-mcp", "answer": "left", "why": "written again at each launch"},
         {"name": "harness-models.json", "answer": "left", "why": "a model list, fetched again"},
