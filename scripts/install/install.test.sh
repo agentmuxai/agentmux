@@ -571,12 +571,14 @@ grep -qx 'x-scheme-handler/agentmux=foo-agentmux-links.desktop' "$UNH/.config/mi
 UN="$(mk_un up1)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"; UNP="$UNH/.local/share/agentmux"
 cp -R "$UNP/AgentMux" "$UNP/AgentMux-3.4.6"; echo 3.4.6 > "$UNP/AgentMux-3.4.6/usr/share/agentmux/VERSION"
 env HOME="$UNH" "$UNP/AgentMux-3.4.6/agentmux.sh" start > /dev/null 2>&1
-[ "$(readlink "$UNH/.local/bin/agentmux")" = "$UNP/AgentMux-3.4.6/agentmux.sh" ] && pass "a start of the upgraded version moves the command to it" || fail "the command still starts $(readlink "$UNH/.local/bin/agentmux")"
+[ "$(readlink "$UNH/.local/bin/agentmux")" = "$UNP/AgentMux/agentmux.sh" ] && pass "a start alone leaves the command on the version that works" || fail "the command moved before the new version was up"
+env HOME="$UNH" "$UNP/AgentMux-3.4.6/agentmux.sh" --follow-upgrade > /dev/null 2>&1
+[ "$(readlink "$UNH/.local/bin/agentmux")" = "$UNP/AgentMux-3.4.6/agentmux.sh" ] && pass "once the upgraded version is up, the command moves to it" || fail "the command still starts $(readlink "$UNH/.local/bin/agentmux")"
 grep -qx "Exec=\"$UNH/.local/bin/agentmux\" %F" "$UNA/agentmux-stable-3.4.6.desktop" 2> /dev/null && [ ! -e "$UNA/agentmux-stable-3.4.5.desktop" ] && pass "and the app-menu entry is the new version's, through the command" || fail "entries: $(ls "$UNA")"
-env HOME="$UNH" "$UNP/AgentMux/agentmux.sh" start > /dev/null 2>&1
+env HOME="$UNH" "$UNP/AgentMux/agentmux.sh" --follow-upgrade > /dev/null 2>&1
 [ "$(readlink "$UNH/.local/bin/agentmux")" = "$UNP/AgentMux-3.4.6/agentmux.sh" ] && pass "a start of the older version leaves the command on the newer one" || fail "an older version took the command back"
 mkdir -p "$UN/elsewhere"; cp -R "$UNP/AgentMux-3.4.6" "$UN/elsewhere/AgentMux-3.4.7"; echo 3.4.7 > "$UN/elsewhere/AgentMux-3.4.7/usr/share/agentmux/VERSION"
-env HOME="$UNH" "$UN/elsewhere/AgentMux-3.4.7/agentmux.sh" start > /dev/null 2>&1
+env HOME="$UNH" "$UN/elsewhere/AgentMux-3.4.7/agentmux.sh" --follow-upgrade > /dev/null 2>&1
 [ "$(readlink "$UNH/.local/bin/agentmux")" = "$UNP/AgentMux-3.4.6/agentmux.sh" ] && pass "a folder that is not beside the linked one leaves the command alone" || fail "a folder elsewhere took the command"
 un_out="$(env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall 2>&1)"
 [ ! -e "$UNP/AgentMux-3.4.6" ] && [ ! -e "$UNP/AgentMux" ] && [ ! -L "$UNH/.local/bin/agentmux" ] && pass "--uninstall after an upgrade removes both program folders and the command" || fail "left after --uninstall: $(ls "$UNP" 2> /dev/null): $un_out"

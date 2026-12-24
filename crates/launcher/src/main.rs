@@ -77,6 +77,9 @@ mod version_flag;
 // Windows's "Upgrade & restart": the AgentMux window the dialog sits over (upgrade_restart.rs).
 #[cfg(target_os = "windows")]
 mod upgrade_window;
+// The portable Linux tarball's command follows a new version once it is up.
+#[cfg(unix)]
+mod portable_command;
 // Linux's "Upgrade & restart": its targets, its dialog (upgrade_restart.rs).
 mod upgrade_linux;
 // Linux's .deb/.rpm upgrade: the password prompt and the install helper (upgrade_restart.rs).

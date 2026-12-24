@@ -336,10 +336,9 @@ pub(crate) async fn run_unix(
         ));
     }
     // "host" stage currently covers process-spawn latency only (begin →
-    // spawn_host_unix returning a live Child), not full first-paint — the
-    // signal for "host painted its first frame" (AGENTMUX_SPLASH_READY_FILE)
-    // is written by the host process itself and consumed exclusively by the
-    // splash's own poll loop (splash_mac.rs / splash_linux); having the
+    // spawn_host_unix returning a live Child), not full first-paint — the signal for "host painted its first
+    // frame" (AGENTMUX_SPLASH_READY_FILE) is written by the host process itself and consumed exclusively by
+    // the splash's own poll loop (splash_mac.rs / splash_linux); having the
     // supervisor also poll/remove that file risks a race with the splash's
     // consumer. Extending this stage to span to first-paint is a follow-up
     // once a race-safe signal exists (see SPEC_MACOS_LAUNCH_SPEED_AND_
@@ -356,6 +355,7 @@ pub(crate) async fn run_unix(
                 startup_events::StartupStatus::Ok,
                 None,
             );
+            crate::portable_command::follow_once_up(&host_pipe);
             c
         }
         None => {

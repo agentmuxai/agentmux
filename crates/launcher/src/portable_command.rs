@@ -1,0 +1,43 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The portable Linux tarball's `agentmux` command moves to a new version only once that version has started. Until its
+//! window program is up and talking, the command stays with the version that works.
+
+use std::path::Path;
+use std::sync::Arc;
+
+/// Whether this launch came through the tarball's start script, which alone has a command to move.
+fn is_start_script(started_by: &Path) -> bool {
+    started_by.file_name().is_some_and(|name| name == "agentmux.sh")
+}
+
+/// Once the window program has connected, ask the start script to move the command here. Best effort.
+pub(crate) fn follow_once_up(host: &Arc<crate::host_pipe::HostPipe>) {
+    let Ok(started_by) = crate::autostart::stable_target() else { return };
+    if !is_start_script(&started_by) {
+        return;
+    }
+    let host = Arc::clone(host);
+    tokio::spawn(async move {
+        while !host.is_connected().await {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        if let Err(e) = tokio::process::Command::new("bash").arg(&started_by).arg("--follow-upgrade").status().await {
+            crate::log(&format!("the agentmux command could not be moved to this version: {e}"));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_tarballs_start_script_is_asked_to_move_the_command() {
+        assert!(is_start_script(Path::new("/home/u/.local/share/agentmux/AgentMux-1.2.3/agentmux.sh")));
+        for other in ["/usr/bin/agentmux", "/home/u/AgentMux.AppImage", "/opt/agentmux-launcher"] {
+            assert!(!is_start_script(Path::new(other)), "{other}");
+        }
+    }
+}

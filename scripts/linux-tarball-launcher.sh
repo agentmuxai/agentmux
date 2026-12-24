@@ -176,7 +176,9 @@ uninstall_agentmux() {
     echo "The PATH lines install.sh added to your shell's startup file (between \"# >>> agentmux PATH >>>\" and \"# <<< agentmux PATH <<<\") are left: delete them if you do not want ~/.local/bin on your PATH."
 }
 case "${1:-}" in --uninstall) shift; uninstall_agentmux "$@"; exit $? ;; esac
-case "${1:-}" in --version|-V) ;; *) follow_upgrade; register_desktop_entry ;; esac
+# The launcher runs this once the version it started is up: a version that never starts does not take the command.
+case "${1:-}" in --follow-upgrade) follow_upgrade; register_desktop_entry; exit 0 ;; esac
+case "${1:-}" in --version|-V) ;; *) register_desktop_entry ;; esac
 export LD_LIBRARY_PATH="$DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # A start-at-login entry must run this script, not the raw launcher.
 export AGENTMUX_STABLE_EXE="$DIR/agentmux.sh"
