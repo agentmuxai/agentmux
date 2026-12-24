@@ -217,6 +217,11 @@ impl LateSpend {
         inner.spent.remove(child);
     }
 
+    /// The blocks whose callees have not ended.
+    fn still_running(&self) -> Vec<String> {
+        self.inner().running.values().cloned().collect()
+    }
+
     fn idle(&self) -> bool {
         self.inner().running.is_empty()
     }
@@ -230,6 +235,16 @@ impl LateSpend {
 const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Scheduler<'_> {
+    /// At the run's end: a callee still not ended after the last wait never said what it spent.
+    pub(super) fn mark_unheard_callees(&mut self) {
+        for block in self.late_spend.still_running() {
+            if let Some((id, _)) = self.node_of.get_key_value(block.as_str()) {
+                self.unpriced.insert(id);
+                self.spent_by.entry(id).or_default();
+            }
+        }
+    }
+
     /// Before more work starts: wait for the callees that were stopped when their call was
     /// given up on, and count what they spent, so the cap and the next callee's allowance see it.
     /// The spend is also put on the calling block's state, which is what the ledger sums.

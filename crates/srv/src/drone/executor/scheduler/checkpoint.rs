@@ -310,6 +310,19 @@ impl<'a> Scheduler<'a> {
         }
     }
 
+    /// The blocks that were running when the run stopped may have spent, and nothing said how much: their cost is
+    /// not all known, whatever running them again, or a person's answer, says. For a for-each it is its body's.
+    pub(super) fn mark_unheard_steps(&mut self) {
+        for (id, _) in self.in_flight.clone() {
+            let node = self.node_of[id];
+            let ran = if kind_of(node) == Ok(BlockKind::ForEach) { self.body_of(node) } else { Some(id) };
+            if let Some(id) = ran.filter(|id| matches!(kind_of(self.node_of[id]), Ok(BlockKind::Agent | BlockKind::Drone))) {
+                self.unpriced.insert(id);
+                self.spent_by.entry(id).or_default();
+            }
+        }
+    }
+
     /// Show what the restored blocks did, as the run's own block states, so what
     /// a person sees of a resumed run is not blank where blocks already ran.
     pub(super) async fn show_restored(&self) {

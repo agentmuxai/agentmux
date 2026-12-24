@@ -258,6 +258,8 @@ pub(super) async fn resume(
     let mut s = Scheduler::new(&c.run_id, graph, plan, ExecutionScope::for_drone(&c.drone_id, c.trigger.clone()), limits, tx, states);
     s.restore(c).map_err(RunEnd::Failed)?;
     s.show_restored().await;
+    // What a step that was running had spent when the machine stopped was never heard.
+    s.mark_unheard_steps();
     // They may have done their work before the machine stopped, and a second time
     // would repeat it: none is run again on its own, the run waits to be told, one by one.
     // Each stays listed until it is answered, so a checkpoint kept meanwhile still has it.
@@ -296,6 +298,7 @@ async fn finish(s: &mut Scheduler<'_>, started: Result<(), String>) -> Result<Va
     };
     // However it ended (a stop included), what callees it stopped were spending is its own.
     s.settle_late_spend().await;
+    s.mark_unheard_callees();
     s.count_earlier_runs().await;
     match ran {
         Ok(()) => Ok(s.response.take().unwrap_or(Value::Null)),
@@ -668,6 +671,10 @@ impl<'a> Scheduler<'a> {
         // is on the block's state, which is what the ledger sums.
         // A callee's spend is in the run's total by now; a for-each's body has put its own on its own state.
         // An Agent block's runs that failed (a retried one that then answered too) left theirs on the scope.
+        // A for-each cut off mid-item left its body's there: the body never ended to take it.
+        if kind == BlockKind::ForEach {
+            self.take_cut_body_spend(node);
+        }
         let lost = self.scope.failed_spend.remove(id);
         let (lost_usd, unsaid) = lost.map_or((0.0, false), |l| (l.usd, l.unsaid));
         // A cost that is not all known is no number, here and in the output.
@@ -724,10 +731,15 @@ impl<'a> Scheduler<'a> {
             if self.node_of.get(id).is_some_and(|n| kind_of(n).is_ok_and(|k| k == BlockKind::ForEach)) {
                 continue;
             }
-            let Some(state) = states.get_mut(*id) else { continue };
             // A run of the block that did not say its cost leaves no number for `cost_usd`, whatever a later
             // one said: all that is known of the block's cost is then `earlier_cost_usd`.
             let unpriced = self.unpriced.contains(id);
+            // Such a block that never ran here (the body of a for-each skipped after a restart) still has to say so.
+            if unpriced && !states.contains_key(*id) {
+                let skipped = BlockState { status: "skipped".to_string(), output: None, error: None, started_at: None, completed_at: None };
+                states.insert(id.to_string(), skipped);
+            }
+            let Some(state) = states.get_mut(*id) else { continue };
             let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).filter(|_| !unpriced);
             let earlier = total - shown.unwrap_or(0.0);
             if !unpriced && earlier <= 1e-9 {
