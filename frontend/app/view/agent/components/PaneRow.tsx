@@ -106,8 +106,11 @@ export const PaneRow = (props: PaneRowProps): JSX.Element => {
                 class="pane-row-summary"
                 onClick={() => props.onActivate?.()}
             >
-                <span class="pane-row-sigil" aria-hidden="true">{props.sigil}</span>
-                <span class="pane-row-title">{props.title}</span>
+                {/* One item of the row, so a title that takes a line of its own keeps its sigil beside it. */}
+                <span class="pane-row-lead">
+                    <span class="pane-row-sigil" aria-hidden="true">{props.sigil}</span>
+                    <span class="pane-row-title">{props.title}</span>
+                </span>
                 <Show when={props.meta}>
                     <span class="pane-row-meta">{props.meta}</span>
                 </Show>
