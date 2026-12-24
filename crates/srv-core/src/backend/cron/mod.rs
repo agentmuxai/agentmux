@@ -1136,6 +1136,7 @@ mod next_wake_tests {
     #[test]
     fn an_agents_next_wake_is_its_soonest_enabled_job() {
         let store = Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().expect("the identity schema, which holds db_jobs");
         store.cron_create(&test_job("wake-1", "p", "t", "uid-1", "c")).unwrap();
         let scheduler = CronScheduler::new(Some(store), reqwest::Client::new(), String::new(), String::new(), Arc::new(Broker::new()));
         // Every minute, so the next is within one.

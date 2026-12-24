@@ -131,6 +131,8 @@ pub const BODY_ROWS: &[(&str, &str, &str, &str, &str)] = &[
     ("POST", "/api/v1/agent/supervisor", "action", "set_mode", "Supervisor.set_mode"),
     ("POST", "/api/v1/agent/supervisor", "action", "mute", "Supervisor.mute"),
     ("POST", "/api/v1/agent/supervisor", "action", "limits", "Supervisor.limits"),
+    ("POST", "/api/v1/agent/supervisor", "action", "initiative_add", "Supervisor.initiative_add"),
+    ("POST", "/api/v1/agent/supervisor", "action", "initiative_set", "Supervisor.initiative_set"),
     ("POST", "/api/v1/agent/move-in", "action", "run", "MoveIn.run"),
     ("POST", "/api/v1/agent/move-in", "action", "undo", "MoveIn.undo"),
 ];
@@ -259,7 +261,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Factory", &["gate_mark", "gate_clear", "advance", "assign_next", "hold_stage", "release_stage", "wip", "create", "change", "retire", "undo", "staff"]),
     ("Google", &["connect", "grant", "ungrant", "disconnect"]),
     ("MoveIn", &["run", "undo"]),
-    ("Supervisor", &["set_mode", "mute", "limits"]),
+    ("Supervisor", &["set_mode", "mute", "limits", "initiative_add", "initiative_set"]),
     ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes", "leader", "answer_here"]),
     ("Gmail", &["send_draft", "trash_thread"]),
 ];
@@ -293,7 +295,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Factory", &["watch", "unwatch", "templates", "template", "ledger", "export", "line", "bottlenecks", "boards"]),
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
-    ("Supervisor", &["status", "decisions", "health"]),
+    ("Supervisor", &["status", "decisions", "health", "initiatives"]),
     ("Assistants", &["list"]),
     ("Calendar", &["list_calendars", "list_events", "search_events", "free_busy"]),
     ("Drive", &["pick_files", "search_files", "get_file_metadata", "read_file_content"]),

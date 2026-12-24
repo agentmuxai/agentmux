@@ -1,6 +1,6 @@
 # Spec: Supervisor initiatives
 
-**Status:** approved 24 December 2026, with the decisions at the end. Builds on `SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md` (D1 to D8 and D7a) and its build branch. Code references are to `crates/srv-core/src/backend/supervisor/` unless a path says otherwise.
+**Status:** active: I1 to I6 are built in the change that adds this spec, on the Supervisor shipped in PRs #10073 to #10106; what is left is I7, judging it from two weeks of use. Approved 24 December 2026, with the decisions at the end. Builds on `SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md` (D1 to D8 and D7a) and its build branch. Code references are to `crates/srv-core/src/backend/supervisor/` unless a path says otherwise.
 
 ## Summary
 
