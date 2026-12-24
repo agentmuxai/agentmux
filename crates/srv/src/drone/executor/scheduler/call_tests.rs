@@ -267,13 +267,13 @@ fn what_a_stopped_callee_spent_waits_for_it_to_end_and_is_taken_once() {
     let late = super::LateSpend::default();
     late.start("c1", "call");
     assert!(!late.idle());
-    late.finish("c1", 0.5);
+    late.finish("c1", 0.5, true);
     assert!(late.idle());
-    assert_eq!(late.take(), [("call".to_string(), 0.5)]);
+    assert_eq!(late.take(), [("call".to_string(), 0.5, true)]);
     assert!(late.take().is_empty());
     // A caller that took the spend itself leaves nothing to take twice.
     late.start("c2", "call");
-    late.finish("c2", 1.0);
+    late.finish("c2", 1.0, false);
     late.forget("c2");
     assert!(late.take().is_empty());
 }
