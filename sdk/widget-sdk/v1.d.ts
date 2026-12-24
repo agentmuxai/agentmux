@@ -170,14 +170,17 @@ export interface JobInfo {
     lastRun: {
         state: "scheduled" | "skipped" | "pending" | "running" | "finished" | "missed" | "lost";
         failed: boolean;
+        /** Why it didn't start or was stopped. `closed`: AgentMux wasn't running. `busy`: other runs were in the way. `agent`: its
+         *  agent was stopped or gone. `null` when it isn't one of these. */
+        reason: "closed" | "paused" | "cap" | "busy" | "agent" | "not_started" | "no_report" | "timeout" | null;
         startedAt: number;
         endedAt: number | null;
     } | null;
     /** Its last run that says either way failed. */
     failing: boolean;
     missed: number;
-    /** `null` when no run reported a cost: unknown, not zero. */
-    cost: { todayUsd: number; weekUsd: number } | null;
+    /** `null` when no run of the last seven days reported a cost, and `todayUsd` when none did today: unknown, not zero. */
+    cost: { todayUsd: number | null; weekUsd: number } | null;
     /** `over`: it is over one of its caps today. `enforced`: false when its agent's provider reports no cost, so a cap can't stop it. */
     caps: { runUsd: number | null; dayUsd: number | null; over: boolean; enforced: boolean };
 }
@@ -266,7 +269,7 @@ export interface AgentMux {
     };
     jobs: {
         /** Needs `jobs:read`. */
-        list(): Promise<{ jobs: JobInfo[]; allPaused: boolean }>;
+        list(): Promise<{ jobs: JobInfo[]; allPaused: boolean; allPausedSince: number | null }>;
     };
     tasks: {
         /** Needs `tasks:read`. The Kanban's unfinished tasks and those finished in the last 7 days. */

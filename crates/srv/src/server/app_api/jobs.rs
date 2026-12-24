@@ -135,6 +135,10 @@ pub struct JobView {
     pub cost_week_usd: f64,
     /// Any of those runs reported a cost; when none did the tab shows "—".
     pub cost_known: bool,
+    /// The same for the runs since local midnight alone. Only a widget's list reads it (`jobs_widget`).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub cost_today_known: bool,
     /// It takes Run now, Pause, Resume and Delete here: a cron job does; a
     /// Drone graph, run from its own pane, doesn't.
     pub actions: bool,
@@ -294,6 +298,7 @@ struct Ledgered {
     cost_today_usd: f64,
     cost_week_usd: f64,
     cost_known: bool,
+    cost_today_known: bool,
 }
 
 fn ledgered(ledger: &RunLedger, job_id: &str, midnight: i64, week: i64) -> Ledgered {
@@ -311,6 +316,7 @@ fn ledgered(ledger: &RunLedger, job_id: &str, midnight: i64, week: i64) -> Ledge
         cost_today_usd: today,
         cost_week_usd: week_usd,
         cost_known: known_today || known_week,
+        cost_today_known: known_today,
     }
 }
 
@@ -377,6 +383,7 @@ fn cron_view(job: &CronJob, l: Ledgered, paused_all: bool, owner_block_id: Optio
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: true,
         over_cap: None,
         run_cap_usd: None,
@@ -414,6 +421,7 @@ fn drone_view(id: &str, name: &str, l: Ledgered) -> JobView {
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: false,
         over_cap: None,
         run_cap_usd: None,
@@ -466,6 +474,7 @@ fn cloud_view(t: &ApprovedTemplate, l: Ledgered, regs: &[crate::backend::reactiv
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: false,
         over_cap: None,
         run_cap_usd: None,

@@ -362,6 +362,7 @@ fn jobs_sort_by_next_run_then_name() {
         cost_today_usd: 0.0,
         cost_week_usd: 0.0,
         cost_known: false,
+        cost_today_known: false,
         actions: true,
         over_cap: None,
         run_cap_usd: None,

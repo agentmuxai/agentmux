@@ -51,6 +51,7 @@ async fn a_job_shows_when_it_runs_how_the_last_run_went_and_what_it_cost() {
     assert_eq!(j["cost"]["weekUsd"], 0.5);
     assert!(j["caps"]["dayUsd"].as_f64().is_some_and(|c| c > 0.0) && j["caps"]["over"] == false, "{j}");
     assert_eq!(list["allPaused"], false);
+    assert_eq!(list["allPausedSince"], Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -78,4 +79,46 @@ async fn a_cost_no_run_reported_and_a_run_that_never_was_are_null() {
     assert_eq!((&of(&list, "new")["lastRun"], &of(&list, "new")["cost"]), (&Value::Null, &Value::Null));
     assert_eq!(of(&list, "quiet")["cost"], Value::Null);
     assert_eq!(of(&list, "quiet")["lastRun"]["failed"], false);
+}
+
+/// A run of `job_id` that started `ago_ms` ago.
+fn ran(state: &AppState, job_id: &str, how: &str, ago_ms: i64, change: impl FnOnce(&mut JobRun)) {
+    let mut run = JobRun::new(&uuid::Uuid::new_v4().to_string(), job_id, "cron", "n", "schedule", how, agentmux_common::time::now_ms() - ago_ms);
+    change(&mut run);
+    state.cron_scheduler.runs().unwrap().store().job_run_insert(&run).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn todays_cost_is_null_when_only_an_earlier_day_reported_one() {
+    let state = state();
+    job(&state, "earlier", "Reported two days ago");
+    ran(&state, "earlier", run_state::FINISHED, 2 * 86_400_000, |r| {
+        r.infra = infra::OK.to_string();
+        r.cost_usd = 0.5;
+        r.cost_known = true;
+    });
+    let list = list_for_widget(&state).await.unwrap();
+    assert_eq!(of(&list, "earlier")["cost"], json!({ "todayUsd": null, "weekUsd": 0.5 }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_did_not_start_says_why_in_a_fixed_word() {
+    let state = state();
+    job(&state, "closed", "AgentMux wasn't running");
+    ran(&state, "closed", run_state::SKIPPED, 1_000, |r| r.reason = reason::APP_NOT_RUNNING.to_string());
+    job(&state, "words", "Somebody else's words");
+    ran(&state, "words", run_state::SKIPPED, 1_000, |r| r.reason = "PRIVATE reason".to_string());
+    let list = list_for_widget(&state).await.unwrap();
+    assert_eq!((&of(&list, "closed")["lastRun"]["reason"], &of(&list, "closed")["lastRun"]["state"]), (&json!("closed"), &json!("skipped")));
+    assert_eq!(of(&list, "words")["lastRun"]["reason"], Value::Null, "text that isn't one of ours stays here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_of_every_job_says_since_when() {
+    let state = state();
+    let before = agentmux_common::time::now_ms();
+    state.cron_scheduler.runs().unwrap().set_paused_all(true, "operator").unwrap();
+    let list = list_for_widget(&state).await.unwrap();
+    assert_eq!(list["allPaused"], true);
+    assert!(list["allPausedSince"].as_i64().is_some_and(|at| at >= before), "{list}");
 }

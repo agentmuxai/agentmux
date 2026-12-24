@@ -194,7 +194,7 @@ Methods marked "—" in the permission column need none.
 | `clipboard.writeText` | `{ text: string }` | `{}` | `clipboard:write` |
 | `agents.list` | `{}` | `{ agents: { id, name, state: "working"\|"idle"\|"stopped" }[] }` (the agents running on this machine) | `agents:read` |
 | `agents.send` | `{ agent: string, text: string }` | `{ id: string }` | `agents:send` |
-| `jobs.list` | `{}` | `{ jobs: JobInfo[], allPaused: boolean }` | `jobs:read` |
+| `jobs.list` | `{}` | `{ jobs: JobInfo[], allPaused: boolean, allPausedSince: number \| null }` | `jobs:read` |
 
 Details:
 
