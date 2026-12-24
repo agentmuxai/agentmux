@@ -70,6 +70,9 @@ pub struct Position {
     pub failed: Option<Vec<String>>,
     /// What each block has spent, in dollars.
     pub spent_by: BTreeMap<String, f64>,
+    /// The blocks one of whose runs did not say what it cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpriced: Vec<String>,
     /// How long each loop guard's loop has been running, in ms. A restart does
     /// not count: the time the app was off is not the loop's.
     pub loop_elapsed_ms: BTreeMap<String, u64>,

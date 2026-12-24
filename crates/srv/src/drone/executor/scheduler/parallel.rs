@@ -30,7 +30,7 @@ use super::{dispatch_scoped, over_run_cap, starts_an_agent, within, Scheduler};
 use crate::backend::jobs::agent_capacity::AgentCapacity;
 use crate::drone::executor::engine::Cancel;
 use crate::drone::executor::{retry, schedule};
-use crate::drone::data_flow::ExecutionScope;
+use crate::drone::data_flow::{ExecutionScope, LostSpend};
 use crate::drone::types::{BlockKind, FlowNode};
 
 /// The most blocks that run at once.
@@ -135,7 +135,7 @@ pub(super) struct Pure {
     /// The bits the block set on its own output, as a Transform does.
     pub(super) bits: Option<(bool, bool)>,
     /// What its agent runs that failed had spent ([`ExecutionScope::failed_spend`]).
-    pub(super) failed_spend: Option<Option<f64>>,
+    pub(super) failed_spend: Option<LostSpend>,
 }
 
 /// A block's code on its own copy of the run's scope: the same limit of time, the same

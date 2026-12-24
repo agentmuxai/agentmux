@@ -107,6 +107,8 @@ impl<'a> Scheduler<'a> {
             let said = tokio::spawn(say_waits(rx, parent_tx.clone(), run_id.clone(), block_id.clone()));
             let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
             let (ended, spent) = super::execute_costed(&callee_run, (&graph, inputs, limits, &drone), &tx, &states).await;
+            // A step of the callee's that did not say its cost: `spent` is not all of what it spent.
+            let unsaid = states.lock().await.values().any(|s| s.output.as_ref().and_then(|o| o.get("cost_usd")).is_some_and(Value::is_null));
             drop(tx);
             let _ = said.await;
             let status = match &ended {
@@ -117,24 +119,30 @@ impl<'a> Scheduler<'a> {
             // What it spent is the caller, and if the caller has gone on without waiting (the call ran out
             // of its time) it is counted from here, at its next block.
             let _ = parent_tx.send(RunEvent::ChildEnded { run_id, block_id, child_run_id: callee_run.clone(), status: status.to_string(), cost_usd: spent });
-            late.finish(&callee_run, spent);
-            (ended, spent)
+            late.finish(&callee_run, spent, unsaid);
+            (ended, spent, unsaid)
         }));
-        let (ended, spent) = task.await.map_err(|e| format!("{id}: the called drone stopped unexpectedly: {e}"))?;
+        let (ended, spent, unsaid) = task.await.map_err(|e| format!("{id}: the called drone stopped unexpectedly: {e}"))?;
         // Counted here, so it is not counted again from the late list.
         self.late_spend.forget(&child_id);
+        self.came_to(id, &spec.drone, (child_id, version), (ended, spent, unsaid))
+    }
+
+    /// The call block's result for a callee that ended. What the callee spent is counted here when no output will
+    /// say it: it did not finish, or a step of it did not say its cost, which leaves the block's cost no number.
+    fn came_to(&mut self, id: &'a str, drone: &str, (child_id, version): (String, i64), (ended, spent, unsaid): (Result<Value, RunEnd>, f64, bool)) -> Result<Value, String> {
+        if unsaid && ended.is_err() {
+            self.scope.note_failed_spend(id, None);
+        }
+        if unsaid || ended.is_err() {
+            self.spent += spent;
+            *self.spent_by.entry(id).or_default() += spent;
+        }
         match ended {
             // The cost of a block that finished is counted from its output, as for any block.
-            Ok(value) => Ok(json!({ "value": value, "run_id": child_id, "version": version, "cost_usd": spent })),
-            Err(RunEnd::Failed(why)) => {
-                // What it spent before it failed was still spent.
-                self.spent += spent;
-                *self.spent_by.entry(id).or_default() += spent;
-                Err(format!("drone {} failed: {why}", spec.drone))
-            }
+            Ok(value) => Ok(json!({ "value": value, "run_id": child_id, "version": version, "cost_usd": (!unsaid).then_some(spent) })),
+            Err(RunEnd::Failed(why)) => Err(format!("drone {drone} failed: {why}")),
             Err(RunEnd::Cancelled(why)) => {
-                self.spent += spent;
-                *self.spent_by.entry(id).or_default() += spent;
                 self.cancelled = self.cancel.is_cancelled();
                 Err(format!("stopped: {why}"))
             }
@@ -179,8 +187,8 @@ pub(super) struct LateSpend {
 struct LateInner {
     /// Callees still running, by child run: the block that called each.
     running: HashMap<String, String>,
-    /// Callees that ended, by child run: the block and what it spent.
-    spent: HashMap<String, (String, f64)>,
+    /// Callees that ended, by child run: the block, what it spent, and whether a step of it did not say.
+    spent: HashMap<String, (String, f64, bool)>,
 }
 
 impl LateSpend {
@@ -192,11 +200,11 @@ impl LateSpend {
         self.inner().running.insert(child.to_string(), block.to_string());
     }
 
-    fn finish(&self, child: &str, spent: f64) {
+    fn finish(&self, child: &str, spent: f64, unsaid: bool) {
         {
             let mut inner = self.inner();
             if let Some(block) = inner.running.remove(child) {
-                inner.spent.insert(child.to_string(), (block, spent));
+                inner.spent.insert(child.to_string(), (block, spent, unsaid));
             }
         }
         self.ended.notify_waiters();
@@ -213,7 +221,7 @@ impl LateSpend {
         self.inner().running.is_empty()
     }
 
-    fn take(&self) -> Vec<(String, f64)> {
+    fn take(&self) -> Vec<(String, f64, bool)> {
         self.inner().spent.drain().map(|(_, v)| v).collect()
     }
 }
@@ -241,10 +249,13 @@ impl Scheduler<'_> {
             };
             let _ = tokio::time::timeout(SETTLE_LIMIT, ended).await;
         }
-        for (block, spent) in late.take() {
+        for (block, spent, unsaid) in late.take() {
             self.spent += spent;
             if let Some((id, _)) = self.node_of.get_key_value(block.as_str()) {
                 *self.spent_by.entry(id).or_default() += spent;
+                if unsaid {
+                    self.unpriced.insert(id);
+                }
             }
             add_cost(self.states, &block, spent).await;
         }

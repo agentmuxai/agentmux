@@ -45,8 +45,8 @@ pub struct ExecutionScope {
     /// Each block's output bits `(tainted, derived)`, set by the scheduler and
     /// by the blocks that compute one. A block with none is clean.
     pub bits: HashMap<String, (bool, bool)>,
-    /// What a block's agent runs that failed had spent, by block, until the block ends: `None` when the CLI did not say.
-    pub failed_spend: HashMap<String, Option<f64>>,
+    /// What a block's runs that failed had spent, by block, until the block ends.
+    pub failed_spend: HashMap<String, LostSpend>,
     /// `{{item}}` and `{{index}}` while a for-each runs its body, and the bits
     /// of the item.
     pub locals: HashMap<String, Value>,
@@ -59,18 +59,27 @@ pub struct ExecutionScope {
     pub never_ask: bool,
 }
 
+/// What a block's failed runs spent.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct LostSpend {
+    pub usd: f64,
+    /// One of them did not say what it spent, so `usd` is not all of it.
+    pub unsaid: bool,
+}
+
 impl ExecutionScope {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Block `id` ran an agent and failed: what that cost was still spent. A retried block adds up.
+    /// Block `id` ran an agent, or a drone, and failed: what that cost was still spent. A retried block adds
+    /// up, and one run that did not say its cost (`None`) leaves the block's cost not all known.
     pub fn note_failed_spend(&mut self, id: &str, usd: Option<f64>) {
         let kept = self.failed_spend.entry(id.to_string()).or_default();
-        *kept = match (*kept, usd) {
-            (Some(had), Some(more)) => Some(had + more),
-            (had, more) => had.or(more),
-        };
+        match usd {
+            Some(usd) => kept.usd += usd,
+            None => kept.unsaid = true,
+        }
     }
 
     /// A scope for a run started by `trigger`.
@@ -435,6 +444,15 @@ mod tests {
         assert_eq!(scope.resolve("{{var.x | shout}}"), "{{var.x | shout}}");
         assert_eq!(scope.resolve("{{var.gone | lower}}"), "{{var.gone | lower}}");
         assert_eq!(scope.resolve("{{env.PATH | default:x}}"), "x", "the env guard still applies, and default fills the refusal");
+    }
+
+    #[test]
+    fn one_run_that_did_not_say_its_cost_is_remembered_among_those_that_did() {
+        let mut scope = ExecutionScope::new();
+        for usd in [Some(1.0), None, Some(0.5)] {
+            scope.note_failed_spend("ask", usd);
+        }
+        assert_eq!(scope.failed_spend["ask"], LostSpend { usd: 1.5, unsaid: true });
     }
 
     #[test]
