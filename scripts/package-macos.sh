@@ -105,7 +105,7 @@ cd "$REPO_ROOT"
 
 # The tools the runner image has to provide (node and task come from the workflow's own setup steps).
 . "$REPO_ROOT/scripts/need-tools.sh"
-need_tools shasum tar ditto sips iconutil
+need_tools shasum tar ditto sips iconutil otool
 preflight_done
 
 FRESH=0
@@ -316,7 +316,11 @@ else
     fi
 fi
 
-echo "==> Assembling AgentMux.app v$VERSION ($ARCH)"
+# The plists name the oldest macOS the bundled Chromium runs on, read from its binary.
+FW_BINARY="Chromium Embedded Framework.framework/Chromium Embedded Framework"
+MIN_SYSTEM="$(bash scripts/macos-min-system.sh "dist/Frameworks/$FW_BINARY")"
+
+echo "==> Assembling AgentMux.app v$VERSION ($ARCH), macOS $MIN_SYSTEM or newer"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
@@ -350,7 +354,7 @@ tool_app() {  # <app name> <bundle id> <executable> → prints the app's MacOS d
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>${MIN_SYSTEM}</string>
     <key>LSUIElement</key><true/>
 </dict>
 </plist>
@@ -513,7 +517,7 @@ for i in "${!HELPER_NAMES[@]}"; do
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>${MIN_SYSTEM}</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
@@ -557,7 +561,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AgentMux</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>${MIN_SYSTEM}</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
@@ -633,6 +637,9 @@ if [ "$AGENTMUX_STABLE_BUNDLE_ID" = "1" ] && { [ -n "$CERT" ] || [ "$UNSIGNED_AP
 </plist>
 LOGINPLIST
 fi
+
+# Every app inside says at least the framework's minimum, or the build fails.
+bash scripts/macos-min-system.sh --check "$APP/Contents/Frameworks/$FW_BINARY" "$APP"
 
 FW="$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
 
