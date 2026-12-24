@@ -234,8 +234,9 @@ describe("launcher-event reducer", () => {
             expect(r.events).toEqual([]);
         });
 
-        it("unregistering an existing label clears windowId", () => {
-            const s1 = update(initialState(), {
+        it("unregistering a window's id closes it, and neither the pool nor a snapshot brings it back", () => {
+            const seeded = update(initialState(), { type: "ApplySeed", entries: [] }).state;
+            const s1 = update(seeded, {
                 type: "ApplyEvent",
                 event: evt({
                     event: "backend_window_id_registered",
@@ -247,7 +248,16 @@ describe("launcher-event reducer", () => {
                 type: "ApplyEvent",
                 event: evt({ event: "backend_window_id_unregistered", label: "window-x" }),
             });
-            expect(r.state.knownEntries.get("window-x")?.windowId).toBe(null);
+            expect(r.state.knownEntries.has("window-x")).toBe(false);
+            expect(r.state.instances).toEqual([]);
+
+            const again = update(r.state, {
+                type: "ApplyEvent",
+                event: evt({ event: "backend_window_id_registered", label: "window-x", window_id: "w-456" }),
+            }).state;
+            expect(again.instances).toEqual([]);
+            const snapshot = update(again, { type: "ReconcileFromSnapshot", entries: [{ label: "window-x", windowId: null }] }).state;
+            expect(snapshot.instances).toEqual([]);
         });
     });
 

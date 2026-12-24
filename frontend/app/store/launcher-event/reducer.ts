@@ -226,6 +226,10 @@ function handleBackendWindowIdRegistered(
     };
 }
 
+/**
+ * A window gives its id up only on its way out: closed, or back to the host's hidden pool. On macOS and Linux the
+ * launcher is never told a pooled window opened or closed, so this is the only word that it has gone.
+ */
 function handleBackendWindowIdUnregistered(
     state: LauncherEventState,
     label: string,
@@ -236,10 +240,8 @@ function handleBackendWindowIdUnregistered(
     const existing = state.knownEntries.get(label);
     if (!existing) return { state, events: [] };
     if (existing.windowId === null) return { state, events: [] };
-    const next = new Map(state.knownEntries);
-    next.set(label, { label, windowId: null });
     return {
-        state: withDerived(state, next, state.closedBeforeSeed),
+        state: handleWindowClosed(state, label, "window-closed").state,
         events: [{ type: "backend-window-id-unregistered", label }],
     };
 }
