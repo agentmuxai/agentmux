@@ -17,6 +17,7 @@
 //! so the replay for local agents never sees it.
 
 use super::*;
+use std::collections::HashMap;
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::lan::seen_agents::{self, SeenAgent};
 use crate::backend::reactive::types::InjectionResponse;
@@ -32,8 +33,8 @@ const POLL_FRESH_SECS: u64 = 90;
 const LOOKUPS_PER_PASS: usize = 32;
 const AGENTS_PER_PASS: usize = 8;
 const ROWS_PER_AGENT: usize = 16;
-/// Endings told to their senders in one pass.
-const ENDS_PER_PASS: usize = 64;
+/// Endings read in one pass: well past what waits, so senders that are not running don't hide the others.
+const ENDS_PER_PASS: usize = 1000;
 /// Refusals by a peer that has the agent, before a held message is dropped (as for a local agent).
 const MAX_REFUSALS: i64 = 20;
 
@@ -407,33 +408,62 @@ async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
     .await;
 }
 
-/// The note a sender gets about one held message.
-fn end_note(end: &PeerEnd) -> String {
+/// The key of a sender's one note about its held messages, and how many it names one by one.
+const ENDS_KEY: &str = "jekt-held";
+const ENDS_NAMED: usize = 20;
+
+/// What the note held for each sender says, so that more endings add to it.
+static NOTED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
+
+fn end_line(end: &PeerEnd) -> String {
     let what = match end.state.as_str() {
         "delivered" => "was delivered",
         "expired" => "expired before it could be delivered",
         "refused" => "was refused by its computer each time, and is dropped",
         _ => "was handed on, and is no longer held here",
     };
+    format!("{} to {} {what}", end.request_id, end.to)
+}
+
+/// The one note about a sender's ended messages. Past [`ENDS_NAMED`] the oldest are counted, not named.
+fn ends_note(lines: &[String]) -> String {
+    let earlier = lines.len().saturating_sub(ENDS_NAMED);
+    let rest = if earlier > 0 { format!("; and {earlier} earlier") } else { String::new() };
     format!(
-        "{} Your message {} to {}, held while its computer was not answering, {what}. `Message` with action `receipt` shows this again.",
+        "{} Messages of yours held while their computer was not answering have ended: {}{rest}. `Message` with action `receipt` and an id shows where one stands.",
         crate::muxbus::delivery_status::notes::NOTE_MARKER,
-        end.request_id,
-        end.to
+        lines[earlier..].join("; ")
     )
 }
 
-/// Tell each sender how its held messages ended, on its next turn. One that is not running now is told at a later pass.
+/// Tell each sender how its held messages ended, on its next turn, in one note: a pane keeps only a few, and drops the
+/// oldest without a word. One that is not running now is told at a later pass.
 async fn tell_ends(state: &AppState) {
     let mstore = state.mstore.clone();
     let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_PASS)).await.ok().and_then(Result::ok).unwrap_or_default();
-    let handler = crate::backend::reactive::get_global_handler();
+    let mut by_sender: std::collections::BTreeMap<String, Vec<PeerEnd>> = Default::default();
     for end in ends {
-        if handler.hold_system_note(&end.from, &format!("jekt-held:{}", end.request_id), &end_note(&end)).is_err() {
+        by_sender.entry(end.from.clone()).or_default().push(end);
+    }
+    let handler = crate::backend::reactive::get_global_handler();
+    for (sender, ends) in by_sender {
+        let mut lines = if handler.holds_system_note(&sender, ENDS_KEY) {
+            NOTED.lock().unwrap_or_else(|e| e.into_inner()).get(&sender).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        lines.extend(ends.iter().map(end_line));
+        if handler.hold_system_note(&sender, ENDS_KEY, &ends_note(&lines)).is_err() {
             continue;
         }
+        NOTED.lock().unwrap_or_else(|e| e.into_inner()).insert(sender, lines);
         let mstore = state.mstore.clone();
-        let _ = tokio::task::spawn_blocking(move || mstore.jekt_peer_end_told(&end.request_id)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            for end in ends {
+                let _ = mstore.jekt_peer_end_told(&end.request_id);
+            }
+        })
+        .await;
     }
 }
 
@@ -450,8 +480,9 @@ fn rotated(mut keys: Vec<String>, by: usize) -> Vec<String> {
 /// oldest first; one the relay has (another install runs it) goes there. Run beside the replay for
 /// local agents, whose pass also drops what expired.
 pub(crate) async fn replay_pass(state: &AppState) {
-    send_held(state).await;
+    // Told first: sending can use up the whole time a pass is given.
     tell_ends(state).await;
+    send_held(state).await;
 }
 
 /// The sending half of [`replay_pass`].

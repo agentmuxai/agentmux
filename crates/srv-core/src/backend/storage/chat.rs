@@ -456,9 +456,13 @@ impl Store {
                 .ok_or_else(|| ChatError::NotFound("that message".to_string()))
         };
         let seqs: Vec<i64> = if let Some(a) = after {
-            known(a)?;
-            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND id > ?2 AND seq > ?3 ORDER BY id ASC LIMIT ?4")?;
-            let rows = stmt.query_map(params![conversation, a, joined, limit], |r| r.get(0))?;
+            // `after` is what has arrived since that message, not what was written since: a late one is not missed.
+            let from: i64 = conn
+                .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![a, conversation], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND seq > ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4")?;
+            let rows = stmt.query_map(params![conversation, from, joined, limit], |r| r.get(0))?;
             rows.collect::<Result<_, _>>()?
         } else {
             if let Some(b) = before {
@@ -471,9 +475,13 @@ impl Store {
             newest_first
         };
         let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        messages.sort_by(|a, b| a.id.cmp(&b.id));
         super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
         let has_older = messages.first().is_some_and(|first| exists_before(&conn, conversation, &first.id, joined));
-        let has_newer = messages.last().is_some_and(|last| exists_after(&conn, conversation, &last.id, joined));
+        let has_newer = match after {
+            Some(_) => seqs.iter().max().is_some_and(|last| exists_arrived_after(&conn, conversation, *last)),
+            None => messages.last().is_some_and(|last| exists_after(&conn, conversation, &last.id, joined)),
+        };
         Ok(MessagePage { messages, has_older, has_newer })
     }
 
@@ -866,6 +874,14 @@ fn exists_after(conn: &Connection, conversation: &str, id: &str, join_seq: i64) 
     .ok()
     .flatten()
     .unwrap_or(false)
+}
+
+fn exists_arrived_after(conn: &Connection, conversation: &str, seq: i64) -> bool {
+    conn.query_row("SELECT 1 FROM chat_message WHERE conversation = ?1 AND seq > ?2 LIMIT 1", params![conversation, seq], |_| Ok(true))
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false)
 }
 
 /// (unread, mentions) for `me`: messages after their read mark, not theirs, not deleted.

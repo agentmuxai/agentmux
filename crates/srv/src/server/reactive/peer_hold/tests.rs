@@ -481,7 +481,7 @@ async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() 
 
     handler.register_agent("heldsender", "held-sender-block", None).unwrap();
     replay_pass(&state).await;
-    assert!(handler.holds_system_note("heldsender", &format!("jekt-held:{msg}")), "told when it is back");
+    assert!(handler.holds_system_note("heldsender", ENDS_KEY), "told when it is back");
     assert!(state.mstore.jekt_peer_ends_untold(10).unwrap().is_empty(), "and only once");
 }
 

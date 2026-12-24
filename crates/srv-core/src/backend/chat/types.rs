@@ -296,7 +296,7 @@ pub struct CommandChatCreateData {
 }
 
 /// `chat.read`: a page of messages, oldest first. With neither cursor, the newest `limit`; `before` is the page of
-/// older messages ending just before that message id; `after` the page of newer ones starting just after it.
+/// older messages ending just before that message id; `after` the page of those that arrived after it.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandChatReadData {
