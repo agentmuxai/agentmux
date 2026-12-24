@@ -122,7 +122,7 @@ function agentMeta(agent: (typeof AGENTS)[number]): Obj {
     };
 }
 
-/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Swarm, Kanban. */
+/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Fleet, Kanban. */
 export function seedObjects(): Map<string, Obj> {
     const layout = row("layout", DEMO.layout, {
         focusednodeid: "demo-n-agent",
@@ -696,7 +696,7 @@ export function spikeWidgets(): Record<string, Obj> {
     const one = { singleton: true };
     return {
         "defwidget@agent": entry("agent", "Agent", "robot", 1, { controller: "cmd" }),
-        "defwidget@swarm": entry("swarm", "Swarm", "people-group", 2, {}, one),
+        "defwidget@swarm": entry("swarm", "Fleet", "people-group", 2, {}, one),
         "defwidget@kanban": entry("kanban", "Kanban", "table-columns", 3, {}, one),
         "defwidget@atlas": entry("atlas", "Atlas", "map", 4, {}, one),
         "defwidget@drone": entry("drone", "Drone", "diagram-project", 5, {}, one),
