@@ -71,7 +71,7 @@ impl Store {
     pub fn jekt_peer_message(&self, from: &str, request_id: &str) -> Result<Option<(String, String, Option<i64>)>, StoreError> {
         let conn = self.conn().lock().unwrap();
         conn.execute_batch(SCHEMA)?;
-        let ended = conn
+        let ended: Option<(String, String, Option<i64>)> = conn
             .query_row("SELECT to_agent, state, at_ms FROM db_jekt_peer_ends WHERE request_id = ?1 AND from_agent = lower(?2)", params![request_id, from], |r| {
                 Ok((r.get(0)?, r.get(1)?, Some(r.get(2)?)))
             })
