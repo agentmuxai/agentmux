@@ -17,7 +17,9 @@ fn covers(path: &str, entry: &str, fold: bool) -> bool {
             s.to_string()
         }
     };
-    let (path, entry) = (shaped(path), shaped(entry));
+    // `~/…` in the list is under the person's home folder, as the paths it is compared with are written in full.
+    let entry = crate::backend::base::expand_home_dir_safe(entry);
+    let (path, entry) = (shaped(path), shaped(&entry.to_string_lossy()));
     if entry.is_empty() {
         return false;
     }
@@ -107,6 +109,14 @@ mod tests {
         assert!(!covers("/Users/me/Secret/s.jsonl", "/users/me/secret", false));
         assert!(!covers("/x/secrets/s.jsonl", "/x/secret", false));
         assert!(covers("/x/[old]/s.jsonl", "/x/[old]", false), "brackets in a plain path are its name");
+    }
+
+    #[test]
+    fn an_entry_under_the_home_folder_is_read_as_that_folder() {
+        let secret = crate::backend::base::expand_home_dir_safe("~").join("secret").join("s.jsonl");
+        for entry in ["~/secret", "~\\secret", "~/secr*"] {
+            assert!(excluded(&secret, &[entry.to_string()], false), "{entry}");
+        }
     }
 
     #[test]
