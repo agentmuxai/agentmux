@@ -107,6 +107,26 @@ describe("the When-to-run card", () => {
         expect(texts).toContain("Delete");
     });
 
+    it("says, beside a new time, that a trigger which is off stays off until Resume", () => {
+        const line = "This trigger is off. Save the drone, then press Resume on it to run at this time.";
+        const once = { kind: "once", cron: "", tz: "", at: Date.now() - 60_000 };
+        const { container } = mount([
+            trigger({ id: "o", name: "Reminder", ...once, enabled: false, paused_reason: "once fired" }),
+            trigger({ id: "n", name: "Later", ...once, at: Date.now() + 3_600_000 }),
+        ]);
+        const open = (name: string) => fireEvent.click(tileNamed(container, name).querySelector(".drone-trigger-tile-main")!);
+        const at = () => container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
+
+        open("Reminder");
+        expect(container.textContent).not.toContain(line);
+        fireEvent.input(at(), { target: { value: "2099-01-01T09:00" } });
+        expect(container.textContent).toContain(line);
+
+        open("Later");
+        fireEvent.input(at(), { target: { value: "2099-01-01T09:00" } });
+        expect(container.textContent).not.toContain(line);
+    });
+
     it("gives each tile its kind's icon, and the by-hand tile a hand", () => {
         const { container } = mount([
             trigger({ id: "a", name: "Nightly" }),

@@ -6005,6 +6005,7 @@
     "drone.when.save": "Save trigger",
     "drone.when.cancel": "Cancel",
     "drone.when.paused": "Paused",
+    "drone.when.offUntilResume": "This trigger is off. Save the drone, then press Resume on it to run at this time.",
     "drone.when.none": "Nothing starts this drone on its own yet. Add a trigger, or press Run.",
     "drone.when.actFailed": "That didn't happen. Try again.",
     "drone.when.kindCron": "On a schedule",
