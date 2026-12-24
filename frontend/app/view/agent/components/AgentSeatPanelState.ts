@@ -16,12 +16,12 @@ import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { SEAT_ROLES, type SeatRole } from "../../../agent-model/seat-format";
 import { sortByLastUsed } from "../agent-recency";
 import { useAgentList } from "../use-agent-list";
+import { seatErrorText } from "../seat-roster";
 
 /** Shown when srv refuses a channel-local agent (§2): it has no shared definition to hold a seat. */
 export const noSharedDefinitionNote = (): string =>
     t("agentSeatPanel.noSharedDefinition");
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
  * What the seat form holds. A panel that gets its own from the list keeps its edits when the list rebuilds it
@@ -159,7 +159,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
-            const text = errorText(e);
+            const text = seatErrorText(e);
             setError(/no shared definition/.test(text) ? noSharedDefinitionNote() : text);
         } finally {
             setBusy(null);
