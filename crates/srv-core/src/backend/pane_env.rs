@@ -645,6 +645,8 @@ mod spawn_site_coverage {
          "test: runs git in a scratch repository whose own configuration names marker programs, with none of the person's configuration, to prove they do not run; loopback addresses only, no agent code"),
         ("src/backend/memory/dream_model_tests.rs", "program", 1,
          "test: runs stock programs (`cat` or `findstr` to echo its input; `sleep` or `ping` as a child that never reads it or never ends) to prove the model call gives its prompt and reads its output, and that its one deadline stops a stalled child and its process group; fixed arguments, no agent code"),
+        ("src/backend/pack/store/tests.rs", "std::env::current_exe(", 1,
+         "test: re-runs the test harness as a child that holds the pack store's lock on a scratch folder, to prove a change another process is making is left alone; no agent code"),
         ("src/backend/transcript/framer_tests.rs", "&exe", 1,
          "test: re-runs the test harness as writer, framer and reader children on one scratch store (ignored; the multi-process stress)"),
         ("src/backend/transcript/framer_tests.rs", "\"ping\"", 1,
