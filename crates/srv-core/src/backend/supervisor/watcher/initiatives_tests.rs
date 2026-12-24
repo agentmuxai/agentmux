@@ -383,6 +383,38 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     assert_eq!(reminders(&sup), 2);
 }
 
+/// What the four hours between two reminders keep out of a short live run, through the code that decides and sends, on
+/// the times it is given.
+#[tokio::test]
+async fn inside_the_gap_a_slip_is_only_noted_and_two_reminders_without_work_stop_them() {
+    let (store, sup, pane) = idle("agent-gap");
+    aim(&store, "agent-gap", "Nightly build");
+    let asked = initiative::list(&store, "agent-gap");
+    let first = 10 * HOUR;
+    sup.take_findings(&pane, "agent-gap", &asked, &slipped(), first, Call::Alone).await;
+    sup.aims_turn_ended(&pane);
+
+    // Judged slipped again an hour on: the finding is newer than the reminder, and nothing is sent.
+    sup.take_findings(&pane, "agent-gap", &asked, &slipped(), first + HOUR, Call::Alone).await;
+    let after = initiative::list(&store, "agent-gap").remove(0);
+    assert_eq!((after.finding, after.finding_at_ms, after.reminded_at_ms), (Some(Finding::Slipped), first + HOUR, first));
+    assert_eq!(reminders(&sup), 1);
+
+    let second = first + initiative::REMIND_GAP_MS;
+    sup.take_findings(&pane, "agent-gap", &asked, &slipped(), second - 1, Call::Alone).await;
+    assert_eq!(reminders(&sup), 1, "short of the gap");
+    sup.take_findings(&pane, "agent-gap", &asked, &slipped(), second, Call::Alone).await;
+    assert_eq!(reminders(&sup), 2);
+
+    // Neither turn did any work: reminders stop, and the chip is told.
+    sup.aims_turn_ended(&pane);
+    let after = initiative::list(&store, "agent-gap").remove(0);
+    assert_eq!((after.unproductive, after.reminders_paused()), (2, true));
+    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false, "stopped": true }));
+    sup.take_findings(&pane, "agent-gap", &asked, &slipped(), second + 10 * HOUR, Call::Alone).await;
+    assert_eq!(reminders(&sup), 2);
+}
+
 #[tokio::test]
 async fn nothing_is_sent_beside_another_note_and_one_reminder_a_look() {
     let (store, sup, pane) = idle("agent-two");
