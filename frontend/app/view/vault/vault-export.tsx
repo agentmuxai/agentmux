@@ -94,6 +94,8 @@ interface ExportState extends AsyncAction {
     /** The panel that asks before an unencrypted file is written, where the system has no prompt of its own. */
     asking: Accessor<HowAsked | null>;
     setAsking: Setter<HowAsked | null>;
+    /** The button an unencrypted export is asked from. */
+    opener?: HTMLButtonElement;
     groups: Accessor<Group[]>;
     strength: Accessor<Strength>;
 }
@@ -268,6 +270,7 @@ export function VaultExportDialog(props: { onClose: () => void }): JSX.Element {
     const s = createExportState(props);
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={() => close(s)}
@@ -558,7 +561,11 @@ function AskBeforeExport(props: { s: ExportState }): JSX.Element {
                         s.setAsking(null);
                         void s.run(() => writePlain(s));
                     }}
-                    onCancel={() => s.setAsking(null)}
+                    onCancel={() => {
+                        s.setAsking(null);
+                        // Back to the button that asked, which takes presses again now.
+                        s.opener?.focus();
+                    }}
                     onUsePassphrase={a.canSwitch ? () => void exportUnencrypted(s, "passphrase") : undefined}
                     onUnavailable={() => void exportUnencrypted(s, "passphrase")}
                 />
@@ -585,6 +592,7 @@ function ExportButton(props: { s: ExportState }): JSX.Element {
             }
         >
             <Button
+                ref={(el: HTMLButtonElement) => (s.opener = el)}
                 tone="danger"
                 busy={s.busy()}
                 disabled={!ready(s) || !confirmed(s) || s.asking() !== null}

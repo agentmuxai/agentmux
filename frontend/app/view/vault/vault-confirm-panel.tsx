@@ -72,6 +72,11 @@ function askKey(use: ConfirmAction, password: boolean): string {
     return use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow";
 }
 
+/** What choosing a first passphrase is for: an export writes the secrets as soon as it is chosen, and says so. */
+function setIntroKey(use: ConfirmAction): string {
+    return use === "exported" ? "vault.confirm.setIntroExport" : "vault.confirm.setIntro";
+}
+
 export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [typed, setTyped] = createSignal("");
     const [again, setAgain] = createSignal("");
@@ -136,6 +141,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
 
     return (
         <ConfirmPanel
+            operatorOnly
             class="vault-confirm-panel"
             title={t("vault.confirm.title")}
             confirmLabel={t("vault.confirm.confirm")}
@@ -143,7 +149,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             onConfirm={submit}
             onCancel={props.onCancel}
         >
-            <p ref={intro}>{props.setting ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
+            <p ref={intro}>{props.setting ? t(setIntroKey(props.use), { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
             {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t(password() ? "vault.confirm.password" : "vault.confirm.passphrase"), true)}
             <Show when={password() && sending()}>
                 <p class="warden-manager-dim" role="status">

@@ -33,3 +33,38 @@ describe("the confirm panel", () => {
         await waitFor(() => expect(revealDetail).toHaveBeenCalledWith(panel, panel));
     });
 });
+
+describe("the confirm panel's answer", () => {
+    const panel = (setting: boolean, use: "revealed" | "exported" = "revealed") =>
+        render(() => (
+            <VaultConfirmPanel
+                way="passphrase"
+                what="Intranet (password)"
+                use={use}
+                setting={setting}
+                waitSecs={0}
+                answer={async () => ({ confirmed: true })}
+                onConfirmed={() => {}}
+                onCancel={() => {}}
+            />
+        ));
+    const group = () => screen.getByRole("group", { name: "Confirm it's you" });
+
+    it("is marked as the person's own when it asks", () => {
+        panel(false);
+        expect(screen.getByRole("button", { name: "Confirm" }).closest("[data-operator-only]")).toBe(group());
+    });
+
+    it("is marked as the person's own when a passphrase is first chosen", () => {
+        panel(true);
+        expect(screen.getByRole("button", { name: "Confirm" }).closest("[data-operator-only]")).toBe(group());
+    });
+
+    it("says, when a passphrase is first chosen for an export, that the export follows", () => {
+        panel(true, "exported");
+        expect(group().textContent).toContain("exports every secret you chose, unencrypted");
+        cleanup();
+        panel(true);
+        expect(group().textContent).not.toContain("unencrypted");
+    });
+});

@@ -124,6 +124,19 @@ describe("an unencrypted export where the panel asks", () => {
         await screen.findByLabelText("Vault passphrase");
     });
 
+    it.each(["Cancel", "Escape"])("gives focus back to the export button when the panel is left by %s", async (how) => {
+        vaultConfirmBegin.mockResolvedValue({ way: "passphrase", confirmed: false, set: true });
+        await readyToExport();
+        fireEvent.click(exportButton());
+        const field = await screen.findByLabelText("Vault passphrase");
+        // The press that asked has settled, as it has long since when a person leaves the panel.
+        await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-busy"));
+        if (how === "Escape") fireEvent.keyDown(field, { key: "Escape" });
+        else fireEvent.click(within(screen.getByRole("group", { name: "Where it will be saved" })).getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByLabelText("Vault passphrase")).toBeNull();
+        expect(document.activeElement).toBe(exportButton());
+    });
+
     it("goes straight on where the system asks as it writes", async () => {
         vaultConfirmBegin.mockResolvedValue({ way: "os", confirmed: false });
         await readyToExport();
