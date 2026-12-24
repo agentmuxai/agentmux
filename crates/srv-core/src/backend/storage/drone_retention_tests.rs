@@ -230,10 +230,10 @@ fn a_missing_or_early_end_time_is_aged_by_the_start() {
 #[test]
 fn a_run_stamped_by_a_clock_far_behind_keeps_its_bodies() {
     let store = Store::open_in_memory().unwrap();
-    run(&store, "r", "done", NOW - 31 * DAY_MS);
-    let mut row = store.drone_run_get("r").unwrap().unwrap();
-    (row.started_at, row.ended_at) = (1_000, 2_000);
-    store.drone_run_update(&row).unwrap();
+    // Inserted with its 1970 times: `drone_run_update` does not write a run's start.
+    run(&store, "r", "done", 2_000);
+    let row = store.drone_run_get("r").unwrap().unwrap();
+    assert_eq!((row.started_at, row.ended_at), (1_000, 2_000));
     assert_eq!(store.drone_run_bodies_drop(NOW).unwrap(), 0);
 }
 
