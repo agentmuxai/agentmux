@@ -385,6 +385,12 @@ async fn an_agent_with_no_process_is_answered_as_one_to_try_again() {
     assert_eq!(send(&app, Method::GET, &uri, bearer(&token)).await, StatusCode::SERVICE_UNAVAILABLE);
     state.mstore.agent_hide_from_devices_set(&id, true).unwrap();
     assert_eq!(send(&app, Method::GET, &uri, bearer(&token)).await, StatusCode::NOT_FOUND, "hidden reads as unknown");
+    let template = format!("viewer-template-{}", uuid::Uuid::new_v4().simple());
+    let mut seeded = crate::backend::storage::agents::test_agent_def(&template, &template, "claude", "host", 1, "");
+    seeded.is_seeded = 1;
+    state.mstore.agent_def_insert(&mut seeded).unwrap();
+    let uri = format!("/agentmux/viewer/agents/{template}/feed");
+    assert_eq!(send(&app, Method::GET, &uri, bearer(&token)).await, StatusCode::NOT_FOUND, "a template runs nothing");
 }
 
 // ---- Panes ----

@@ -541,8 +541,10 @@ pub(crate) fn audited_feed(state: &AppState, device_id: &str, what: &str, lease:
 /// No process answers for `name` now. An agent that is still defined here and not hidden is answered as one to try again
 /// (503), so a pane watching it waits and resumes; a hidden or unknown one is a 404, the same for both.
 fn not_running_or_not_found(state: &AppState, name: &str) -> Response {
+    // A seeded template is never launched, so its name has no agent to try again for.
     let shown = state.mstore.agent_def_list().unwrap_or_default().into_iter().any(|def| {
-        (def.slug.eq_ignore_ascii_case(name) || def.name.eq_ignore_ascii_case(name))
+        def.is_seeded == 0
+            && (def.slug.eq_ignore_ascii_case(name) || def.name.eq_ignore_ascii_case(name))
             && !state.mstore.agent_hide_from_devices_get(&def.id).unwrap_or(true)
     });
     if !shown {
