@@ -142,6 +142,17 @@ pub fn faces(elapsed_s: f32, still: bool, mut draw: impl FnMut(usize, usize, Qua
     }
 }
 
+/// The room, in the mark's units, that a painted buffer keeps around the mark: a corner turning in perspective goes
+/// past the mark's own square (by 9 units at the bottom of the lower right block). Windows paints into the whole window.
+#[cfg(any(not(windows), test))]
+pub const MARGIN_UNITS: f32 = 16.0;
+
+/// `MARGIN_UNITS` in whole pixels around a mark `size` pixels across.
+#[cfg(not(windows))]
+pub fn margin_px(size: f32) -> i32 {
+    (size * MARGIN_UNITS / MARK_UNITS).ceil() as i32
+}
+
 /// Paint the mark over the pre-multiplied BGRA pixels in `buf` (`buf_w` by `buf_h`): its top left at `(left, top)`,
 /// `size` pixels across, `elapsed_s` seconds into the animation, or at rest when `still`.
 pub fn paint(buf: &mut [u8], buf_w: i32, buf_h: i32, left: f32, top: f32, size: f32, elapsed_s: f32, still: bool) {
@@ -330,6 +341,20 @@ mod tests {
         }
         assert!((cubic_bezier([0.3, 0.0, 0.6, 1.0], 0.0)).abs() < 1e-4);
         assert!((cubic_bezier([0.3, 0.0, 0.6, 1.0], 1.0) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn no_corner_leaves_the_mark_and_the_room_kept_around_it() {
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in 0..1500 {
+            faces(CYCLE_S * i as f32 / 1500.0, false, |_, _, quad| {
+                for (x, y) in quad {
+                    lo = lo.min(x).min(y);
+                    hi = hi.max(x).max(y);
+                }
+            });
+        }
+        assert!(lo >= -MARGIN_UNITS && hi <= MARK_UNITS + MARGIN_UNITS, "the corners reach from {lo} to {hi}");
     }
 
     fn frame(elapsed_s: f32, still: bool) -> Vec<u8> {
