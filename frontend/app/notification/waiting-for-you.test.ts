@@ -112,6 +112,20 @@ describe("waiting for you", () => {
         expect(isWaitingForYou("b9")).toBe(false);
     });
 
+    it("announces a question asked during a countdown, and says the question is what the pane waits on", () => {
+        const a: UserAttention = { key: "c8", block_id: "b8", kind: "countdown", text: "x", window_ids: [], since_ms: 0, active: true };
+        applyUserAttention(a, "w1");
+        startWaitingForYou("b8", "question", "Which branch?");
+        expect(types()).toEqual(["b8:waiting-for-input", "b8:waiting-for-input"]);
+        expect(events[1][1]).toMatchObject({ question: "Which branch?" });
+        expect(events[1][1]).not.toHaveProperty("ownNotice");
+        expect(waitingPanes()).toMatchObject([{ blockId: "b8", what: "asks you a question", kinds: ["countdown", "own"] }]);
+        // The same question again, and one more ask beside it, say nothing new.
+        startWaitingForYou("b8", "question", "Which branch?");
+        startWaitingForYou("b8", "permission", "Allow Bash?");
+        expect(events).toHaveLength(2);
+    });
+
     it("counts a Vault ask as the agent's own wait, for its tab's and the Swarm's Waiting for you", async () => {
         syncAwaitingUser.mockClear();
         const a: UserAttention = { key: "v1", block_id: "b7", kind: "vault", text: "Builder wants to run a command", window_ids: ["w1"], since_ms: 0, active: true };

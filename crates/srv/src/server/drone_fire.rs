@@ -120,10 +120,16 @@ fn held() -> std::sync::MutexGuard<'static, HashMap<String, Held>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What the banner says the drone can do: its node kinds and how many of its nodes start an agent (each one spends).
+/// What the banner says the drone can do: its steps by kind and, when any of them starts an agent, how many (each one spends).
 pub(crate) fn can_do(drone: &DroneDefinition) -> String {
     let summary = graph::summarize(&drone.graph);
-    format!("{} nodes ({}); {} start an agent, which spends", summary.nodes, crate::server::drone_agent::kinds(drone).join(", "), summary.agents)
+    let steps = if summary.nodes == 1 { "1 step".to_string() } else { format!("{} steps", summary.nodes) };
+    let agents = match summary.agents {
+        0 => String::new(),
+        1 => "; 1 starts an agent, which spends".to_string(),
+        n => format!("; {n} start an agent, which spends"),
+    };
+    format!("{steps}: {}{agents}", crate::server::drone_agent::kinds(drone).join(", "))
 }
 
 fn payload_fact(input: &Value) -> String {

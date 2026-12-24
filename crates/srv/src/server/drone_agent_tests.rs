@@ -237,7 +237,7 @@ async fn a_drone_that_is_not_the_agents_asks_the_person_instead_of_running() {
     let request = crate::backend::sensitive_requests::registry().get(answer["request_id"].as_str().unwrap()).expect("the request is open");
     assert_eq!(request.op, "drone_fire");
     assert!(request.facts["drone"].contains("Someone else's") && request.facts["drone"].contains(&d.id), "{:?}", request.facts);
-    assert!(request.facts["can_do"].contains("agent, variables") && request.facts["can_do"].contains("1 start an agent"), "{:?}", request.facts);
+    assert!(request.facts["can_do"].contains("agent, variables") && request.facts["can_do"].contains("1 starts an agent"), "{:?}", request.facts);
     assert!(request.facts["payload"].starts_with("7 bytes, sha256 "), "{:?}", request.facts);
 }
 
@@ -540,6 +540,7 @@ async fn a_step_on_this_computer_runs_only_after_the_person_was_shown_the_comman
     assert_eq!(first["asked"], true, "{first}");
     let shown = open_request(&first).facts["reaches"].clone();
     assert!(shown.starts_with("outside AgentMux: this computer runs [") && shown.contains("a.txt"), "{shown}");
+    assert_eq!(open_request(&first).facts["can_do"], "1 step: run", "no agent starts, so nothing is said of spending");
     let spec = crate::backend::sensitive_ops::spec("drone_fire").expect("the operation exists");
     assert_eq!(spec.window_secs_for(&open_request(&first).facts), 60, "a command gets the longer countdown");
     assert_eq!(runs(&state, &d), 0);

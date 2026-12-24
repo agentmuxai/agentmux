@@ -103,12 +103,14 @@ export function startWaitingForYou(blockId: string, source: string, text?: strin
         waiting.set(blockId, sources);
     }
     const first = sources.size === 0;
+    // A countdown does not stop the agent: what it asks while one runs is new to the person, so it is announced too.
+    const overCountdown = !first && opts.kind !== "countdown" && [...sources.values()].every((e) => e.kind === "countdown");
     sources.set(source, { text, what: opts.what ?? defaultWhat(source, text), kind: opts.kind });
     if (first) since.set(blockId, Date.now());
     bump();
     console.info(`[waiting] start window=${windowId()} key=${blockId} source=${source} kind=${opts.kind || OWN_WAIT} first=${first}`);
     if (opts.stillWaiting) watch(blockId, source, opts.stillWaiting);
-    if (first) {
+    if (first || overCountdown) {
         firePaneEvent(blockId, {
             type: "waiting-for-input",
             question: text,
@@ -205,10 +207,12 @@ export function waitingPanes(): WaitingPane[] {
     const out: WaitingPane[] = [];
     for (const [blockId, sources] of waiting) {
         if (blockId.startsWith(APP_KEY_PREFIX)) continue;
-        const first = sources.values().next().value;
-        if (!first) continue;
-        const kinds = [...new Set([...sources.values()].map((e) => e.kind || OWN_WAIT))];
-        out.push({ blockId, what: first.what, since: since.get(blockId) ?? 0, kinds });
+        const held = [...sources.values()];
+        // The agent waits on an ask, not on a countdown beside it, so the ask is what the pane says.
+        const said = held.find((e) => e.kind !== "countdown") ?? held[0];
+        if (!said) continue;
+        const kinds = [...new Set(held.map((e) => e.kind || OWN_WAIT))];
+        out.push({ blockId, what: said.what, since: since.get(blockId) ?? 0, kinds });
     }
     return out.sort((a, b) => a.since - b.since);
 }
