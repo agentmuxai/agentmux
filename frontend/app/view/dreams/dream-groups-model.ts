@@ -88,13 +88,28 @@ export function levelKey(level: string): string {
     return "memory.dreams.groups.level.limited";
 }
 
-/** The agents of a group to list, and how many are left out. */
-export function agentsShown(g: DreamGroupRow): { shown: GroupAgent[]; more: number } {
-    return { shown: g.agents.slice(0, AGENTS_SHOWN), more: Math.max(0, g.picked - AGENTS_SHOWN) };
+/** A picked agent and where it dreams: here, under the group named by `elsewhere`, or, with neither, nowhere. */
+export interface GroupMember extends GroupAgent {
+    here: boolean;
+    elsewhere: string | null;
 }
 
 /** The name a group is listed by. */
 export const groupLabel = (g: DreamGroupRow): string => g.name || g.id;
+
+const dreamsUnder = (g: DreamGroupRow, id: string): boolean => g.dreamsHere.some((d) => d.id === id);
+
+/** The agents of a group to list, those who dream under it first, and how many are left out. An agent a group picks dreams
+ *  under it, under another of `groups`, or is marked "never dream" (srv's `Place`), so one in no group's list never dreams. */
+export function agentsShown(g: DreamGroupRow, groups: DreamGroupRow[] = [g]): { shown: GroupMember[]; more: number } {
+    const members = g.agents.map((a) => {
+        const here = dreamsUnder(g, a.id);
+        const other = here ? undefined : groups.find((o) => dreamsUnder(o, a.id));
+        return { ...a, here, elsewhere: other ? groupLabel(other) : null };
+    });
+    members.sort((a, b) => Number(b.here) - Number(a.here));
+    return { shown: members.slice(0, AGENTS_SHOWN), more: Math.max(0, g.picked - AGENTS_SHOWN) };
+}
 
 /** One runner as a line: what it goes through and its model. */
 export const runnerLabel = (r: GroupRunner): string => [r.via, r.model].filter(Boolean).join(" · ");

@@ -8241,6 +8241,8 @@
     "memory.dreams.groups.picks": "{{count}} picked",
     "memory.dreams.groups.dreamsHere": "{{count}} dream here",
     "memory.dreams.groups.more": "and {{count}} more",
+    "memory.dreams.groups.inGroup": "dreams in {{group}}",
+    "memory.dreams.groups.neverDreams": "never dreams",
     "memory.dreams.groups.overlap": "Also matched by another group, which does not win: {{agents}}",
     "memory.dreams.groups.noRunners": "No runners: the pass uses its own model.",
     "memory.dreams.groups.proposers": "Tries, in order",

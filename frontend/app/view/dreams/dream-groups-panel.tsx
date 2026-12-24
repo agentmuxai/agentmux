@@ -45,10 +45,10 @@ function RunnerList(props: { title: string; runners: GroupRunner[] }): JSX.Eleme
     );
 }
 
-function GroupCard(props: { group: DreamGroupRow }): JSX.Element {
+function GroupCard(props: { group: DreamGroupRow; groups: DreamGroupRow[] }): JSX.Element {
     const here = () => props.group.dreamsHere.length;
     const overlaps = () => props.group.dreamsHere.filter((d) => d.also.length > 0);
-    const agents = () => agentsShown(props.group);
+    const agents = () => agentsShown(props.group, props.groups);
     return (
         <article class="dream-group" data-group-id={props.group.id}>
             <header class="dream-group-head">
@@ -57,7 +57,18 @@ function GroupCard(props: { group: DreamGroupRow }): JSX.Element {
                 <Pill tone="accent">{t("memory.dreams.groups.dreamsHere", { count: here() })}</Pill>
             </header>
             <p class="dream-group-agents">
-                {agents().shown.map((a) => a.name || a.id).join(", ")}
+                <For each={agents().shown}>
+                    {(a, i) => (
+                        <span class="dream-group-agent" classList={{ "is-away": !a.here }}>
+                            {i() > 0 ? ", " : ""}
+                            {a.name || a.id}
+                            <Show when={!a.here}>
+                                {" "}
+                                ({a.elsewhere ? t("memory.dreams.groups.inGroup", { group: a.elsewhere }) : t("memory.dreams.groups.neverDreams")})
+                            </Show>
+                        </span>
+                    )}
+                </For>
                 <Show when={agents().more > 0}> {t("memory.dreams.groups.more", { count: agents().more })}</Show>
             </p>
             <Show when={overlaps().length > 0}>
@@ -106,7 +117,7 @@ export function DreamGroupsPanel(): JSX.Element {
                         <Show when={a().groups.length === 0 && !a().error}>
                             <p class="dreams-control-note">{t("memory.dreams.groups.none")}</p>
                         </Show>
-                        <For each={a().groups}>{(g) => <GroupCard group={g} />}</For>
+                        <For each={a().groups}>{(g) => <GroupCard group={g} groups={a().groups} />}</For>
                         <Show when={a().never.length > 0}>
                             <p class="dream-group-note">{t("memory.dreams.groups.never", { ids: a().never.join(", ") })}</p>
                         </Show>

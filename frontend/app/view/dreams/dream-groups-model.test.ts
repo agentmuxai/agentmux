@@ -43,6 +43,27 @@ describe("dream groups model", () => {
         expect(more).toBe(2);
     });
 
+    it("says which picked agents dream under the group, which under another and which never do", () => {
+        const picked = (...ids: string[]) => ids.map((id) => ({ id, name: id.toUpperCase() }));
+        const { groups } = groupsAnswerOf({
+            groups: [
+                {
+                    id: "all",
+                    name: "Everyone",
+                    preview: { count: 3, agents: picked("away", "quiet", "stays"), dreams_here: [{ id: "stays", also: [] }] },
+                },
+                { id: "muse", name: "", preview: { count: 1, agents: picked("away"), dreams_here: [{ id: "away", also: ["all"] }] } },
+            ],
+        });
+        // Those who dream here come first, so the card's short list names them.
+        expect(agentsShown(groups[0], groups).shown.map((a) => [a.id, a.here, a.elsewhere])).toEqual([
+            ["stays", true, null],
+            ["away", false, "muse"],
+            ["quiet", false, null],
+        ]);
+        expect(agentsShown(groups[1], groups).shown.map((a) => [a.id, a.here])).toEqual([["away", true]]);
+    });
+
     it("reads an error and anything missing without throwing", () => {
         expect(groupsAnswerOf({ groups: [], error: "dreams:groups: a group has no id" }).error).toContain("no id");
         expect(groupsAnswerOf(null)).toEqual({ groups: [], never: [], error: null });
