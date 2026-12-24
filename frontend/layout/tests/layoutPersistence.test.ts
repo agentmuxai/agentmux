@@ -879,8 +879,6 @@ describe("processPendingBackendActions — several StackMoves that each empty a 
     });
 });
 
-// A tab's model is disposed when the window tab leaves this window
-// (installLayoutModelEviction). Its tree is stale from then on.
 describe("a stored layout that holds one block twice", () => {
     beforeEach(() => {
         layoutStateSignals.clear();
@@ -900,6 +898,8 @@ describe("a stored layout that holds one block twice", () => {
     });
 });
 
+// A tab's model is disposed when the window tab leaves this window
+// (installLayoutModelEviction). Its tree is stale from then on.
 describe("a disposed model", () => {
     beforeEach(() => {
         layoutStateSignals.clear();

@@ -259,6 +259,20 @@ describe("launcher-event reducer", () => {
             const snapshot = update(again, { type: "ReconcileFromSnapshot", entries: [{ label: "window-x", windowId: null }] }).state;
             expect(snapshot.instances).toEqual([]);
         });
+
+        it("a late unregister does not remove a window the launcher announced under a reused label", () => {
+            let state = update(initialState(), { type: "ApplySeed", entries: [] }).state;
+            for (const event of [
+                { event: "window_opened", label: "window-pool-1" },
+                { event: "window_closed", label: "window-pool-1" },
+                { event: "window_opened", label: "window-pool-1" },
+                { event: "backend_window_id_registered", label: "window-pool-1", window_id: "w-new" },
+                { event: "backend_window_id_unregistered", label: "window-pool-1" },
+            ]) {
+                state = update(state, { type: "ApplyEvent", event: evt(event) }).state;
+            }
+            expect(state.instances).toEqual([{ label: "window-pool-1", windowId: null }]);
+        });
     });
 
     describe("instance_assigned / instance_released", () => {

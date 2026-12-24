@@ -41,11 +41,11 @@ export function update(
 function applyEvent(state: LauncherEventState, evt: LauncherEvent): ReducerResult {
     switch (evt.event) {
         case "window_opened":
-            return handleWindowOpened(state, String(evt.label ?? ""));
+            return announce(handleWindowOpened(state, String(evt.label ?? "")), String(evt.label ?? ""));
         case "window_closed":
             return handleWindowClosed(state, String(evt.label ?? ""), "window-closed");
         case "window_instance_assigned":
-            return handleWindowInstanceAssigned(state, String(evt.label ?? ""));
+            return announce(handleWindowInstanceAssigned(state, String(evt.label ?? "")), String(evt.label ?? ""));
         case "window_instance_released":
             return handleWindowClosed(
                 state,
@@ -228,7 +228,8 @@ function handleBackendWindowIdRegistered(
 
 /**
  * A window gives its id up only on its way out: closed, or back to the host's hidden pool. On macOS and Linux the
- * launcher is never told a pooled window opened or closed, so this is the only word that it has gone.
+ * launcher is never told a pooled window opened or closed, so this is the only word that it has gone. One the launcher
+ * did announce only loses its id: its close is reported as such.
  */
 function handleBackendWindowIdUnregistered(
     state: LauncherEventState,
@@ -240,10 +241,17 @@ function handleBackendWindowIdUnregistered(
     const existing = state.knownEntries.get(label);
     if (!existing) return { state, events: [] };
     if (existing.windowId === null) return { state, events: [] };
-    return {
-        state: handleWindowClosed(state, label, "window-closed").state,
-        events: [{ type: "backend-window-id-unregistered", label }],
-    };
+    const events: LauncherEventReducerEvent[] = [{ type: "backend-window-id-unregistered", label }];
+    if (!state.announced.has(label)) return { state: handleWindowClosed(state, label, "window-closed").state, events };
+    const next = new Map(state.knownEntries);
+    next.set(label, { label, windowId: null });
+    return { state: withDerived(state, next, state.closedBeforeSeed), events };
+}
+
+/** `result` with `label` noted as one the launcher announced. */
+function announce(result: ReducerResult, label: string): ReducerResult {
+    if (!result.state.knownEntries.has(label) || result.state.announced.has(label)) return result;
+    return { ...result, state: { ...result.state, announced: new Set(result.state.announced).add(label) } };
 }
 
 // ── ApplySeed ──────────────────────────────────────────────────────────
@@ -279,6 +287,7 @@ function applySeed(
             seedHasHappened: true,
             closedBeforeSeed: null,
             recentlyClosed: state.recentlyClosed,
+            announced: state.announced,
             instances: deriveInstances(next),
         },
         events: [{ type: "seeded", addedCount: added, tombstonesSkipped }],
@@ -336,6 +345,7 @@ function reconcileFromSnapshot(
             seedHasHappened: state.seedHasHappened,
             closedBeforeSeed: state.closedBeforeSeed,
             recentlyClosed: state.recentlyClosed,
+            announced: state.announced,
             instances: deriveInstances(next),
         },
         events: [
@@ -375,6 +385,7 @@ function withDerived(
         seedHasHappened: state.seedHasHappened,
         closedBeforeSeed,
         recentlyClosed,
+        announced: state.announced,
         instances: deriveInstances(knownEntries),
     };
 }
