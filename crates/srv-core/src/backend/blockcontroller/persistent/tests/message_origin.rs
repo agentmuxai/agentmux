@@ -144,7 +144,7 @@ async fn a_persons_compact_reaches_the_cli_as_the_command() {
     let block_id = "block-origin-compact";
     let (c, mut rx, fs) = controller_with_store(block_id);
     let from = MessageOrigin::user();
-    let text = from.as_model_text("/compact").into_owned();
+    let text = from.as_harness_text("/compact", crate::backend::message_origin::HarnessCommands::Claude).into_owned();
     held_notes::hold(block_id, "compact-hint", "[AgentMux] Your context is 512K");
     let (text, held) = held_notes::attach(block_id, &text);
     c.send_user_message_with_images_from(text, None, Vec::new(), RecordOrigin::new(from), None, held.keyed_notes()).unwrap();

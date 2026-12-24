@@ -574,6 +574,8 @@ pub(crate) fn prefix_user_message(line: &str, packet: &str) -> Option<String> {
     match content {
         Value::String(s) if crate::backend::message_origin::is_cli_command(s) => return None,
         Value::String(s) => *s = format!("{packet}\n\n{s}"),
+        // Words and pictures: the words may be the command.
+        Value::Array(blocks) if blocks.iter().any(|b| b.get("text").and_then(Value::as_str).is_some_and(crate::backend::message_origin::is_cli_command)) => return None,
         Value::Array(blocks) => blocks.insert(0, serde_json::json!({ "type": "text", "text": packet })),
         _ => return None,
     }
@@ -1052,6 +1054,16 @@ mod tests {
         for command in ["/compact", "/compact keep the open PRs", "/context"] {
             assert!(prefix_user_message(&user(command), "PACKET").is_none(), "{command}");
         }
+    }
+
+    #[test]
+    fn a_command_with_a_picture_goes_alone_too() {
+        let line = |text: &str| {
+            let content = serde_json::json!([{ "type": "text", "text": text }, { "type": "image", "source": { "type": "base64", "data": "AA==" } }]);
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
+        };
+        assert!(prefix_user_message(&line("/compact keep what the picture shows"), "PACKET").is_none());
+        assert!(prefix_user_message(&line("what is this"), "PACKET").is_some());
     }
 
     #[test]

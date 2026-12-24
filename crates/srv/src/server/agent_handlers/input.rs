@@ -167,8 +167,8 @@ pub async fn run_agent_turn(
 
 /// The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record of what the person
 /// typed to the agent (under each name it goes by) is kept without it.
-fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed: String, names: [Option<&str>; 3]) -> String {
-    let marked = from.as_model_text(&typed).into_owned();
+fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed: String, commands: crate::backend::message_origin::HarnessCommands, names: [Option<&str>; 3]) -> String {
+    let marked = from.as_harness_text(&typed, commands).into_owned();
     let names: Vec<&str> = names.into_iter().flatten().collect();
     crate::backend::jekt_quotes::note_person_input(from, &names, &typed, &marked);
     marked
@@ -234,7 +234,9 @@ pub async fn run_agent_turn_joining(
     // slash command is still seen as one.
     let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
-    let message = marked_and_noted(&from, message, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
+    let harness = crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "");
+    let commands = crate::backend::message_origin::HarnessCommands::of(ctrl.controller_type(), &harness);
+    let message = marked_and_noted(&from, message, commands, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach(&block_id, &message);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };

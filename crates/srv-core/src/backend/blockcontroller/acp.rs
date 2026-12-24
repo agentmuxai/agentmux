@@ -341,7 +341,7 @@ pub const TURN_RUNNING: &str = "a turn is running";
 pub const SESSION_NOT_OPEN: &str = "the agent's session is not open yet";
 
 /// Whether `text` is AgentMux's own `/compact` (with or without a focus).
-pub(super) fn is_compact_command(text: &str) -> bool {
+pub(crate) fn is_compact_command(text: &str) -> bool {
     text.trim() == "/compact" || text.starts_with("/compact ")
 }
 
@@ -674,6 +674,12 @@ impl AcpController {
             let message = String::from_utf8_lossy(&data).to_string();
             if message.trim().is_empty() {
                 return Ok(SendOutcome::Sent);
+            }
+
+            // A command is never queued, for the next start or behind a model choice: what waits is joined, and the
+            // person's `/compact` carries no mark.
+            if is_compact_command(&message) && (!self.is_running() || self.inner.lock().unwrap().pending_model_choice.is_some()) {
+                return Err(SESSION_NOT_OPEN.to_string());
             }
 
             if !self.is_running() {

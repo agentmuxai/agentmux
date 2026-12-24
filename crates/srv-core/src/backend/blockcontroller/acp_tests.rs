@@ -868,3 +868,48 @@ async fn a_message_after_a_fresh_start_waits_for_the_next_launch() {
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"));
 }
+
+/// The person's command never waits unmarked where another agent's message is joined behind it, and becomes its
+/// arguments.
+#[tokio::test]
+async fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("acp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(AcpController::new("tab".to_string(), block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    register_controller(&block, c.clone());
+    c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
+    let jekt = "[JEKT:FROM=agent1 TO=me]\nhello";
+    for typed in ["/review", "/compact\nkeep the auth decisions"] {
+        c.inner.lock().unwrap().pending_prompt = None;
+        deliver_agent_message_from(&block, typed, None, MessageOrigin::user(), &[], None).unwrap();
+        deliver_agent_message_from(&block, jekt, None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+        let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("both wait");
+        assert!(!waiting.starts_with('/'), "{waiting}");
+        assert!(waiting.starts_with("[USER:FROM=user TS=") && waiting.contains(typed) && waiting.ends_with(jekt), "{waiting}");
+    }
+    // A bare /compact is refused during the turn, and what waits is left as it was.
+    c.inner.lock().unwrap().pending_prompt = Some(jekt.to_string());
+    let err = deliver_agent_message_from(&block, "/compact", None, MessageOrigin::user(), &[], None).unwrap_err();
+    assert!(err.contains(TURN_RUNNING), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some(jekt));
+    let _ = delete_controller(&block);
+}
+
+/// What waits is joined, so a `/compact` is not kept for the next start, nor held behind a model choice.
+#[tokio::test]
+async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_choice() {
+    let c = controller();
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, SESSION_NOT_OPEN);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits for the next start");
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, SESSION_NOT_OPEN);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind the choice");
+    assert!(rx.try_recv().is_err());
+}

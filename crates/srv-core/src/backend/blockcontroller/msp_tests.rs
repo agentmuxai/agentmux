@@ -926,3 +926,31 @@ fn a_session_started_on_the_model_asked_for_is_not_set_again() {
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(methods(&fx), ["model/list"]);
 }
+
+/// The person's command never waits unmarked where another agent's message is joined to it.
+#[test]
+fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("msp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(MspController::new(block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    let init = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session.begin("C:/agents/m".into(), agentmux_mcp(), None)
+    };
+    register_controller(&block, c.clone());
+    deliver_agent_message_from(&block, "/review", None, MessageOrigin::user(), &[], None).unwrap();
+    deliver_agent_message_from(&block, "[JEKT:FROM=agent1 TO=me]\nhello", None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+    let turn = {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}, "viewCursor": ""}}));
+        fx.send.iter().map(|l| parse(l)).find(|m| m["method"] == "turn/start").expect("what waited is sent")
+    };
+    let text = turn["params"]["input"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with("[USER:FROM=user TS=") && text.contains("/review") && text.ends_with("hello"), "{text}");
+    let _ = delete_controller(&block);
+}
