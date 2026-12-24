@@ -17,6 +17,9 @@ pub struct DragPayload {
     pub block_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_id: Option<String>,
+    /// A dragged pane's tabs, in order, when it has several: the window it is dropped on moves them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

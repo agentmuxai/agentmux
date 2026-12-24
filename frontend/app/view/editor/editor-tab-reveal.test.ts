@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -8,8 +9,9 @@
 
 import type { DocTab } from "@/app/doc-tabs/doc-tabs";
 import type { EditorBuffer } from "@/app/store/editor-pane-state-store";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 import { getPlatform, setPlatform } from "@/util/platformutil";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revealMenuItems } from "./editor-tab-reveal";
 
 function tab(payload: Partial<EditorBuffer> = {}): DocTab<EditorBuffer> {
@@ -27,8 +29,18 @@ function model(connection = "") {
     return { connection: vi.fn(() => connection), revealInExplorer: vi.fn(async () => {}) };
 }
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), where "this computer" is srv's, out of sight. */
+const host = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 describe("Reveal in the file manager on a document tab's menu", () => {
     const original = getPlatform();
+    beforeEach(() => host(CEF_HOST_CAPS));
+
+    it("is not offered in AgentMux Web, where it would open a folder on srv's machine", () => {
+        host(NO_HOST_CAPS);
+        expect(revealMenuItems(model(), tab())).toEqual([]);
+    });
+
     afterEach(() => setPlatform(original));
 
     it.each([

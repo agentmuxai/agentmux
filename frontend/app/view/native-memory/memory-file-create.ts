@@ -52,7 +52,8 @@ which Claude loads on demand.
 /**
  * Normalizes and checks `rawFilename`, then writes it as a human-authored file.
  * Resolves to the filename on success, or an error message to show: an invalid
- * name, a name `existing` already holds, or the write failing.
+ * name, a name `existing` already holds, or the write failing. `existing` may
+ * be out of date, so srv also refuses the write when the file is already there.
  */
 export async function createMemoryFile(
     agentId: string,
@@ -63,13 +64,16 @@ export async function createMemoryFile(
     const filename = normalizeMemoryFilename(rawFilename);
     const invalid = validateMemoryFilename(filename);
     if (invalid) return { error: invalid };
-    if (existing.includes(filename)) return { error: `${filename} already exists.` };
+    // Ignoring capitals: on macOS and Windows "memory.md" is the file "MEMORY.md".
+    const lower = filename.toLowerCase();
+    if (existing.some((name) => name.toLowerCase() === lower)) return { error: `${filename} already exists.` };
     try {
         await RpcApi.NativeMemoryWriteFileCommand(TabRpcClient, {
             agent_id: agentId,
             filename,
             content,
             provenance: { source: "human" },
+            create_only: true,
         });
         return { filename };
     } catch (e) {
