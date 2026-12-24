@@ -480,8 +480,23 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
     Ok(dest_str)
 }
 
-/// Put the tool out of its download at `dest_path`, ready to run.
+/// Put the tool out of its download at `dest_path`, ready to run. It is written in a folder of its own beside that place
+/// and renamed there only when whole, because a file under the tool's name counts as installed ([`get_tool_statuses`]): a
+/// failure leaves what was there.
 fn place_tool(id: &str, dl_path: &Path, dest_path: &Path, platform_spec: &PlatformSpec) -> Result<(), String> {
+    let bin_dir = dest_path.parent().ok_or_else(|| format!("tool '{id}' has no folder to go in"))?;
+    // Removed with what is left in it when it goes out of scope.
+    let work = tempfile::Builder::new()
+        .prefix(".unpack-")
+        .tempdir_in(bin_dir)
+        .map_err(|e| format!("create a folder to unpack '{id}' in: {e}"))?;
+    let part = work.path().join("tool");
+    unpack_tool(id, dl_path, &part, platform_spec)?;
+    std::fs::rename(&part, dest_path).map_err(|e| format!("put '{id}' in place: {e}"))
+}
+
+/// Write the tool of the download at `dest_path`, executable.
+fn unpack_tool(id: &str, dl_path: &Path, dest_path: &Path, platform_spec: &PlatformSpec) -> Result<(), String> {
     match platform_spec.extract.as_str() {
         "none" => {
             std::fs::copy(dl_path, dest_path)
