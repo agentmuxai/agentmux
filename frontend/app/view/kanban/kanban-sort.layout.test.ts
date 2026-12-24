@@ -125,8 +125,7 @@ const CASES: Array<[string, number]> = [
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     // At 200% zoom the same CSS layout (1360px wide, 160px columns) draws twice as large.
     const html = CASES.map(([id, zoom]) => pane(id, zoom)).join("");
     measured = await measureInBrowser<Record<string, Measured>>(
