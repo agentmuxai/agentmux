@@ -225,6 +225,7 @@
     },
     {
       "defaults": {
+        "after": "",
         "agent": "",
         "holder": "",
         "job": "",
