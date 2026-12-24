@@ -228,8 +228,10 @@ async fn an_event_job_starts_no_more_than_its_maximum() {
     let ran = started.lock().unwrap().last().cloned().unwrap();
     rig.ledger.drone_finished(&ran, true, &Default::default(), "");
     assert_eq!(rig.sched.run_policy_pass().await, 0, "the others never start");
+    // Both are recorded as skipped for the maximum. In one row or two: a run that started between them keeps them apart.
     let skipped: Vec<_> = rig.runs("j-max-delay").into_iter().filter(|r| r.state == state::SKIPPED).map(|r| (r.reason, r.skip_count)).collect();
-    assert_eq!(skipped, [(reason::MAX_FIRES.to_string(), 2)]);
+    assert!(skipped.iter().all(|(why, _)| why == reason::MAX_FIRES), "{skipped:?}");
+    assert_eq!(skipped.iter().map(|(_, count)| count).sum::<i64>(), 2, "{skipped:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
