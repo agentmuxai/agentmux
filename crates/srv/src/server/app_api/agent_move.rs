@@ -153,14 +153,15 @@ fn read_journal_at(path: &Path, archives: &Path) -> Option<Journal> {
 /// the archive file is still there: the journal is what makes `bring_back` ask the destination first. It needs its archive
 /// while the file exists. A journal whose agent was brought back, moved on or deleted, and any archive no journal names, are
 /// removed. Returns how many files were removed. Nothing is removed while a move runs, and a file written after the sweep
-/// looked at the folder is not looked at.
+/// looked at the folder is not looked at. Nothing is removed either when the shared definitions are not attached (they did
+/// not open at this start): the marks live there, so none can be read.
 pub(crate) fn sweep_unneeded(mstore: &crate::backend::storage::store::Store) -> usize {
     sweep_in(mstore, &journals_dir(), &super::agent_move_archive::dir(), &|| !moving().is_empty())
 }
 
 /// [`sweep_unneeded`] over the named folders; `a_move_runs` says whether any move is running now.
 fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, archives: &Path, a_move_runs: &dyn Fn() -> bool) -> usize {
-    if a_move_runs() {
+    if a_move_runs() || mstore.shared_def_registry().is_none() {
         return 0;
     }
     // The archives that are there now: a move that begins after this writes its archive after the list was made.
