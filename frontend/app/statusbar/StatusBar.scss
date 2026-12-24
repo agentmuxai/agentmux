@@ -583,6 +583,15 @@
         padding: var(--space-0-5) 0;
     }
 
+    // A paired browser's button that wraps stays under its own text, and the next browser starts clearly apart.
+    .status-bar-popover-row.status-bar-away-wraps {
+        gap: var(--space-0-5) var(--space-4);
+    }
+
+    .status-bar-away-browser + .status-bar-away-browser {
+        margin-top: var(--space-2);
+    }
+
     .status-bar-popover-label {
         opacity: 0.5;
         white-space: nowrap;

@@ -79,8 +79,8 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
 function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.Element {
     const open = () => awayAllowed() && !props.pairing.ended_here;
     return (
-        <>
-            <div class="status-bar-popover-row" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
+        <div class="status-bar-away-browser">
+            <div class="status-bar-popover-row status-bar-away-wraps" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
                 <span>
                     {t(props.pairing.ended_here ? "statusBar.hostPanel.awayEnding" : "statusBar.hostPanel.awayPairedAt", {
                         when: when(props.pairing.created_ms),
@@ -97,12 +97,12 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
             </div>
             <Show when={open() && props.pairing.stopped_device}>
                 {(device) => (
-                    <div class="status-bar-popover-row" data-testid="away-stopped" style={{ "padding-left": "12px", "flex-wrap": "wrap" }}>
+                    <div class="status-bar-popover-row status-bar-away-wraps" data-testid="away-stopped" style={{ "padding-left": "12px", "flex-wrap": "wrap" }}>
                         <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayStopped")}</span>
                         <Button
                             variant="link"
                             data-testid="away-allow-viewing"
-                            style={{ ...HIT, "margin-left": "auto" }}
+                            style={{ ...HIT, "margin-left": "auto", "padding-right": "0" }}
                             onClick={() => props.away.allowViewing(device())}
                         >
                             {t("statusBar.hostPanel.awayAllowViewing")}
@@ -113,7 +113,7 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
             <Show when={open() && !props.pairing.confirmed && !props.pairing.revoked}>
                 <CheckPanel pairing={props.pairing} away={props.away} />
             </Show>
-        </>
+        </div>
     );
 }
 
