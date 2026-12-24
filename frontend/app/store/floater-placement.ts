@@ -37,6 +37,8 @@ type Inputs = {
     fallback: { width: number; height: number };
     /** The asking window's own rect: where a request with no position is centered. */
     anchor: Rect;
+    /** The least size the result may have, when it is not the usual one. */
+    min?: { width: number; height: number };
 };
 
 /** A size argument in CSS pixels: a number, or a share of `of` (`"60%"`). */
@@ -109,8 +111,10 @@ export function resolveFloaterRect(place: FloaterPlace, inputs: Inputs): Resolve
         height = Math.min(height, area.height * cap);
     }
     const sized = { width, height };
-    width = within(Math.max(width, MIN_WIDTH), MIN_WIDTH, area.width);
-    height = within(Math.max(height, MIN_HEIGHT), MIN_HEIGHT, area.height);
+    const minWidth = inputs.min?.width ?? MIN_WIDTH;
+    const minHeight = inputs.min?.height ?? MIN_HEIGHT;
+    width = within(Math.max(width, minWidth), minWidth, area.width);
+    height = within(Math.max(height, minHeight), minHeight, area.height);
     if (width !== sized.width && wanted.width != null) clamped = true;
     if (height !== sized.height && wanted.height != null) clamped = true;
 
