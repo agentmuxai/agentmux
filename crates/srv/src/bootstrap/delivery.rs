@@ -201,13 +201,20 @@ pub fn install_agent_turn_delivery(state: &AppState) {
         }));
 }
 
-/// Whether a message waits, held, for the agent of `block_id`.
+/// Whether a message waits, held, for the agent of `block_id`, that the replay will send by itself. One held for a cold
+/// session or by quota mode waits for a turn, so a note put behind it would wait too.
 fn message_held_for(deps: &crate::server::agent_handlers::AgentTurnDeps, block_id: &str) -> bool {
     let Ok(Some(block)) = deps.mstore.get::<backend::obj::Block>(block_id) else {
         return false;
     };
     let uid = backend::obj::meta_get_string(&block.meta, "agentId", "");
-    !uid.is_empty() && deps.mstore.jekt_held_unread_for_target(&uid, 1, agentmux_common::time::now_ms()).is_ok_and(|held| !held.is_empty())
+    if uid.is_empty() {
+        return false;
+    }
+    let now = agentmux_common::time::now_ms();
+    let by_itself = backend::storage::jekt_held::ReplayGate { now_ms: now, warm: false, quota_open: false, active_at_ms: 0 };
+    let held = deps.mstore.jekt_held_ready_for(&uid, backend::storage::jekt_held::HELD_PER_TARGET as usize, &by_itself);
+    held.is_ok_and(|rows| rows.iter().any(|row| row.sender_expires_at_ms.is_none_or(|at| at > now)))
 }
 
 /// Starts a note's turn from a task of its own, where it can wait for the sign-in without the handler's lock. A start

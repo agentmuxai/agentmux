@@ -231,6 +231,39 @@ async fn a_bridge_message_that_meets_a_sign_in_renewal_is_kept_and_delivered_onc
     blockcontroller::delete_controller(&t.block_id);
 }
 
+/// A message held as idle does not go by itself, so a note does not wait behind it: it starts its turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_does_not_wait_behind_a_message_held_as_idle() {
+    if !has_node() {
+        eprintln!("jekt_held_sign_in_tests: `node` not on PATH, skipping");
+        return;
+    }
+    let t = renewing_agent("node");
+    let got = t.dir.path().join("stub.js.received");
+    let idle = InjectionRequest {
+        target_agent: t.slug.clone(),
+        message: "held as idle".to_string(),
+        source_agent: Some("sender".to_string()),
+        delivery_tier: Some("host".to_string()),
+        ..Default::default()
+    };
+    let mut row = crate::server::jekt_hold::held_row(&idle, "req-idle".to_string(), agentmux_common::time::now_ms());
+    row.target_uid = t.uid.clone();
+    row.hold_reason = crate::backend::cold_hold::REASON_IDLE.to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    let first = crate::identity::token_warmup::ambient_gate(Some(&t.dir.path().to_string_lossy())).await;
+
+    t.state.reactive_handler.deliver_system_note(&t.slug, "[AgentMux] a note beside an idle message").expect("the note is taken");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!got.exists(), "still waiting for the folder");
+
+    drop(first);
+    until("the note to start its turn", || received(&got, "a note beside an idle message") > 0).await;
+
+    crate::sagas::agent_teardown::stop_now(&t.block_id, false).unwrap();
+    blockcontroller::delete_controller(&t.block_id);
+}
+
 /// The other way a note can end: its start fails after the wait. It is kept for the agent's next turn, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_note_whose_start_fails_after_the_wait_is_kept_once() {
