@@ -135,8 +135,9 @@ export function AwayRows(): JSX.Element {
         setSwitchError(await setAwayAllowed(next));
     };
 
+    // Every control here is the person's consent (allow, pair, compare the code, watch again), so an agent's UI tool is refused.
     return (
-        <>
+        <div data-operator-only style={{ display: "contents" }}>
             <div class="status-bar-popover-row" data-testid="away-allow">
                 <span class="status-bar-popover-label">{t("statusBar.hostPanel.away")}</span>
                 <span class="status-bar-toggle" data-tip={t("statusBar.hostPanel.awayTip")} style={{ "margin-left": "auto" }}>
@@ -192,6 +193,6 @@ export function AwayRows(): JSX.Element {
                 </div>
                 <For each={away.pairings()}>{(pairing) => <PairedRow pairing={pairing} away={away} />}</For>
             </Show>
-        </>
+        </div>
     );
 }
