@@ -17,7 +17,9 @@
 //! schedule is rebuilt from block meta at start ([`install`]); one already due
 //! runs at once. The failure is cleared at the wake whatever the agent is doing;
 //! the note waits up to [`NUDGE_PENDING_MS`] for the agent to register (a pane
-//! with no process yet, or one srv's restart resume hasn't reached).
+//! with no process yet, or one srv's restart resume hasn't reached). An agent
+//! that start-up left stopped because of the limit is started first
+//! ([`install_start`]): nothing else would.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -49,6 +51,16 @@ struct Context {
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 /// The reset each pane was last scheduled (or woken) for: one wake per value.
 static SCHEDULED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+/// Starts the agent of a pane (by block id) whose limit is over, if start-up left it stopped for that limit.
+pub type StartAfterLimit = Box<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
+
+static START: OnceLock<StartAfterLimit> = OnceLock::new();
+
+/// Say what starts such an agent: nothing here can start one. The first call stands.
+pub fn install_start(start: StartAfterLimit) {
+    let _ = START.set(start);
+}
 
 /// When the wake for a reset is, given the jitter to add.
 pub fn wake_at_ms(resets_at_ms: u64, jitter_ms: u64) -> u64 {
@@ -180,6 +192,10 @@ pub(crate) const NUDGE_STAGGER_MS: u64 = 2_000;
 async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<Store>) {
     let block_id = block;
     let block = block.to_string();
+    // Beside the wait, not before it: what is held for the agent replays as soon as it registers, and that has to be seen.
+    if let Some(start) = START.get() {
+        tokio::spawn(start(block.clone()));
+    }
     // The agent may not be registered yet (srv just started and its resume is staggered, or it is slow to
     // start): the note waits for it instead of being dropped.
     // A message held for the agent replays the moment it registers and deletes its row, so what is held is
@@ -408,6 +424,23 @@ mod tests {
         assert_eq!((found, calls), (Some("registered"), 5));
         let never: Option<()> = until_registered(|| None, poll, std::time::Duration::from_millis(30)).await;
         assert_eq!(never, None);
+    }
+
+    /// Start-up leaves an agent stopped while its account is out of quota, and the note only waits for one that runs.
+    #[tokio::test]
+    async fn a_pane_whose_limit_is_over_is_handed_to_whoever_starts_agents() {
+        let (told, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        install_start(Box::new(move |block_id| {
+            let told = told.clone();
+            Box::pin(async move {
+                let _ = told.send(block_id);
+            })
+        }));
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let nudge = tokio::spawn(async move { nudge_when_registered("a-pane", store.clone(), store).await });
+        let started = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("at once");
+        assert_eq!(started.as_deref(), Some("a-pane"));
+        nudge.abort();
     }
 
     #[test]
