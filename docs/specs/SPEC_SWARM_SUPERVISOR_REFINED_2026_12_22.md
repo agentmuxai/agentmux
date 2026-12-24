@@ -1,6 +1,6 @@
 # Spec: the Supervisor, refined from what it has actually done
 
-**Status:** approved 22 December 2026, with the decisions in section 5. The fixes and cuts are built first, D7a ahead of the rest; what is marked new waits until after the beta. Public spec: counts and patterns only; no quotes from the person, host names, agent names or task numbers.
+**Status:** active: the Supervisor shipped in PRs #10073 to #10106; this spec's fixes and cuts, D7a first, are built in the change that adds it, and what is marked new is left until after the beta. Approved 22 December 2026, with the decisions in section 5. Public spec: counts and patterns only; no quotes from the person, host names, agent names or task numbers.
 
 Refines `SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md`. Code references are to `crates/srv-core/src/backend/supervisor/` unless a path says otherwise.
 
