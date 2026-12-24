@@ -670,3 +670,19 @@ mod cli_source_tests;
 #[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;
+
+#[cfg(test)]
+mod initiative_rule_tests {
+    use super::origin::Pin;
+    use super::*;
+
+    #[test]
+    fn initiatives_come_only_with_a_move_that_a_known_computer_signed() {
+        let pinned = Origin::Pinned { computer: "desk".to_string(), how: Pin::Lan };
+        assert!(takes_initiatives(Mode::Move, &pinned));
+        assert!(!takes_initiatives(Mode::Copy, &pinned));
+        for unproven in [Origin::Unpinned, Origin::Unsigned, Origin::Invalid] {
+            assert!(!takes_initiatives(Mode::Move, &unproven));
+        }
+    }
+}

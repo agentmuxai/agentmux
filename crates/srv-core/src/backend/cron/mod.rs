@@ -1128,3 +1128,19 @@ mod missed_fire_tests {
         assert_eq!((stored.fire_count, stored.missed_count), (0, 0));
     }
 }
+
+#[cfg(test)]
+mod next_wake_tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_next_wake_is_its_soonest_enabled_job() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.cron_create(&test_job("wake-1", "p", "t", "uid-1", "c")).unwrap();
+        let scheduler = CronScheduler::new(Some(store), reqwest::Client::new(), String::new(), String::new(), Arc::new(Broker::new()));
+        // Every minute, so the next is within one.
+        let at = scheduler.next_wake_ms("uid-1", 1_790_000_000_000).unwrap();
+        assert!(at > 1_790_000_000_000 && at <= 1_790_000_060_000, "{at}");
+        assert_eq!(scheduler.next_wake_ms("uid-2", 1_790_000_000_000), None, "another agent's job");
+    }
+}

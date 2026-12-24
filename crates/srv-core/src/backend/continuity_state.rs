@@ -749,6 +749,22 @@ mod tests {
     }
 
     #[test]
+    fn a_compaction_is_followed_by_the_active_initiatives_one_line_each() {
+        use crate::backend::supervisor::control::{Rank, SetBy};
+        use crate::backend::supervisor::initiative::{self, Change};
+        let mstore = Store::open_in_memory().unwrap();
+        let mut block = Block { oid: "pane-aims".to_string(), meta: meta(&[("agentId", "def-aims")]), ..Default::default() };
+        mstore.insert(&mut block).unwrap();
+        let change = Change { name: Some("Nightly build".to_string()), aim: Some("It stays green.".to_string()), ..Change::default() };
+        initiative::add(&mstore, "def-aims", SetBy { rank: Rank::Own, by: "a".to_string(), at_ms: 1 }, change).unwrap();
+        let line = "# Your initiatives\nThe lasting aims you keep to:\n- Nightly build (set by you): It stays green.";
+        let out = with_state_after_compaction(&mstore, "pane-aims", reinjection(COMPACTION_CLAUSE));
+        assert!(out.contains(line), "{out}");
+        assert_eq!(out.matches("</system-reminder>").count(), 1);
+        assert!(running_summary_section(&mstore, "pane-aims").is_some_and(|section| section.contains(line)));
+    }
+
+    #[test]
     fn only_a_compaction_reinjection_gets_the_summary() {
         let mstore = Store::open_in_memory().unwrap();
         let fresh = reinjection("AgentMux could not resume this agent's prior session");
