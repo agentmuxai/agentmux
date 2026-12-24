@@ -131,6 +131,7 @@ pub(crate) mod jekt_body;
 pub(crate) use crate::backend::jekt_seal;
 mod jekt_echo;
 pub(crate) mod jekt_entry;
+pub(crate) mod bridge_wait;
 pub(crate) mod actor;
 pub(crate) mod remote_ops;
 pub(crate) mod signin_notice;

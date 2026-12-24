@@ -66,6 +66,7 @@ import { sourceOf } from "@/app/store/agent-pane-state/failure-precedence";
 import type { FailureClearReason } from "@/app/store/agent-pane-state/types";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { watchNoAnswerRow } from "../failure/no-answer-row";
+import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
 
@@ -800,6 +801,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
 
     watchFailureCleared(s);
     watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
+    watchUnusableRouteRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
     watchAccount(s);
     watchUsageResend(s);
