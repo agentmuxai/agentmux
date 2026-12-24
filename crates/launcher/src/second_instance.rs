@@ -225,6 +225,15 @@ fn forward_host_body(
     }
 }
 
+/// The box for a running instance that never answered. Why it did not is in the log.
+pub(crate) fn not_responding_words(data_dir: &std::path::Path) -> String {
+    format!(
+        "AgentMux appears to already be running but isn't responding.\n\nData folder: {}\n\nClose any leftover AgentMux \
+         processes and try again.",
+        data_dir.display()
+    )
+}
+
 /// User-facing message for an actual second-instance collision (not a
 /// bind-failure, not a stale socket — a real running launcher answered our
 /// connect probe). Shared by both call sites in
@@ -441,11 +450,9 @@ pub(crate) fn bind_socket_with_recovery(
                         log(&format!("open_new_window forward failed: {}", e.reason()));
                         // As on Windows: a running instance that published its port and never answers is said. One that has
                         // not published it yet is starting, and will open its own window.
-                        if let ForwardError::Fatal(reason) | ForwardError::Unanswered(reason) = &e {
-                            end_unlocked(lock_file, 0, &format!(
-                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {reason}\n\nClose any leftover AgentMux processes and try again.",
-                                data_dir.display()
-                            ));
+                        // Nothing was opened, so not a success: 2, as on Windows.
+                        if matches!(e, ForwardError::Fatal(_) | ForwardError::Unanswered(_)) {
+                            end_unlocked(lock_file, 2, &not_responding_words(data_dir));
                         }
                     }
                 }
@@ -499,7 +506,7 @@ pub(crate) fn bind_socket_with_recovery(
             }
         }
         Err(other) => {
-            end_unlocked(lock_file, 0, &format!(
+            end_unlocked(lock_file, 2, &format!(
                 "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {}\nError: {other}\n\nClose any leftover AgentMux processes and try again.", crate::ipc::socket_file_named(dir_hash, "")
             ));
         }
@@ -548,7 +555,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let test = concat!(module_path!(), "::the_box_for_an_instance_that_does_not_answer_is_shown_without_the_recovery_lock");
-        std::process::Command::new(std::env::current_exe().unwrap())
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([test.split_once("::").unwrap().1, "--exact"])
             .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
             .env("AGENTMUX_TEST_DIR", dir.path())
@@ -559,6 +566,9 @@ mod tests {
         let shown = std::fs::read_to_string(dir.path().join("shown")).unwrap_or_default();
         assert!(shown.contains("isn't responding"), "{shown}");
         assert_eq!(std::fs::read_to_string(dir.path().join("lock")).unwrap_or_default(), "free\n");
+        // Plain words, and a start that opened nothing does not end as a success.
+        assert!(shown.contains("Data folder") && !shown.contains("Data dir") && !shown.contains("os error"), "{shown}");
+        assert_eq!(status.code(), Some(2));
     }
 
     /// A data folder whose host port file points at `server`.

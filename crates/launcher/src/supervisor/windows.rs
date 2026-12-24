@@ -277,14 +277,8 @@ pub(crate) async fn run_windows(
                         // Published its port but never answered: hung. Show
                         // the dialog rather than a silent no-op (#598).
                         log(&format!("forward fatal: {} — surfacing dialog", reason));
-                        show_fatal_dialog(
-                            "AgentMux",
-                            &format!(
-                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {}\n\nClose any leftover AgentMux processes and try again. If the problem persists, check the launcher log.",
-                                paths.data_dir.display(),
-                                reason
-                            ),
-                        );
+                        let words = crate::second_instance::not_responding_words(&paths.data_dir);
+                        show_fatal_dialog("AgentMux", &format!("{words} If the problem persists, check the launcher log."));
                         std::process::exit(2);
                     }
                 }
