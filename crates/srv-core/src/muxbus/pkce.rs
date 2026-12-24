@@ -285,6 +285,12 @@ enum CodeFrom {
 /// The page a browser gets at the loopback address. Fixed: nothing from the request is shown.
 const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>AgentMux</title><body style=\"font-family:system-ui,sans-serif;background:#16161d;color:#e8e8ed;text-align:center;padding-top:20vh\"><p>You can close this tab and return to AgentMux.</p>";
 
+/// Where the browser is sent once this flow has its answer: an address that holds nothing of it.
+const SIGNED_IN_PATH: &str = "/signed-in";
+
+/// How long that page is still served to a browser that was sent there.
+const SIGNED_IN_PAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The longest request read at the loopback address.
 const MAX_CALLBACK_REQUEST: usize = 32 * 1024;
 
@@ -305,9 +311,9 @@ fn callback_outcome(request: &str, state: &str) -> Option<Result<String, String>
     callback.code.filter(|c| !c.is_empty()).map(Ok)
 }
 
-/// Read one request's head and answer it; an outcome for this flow goes to `found`.
-async fn answer_browser(mut stream: tokio::net::TcpStream, state: String, found: tokio::sync::mpsc::Sender<Result<String, String>>) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+/// The head of one request at the loopback address.
+async fn read_head(stream: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
     let mut head = Vec::new();
     let mut chunk = [0u8; 4096];
     // The whole head, not only its first line: closing with bytes unread can reset the connection before the page is shown.
@@ -320,29 +326,76 @@ async fn answer_browser(mut stream: tokio::net::TcpStream, state: String, found:
         }
     })
     .await;
-    let outcome = callback_outcome(&String::from_utf8_lossy(&head), &state);
-    let (status, body) = match outcome {
-        Some(_) => ("200 OK", SIGNED_IN_PAGE),
-        None => ("404 Not Found", ""),
-    };
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+/// Answer one request and close. `location` is a header line, or nothing.
+async fn reply(mut stream: tokio::net::TcpStream, status: &str, location: &str, body: &str) {
+    use tokio::io::AsyncWriteExt;
     let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\n{location}Content-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(reply.as_bytes()).await;
     let _ = stream.shutdown().await;
-    if let Some(outcome) = outcome {
-        let _ = found.send(outcome).await;
+}
+
+/// Read one request and answer it; an outcome for this flow goes to `found`.
+async fn answer_browser(mut stream: tokio::net::TcpStream, state: String, found: tokio::sync::mpsc::Sender<Result<String, String>>) {
+    let head = read_head(&mut stream).await;
+    match callback_outcome(&head, &state) {
+        Some(outcome) => {
+            // Before the reply: the browser's next request must find the flow already answered.
+            let _ = found.send(outcome).await;
+            reply(stream, "303 See Other", &format!("Location: {SIGNED_IN_PATH}\r\n"), "").await;
+        }
+        None => reply(stream, "404 Not Found", "", "").await,
     }
+}
+
+/// One request after the flow has its answer: the page at its address, 404 anywhere else.
+async fn answer_signed_in(mut stream: tokio::net::TcpStream, shown: tokio::sync::mpsc::Sender<()>) {
+    let head = read_head(&mut stream).await;
+    let mut first = head.split_whitespace();
+    if first.next() == Some("GET") && first.next() == Some(SIGNED_IN_PATH) {
+        reply(stream, "200 OK", "", SIGNED_IN_PAGE).await;
+        let _ = shown.send(()).await;
+    } else {
+        reply(stream, "404 Not Found", "", "").await;
+    }
+}
+
+/// Serve the signed-in page once, then stop listening.
+async fn serve_signed_in_page(listener: tokio::net::TcpListener) {
+    let (shown, mut done) = tokio::sync::mpsc::channel(1);
+    let _ = tokio::time::timeout(SIGNED_IN_PAGE_WAIT, async {
+        loop {
+            tokio::select! {
+                Some(()) = done.recv() => return,
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, _)) => {
+                        tokio::spawn(answer_signed_in(stream, shown.clone()));
+                    }
+                    Err(e) => {
+                        tracing::debug!(error = %e, "muxbus: loopback accept failed");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                },
+            }
+        }
+    })
+    .await;
 }
 
 /// Wait for the browser to come back to `listener` with this flow's `state`. Anything else on the port (another program, a stale
 /// tab, a prefetch) is answered 404 and waited past.
 async fn loopback_code(listener: tokio::net::TcpListener, state: &str) -> Result<String, String> {
     let (found, mut answers) = tokio::sync::mpsc::channel(1);
-    loop {
+    let outcome = loop {
         tokio::select! {
-            Some(outcome) = answers.recv() => return outcome,
+            // The answer first, so the request for the signed-in page is not taken here.
+            biased;
+            Some(outcome) = answers.recv() => break outcome,
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     tokio::spawn(answer_browser(stream, state.to_string(), found.clone()));
@@ -353,7 +406,10 @@ async fn loopback_code(listener: tokio::net::TcpListener, state: &str) -> Result
                 }
             },
         }
-    }
+    };
+    // On its own task: the sign-in carries on while the browser fetches the page.
+    tokio::spawn(serve_signed_in_page(listener));
+    outcome
 }
 
 /// What a person reads when the sign-in service turns the code down. `invalid_grant` is its word for a code that is
@@ -701,6 +757,17 @@ mod tests {
         answer
     }
 
+    /// Waits until nothing listens at the loopback address any more.
+    async fn closes(port: u16) {
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            while tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the loopback address should stop listening once its page is shown");
+    }
+
     /// Start a flow whose address is handed back, and wait for that address.
     async fn start(cognito: &str, answer: CodeReturn) -> (tokio::task::JoinHandle<Result<PkceResult, String>>, String) {
         let (hand, address) = tokio::sync::oneshot::channel();
@@ -733,9 +800,14 @@ mod tests {
         }
         assert!(!flow.is_finished(), "none of those is this flow's answer");
 
-        let page = browse(port, &format!("/callback?code=the-code&state={state}")).await;
+        // The answer is in the address the browser came to, so it is sent on to one that holds nothing.
+        let sent_on = browse(port, &format!("/callback?code=the-code&state={state}")).await;
+        assert!(sent_on.starts_with("HTTP/1.1 303") && sent_on.contains("\r\nLocation: /signed-in\r\n"), "{sent_on}");
+        assert!(!sent_on.contains("the-code") && !sent_on.contains(&state), "the answer shows nothing from the request");
+        assert!(browse(port, "/favicon.ico").await.starts_with("HTTP/1.1 404"));
+        let page = browse(port, "/signed-in").await;
         assert!(page.starts_with("HTTP/1.1 200") && page.contains("return to AgentMux"), "{page}");
-        assert!(!page.contains("the-code") && !page.contains(&state), "the page shows nothing from the request");
+        closes(port).await;
 
         ended(flow).await.expect("signed in");
         let form = form.await.unwrap();
