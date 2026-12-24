@@ -13,8 +13,8 @@
 //!
 //! - `POST /api/v1/host/activity`: `{ busy, agentsWorking, lastOutputAt, holdCeilingMs, heldBy, keepRunning }`;
 //!   `keepRunning` is the last thing an agent asked for (`app_api::workspace_stop`), for the host to honour or not.
-//!   Recent output, an in-flight turn, and a running command count as busy; silent work is bounded by the
-//!   four-hour ceiling so a stuck pane cannot keep a workspace up for ever.
+//!   Recent output, an in-flight turn, a running command, and a background job an agent declared count as
+//!   busy; silent work is bounded by the four-hour ceiling so a stuck pane cannot keep a workspace up for ever.
 //! - `POST /api/v1/host/shutdown`: srv's own graceful teardown (the one SIGTERM runs: interrupt turns, save
 //!   final state) and the answer when it is done, within the deadline given.
 //! - `POST /api/v1/host/notice`: the stop time and why, as the fixed reason ids `person`, `timer`, `credit`
@@ -35,6 +35,7 @@ use super::external_host::{host, Refusal};
 use super::AppState;
 use crate::backend::blockcontroller::{get_all_controllers, shell::ShellController, STATUS_RUNNING};
 use crate::backend::shutdown_events::WorkspaceStopView;
+use crate::backend::storage::background_tasks::BackgroundTask;
 
 /// A turn or a pane process with recent output counts as working for this long.
 pub(crate) const ACTIVE_WINDOW_MS: i64 = 10 * 60 * 1000;
@@ -66,6 +67,19 @@ pub(crate) struct Seen {
     pub last_output_ms: Option<i64>,
     pub turn_started_ms: Option<i64>,
     pub command_started_ms: Option<i64>,
+    /// When the newest background job that is still running under this pane's process was started.
+    pub job_started_ms: Option<i64>,
+}
+
+/// The start of the newest background job of `block_id` that can still be running: one an agent declared,
+/// started since the pane's process was. A job cannot outlive the process that started it, so an older row
+/// is left over from an earlier run.
+pub(crate) fn newest_job(jobs: &[BackgroundTask], block_id: &str, process_started_ms: Option<i64>) -> Option<i64> {
+    let since = process_started_ms?;
+    jobs.iter()
+        .filter(|job| job.block_id == block_id && job.started_at_ms >= since)
+        .map(|job| job.started_at_ms)
+        .max()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +93,8 @@ pub(crate) struct Activity {
 /// The workspace's activity from its running panes. Recent output keeps a pane busy for `ACTIVE_WINDOW_MS`.
 /// An in-flight turn with no output yet and a running command are held for `HOLD_CEILING_MS`, measured from
 /// the later of their start and last output. An in-flight turn whose output went stale still observes the
-/// existing ten-minute stuck-turn guard.
+/// existing ten-minute stuck-turn guard. A background job is held for `HOLD_CEILING_MS` from its start,
+/// whether or not the turn that started it has ended.
 pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     let recent = |s: &Seen| s.last_output_ms.is_some_and(|t| now_ms - t <= ACTIVE_WINDOW_MS);
     let within_ceiling = |started: Option<i64>, last_output: Option<i64>| {
@@ -101,6 +116,7 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
         s.command_started_ms.is_some()
             && within_ceiling(s.command_started_ms, s.last_output_ms)
     };
+    let job_counts = |s: &Seen| s.job_started_ms.is_some_and(|started| now_ms.saturating_sub(started) <= HOLD_CEILING_MS);
     let agents_working = running.iter().filter(|s| turn_counts(s)).count();
     let mut held_by = Vec::new();
     if running.iter().any(turn_counts) {
@@ -108,6 +124,9 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     }
     if running.iter().any(command_counts) {
         held_by.push("command");
+    }
+    if running.iter().any(job_counts) {
+        held_by.push("background job");
     }
     if running.iter().any(recent) {
         held_by.push("recent output");
@@ -120,10 +139,10 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     }
 }
 
-fn running_panes(now_ms: i64) -> Vec<Seen> {
+fn running_panes(now_ms: i64, jobs: &[BackgroundTask]) -> Vec<Seen> {
     get_all_controllers()
-        .values()
-        .filter_map(|ctrl| {
+        .iter()
+        .filter_map(|(block_id, ctrl)| {
             let status = ctrl.get_runtime_status();
             if status.shellprocstatus != STATUS_RUNNING {
                 return None;
@@ -138,7 +157,8 @@ fn running_panes(now_ms: i64) -> Vec<Seen> {
             let command_started_ms = (ctrl.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_CMD)
                 .then_some(status.spawn_ts_ms)
                 .flatten();
-            Some(Seen { turn_active: status.turn_active, last_output_ms, turn_started_ms, command_started_ms })
+            let job_started_ms = newest_job(jobs, block_id, status.spawn_ts_ms);
+            Some(Seen { turn_active: status.turn_active, last_output_ms, turn_started_ms, command_started_ms, job_started_ms })
         })
         .collect()
 }
@@ -153,7 +173,7 @@ pub(crate) struct ActivityRequest {
 }
 
 /// `POST /api/v1/host/activity`.
-pub(crate) async fn handle_activity(Json(req): Json<ActivityRequest>) -> Response {
+pub(crate) async fn handle_activity(State(state): State<AppState>, Json(req): Json<ActivityRequest>) -> Response {
     let Some(host) = host() else { return not_registered() };
     if req.v != 1 {
         return refused((StatusCode::BAD_REQUEST, "unsupported version"));
@@ -162,7 +182,11 @@ pub(crate) async fn handle_activity(Json(req): Json<ActivityRequest>) -> Respons
         return refused(r);
     }
     let now = current_ms() as i64;
-    let a = summarize(&running_panes(now), now);
+    let jobs = state.mstore.background_task_list_running().unwrap_or_else(|e| {
+        tracing::warn!("activity: could not read the running background jobs: {e}");
+        Vec::new()
+    });
+    let a = summarize(&running_panes(now, &jobs), now);
     let keep = current().1.map(|k| json!({ "minutes": k.minutes, "by": k.by, "atMs": k.at_ms }));
     Json(json!({
         "ok": true,

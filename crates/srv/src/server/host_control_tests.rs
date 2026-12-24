@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::backend::shutdown_events::WorkspaceStopView;
+use crate::backend::storage::background_tasks::{BackgroundTask, BackgroundTaskStatus};
 use crate::server::external_host::Host;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -22,6 +23,7 @@ fn seen(turn_active: bool, minutes_ago: Option<i64>) -> Seen {
         last_output_ms: minutes_ago.map(|m| NOW - m * MIN),
         turn_started_ms: None,
         command_started_ms: None,
+        job_started_ms: None,
     }
 }
 
@@ -31,6 +33,7 @@ fn silent_turn(minutes_ago: i64) -> Seen {
         last_output_ms: None,
         turn_started_ms: Some(NOW - minutes_ago * MIN),
         command_started_ms: None,
+        job_started_ms: None,
     }
 }
 
@@ -40,7 +43,51 @@ fn command(started_minutes_ago: i64, output_minutes_ago: Option<i64>) -> Seen {
         last_output_ms: output_minutes_ago.map(|m| NOW - m * MIN),
         turn_started_ms: None,
         command_started_ms: Some(NOW - started_minutes_ago * MIN),
+        job_started_ms: None,
     }
+}
+
+/// An agent pane whose turn ended and whose last output was `quiet` minutes ago, with a background job
+/// started `job` minutes ago.
+fn with_job(quiet: i64, job: i64) -> Seen {
+    Seen { job_started_ms: Some(NOW - job * MIN), ..seen(false, Some(quiet)) }
+}
+
+fn job(block_id: &str, started_minutes_ago: i64) -> BackgroundTask {
+    BackgroundTask {
+        id: format!("toolu_{block_id}_{started_minutes_ago}"),
+        block_id: block_id.to_string(),
+        label: "build".to_string(),
+        pid: None,
+        started_at_ms: NOW - started_minutes_ago * MIN,
+        status: BackgroundTaskStatus::Running,
+        last_seen_ms: NOW - started_minutes_ago * MIN,
+        ended_at_ms: None,
+        owner_tool_use_id: None,
+    }
+}
+
+#[test]
+fn a_background_job_keeps_the_workspace_busy_after_its_turn_ended_and_the_output_went_quiet() {
+    let a = summarize(&[with_job(11, 12)], NOW);
+    assert!(a.busy);
+    assert_eq!(a.held_by, vec!["background job"]);
+    assert_eq!(a.agents_working, 0, "no agent is mid-turn");
+}
+
+#[test]
+fn a_background_job_holds_for_no_longer_than_the_four_hour_ceiling() {
+    assert!(summarize(&[with_job(200, 240)], NOW).busy);
+    assert!(!summarize(&[with_job(200, 241)], NOW).busy);
+}
+
+#[test]
+fn only_a_job_of_this_pane_started_since_its_process_is_counted() {
+    let jobs = [job("a", 90), job("a", 20), job("b", 5)];
+    assert_eq!(newest_job(&jobs, "a", Some(NOW - 100 * MIN)), Some(NOW - 20 * MIN), "the newest of its own");
+    assert_eq!(newest_job(&jobs, "a", Some(NOW - 10 * MIN)), None, "left over from an earlier run of the pane");
+    assert_eq!(newest_job(&jobs, "c", Some(NOW - 100 * MIN)), None);
+    assert_eq!(newest_job(&jobs, "a", None), None, "a process whose start is not known");
 }
 
 #[test]
@@ -101,6 +148,7 @@ fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn()
         last_output_ms: Some(NOW - 30 * MIN),
         turn_started_ms: Some(NOW - MIN),
         command_started_ms: None,
+        job_started_ms: None,
     };
     assert!(summarize(&[new_turn], NOW).busy);
     let hung_turn = Seen {
@@ -108,6 +156,7 @@ fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn()
         last_output_ms: Some(NOW - 11 * MIN),
         turn_started_ms: Some(NOW - 30 * MIN),
         command_started_ms: None,
+        job_started_ms: None,
     };
     assert!(!summarize(&[hung_turn], NOW).busy);
     assert!(!summarize(&[silent_turn(241)], NOW).busy);
