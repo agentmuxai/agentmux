@@ -4,7 +4,7 @@
  * `sensitive:unknown`: a request that was under way, and AgentMux can't say whether it happened. Kept in front of the
  * person until they answer that they saw it, or it is known after all; then it is sent again with `open` false.
  */
-export type SensitiveUnknownEvent = { request_id: string,
+export type SensitiveUnknownEvent = { request_id: string, 
 /**
  * What to say, in AgentMux's own words.
  */
