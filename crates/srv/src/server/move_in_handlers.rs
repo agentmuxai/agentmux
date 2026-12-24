@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
 use crate::backend::move_in::{
-    create, domains, dream, environment, ingest, inventory, manifest, plan, stores, team, vault_store,
+    create, domains, dream, environment, ingest, inventory, manifest, never_read, plan, stores, team, vault_store,
 };
 use crate::backend::storage::dreams::{state as dstate, verdict, Dream};
 use crate::server::app_api::dream_run;
@@ -166,7 +166,7 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
-static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
 pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
@@ -227,6 +227,9 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
         }
         extra_folders.push(path);
     }
+    if let Some(entry) = never_read::unreadable(&body.exclusions) {
+        return fail(StatusCode::BAD_REQUEST, &format!("never read: {entry:?} can't be read as a pattern; use a path, or *, ** and ?"));
+    }
     let request = inventory::Request {
         home: stores::Home::current(),
         extra_folders,
@@ -257,6 +260,16 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
 /// cannot interleave their reads and writes of a plan's checkpoint, withheld secrets or Vault request list.
 pub(crate) static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Run `work` off the async runtime with `held` locked until the work itself ends: a caller that hangs up drops
+/// the handler, not the thread the work runs on. The lock comes back with the result, for what the handler does
+/// next under it.
+async fn run_holding<T: Send + 'static>(
+    held: tokio::sync::MutexGuard<'static, ()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<(T, tokio::sync::MutexGuard<'static, ()>), tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || (work(), held)).await
+}
+
 /// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
@@ -269,17 +282,24 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // The shared transcript store is the one agent history is read from; the per-channel store is only a
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
-    let _import = IMPORT_LOCK.lock().await;
+    let import = IMPORT_LOCK.lock().await;
     // The import runs off the async runtime on its own copy of the path: `data_dir` stays for the
     // dreaming refresh after it (below), which runs in this handler under DREAMING_LOCK.
     let import_dir = data_dir.clone();
-    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+    let joined = run_holding(import, move || -> Result<Value, String> {
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&import_dir).ok_or("there is no dry run to import; run one first")?
         } else {
             body.plan_id.trim().to_string()
         };
         let inventory = plan::read(&import_dir, &plan_id).ok_or("the plan could not be read")?;
+        // An undone plan stays marked undone, so a second Undo would not take back what was imported now. An
+        // import with no agents made has its mark only in the undo manifest.
+        let undone = plan::read_ready(&import_dir, &plan_id).ok().flatten().is_some_and(|r| r.undone_ms.is_some())
+            || manifest::read(&import_dir, &plan_id).ok().flatten().is_some_and(|m| m.undone_ms.is_some());
+        if undone {
+            return Err("this move-in was undone; run a new dry run to move in again".to_string());
+        }
         let report = ingest::run(&fs, &inventory, &import_dir)?;
         plan::write_ingest_report(&import_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
@@ -288,6 +308,11 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
+    // Still locked until the handler ends: the dreaming refresh below relies on it.
+    let (joined, _import) = match joined {
+        Ok((done, held)) => (Ok(done), Some(held)),
+        Err(e) => (Err(e), None),
+    };
     match joined {
         Ok(Ok(value)) => {
             // Agents created before this import have dreaming jobs built against the old checkpoint: rebuild
@@ -620,6 +645,9 @@ fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
 
 /// Why a job may not start a pass now, as the panel shows it.
 fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<String> {
+    if job.agent_removed {
+        return Some("Undo removed this agent: its memory pass can only be undone".to_string());
+    }
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
@@ -694,7 +722,7 @@ fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bo
         "checks": checks,
         "reason": reason,
         "canRun": consent_model && block.is_none(),
-        "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
+        "canApply": !job.agent_removed && dream.as_ref().is_some_and(|d| d.state == dstate::READY),
         "canRevert": dream.as_ref().is_some_and(|d| {
             dstate::is_applied(&d.state) || super::app_api::dream_exec::stopped_part_way(d, &state.id_store.dream_ops(&d.id).unwrap_or_default())
         }),
@@ -866,8 +894,9 @@ enum NextCursor {
 fn next_cursor(state: &AppState, plan_id: &str, job: &dream::Job) -> NextCursor {
     let Some(pass) = latest_applied_pass(state, plan_id, job) else { return NextCursor::Fresh };
     let Ok(scope) = serde_json::from_str::<dream::Scope>(&pass.scope) else { return NextCursor::Fresh };
-    // New sessions since that pass are the newest text, which a cursor would skip: start fresh and read them first.
-    if scope.sessions != job.sessions {
+    // New sessions, or new text in an old one, are the newest text, which a cursor would skip: start fresh and
+    // read them first.
+    if !dream::same_text(&scope.sessions, &job.sessions) {
         return NextCursor::Fresh;
     }
     let rows: Vec<Value> = serde_json::from_str(&pass.read_set).unwrap_or_default();
@@ -953,6 +982,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
     // naming the changed files, instead of answering ok for a decision that did not happen.
     let stale = match body.action.trim() {
+        "apply" if job.agent_removed => return fail(StatusCode::BAD_REQUEST, "Undo removed this agent, so its pass is not applied"),
         "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
             Ok(ran) => ran_stale(ran),
             Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
@@ -1004,6 +1034,8 @@ type PlanStatus = (
     Option<environment::Environment>,
     Vec<vault_store::VaultRequestRecord>,
     Value,
+    Vec<plan::EarlierPlan>,
+    Option<Value>,
 );
 
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
@@ -1043,11 +1075,15 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let environment = environment::read(&data_dir, &inventory.plan_id).ok().flatten();
         let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
         let ongoing = super::move_in_ongoing::status_json(&data_dir);
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing)))
+        let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
+        // An undone plan says how many imported sessions it still holds (kept with their agents).
+        let undone = manifest::read(&data_dir, &inventory.plan_id).ok().flatten().and_then(|m| m.undone_ms);
+        let import_undone = undone.map(|_| json!({ "kept": ingest::written(&data_dir, &inventory.plan_id).len() }));
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing)))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1065,6 +1101,8 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "environment": environment_now,
                 "vaultRequests": vault_requests,
                 "ongoing": ongoing,
+                "earlier": earlier,
+                "importUndone": import_undone,
             }))
             .into_response()
         }
@@ -1123,6 +1161,26 @@ mod domains_test_gate {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn work_whose_caller_hung_up_keeps_the_lock_until_it_ends() {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (started, has_started) = tokio::sync::oneshot::channel::<()>();
+        let held = LOCK.lock().await;
+        let call = tokio::spawn(super::run_holding(held, move || {
+            let _ = started.send(());
+            let _ = wait.recv();
+        }));
+        has_started.await.unwrap();
+        call.abort();
+        let _ = call.await;
+
+        assert!(LOCK.try_lock().is_err(), "the work is still running");
+        release.send(()).unwrap();
+        let freed = tokio::time::timeout(std::time::Duration::from_secs(5), LOCK.lock()).await;
+        assert!(freed.is_ok(), "free once the work ends");
+    }
+
     use super::*;
     use std::time::Duration;
 
@@ -1300,6 +1358,7 @@ mod tests {
                 }],
                 created_ms: 1,
             }],
+            removed: Vec::new(),
         };
         plan::write_ready(&data_dir, &ready).unwrap();
 
@@ -1319,6 +1378,30 @@ mod tests {
         let job = &after["dreaming"]["jobs"][0];
         assert_eq!(job["estimate"]["sessionsFound"], json!(1));
         assert_eq!(job["canRun"], json!(true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_undone_plan_is_not_imported_again() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+
+        // Undone after its agents were made: the ready record says so.
+        let made = "p-ingest-undone-ready";
+        plan::write(&data_dir, &inventory(made)).unwrap();
+        plan::write_ready(&data_dir, &create::undone(&create::new_ready(made, 1), 2)).unwrap();
+        // Undone with only an import: the undo manifest says so.
+        let imported = "p-ingest-undone-manifest";
+        plan::write(&data_dir, &inventory(imported)).unwrap();
+        let mut record = manifest::build(&data_dir, imported, 1);
+        record.undone_ms = Some(2);
+        manifest::write(&data_dir, &record).unwrap();
+
+        for plan_id in [made, imported] {
+            let response = handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{plan_id}");
+        }
     }
 
     #[test]

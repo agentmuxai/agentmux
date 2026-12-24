@@ -7,6 +7,8 @@
 //! its My Agents row and the Vault pane find it) and the key's label and nothing else, and it is the same
 //! request an agent's own `Vault request` would file: the person fills the entry in or dismisses it, and nothing waits on the answer.
 
+use agentmux_common::server_kind::VaultRequests;
+
 use crate::backend::vault::requests::{requests, Asked, VaultRequest};
 
 /// The kind of entry a route's key is.
@@ -30,8 +32,17 @@ pub(super) fn request_for(uid: &str, name: &str, key_label: &str) -> VaultReques
 }
 
 /// Files the request and leaves it for the person; the agent does not wait on it. A new request is published, so a Vault pane or an
-/// agent row that is already open lists it at once (they learn of requests only from the Vault event).
+/// agent row that is already open lists it at once (they learn of requests only from the Vault event). Nothing is filed where
+/// nobody could answer it (`vault.requests`).
 pub(super) fn ask(broker: &crate::backend::mps::Broker, uid: &str, name: &str, key_label: &str) {
+    ask_where(agentmux_common::server_kind::caps().vault_requests, broker, uid, name, key_label);
+}
+
+fn ask_where(answerable: VaultRequests, broker: &crate::backend::mps::Broker, uid: &str, name: &str, key_label: &str) {
+    if !crate::server::vault_handlers::someone_can_give(answerable, KEY_KIND, key_label) {
+        tracing::info!(uid, "agent move: its route's key can't be asked for here, so no Vault request was filed");
+        return;
+    }
     if let Asked::Waiting { new: true, .. } = requests().ask(request_for(uid, name, key_label), false) {
         crate::server::vault_handlers::publish_change(broker);
     }
@@ -57,5 +68,17 @@ mod tests {
         ask(&state.broker, "beta", "Beta", &label);
         let open = requests().list().into_iter().filter(|r| r.label == label).count();
         assert_eq!(open, 1);
+    }
+
+    #[tokio::test]
+    async fn where_only_the_one_key_can_be_given_no_request_is_filed_for_another() {
+        let state = crate::server::tests::test_state();
+        let other = format!("Move key test {}", uuid::Uuid::new_v4());
+        ask_where(VaultRequests::KeyOnly, &state.broker, "gamma", "Gamma", &other);
+        assert!(requests().list().iter().all(|r| r.label != other), "nobody could answer it");
+        // The one key a page can give is still asked for.
+        let key = crate::backend::dsh_balance::KEY_LABEL;
+        ask_where(VaultRequests::KeyOnly, &state.broker, "uid-move-gamma", "Gamma", key);
+        assert!(requests().list().iter().any(|r| r.agent == "uid-move-gamma" && r.label == key));
     }
 }

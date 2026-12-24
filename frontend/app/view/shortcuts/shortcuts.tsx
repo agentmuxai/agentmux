@@ -32,6 +32,7 @@ import { paneZoom } from "@/app/store/pane-zoom-local";
 import { closeInOwnTab, moveOpenPaneHere } from "./move-singleton-here";
 import { fitGrid } from "./shortcuts-fit";
 import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
+import { factoryBeingMade } from "@/app/view/factory/factory-offer-state";
 import "./shortcuts.scss";
 
 function sortByDisplayOrder(
@@ -142,6 +143,8 @@ export class ShortcutsViewModel {
 
     keyDownHandler(e: MuxKeyboardEvent): boolean {
         if (this.gridLayout == null) return false;
+        // While a factory is made from the card, a repeated Enter must not open the tile under it.
+        if (factoryBeingMade() && (checkKeyPressed(e, "Enter") || checkKeyPressed(e, "Shift:Enter"))) return true;
         // A key pressed on the factory card is the card's (Enter presses its button, the arrows scroll); Escape stays here.
         if (!checkKeyPressed(e, "Escape") && document.activeElement?.closest(".factory-offer")) return false;
         const gridLayout = this.gridLayout;

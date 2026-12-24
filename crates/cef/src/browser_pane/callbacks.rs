@@ -70,9 +70,15 @@ wrap_task! {
 ///
 /// A redirect hop of an ALREADY-armed navigation must NOT call this — see
 /// `update_pane_load_watchdog_url` for why.
-pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String) {
+///
+/// A navigation whose `method` has no limit (`load_wait::has_limit`) only ends the limit of the load it replaces.
+pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String, method: &str) {
     // A fresh navigation of the pane starts here too: its timing (browser_pane::open_timing).
     crate::browser_pane::open_timing::begin_navigation(block_id);
+    if !crate::browser_pane::load_wait::has_limit(method) {
+        state.browser_pane_load_watchdog.lock().remove(block_id);
+        return;
+    }
     let epoch = PANE_LOAD_WATCHDOG_NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     state
         .browser_pane_load_watchdog
@@ -526,6 +532,7 @@ pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     crate::credential_broker::challenge_kind::document_started(browser.identifier());
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         crate::browser_pane::open_timing::mark(&block_id, crate::browser_pane::open_timing::Phase::Committed);
+        crate::browser_api::last_input::new_document(&block_id);
         if state.browser_pane_load_watchdog.lock().remove(&block_id).is_some() {
             crate::browser_pane::trace::pane_trace(
                 &block_id,

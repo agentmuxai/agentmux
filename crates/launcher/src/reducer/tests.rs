@@ -4369,3 +4369,101 @@ fn bump_version_saturates_instead_of_wrapping() {
     assert_eq!(state.bump_version(), u64::MAX);
     assert_eq!(state.bump_version(), u64::MAX, "must not wrap to 0");
 }
+
+// ---- a host that has gone leaves its windows listed ------------------------
+
+fn host_opens(state: &mut State, ctx: &Ctx, label: &str) {
+    update(
+        state,
+        Command::ReportWindowOpened { label: label.into(), kind: WindowKind::FullInstance, parent_label: None },
+        ctx,
+    );
+}
+
+/// Host `pid`, registered, with `labels` open and each on a saved window of its own.
+fn host_with_windows(state: &mut State, conn_id: u64, pid: u32, labels: &[&str]) -> Ctx {
+    let host = ctx_with_pid(conn_id, pid);
+    update(state, Command::Register { kind: ClientKind::Host, pid, version: "0.60.92".into() }, &host);
+    for label in labels {
+        host_opens(state, &host, label);
+        let window_id = format!("id-{label}");
+        update(state, Command::ReportBackendWindowIdRegistered { label: (*label).into(), window_id }, &host);
+    }
+    host
+}
+
+fn listed(state: &State) -> Vec<&str> {
+    let mut labels: Vec<&str> = state.windows.keys().map(String::as_str).collect();
+    labels.sort_unstable();
+    labels
+}
+
+#[test]
+fn a_dead_hosts_windows_are_dropped_once_the_new_host_has_the_snapshot() {
+    let mut state = State::default();
+    host_with_windows(&mut state, 1, 100, &["main", "w1"]);
+
+    let b = host_with_windows(&mut state, 2, 200, &[]);
+    // The snapshot still lists what the gone host had, so that it can be opened again.
+    match &update(&mut state, Command::GetSnapshot, &b)[0] {
+        Event::Snapshot { windows, backend_window_ids, .. } => {
+            assert_eq!((windows.len(), backend_window_ids.len()), (2, 2));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(listed(&state).is_empty() && state.backend_window_ids.is_empty(), "{:?}", listed(&state));
+
+    host_opens(&mut state, &b, "main");
+    host_opens(&mut state, &b, "w2");
+    assert_eq!(state.instance_registry.get("main"), Some(&1), "the first window keeps its number");
+    // Asking again drops nothing of this host's.
+    update(&mut state, Command::GetSnapshot, &b);
+    assert_eq!(listed(&state), ["main", "w2"]);
+    for label in ["w2", "main"] {
+        update(&mut state, Command::ReportWindowClosed { label: label.into() }, &b);
+    }
+    assert!(listed(&state).is_empty(), "nothing is left to look like a window nobody closed");
+}
+
+#[test]
+fn a_window_the_new_host_reported_before_the_snapshot_stays() {
+    let mut state = State::default();
+    host_with_windows(&mut state, 1, 100, &["main", "w1"]);
+    let b = host_with_windows(&mut state, 2, 200, &["main"]);
+    update(&mut state, Command::GetSnapshot, &b);
+    assert_eq!(listed(&state), ["main"]);
+}
+
+#[test]
+fn a_tools_snapshot_drops_nothing() {
+    let mut state = State::default();
+    host_with_windows(&mut state, 1, 100, &["main", "w1"]);
+    host_with_windows(&mut state, 2, 200, &[]);
+    let tool = ctx_with_pid(3, 300);
+    update(&mut state, Command::Register { kind: ClientKind::Tool, pid: 300, version: "0.60.92".into() }, &tool);
+    update(&mut state, Command::GetSnapshot, &tool);
+    assert_eq!(listed(&state), ["main", "w1"]);
+}
+
+/// Background mode keeps a last window's close from arming the teardown backstop, until a quit asked for from inside
+/// the app says the mode no longer holds: then the close arms it as any quit's does.
+#[test]
+fn a_quit_in_background_mode_arms_the_backstop_and_a_plain_close_does_not() {
+    for quitting in [false, true] {
+        let (mut state, host_ctx) = registered_host_state();
+        update(&mut state, Command::ReportBackgroundServiceEnabled { enabled: true }, &host_ctx);
+        update(
+            &mut state,
+            Command::ReportWindowOpened { label: "main".into(), kind: WindowKind::FullInstance, parent_label: None },
+            &host_ctx,
+        );
+        if quitting {
+            update(&mut state, Command::ReportBackgroundServiceEnabled { enabled: false }, &host_ctx);
+        }
+        let events = update(&mut state, Command::ReportWindowClosed { label: "main".into() }, &host_ctx);
+        let arms = events
+            .iter()
+            .any(|e| crate::teardown_backstop::arm_reason(e, state.background_service_enabled).is_some());
+        assert_eq!(arms, quitting, "quitting={quitting}: {events:?}");
+    }
+}

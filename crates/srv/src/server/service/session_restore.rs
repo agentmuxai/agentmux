@@ -26,6 +26,7 @@
 //! for floating-pane placement on `Block.meta`), so this needs no new
 //! `StoreObj` type, table, or migration.
 
+use crate::backend::storage::person_text;
 use std::collections::HashMap;
 
 use agentmux_common::ipc::{Command, Event};
@@ -41,6 +42,7 @@ use super::reducer_helpers::{dispatch_to_reducer, seed_layout_via_reducer};
 
 pub(crate) use crate::backend::session_snapshot::{load_last_session_snapshot, save_last_session_snapshot, SNAPSHOT_META_KEY};
 pub(crate) use crate::backend::layout_file::{placeholder, placeholder_idx};
+use crate::backend::layout_file::{hex_color, tab_color};
 
 /// Read the given workspace's tabs/blocks/layout directly from the store and
 /// build a durable, block-id-independent snapshot (real block ids are
@@ -109,6 +111,7 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
         }
         tabs.push(json!({
             "name": tab.name,
+            "color": tab_color(&tab),
             "blocks": blocks,
             "rootnode": rootnode,
             "focusednodeid": focusednodeid,
@@ -120,6 +123,28 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
     }
     let mut snapshot = json!({ "tabs": tabs, "active_tab_index": active_tab_index });
     // The workspace's name comes back with it (an older record has none).
+    if !workspace.name.trim().is_empty() {
+        snapshot["name"] = json!(workspace.name);
+    }
+    Some(snapshot)
+}
+
+/// [`snapshot_workspace`]'s shape for a workspace with no pane at all: its tabs, each holding none. `None` when it has
+/// no tab, or a tab lists a pane (one that can't be read is not one that was closed).
+pub(crate) fn snapshot_empty_workspace(store: &Store, workspace_id: &str) -> Option<Value> {
+    let workspace = store.get::<Workspace>(workspace_id).ok().flatten()?;
+    let mut tabs = Vec::new();
+    for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
+        let tab = store.get::<Tab>(tab_id).ok().flatten()?;
+        if !tab.blockids.is_empty() {
+            return None;
+        }
+        tabs.push(json!({ "name": tab.name, "color": tab_color(&tab), "blocks": [] }));
+    }
+    if tabs.is_empty() {
+        return None;
+    }
+    let mut snapshot = json!({ "tabs": tabs });
     if !workspace.name.trim().is_empty() {
         snapshot["name"] = json!(workspace.name);
     }
@@ -381,10 +406,14 @@ fn current_workspace_id(store: &Store) -> Option<String> {
 /// those blocks by position (`placeholder(i)` ↔ `blocks[i]`).
 pub(crate) struct ReplayTab {
     pub name: String,
+    pub color: Option<String>,
     pub blocks: Vec<Value>,
     pub rootnode: Option<LayoutNode>,
     pub focused: String,
     pub magnified: String,
+    /// The tabs come from srv's own record of them: held text comes back, as possibly gone. A layout file's
+    /// brings none.
+    pub keep_held: bool,
 }
 
 /// A tab that `replay_tabs` actually rebuilt, with its blocks' new ids in
@@ -392,6 +421,46 @@ pub(crate) struct ReplayTab {
 pub(crate) struct ReplayedTab {
     pub tab_id: String,
     pub block_ids: Vec<String>,
+}
+
+/// Give a rebuilt tab its colour back. A failure is logged and the tab stays without one.
+async fn set_tab_color(state: &AppState, tab_id: &str, color: &str, log_ctx: &str) -> Vec<Event> {
+    let command = Command::UpdateTabMeta { tab_id: tab_id.to_string(), meta_patch: json!({ "tab:color": color }) };
+    let events = dispatch_to_reducer(state, command).await;
+    if find_error(&events).is_some() || apply_and_publish(state, &events).await.is_err() {
+        tracing::warn!(tab_id = %tab_id, "{log_ctx}: the tab's colour couldn't be set");
+        return Vec::new();
+    }
+    events
+}
+
+/// The person's stored text of a saved pane, as it comes back: a new block has none, so a restored one is given
+/// it again, not to be sent by itself.
+fn held_to_keep(tab: &ReplayTab, meta: &Value) -> Vec<(&'static str, Value)> {
+    person_text::KEYS.iter().filter(|_| tab.keep_held).filter_map(|key| Some((*key, person_text::unsent(key, meta.get(*key)?)?))).collect()
+}
+
+fn keep_held_text(state: &AppState, block_id: &str, kept: Vec<(&str, Value)>, log_ctx: &str) {
+    for (key, value) in kept {
+        if let Err(e) = state.mstore.set_person_text(block_id, key, Some(value)) {
+            tracing::warn!(error = %e, "{log_ctx}: held text of a restored pane was not kept");
+        }
+    }
+}
+
+/// A saved pane's meta as a new pane takes it: not an agent's, not a popup of a pane that no longer has this id, no
+/// banner from before. A worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md §3.5): the mark names the leader's
+/// definition, which a restore keeps, and dropping it would let the worker fork and free its leader's place.
+fn as_new_pane(saved: &Value) -> Value {
+    let mut meta = saved.clone();
+    if let Some(obj) = meta.as_object_mut() {
+        for key in crate::server::browser_owner::srv_only_keys() {
+            if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
+                obj.remove(key);
+            }
+        }
+    }
+    meta
 }
 
 /// Rebuild `tabs` inside an existing workspace: per tab `CreateTab`, each
@@ -441,26 +510,17 @@ pub(crate) async fn replay_tabs(
             continue;
         };
         all_events.extend(tab_events);
+        if let Some(color) = &tab.color {
+            all_events.extend(set_tab_color(state, &tab_id, color, log_ctx).await);
+        }
 
         let mut new_block_ids: Vec<String> = Vec::new();
         for meta in &tab.blocks {
-            // A replayed pane is a new pane: not an agent's, not a popup of
-            // a pane that no longer has this id, no banner from before. A
-            // worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md
-            // §3.5): the mark names the leader's definition, which a restore
-            // keeps, and dropping it would let the worker fork and free its
-            // leader's place.
-            let mut meta = meta.clone();
-            if let Some(obj) = meta.as_object_mut() {
-                for key in crate::server::browser_owner::srv_only_keys() {
-                    if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
-                        obj.remove(key);
-                    }
-                }
-            }
+            let mut meta = as_new_pane(meta);
             if !crate::server::browser_identity::refresh_for_replay(&mut meta, &mut fresh_jars, jars_available, profiles.as_ref()) {
                 continue;
             }
+            let kept = held_to_keep(tab, &meta);
             let blk_events = dispatch_to_reducer(
                 state,
                 Command::CreateBlock { tab_id: tab_id.clone(), meta },
@@ -478,12 +538,13 @@ pub(crate) async fn replay_tabs(
                 Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
                 _ => None,
             }) {
+                keep_held_text(state, &block_id, kept, log_ctx);
                 new_block_ids.push(block_id);
             }
             all_events.extend(blk_events);
         }
 
-        if new_block_ids.is_empty() {
+        if new_block_ids.is_empty() && !tab.blocks.is_empty() {
             replayed.push(None);
             continue;
         }
@@ -603,6 +664,7 @@ pub(crate) fn replay_tabs_of(snapshot: &Value) -> Vec<ReplayTab> {
         .iter()
         .map(|tab_json| ReplayTab {
             name: tab_json.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            color: tab_json.get("color").and_then(|v| v.as_str()).and_then(hex_color),
             blocks: tab_json
                 .get("blocks")
                 .and_then(|v| v.as_array())
@@ -619,6 +681,7 @@ pub(crate) fn replay_tabs_of(snapshot: &Value) -> Vec<ReplayTab> {
             // never captured/passed at all (reagentx P2 on PR #2560), so a tab
             // closed with a pane magnified relaunched showing the full tree.
             magnified: tab_json.get("magnifiednodeid").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            keep_held: true,
         })
         .collect()
 }
@@ -674,6 +737,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_restored_pane_keeps_held_messages_as_possibly_gone_and_a_layout_file_brings_none() {
+        let state = test_state();
+        let ws_id = dispatch_apply(&state, agentmux_common::ipc::Command::CreateWorkspace { name: "w".into() })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                agentmux_common::ipc::Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let held = json!({ "agentId": "ag", "proven": true, "messages": [{ "id": "m", "text": "hi", "heldAt": 1 }] });
+        let record = json!({ "tabs": [{ "name": "t", "blocks": [{ "meta": { "view": "agent", "agentId": "ag", "agent:held_input": held } }] }] });
+        let meta_of = |replayed: &[Option<ReplayedTab>]| {
+            let id = replayed[0].as_ref().unwrap().block_ids[0].clone();
+            state.mstore.must_get::<crate::backend::obj::Block>(&id).unwrap().meta
+        };
+
+        let (_, restored) = replay_tabs(&state, &ws_id, &replay_tabs_of(&record), "test").await;
+        let message = meta_of(&restored)["agent:held_input"]["messages"][0].clone();
+        assert_eq!((message["text"].as_str(), message["unconfirmed"].as_bool()), (Some("hi"), Some(true)));
+
+        // As a layout file brings the same tabs.
+        let mut tabs = replay_tabs_of(&record);
+        tabs.iter_mut().for_each(|t| t.keep_held = false);
+        let (_, opened) = replay_tabs(&state, &ws_id, &tabs, "test").await;
+        assert!(!meta_of(&opened).contains_key("agent:held_input"));
+    }
+
+    #[tokio::test]
     async fn save_then_load_round_trips() {
         let state = test_state();
         let snap = json!({ "tabs": [{"name": "t", "blocks": [{"meta": {"view": "agent"}}]}] });
@@ -708,6 +800,34 @@ mod tests {
         let blocks = tabs[0]["blocks"].as_array().unwrap();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["meta"]["agent:name"], "test-agent");
+    }
+
+    #[tokio::test]
+    async fn a_tabs_colour_is_in_the_snapshot_and_on_the_rebuilt_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, _block_id) = seed_workspace_tab_block(&state, "w", "mytab", json!({ "view": "agent" })).await;
+        let patch = json!({ "tab:color": "#3b82f6" });
+        dispatch_apply(&state, Command::UpdateTabMeta { tab_id, meta_patch: patch }).await;
+
+        let snap = snapshot_workspace(&state.mstore, &ws_id).expect("snapshot should be produced");
+        assert_eq!(snap["tabs"][0]["color"], "#3b82f6");
+
+        save_last_session_snapshot(&state.mstore, snap);
+        let (new_ws_id, _events) = restore_last_session(&state).await.unwrap().expect("restore should recreate the tab");
+        let workspace = state.mstore.get::<Workspace>(&new_ws_id).unwrap().unwrap();
+        let tab = state.mstore.get::<Tab>(&workspace.tabids[0]).unwrap().unwrap();
+        assert_eq!(tab.meta.get("tab:color").and_then(|v| v.as_str()), Some("#3b82f6"));
+    }
+
+    #[test]
+    fn a_saved_colour_that_is_not_a_hex_colour_is_dropped() {
+        let snap = json!({ "tabs": [
+            { "name": "a", "color": "url(https://example.invalid/x)", "blocks": [] },
+            { "name": "b", "color": "#fff", "blocks": [] },
+        ] });
+        let tabs = replay_tabs_of(&snap);
+        assert_eq!(tabs[0].color, None);
+        assert_eq!(tabs[1].color.as_deref(), Some("#fff"));
     }
 
     #[tokio::test]
@@ -1068,9 +1188,8 @@ mod tests {
     /// The failure path `handle_save_session_snapshot` actually exists to
     /// report (reagentx P1): `current_workspace_id` finds a genuinely live
     /// window+workspace, but `snapshot_workspace` still can't build anything
-    /// from it — every tab it walked was skipped (here: a tab with zero
-    /// blocks, `snapshot_workspace`'s own `if blocks.is_empty() { continue }`
-    /// followed by `if tabs.is_empty() { return None }`). Unlike the two
+    /// from it — every tab it walked was skipped (here: a tab that lists
+    /// blocks which can't be read, so it isn't an empty window either). Unlike the two
     /// tests above, this is NOT "nothing exists" — a real workspace is
     /// sitting right there — so this is exactly the "something existed but
     /// couldn't be captured" case the retry logic is meant to act on, and it
@@ -1081,11 +1200,10 @@ mod tests {
         let ws_id = bootstrapped_workspace(&state);
         let workspace = state.mstore.get::<Workspace>(&ws_id).unwrap().unwrap();
         for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
-            let mut tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
-            for block_id in tab.blockids.drain(..) {
-                let _ = state.mstore.delete::<Block>(&block_id);
+            let tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
+            for block_id in &tab.blockids {
+                let _ = state.mstore.delete::<Block>(block_id);
             }
-            state.mstore.update(&mut tab).unwrap();
         }
 
         let ret = handle_save_session_snapshot(&state, &shutdown_call()).await;

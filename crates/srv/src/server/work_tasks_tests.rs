@@ -110,6 +110,29 @@ async fn finishing_a_task_names_the_next_one_waiting_for_the_agent() {
 }
 
 #[tokio::test]
+async fn a_held_stage_is_not_offered_as_next_and_a_claim_by_id_names_the_hold() {
+    let (app, state) = app_and_state();
+    post(&app, "/agentmux/work", json!({"title": "first", "payload": "p", "target_agent": "a1"})).await;
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1"})).await;
+    let (first, attempt) = (c["num"].as_i64().unwrap(), c["attempt"].as_i64().unwrap());
+    let (_, second) = post(&app, "/agentmux/work", json!({"title": "second", "payload": "p", "target_agent": "a1"})).await;
+    let second_num = second["num"].as_i64().unwrap().to_string();
+    let board = state.work_store.work_board_resolve(None, 1_800_000_000_000).unwrap();
+    state.work_store.factory_stage_hold(&board.id, "backlog", "freeze", "a1", 1_800_000_000_000).unwrap();
+
+    let (s, v) = post(&app, &format!("/agentmux/work/{first}/complete"), json!({"agent_id": "a1", "attempt": attempt, "text": "done"})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v["next"].is_null(), "a task on a held stage is not offered as next: {v}");
+    assert_eq!(v["waiting"], 0, "{v}");
+
+    let (s, v) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": second_num})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["claimed"], false);
+    let why = v["why"].as_str().unwrap_or("");
+    assert!(why.contains("backlog") && why.contains("freeze"), "the refusal names the hold: {v}");
+}
+
+#[tokio::test]
 async fn a_task_that_needs_review_is_handed_in_not_done_and_ask_blocks_it() {
     let app = app();
     post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "review": true})).await;
@@ -383,7 +406,10 @@ async fn a_reason_that_looks_like_a_credential_is_refused_and_nothing_moves() {
 
 #[tokio::test]
 async fn a_group_member_refused_by_name_is_told_the_real_reason() {
-    let app = app();
+    let (app, state) = app_and_state();
+    let block = format!("blk-a1-{}", uuid::Uuid::new_v4());
+    state.mstore.agent_group_create("g1", "Group 1", &[block.clone()], 1000).unwrap();
+    state.reactive_handler.register_agent_full("a1", &block, None, 0, None, Some("uid-a1"), "test").unwrap();
     let (_, first) = post(&app, "/agentmux/work", json!({"title": "first", "payload": "p"})).await;
     let first = first["num"].as_i64().unwrap();
     let (_, t) = post(
@@ -393,11 +419,37 @@ async fn a_group_member_refused_by_name_is_told_the_real_reason() {
     )
     .await;
     let num = t["num"].as_i64().unwrap();
-    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": num.to_string(), "groups": ["g1"]})).await;
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": num.to_string()})).await;
     assert_eq!(c["claimed"], false);
     assert!(c["why"].as_str().unwrap().contains(&format!("starts after #{first}")), "a member: {c}");
-    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2", "id": num.to_string()})).await;
-    assert!(c["why"].as_str().unwrap().contains("group g1"), "not a member: {c}");
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2", "id": num.to_string(), "groups": ["g1"]})).await;
+    assert!(c["why"].as_str().unwrap().contains("group g1"), "not a member, even with a caller-sent group list: {c}");
+}
+
+#[tokio::test]
+async fn a_group_task_is_claimed_only_by_a_registered_member() {
+    let (app, state) = app_and_state();
+    let member_block = format!("blk-member-{}", uuid::Uuid::new_v4());
+    let outsider_block = format!("blk-outsider-{}", uuid::Uuid::new_v4());
+    state.mstore.agent_group_create("g-claim", "Claim group", &[member_block.clone()], 1000).unwrap();
+    state.reactive_handler.register_agent_full("member", &member_block, None, 0, None, Some("uid-member"), "test").unwrap();
+    state.reactive_handler.register_agent_full("outsider", &outsider_block, None, 0, None, Some("uid-outsider"), "test").unwrap();
+    let (_, t) = post(&app, "/agentmux/work", json!({"title": "group work", "payload": "p", "target_group": "g-claim"})).await;
+    let num = t["num"].as_i64().unwrap();
+    // The outsider sends a group list claiming membership; srv ignores it and resolves membership from the block.
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "outsider", "groups": ["g-claim"]})).await;
+    assert_eq!(c["claimed"], false, "a caller-sent group list does not grant membership: {c}");
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "member"})).await;
+    assert_eq!(c["claimed"], true, "{c}");
+    assert_eq!(c["num"].as_i64(), Some(num));
+}
+
+#[tokio::test]
+async fn a_task_for_an_unknown_group_is_refused_at_enqueue() {
+    let app = app();
+    let (s, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "target_group": "no-such-group"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["error"].as_str().unwrap().contains("no agent group no-such-group"), "{v}");
 }
 
 /// A live holder that is out of quota or signed out lets go of a task nobody in

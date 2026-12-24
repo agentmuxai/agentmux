@@ -49,9 +49,11 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     const call = (name: string) => async (...a: unknown[]) => {
         calls.push([name, ...a.map(String)].join(" "));
     };
-    const resolveCall = async (decision: unknown, handoff?: { seconds: number; changed: boolean }) => {
+    const asked: (string | undefined)[] = [];
+    const resolveCall = async (decision: unknown, handoff?: { seconds: number; changed: boolean }, id?: string) => {
         calls.push(`resolve ${String(decision)}`);
         if (handoff) facts.push(handoff);
+        asked.push(id);
     };
     const atoms: Record<string, () => unknown> = {
         urlAtom: url,
@@ -74,7 +76,7 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     );
     const r = render(() => <BrowserViewComponent model={model as never} />);
     const banner = () => r.container.querySelector(".browser-attention");
-    return { ...r, calls, facts, setAttention, setPopups, setPopupFrom, setUrl, banner };
+    return { ...r, calls, facts, asked, setAttention, setPopups, setPopupFrom, setUrl, banner };
 }
 
 function mountRefusing(reason: string) {
@@ -189,6 +191,15 @@ describe("the attention banner", () => {
             fireEvent.click(v.container.querySelectorAll(".browser-attention-actions button")[i]);
             await vi.waitFor(() => expect(v.calls).toEqual([sent]));
         }
+    });
+
+    it("names the request the person answered, so an answer never goes to one that took its place", async () => {
+        const v = mount({ attention: att({ id: "req-7", kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60 }) });
+        fireEvent.click(v.container.querySelectorAll(".browser-attention-actions button")[0]);
+        // A notice takes the banner's place before the answer is sent, after the next frame.
+        v.setAttention(att({ id: "n-9", kind: "notice", url: "https://x.example/", origin: "https://x.example", sites: [], why: "Stopped.", allow: true }));
+        await vi.waitFor(() => expect(v.calls).toEqual(["resolve approve"]));
+        expect(v.asked).toEqual(["req-7"]);
     });
 
     it("asks for each terminal line, and sends Run it or Don't run", async () => {

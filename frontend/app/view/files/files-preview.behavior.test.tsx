@@ -15,6 +15,7 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 import type { FsEntry } from "@/types/rpc/FsEntry";
 
 const h = vi.hoisted(() => {
@@ -122,7 +123,11 @@ const press = async (label: string, selector = ".files-preview") => {
     await flush();
 };
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), where "this computer" is srv's, out of sight. */
+const onHost = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 beforeEach(() => {
+    onHost(CEF_HOST_CAPS);
     T.length = 0;
     h.state.blob = {};
     h.state.range = {};
@@ -158,6 +163,14 @@ afterEach(() => {
 });
 
 describe("FilesPreview, pinned as a whole", () => {
+    it("has no Open with default app in AgentMux Web", async () => {
+        onHost(NO_HOST_CAPS);
+        h.state.range["/home/me/tool.dat"] = () => Promise.resolve({ blob: new Blob([new Uint8Array([77, 90, 0, 1])]), total: 4 });
+        await select("binary", entry("tool.dat"));
+        expect(host.querySelector(".files-preview-card")).toBeTruthy();
+        expect(host.textContent).not.toContain("Open with default app");
+    });
+
     it("shows each kind of preview", async () => {
         look("nothing selected");
         await select("folder", entry("src", { is_dir: true, size: undefined }));

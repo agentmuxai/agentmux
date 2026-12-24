@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::backend::move_in::{create, manifest, ongoing, plan, vault_store};
+use crate::backend::move_in::{create, dream, manifest, ongoing, plan, vault_store};
 use crate::backend::storage::dreams::state as dstate;
 use crate::backend::transcript::provider_end::{FsZone, Zone};
 
@@ -28,15 +28,17 @@ pub(crate) async fn undo_plan(
     // Undo names and removes a plan's imports as one step; an import or ongoing poll waits until it ends, and
     // a poll already running finishes before the manifest is built, so nothing imported during undo is missed.
     let _import = crate::server::move_in_handlers::IMPORT_LOCK.lock().await;
+    // Undo rewrites the memory-pass record, as its other writers do under this lock. Taken after IMPORT_LOCK,
+    // the order an import takes the two in.
+    let _dreaming = crate::server::move_in_handlers::DREAMING_LOCK.lock().await;
     let ready = plan::read_ready(data_dir, plan_id)?;
-    // Rebuild from the plan's current records: ongoing-mode imports after the ready step are in the checkpoint,
-    // not in an older undo.json, and must be named here so undo removes them too. Anything an earlier manifest
-    // named that a partial undo or a lost record no longer holds is kept for the retry.
-    let mut manifest = manifest::build(data_dir, plan_id, agentmux_common::time::now_ms());
-    if let Some(old) = manifest::read(data_dir, plan_id).ok().flatten() {
-        manifest::merge_missing(&mut manifest, old);
-    }
+    let mut manifest = current_manifest(data_dir, plan_id);
     let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
+    if already && !keep_agents {
+        if let Some(answer) = remove_kept_imports(state, data_dir, &manifest, ready.as_ref(), keep_record).await {
+            return Ok(answer);
+        }
+    }
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
         .flatten()
@@ -46,11 +48,7 @@ pub(crate) async fn undo_plan(
             && ready.as_ref().is_none_or(|r| r.agents.is_empty())
             && !has_dreams)
     {
-        return Ok(json!({
-            "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
-            "tabs": [], "imported": 0, "boardTasks": 0, "vaultRequests": 0,
-            "notes": ["there is nothing to undo"], "undone": false,
-        }));
+        return Ok(nothing_to_undo(plan_id, ready.as_ref()));
     }
     let mut notes = Vec::new();
     let mut failed = false;
@@ -87,6 +85,8 @@ pub(crate) async fn undo_plan(
     }
     let now = agentmux_common::time::now_ms();
     let undone_ready = ready.as_ref().map(|r| create::undone(r, now));
+    // If it could not finish, the agents it did remove stop being listed.
+    let left = ready.as_ref().filter(|_| !keep_agents).map(|r| create::part_undone(r, &failed_proposed));
     let mut answer = json!({
         "ok": true,
         "planId": plan_id,
@@ -100,13 +100,74 @@ pub(crate) async fn undo_plan(
         "notes": notes,
         "undone": false,
     });
-    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
+    // Imports kept with their agents stay named in the plan's record, or nothing could remove them later.
+    let imports_kept = if keep_agents { manifest.imported.len() } else { 0 };
+    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record || imports_kept > 0, failed, now)?;
     if !sealed {
+        if let Some(left) = left {
+            record_part_undo(data_dir, plan_id, &left)?;
+            answer["ready"] = json!(left);
+        }
         return Ok(answer);
     }
     answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
+    answer["importsKept"] = json!(imports_kept);
     Ok(answer)
+}
+
+/// The plan's manifest, rebuilt from its current records: ongoing-mode imports after the ready step are in the
+/// checkpoint, not in an older undo.json, and must be named here so undo removes them too. Anything an earlier
+/// manifest named that a partial undo or a lost record no longer holds is kept for the retry.
+fn current_manifest(data_dir: &Path, plan_id: &str) -> manifest::Manifest {
+    let mut manifest = manifest::build(data_dir, plan_id, agentmux_common::time::now_ms());
+    if let Some(old) = manifest::read(data_dir, plan_id).ok().flatten() {
+        manifest::merge_missing(&mut manifest, old);
+    }
+    manifest
+}
+
+/// The answer when the plan has nothing left to take back.
+fn nothing_to_undo(plan_id: &str, ready: Option<&create::ReadyState>) -> Value {
+    json!({
+        "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+        "tabs": [], "imported": 0, "boardTasks": 0, "vaultRequests": 0,
+        "notes": ["there is nothing to undo"], "undone": false,
+    })
+}
+
+/// Write down what an unfinished Undo did remove, in the ready record and in the memory-pass record.
+fn record_part_undo(data_dir: &Path, plan_id: &str, left: &create::ReadyState) -> Result<(), String> {
+    let failed = |e: String| format!("what was removed could not be recorded: {e}");
+    plan::write_ready(data_dir, left).map_err(|e| failed(e.to_string()))?;
+    if let Some(dreaming) = plan::read_dreaming(data_dir, plan_id)? {
+        plan::write_dreaming(data_dir, &dream::without_removed(&dreaming, left)).map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// An earlier undo kept the agents, and their imported sessions with them: this takes those out. `None` when the plan
+/// holds none.
+async fn remove_kept_imports(
+    state: &AppState,
+    data_dir: &Path,
+    manifest: &manifest::Manifest,
+    ready: Option<&create::ReadyState>,
+    keep_record: bool,
+) -> Option<Value> {
+    let plan_id = manifest.plan_id.as_str();
+    if crate::backend::move_in::ingest::written(data_dir, plan_id).is_empty() {
+        return None;
+    }
+    let (count, notes, failed) = remove_imports(state, data_dir, plan_id, manifest).await;
+    if !failed && !keep_record {
+        remove_plan_record(data_dir, plan_id);
+    }
+    Some(json!({
+        "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+        "tabs": [], "imported": count, "boardTasks": 0, "vaultRequests": 0,
+        "notes": notes, "undone": !failed,
+    }))
 }
 
 /// Record the outcome: a failed step keeps the manifest retryable; a clean undo marks it undone and
@@ -172,6 +233,7 @@ async fn undo_agents_and_folders(
             }
         }
     }
+    take_back_written(state, ready_state, &failed_proposed, notes).await;
     if failed_proposed.is_empty() {
         let made = ready_state.clone();
         match tokio::task::spawn_blocking(move || created_folders(&made)).await {
@@ -293,15 +355,24 @@ async fn close_tabs(state: &AppState, manifest: &manifest::Manifest, skip: &BTre
         if skip.contains(&tab.proposed_id) {
             continue;
         }
-        if state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten().is_none() {
+        let Some(found) = state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten() else {
             continue;
-        }
-        match crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone()).await {
-            Ok(_) => closed.push(tab.tab_id.clone()),
-            Err(e) => {
-                failed = true;
-                notes.push(format!("the tab {} was left: {e}", tab.tab_id));
+        };
+        // Only what Move in opened is closed: a pane the person added stays, and its tab with it.
+        let done = if found.blockids.iter().all(|id| *id == tab.block_id) {
+            crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone())
+                .await
+                .map(|_| closed.push(tab.tab_id.clone()))
+        } else {
+            notes.push(format!("the tab {} was kept: it holds panes Move in did not open", tab.tab_id));
+            if !found.blockids.contains(&tab.block_id) {
+                continue;
             }
+            crate::sagas::delete_block::run(state, tab.tab_id.clone(), tab.block_id.clone()).await.map(|_| ())
+        };
+        if let Err(e) = done {
+            failed = true;
+            notes.push(format!("the tab {} was left: {e}", tab.tab_id));
         }
     }
     (closed, notes, failed)
@@ -332,28 +403,12 @@ async fn remove_imports(
         // Imported copies are named by session and hash, not by plan: another plan may still reference the same
         // file in its checkpoint. Keep a file another plan uses; undoing one plan never removes another's history.
         let referenced = other_plan_imports(&data_dir, &plan_id);
-        let mut removed = 0usize;
-        let mut failed = false;
-        let mut notes = Vec::new();
-        for item in &items {
-            if referenced.contains(&(item.zone.clone(), item.name.clone())) {
-                notes.push(format!("the imported session {} is kept because another move-in still references it", item.name));
-                continue;
-            }
-            let store = FsZone { fs: fs.as_ref(), zone: item.zone.as_str() };
-            match store.delete(&item.name) {
-                Ok(()) => removed += 1,
-                Err(e) => {
-                    failed = true;
-                    notes.push(format!("an imported session {} was left: {e}", item.name));
-                }
-            }
-        }
-        // The checkpoint is what an ongoing or a later run reads: drop what was removed.
-        if removed > 0 || !failed {
-            let _ = ingest_checkpoint_reset(&data_dir, &plan_id);
-        }
-        Ok((removed, notes, failed))
+        let names = items.iter().map(|item| (item.zone.clone(), item.name.clone()));
+        let (removed, notes, left) = delete_listed(names, &referenced, |zone, name| {
+            FsZone { fs: fs.as_ref(), zone }.delete(name).map_err(|e| e.to_string())
+        });
+        let _ = ingest_checkpoint_keep(&data_dir, &plan_id, &left);
+        Ok((removed, notes, !left.is_empty()))
     })
     .await;
     match result {
@@ -361,6 +416,30 @@ async fn remove_imports(
         Ok(Err(e)) => (0, vec![e], true),
         Err(e) => (0, vec![format!("the imported sessions could not be removed: {e}")], true),
     }
+}
+
+/// Removes each `(zone, name)` file through `delete`, leaving those another plan references. Returns how many went,
+/// what to tell the person, and the ones that could not be removed.
+fn delete_listed(
+    files: impl Iterator<Item = (String, String)>,
+    referenced: &HashSet<(String, String)>,
+    delete: impl Fn(&str, &str) -> Result<(), String>,
+) -> (usize, Vec<String>, HashSet<(String, String)>) {
+    let (mut removed, mut notes, mut left) = (0usize, Vec::new(), HashSet::new());
+    for file in files {
+        if referenced.contains(&file) {
+            notes.push(format!("the imported session {} is kept because another move-in still references it", file.1));
+            continue;
+        }
+        match delete(&file.0, &file.1) {
+            Ok(()) => removed += 1,
+            Err(e) => {
+                notes.push(format!("an imported session {} was left: {e}", file.1));
+                left.insert(file);
+            }
+        }
+    }
+    (removed, notes, left)
 }
 
 /// The (zone, name) files other plans' checkpoints still reference.
@@ -372,18 +451,28 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
         if other == plan_id || !plan::valid_plan_id(&other) {
             continue;
         }
-        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
-        for item in book.entries {
+        for item in crate::backend::move_in::ingest::written(data_dir, &other) {
             referenced.insert((item.zone, item.name));
         }
     }
     referenced
 }
 
-fn ingest_checkpoint_reset(data_dir: &Path, plan_id: &str) -> Result<(), String> {
-    let mut book = crate::backend::move_in::ingest::read_checkpoint(data_dir, plan_id)?;
-    book.entries.clear();
-    crate::backend::move_in::ingest::write_checkpoint(data_dir, &book)
+/// The checkpoint is what an ongoing or a later run reads, and what says there is still something to remove: only the
+/// files in `left` stay in it.
+fn ingest_checkpoint_keep(data_dir: &Path, plan_id: &str, left: &HashSet<(String, String)>) -> Result<(), String> {
+    use crate::backend::move_in::ingest;
+    let mut book = ingest::read_checkpoint(data_dir, plan_id)?;
+    let stays = |e: &ingest::Entry| left.contains(&(e.zone.clone(), e.name.clone()));
+    // A file begun and never saved into the checkpoint is only in the import's notes, which the write below removes.
+    let unsaved: Vec<ingest::Entry> = ingest::written(data_dir, plan_id)
+        .into_iter()
+        .filter(|e| stays(e) && !book.stored().any(|s| s.zone == e.zone && s.name == e.name))
+        .collect();
+    book.entries.retain(stays);
+    book.replaced.retain(stays);
+    book.entries.extend(unsaved);
+    ingest::write_checkpoint(data_dir, &book)
 }
 
 async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -> (usize, Vec<String>, bool) {
@@ -435,11 +524,46 @@ fn remove_plan_record(data_dir: &Path, plan_id: &str) {
     }
 }
 
+/// A folder as one key, however it is written: `~` expanded, separators and letter case alike.
+fn folder_key(path: &str) -> String {
+    let full = crate::backend::base::expand_home_dir_safe(path);
+    full.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// Removes what AgentMux wrote into each removed agent's folder (its instructions and skills), which would otherwise
+/// be read by whatever is run there next. A folder another agent works in is left alone.
+async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed: &BTreeSet<String>, notes: &mut Vec<String>) {
+    let in_use: BTreeSet<String> = match state.mstore.agent_def_list() {
+        Ok(agents) => agents.iter().map(|a| folder_key(&a.working_directory)).collect(),
+        Err(e) => return notes.push(format!("the agents' files were left in their folders: the agents could not be listed: {e}")),
+    };
+    let folders: BTreeSet<String> = ready
+        .agents
+        .iter()
+        .filter(|agent| !failed.contains(&agent.proposed_id))
+        .map(|agent| agent.workspace.clone())
+        .filter(|folder| !folder.trim().is_empty() && !in_use.contains(&folder_key(folder)))
+        .collect();
+    let taken = tokio::task::spawn_blocking(move || {
+        folders.into_iter().map(|folder| (crate::backend::agent_config::remove_written(Path::new(&folder)), folder)).collect::<Vec<_>>()
+    })
+    .await;
+    let Ok(taken) = taken else { return notes.push("the agents' files were left in their folders".to_string()) };
+    for ((removed, kept), folder) in taken {
+        if !removed.is_empty() {
+            notes.push(format!("removed what AgentMux wrote in {folder}: {}", removed.join(", ")));
+        }
+        if !kept.is_empty() {
+            notes.push(format!("kept {} in {folder}: it holds your changes", kept.join(", ")));
+        }
+    }
+}
+
 /// Take back the folders the step made, when they are empty, and say which ones still hold files.
 fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
     let mut removed = Vec::new();
     let mut notes = Vec::new();
-    for agent in &ready.agents {
+    for agent in ready.agents.iter().chain(&ready.removed) {
         if !agent.workspace_created {
             continue;
         }
@@ -457,6 +581,69 @@ mod tests {
     use super::*;
 
     use crate::server::app_api::dream_exec::Ran;
+
+    /// A workspace with two tabs, and the manifest of the one Move in opened: its pane, plus `added` of the person's.
+    async fn a_move_in_tab(state: &AppState, added: usize) -> (manifest::Manifest, String, Vec<String>) {
+        use crate::server::tests::{dispatch_apply, seed_block, seed_tab};
+        use agentmux_common::ipc::{Command, Event};
+        let events = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() }).await;
+        let workspace_id = events
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        seed_tab(state, &workspace_id, "the person's").await;
+        let tab_id = seed_tab(state, &workspace_id, "move in").await;
+        let made = seed_block(state, &tab_id, json!({ "view": "term" })).await;
+        let mut theirs = Vec::new();
+        for _ in 0..added {
+            theirs.push(seed_block(state, &tab_id, json!({ "view": "editor" })).await);
+        }
+        let manifest = manifest::Manifest {
+            version: 1,
+            plan_id: UNDO_PLAN.to_string(),
+            updated_ms: UNDO_NOW,
+            undone_ms: None,
+            imported: Vec::new(),
+            agents: Vec::new(),
+            tabs: vec![manifest::ManifestTab {
+                proposed_id: "p1".to_string(),
+                workspace_id,
+                tab_id: tab_id.clone(),
+                block_id: made,
+            }],
+            board: None,
+            vault_requests: Vec::new(),
+        };
+        (manifest, tab_id, theirs)
+    }
+
+    #[tokio::test]
+    async fn undo_closes_its_own_pane_and_keeps_the_ones_the_person_added() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, theirs) = a_move_in_tab(&state, 2).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert!(closed.is_empty(), "the tab holds the person's panes");
+        let tab = state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().unwrap();
+        assert_eq!(tab.blockids, theirs);
+    }
+
+    #[tokio::test]
+    async fn undo_closes_a_tab_that_holds_only_what_move_in_opened() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, _) = a_move_in_tab(&state, 0).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert_eq!(closed, [tab_id.clone()]);
+        assert!(state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().is_none());
+    }
 
     #[test]
     fn a_done_revert_is_undone() {
@@ -554,6 +741,7 @@ mod tests {
             dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
             legacy_dream_id: None,
             updated_ms: UNDO_NOW,
+            agent_removed: false,
         });
         plan::write_dreaming(data_dir, &dreaming).unwrap();
     }
@@ -562,8 +750,71 @@ mod tests {
         memory_read_impl(state, UNDO_AGENT, "a.md").ok().map(|r| r.content)
     }
 
+    #[test]
+    fn a_folder_written_with_a_tilde_is_the_same_folder() {
+        let full = crate::backend::base::expand_home_dir_safe("~/work/site");
+        assert_eq!(folder_key("~/work/site/"), folder_key(&full.to_string_lossy()));
+    }
+
     fn pass_state(state: &AppState, id: &str) -> String {
         state.id_store.dream_get(id).unwrap().unwrap().state
+    }
+
+    // #51609: "keep the agents" keeps their imported sessions, which must still be removable afterwards.
+    #[tokio::test]
+    async fn sessions_kept_with_the_agents_can_be_removed_afterwards() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+        use crate::backend::storage::filestore::{FileMeta, FileOpts};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        let (zone, name) = ("move-in:claude_code", "import/s1/abcd1234/transcript.jsonl");
+        let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+        fs.make_file(zone, name, FileMeta::default(), FileOpts::default()).unwrap();
+        let entry: Entry = serde_json::from_value(json!({
+            "tool": "claude_code", "sessionId": "s1", "contentHash": "abcd1234", "zone": zone, "name": name, "bytes": 0,
+        }))
+        .unwrap();
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries: vec![entry], ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+
+        let kept = undo_plan(&state, tmp.path(), UNDO_PLAN, true, false).await.unwrap();
+        assert_eq!((kept["undone"].clone(), kept["importsKept"].clone()), (json!(true), json!(1)), "{kept}");
+        assert_eq!(ingest::written(tmp.path(), UNDO_PLAN).len(), 1, "the record stays while it names sessions");
+
+        let removed = undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
+        assert_eq!(removed["imported"], json!(1), "{removed}");
+        assert!(fs.stat(zone, name).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_session_that_could_not_be_removed_stays_recorded_for_the_next_try() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let entry = |name: &str| -> Entry {
+            serde_json::from_value(json!({
+                "tool": "claude_code", "sessionId": name, "contentHash": name, "zone": "z", "name": name, "bytes": 0,
+            }))
+            .unwrap()
+        };
+        let entries = vec![entry("goes"), entry("stays")];
+        let replaced = vec![entry("old-goes"), entry("old-stays")];
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries, replaced, ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+        // Begun by a run that ended before it saved the checkpoint.
+        let note = serde_json::to_string(&entry("begun-stays")).unwrap();
+        std::fs::write(plan::plan_dir(tmp.path(), UNDO_PLAN).join("writing.jsonl"), format!("{note}\n")).unwrap();
+
+        let files = ["goes", "stays", "old-goes", "old-stays", "begun-stays"].into_iter().map(|name| ("z".to_string(), name.to_string()));
+        let (removed, _notes, left) = delete_listed(files, &HashSet::new(), |_, name| {
+            if name.ends_with("stays") { Err("the store is busy".to_string()) } else { Ok(()) }
+        });
+        ingest_checkpoint_keep(tmp.path(), UNDO_PLAN, &left).unwrap();
+
+        assert_eq!(removed, 2);
+        let written: Vec<String> = ingest::written(tmp.path(), UNDO_PLAN).into_iter().map(|e| e.name).collect();
+        assert_eq!(written, ["stays", "begun-stays", "old-stays"]);
     }
 
     // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —
