@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn an_ordinary_mount_is_left_alone() {
-        for spec in ["data:/data", "docker-data:/data", "/home/me/repo:/work", "/tmp:/t", "/var/log:/log:ro", "/srv/app:/app", "C:\\Users\\me\\repo:/work", "/var/run/postgresql:/pg", "/opt/docker-notes:/n", "/usr/local/bin/dockerfile-lint:/l"] {
+        for spec in ["data:/data", "docker-data:/data", "/home/me/repo:/work", "/tmp/build:/t", "/var/log:/log:ro", "/srv/app:/app", "C:\\Users\\me\\repo:/work", "/var/run/postgresql:/pg", "/opt/docker-notes:/n", "/usr/local/bin/dockerfile-lint:/l"] {
             assert!(!refused(spec), "{spec}");
         }
     }

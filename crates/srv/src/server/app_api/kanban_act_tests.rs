@@ -283,6 +283,14 @@ async fn start_on_a_running_agent_claims_the_task_or_puts_it_back_when_the_agent
     state.work_store.work_start_for(&held, "Naki-2", "", now_ms(), LEASE_MS).unwrap().expect("claimed");
     let err = act(&state, json!({"action": "start", "id": held, "agent": name})).await.unwrap_err();
     assert_eq!(err, "only a waiting task can be started");
+
+    // A task on a held stage names the hold instead of claiming to be unwaiting.
+    let waiting = file(&state, "Waiting").await;
+    let board = state.work_store.work_board_resolve(None, now_ms()).unwrap();
+    state.work_store.factory_stage_hold(&board.id, "backlog", "freeze", "operator", now_ms()).unwrap();
+    let err = act(&state, json!({"action": "start", "id": waiting, "agent": name})).await.unwrap_err();
+    assert!(err.contains("backlog") && err.contains("freeze"), "the refusal names the hold: {err}");
+    assert_eq!(board_task(&state, &waiting).item.state, work_state::OPEN);
 }
 
 // ---- answer ----

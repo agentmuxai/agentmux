@@ -14,6 +14,7 @@ pub mod ingest;
 pub mod inventory;
 pub mod manifest;
 pub mod never_read;
+pub(crate) mod older_copies;
 pub mod ongoing;
 pub mod parsers;
 pub mod plan;
