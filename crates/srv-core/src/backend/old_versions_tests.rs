@@ -172,6 +172,15 @@ fn a_database_written_deep_in_the_folder_keeps_it_though_no_folder_time_moved() 
     let file = db.join("objects.db");
     std::fs::write(&file, b"x").unwrap();
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(judged_at - Duration::from_secs(600)).unwrap();
+    // Its databases are in the running version, copied after that write: only the time of the write can keep it.
+    for (v, from) in [("0.60.5", "0.60.1"), ("0.60.6", "0.60.5")] {
+        let db = l.versions_root.join(v).join("data/db");
+        std::fs::create_dir_all(&db).unwrap();
+        let record = db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE);
+        std::fs::write(&record, from).unwrap();
+        std::fs::File::options().write(true).open(&record).unwrap().set_modified(judged_at - Duration::from_secs(300)).unwrap();
+    }
+    assert!(carried_chain(&l).is_some_and(|chain| chain.contains(&(0, 60, 1))));
     let day = Policy { idle: Duration::from_secs(24 * 3600), ..Policy::default() };
     let p = plan(&l, &day, judged_at, &nothing_running());
     assert_eq!(kept_as(&p, "0.60.1"), Some(Keep::RecentlyActive));
@@ -432,6 +441,155 @@ fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever
     assert!(l.versions_root.join("0.60.35").is_dir(), "the running version");
     assert!(l.versions_root.join("0.60.34").is_dir(), "the way back, the version it carried from");
     assert!(!l.versions_root.join("0.60.33").exists() && !l.versions_root.join("0.60.26").exists());
+}
+
+/// Run 76, update to 87, go back to 76 and work, update to 89: 89 copied 76, so 76 is a way back as much as 87 is.
+#[test]
+fn the_version_this_one_copied_its_data_from_is_kept_although_a_higher_one_is_older_too() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.89");
+    for v in ["0.60.75", "0.60.76", "0.60.87", "0.60.89"] {
+        version(&l, v);
+    }
+    let db = l.versions_root.join("0.60.89").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE), "0.60.76\n").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.60.76"), Some(Keep::Rollback), "where this version's data came from");
+    assert_eq!(kept_as(&p, "0.60.87"), Some(Keep::Rollback), "the newest older one stays as before");
+    assert_eq!(removable(&p), ["0.60.75"]);
+}
+
+/// [`version`] with databases, recorded as copied from `from`. Versions below 0.60.42 count as having run.
+fn with_data(l: &Layout, v: &str, from: Option<&str>) {
+    let db = version(l, v).join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("objects.db"), "").unwrap();
+    if let Some(from) = from {
+        std::fs::write(db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE), from).unwrap();
+    }
+}
+
+/// One folder missing in the middle: what the chain still reaches goes, what lies beyond the gap stays.
+#[test]
+fn a_gap_in_the_middle_keeps_what_is_behind_it_and_does_not_stop_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.91");
+    with_data(&l, "0.59.49", None);
+    for (v, from) in [("0.59.60", "0.59.59"), ("0.59.62", "0.59.60"), ("0.59.90", "0.59.62"), ("0.59.91", "0.59.90")] {
+        with_data(&l, v, Some(from));
+    }
+    assert!(carried_chain(&l).is_some(), "the daily pass goes on");
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(removable(&p), ["0.59.60", "0.59.62"]);
+    assert_eq!(kept_as(&p, "0.59.49"), Some(Keep::NotCarried));
+    assert_eq!(kept_as(&p, "0.59.90"), Some(Keep::Rollback));
+}
+
+/// Work done on a version that was rolled back from is nowhere else, so its folder stays.
+#[test]
+fn a_version_that_was_rolled_back_from_keeps_its_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.90");
+    with_data(&l, "0.59.75", None);
+    for (v, from) in [("0.59.76", "0.59.75"), ("0.59.87", "0.59.76"), ("0.59.89", "0.59.76"), ("0.59.90", "0.59.89")] {
+        with_data(&l, v, Some(from));
+    }
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.87"), Some(Keep::NotCarried));
+    assert_eq!(removable(&p), ["0.59.75", "0.59.76"]);
+}
+
+/// A copy an update left without running on it holds nothing of its own.
+#[test]
+fn a_copy_that_never_ran_goes_when_what_it_was_copied_from_is_in_the_running_version() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.33");
+    with_data(&l, "0.59.30", None);
+    for (v, from) in [("0.59.31", "0.59.30"), ("0.59.32", "0.59.30"), ("0.59.33", "0.59.32")] {
+        with_data(&l, v, Some(from));
+    }
+    let unfinished = l.versions_root.join("0.59.31").join("data").join("db").join(crate::migrations::carry_forward::UNFINISHED_FILE);
+    std::fs::write(unfinished, "0.59.30").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(removable(&p), ["0.59.30", "0.59.31"]);
+}
+
+/// A database file of `v` written after everything set up so far.
+fn written_later(l: &Layout, v: &str, file: &str, bytes: &[u8]) {
+    let path = l.versions_root.join(v).join("data").join("db").join(file);
+    std::fs::write(&path, bytes).unwrap();
+    let later = SystemTime::now() + Duration::from_secs(60);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+}
+
+/// 76, update to 87, back to 76 and work, start 87 again (installed, so nothing is copied), update to 89: what was done on
+/// 76 after 87 copied it is in no other folder.
+#[test]
+fn work_done_on_a_version_after_it_was_copied_keeps_its_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.89");
+    with_data(&l, "0.59.75", None);
+    with_data(&l, "0.59.76", Some("0.59.75"));
+    with_data(&l, "0.59.87", Some("0.59.76"));
+    written_later(&l, "0.59.76", "objects.db-wal", b"work");
+    // A read-only look at a database can leave an empty -wal behind: that is not a write.
+    written_later(&l, "0.59.75", "objects.db-wal", b"");
+    with_data(&l, "0.59.89", Some("0.59.87"));
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.76"), Some(Keep::NotCarried));
+    assert_eq!(kept_as(&p, "0.59.87"), Some(Keep::Rollback));
+    assert_eq!(removable(&p), ["0.59.75"]);
+}
+
+/// A damaged folder that has only some of its databases still has databases.
+#[test]
+fn any_database_file_counts_as_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", Some("0.59.34"));
+    let db = version(&l, "0.59.33").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("filestore.db"), "panes").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.33"), Some(Keep::NotCarried));
+}
+
+/// With no record in the running version, no older databases are shown to be in it: the old folders may hold the only copy.
+#[test]
+fn a_running_version_with_no_record_removes_no_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.33", None);
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", None);
+    assert_eq!(carried_chain(&l), None);
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert!(p.removable.is_empty(), "{:?}", p.removable);
+}
+
+/// Data that began before versions had their own folders has a record too, with no older link.
+#[test]
+fn a_copy_of_the_data_from_before_version_folders_is_a_record() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.35", Some(crate::migrations::carry_forward::PRE_VERSIONING));
+    assert!(carried_chain(&l).is_some_and(|chain| chain.is_empty()));
+}
+
+/// The copy of an empty fresh start has a record too: what that start did not copy stays.
+#[test]
+fn what_an_empty_fresh_start_did_not_copy_stays() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.36");
+    with_data(&l, "0.59.33", None);
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", Some("0.59.34"));
+    with_data(&l, "0.59.36", Some("0.59.35"));
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.33"), Some(Keep::NotCarried));
+    assert_eq!(removable(&p), ["0.59.34"]);
 }
 
 /// An unpacked portable of `v`, as the updater leaves it, recording `channel` when there is one.
@@ -701,4 +859,46 @@ fn a_copy_left_by_a_failed_update_does_not_take_the_way_backs_place() {
     assert_eq!(kept_as(&p, "0.60.91"), Some(Keep::Rollback), "nothing is removed for it");
     assert_eq!(kept_as(&p, "0.60.90"), Some(Keep::Rollback), "the version used before it stays the way back");
     assert_eq!(removable(&p), ["0.60.89"]);
+}
+
+/// Four versions in one chain: without anything else the two oldest are removable.
+fn a_chain_of_four(root: &Path) -> Layout {
+    let l = layout(root, "0.59.91");
+    with_data(&l, "0.59.88", None);
+    for (v, from) in [("0.59.89", "0.59.88"), ("0.59.90", "0.59.89"), ("0.59.91", "0.59.90")] {
+        with_data(&l, v, Some(from));
+    }
+    l
+}
+
+#[test]
+fn a_folder_with_work_from_an_undone_update_is_never_removed() {
+    for name in ["db.undone", "db.undone.2"] {
+        let root = tempfile::tempdir().unwrap();
+        let l = a_chain_of_four(root.path());
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(removable(&p), ["0.59.88", "0.59.89"], "without it, as before");
+
+        std::fs::create_dir_all(l.versions_root.join("0.59.88").join("data").join(name)).unwrap();
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(kept_as(&p, "0.59.88"), Some(Keep::HoldsUndoneWork), "{name}");
+        assert_eq!(removable(&p), ["0.59.89"], "{name}");
+
+        // A removal that had started on it is not finished either.
+        let started = l.versions_root.join("0.59.88.removing-4242");
+        std::fs::rename(l.versions_root.join("0.59.88"), &started).unwrap();
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(kept_as(&p, "0.59.88.removing-4242"), Some(Keep::HoldsUndoneWork), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_whose_data_cannot_be_read_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let l = a_chain_of_four(root.path());
+    let data = l.versions_root.join("0.59.88").join("data");
+    std::fs::remove_dir_all(&data).unwrap();
+    std::fs::write(&data, b"not a folder").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.88"), Some(Keep::HoldsUndoneWork));
 }
