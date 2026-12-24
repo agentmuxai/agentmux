@@ -44,6 +44,12 @@ pub struct Verdict {
     /// Machines a standing removal, or this machine's answer, put out that the chain still lists, each with the
     /// machines whose removals those are. One of them signs it again, or any member removes it in the ordinary way.
     pub owed: BTreeMap<String, BTreeSet<String>>,
+    /// Machines this machine removed that are listed again: another removal had taken them out, and they were let in
+    /// after that on entries that do not hold this machine's removal. Each with who let it in. The person is told.
+    pub passed: BTreeMap<String, String>,
+    /// Machines that a removal which holds names, with no letting-in on top of it since. They are served nothing on the
+    /// strength of being waited for.
+    pub named: BTreeSet<String>,
     /// Other machines' answers that differ from this machine's on the same question.
     pub differing: Vec<Entry>,
     /// The hashes of entries that need not be kept: struck by this machine's answer, with nothing else built on them.
@@ -105,6 +111,14 @@ fn add_question(questions: &mut Vec<Question>, mut one: Question) {
     }
     rest.push(one);
     *questions = rest;
+}
+
+/// What the removals that hold have come to on a chain.
+#[derive(Default)]
+struct Outcome {
+    owed: BTreeMap<String, BTreeSet<String>>,
+    passed: BTreeMap<String, String>,
+    named: BTreeSet<String>,
 }
 
 /// The entries held, each after its parent, with the ancestors of each. The founding entry is at 0.
@@ -286,19 +300,28 @@ impl<'a> Graph<'a> {
         false
     }
 
-    /// The machines the removals of `by` put out that the chain still lists, neither having let them in again on top of
-    /// such a removal nor after another one of them. Each with the signers of those removals.
-    fn owed(&self, by: &BTreeSet<usize>, chain: &[usize], state: &State) -> BTreeMap<String, BTreeSet<String>> {
-        let mut owed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    /// What the removals of `by` have come to on `chain`. A removal that a later letting-in stands on is done with.
+    /// Otherwise the machine is named, and if the chain still lists it, it is owed; unless it left by another entry and
+    /// was let in again since, which is said where the removal is `me`'s own.
+    fn outcome(&self, by: &BTreeSet<usize>, chain: &[usize], state: &State, me: &str) -> Outcome {
+        let mut out = Outcome::default();
         for &r in by {
+            let signer = &self.entries[r].signer;
             for x in self.entries[r].change.puts_out() {
                 let let_in = chain.iter().rev().copied().find(|&i| lets_in(self.entries[i], x));
-                if state.members.contains_key(x) && let_in.is_some_and(|i| !self.above[i].contains(&r)) && !self.came_back(chain, x, r) {
-                    owed.entry(x.to_string()).or_default().insert(self.entries[r].signer.clone());
+                if let_in.is_some_and(|i| self.above[i].contains(&r)) {
+                    continue;
+                }
+                out.named.insert(x.to_string());
+                let Some(i) = let_in.filter(|_| state.members.contains_key(x)) else { continue };
+                if !self.came_back(chain, x, r) {
+                    out.owed.entry(x.to_string()).or_default().insert(signer.clone());
+                } else if signer == me {
+                    out.passed.insert(x.to_string(), self.entries[i].signer.clone());
                 }
             }
         }
-        owed
+        out
     }
 
     /// Each disputed group is asked about. So is a void removal of a machine that is still a member, once for the one
@@ -355,14 +378,16 @@ pub fn resolve(collection: &str, entries: &[Entry], me: &str) -> Verdict {
     void.extend(&ruled);
     let (chain, state) = graph.walk(collection, &void, &answers);
     let questions = graph.questions(&removals, &void, &disputed, &state);
-    let owed = graph.owed(&standing.union(&answers).copied().collect(), &chain, &state);
+    let outcome = graph.outcome(&standing.union(&answers).copied().collect(), &chain, &state, me);
     // What the answer struck is not needed, unless something that is kept is built on it. An answer is always kept.
     let unwanted: BTreeSet<usize> = ruled.iter().copied().filter(|&i| !matches!(graph.entries[i].change, Change::Settle { .. })).collect();
     let needed: BTreeSet<usize> = (0..graph.entries.len()).filter(|i| !unwanted.contains(i)).flat_map(|i| graph.above[i].iter().copied()).collect();
     let refused: BTreeSet<String> = unwanted.difference(&needed).map(|&i| graph.hashes[i].clone()).collect();
     Verdict {
         refused,
-        owed,
+        owed: outcome.owed,
+        passed: outcome.passed,
+        named: outcome.named,
         differing: graph.differing(me, &answers),
         chain: Some(chain.into_iter().map(|i| graph.entries[i].clone()).collect()),
         void: void.into_iter().map(|i| graph.hashes[i].clone()).collect(),
