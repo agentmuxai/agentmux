@@ -1,0 +1,423 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The looks at an agent's initiatives and the reminders they lead to (`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md`
+//! I3, I4, I6). Time can make the Supervisor look; only a finding that an aim has slipped makes it speak. A look starts
+//! when a turn ends and is judged (beside the verdict, in the same call), when an agent has been idle for the quiet time,
+//! or when a busy agent has not been looked at for hours. Before a call of its own, what is free to know is asked. With no
+//! initiative set, nothing here does anything.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::backend::blockcontroller::core::broadcast_block_update;
+use crate::backend::obj::{self, Block};
+use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+
+use super::super::control::{self, Mute, Rank};
+use super::super::initiative::{self, Finding, Initiative, InitiativeState, LookClock};
+use super::super::initiative_judge::{self, Said};
+use super::super::settings::{self, SupervisorSettings};
+use super::super::{caps, judge, send_gate, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, META_INITIATIVES};
+use super::{turn_active, Supervisor};
+
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// After the quiet watch has sent an agent a note, how long no reminder follows: an agent gets one note at a time.
+const NOTE_GAP_MS: u64 = 10 * 60_000;
+
+const PAUSED_DAY: &str = "24 looks today";
+
+/// When the agent (its definition id) is next woken by one of its schedules after `now_ms` (unix ms). Registered by the
+/// server layer, which holds the jobs.
+pub type WakeSource = Arc<dyn Fn(&str, u64) -> Option<u64> + Send + Sync>;
+
+static WAKES: OnceLock<WakeSource> = OnceLock::new();
+
+/// Register the source. Later calls change nothing.
+pub fn set_wake_source(source: WakeSource) {
+    let _ = WAKES.set(source);
+}
+
+fn now() -> u64 {
+    agentmux_common::time::now_ms_u64()
+}
+
+fn agent_of(block: &Block) -> String {
+    obj::meta_get_string(&block.meta, "agentId", "")
+}
+
+/// The person switched this agent's Supervisor off: its initiatives are silent too.
+fn person_off(block: &Block) -> bool {
+    control::mode_rank(&block.meta) == Some(Rank::Person) && SupervisorMode::from_meta(&block.meta) == SupervisorMode::Off
+}
+
+impl Supervisor {
+    /// Look every 30 seconds for idle agents that are due, and keep each pane's summary up to date.
+    pub(super) fn spawn_initiative_sweep(self: &Arc<Self>) {
+        let sup = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SWEEP_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let reading = sup.clone();
+                // The store reads are blocking.
+                let due = tokio::task::spawn_blocking(move || reading.sweep_initiatives(now())).await.unwrap_or_default();
+                for block_id in due {
+                    let sup = sup.clone();
+                    tokio::spawn(async move { sup.look_at_aims(&block_id, false).await });
+                }
+            }
+        });
+    }
+
+    /// One pass over the agents that have initiatives and a pane: a stopped agent is never started for one.
+    fn sweep_initiatives(&self, now_ms: u64) -> Vec<String> {
+        let mut due = Vec::new();
+        for agent_id in self.mstore.supervisor_initiative_agents().unwrap_or_default() {
+            let Some(block_id) = crate::backend::worker_notes::live_panes_of(&self.mstore, &agent_id).into_iter().next() else { continue };
+            self.show_aims(&block_id, &agent_id);
+            let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
+            if settings::enabled() && self.idle_look_due(&block_id, &agent_id, now_ms, quiet) {
+                due.push(block_id);
+            }
+        }
+        due
+    }
+
+    /// Whether the agent is due an idle look: something a look could remind it of, and quiet for long enough.
+    pub(super) fn idle_look_due(&self, block_id: &str, agent_id: &str, now_ms: u64, quiet_minutes: u64) -> bool {
+        let all = initiative::list(&self.mstore, agent_id);
+        if !all.iter().any(|i| i.may_remind(now_ms)) {
+            return false;
+        }
+        initiative::clock(&self.mstore, agent_id).idle_due(now_ms, self.quiet_since(block_id, &all), quiet_minutes)
+    }
+
+    /// From when an idle agent's quiet counts: its last turn's end, or this AgentMux's start when it has seen none; never
+    /// before the newest initiative was added.
+    fn quiet_since(&self, block_id: &str, all: &[Initiative]) -> u64 {
+        let ended = self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied();
+        newest_added(all).max(ended.unwrap_or(self.started_ms))
+    }
+
+    /// Whether an agent that keeps taking turns has gone `supervisor:initiatives:busy` minutes without a look.
+    fn busy_look_due(&self, agent_id: &str, all: &[Initiative], now_ms: u64) -> bool {
+        let busy = u64::from(SupervisorSettings::current().initiative_busy_minutes);
+        all.iter().any(|i| i.may_remind(now_ms)) && initiative::clock(&self.mstore, agent_id).busy_due(now_ms, newest_added(all).max(self.started_ms), busy)
+    }
+
+    /// Whether the judgement of this pane's turn should not wait for its quiet time: it carries a busy agent's look.
+    pub(super) fn aims_overdue(&self, block_id: &str) -> bool {
+        let Some(block) = self.block(block_id) else { return false };
+        let agent_id = agent_of(&block);
+        !agent_id.is_empty() && !person_off(&block) && self.busy_look_due(&agent_id, &initiative::list(&self.mstore, &agent_id), now())
+    }
+
+    /// The initiatives a verdict's call asks about beside the verdict.
+    pub(super) fn aims_beside(&self, block: &Block, now_ms: u64) -> Vec<Initiative> {
+        let agent_id = agent_of(block);
+        if agent_id.is_empty() || person_off(block) {
+            return Vec::new();
+        }
+        initiative::list(&self.mstore, &agent_id).into_iter().filter(|i| i.live(now_ms)).collect()
+    }
+
+    /// What is free to know says no look of its own now, and why.
+    pub(super) fn aims_blocker(&self, block: &Block, agent_id: &str, now_ms: u64, quiet_minutes: u64) -> Option<&'static str> {
+        let block_id = block.oid.as_str();
+        let quiet_ms = quiet_minutes.saturating_mul(60_000);
+        if !supports(&block.meta) {
+            return Some("its conversation can't be read");
+        }
+        if turn_active(block_id) {
+            return Some("a turn is running");
+        }
+        if person_off(block) {
+            return Some("the person switched its Supervisor off");
+        }
+        if super::wanted_stopped(block) {
+            return Some("it is stopped");
+        }
+        let ended = self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied();
+        if initiative::clock(&self.mstore, agent_id).stopped || super::super::stopped_by_user(block_id) || ended.is_some_and(|at| super::super::stopped_since(block_id, at)) {
+            return Some("the person stopped it");
+        }
+        if Mute::active_in(&block.meta, now_ms).is_some() {
+            return Some("it is muted");
+        }
+        if crate::backend::agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms).is_some() || super::super::runner::own_sign_in_failure(block).is_some() {
+            return Some("it can't run");
+        }
+        let sending = send_gate::facts_of(&self.mstore, block, now_ms);
+        if sending.queued > 0 {
+            return Some("a message is queued for it");
+        }
+        if send_gate::typing_ends_ms(&sending, now_ms).is_some() {
+            return Some("the person wrote to it a moment ago");
+        }
+        // A watcher can run for hours, so a background command holds the look back for one quiet time at most.
+        let young = |started_ms: i64| now_ms.saturating_sub(started_ms.max(0) as u64) < quiet_ms;
+        let background = self.mstore.background_task_list_for_block(block_id).unwrap_or_default();
+        if background.iter().any(|t| t.status == BackgroundTaskStatus::Running && young(t.started_at_ms)) {
+            return Some("a background command is running");
+        }
+        if WAKES.get().and_then(|next| next(agent_id, now_ms)).is_some_and(|at| at <= now_ms.saturating_add(quiet_ms)) {
+            return Some("it has a wake-up coming");
+        }
+        if crate::backend::quiet_watch::nudged_ms(agent_id).is_some_and(|at| now_ms.saturating_sub(at) < NOTE_GAP_MS) {
+            return Some("the quiet watch has just sent it a note");
+        }
+        None
+    }
+
+    /// Ask the judge about the pane's initiatives alone: an idle agent's look, or a `busy` one's at a turn no verdict is
+    /// asked about.
+    pub(super) async fn look_at_aims(self: &Arc<Self>, block_id: &str, busy: bool) {
+        let lock = self.lock_for(block_id);
+        let _held = lock.lock().await;
+        let Some(block) = self.block(block_id) else { return };
+        let agent_id = agent_of(&block);
+        if agent_id.is_empty() || !settings::enabled() {
+            return;
+        }
+        let now_ms = now();
+        let all = initiative::list(&self.mstore, &agent_id);
+        let live: Vec<Initiative> = all.iter().filter(|i| i.live(now_ms)).cloned().collect();
+        // A judgement waiting for this pane asks about them itself.
+        if live.is_empty() || SupervisorState::from_meta(&block.meta).is_some_and(|s| s.look_at_ms > 0) {
+            return;
+        }
+        let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
+        if !busy && !self.idle_look_due(block_id, &agent_id, now_ms, quiet) {
+            return;
+        }
+        if let Some(why) = self.aims_blocker(&block, &agent_id, now_ms, quiet) {
+            tracing::debug!(target: "supervisor", agent = %agent_id, why, "supervisor: no look at its initiatives yet");
+            return;
+        }
+        let day = caps::day_of(now_ms);
+        let mut clock = initiative::clock(&self.mstore, &agent_id);
+        if !clock.has_room(day) {
+            return self.pause_looks(block_id, &agent_id, clock, PAUSED_DAY, now_ms);
+        }
+        let Some(activity) = self.read_activity(&block) else { return };
+        let (target, ticket) = match self.judge_target(&block, now_ms).await {
+            Ok(admitted) => admitted,
+            Err((refused, _)) => return self.pause_looks(block_id, &agent_id, clock, &refused.why, now_ms),
+        };
+        if self.moved_on(block_id, &block) {
+            return caps::give_back(&self.mstore, &self.budget, ticket);
+        }
+        let idle_minutes = if busy { 0 } else { now_ms.saturating_sub(self.quiet_since(block_id, &all)) / 60_000 };
+        let asking = send_gate::facts_of(&self.mstore, &block, now_ms).waiting_on_person;
+        let listed: Vec<&Initiative> = live.iter().collect();
+        let prompt = initiative_judge::prompt(&initiative_judge::material(&listed), &activity.text, idle_minutes, asking);
+        let turn = judge::Turn::look(SupervisorMode::Steady, &prompt, listed.len());
+        let generation = self.next_generation(block_id);
+        let Some((judged, why_not, _)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
+        let now_ms = now();
+        clock.took(now_ms, day);
+        initiative::keep_clock(&self.mstore, &agent_id, &clock);
+        let Some(judged) = judged else {
+            return self.log_aims(block_id, "aims", &why_not);
+        };
+        if self.moved_on(block_id, &block) {
+            return;
+        }
+        let may_send = !turn_active(block_id) && !super::super::stopped_by_user(block_id);
+        self.take_findings(block_id, &agent_id, &live, &judged.aims, now_ms, may_send).await;
+    }
+
+    /// The verdict's call has said something about the aims asked beside it.
+    pub(super) async fn take_beside(&self, block: &Block, asked: &[Initiative], said: &[Said], may_send: bool) {
+        if asked.is_empty() {
+            return;
+        }
+        let (agent_id, now_ms) = (agent_of(block), now());
+        let mut clock = initiative::clock(&self.mstore, &agent_id);
+        clock.looked(now_ms);
+        initiative::keep_clock(&self.mstore, &agent_id, &clock);
+        self.take_findings(&block.oid, &agent_id, asked, said, now_ms, may_send).await;
+    }
+
+    /// Keep what a look said and send the reminder it calls for: at most one a look. `may_send` is false where the pane
+    /// gets another note now, or must not be started.
+    async fn take_findings(&self, block_id: &str, agent_id: &str, asked: &[Initiative], said: &[Said], now_ms: u64, may_send: bool) {
+        // Read again: the person or an agent may have changed them while the judge read the old words.
+        let current = initiative::list(&self.mstore, agent_id);
+        let mut found: Vec<Initiative> = Vec::new();
+        let mut words = Vec::new();
+        for one in said {
+            let Some(was) = one.number.checked_sub(1).and_then(|at| asked.get(at)) else { continue };
+            let Some(mut initiative) = current.iter().find(|i| i.id == was.id && i.aim == was.aim && i.live(now_ms)).cloned() else { continue };
+            initiative.note_finding(one.finding, &one.why, now_ms);
+            let why = if initiative.finding_why.is_empty() { String::new() } else { format!(" ({})", initiative.finding_why) };
+            words.push(format!("{}: {}{why}", initiative.name, one.finding.word()));
+            found.push(initiative);
+        }
+        if found.is_empty() {
+            return;
+        }
+        self.log_aims(block_id, "aims", &words.join("; "));
+        let remind = found
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| i.finding == Some(Finding::Slipped) && i.may_remind(now_ms))
+            .min_by_key(|(_, i)| i.reminded_at_ms)
+            .map(|(at, _)| at);
+        if let Some(at) = remind.filter(|_| may_send) {
+            if self.send_reminder(block_id, found[at].reminder()).await {
+                found[at].note_reminded(now_ms);
+                self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why));
+            }
+        }
+        for initiative in &found {
+            initiative::keep(&self.mstore, initiative);
+        }
+        self.show_aims(block_id, agent_id);
+    }
+
+    #[cfg(not(test))]
+    async fn send_reminder(&self, block_id: &str, text: String) -> bool {
+        let block_id = block_id.to_string();
+        // Delivery reads the store and the registry: off the async workers.
+        let sent = tokio::task::spawn_blocking(move || {
+            let target = crate::backend::worker_notes::note_target(&block_id).ok_or_else(|| "it has no open pane".to_string())?;
+            crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text)
+        })
+        .await;
+        match sent {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                tracing::warn!(target: "supervisor", error = %e, "supervisor: a reminder was not delivered");
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    #[cfg(test)]
+    async fn send_reminder(&self, block_id: &str, text: String) -> bool {
+        self.sent_reminders.lock().unwrap_or_else(|e| e.into_inner()).push((block_id.to_string(), text));
+        true
+    }
+
+    /// A turn of the pane's ended: the agent's quiet starts again, a reminder is judged by what the turn did, and a busy
+    /// agent no verdict is asked about is looked at if it is overdue.
+    pub(super) fn aims_turn_ended(self: &Arc<Self>, block_id: &str) {
+        let now_ms = now();
+        self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), now_ms);
+        let Some(block) = self.block(block_id) else { return };
+        let agent_id = agent_of(&block);
+        let mut all = if agent_id.is_empty() { Vec::new() } else { initiative::list(&self.mstore, &agent_id) };
+        if all.is_empty() {
+            return;
+        }
+        let stopped = super::super::stopped_by_user(block_id);
+        let mut clock: LookClock = initiative::clock(&self.mstore, &agent_id);
+        (clock.backoff, clock.stopped) = (0, stopped);
+        initiative::keep_clock(&self.mstore, &agent_id, &clock);
+        let answers = |i: &Initiative| i.reminded_at_ms > 0 && !i.ran_since_reminder;
+        if all.iter().any(answers) {
+            let work = self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text));
+            for initiative in all.iter_mut().filter(|i| answers(i)) {
+                let stopped_now = initiative.note_turn(work);
+                initiative::keep(&self.mstore, initiative);
+                if stopped_now {
+                    self.tell_reminders_stopped(&block, &initiative.name);
+                }
+            }
+            if let Err(e) = self.mstore.supervisor_log_followed_reminder(block_id, work) {
+                tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not record what followed a reminder");
+            }
+        }
+        self.show_aims(block_id, &agent_id);
+        let unjudged = task_facts::mode_in_force(&self.mstore, &block).0 == SupervisorMode::Off;
+        if !stopped && unjudged && settings::enabled() && !person_off(&block) && self.busy_look_due(&agent_id, &all, now_ms) {
+            let (sup, block_id) = (self.clone(), block_id.to_string());
+            tokio::spawn(async move { sup.look_at_aims(&block_id, true).await });
+        }
+    }
+
+    /// Two reminders led to no work: the agent's lead is told once, when it has one open here. The chip says it either way.
+    fn tell_reminders_stopped(&self, block: &Block, name: &str) {
+        let (mstore, block, name) = (self.mstore.clone(), block.clone(), name.to_string());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        runtime.spawn_blocking(move || super::super::lead_note::tell_reminders_stopped(&mstore, &block, &name));
+    }
+
+    /// Looks can't be taken: say why on the chip, and try again after the usual wait.
+    fn pause_looks(&self, block_id: &str, agent_id: &str, mut clock: LookClock, why: &str, now_ms: u64) {
+        clock.last_look_ms = now_ms;
+        let why = why.strip_prefix(super::super::runner::NOT_JUDGED).unwrap_or(why);
+        let new = clock.paused != why;
+        clock.paused = why.to_string();
+        initiative::keep_clock(&self.mstore, agent_id, &clock);
+        if new {
+            self.log_aims(block_id, "aims", &format!("no look: {why}"));
+        }
+        self.show_aims(block_id, agent_id);
+    }
+
+    /// A row of the decision log about a look at initiatives, or a reminder.
+    fn log_aims(&self, block_id: &str, outcome: &str, reason: &str) {
+        let Some(block) = self.block(block_id) else { return };
+        let state = SupervisorState::from_meta(&block.meta).unwrap_or_else(|| SupervisorState::new(SupervisorMode::from_meta(&block.meta), now()));
+        let decision = SupervisorDecision { at_ms: now(), action: SupervisorAction::Waited, verdict: None, reason: reason.to_string() };
+        let judged = outcome == "aims";
+        let row = self.row(block_id, &block, &state, &decision, judged, outcome);
+        self.write_row(block_id, row, judged);
+    }
+
+    /// Keep the pane's summary of its agent's initiatives, for its chip: how many are active, whether a reminder waits for
+    /// an answer, and why there are no looks. Removed when there is none to show.
+    pub fn show_aims(&self, block_id: &str, agent_id: &str) {
+        let Some(block) = self.block(block_id) else { return };
+        if agent_of(&block) != agent_id {
+            return;
+        }
+        let now_ms = now();
+        let all = initiative::list(&self.mstore, agent_id);
+        let kept: Vec<&Initiative> = all.iter().filter(|i| i.state != InitiativeState::Ended && (i.until_ms == 0 || i.until_ms > now_ms)).collect();
+        let summary = (!kept.is_empty()).then(|| {
+            let clock = initiative::clock(&self.mstore, agent_id);
+            let mut summary = json!({
+                "active": kept.iter().filter(|i| i.live(now_ms)).count(),
+                "slipped": kept.iter().any(|i| i.live(now_ms) && i.slipped_unanswered()),
+            });
+            if !clock.paused.is_empty() {
+                summary["paused"] = json!(clock.paused);
+            }
+            summary
+        });
+        if block.meta.get(META_INITIATIVES) == summary.as_ref() {
+            return;
+        }
+        let written = self.mstore.with_tx(|tx| {
+            let mut block = tx.must_get::<Block>(block_id)?;
+            match &summary {
+                Some(value) => block.meta.insert(META_INITIATIVES.to_string(), value.clone()),
+                None => block.meta.remove(META_INITIATIVES),
+            };
+            tx.update(&mut block)?;
+            Ok(())
+        });
+        match written {
+            Ok(()) => broadcast_block_update(&self.mstore, &self.event_bus, block_id),
+            Err(e) => tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not store the initiatives summary"),
+        }
+    }
+}
+
+/// When the newest of the active initiatives was added.
+fn newest_added(all: &[Initiative]) -> u64 {
+    all.iter().filter(|i| i.state == InitiativeState::Active).map(|i| i.set_by.at_ms).max().unwrap_or(0)
+}
+
+#[cfg(test)]
+#[path = "initiatives_tests.rs"]
+mod tests;

@@ -22,10 +22,12 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+mod initiatives;
 mod journal;
 mod look;
 mod stuck_watch;
 
+pub use initiatives::{set_wake_source, WakeSource};
 use journal::{JudgeNote, LastTurn};
 use look::Due;
 
@@ -183,6 +185,13 @@ pub struct Supervisor {
     /// The "finished" notice of the turn a pane's evaluation holds while it judges or waits out its cooldown (the trigger that
     /// started the turn, for the notice's rule): sent by [`Supervisor::note`] when a mute or a limit cancels that evaluation.
     pending_finish: Mutex<HashMap<String, Option<TriggerKind>>>,
+    /// When this Supervisor started (unix ms): an agent it has seen end no turn is quiet since then.
+    started_ms: u64,
+    /// When each pane's last turn ended (unix ms), for the looks at initiatives.
+    turn_ended: Mutex<HashMap<String, u64>>,
+    /// The reminders sent, for the tests: nothing delivers them there.
+    #[cfg(test)]
+    sent_reminders: Mutex<Vec<(String, String)>>,
     /// The notices sent, for the tests: the router that carries them out does not exist there.
     #[cfg(test)]
     sent_notices: Mutex<Vec<(String, NotifyKind)>>,
@@ -218,6 +227,10 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         stuck: Default::default(),
         delivering: Mutex::default(),
         pending_finish: Mutex::default(),
+        started_ms: agentmux_common::time::now_ms_u64(),
+        turn_ended: Mutex::default(),
+        #[cfg(test)]
+        sent_reminders: Mutex::default(),
         #[cfg(test)]
         sent_notices: Mutex::default(),
     });
@@ -246,6 +259,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         }
     }));
     sup.spawn_stuck_sweep();
+    sup.spawn_initiative_sweep();
     tokio::spawn(async move {
         while let Some(seen) = rx.recv().await {
             let end = match seen {
@@ -264,6 +278,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             }
             if !hidden_turn(&end.block_id, end.trigger) {
                 sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
+                sup.aims_turn_ended(&end.block_id);
             }
             let sup = sup.clone();
             tokio::spawn(async move {
@@ -1292,6 +1307,9 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         stuck: Default::default(),
         delivering: Mutex::default(),
         pending_finish: Mutex::default(),
+        started_ms: agentmux_common::time::now_ms_u64(),
+        turn_ended: Mutex::default(),
+        sent_reminders: Mutex::default(),
         sent_notices: Mutex::default(),
     })
 }

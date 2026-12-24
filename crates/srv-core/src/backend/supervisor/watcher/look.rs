@@ -13,10 +13,10 @@ use crate::backend::blockcontroller::health::TriggerKind;
 use crate::backend::obj::Block;
 
 use super::super::control::Mute;
-use super::super::policy::{self, PreJudge, TurnFacts};
+use super::super::policy::{self, Action, PreJudge, TurnFacts};
 use super::super::send_gate;
 use super::super::settings::{self, SupervisorSettings};
-use super::super::{judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus, META_STATE};
+use super::super::{initiative_judge, judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus, META_STATE};
 use super::{turn_active, Supervisor};
 
 /// After a restart, how soon a look whose time has passed is taken: long enough for the agents to be back.
@@ -56,7 +56,8 @@ impl Supervisor {
     pub(super) fn look_later(self: &Arc<Self>, block_id: &str, generation: u64, state: &mut SupervisorState, due: &Due) -> bool {
         let now = SupervisorSettings::current();
         let delay = pacing::look_delay_ms(now.quiet_minutes, now.cooldown_secs, state.backoff);
-        if delay == 0 {
+        // A busy agent overdue for a look at its initiatives is judged at once: the same call asks about them.
+        if delay == 0 || self.aims_overdue(block_id) {
             return false;
         }
         state.status = SupervisorStatus::Watching;
@@ -215,7 +216,9 @@ impl Supervisor {
 
         let held = task_facts::held_tasks(block);
         let tasks = task_facts::prompt_text(&held);
-        let turn = judge::Turn::new(mode, digest, state, &facts, &tasks);
+        let aims = self.aims_beside(block, facts.now_ms);
+        let material = initiative_judge::material(&aims.iter().collect::<Vec<_>>());
+        let turn = judge::Turn::new(mode, digest, state, &facts, &tasks).with_aims(&material, aims.len());
         let Some((judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or anything else started the agent again.
@@ -251,7 +254,11 @@ impl Supervisor {
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
         let finished = (!announced).then_some(trigger);
+        // An agent gets one note at a time: none beside a continuation.
+        let may_remind = !matches!(action, Action::Continue { .. });
+        let said = judged.map(|j| j.aims).unwrap_or_default();
         self.conclude(block_id, generation, state, action, judged_verdict, &next, &facts, mode, notify, finished).await;
+        self.take_beside(block, &aims, &said, may_remind).await;
     }
 
     /// Whether what is free to know says not to judge the pane now: it waits on the person, or a message is queued for it, or

@@ -600,8 +600,17 @@ fn turn_was_cancelled(block_id: &str) -> bool {
     crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_tracker()).and_then(|t| t.last_end()) == Some(TurnEnd::Cancelled)
 }
 
+/// When each agent was last nudged (unix ms), by definition id, for whoever else would send it a note.
+static NUDGED: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+
+/// When the sweep last nudged the agent `def_id`, if it has.
+pub fn nudged_ms(def_id: &str) -> Option<u64> {
+    NUDGED.lock().get(def_id).copied()
+}
+
 fn nudge(def_id: &str, block_id: &str, tasks: &[OwedTask], quiet_minutes: u64) {
     let Some(target) = notes::note_target(block_id) else { return };
+    NUDGED.lock().insert(def_id.to_string(), agentmux_common::time::now_ms_u64());
     let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&nudge_text(tasks, quiet_minutes)));
     match crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
         Ok(()) => tracing::info!(def_id, "quiet agent nudged"),

@@ -201,6 +201,9 @@ pub struct LookClock {
     /// Why there are no looks now, for the chip; empty when there are.
     #[serde(default)]
     pub paused: String,
+    /// The person stopped its last turn: no look of its own until it runs another.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 impl LookClock {
@@ -215,6 +218,11 @@ impl LookClock {
             (self.day, self.looks) = (day, 0);
         }
         self.looks += 1;
+        self.looked(now_ms);
+    }
+
+    /// Its initiatives were asked about at `now_ms`, in a call that does not count toward the day's looks (a verdict's).
+    pub fn looked(&mut self, now_ms: u64) {
         self.last_look_ms = now_ms;
         self.backoff = self.backoff.saturating_add(1);
         self.paused.clear();

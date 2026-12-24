@@ -228,6 +228,14 @@ impl<'a> Turn<'a> {
         Turn { mode, digest: "", continuations: 0, limit: 0, tasks: "", stuck: "", aims: Aims::Alone { prompt, count } }
     }
 
+    /// This turn, asked about the `count` initiatives `material` lists beside its verdict; unchanged for none.
+    pub fn with_aims(self, material: &'a str, count: usize) -> Self {
+        match count {
+            0 => self,
+            _ => Turn { aims: Aims::Beside { material, count }, ..self },
+        }
+    }
+
     /// This turn, about a turn that is still running and looks stuck for the reason `what`.
     pub fn stuck(self, what: &'a str) -> Self {
         Turn { stuck: what, ..self }
