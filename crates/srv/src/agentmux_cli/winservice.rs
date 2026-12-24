@@ -91,6 +91,9 @@ pub const START_WAIT_SECS: u64 = 25;
 /// How long a stop may take, in seconds: the graceful stop waits up to 30 seconds for the server to leave and then ends it
 /// at once (`agentmux stop --force`), and a few seconds more are left for its thread to report.
 pub const STOP_WAIT_SECS: u64 = 45;
+/// How long a data preparation that was told to end is given to be gone.
+#[cfg(windows)]
+const PREPARE_STOP_WAIT_SECS: u64 = 10;
 /// How long, after the stop returned, the thread that hosts the server is given to report that it ended.
 pub const STOP_REPORT_SECS: u64 = 8;
 
@@ -176,8 +179,15 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
     run(
         &name,
         move || crate::cmd_run(&serve_paths, &serve_args),
-        // `agentmux stop --force`: ask, wait, and end the server at once if it did not leave. The code is what that says.
-        move || crate::cmd_stop(&stop_paths, true),
+        // First the data preparation of a first start, when one runs: the service must not say it has stopped while its
+        // copy goes on. Then `agentmux stop --force`: ask, wait, and end the server at once if it did not leave.
+        move || {
+            let prepared = crate::prepare_child::PREPARING.end(Duration::from_secs(PREPARE_STOP_WAIT_SECS));
+            match crate::cmd_stop(&stop_paths, true) {
+                0 if !prepared => 1,
+                code => code,
+            }
+        },
         // Answering, not merely started: the record names the server's process as soon as it is spawned, before it listens,
         // and a server that dies on a busy port would be reported running. SCM is told running only when `/health` answers.
         move || crate::state::read(&up_paths.instance_dir).is_some_and(|s| crate::process::is_server(s.pid) && crate::process::health_ok(s.web_port)),
