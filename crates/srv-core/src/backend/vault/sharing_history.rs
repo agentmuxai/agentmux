@@ -259,6 +259,18 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
     })
 }
 
+/// `line`, unless the machines in the Vault disagree about which of them are in it: then nothing is shared, and that is what
+/// is said. A question a person has to answer comes before anything else; a removal still to be signed again only before
+/// "in sync".
+pub fn while_paused(conn: &Connection, collection: &str, me: &str, line: Option<SyncLine>, now_ms: i64) -> Option<SyncLine> {
+    let Ok(Some(chain)) = chain_store::load(conn, collection) else { return line };
+    let verdict = chain.verdict(collection, me);
+    if verdict.asks() || (verdict.paused() && line.as_ref().is_some_and(|l| l.state == "in_sync")) {
+        return Some(SyncLine { state: "paused".into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
+    }
+    line
+}
+
 /// What this machine's own passes leave undone, which no round's word makes "in sync": a pass that keeps failing, or entries
 /// left out because they cannot be opened.
 fn unfinished_here(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {

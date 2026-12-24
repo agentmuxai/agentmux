@@ -270,6 +270,10 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let restored = sharing_history::restored_line(&s.collection, agentmux_common::time::now_ms(), &names);
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
     let sync = sharing_history::sync_line(&conn, &s.collection, removed, agentmux_common::time::now_ms());
+    let sync = match me {
+        Some(me) if !removed => sharing_history::while_paused(&conn, &s.collection, me, sync, agentmux_common::time::now_ms()),
+        _ => sync,
+    };
     let let_back = me.map(|me| sharing_history::let_back_lines(&conn, &s.collection, me)).filter(|lines| !lines.is_empty());
     let only_here = Some(sharing_review::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);

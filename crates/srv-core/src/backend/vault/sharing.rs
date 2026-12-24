@@ -161,6 +161,8 @@ pub enum ShareError {
     NoSuchMachine,
     /// A removal made by a machine that has itself been removed from the Vault.
     Removed,
+    /// A removal that did not take: the machine is still listed, because of a removal made apart from this one.
+    NotTaken,
     /// An ask to join again, made by a machine that was not removed from the Vault.
     NotRemoved,
     /// Not now: this machine is catching up with the others, or an earlier removal is still being settled.
@@ -182,6 +184,7 @@ impl std::fmt::Display for ShareError {
             ShareError::ThisMachine => f.write_str("this is the machine you are on: use Stop syncing here"),
             ShareError::NoSuchMachine => f.write_str("that machine is not in this Vault"),
             ShareError::Removed => f.write_str("this machine was removed from the Vault"),
+            ShareError::NotTaken => f.write_str("that computer was not removed: your computers disagree about which of them was, and that has to be answered first"),
             ShareError::NotRemoved => f.write_str("this machine was not removed from the Vault"),
             ShareError::Busy => f.write_str("this machine is catching up with the others: try again in a minute"),
             ShareError::Layer(why) => write!(f, "{why}"),

@@ -127,8 +127,12 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
         let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
         ops::change(ctx, &s.collection, change).map_err(layer)?;
     }
-    let epoch = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).map_or(0, |st| st.epoch);
-    Ok((s.collection, name, epoch))
+    let now = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).ok_or(ShareError::NotShared)?;
+    // A removal made apart can strike this one: a machine is not said to be out while it is still listed.
+    if now.members.contains_key(machine) {
+        return Err(ShareError::NotTaken);
+    }
+    Ok((s.collection, name, now.epoch))
 }
 
 /// Removes the machine `machine` from the shared Vault `vault_id`, from this machine. Refused by an install that does not hold the
