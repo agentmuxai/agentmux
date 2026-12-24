@@ -71,7 +71,7 @@ export function SettingRow(p: {
     stacked?: boolean;
     /** The setting the control writes: the row then shows "Saved" after a write, or that it was not saved. */
     settingKey?: string;
-    /** A row that isn't a setting (srv keeps it) says here why its last change was refused. */
+    /** An inline error from the control, or why a row that isn't a setting had its last change refused; shown instead of the save failure. */
     error?: string;
 }): JSX.Element {
     const failed = () => (p.settingKey ? saveResult(p.settingKey)?.kind === "error" : false);
