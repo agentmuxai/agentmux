@@ -487,6 +487,34 @@ describe("R8 — a README under scripts/ needs no Rust leg", () => {
     });
 });
 
+describe("R8 in the merge queue — an entry of text only runs no vitest, build or Rust job", () => {
+    it("skips them all for READMEs, specs, changesets and licences", () => {
+        const files = ["README.md", "scripts/ui-screenshots/README.md", "docs/specs/SPEC_X.md", ".changesets/1798112641-x.md", "LICENSE"];
+        expect(classifyQueueEntry(files)).toMatchObject({ rust: false, frontend: false, cef: false });
+    });
+
+    it("keeps the frontend legs for anything that is not text, or that a build compiles in", () => {
+        for (const other of [
+            "frontend/app/app.tsx",
+            "scripts/ui-screenshots/capture.mjs",
+            "docs/specs/fixtures/redaction-vectors.json",
+            "docs/images/a.png",
+            "sdk/widget-sdk/README.md",
+            "templates/drones/agentmux.x/README.md",
+            ".github/workflows/ci-pr.yml",
+            "scripts/notes.md",
+        ]) {
+            expect(classifyQueueEntry(["README.md", other]).frontend, other).toBe(true);
+        }
+    });
+
+    it("runs everything without a usable file list (R2)", () => {
+        for (const files of [[], undefined, ["README.md", ""], ["README.md", 7]]) {
+            expect(classifyQueueEntry(files)).toMatchObject({ rust: true, frontend: true, cef: true });
+        }
+    });
+});
+
 describe("R8 — a renamed file counts under its old name too", () => {
     it("runs the Rust legs when a file the crates read is moved to a path they do not", () => {
         const r = classifyPullFiles([
@@ -597,19 +625,20 @@ describe("R8 in the merge queue — an entry that changes only documentation and
     describe("the command the workflow calls", () => {
         const run = (input) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "--queue"], { encoding: "utf8", input });
 
-        it("prints rust= and cef= lines and exits 0", () => {
+        it("prints rust=, frontend= and cef= lines and exits 0", () => {
             const skip = run("frontend/app/a.ts\nfrontend/app/b.ts\n");
             expect(skip.status).toBe(0);
-            expect(skip.stdout).toBe("rust=false\ncef=false\n");
+            expect(skip.stdout).toBe("rust=false\nfrontend=true\ncef=false\n");
             const keep = run("frontend/app/a.ts\ncrates/srv/src/lib.rs\n");
-            expect(keep.stdout).toBe("rust=true\ncef=false\n");
+            expect(keep.stdout).toBe("rust=true\nfrontend=true\ncef=false\n");
             const cef = run("frontend/app/a.ts\ncrates/cef/src/ipc.rs\n");
-            expect(cef.stdout).toBe("rust=true\ncef=true\n");
+            expect(cef.stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
+            expect(run("README.md\n").stdout).toBe("rust=false\nfrontend=false\ncef=false\n");
         });
 
-        it("runs the Rust and CEF jobs on empty input", () => {
-            expect(run("").stdout).toBe("rust=true\ncef=true\n");
-            expect(run("\n\n").stdout).toBe("rust=true\ncef=true\n");
+        it("runs every job on empty input", () => {
+            expect(run("").stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
+            expect(run("\n\n").stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
         });
     });
 
@@ -618,10 +647,13 @@ describe("R8 in the merge queue — an entry that changes only documentation and
         const start = yml.indexOf('if [ "${{ github.event_name }}" = "merge_group" ]; then');
         const block = yml.slice(start, yml.indexOf("exit 0", start));
 
-        it("starts from rust=true and cef=true and lowers each only when the classifier says false", () => {
+        it("starts from rust, frontend and cef true and lowers each only when the classifier says false", () => {
             expect(start).toBeGreaterThan(0);
             expect(block).toContain("QUEUE_RUST=true");
             expect(block).toContain("QUEUE_CEF=true");
+            expect(block).toContain("QUEUE_FRONTEND=true");
+            expect(block).toContain("grep -qx 'frontend=false'");
+            expect([...block.matchAll(/QUEUE_FRONTEND=false/g)]).toHaveLength(1);
             expect(block).toContain("grep -qx 'rust=false'");
             expect(block).toContain("grep -qx 'cef=false'");
             expect([...block.matchAll(/QUEUE_RUST=false/g)]).toHaveLength(1);
@@ -633,7 +665,7 @@ describe("R8 in the merge queue — an entry that changes only documentation and
             expect(block).toMatch(/git fetch [^\n]*"\$MG_BASE_SHA" "\$MG_HEAD_SHA"/);
             expect(block).toContain('git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA"');
             expect(block).toContain("ci-classify-changes.mjs --queue");
-            expect(block).toMatch(/else.*the Rust and agentmux-cef Windows checks run [(]R2[)]/s);
+            expect(block).toMatch(/else.*the Rust, frontend and agentmux-cef Windows checks run [(]R2[)]/s);
         });
 
         it("writes the outputs once, after the decision, and keeps everything else the queue set", () => {
@@ -641,7 +673,8 @@ describe("R8 in the merge queue — an entry that changes only documentation and
             expect(block).toContain("rust=%s");
             expect(block).toContain("cef=%s");
             expect(block).toContain('"$QUEUE_CEF"');
-            for (const kept of ["frontend=true", "frontend_build=true", "docs_index=true", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
+            expect(block).toContain('"$QUEUE_FRONTEND" "$QUEUE_FRONTEND"');
+            for (const kept of ["frontend=%s", "frontend_build=%s", "docs_index=true", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
                 expect(block, kept).toContain(kept);
             }
         });
