@@ -179,6 +179,12 @@ pub fn unpassed(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Vec
     rules.iter().filter(|rule| waits(rule)).map(|rule| rule.id.clone()).collect()
 }
 
+/// The first gate at the stage the card is in that has not passed: what a caller is told where no move is left to ask.
+pub fn waiting_at_stage(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<GateBlock> {
+    let stage = stage_of(task);
+    rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
+}
+
 /// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
 pub fn waits_at(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> bool {
     one_gate(task, rule, marks).is_some()

@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::drone::types::DroneDefinition;
 use crate::backend::storage::work_factory::FactoryRecord;
+use crate::backend::storage::work_factory_evidence::GateRun;
 use crate::backend::storage::work_queue::WorkItem;
 use crate::drone::host;
 use crate::drone::versions::graph_hash;
@@ -61,6 +62,22 @@ fn name_in_the_gate(state: &AppState, named: &DroneDefinition) {
         .unwrap();
 }
 
+/// Records that the gate's check started `scope`'s run for `t1`: only such a run's mark counts.
+fn started_by_the_gate(state: &AppState, scope: &ExecutionScope) {
+    let board = state.work_store.work_board_resolve(None, NOW).unwrap();
+    let run = GateRun {
+        run_id: scope.run_id.clone(),
+        board: board.id,
+        gate: "parity".into(),
+        work_id: "t1".into(),
+        drone: crate::backend::factory::plan::drone_name("d1", &scope.graph_hash),
+        hash: String::new(),
+        head_key: String::new(),
+        at: NOW,
+    };
+    state.work_store.factory_gate_run_add(&run, "tester", None).unwrap();
+}
+
 fn add_task(state: &AppState) {
     state
         .work_store
@@ -99,6 +116,7 @@ async fn editing_the_drone_during_a_run_refuses_the_mark() {
     state.id_store.drone_upsert(&first).unwrap();
     name_in_the_gate(&state, &first);
     let started_on_first = run_of(&first);
+    started_by_the_gate(&state, &started_on_first);
     let answer = run(&mark_node(), &started_on_first).await.unwrap();
     assert_eq!((answer["counted"].as_bool(), answer["gate"].as_str()), (Some(true), Some("parity")));
 
@@ -110,7 +128,10 @@ async fn editing_the_drone_during_a_run_refuses_the_mark() {
     name_in_the_gate(&state, &edited);
     let refused = run(&mark_node(), &started_on_first).await.unwrap_err();
     assert!(refused.contains("edited since this run started"), "{refused}");
-    run(&mark_node(), &run_of(&edited)).await.expect("a run of the named version");
+    let mut started_on_edited = run_of(&edited);
+    started_on_edited.run_id = "run-2".into();
+    started_by_the_gate(&state, &started_on_edited);
+    run(&mark_node(), &started_on_edited).await.expect("a run of the named version");
 }
 
 #[tokio::test]

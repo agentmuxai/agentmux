@@ -331,10 +331,7 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     let status = resp.status();
     let reply = resp.text().await.unwrap_or_default();
     if status == reqwest::StatusCode::CONFLICT {
-        anyhow::bail!(
-            "This task is no longer yours, or that attempt number is old. Check it with \
-             Tasks list; claim again if you still want work."
-        );
+        anyhow::bail!(conflict_words(&reply, NOT_YOUR_TASK));
     }
     if !status.is_success() {
         anyhow::bail!("Tasks {segment} failed: HTTP {status} — {}", refusal_words(&reply));
@@ -408,14 +405,7 @@ async fn run_work_heartbeat(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status == reqwest::StatusCode::CONFLICT {
-        // The fence rejected this call. Say so in the terms the agent
-        // can act on, rather than surfacing a raw 409 — the recovery is
-        // always the same: claim again.
-        anyhow::bail!(
-            "This claim is no longer yours — the lease expired and the item was \
-             reclaimed, or another agent holds it now. Claim again with Tasks if you \
-             still want work; do NOT retry with the old attempt number."
-        );
+        anyhow::bail!(conflict_words(&text, CLAIM_LOST));
     }
     if !status.is_success() {
         anyhow::bail!("{name} failed: HTTP {status} — {}", refusal_words(&text));
@@ -951,6 +941,25 @@ fn refusal_words(reply: &str) -> String {
         .ok()
         .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| reply.to_string())
+}
+
+const NOT_YOUR_TASK: &str = "This task is no longer yours, or that attempt number is old. Check it with \
+     Tasks list; claim again if you still want work.";
+
+// The recovery is always the same, so it is said instead of a raw 409.
+const CLAIM_LOST: &str = "This claim is no longer yours — the lease expired and the item was \
+     reclaimed, or another agent holds it now. Claim again with Tasks if you \
+     still want work; do NOT retry with the old attempt number.";
+
+/// What a holder's call says on a 409. A factory gate's (`REFUSED:`) is srv's own words and the claim still stands;
+/// any other means the task is not the agent's, which `lost` says.
+fn conflict_words(reply: &str, lost: &str) -> String {
+    let words = refusal_words(reply);
+    if words.starts_with("REFUSED:") {
+        words
+    } else {
+        lost.to_string()
+    }
 }
 
 /// " Attached: a.png (image), b.webm (recording)." for the files an update or submit carried, else "".

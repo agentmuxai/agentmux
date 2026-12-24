@@ -146,6 +146,9 @@ async fn list_and_get_carry_the_revision_the_owner_and_the_graph() {
     let got = call(&state, "get", json!({ "drone_id": mine.id })).await.unwrap();
     assert_eq!(got["graph"]["nodes"].as_array().unwrap().len(), 1);
     assert_eq!(got["revision"], only["drones"][0]["revision"]);
+    // What a factory gate's `by` names: a refusal and the tool text both send an agent here for it.
+    let named = format!("drone:{}@", mine.id);
+    assert!(got["gate_name"].as_str().is_some_and(|n| n.starts_with(&named) && n.len() > named.len()), "{got}");
     let small = call(&state, "get", json!({ "drone_id": mine.id, "graph": false })).await.unwrap();
     assert!(small.get("graph").is_none());
 }

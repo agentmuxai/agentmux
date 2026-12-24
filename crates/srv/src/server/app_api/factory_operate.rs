@@ -23,7 +23,7 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::storage::work_board::{BoardTask, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
-use crate::backend::factory::hold::{blocking, Move};
+use crate::backend::factory::hold::{blocking, waiting_at_stage, Move};
 pub(super) use crate::backend::factory::hold::waits_at;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_spend::{stage_of, AFTER_RELEASE};
@@ -306,6 +306,13 @@ fn refuse_route(store: &Store, task: &BoardTask, graph: &Value, route: &Route) -
     refuse_gate(store, &moved, graph, mv)
 }
 
+/// Why `advance` leaves a merged card where it is: the gate still waiting there, if one is, or that it releases nothing.
+fn no_release(store: &Store, task: &BoardTask, graph: &Value) -> Result<String, String> {
+    let marks = store.factory_gate_marks(Some(task.card.board_id.as_str()), None).map_err(store_err)?;
+    let waiting = waiting_at_stage(task, &super::factory_gates::rules_of(graph), &marks);
+    Ok(waiting.map_or_else(|| "REFUSED: advance does not release a task".to_string(), |g| format!("REFUSED: {}", g.says())))
+}
+
 fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String> {
     let stage = stage_id(board, source);
     let Some(op) = store.factory_stage_get(&board.id, &stage).map_err(store_err)? else { return Ok(()) };
@@ -483,7 +490,7 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     }
     let seen = store.factory_evidence_rev(&task.item.id).map_err(store_err)?;
     if from == "merged" {
-        return Err("REFUSED: advance does not release a task".into());
+        return Err(no_release(store, &task, &graph)?);
     }
     let factory = store.factory_record_get(&board.id).map_err(store_err)?.is_some();
     let route = route(&task, &board, factory);

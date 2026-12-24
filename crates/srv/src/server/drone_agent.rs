@@ -184,6 +184,7 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             v["kinds"] = json!(kinds(&drone));
             let more = read::describe(state, &drone);
             v["revision"] = more["revision"].clone();
+            v["gate_name"] = more["gate_name"].clone();
             v["enabled_triggers"] = more["enabled_triggers"].clone();
             v["triggers"] = more["triggers"].clone();
             // The whole graph is the point for an author; `graph: false` keeps the answer small.

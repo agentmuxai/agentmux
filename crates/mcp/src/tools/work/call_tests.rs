@@ -567,6 +567,22 @@ async fn a_task_the_agent_cannot_see_is_said_so_with_the_way_out() {
     assert!(err.contains("Tasks list"), "{err}");
 }
 
+/// A factory's gate refuses a finish with a 409 too. The claim still stands, so the agent gets srv's words.
+#[tokio::test]
+async fn a_gates_refusal_of_a_finish_reaches_the_holder_in_its_own_words() {
+    let said = "REFUSED: gate parity is failing. The task stays yours; finish it when the gate has passed";
+    for (tool, args) in [
+        ("WorkSubmit", json!({ "id": "7", "attempt": 1, "result": "done" })),
+        ("WorkComplete", json!({ "id": "7", "attempt": 1, "result": "done" })),
+    ] {
+        let srv = stub_srv("409 Conflict", json!({ "ok": false, "error": said }));
+        let fx = Fixture::new(&srv);
+        let err = call(tool, &args, &fx.cx()).await.expect_err("held at a gate").to_string();
+        assert!(err.contains("gate parity is failing") && err.contains("stays yours"), "{tool}: {err}");
+        assert!(!err.contains("no longer yours"), "{tool}: {err}");
+    }
+}
+
 #[tokio::test]
 async fn a_conflict_means_the_task_is_no_longer_the_agents() {
     for (tool, args, wanted) in [

@@ -144,7 +144,7 @@ fn a_computed_gate_blocks_when_the_task_is_one_the_counts_would_count() {
             ..crate::backend::storage::work_board::WorkCard::default()
         },
     };
-    let block = blocking(&task, &rules, &[]).unwrap();
+    let block = blocking(&task, &rules, &[], Move::Finish).unwrap();
     assert_eq!((block.id.as_str(), block.how, block.who), ("merge-queue", "waiting", "the app computes it"));
 }
 
