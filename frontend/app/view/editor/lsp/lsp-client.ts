@@ -127,12 +127,20 @@ export class LspClient {
                 },
             })) as LspInitializeResult;
 
+            if (this.disposed) return false;
             // Notify `initialized` (no response expected)
             this.notify("initialized", {});
 
             this.setState({ kind: "ready", capabilities: initResult.capabilities });
             return true;
         } catch (e: any) {
+            if (this.disposed) return false;
+            if (e?.code === -32601) {
+                // A server reused by another pane or a reconnect is already initialized: rust-analyzer answers a
+                // second initialize with MethodNotFound. It is ready, and its first handshake already sent `initialized`.
+                this.setState({ kind: "ready", capabilities: {} });
+                return true;
+            }
             this.setState({ kind: "crashed", error: e?.message ?? String(e) });
             return false;
         }
@@ -272,8 +280,11 @@ export class LspClient {
         const message = { jsonrpc: "2.0", id, method, params };
         return new Promise((resolve, reject) => {
             this.pending.set(id, (response) => {
-                if (response.error) reject(new Error(response.error.message));
-                else resolve(response.result);
+                if (response.error) {
+                    const error = new Error(response.error.message) as Error & { code?: number };
+                    error.code = response.error.code;
+                    reject(error);
+                } else resolve(response.result);
             });
             void RpcApi.LspSendCommand(TabRpcClient, {
                 server_id: this.serverId as string,
