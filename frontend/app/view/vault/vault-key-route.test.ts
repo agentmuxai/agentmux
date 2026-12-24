@@ -7,9 +7,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { vaultKey } = vi.hoisted(() => ({ vaultKey: vi.fn(async (_args: Record<string, unknown>) => ({ id: "entry-1" }) as Record<string, unknown>) }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vaultKey } }) }));
 
+import { notifications, setNotifications } from "@/app/store/flash-notifications";
 import { deepSeekKeyRequestIds, declineRequest, refreshVaultRequests, saveDeepSeekKey, vaultRequestAnswerable, vaultRequests } from "./vault-store";
 
 beforeEach(() => {
+    setNotifications([]);
     vaultKey.mockClear();
     vaultKey.mockImplementation(async () => ({ id: "entry-1" }));
 });
@@ -47,5 +49,33 @@ describe("a page with no host", () => {
         expect(vaultKey).toHaveBeenCalledWith({ op: "request" });
         expect(vaultRequests()?.map((r) => r.id)).toEqual(["req-3", "req-4"]);
         expect(deepSeekKeyRequestIds()).toEqual(["req-3", "req-4"]);
+    });
+
+    const unread = () => notifications().filter((n) => n.id === "vault-key-requests-unread");
+
+    it("says a read failed instead of showing that nobody waits, and takes the notice back once one works", async () => {
+        vaultKey.mockImplementation(async () => ({ requests: [request("req-5", "one")] }));
+        await refreshVaultRequests();
+        vaultKey.mockImplementation(async () => {
+            throw new Error("FORBIDDEN: only the person");
+        });
+        await refreshVaultRequests();
+        await refreshVaultRequests();
+        expect(deepSeekKeyRequestIds()).toEqual(["req-5"]);
+        expect(unread()).toHaveLength(1);
+        expect(unread()[0].message).toContain("FORBIDDEN: only the person");
+
+        vaultKey.mockImplementation(async () => ({ requests: [] }));
+        await refreshVaultRequests();
+        expect(unread()).toHaveLength(0);
+        expect(deepSeekKeyRequestIds()).toEqual([]);
+    });
+
+    it("stays quiet on a server from before the command", async () => {
+        vaultKey.mockImplementation(async () => {
+            throw new Error("unknown command: vault.deepseek_key");
+        });
+        await refreshVaultRequests();
+        expect(unread()).toHaveLength(0);
     });
 });

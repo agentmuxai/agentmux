@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The DeepSeek key, from the person's own browser on a Headless instance (task #49948).
+//! The DeepSeek key, from the person's own browser where no desktop host is connected (task #49948).
 //!
 //! Everything the Vault pane does goes through the host (`POST /api/v1/host/vault`, which needs the host's IPC token),
 //! and a Headless install has no host: without this route a person on Headless cannot give a DeepSeek agent its key at
@@ -18,17 +18,25 @@
 //!
 //! It cannot list, read, change or delete an entry, and it cannot create an entry of another kind or label.
 //!
-//! It is a `PersonSession` route: the confirmed browser session's cookie and token, and the page's same-origin word
-//! (`local_session_routes::require_person`). The instance key every agent holds — alone, or beside a good session — is
-//! refused, so no agent can plant or read a key through it.
+//! There are two ways in, with the same three operations and the same limits, and both are the person's alone:
+//!
+//! - the `vault.deepseek_key` command, over the page's own connection, once that connection is proven to be the
+//!   person's window (`RpcContext::operator_only`). This is what a page uses.
+//! - `POST /api/v1/person/vault_key`, a `PersonSession` route: the confirmed browser session's cookie and token, and
+//!   the page's same-origin word (`local_session_routes::require_person`). Kept for a page loaded before the command
+//!   existed; remove it one release after the command first ships.
+//!
+//! The instance key every agent holds — alone, or beside a good session — is refused both ways, so no agent can plant or
+//! read a key through them.
 //!
 //! The key is typed in the person's page and written straight into the Vault. It is never logged, never echoed in an
-//! answer, never put in a transcript or an agent's environment, and srv holds it only for the write: it arrives in
-//! [`KeyBody`], moves into a [`Zeroizing`], and the entry's own parts zeroize themselves when they are dropped
-//! (`vault::seal::Parts`).
+//! answer or an error, and never put in a transcript or an agent's environment. The copies this module holds are wiped:
+//! the key moves into a [`Zeroizing`] as the request is read, and the entry's own parts zeroize themselves when they
+//! are dropped (`vault::seal::Parts`). The buffers it arrived in (the HTTP body, or the connection's parsed call, which
+//! the engine copies for its record) are freed without being wiped.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -36,10 +44,11 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::backend::rpc::engine::WshRpcEngine;
+use crate::backend::rpc_types::{RpcContext, COMMAND_VAULT_DEEPSEEK_KEY};
 use crate::backend::storage::vault::PERSONAL_VAULT;
 use crate::backend::vault::seal::Parts;
 use crate::backend::vault::{self, requests, NewEntry};
@@ -54,24 +63,49 @@ const MAX_BODY_BYTES: usize = 4096;
 /// One write this often, whichever page asks: a retry waits this long, and a page cannot make the Vault write in a loop.
 const MIN_GAP: Duration = Duration::from_secs(2);
 
-/// What a page sends. Nothing else is read.
-#[derive(Deserialize, Default)]
+/// What a page sends. Nothing else is read. It holds the key, so it is deliberately neither `Debug` nor `Serialize`.
+#[derive(Default)]
 struct KeyBody {
     /// `save` (the key), `decline` (the request, no key), or `request` (read the pending request back).
-    #[serde(default)]
     op: String,
-    #[serde(default)]
-    key: String,
-    #[serde(default)]
+    key: Zeroizing<String>,
     request_id: String,
 }
 
-fn no(status: StatusCode, why: &str) -> Response {
-    (status, Json(json!({ "ok": false, "error": why }))).into_response()
+/// Why nothing was done. The words are always fixed: an answer never quotes what was sent.
+type Refusal = (StatusCode, &'static str);
+type Outcome = Result<Value, Refusal>;
+
+const NOT_ACCEPTED: Refusal = (StatusCode::BAD_REQUEST, "not accepted");
+const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "that is more than a key");
+const TOO_SOON: Refusal = (StatusCode::TOO_MANY_REQUESTS, "a moment, then try again");
+
+/// The page's three fields, moved out of the parsed request: the key into [`Zeroizing`] before anything can refuse the
+/// rest. A field left out is empty; `None` for another field, a value that is not text, or no object at all.
+fn read_body(value: Value) -> Option<KeyBody> {
+    let Value::Object(mut fields) = value else { return None };
+    let key = match fields.remove("key") {
+        None => Some(Zeroizing::new(String::new())),
+        Some(Value::String(key)) => Some(Zeroizing::new(key)),
+        Some(_) => None,
+    };
+    let mut text = |name: &str| match fields.remove(name) {
+        None => Some(String::new()),
+        Some(Value::String(text)) => Some(text),
+        Some(_) => None,
+    };
+    let (op, request_id) = (text("op"), text("request_id"));
+    if !fields.is_empty() {
+        return None;
+    }
+    Some(KeyBody { op: op?, key: key?, request_id: request_id? })
 }
 
-fn done(value: Value) -> Response {
-    (StatusCode::OK, Json(json!({ "ok": true, "data": value }))).into_response()
+fn respond(outcome: Outcome) -> Response {
+    match outcome {
+        Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response(),
+        Err((status, why)) => (status, Json(json!({ "ok": false, "error": why }))).into_response(),
+    }
 }
 
 /// The last write taken: one at a time, so a page cannot make the Vault write in a loop.
@@ -108,23 +142,48 @@ pub(crate) async fn handle_person_vault_key(
         return refused;
     }
     if body.len() > MAX_BODY_BYTES {
-        return no(StatusCode::PAYLOAD_TOO_LARGE, "that is more than a key");
+        return respond(Err(TOO_LARGE));
     }
-    let Ok(body) = serde_json::from_slice::<KeyBody>(&body) else {
-        return no(StatusCode::BAD_REQUEST, "not accepted");
+    let Some(body) = serde_json::from_slice::<Value>(&body).ok().and_then(read_body) else {
+        return respond(Err(NOT_ACCEPTED));
     };
+    respond(act(&state, body).await)
+}
+
+/// The `vault.deepseek_key` command, on one connection: the person's window only, asked at every call.
+pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    // The request is taken as raw JSON and read here: a typed request's parse error would quote a wrongly typed value.
+    engine.register_typed(COMMAND_VAULT_DEEPSEEK_KEY, move |data: Value, ctx: RpcContext| {
+        let state = state.clone();
+        async move {
+            ctx.operator_only("only the person gives an agent's key, or declines to")?;
+            over_the_connection(&state, data).await.map_err(|(_, why)| why.to_string())
+        }
+    });
+}
+
+async fn over_the_connection(state: &AppState, data: Value) -> Outcome {
+    let body = read_body(data).ok_or(NOT_ACCEPTED)?;
+    if body.op.len() + body.key.len() + body.request_id.len() > MAX_BODY_BYTES {
+        return Err(TOO_LARGE);
+    }
+    act(state, body).await
+}
+
+async fn act(state: &AppState, body: KeyBody) -> Outcome {
     match body.op.as_str() {
-        "save" | "" => save(&state, body).await,
-        "decline" => decline(&state, &body.request_id),
+        "save" | "" => save(state, body).await,
+        "decline" => decline(state, &body.request_id),
         "request" => pending_answer(),
-        _ => no(StatusCode::BAD_REQUEST, "not accepted"),
+        _ => Err(NOT_ACCEPTED),
     }
 }
 
 /// The answer of the `request` op: every DeepSeek key request still waiting, one per agent (a request is deduplicated
 /// per agent, so two agents waiting for a key are two records), or none.
-fn pending_answer() -> Response {
-    done(json!({ "requests": pending_key_requests() }))
+fn pending_answer() -> Outcome {
+    Ok(json!({ "requests": pending_key_requests() }))
 }
 
 /// The agent's request this route may answer: the DeepSeek key's, and no other.
@@ -157,36 +216,34 @@ fn entry_from(key: &str) -> Option<NewEntry> {
 }
 
 /// `Ok(())` when the request the body names is the one this route may answer: an agent's request for the DeepSeek key.
-fn request_ok(request_id: &str) -> Result<(), Response> {
+fn request_ok(request_id: &str) -> Result<(), Refusal> {
     if request_id.is_empty() {
         return Ok(());
     }
     match requests::requests().get(request_id) {
-        None => Err(no(StatusCode::NOT_FOUND, "that request is not waiting")),
-        Some(request) if !is_the_key_request(&request) => Err(no(StatusCode::CONFLICT, "this request needs the AgentMux desktop app")),
+        None => Err((StatusCode::NOT_FOUND, "that request is not waiting")),
+        Some(request) if !is_the_key_request(&request) => Err((StatusCode::CONFLICT, "this request needs the AgentMux desktop app")),
         Some(_) => Ok(()),
     }
 }
 
 /// The key into the Vault, and the agent's request answered when one is named.
-async fn save(state: &AppState, body: KeyBody) -> Response {
+async fn save(state: &AppState, body: KeyBody) -> Outcome {
     let KeyBody { key, request_id, .. } = body;
-    let key = Zeroizing::new(key);
-    if let Err(refused) = request_ok(&request_id) {
-        return refused;
-    }
-    let Some(entry) = entry_from(key.as_str()) else {
-        return no(StatusCode::BAD_REQUEST, "a key is one line of at most 512 characters");
-    };
+    request_ok(&request_id)?;
+    let entry = entry_from(key.as_str()).ok_or((StatusCode::BAD_REQUEST, "a key is one line of at most 512 characters"))?;
     if too_soon() {
-        return no(StatusCode::TOO_MANY_REQUESTS, "a moment, then try again");
+        return Err(TOO_SOON);
     }
     let store = state.identity_store.clone();
     let written = tokio::task::spawn_blocking(move || vault::create_in(&store, entry, PERSONAL_VAULT)).await;
     let id = match written {
         Ok(Ok(id)) => id,
-        Ok(Err(why)) => return no(StatusCode::CONFLICT, &why),
-        Err(e) => return no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        Ok(Err(why)) => {
+            tracing::warn!(error = %why, "vault: the key from the person's page was not saved");
+            return Err((StatusCode::CONFLICT, "the Vault could not save the key"));
+        }
+        Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "the Vault could not save the key")),
     };
     if !request_id.is_empty() {
         if let Some(request) = requests::requests().get(&request_id) {
@@ -195,26 +252,24 @@ async fn save(state: &AppState, body: KeyBody) -> Response {
         requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
     }
     crate::server::vault_handlers::publish(state);
-    done(json!({ "id": id }))
+    Ok(json!({ "id": id }))
 }
 
 /// The agent's request answered, with no key.
-fn decline(state: &AppState, request_id: &str) -> Response {
+fn decline(state: &AppState, request_id: &str) -> Outcome {
     if request_id.is_empty() {
-        return no(StatusCode::BAD_REQUEST, "which request?");
+        return Err((StatusCode::BAD_REQUEST, "which request?"));
     }
-    if let Err(refused) = request_ok(request_id) {
-        return refused;
-    }
+    request_ok(request_id)?;
     if too_soon() {
-        return no(StatusCode::TOO_MANY_REQUESTS, "a moment, then try again");
+        return Err(TOO_SOON);
     }
     if let Some(request) = requests::requests().get(request_id) {
         vault::record(&state.identity_store, "", &request.label, vault::PERSON, "declined a request", &request.agent, "declined");
     }
     requests::requests().answer(request_id, requests::Answer::Declined);
     crate::server::vault_handlers::publish(state);
-    done(json!({ "declined": true }))
+    Ok(json!({ "declined": true }))
 }
 
 #[cfg(test)]

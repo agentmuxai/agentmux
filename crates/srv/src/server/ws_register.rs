@@ -1171,6 +1171,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // — docs/specs/SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §3.3).
     super::notify_handlers::register_notify_handlers(engine, &state, conn_id.to_string());
 
+    // vault.deepseek_key: the DeepSeek key from a page with no host, the person's alone.
+    super::vault_person_key::register(engine, &state);
+
     // operator.challenge: this connection's first step in proving it is the AgentMux window.
     super::operator_proof::register_challenge(engine);
 }

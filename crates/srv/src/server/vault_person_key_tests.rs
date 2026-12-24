@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::*;
 
@@ -16,10 +18,11 @@ fn state() -> AppState {
 }
 
 fn body(key: &str, request_id: &str) -> KeyBody {
-    KeyBody { op: "save".to_string(), key: key.to_string(), request_id: request_id.to_string() }
+    KeyBody { op: "save".to_string(), key: Zeroizing::new(key.to_string()), request_id: request_id.to_string() }
 }
 
-async fn said(response: Response) -> (StatusCode, Value) {
+async fn said(outcome: Outcome) -> (StatusCode, Value) {
+    let response = respond(outcome);
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap_or_default();
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
@@ -131,4 +134,165 @@ async fn a_refused_key_never_takes_the_writes_slot_and_two_writes_wait_for_each_
     assert_eq!(second, StatusCode::TOO_MANY_REQUESTS, "{answer}");
     *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
     GATE_ENABLED.store(false, Ordering::Relaxed);
+}
+
+// ---- The command, over the page's connection ----
+
+use crate::backend::rpc_types::RpcMessage;
+
+/// A connection with the command on it, as a page's has.
+struct Page {
+    engine: Arc<WshRpcEngine>,
+    rx: tokio::sync::mpsc::UnboundedReceiver<RpcMessage>,
+}
+
+fn page(state: &AppState) -> Page {
+    let (engine, rx) = WshRpcEngine::new();
+    register(&engine, state);
+    Page { engine, rx }
+}
+
+impl Page {
+    fn proven(state: &AppState) -> Page {
+        let page = page(state);
+        assert!(page.engine.mark_operator_proven_for("person", now_secs() + 300));
+        page
+    }
+
+    /// The call's answer, and the Audit lines it left as text.
+    async fn call(&mut self, data: Value) -> (Result<Value, String>, String) {
+        let reqid = format!("req-{}", uuid::Uuid::new_v4());
+        self.engine.handle_message(RpcMessage {
+            command: "vault.deepseek_key".to_string(),
+            reqid: reqid.clone(),
+            data: Some(data),
+            ..Default::default()
+        });
+        let resp = tokio::time::timeout(Duration::from_secs(10), self.rx.recv()).await.unwrap().unwrap();
+        let rows: Vec<_> = crate::backend::reactive::get_global_handler()
+            .get_audit_log(usize::MAX)
+            .into_iter()
+            .filter(|row| row.request_id == reqid)
+            .collect();
+        let answer = if resp.error.is_empty() { Ok(resp.data.unwrap_or_default()) } else { Err(resp.error) };
+        (answer, serde_json::to_string(&rows).unwrap())
+    }
+}
+
+fn now_secs() -> u64 {
+    agentmux_common::time::now_secs_u64()
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Log;
+    fn make_writer(&'a self) -> Log {
+        self.clone()
+    }
+}
+
+#[tokio::test]
+async fn only_the_persons_own_window_may_call_the_command() {
+    let state = state();
+    let request = ask("test-key-agent-command-refused", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-command-refused");
+    let before = labels(&state).len();
+
+    let unproven = page(&state);
+    let agent = page(&state);
+    agent.engine.set_rpc_context(RpcContext { agent_id: "AgentX".to_string(), ..Default::default() });
+    assert!(!agent.engine.mark_operator_proven_for("person", now_secs() + 300), "a registered agent is never proven");
+    let lapsed = page(&state);
+    assert!(lapsed.engine.mark_operator_proven_for("person", now_secs() - 1));
+    // What a sign-out does to a connection that was proven.
+    let signed_out = Page::proven(&state);
+    signed_out.engine.clear_operator_proof();
+
+    for (who, mut page) in [("unproven", unproven), ("agent", agent), ("lease over", lapsed), ("signed out", signed_out)] {
+        for data in [json!({ "op": "save", "key": KEY }), json!({ "op": "decline", "request_id": request }), json!({ "op": "request" })] {
+            let (answer, rows) = page.call(data).await;
+            let why = answer.expect_err(who);
+            assert!(why.starts_with("FORBIDDEN"), "{who}: {why}");
+            assert!(!why.contains("sk-deepseek") && !rows.contains("sk-deepseek"), "{who}: {why} {rows}");
+        }
+    }
+    assert_eq!(labels(&state).len(), before, "nothing was written");
+    assert!(requests::requests().get(&request).is_some(), "the request still waits");
+    requests::requests().answer(&request, requests::Answer::Declined);
+}
+
+#[tokio::test]
+async fn the_persons_window_saves_and_declines_and_the_audit_names_the_operation_and_request_only() {
+    let state = state();
+    let mut page = Page::proven(&state);
+    let save_id = uuid::Uuid::new_v4().to_string();
+    let decline_id = uuid::Uuid::new_v4().to_string();
+    ask("test-key-agent-command-save", "api-key", crate::backend::dsh_balance::KEY_LABEL, &save_id);
+    ask("test-key-agent-command-decline", "api-key", crate::backend::dsh_balance::KEY_LABEL, &decline_id);
+
+    let (answer, rows) = page.call(json!({ "op": "request" })).await;
+    let listed = answer.expect("the waiting requests");
+    assert!(listed["requests"].as_array().unwrap().iter().any(|r| r["id"] == json!(save_id)), "{listed}");
+    assert_eq!(rows, "[]", "a read leaves no Audit line");
+
+    let (answer, rows) = page.call(json!({ "op": "save", "key": KEY, "request_id": save_id })).await;
+    let saved = answer.expect("saved");
+    assert!(saved["id"].as_str().is_some_and(|id| !id.is_empty()), "{saved}");
+    assert!(requests::requests().get(&save_id).is_none(), "the agent's request is answered");
+    assert!(rows.contains(&format!("op=save request={save_id}")), "{rows}");
+    assert!(!saved.to_string().contains("sk-deepseek") && !rows.contains("sk-deepseek"), "{saved} {rows}");
+
+    let (answer, rows) = page.call(json!({ "op": "decline", "request_id": decline_id })).await;
+    assert_eq!(answer.expect("declined")["declined"], json!(true));
+    assert!(rows.contains(&format!("op=decline request={decline_id}")), "{rows}");
+    assert!(requests::requests().get(&decline_id).is_none());
+}
+
+#[tokio::test]
+async fn a_key_sent_in_the_wrong_field_or_shape_is_never_quoted_or_recorded() {
+    let state = state();
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).with_max_level(tracing::Level::TRACE).finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut page = Page::proven(&state);
+    let before = labels(&state).len();
+    let too_long = KEY.repeat(40);
+    let too_big = KEY.repeat(200);
+    let wrong = [
+        json!(KEY),
+        json!([KEY]),
+        json!({ KEY: "x" }),
+        json!({ "op": KEY }),
+        json!({ "op": { "x": KEY } }),
+        json!({ "op": "save", "key": [KEY] }),
+        json!({ "op": "save", "key": { "value": KEY } }),
+        json!({ "request_id": [KEY] }),
+        json!({ "op": "decline", "request_id": KEY }),
+        json!({ "op": "save", "key": KEY, "request_id": KEY }),
+        json!({ "op": "save", "key": KEY, "extra": KEY }),
+        json!({ "id": KEY, "name": KEY, "agent_id": KEY, "block_id": KEY, "path": KEY }),
+        json!({ "op": "save", "key": too_long }),
+        json!({ "op": "save", "key": too_big }),
+    ];
+    for data in wrong {
+        let shown = data.to_string().chars().take(60).collect::<String>();
+        let (answer, rows) = page.call(data).await;
+        let why = answer.expect_err(&shown);
+        assert!(!why.contains("sk-deepseek"), "{shown}: {why}");
+        assert!(!rows.contains("sk-deepseek"), "{shown}: {rows}");
+    }
+    assert_eq!(labels(&state).len(), before, "nothing was written");
+    let logged = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
+    assert!(!logged.contains("sk-deepseek"), "{logged}");
 }

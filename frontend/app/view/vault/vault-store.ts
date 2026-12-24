@@ -10,6 +10,7 @@
 import { createRoot, createSignal } from "solid-js";
 
 import { getApi } from "@/util/app-api";
+import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -236,14 +237,48 @@ export const dismissProposal = (id: string, field: string, at: number) => thenRe
 /** One entry's changes by agents, the ones marked seen too: what its History offers to undo. */
 export const loadEntryChanges = (id: string) => call<{ changes: AgentChange[] }>("agent_changes", { id, include_seen: true }).then((r) => r.changes);
 
+/** `vault.deepseek_key`'s answer: the new entry, the request declined, or the requests waiting. */
+export interface DeepSeekKeyAnswer {
+    id?: string;
+    declined?: boolean;
+    requests?: VaultRequest[];
+}
+
+/** The one notice that says the waiting key requests could not be read. */
+const KEY_REQUESTS_UNREAD = "vault-key-requests-unread";
+
+/** A page with no host reads back the requests it may answer. A read that fails is not "nobody is waiting": what was
+ *  read before stays, and the person is told. A server from before the command has nothing to answer with, and says so
+ *  only in the console. */
+async function refreshKeyRequests(): Promise<void> {
+    let waiting: VaultRequest[];
+    try {
+        waiting = await readDeepSeekKeyRequests();
+    } catch (e) {
+        console.log("vault: could not read the waiting key requests", e);
+        if (!errorText(e).includes("unknown command")) {
+            pushNotification({
+                id: KEY_REQUESTS_UNREAD,
+                icon: "fa-triangle-exclamation",
+                title: "Couldn't check for a key request",
+                message: `An agent may be waiting for a DeepSeek API key. ${errorText(e)}`,
+                timestamp: new Date().toISOString(),
+                type: "warning",
+            });
+        }
+        return;
+    }
+    removeNotificationById(KEY_REQUESTS_UNREAD);
+    store.setRequests(waiting);
+    store.setAnswerable(waiting.map((r) => r.id));
+}
+
 /** Only the agents' requests: needs no keychain read. */
 export async function refreshVaultRequests(): Promise<void> {
     if (!vaultAvailable()) {
         // A page with no host cannot read the whole list, and would not be able to answer most of it: it reads back the
         // requests it may answer, so one already waiting when the page loads still gets its card.
-        const waiting = await readDeepSeekKeyRequests().catch(() => []);
-        store.setRequests(waiting);
-        store.setAnswerable(waiting.map((r) => r.id));
+        await refreshKeyRequests();
         return;
     }
     try {
