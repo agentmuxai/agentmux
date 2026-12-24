@@ -526,6 +526,17 @@ async fn a_draft_replying_in_a_thread_gets_the_threads_headers() {
 }
 
 #[tokio::test]
+async fn a_new_mails_thread_that_holds_only_its_draft_is_not_replied_to() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let alone = json!({ "messages": [{ "labelIds": ["DRAFT"], "payload": { "headers": [{ "name": "Message-ID", "value": "<unsent@mail.example>" }] } }] });
+    let google = StubGoogle::new(vec![(200, alone), (200, json!({ "id": "r-alone", "message": { "id": "m1", "threadId": "t1" } }))]);
+    run(&w, &google, &Person::says(Answer::No), "create_draft", json!({ "thread_id": "t1", "to": ["a@example.com"], "body": "Noon" })).await.unwrap();
+    let raw = google.seen()[1].0.body.as_ref().unwrap().pointer("/message/raw").and_then(|v| v.as_str()).unwrap().to_string();
+    let mail = String::from_utf8(base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(raw).unwrap()).unwrap();
+    assert!(!mail.contains("In-Reply-To:") && !mail.contains("References:"), "{mail}");
+}
+
+#[tokio::test]
 async fn only_calls_that_put_a_question_to_the_person_count_toward_the_hourly_limit() {
     let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
     let now = chrono::Utc::now().timestamp_millis();

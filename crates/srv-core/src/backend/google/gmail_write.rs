@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::gmail::{attachments, body_text, get, header, html_alternative, id_arg, line, s, tidy, url_of, GmailArgs};
-use super::gmail_thread::ThreadNote;
+use super::gmail_thread::{is_draft, ThreadNote};
 use super::{clip, GoogleRequest};
 
 /// The write actions, in the order the tool lists them.
@@ -198,10 +198,16 @@ fn message_id(v: &str) -> Option<String> {
     (v.len() >= 3 && v.len() <= 998 && v.starts_with('<') && v.ends_with('>') && !v.chars().any(|c| c.is_control() || c.is_whitespace())).then(|| v.to_string())
 }
 
-/// The reply headers for an answer to the last message of `thread` (Google's `threads.get`, format
-/// metadata); `None` when it has no usable `Message-ID`.
+/// Whether every message of `thread` is an unsent draft, as in a new mail's own thread: there is
+/// nothing to reply to.
+pub fn only_drafts(thread: &Value) -> bool {
+    thread.get("messages").and_then(Value::as_array).is_some_and(|m| !m.is_empty() && m.iter().all(is_draft))
+}
+
+/// The reply headers for an answer to the last mail of `thread` (Google's `threads.get`, format
+/// metadata); `None` when it has no usable `Message-ID`. Unsent drafts are not mails.
 pub fn reply_of(thread: &Value) -> Option<Reply> {
-    let last = thread.get("messages").and_then(Value::as_array)?.last()?;
+    let last = thread.get("messages").and_then(Value::as_array)?.iter().rfind(|m| !is_draft(m))?;
     let p = last.get("payload")?;
     let id = message_id(header(p, "Message-ID"))?;
     // The thread's references, then this message: the last few, so the header stays short.

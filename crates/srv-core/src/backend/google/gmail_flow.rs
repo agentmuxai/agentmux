@@ -116,7 +116,11 @@ async fn write_with<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets, A: Approver>(
             let reply = match thread {
                 Some(t) => {
                     let headers = send(deps, access, &write::reply_fetch_plan(t)?).await?.body;
-                    Some(write::reply_of(&headers).ok_or("that thread's last message has no Message-ID to reply to")?)
+                    if write::only_drafts(&headers) {
+                        None
+                    } else {
+                        Some(write::reply_of(&headers).ok_or("that thread's last message has no Message-ID to reply to")?)
+                    }
                 }
                 None => None,
             };
