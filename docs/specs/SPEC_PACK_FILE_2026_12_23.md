@@ -1,6 +1,6 @@
 # The pack file: read, check, sign and install
 
-**Status:** proposed — nothing has shipped yet. The first version checks and signs a pack, and installs a pack of widgets from a folder.
+**Status:** active — checking, signing, and installing a pack of widgets from a folder ship in the change that adds this file, on the widget packages of #8944 and #8949. Not built: installing a pack's skills and Factory plan, and fetching a pack.
 
 ## 1. What a pack is
 
