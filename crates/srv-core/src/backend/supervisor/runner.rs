@@ -11,6 +11,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::agents::failure::FailureClass;
 use crate::ambient::call::CliTarget;
 use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
 use crate::backend::local_models::LocalModel;
@@ -218,9 +219,9 @@ fn has_own_sign_in(block: &Block) -> bool {
         && crate::backend::container::container_of_meta(&block.meta).is_none()
 }
 
-/// Whether the sign-in `block`'s turns run on failed when a judge call last used it ([`note_failure`]).
-pub(super) fn own_sign_in_failed(block: &Block) -> bool {
-    has_own_sign_in(block) && sign_in_failed(&sign_in_key(&block.meta))
+/// Why the sign-in `block`'s turns run on could not be used when a judge call last tried it ([`note_failure`]).
+pub(super) fn own_sign_in_failure(block: &Block) -> Option<Unusable> {
+    has_own_sign_in(block).then(|| sign_in_failure(&sign_in_key(&block.meta))).flatten()
 }
 
 /// Whether the pane's own Claude account is out of quota or signed out, so a call on it would only be refused.
@@ -234,34 +235,87 @@ fn cli_target(cli: CliTarget, account: String, meta: &MetaMapType) -> JudgeTarge
     JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model, account, sign_in, account_id }
 }
 
-/// How long a sign-in that failed is left alone: long enough not to fail every look, short enough to be tried again once
-/// the person has signed in.
+/// How long a sign-in that failed is left alone: long enough not to fail every look, short enough to be tried again when
+/// nothing says it works before then ([`sign_in_confirmed`], [`turn_finished`]).
 const FAILED_SIGN_IN_MS: u64 = 30 * 60 * 1000;
 
-/// The sign-ins that failed, by config folder, and until when each is left alone.
-static FAILED_SIGN_INS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+/// What a judge call said is wrong with a sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unusable {
+    /// The CLI no longer takes it.
+    SignIn,
+    /// Its account is at a usage limit.
+    Limit,
+}
+
+/// A sign-in that failed, and until when it is left alone.
+struct FailedSignIn {
+    /// Its config folder.
+    key: String,
+    /// The Connectors account of the pane it failed on; empty when that recorded none.
+    account_id: String,
+    until_ms: u64,
+    why: Unusable,
+}
+
+static FAILED_SIGN_INS: std::sync::Mutex<Vec<FailedSignIn>> = std::sync::Mutex::new(Vec::new());
+
+fn failed_sign_ins() -> std::sync::MutexGuard<'static, Vec<FailedSignIn>> {
+    FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn sign_in_key(meta: &MetaMapType) -> String {
     crate::backend::blockcontroller::cmd_env_of(meta).remove("CLAUDE_CONFIG_DIR").unwrap_or_default()
 }
 
-fn sign_in_failed(key: &str) -> bool {
+fn sign_in_failure(key: &str) -> Option<Unusable> {
     let now = agentmux_common::time::now_ms_u64();
-    FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, until)| k == key && *until > now)
+    failed_sign_ins().iter().find(|f| f.key == key && f.until_ms > now).map(|f| f.why)
 }
 
-/// A judge call failed: when the CLI said its sign-in no longer works, that sign-in is left alone for a while.
+fn sign_in_failed(key: &str) -> bool {
+    sign_in_failure(key).is_some()
+}
+
+/// A judge call failed: when the CLI said its sign-in no longer works, or that its account is at a usage limit, that
+/// sign-in is left alone for a while.
 pub fn note_failure(target: &JudgeTarget, why: &str) {
     const SAYS_SIGN_IN: [&str; 5] = ["failed to authenticate", "oauth session expired", "oauth token has expired", "please run /login", "authentication_error"];
-    let why = why.to_ascii_lowercase();
-    if !matches!(target.ask, Ask::Cli(_)) || !SAYS_SIGN_IN.iter().any(|s| why.contains(s)) {
+    // A retry that a daily cap or the hourly budget refused says nothing about the sign-in.
+    if !matches!(target.ask, Ask::Cli(_)) || super::caps::is_refusal(why) {
         return;
     }
+    // The limit first: a refusal for a plan's quota can come worded as a sign-in failure.
+    let said = why.to_ascii_lowercase();
+    let unusable = if crate::agents::failure::classify(None, None, why, None).code == FailureClass::UsageLimit {
+        Unusable::Limit
+    } else if SAYS_SIGN_IN.iter().any(|s| said.contains(s)) {
+        Unusable::SignIn
+    } else {
+        return;
+    };
     let now = agentmux_common::time::now_ms_u64();
-    let mut failed = FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
-    failed.retain(|(key, until)| *until > now && key != &target.sign_in);
-    failed.push((target.sign_in.clone(), now + FAILED_SIGN_IN_MS));
-    tracing::warn!(account = %target.account, "supervisor: a judge sign-in failed; it is left alone for a while");
+    let mut failed = failed_sign_ins();
+    failed.retain(|f| f.until_ms > now && f.key != target.sign_in);
+    failed.push(FailedSignIn { key: target.sign_in.clone(), account_id: target.account_id.clone(), until_ms: now + FAILED_SIGN_IN_MS, why: unusable });
+    tracing::warn!(account = %target.account, why = ?unusable, "supervisor: a judge sign-in failed; it is left alone for a while");
+}
+
+/// `account_id` was just proven good (a sign-in completed, or a check of it passed): its sign-ins are tried again.
+pub fn sign_in_confirmed(account_id: &str) {
+    if !account_id.is_empty() {
+        failed_sign_ins().retain(|f| f.account_id != account_id);
+    }
+}
+
+/// A turn of `block`'s finished. Unless a sign-in or usage-limit failure is stored for it, the sign-in it ran on works.
+pub(super) fn turn_finished(block: &Block) {
+    use FailureClass::{AccountRefused, Auth, UsageLimit};
+    let refused = crate::backend::agent_state::failure_of_block(block).is_some_and(|f| matches!(f.code, Auth | AccountRefused | UsageLimit));
+    if has_own_sign_in(block) && !refused {
+        let key = sign_in_key(&block.meta);
+        failed_sign_ins().retain(|f| f.key != key);
+    }
 }
 
 /// Another signed-in Claude agent's sign-in on this computer (never `exclude`'s own pane), when there is one.

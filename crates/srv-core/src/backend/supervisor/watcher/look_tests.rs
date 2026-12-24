@@ -18,9 +18,10 @@ use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::settings::{self, SupervisorSettings};
 use crate::backend::supervisor::policy::{Action, TurnFacts};
+use crate::backend::supervisor::send_gate;
 use crate::backend::supervisor::{runner, SupervisorAction, SupervisorMode, SupervisorState, SupervisorStatus, Verdict, META_MODE, META_STATE};
 
-use super::super::{for_test, Supervisor};
+use super::super::{for_test, Delivery, Supervisor};
 
 /// A Claude pane in Steady that has just answered, with the Supervisor on and ten minutes of quiet before it is judged.
 fn answered(agent: &str) -> (Arc<Store>, Arc<Supervisor>, String) {
@@ -235,11 +236,20 @@ async fn a_look_armed_for_one_agent_does_not_run_on_the_next() {
 #[tokio::test]
 async fn a_continuation_being_prepared_is_dropped_when_the_agent_leaves() {
     let (store, sup, pane) = answered("agent-look-left-mid-send");
-    turn_ends(&sup, &pane).await;
-    sup.start_delivery_for_test(&pane);
-    assert!(sup.delivery_wanted(&pane));
-    hand_over(&store, &pane, "agent-look-left-mid-send");
-    assert!(!sup.delivery_wanted(&pane), "a new session is not the run it was decided in");
+    for outcome in [send_gate::NO_LONGER_WANTED, "the agent isn't running"] {
+        turn_ends(&sup, &pane).await;
+        sup.start_delivery_for_test(&pane);
+        assert!(sup.delivery_wanted(&pane));
+        let read = store.get::<Block>(&pane).unwrap().unwrap();
+        let mut run = state(&store, &pane);
+        let at = generation(&sup, &pane);
+        hand_over(&store, &pane, "agent-look-left-mid-send");
+        assert!(!sup.delivery_wanted(&pane), "a new session is not the run it was decided in");
+        // And what comes back from the delivery writes nothing of that run.
+        let came_to = sup.after_delivery(&pane, at, &mut run, Some(&read), 0, Err(outcome.to_string()));
+        assert!(matches!(came_to, Delivery::Dropped), "{outcome}");
+        assert!(!has_state(&store, &pane), "{outcome}");
+    }
 }
 
 /// Conclude a "continue" verdict on the pane, as a judge's answer would.
@@ -262,17 +272,67 @@ async fn continue_it(sup: &Arc<Supervisor>, pane: &str) {
     sup.conclude(pane, generation, &mut state, action, Some(Verdict::Continue), "", &facts, SupervisorMode::Steady, false, None).await;
 }
 
-#[tokio::test]
-async fn nothing_is_sent_to_an_agent_whose_own_sign_in_just_failed() {
-    let (store, sup, pane) = answered("agent-look-dead-sign-in");
-    set_meta(&store, &pane, &[("cmd", json!("claude")), ("cmd:env", json!({ "CLAUDE_CONFIG_DIR": format!("look-tests-{pane}") }))]);
+/// The pane on a Claude sign-in of its own, which a judge call has just found unusable, saying `said`.
+async fn judged_on_a_sign_in_that_says(agent: &str, said: &str) -> (Arc<Store>, Arc<Supervisor>, String) {
+    let (store, sup, pane) = answered(agent);
+    let env = json!({ "CLAUDE_CONFIG_DIR": format!("look-tests-{pane}") });
+    set_meta(&store, &pane, &[("cmd", json!("claude")), ("cmd:env", env), ("agent:run_account", json!(format!("acct-{pane}")))]);
     let block = store.get::<Block>(&pane).unwrap().unwrap();
     let target = runner::target_for(&store, &block).await.ok().expect("its own sign-in");
-    runner::note_failure(&target, "Failed to authenticate: OAuth session expired");
+    runner::note_failure(&target, said);
+    (store, sup, pane)
+}
+
+const DEAD: &str = "Failed to authenticate: OAuth session expired";
+
+#[tokio::test]
+async fn nothing_is_sent_to_an_agent_whose_own_sign_in_just_failed() {
+    let (store, sup, pane) = judged_on_a_sign_in_that_says("agent-look-dead-sign-in", DEAD).await;
     continue_it(&sup, &pane).await;
     let state = state(&store, &pane);
     assert_eq!(state.status, SupervisorStatus::Paused);
     assert!(state.reason.contains("sign-in did not work"), "{}", state.reason);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_an_agent_whose_account_the_judge_found_at_its_limit() {
+    let (store, sup, pane) = judged_on_a_sign_in_that_says("agent-look-shared-limit", "You've hit your limit").await;
+    continue_it(&sup, &pane).await;
+    let state = state(&store, &pane);
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert!(state.reason.contains("usage limit"), "{}", state.reason);
+}
+
+#[tokio::test]
+async fn a_refusal_by_the_supervisors_own_caps_says_nothing_about_a_sign_in() {
+    let said = "Daily limit reached: this agent has used 1 judge calls today (the cap is 1).";
+    let (store, sup, pane) = judged_on_a_sign_in_that_says("agent-look-own-cap", said).await;
+    continue_it(&sup, &pane).await;
+    let reason = state(&store, &pane).reason;
+    assert!(!reason.contains("when the judge used it") && !reason.contains("Sign it in again"), "{reason}");
+}
+
+/// A sign-in that is confirmed, or a turn on it that ends without a sign-in error, is tried again at once.
+#[tokio::test]
+async fn a_failed_sign_in_is_forgotten_when_it_is_shown_to_work() {
+    for proof in ["a confirmed sign-in", "a turn that worked"] {
+        let (store, sup, pane) = judged_on_a_sign_in_that_says("agent-look-signed-in-again", DEAD).await;
+        match proof {
+            "a confirmed sign-in" => runner::sign_in_confirmed(&format!("acct-{pane}")),
+            _ => sup.turn_finished(&pane),
+        }
+        continue_it(&sup, &pane).await;
+        let reason = state(&store, &pane).reason;
+        assert!(!reason.contains("sign-in did not work"), "{proof}: {reason}");
+    }
+    // A turn that ended refused shows nothing of the kind.
+    let (store, sup, pane) = judged_on_a_sign_in_that_says("agent-look-still-out", DEAD).await;
+    set_meta(&store, &pane, &[(crate::backend::blockcontroller::core::META_LAST_FAILURE, json!({"code": "auth", "title": "t", "detail": "", "retryable": false}))]);
+    sup.turn_finished(&pane);
+    set_meta(&store, &pane, &[(crate::backend::blockcontroller::core::META_LAST_FAILURE, serde_json::Value::Null)]);
+    continue_it(&sup, &pane).await;
+    let reason = state(&store, &pane).reason;
+    assert!(reason.contains("sign-in did not work"), "{reason}");
 }
 
 #[tokio::test]

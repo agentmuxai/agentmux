@@ -122,7 +122,15 @@ pub fn carried_settings(pane: &MetaMapType, write: &MetaMapType) -> MetaMapType 
         }
         return also;
     };
-    let Some(owner) = on_pane.or_else(|| named(pane, META_FOR)) else { return also };
+    let Some(owner) = on_pane.or_else(|| named(pane, META_FOR)) else {
+        // Left there by a version that kept no mark: whose they are is unknown, so they are not this one's.
+        for key in [super::META_MODE, super::META_STATE, META_SET_BY, META_MUTE, META_LIMITS] {
+            if pane.contains_key(key) && !write.contains_key(key) {
+                also.insert(key.to_string(), Value::Null);
+            }
+        }
+        return also;
+    };
     if owner != arriving {
         for key in [super::META_MODE, super::META_STATE, META_SET_BY, META_MUTE, META_LIMITS] {
             also.insert(key.to_string(), Value::Null);
@@ -349,6 +357,8 @@ mod tests {
         assert!(carried_settings(&pane, &of(&[("term:zoom", json!(1.2))])).is_empty());
         assert!(carried_settings(&MetaMapType::new(), &of(&[("agentId", json!("b"))])).is_empty(), "an unused pane");
         assert!(carried_settings(&left, &of(&[("agentId", Value::Null)])).is_empty(), "leaving the picker keeps the mark");
+        let unmarked = of(&[(super::super::META_MODE, json!("off"))]);
+        assert_eq!(carried_settings(&unmarked, &of(&[("agentId", json!("b"))])).get(super::super::META_MODE), Some(&Value::Null), "nobody's");
     }
 
     #[test]

@@ -135,6 +135,15 @@ fn wanted_stopped(block: &Block) -> bool {
 /// Bound on the turn ends remembered to handle each once.
 const SEEN_MAX: usize = 1024;
 
+/// What handing a continuation over came to (`Supervisor::after_delivery`).
+enum Delivery {
+    Sent,
+    /// It could not be delivered, and the pane says why.
+    Failed(String),
+    /// Nothing more is written about it.
+    Dropped,
+}
+
 pub struct Supervisor {
     mstore: Arc<Store>,
     filestore: Arc<FileStore>,
@@ -250,6 +259,9 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
                 continue;
             }
             let supervisor_cancelled = sup.stuck.ended(&end);
+            if end.completed {
+                sup.turn_finished(&end.block_id);
+            }
             if !hidden_turn(&end.block_id, end.trigger) {
                 sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
             }
@@ -856,18 +868,16 @@ impl Supervisor {
                     };
                     let text = message::continuation(mode, *n, facts.limits_for(mode).continuations, &reason, next);
                     self.delivering.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), generation);
+                    let read = self.block(block_id);
                     let delivered = deliver(block_id, &text).await;
                     self.delivering.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
-                    if let Err(e) = delivered {
-                        super::caps::refund_hour(&self.mstore, &self.budget, ticket);
-                        // Turned off, or taken over, while the turn was being prepared: it was not sent, and what took the pane
-                        // over owns its row, its notice and its next judgement.
-                        if e == super::send_gate::NO_LONGER_WANTED {
-                            self.settle_dropped_continuation(block_id, generation, state);
-                            return;
+                    match self.after_delivery(block_id, generation, state, read.as_ref(), ticket, delivered) {
+                        Delivery::Sent => {}
+                        Delivery::Dropped => return,
+                        Delivery::Failed(e) => {
+                            undeliverable = true;
+                            action = Action::Pause(pacing::undelivered(&e));
                         }
-                        undeliverable = true;
-                        action = Action::Pause(pacing::undelivered(&e));
                     }
                 }
             }
@@ -891,6 +901,27 @@ impl Supervisor {
                     self.notify_finished(block_id, trigger);
                 }
             }
+        }
+    }
+
+    /// What handing a continuation over came to. `read` is the pane as it was before. One that did not go gives its place in
+    /// the hour back. Nothing more of the run is written when the pane changed hands on the way, or the continuation was
+    /// dropped: turned off, or taken over, while the turn was being prepared, and what took the pane over owns its row, its
+    /// notice and its next judgement.
+    fn after_delivery(&self, block_id: &str, generation: u64, state: &mut SupervisorState, read: Option<&Block>, ticket: u64, delivered: Result<(), String>) -> Delivery {
+        if delivered.is_err() {
+            super::caps::refund_hour(&self.mstore, &self.budget, ticket);
+        }
+        if read.is_some_and(|read| self.moved_on(block_id, read)) {
+            return Delivery::Dropped;
+        }
+        match delivered {
+            Ok(()) => Delivery::Sent,
+            Err(e) if e == super::send_gate::NO_LONGER_WANTED => {
+                self.settle_dropped_continuation(block_id, generation, state);
+                Delivery::Dropped
+            }
+            Err(e) => Delivery::Failed(e),
         }
     }
 
@@ -962,7 +993,18 @@ impl Supervisor {
             return Some(format!("{}.", why.reason()));
         }
         let block = self.block(block_id)?;
-        super::runner::own_sign_in_failed(&block).then(|| "its sign-in did not work when the judge used it. Sign it in again.".to_string())
+        let said = match super::runner::own_sign_in_failure(&block)? {
+            super::runner::Unusable::SignIn => "its sign-in did not work when the judge used it. Sign it in again.",
+            super::runner::Unusable::Limit => "its account was at a usage limit when the judge used it.",
+        };
+        Some(said.to_string())
+    }
+
+    /// A turn finished: what that shows about the sign-in it ran on (`runner::turn_finished`).
+    fn turn_finished(&self, block_id: &str) {
+        if let Some(block) = self.block(block_id) {
+            super::runner::turn_finished(&block);
+        }
     }
 
     /// Why a continuation is not sent to this pane now (`send_gate::blocker`), or `None`.
