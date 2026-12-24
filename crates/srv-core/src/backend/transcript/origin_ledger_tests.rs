@@ -88,7 +88,7 @@ fn a_gemini_echo_of_a_delivered_message_is_read_back_with_its_origin_and_nothing
     let blk = block("gemini");
     let mut jekt = RecordOrigin::new(MessageOrigin::from_sender("agent1"));
     jekt.notes = vec!["[AgentMux] a note".to_string()];
-    expect_unshown(&blk, "please merge it", jekt);
+    expect(&blk, "please merge it", jekt.delivered(false));
     expect(&blk, "typed by the human", RecordOrigin::new(MessageOrigin::user()));
 
     let put = |line: &str| crate::backend::transcript::append::append_output_line(&broker, &blk, line, Some(&fs), None);

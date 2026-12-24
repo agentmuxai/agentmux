@@ -2,4 +2,4 @@
 type: patch
 ---
 
-a Gemini pane shows another agent's message as it arrives, not only after a reload
+a Gemini or Muse Code pane shows another agent's message as it arrives, not only after a reload
