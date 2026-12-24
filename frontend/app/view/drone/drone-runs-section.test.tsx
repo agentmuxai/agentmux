@@ -70,6 +70,20 @@ describe("a run's details", () => {
         expect(text).not.toContain("unknown");
     });
 
+    it("say that a run whose step asks something waits for an answer", () => {
+        const text = detailOf({ result: "needs_attention" });
+        expect(text).toContain("Waiting for an answer");
+        expect(text).not.toContain("Still running");
+        expect(text).not.toContain("unknown");
+    });
+
+    it("say that a waiting run is waiting, not running", () => {
+        const text = detailOf({ result: "waiting" });
+        expect(text).toContain("Waiting");
+        expect(text).not.toContain("Still running");
+        expect(text).not.toContain("unknown");
+    });
+
     it("say a run is still running once its question is answered", () => {
         const text = detailOf({ result: "running", links: { needs_answer: null } });
         expect(text).toContain("Still running");

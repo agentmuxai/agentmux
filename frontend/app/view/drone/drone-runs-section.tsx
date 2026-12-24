@@ -191,9 +191,18 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
+/** What a run that has not ended is doing: a wait is not "running". */
+function unendedText(row: RunRow): string {
+    if (waitsForAnswer(row) || row.result === "needs_attention") return t("drone.runs.waitingForAnswer");
+    if (row.result === "waiting") return t("drone.runs.resultWaiting");
+    return t("drone.runs.stillRunning");
+}
+
 /** What is known about the run, and what to do when it waits for an answer. */
 function RunFields(props: { row: RunRow }): JSX.Element {
     const row = () => props.row;
+    // Until a run ends, "unknown" only says that nothing has reported yet.
+    const summary = () => row().summary || (row().ended_at_ms == null && row().outcome === "unknown" ? "" : row().outcome);
     const field = (label: string, value: JSX.Element) => (
         <div class="drone-runs-detail-field">
             <span class="drone-runs-detail-label">{label}</span>
@@ -206,11 +215,11 @@ function RunFields(props: { row: RunRow }): JSX.Element {
                 {field(t("drone.runs.colStartedBy"), startedBy(row()))}
                 {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
                 {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
-                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : t(waitsForAnswer(row()) ? "drone.runs.waitingForAnswer" : "drone.runs.stillRunning"))}
+                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : unendedText(row()))}
                 {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
                 {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
                 {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
-                {!waitsForAnswer(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
+                {!waitsForAnswer(row()) && summary() ? field(t("drone.runs.summary"), summary()) : null}
             </div>
             <Show when={waitsForAnswer(row())}>
                 <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
