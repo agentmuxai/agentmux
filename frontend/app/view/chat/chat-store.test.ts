@@ -119,6 +119,53 @@ describe("the chat store", () => {
         ]);
     });
 
+    it("does not insert an older edited message while a full cached page is read again", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(old!.id, "m0 edited");
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
+    });
+
+    it("does not insert an older pushed change while a full page is shown", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        await fake.edit(old!.id, "m0 edited");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
+    });
+
     it("keeps a message that failed to send when it reads the conversation again", async () => {
         await loadMessages("gen");
         fake.post = async () => {

@@ -172,6 +172,18 @@ function noteRefreshUpdate(conversation: string, message: ChatMessage): void {
     if (active) for (const updates of active) updates.set(message.id, message);
 }
 
+/**
+ * A pushed message belongs in the shown page when it updates one already there, or when the page is the whole
+ * conversation. On a full page with older pages still to load, a message older than the first shown is left out so
+ * the window stays contiguous and loadOlder does not skip what lies between.
+ */
+function shownCanTake(list: ChatMessage[], incoming: ChatMessage, hasOlderPages: boolean): boolean {
+    if (list.some((m) => m.id === incoming.id || (incoming.client_id && m.client_id === incoming.client_id))) return true;
+    if (!hasOlderPages || isLocalOnly(incoming)) return true;
+    const first = list.find((m) => !isLocalOnly(m));
+    return !first || incoming.id >= first.id;
+}
+
 function onChanged(event: ChatChanged): void {
     const feed = conversations().find((c) => c.id === event.conversation)?.system_ref === FEED_REF;
     if (event.conversation_changed && messages()[event.conversation]) {
@@ -195,7 +207,11 @@ function onChanged(event: ChatChanged): void {
         if (message) {
             noteRefreshUpdate(event.conversation, message);
             if (messages()[event.conversation]) {
-                setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+                setMessages((all) => {
+                    const list = all[event.conversation];
+                    if (!shownCanTake(list, message, hasOlder(event.conversation))) return all;
+                    return { ...all, [event.conversation]: merge(list, message) };
+                });
             }
         }
     });
@@ -260,11 +276,13 @@ export async function loadMessages(conversation: string): Promise<void> {
     const updates = trackRefresh(conversation);
     const page = await c.read({ conversation, limit: CHAT_PAGE }).finally(() => untrackRefresh(conversation, updates));
     const again = stale.delete(conversation);
+    const hasOlderPages = page.length >= CHAT_PAGE;
     batch(() => {
         setMessages((all) => {
             const cached = all[conversation];
             const fresh = !cached ? page : again ? freshened(cached, page) : cached;
-            return { ...all, [conversation]: [...updates.values()].reduce((list, m) => merge(list, m), fresh) };
+            const merged = [...updates.values()].reduce((list, m) => (shownCanTake(list, m, hasOlderPages) ? merge(list, m) : list), fresh);
+            return { ...all, [conversation]: merged };
         });
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });
