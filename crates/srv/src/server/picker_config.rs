@@ -8,9 +8,11 @@
 //! file ([`inject_global_bundles`]). Pure, so a test can render a launch without a socket or a disk: the
 //! parity test (`agent_config_parity_tests`) compares it with `agent.open`'s.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::backend::rpc_types::AgentConfigFile;
+use crate::backend::storage::agents::is_default_agent_working_dir;
 use crate::backend::storage::store::Store;
 
 use super::app_api::agent_config_render::render_agent_config_files;
@@ -62,8 +64,9 @@ pub(crate) fn picker_files(
 /// The files the window's Launch writes for `agent_id` into `work_dir`, rendered in Rust exactly as `agent.open`
 /// renders them ([`render_agent_config_files`]), so the window sends no file content of its own. `instance_name`
 /// is the launch's name for the agent (a modal-supplied one), `None` for the agent's own. The launch's folder is
-/// its own (allocated or named by the caller), never the fallback folder every same-name launch shares. Whether
-/// the agent is a container agent is the definition's (`agent_type`), as in `agent.open`.
+/// its own (allocated or named by the caller), unless it is the fallback folder the agent stores as its own
+/// ([`writes_into_stored_fallback`]). Whether the agent is a container agent is the definition's (`agent_type`), as
+/// in `agent.open`.
 pub(crate) fn launch_files(
     mstore: &Store,
     id_store: &Store,
@@ -81,8 +84,16 @@ pub(crate) fn launch_files(
     agent.provider = id_store.resolve_effective_provider_id(&agent);
     let display_name = instance_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&agent.name);
     let slug = if agent.slug.is_empty() { agentmux_common::slug::definition_slug(&agent.name) } else { agent.slug.clone() };
-    let files = render_agent_config_files(mstore, id_store, identity_store, &agent, display_name, &slug, work_dir, false);
+    let shared = writes_into_stored_fallback(&agent.working_directory, work_dir);
+    let files = render_agent_config_files(mstore, id_store, identity_store, &agent, display_name, &slug, work_dir, shared);
     Ok(files.into_iter().map(|f| AgentConfigFile { path: f.filename, content: f.content }).collect())
+}
+
+/// Whether the launch writes into the name's fallback folder that the agent stores as its own, as it does after a
+/// rename: every launch under the name uses that folder. `work_dir` is the folder on disk, under whatever home.
+fn writes_into_stored_fallback(stored: &str, work_dir: &str) -> bool {
+    let name = stored.strip_prefix("~/.agentmux/agents/").filter(|_| is_default_agent_working_dir(stored));
+    name.is_some_and(|name| Path::new(work_dir).ends_with(Path::new("agents").join(name)))
 }
 
 /// The files `writeagentconfig` writes into `work_dir`: rendered from the agent's definition when the window asks
@@ -165,6 +176,23 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let err = files_to_write(Vec::new(), &store, &store, &store, &cmd("no-such-agent"), "host", true, "w").unwrap_err();
         assert!(err.contains("unknown agent"), "{err}");
+    }
+
+    #[test]
+    fn a_launch_into_the_fallback_folder_the_agent_stores_turns_automatic_memory_off() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut agent = crate::backend::storage::agents::test_agent_def("a1", "Winny", "claude", "host", 1, "");
+        // What a rename stores: the name's fallback folder written out.
+        agent.working_directory = "~/.agentmux/agents/winny".into();
+        store.agent_def_insert(&mut agent).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let memory_off = |folder: &str| {
+            let dir = root.path().join("agents").join(folder);
+            let files = launch_files(&store, &store, &store, "a1", None, &dir.to_string_lossy()).unwrap();
+            files.iter().any(|f| f.path.contains("settings") && f.content.contains("autoMemoryEnabled"))
+        };
+        assert!(memory_off("winny"), "every launch under the name writes here");
+        assert!(!memory_off("winny-2"), "a folder a launch allocated is its own");
     }
 
     #[test]
