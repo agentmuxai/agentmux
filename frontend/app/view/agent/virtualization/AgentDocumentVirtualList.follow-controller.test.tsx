@@ -532,6 +532,17 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(s.scrollRef.querySelector(".agent-load-earlier button")?.textContent).toBe("Load earlier messages");
     });
 
+    it("stays at the bottom when the offer takes its room", async () => {
+        const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        // The box's height joins the content's, with no size observation to say so.
+        s.g.set({ scrollHeight: 342 });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        flushRaf();
+        expectAt(s.g.top, 42);
+    });
+
     it("the button starts another pass; a taller viewport or enough content ends the offer", async () => {
         const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
         await settle(60);
@@ -557,14 +568,17 @@ describe("a pane too short to scroll fills itself from older history", () => {
     it("offers the button only while the pane follows the bottom", async () => {
         const s = setup({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
         await settle(60);
-        const button = () => s.scrollRef.querySelector(".agent-load-earlier button");
-        expect(button()).not.toBeNull();
+        const box = () => s.scrollRef.querySelector<HTMLElement>(".agent-load-earlier");
+        expect(box()?.querySelector("button")).not.toBeNull();
+        expect(box()!.hasAttribute("data-away")).toBe(false);
         s.wheel(-300);
         s.g.set({ scrollTop: 100 });
         s.scrollRef.dispatchEvent(new Event("scroll"));
         flushRaf();
         expect(s.following()).toBe(false);
-        expect(button()).toBeNull();
+        // Hidden where it is: taking it out would shift every row under the reader.
+        expect(box()).not.toBeNull();
+        expect(box()!.hasAttribute("data-away")).toBe(true);
     });
 
     it("asks for no page after the list is gone", async () => {

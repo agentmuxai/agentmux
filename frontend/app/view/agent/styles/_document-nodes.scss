@@ -2256,19 +2256,25 @@ $tool-name-colors: (
 }
 
 // "Load earlier messages": offered when the loader gave up with the transcript still shorter than
-// the pane (AgentDocumentVirtualList). A zero-height sticky box over the top of the scroller, so it
-// takes no room and shifts no row.
+// the pane (AgentDocumentVirtualList). A sticky box at the top of the scroller with a height of its own, so it is
+// never drawn over the first row (a date divider, say). Only the button takes the pointer: rows scroll under the box.
+// While the reader is away from the bottom it is hidden where it is, so no row shifts.
 .agent-load-earlier {
     position: sticky;
     top: 0;
-    height: 0;
+    flex-shrink: 0;
     z-index: var(--z-over-content);
     display: flex;
     justify-content: center;
-    overflow: visible;
+    padding: var(--space-1) 0;
+    pointer-events: none;
 
     > * {
-        margin-top: var(--space-1);
+        pointer-events: auto;
+    }
+
+    &[data-away] {
+        visibility: hidden;
     }
 }
 
