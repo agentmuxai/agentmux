@@ -1864,7 +1864,7 @@ async fn a_routed_models_turn_costs_what_the_gateway_was_charged() {
         while !ctrl.health_monitor.is_active_turn() {
             tokio::task::yield_now().await;
         }
-        spend::record(&agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
+        spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
         wait_done(&ctrl).await;
         let cost = ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd;
         assert!((cost - charge).abs() < 1e-9, "charged {charge}, counted {cost}");
