@@ -8,10 +8,11 @@ import { attentionLevel, onAttention } from "@/app/attention/attention";
 import { onMuxEvent } from "@/app/store/mps";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { WpsEvent } from "@/app/store/mps-events";
+import { serverCapIs } from "@/app/store/server-caps";
 import { hostHas } from "@/util/host-caps";
 import { createSignal, onCleanup, onMount } from "solid-js";
 import { parseDiskVolumes, type DiskVolume } from "./disk-volumes";
-import { createLowDiskTracker, readingFromSysinfo } from "./low-disk";
+import { createLowDiskTracker, DISK_LEVELS, readingFromSysinfo, SHARE_DISK_LEVELS } from "./low-disk";
 import type { LowDiskNoticeData } from "./LowDiskNotice";
 
 export type SysStats = {
@@ -112,7 +113,8 @@ export function createSystemStats() {
                 if (!hostHas("hostHealthSignals")) {
                     const reading = readingFromSysinfo(vals);
                     if (reading) {
-                        const step = lowDiskTracker.observe(reading);
+                        const lines = serverCapIs("disk.warn", "share-used") ? SHARE_DISK_LEVELS : DISK_LEVELS;
+                        const step = lowDiskTracker.observe(reading, lines);
                         if (step.level === "normal") {
                             setLowDisk(null);
                             setLowDiskOpen(false);
