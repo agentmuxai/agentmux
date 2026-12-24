@@ -244,9 +244,9 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             // A page loading says the answer was taken only where the page's own document asked for it: for anything
             // else on the page, the document loads whatever the password was.
             // A box already up for this site and realm in one of these panes takes the same answer and comes down.
-            let blocks: Vec<&str> = resolved.auth_requests.iter().map(|p| p.block_id.as_str()).collect();
+            let asked: Vec<&str> = resolved.auth_requests.iter().map(|p| p.request_id.as_str()).collect();
             let space = crate::browser_pane::auth::Space { origin: resolved.origin.clone(), realm: resolved.realm.clone(), is_proxy: resolved.is_proxy };
-            let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&blocks, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
+            let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&asked, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
             let all = || resolved.auth_requests.iter().chain(&boxed);
             let panes = all().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
             recent_fill::mark(key, &resolved.origin, panes);

@@ -91,8 +91,10 @@ impl<C> Parked<C> {
         self.0.get(request_id).and_then(|e| e.shown.clone().map(|space| (e.block_id.clone(), space)))
     }
 
-    /// `(request_id, block_id)` of every box in one of `blocks` that asks for `space`.
-    fn boxes(&self, blocks: &[&str], space: &Space) -> Vec<(String, String)> {
+    /// `(request_id, block_id)` of every box that asks for `space` in a pane where one of the requests `asked` still waits.
+    /// A pane that has loaded another page since has none waiting: a box there is the new page's own.
+    fn boxes(&self, asked: &[&str], space: &Space) -> Vec<(String, String)> {
+        let blocks: Vec<&str> = asked.iter().filter_map(|id| self.0.get(*id)).map(|e| e.block_id.as_str()).collect();
         self.0
             .iter()
             .filter(|(_, e)| e.shown.as_ref() == Some(space) && blocks.contains(&e.block_id.as_str()))
@@ -209,9 +211,9 @@ pub fn shown(request_id: &str) -> Option<(String, Space)> {
     pending().lock().shown(request_id)
 }
 
-/// `(request_id, block_id)` of every box in one of `blocks` that asks for `space`.
-pub fn boxes(blocks: &[&str], space: &Space) -> Vec<(String, String)> {
-    pending().lock().boxes(blocks, space)
+/// [`Parked::boxes`] of the parked challenges.
+pub fn boxes(asked: &[&str], space: &Space) -> Vec<(String, String)> {
+    pending().lock().boxes(asked, space)
 }
 
 /// [`Parked::waiting`] of the parked challenges, for the pane load watchdog.
@@ -259,15 +261,25 @@ mod tests {
     #[test]
     fn only_a_box_on_screen_for_the_same_site_in_the_same_pane_matches() {
         let mut p = parked();
-        assert!(p.boxes(&["block-1", "block-2"], &space("https://a.example")).is_empty(), "nothing is shown yet");
+        assert!(p.boxes(&["r2", "r3"], &space("https://a.example")).is_empty(), "nothing is shown yet");
         assert!(p.show("r1", space("https://a.example")));
         assert!(p.show("r3", space("https://a.example")));
-        assert_eq!(p.boxes(&["block-1"], &space("https://a.example")), [("r1".to_string(), "block-1".to_string())]);
-        assert!(p.boxes(&["block-1"], &space("https://b.example")).is_empty());
-        assert!(p.boxes(&["block-1"], &Space { realm: "other".to_string(), ..space("https://a.example") }).is_empty());
-        assert!(p.boxes(&["block-1"], &Space { is_proxy: true, ..space("https://a.example") }).is_empty());
+        assert_eq!(p.boxes(&["r2"], &space("https://a.example")), [("r1".to_string(), "block-1".to_string())]);
+        assert!(p.boxes(&["r2"], &space("https://b.example")).is_empty());
+        assert!(p.boxes(&["r2"], &Space { realm: "other".to_string(), ..space("https://a.example") }).is_empty());
+        assert!(p.boxes(&["r2"], &Space { is_proxy: true, ..space("https://a.example") }).is_empty());
         assert_eq!(p.shown("r3"), Some(("block-2".to_string(), space("https://a.example"))));
         assert_eq!(p.shown("r2"), None);
+    }
+
+    #[test]
+    fn a_pane_that_loaded_another_page_keeps_its_new_box_for_the_person() {
+        let mut p = parked();
+        // The approved request went with the page it came from, and the new page asks the same site.
+        assert_eq!(p.take_block("block-1").len(), 2);
+        assert!(p.insert("r4".into(), "block-1".into(), 4, 4));
+        assert!(p.show("r4", space("https://a.example")));
+        assert!(p.boxes(&["r2"], &space("https://a.example")).is_empty());
     }
 
     #[test]
