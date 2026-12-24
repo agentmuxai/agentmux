@@ -9,6 +9,7 @@
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
 import { Button, ConfirmPanel, TextInput } from "@/app/element/ui";
+import { revealDetail } from "@/app/element/ui/detail-reveal";
 import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/util/app-api";
 import type { ConfirmAction, ConfirmReply } from "./vault-store";
@@ -79,6 +80,15 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [waiting, setWaiting] = createSignal(props.waitSecs > 0);
     const password = () => props.way === "password";
     const [systemLine, forgetLine] = useSystemLine(props.way === "password");
+    // It opens low in a card that scrolls: once it is laid out, bring the whole of it into view, its top staying in sight.
+    let intro: HTMLParagraphElement | undefined;
+    onMount(() => {
+        const frame = requestAnimationFrame(() => {
+            const panel = intro?.closest<HTMLElement>(".ui-confirm-panel");
+            if (panel) revealDetail(panel, panel);
+        });
+        onCleanup(() => cancelAnimationFrame(frame));
+    });
 
     const submit = async () => {
         if (sending()) return;
@@ -133,7 +143,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             onConfirm={submit}
             onCancel={props.onCancel}
         >
-            <p>{props.setting ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
+            <p ref={intro}>{props.setting ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
             {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t(password() ? "vault.confirm.password" : "vault.confirm.passphrase"), true)}
             <Show when={password() && sending()}>
                 <p class="warden-manager-dim" role="status">
