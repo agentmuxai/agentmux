@@ -18,6 +18,8 @@
 //!   records is not a live AgentMux process;
 //! - its databases, if it has any, are shown to be in the running version: copied forward to it, and not written since
 //!   ([`carried_chain`]);
+//! - its data holds no copy that was undone (`data/db.undone`, `db.undone.2`, ...): that is work no other version has, so
+//!   such a folder is never removed, and neither is one whose data folder cannot be read;
 //! - nothing in it was written for `idle` (a day by default);
 //! - the machine's processes could be read at all. A scan that fails keeps everything: a guard that
 //!   cannot see must not approve.
@@ -156,6 +158,8 @@ pub enum Keep {
     RecentlyActive,
     /// It has databases that are not shown to be in the running version.
     NotCarried,
+    /// Its data holds a copy that was undone, or its data folder cannot be read to tell.
+    HoldsUndoneWork,
     /// A folder that is not an AgentMux version or not one the updater unpacked for this channel,
     /// or a symlink.
     NotOurs,
@@ -488,6 +492,11 @@ impl Origin {
     }
 }
 
+/// Whether the version folder `dir` holds work from an undone update, or cannot be read to show that it does not.
+fn may_hold_undone_work(dir: &Path) -> bool {
+    crate::migrations::carry_forward::holds_undone_work(&dir.join("data")).unwrap_or(true)
+}
+
 fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: &Origin, policy: &Policy, now: SystemTime, in_use: &InUse) {
     entries.sort_by(|a, b| b.key.cmp(&a.key));
     let mut older = 0;
@@ -507,6 +516,8 @@ fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: &Origin, 
             }
             if wanted {
                 Some(Keep::Rollback)
+            } else if kind == Kind::VersionData && may_hold_undone_work(&e.dir) {
+                Some(Keep::HoldsUndoneWork)
             } else if kind == Kind::VersionData && !data_is_carried(&e.dir, e.key, unused, &origin.chain) {
                 Some(Keep::NotCarried)
             } else {
@@ -537,7 +548,8 @@ pub fn plan(layout: &Layout, policy: &Policy, now: SystemTime, in_use: &InUse) -
     }
     judge(&mut plan, Kind::Portable, portables, &origin, policy, now, in_use);
     for (dir, kind) in leftovers {
-        match in_use_reason(&dir, policy, now, in_use) {
+        let undone = (kind == Kind::VersionData && may_hold_undone_work(&dir)).then_some(Keep::HoldsUndoneWork);
+        match undone.or_else(|| in_use_reason(&dir, policy, now, in_use)) {
             Some(k) => plan.kept.push((dir, k)),
             None => plan.removable.push(Candidate { bytes: dir_size(&dir), version: String::new(), dir, kind }),
         }

@@ -860,3 +860,45 @@ fn a_copy_left_by_a_failed_update_does_not_take_the_way_backs_place() {
     assert_eq!(kept_as(&p, "0.60.90"), Some(Keep::Rollback), "the version used before it stays the way back");
     assert_eq!(removable(&p), ["0.60.89"]);
 }
+
+/// Four versions in one chain: without anything else the two oldest are removable.
+fn a_chain_of_four(root: &Path) -> Layout {
+    let l = layout(root, "0.59.91");
+    with_data(&l, "0.59.88", None);
+    for (v, from) in [("0.59.89", "0.59.88"), ("0.59.90", "0.59.89"), ("0.59.91", "0.59.90")] {
+        with_data(&l, v, Some(from));
+    }
+    l
+}
+
+#[test]
+fn a_folder_with_work_from_an_undone_update_is_never_removed() {
+    for name in ["db.undone", "db.undone.2"] {
+        let root = tempfile::tempdir().unwrap();
+        let l = a_chain_of_four(root.path());
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(removable(&p), ["0.59.88", "0.59.89"], "without it, as before");
+
+        std::fs::create_dir_all(l.versions_root.join("0.59.88").join("data").join(name)).unwrap();
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(kept_as(&p, "0.59.88"), Some(Keep::HoldsUndoneWork), "{name}");
+        assert_eq!(removable(&p), ["0.59.89"], "{name}");
+
+        // A removal that had started on it is not finished either.
+        let started = l.versions_root.join("0.59.88.removing-4242");
+        std::fs::rename(l.versions_root.join("0.59.88"), &started).unwrap();
+        let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+        assert_eq!(kept_as(&p, "0.59.88.removing-4242"), Some(Keep::HoldsUndoneWork), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_whose_data_cannot_be_read_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let l = a_chain_of_four(root.path());
+    let data = l.versions_root.join("0.59.88").join("data");
+    std::fs::remove_dir_all(&data).unwrap();
+    std::fs::write(&data, b"not a folder").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.88"), Some(Keep::HoldsUndoneWork));
+}

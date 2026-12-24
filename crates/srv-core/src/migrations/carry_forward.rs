@@ -67,6 +67,24 @@ const SET_ASIDE_DIR: &str = "db.unfinished";
 /// of its own, so nothing here removes it; a later one goes beside it (`db.undone.2`, ...).
 const UNDONE_DIR: &str = "db.undone";
 
+/// Whether the data folder `data_dir` holds a copy that had run and was undone ([`UNDONE_DIR`], or one of its numbered
+/// neighbours): work that was never carried anywhere. An error when that cannot be told.
+pub(crate) fn holds_undone_work(data_dir: &Path) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        let Some(rest) = name.to_str().and_then(|name| name.strip_prefix(UNDONE_DIR)) else { continue };
+        if rest.is_empty() || rest.strip_prefix('.').is_some_and(|n| n.parse::<u32>().is_ok()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `major.minor.patch` of a version or version directory name.
 pub(crate) fn version_core(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim().trim_start_matches('v').split(['+', '-']).next()?;

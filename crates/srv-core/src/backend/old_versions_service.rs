@@ -78,6 +78,9 @@ fn pass(config: &ConfigState, hosted: bool) {
     }
     let plan = &run.plan;
     for (dir, why) in &plan.kept {
+        if *why == ov::Keep::HoldsUndoneWork {
+            tracing::info!(dir = %dir.display(), "old versions: kept, because it holds work from an update that was undone (data/db.undone), or its data folder cannot be read");
+        }
         if *why == ov::Keep::NotCarried {
             tracing::info!(dir = %dir.display(), "old versions: kept, because its data is not shown to be in this version; remove it by hand only if nothing in it is wanted");
         }
