@@ -583,6 +583,15 @@ env HOME="$UNH" "$UN/elsewhere/AgentMux-3.4.7/agentmux.sh" --follow-upgrade > /d
 un_out="$(env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall 2>&1)"
 [ ! -e "$UNP/AgentMux-3.4.6" ] && [ ! -e "$UNP/AgentMux" ] && [ ! -L "$UNH/.local/bin/agentmux" ] && pass "--uninstall after an upgrade removes both program folders and the command" || fail "left after --uninstall: $(ls "$UNP" 2> /dev/null): $un_out"
 
+# --uninstall run from a version the command does not point at deletes the folder it does point at: the command goes too.
+UN="$(mk_un up2)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"; UNP="$UNH/.local/share/agentmux"
+cp -R "$UNP/AgentMux" "$UNP/AgentMux-3.4.6"; echo 3.4.6 > "$UNP/AgentMux-3.4.6/usr/share/agentmux/VERSION"
+expect "--uninstall from another version lists the command" 0 "would remove $UNH/.local/bin/agentmux" env HOME="$UNH" "$UNP/AgentMux-3.4.6/agentmux.sh" --uninstall --dry-run
+[ -L "$UNH/.local/bin/agentmux" ] && pass "and its dry run keeps it" || fail "a dry run removed the command"
+un_out="$(env HOME="$UNH" "$UNP/AgentMux-3.4.6/agentmux.sh" --uninstall 2>&1)"
+[ ! -L "$UNH/.local/bin/agentmux" ] && pass "and --uninstall removes the command, which would be left dangling" || fail "the command is left: $(readlink "$UNH/.local/bin/agentmux"): $un_out"
+[ ! -e "$UNA/agentmux-stable-3.4.5.desktop" ] && [ ! -e "$UNA/agentmux-links.desktop" ] && pass "and the entries that go through it" || fail "entries left: $(ls "$UNA")"
+
 # The installer's own step after unpacking the portable tarball: the entry is written for the version in the tarball and
 # points at ~/.local/bin/agentmux; a tarball without the writer adds nothing and does not fail.
 reg_out="$( HOME="$DE/home2"; mkdir -p "$HOME/.local/bin"; say() { echo "$*"; }

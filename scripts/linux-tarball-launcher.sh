@@ -10,13 +10,15 @@ while [ -L "$SRC" ]; do
     case "$SRC" in /*) ;; *) SRC="$LINK_DIR/$SRC" ;; esac
 done
 DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
-# Whether ~/.local/bin/agentmux (the command the one-command installer makes) is a link to this folder's agentmux.sh.
+# Whether ~/.local/bin/agentmux (the command the one-command installer makes) is a link to this folder's agentmux.sh, or,
+# given folders, to the one of any of them.
 link_is_ours() {
-    local link="$HOME/.local/bin/agentmux" target
+    local link="$HOME/.local/bin/agentmux" target f
     [ -L "$link" ] || return 1
     target="$(readlink "$link")"
     case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
-    [ "$target" = "$DIR/agentmux.sh" ]
+    for f in "${@:-$DIR}"; do [ "$target" = "$f/agentmux.sh" ] && return 0; done
+    return 1
 }
 # An in-app upgrade unpacks the new version beside the folder it came from, which would leave ~/.local/bin/agentmux (and the
 # app-menu entry that goes through it) starting the old one. A link to the agentmux.sh of an older AgentMux folder next to
@@ -63,7 +65,7 @@ register_desktop_entry() {
 }
 # agentmux.sh --uninstall [--purge] [--yes] [--dry-run]: takes out what installing put in the user's folders, and says what it
 # kept. Removed: the app-menu entries and icons (install-linux-desktop.sh --uninstall; an entry that starts another file stays),
-# the agentmux:// link handler when it is this install's, ~/.local/bin/agentmux when it links to this folder, and this folder
+# the agentmux:// link handler when it is this install's, ~/.local/bin/agentmux when it links to a folder being removed, and this folder
 # itself when it is where the installer unpacks it (~/.local/share/agentmux/AgentMux; a folder unpacked by hand is left, with
 # the command to delete it). Kept: ~/.agentmux (agents, workspaces, settings) and the entries AgentMux keeps in the system
 # keyring; --purge deletes those too, after asking (or with --yes). The PATH lines that install.sh added to a shell startup
@@ -139,14 +141,14 @@ uninstall_agentmux() {
     fi
     execs=()
     for f in "${folders[@]}"; do execs+=("$f/agentmux.sh"); done
-    link_is_ours && execs+=("$link")
+    link_is_ours "${folders[@]}" && execs+=("$link")
     echo "Uninstalling AgentMux ($DIR)$([ "$dry" = 1 ] && echo ' (dry run: nothing is changed)')"
     if [ -x "$DIR/install-linux-desktop.sh" ]; then
         AGENTMUX_DRY_RUN="$([ "$dry" = 1 ] && echo 1)" bash "$DIR/install-linux-desktop.sh" --uninstall "${execs[@]}" || echo "could not remove the app-menu entries" >&2
     else
         echo "this folder has no install-linux-desktop.sh (an older build): the app-menu entries in ~/.local/share/applications were not touched" >&2
     fi
-    if link_is_ours; then
+    if link_is_ours "${folders[@]}"; then
         if [ "$dry" = 1 ]; then echo "would remove $link"; else rm -f "$link" && echo "removed $link"; fi
     fi
     if [ "$purge" = 1 ]; then
