@@ -95,6 +95,11 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
         onCleanup(() => cancelAnimationFrame(frame));
     });
 
+    // Enter sends the answer without the panel's Cancel waiting for it, so the panel can be left while the host is
+    // still checking. What comes back then is for a question the person took back.
+    let left = false;
+    onCleanup(() => (left = true));
+
     const submit = async () => {
         if (sending()) return;
         if (props.setting) {
@@ -108,6 +113,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             // Whatever the answer was, it is not kept here.
             setTyped("");
             setAgain("");
+            if (left) return;
             if (reply.confirmed) return props.onConfirmed();
             if (reply.unavailable) return props.onUnavailable?.();
             setWaiting((reply.wait_secs ?? 0) > 0);

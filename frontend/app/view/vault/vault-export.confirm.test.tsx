@@ -137,6 +137,25 @@ describe("an unencrypted export where the panel asks", () => {
         expect(document.activeElement).toBe(exportButton());
     });
 
+    // Enter sends the answer while Cancel can still be pressed, so the host's yes can arrive after the panel is gone.
+    it("writes nothing when the panel is cancelled while the answer is being checked", async () => {
+        vaultConfirmBegin.mockResolvedValue({ way: "password", confirmed: false });
+        let reply!: (r: unknown) => void;
+        vaultConfirmAnswer.mockReturnValue(new Promise((r) => (reply = r)));
+        await readyToExport();
+        fireEvent.click(exportButton());
+        const password = await screen.findByLabelText("Login password");
+        fireEvent.input(password, { target: { value: "made-up" } });
+        fireEvent.keyDown(password, { key: "Enter" });
+        await waitFor(() => expect(vaultConfirmAnswer).toHaveBeenCalled());
+        fireEvent.click(within(screen.getByRole("group", { name: "Where it will be saved" })).getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByLabelText("Login password")).toBeNull();
+
+        reply({ confirmed: true });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(writes()).toHaveLength(0);
+    });
+
     it("goes straight on where the system asks as it writes", async () => {
         vaultConfirmBegin.mockResolvedValue({ way: "os", confirmed: false });
         await readyToExport();
