@@ -8,6 +8,8 @@
 //! - `policy`: the rules, pure: when a turn is judged, the limits, and what a
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
+//! - `initiative`: an agent's lasting aims: what one is, who may change it, when a look or a reminder is due.
+//! - `initiative_judge`: what the judge is asked about them.
 //! - `runner`: who runs the judge, and on whose sign-in.
 //! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
@@ -19,6 +21,8 @@
 
 pub mod caps;
 pub mod control;
+pub mod initiative;
+pub mod initiative_judge;
 pub mod judge;
 pub mod judge_rules;
 mod lead_note;

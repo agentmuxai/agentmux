@@ -1,0 +1,131 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+const HOUR: u64 = 60 * MINUTE_MS;
+
+fn by(rank: Rank, at_ms: u64) -> SetBy {
+    SetBy { rank, by: if rank == Rank::Person { String::new() } else { "builder".to_string() }, at_ms }
+}
+
+fn named(name: &str) -> Change {
+    Change { name: Some(name.to_string()), aim: Some("The nightly build stays green.".to_string()), ..Change::default() }
+}
+
+fn state(to: InitiativeState) -> Change {
+    Change { state: Some(to), ..Change::default() }
+}
+
+#[test]
+fn an_agent_has_at_most_three_active_initiatives() {
+    let s = Store::open_in_memory().unwrap();
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|n| add(&s, "x", by(Rank::Own, 1), named(n)).unwrap().id).collect();
+    assert!(add(&s, "x", by(Rank::Person, 1), named("d")).unwrap_err().starts_with("LIMIT"));
+    change(&s, "x", &ids[0], &by(Rank::Own, 2), state(InitiativeState::Paused)).unwrap();
+    add(&s, "x", by(Rank::Own, 3), named("d")).unwrap();
+    assert!(change(&s, "x", &ids[0], &by(Rank::Own, 4), state(InitiativeState::Active)).unwrap_err().starts_with("LIMIT"), "resuming counts too");
+    assert_eq!(list(&s, "y"), [], "another agent's are its own");
+}
+
+#[test]
+fn a_lower_rank_cannot_alter_what_a_higher_one_set() {
+    let s = Store::open_in_memory().unwrap();
+    let id = add(&s, "x", by(Rank::Own, 1), named("a")).unwrap().id;
+    change(&s, "x", &id, &by(Rank::Lead, 2), Change { aim: Some("Tighter.".to_string()), ..Change::default() }).unwrap();
+    let refused = change(&s, "x", &id, &by(Rank::Own, 3), state(InitiativeState::Ended)).unwrap_err();
+    assert!(refused.starts_with("SET_BY_HIGHER"), "{refused}");
+    let kept = change(&s, "x", &id, &by(Rank::Person, 4), state(InitiativeState::Ended)).unwrap();
+    assert_eq!((kept.set_by.rank, kept.held, kept.aim.as_str()), (Rank::Own, Rank::Person, "Tighter."), "who set it is never edited");
+    assert!(change(&s, "x", &id, &by(Rank::Person, 5), state(InitiativeState::Active)).is_err(), "an ended one stays ended");
+}
+
+#[test]
+fn words_are_one_line_and_bounded() {
+    let s = Store::open_in_memory().unwrap();
+    let long = Change { name: Some("n".repeat(NAME_MAX + 1)), ..named("a") };
+    assert!(add(&s, "x", by(Rank::Person, 1), long).unwrap_err().starts_with("INVALID_ARG"));
+    assert!(add(&s, "x", by(Rank::Person, 1), Change { aim: None, ..named("a") }).is_err());
+    let kept = add(&s, "x", by(Rank::Person, 1), Change { signs: Some("  one\ntwo  ".to_string()), ..named("a") }).unwrap();
+    assert_eq!(kept.signs, "one two");
+}
+
+#[test]
+fn a_reminder_is_not_repeated_until_a_turn_ran_and_four_hours_passed() {
+    let s = Store::open_in_memory().unwrap();
+    let mut i = add(&s, "x", by(Rank::Lead, 1), named("a")).unwrap();
+    assert!(i.may_remind(HOUR));
+    i.note_finding(Finding::Slipped, "nothing has looked at it.", HOUR);
+    i.note_reminded(HOUR);
+    assert!(i.slipped_unanswered());
+    assert!(!i.may_remind(10 * HOUR), "no turn since");
+    assert!(!i.note_turn(5));
+    assert!(!i.may_remind(HOUR + REMIND_GAP_MS - 1));
+    assert!(i.may_remind(HOUR + REMIND_GAP_MS));
+}
+
+#[test]
+fn two_reminders_that_led_to_no_work_stop_them_and_work_starts_the_count_again() {
+    let s = Store::open_in_memory().unwrap();
+    let mut i = add(&s, "x", by(Rank::Own, 1), named("a")).unwrap();
+    i.note_reminded(1);
+    assert!(!i.note_turn(1), "one call is not work");
+    assert!(!i.note_turn(9), "a later turn is not the reminder's");
+    assert_eq!(i.unproductive, 1);
+    i.note_reminded(2);
+    assert!(!i.note_turn(WORK_CALLS));
+    assert_eq!(i.unproductive, 0);
+    i.note_reminded(3);
+    i.note_turn(0);
+    i.note_reminded(4);
+    assert!(i.note_turn(0), "said once");
+    assert!(i.reminders_paused() && !i.may_remind(u64::MAX));
+}
+
+#[test]
+fn the_reminder_names_who_set_it_and_never_the_person_for_an_agent() {
+    let s = Store::open_in_memory().unwrap();
+    let mut i = add(&s, "x", by(Rank::Lead, 1), named("Nightly build")).unwrap();
+    i.note_finding(Finding::Slipped, "nothing has looked at the build since it failed.", 2);
+    assert_eq!(
+        i.reminder(),
+        "[AgentMux] Initiative \"Nightly build\" (set by your lead, builder): nothing has looked at the build since it failed. \
+         If that is still the course, pick it up. If something else comes first, carry on and say so."
+    );
+    assert!(add(&s, "y", by(Rank::Own, 1), named("a")).unwrap().reminder().contains("(set by you): it seems to have slipped."));
+}
+
+#[test]
+fn an_initiative_past_its_end_is_not_looked_at() {
+    let s = Store::open_in_memory().unwrap();
+    let i = add(&s, "x", by(Rank::Person, 1), Change { until_ms: Some(100), ..named("a") }).unwrap();
+    assert!(i.live(99) && !i.live(100) && !i.may_remind(100));
+    assert_eq!(standing_lines(&[i.clone()], 100), None);
+    assert!(standing_lines(&[i], 99).unwrap().ends_with("- a (set by the person): The nightly build stays green."));
+}
+
+#[test]
+fn the_wait_doubles_to_four_hours_and_a_restart_takes_no_look_at_once() {
+    assert_eq!([0, 1, 2, 3].map(|b| idle_wait_ms(60, b)), [HOUR, 2 * HOUR, 4 * HOUR, 4 * HOUR]);
+    assert_eq!(idle_wait_ms(600, 3), 10 * HOUR, "a quiet time longer than the cap is kept");
+    let mut clock = LookClock::default();
+    assert!(!clock.idle_due(100 * HOUR, 100 * HOUR, 60), "just started");
+    assert!(clock.idle_due(101 * HOUR, 100 * HOUR, 60));
+    assert!(!clock.idle_due(101 * HOUR, 100 * HOUR, 0), "0 is off");
+    clock.took(101 * HOUR, 4);
+    assert!(!clock.idle_due(102 * HOUR, 100 * HOUR, 60));
+    assert!(clock.idle_due(103 * HOUR, 100 * HOUR, 60));
+    assert!(!clock.busy_due(103 * HOUR, 100 * HOUR, 180));
+    assert!(clock.busy_due(104 * HOUR, 100 * HOUR, 180));
+}
+
+#[test]
+fn a_day_has_room_for_twenty_four_looks() {
+    let mut clock = LookClock::default();
+    for _ in 0..LOOKS_PER_DAY {
+        assert!(clock.has_room(7));
+        clock.took(1, 7);
+    }
+    assert!(!clock.has_room(7));
+    assert!(clock.has_room(8));
+}

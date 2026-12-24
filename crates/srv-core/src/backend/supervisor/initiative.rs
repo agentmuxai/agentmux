@@ -1,0 +1,367 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Initiatives (`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md`): a lasting aim of an agent's, which its Supervisor
+//! reminds it of when the aim has slipped. Here: what one is, who may change it, when a look at it is due and when a
+//! reminder may go. The judge's part is `initiative_judge`; carrying it out is `watcher::initiatives`.
+//!
+//! An initiative belongs to the agent. It is set by the person, a lead or the agent itself, and a lower rank cannot alter
+//! what a higher one set (`control::Rank`). A reminder is AgentMux's note, never anyone's words.
+
+use serde::{Deserialize, Serialize};
+
+use crate::backend::storage::store::Store;
+
+use super::control::{Rank, SetBy};
+
+pub const NAME_MAX: usize = 60;
+pub const AIM_MAX: usize = 300;
+pub const SIGNS_MAX: usize = 300;
+/// The most initiatives an agent has active at once.
+pub const ACTIVE_MAX: usize = 3;
+/// The most looks at one agent's initiatives in a day, inside the daily caps and the hourly budget.
+pub const LOOKS_PER_DAY: u32 = 24;
+/// The longest the wait to the next idle look grows to.
+const IDLE_WAIT_MAX_MS: u64 = 240 * MINUTE_MS;
+/// The least time between two reminders of one initiative.
+pub const REMIND_GAP_MS: u64 = 4 * 60 * MINUTE_MS;
+/// Reminders in a row that led to no work before they stop for that initiative.
+pub const UNPRODUCTIVE_MAX: u32 = 2;
+/// The tool calls, not status, board or messages, that make the turn after a reminder real work.
+pub const WORK_CALLS: i64 = 2;
+const MINUTE_MS: u64 = 60_000;
+
+/// Whether an initiative is being kept to. An ended one stays ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub enum InitiativeState {
+    #[default]
+    Active,
+    Paused,
+    Ended,
+}
+
+/// What a look found about one initiative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub enum Finding {
+    OnCourse,
+    Slipped,
+    Unknown,
+}
+
+impl Finding {
+    pub fn word(self) -> &'static str {
+        match self {
+            Finding::OnCourse => "on course",
+            Finding::Slipped => "slipped",
+            Finding::Unknown => "cannot tell",
+        }
+    }
+}
+
+/// One initiative, as it is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Initiative {
+    pub id: String,
+    /// The agent it belongs to (its definition id).
+    pub agent_id: String,
+    pub name: String,
+    /// What should stay true, and why it matters.
+    pub aim: String,
+    /// How one can tell it is on course; empty when not said.
+    #[serde(default)]
+    pub signs: String,
+    /// When it ends by itself; 0 for never.
+    #[serde(default)]
+    pub until_ms: u64,
+    #[serde(default)]
+    pub state: InitiativeState,
+    /// Who added it, and when. Never edited.
+    pub set_by: SetBy,
+    /// The highest rank that has written it: only that rank or a higher one changes it.
+    pub held: Rank,
+    #[serde(default)]
+    pub finding: Option<Finding>,
+    /// The judge's sentence about a slipped aim.
+    #[serde(default)]
+    pub finding_why: String,
+    #[serde(default)]
+    pub finding_at_ms: u64,
+    #[serde(default)]
+    pub reminded_at_ms: u64,
+    /// The agent has finished a turn since the last reminder.
+    #[serde(default)]
+    pub ran_since_reminder: bool,
+    /// Reminders in a row whose turn did no real work.
+    #[serde(default)]
+    pub unproductive: u32,
+}
+
+impl Initiative {
+    /// Whether it is looked at: active and not past its end.
+    pub fn live(&self, now_ms: u64) -> bool {
+        self.state == InitiativeState::Active && (self.until_ms == 0 || self.until_ms > now_ms)
+    }
+
+    /// Whether reminders of it have stopped because the last ones led to no work.
+    pub fn reminders_paused(&self) -> bool {
+        self.unproductive >= UNPRODUCTIVE_MAX
+    }
+
+    /// Whether a look could lead to a reminder of it now: a look that could not is not worth a judge call.
+    pub fn may_remind(&self, now_ms: u64) -> bool {
+        if !self.live(now_ms) || self.reminders_paused() {
+            return false;
+        }
+        self.reminded_at_ms == 0 || (self.ran_since_reminder && now_ms.saturating_sub(self.reminded_at_ms) >= REMIND_GAP_MS)
+    }
+
+    /// Reminded and not yet answered with a turn.
+    pub fn slipped_unanswered(&self) -> bool {
+        self.finding == Some(Finding::Slipped) && self.reminded_at_ms > 0 && !self.ran_since_reminder
+    }
+
+    pub fn note_finding(&mut self, finding: Finding, why: &str, now_ms: u64) {
+        self.finding = Some(finding);
+        self.finding_why = if finding == Finding::Slipped { why.to_string() } else { String::new() };
+        self.finding_at_ms = now_ms;
+    }
+
+    pub fn note_reminded(&mut self, now_ms: u64) {
+        self.reminded_at_ms = now_ms;
+        self.ran_since_reminder = false;
+    }
+
+    /// The agent finished a turn that did `work_calls` of real work. When it was the first since a reminder, the reminder
+    /// is judged by it. Whether that is what stopped its reminders.
+    pub fn note_turn(&mut self, work_calls: i64) -> bool {
+        if self.reminded_at_ms == 0 || self.ran_since_reminder {
+            self.ran_since_reminder = true;
+            return false;
+        }
+        self.ran_since_reminder = true;
+        if work_calls >= WORK_CALLS {
+            self.unproductive = 0;
+            return false;
+        }
+        self.unproductive += 1;
+        self.unproductive == UNPRODUCTIVE_MAX
+    }
+
+    /// Who set it, as the agent is told: it must never read as the person's words.
+    fn set_by_words(&self) -> String {
+        match self.set_by.rank {
+            Rank::Person => "set by the person".to_string(),
+            Rank::Lead => format!("set by your lead, {}", self.set_by.by),
+            Rank::Own => "set by you".to_string(),
+        }
+    }
+
+    /// The note that reminds the agent of it (spec I4).
+    pub fn reminder(&self) -> String {
+        let why = self.finding_why.trim_end_matches(['.', ' ']);
+        let slipped = if why.is_empty() { "it seems to have slipped".to_string() } else { why.to_string() };
+        let text = format!(
+            "Initiative \"{}\" ({}): {slipped}. If that is still the course, pick it up. If something else comes first, carry on and say so.",
+            self.name,
+            self.set_by_words()
+        );
+        format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&text))
+    }
+}
+
+/// The line per active initiative that follows a compaction, or `None` when there is none.
+pub fn standing_lines(initiatives: &[Initiative], now_ms: u64) -> Option<String> {
+    let lines: Vec<String> = initiatives.iter().filter(|i| i.live(now_ms)).map(|i| format!("- {} ({}): {}", i.name, i.set_by_words(), i.aim)).collect();
+    (!lines.is_empty()).then(|| format!("Your initiatives, the lasting aims you keep to:\n{}", lines.join("\n")))
+}
+
+/// The wait before the next idle look, doubling with each look since the agent last ran a turn.
+pub fn idle_wait_ms(quiet_minutes: u64, backoff: u32) -> u64 {
+    let quiet = quiet_minutes.saturating_mul(MINUTE_MS);
+    quiet.saturating_mul(1u64 << backoff.min(16)).min(IDLE_WAIT_MAX_MS.max(quiet))
+}
+
+/// One agent's look clock.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookClock {
+    #[serde(default)]
+    pub last_look_ms: u64,
+    /// Looks since the agent last ran a turn.
+    #[serde(default)]
+    pub backoff: u32,
+    /// The day `looks` counts (`caps::day_of`).
+    #[serde(default)]
+    pub day: i64,
+    #[serde(default)]
+    pub looks: u32,
+    /// Why there are no looks now, for the chip; empty when there are.
+    #[serde(default)]
+    pub paused: String,
+}
+
+impl LookClock {
+    /// Whether another look fits in `day`.
+    pub fn has_room(&self, day: i64) -> bool {
+        self.day != day || self.looks < LOOKS_PER_DAY
+    }
+
+    /// A look was taken at `now_ms`.
+    pub fn took(&mut self, now_ms: u64, day: i64) {
+        if self.day != day {
+            (self.day, self.looks) = (day, 0);
+        }
+        self.looks += 1;
+        self.last_look_ms = now_ms;
+        self.backoff = self.backoff.saturating_add(1);
+        self.paused.clear();
+    }
+
+    /// Whether an idle agent is due a look. `since_ms` is when its last turn ended, or when this AgentMux started if it
+    /// has seen none, so a restart takes no look at once. `quiet_minutes` 0 turns idle looks off.
+    pub fn idle_due(&self, now_ms: u64, since_ms: u64, quiet_minutes: u64) -> bool {
+        if quiet_minutes == 0 {
+            return false;
+        }
+        let from = since_ms.max(self.last_look_ms);
+        now_ms.saturating_sub(from) >= idle_wait_ms(quiet_minutes, self.backoff)
+    }
+
+    /// Whether an agent that keeps taking turns is due a look at this turn's end: none for `busy_minutes` (0 turns these
+    /// off). `since_ms` is when this AgentMux started, or when the first initiative was set if that is later.
+    pub fn busy_due(&self, now_ms: u64, since_ms: u64, busy_minutes: u64) -> bool {
+        busy_minutes > 0 && now_ms.saturating_sub(self.last_look_ms.max(since_ms)) >= busy_minutes.saturating_mul(MINUTE_MS)
+    }
+}
+
+/// Whether `actor` may change an initiative held at `held`.
+pub fn may_change(held: Rank, actor: Rank) -> Result<(), String> {
+    if held > actor {
+        return Err(format!("SET_BY_HIGHER: {} set this initiative, so only that rank or a higher one can change it", held.word()));
+    }
+    Ok(())
+}
+
+/// One line of at most `max` characters; `Err` names the field.
+fn field(value: &str, what: &str, max: usize, needed: bool) -> Result<String, String> {
+    let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if needed && line.is_empty() {
+        return Err(format!("INVALID_ARG: {what} is required"));
+    }
+    if line.chars().count() > max {
+        return Err(format!("INVALID_ARG: {what} is longer than {max} characters"));
+    }
+    Ok(line)
+}
+
+/// What a change asks for; a field left out stays.
+#[derive(Clone, Debug, Default)]
+pub struct Change {
+    pub name: Option<String>,
+    pub aim: Option<String>,
+    pub signs: Option<String>,
+    pub until_ms: Option<u64>,
+    pub state: Option<InitiativeState>,
+}
+
+/// The initiatives of an agent, oldest first. A row this build cannot read is left out.
+pub fn list(store: &Store, agent_id: &str) -> Vec<Initiative> {
+    store.supervisor_initiative_list(agent_id).unwrap_or_default().iter().filter_map(|body| serde_json::from_str(body).ok()).collect()
+}
+
+fn save(store: &Store, initiative: &Initiative) -> Result<(), String> {
+    let body = serde_json::to_string(initiative).map_err(|e| e.to_string())?;
+    store.supervisor_initiative_put(&initiative.id, &initiative.agent_id, &body).map_err(|e| e.to_string())
+}
+
+/// Keep what a look or a reminder found out about an initiative.
+pub fn keep(store: &Store, initiative: &Initiative) {
+    if let Err(e) = save(store, initiative) {
+        tracing::warn!(agent = %initiative.agent_id, error = %e, "supervisor: could not store an initiative");
+    }
+}
+
+fn active_count(all: &[Initiative], now_ms: u64) -> usize {
+    all.iter().filter(|i| i.live(now_ms)).count()
+}
+
+/// Add an initiative to `agent_id`, set by `actor`.
+pub fn add(store: &Store, agent_id: &str, actor: SetBy, change: Change) -> Result<Initiative, String> {
+    let now_ms = actor.at_ms;
+    let initiative = Initiative {
+        id: uuid::Uuid::new_v4().to_string(),
+        agent_id: agent_id.to_string(),
+        name: field(change.name.as_deref().unwrap_or(""), "name", NAME_MAX, true)?,
+        aim: field(change.aim.as_deref().unwrap_or(""), "aim", AIM_MAX, true)?,
+        signs: field(change.signs.as_deref().unwrap_or(""), "signs", SIGNS_MAX, false)?,
+        until_ms: change.until_ms.unwrap_or(0),
+        state: InitiativeState::Active,
+        held: actor.rank,
+        set_by: actor,
+        finding: None,
+        finding_why: String::new(),
+        finding_at_ms: 0,
+        reminded_at_ms: 0,
+        ran_since_reminder: false,
+        unproductive: 0,
+    };
+    if active_count(&list(store, agent_id), now_ms) >= ACTIVE_MAX {
+        return Err(format!("LIMIT: an agent has at most {ACTIVE_MAX} active initiatives; pause or end one first"));
+    }
+    save(store, &initiative)?;
+    Ok(initiative)
+}
+
+/// Change, pause, resume or end the initiative `id` of `agent_id`.
+pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Change) -> Result<Initiative, String> {
+    let all = list(store, agent_id);
+    let mut initiative = all.iter().find(|i| i.id == id).cloned().ok_or_else(|| "NOT_FOUND: that agent has no initiative with this id".to_string())?;
+    may_change(initiative.held, actor.rank)?;
+    if initiative.state == InitiativeState::Ended {
+        return Err("INVALID_ARG: it has ended; add a new one".to_string());
+    }
+    let now_ms = actor.at_ms;
+    let was_live = initiative.live(now_ms);
+    if let Some(name) = &change.name {
+        initiative.name = field(name, "name", NAME_MAX, true)?;
+    }
+    if let Some(aim) = &change.aim {
+        initiative.aim = field(aim, "aim", AIM_MAX, true)?;
+    }
+    if let Some(signs) = &change.signs {
+        initiative.signs = field(signs, "signs", SIGNS_MAX, false)?;
+    }
+    if let Some(until_ms) = change.until_ms {
+        initiative.until_ms = until_ms;
+    }
+    if let Some(state) = change.state {
+        initiative.state = state;
+    }
+    if !was_live && initiative.live(now_ms) && active_count(&all, now_ms) >= ACTIVE_MAX {
+        return Err(format!("LIMIT: an agent has at most {ACTIVE_MAX} active initiatives; pause or end one first"));
+    }
+    // A change is a fresh start: what was found about the old words, and the reminders they got, no longer count.
+    (initiative.finding, initiative.finding_at_ms, initiative.unproductive) = (None, 0, 0);
+    initiative.finding_why.clear();
+    initiative.held = initiative.held.max(actor.rank);
+    save(store, &initiative)?;
+    Ok(initiative)
+}
+
+pub fn clock(store: &Store, agent_id: &str) -> LookClock {
+    store.supervisor_initiative_look(agent_id).ok().flatten().and_then(|body| serde_json::from_str(&body).ok()).unwrap_or_default()
+}
+
+pub fn keep_clock(store: &Store, agent_id: &str, clock: &LookClock) {
+    let Ok(body) = serde_json::to_string(clock) else { return };
+    if let Err(e) = store.supervisor_initiative_look_put(agent_id, &body) {
+        tracing::warn!(agent = %agent_id, error = %e, "supervisor: could not store its look clock");
+    }
+}
+
+#[cfg(test)]
+#[path = "initiative_tests.rs"]
+mod tests;
