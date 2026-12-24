@@ -904,6 +904,15 @@ impl WidgetPackages {
     /// changed since the prompt was shown: `widget.sig` isn't in the hash, so
     /// it is checked here (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
     pub fn approve(&self, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+        // A widget that came with a pack changes with its pack: nothing waiting takes its place, and only the files the
+        // pack put there are approved.
+        let packs = crate::backend::pack::store::root_beside(&self.widgets_dir);
+        if let Some(owner) = crate::backend::pack::store::owners(&packs).get(id) {
+            self.drop_waiting(id);
+            if !owner.holds(hash) {
+                return Err(format!("{id} came with the pack {}; change the pack instead", owner.pack));
+            }
+        }
         self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let found = inner.found.iter().find(|f| f.id == id).ok_or("no such widget")?;
@@ -1013,9 +1022,14 @@ impl WidgetPackages {
     /// Forget a package's approval (uninstall does this; so does a v1 entry
     /// leaving widgets.json, at the next rescan's caller's choice).
     pub fn forget(&self, id: &str) -> Result<(), String> {
+        self.forget_kept(id)?;
+        self.forget_approval(id)
+    }
+
+    /// [`Self::forget`], leaving what is kept under `id` for its maker.
+    pub fn forget_approval(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         self.drop_waiting(id);
-        self.forget_kept(id)?;
         inner.approvals.remove(id);
         write_approvals_removing(&self.approvals_path, &inner.approvals, id)
     }

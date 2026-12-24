@@ -42,6 +42,8 @@ pub struct PackListResult {
     pub packs: Vec<PackInfo>,
     /// Questions waiting for the person, whoever asked.
     pub waiting: Vec<PackAsk>,
+    /// Something to tell the person: a change that could not be finished.
+    pub notice: Option<String>,
 }
 
 struct Host<'a>(&'a AppState);
@@ -98,34 +100,38 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 
     let st = state.clone();
-    engine.register_typed("packs.stage", move |req: PackStageReq, _ctx| {
+    engine.register_typed("packs.stage", move |req: PackStageReq, ctx| {
         let st = st.clone();
-        async move { packs_stage(&st, req).await }
+        // An agent's own connection says so: its question must not read as the person's.
+        let by = Some(ctx.agent_id.clone()).filter(|a| !a.is_empty());
+        async move { packs_stage(&st, req, by).await }
     });
 
     let st = state.clone();
-    engine.register_typed("packs.rollback", move |req: PackIdReq, _ctx| {
+    engine.register_typed("packs.rollback", move |req: PackIdReq, ctx| {
         let st = st.clone();
-        async move { packs_rollback(&st, req).await }
+        let by = Some(ctx.agent_id.clone()).filter(|a| !a.is_empty());
+        async move { packs_rollback(&st, req, by).await }
     });
 }
 
 async fn packs_list(state: &AppState) -> Result<PackListResult, String> {
     with_store(state, |store, host| {
         let packs = store.list(host).map_err(|e| e.message)?;
-        Ok(PackListResult { packs, waiting: store.waiting(host) })
+        let waiting = store.waiting(host);
+        Ok(PackListResult { packs, waiting, notice: store.notice() })
     })
     .await?
 }
 
-async fn packs_stage(state: &AppState, req: PackStageReq) -> Result<PackStageResult, String> {
+async fn packs_stage(state: &AppState, req: PackStageReq, by: Option<String>) -> Result<PackStageResult, String> {
     let source = PathBuf::from(req.path.trim());
-    let staged = with_store(state, move |store, host| store.stage(&source, None, host)).await?;
+    let staged = with_store(state, move |store, host| store.stage(&source, by.as_deref(), host)).await?;
     answer(state, staged).await
 }
 
-async fn packs_rollback(state: &AppState, req: PackIdReq) -> Result<PackStageResult, String> {
-    let staged = with_store(state, move |store, host| store.stage_previous(&req.id, host)).await?;
+async fn packs_rollback(state: &AppState, req: PackIdReq, by: Option<String>) -> Result<PackStageResult, String> {
+    let staged = with_store(state, move |store, host| store.stage_previous(&req.id, by.as_deref(), host)).await?;
     answer(state, staged).await
 }
 
@@ -275,5 +281,64 @@ mod tests {
         let (status, body) = send(&app, "/api/v1/host/pack_approval", &host, remove).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(state.mstore.widget_storage_get("packroute.a", "note").unwrap(), None);
+    }
+
+    // What a removed pack left for its maker stays where it is until the person says yes to something else at that id,
+    // and is then set aside, not handed over.
+    #[tokio::test]
+    async fn kept_data_moves_only_on_the_persons_yes() {
+        let widgets = packages::WidgetPackages::for_tests();
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest = json!({ "manifestVersion": 1, "id": "keptroute.a", "name": "A", "version": "1.0.0", "permissions": ["storage"], "contributes": { "panes": [{ "name": "main" }] } });
+        let write = |dir: &std::path::Path, page: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("widget.json"), manifest.to_string()).unwrap();
+            std::fs::write(dir.join("index.html"), page).unwrap();
+        };
+        let source = tmp.path().join("desk");
+        write(&source.join("widgets").join("keptroute.a"), "<p>a</p>");
+        std::fs::write(
+            source.join("pack.yaml"),
+            "manifestVersion: 1\nid: keptroute.desk\nversion: 1.0.0\nname: A desk\nsummary: For a test.\nwidgets:\n  - widgets/keptroute.a\n",
+        )
+        .unwrap();
+        crate::backend::pack::sign_folder(&source, &[11; 32], env!("CARGO_PKG_VERSION")).unwrap();
+
+        let state = crate::server::tests::test_state();
+        *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: "host-ipc-token".into() });
+        let app = crate::server::build_router(state.clone());
+        let host = [("X-Host-Token", "host-ipc-token")];
+        let note = |id: &str| state.mstore.widget_storage_get(id, "note").unwrap();
+
+        let (status, body) = send(&app, "/api/v1/widgets/install", &[], json!({ "path": source.to_string_lossy() })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let waiting = with_store(&state, |store, host| store.waiting(host)).await.unwrap();
+        let ask = waiting.into_iter().find(|a| a.id == "keptroute.desk").expect("the question waits");
+        let answer = json!({ "decision": "approve", "id": ask.id, "question": ask.question, "hash": ask.hash, "signer": ask.signature.fingerprint });
+        let (status, body) = send(&app, "/api/v1/host/pack_approval", &host, answer).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        state.mstore.widget_storage_set("keptroute.a", "note", "1", 1000).unwrap();
+        let (status, body) = send(&app, "/api/v1/host/pack_approval", &host, json!({ "decision": "remove", "id": "keptroute.desk" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        // Another's plain widget at that id: nothing moves on the install, nor on a no.
+        let lone = tmp.path().join("lone").join("keptroute.a");
+        write(&lone, "<p>other</p>");
+        widgets_install(&state, WidgetInstallReq { path: lone.to_string_lossy().into_owned(), replace: false }).await.unwrap();
+        assert_eq!(note("keptroute.a").as_deref(), Some("1"));
+        let listed = widgets.list().into_iter().find(|w| w.id == "keptroute.a").unwrap();
+        let answer = |decision: &str| json!({ "decision": decision, "id": "keptroute.a", "hash": listed.hash, "signer": "", "kind": listed.kind, "permissions": listed.permissions });
+        send(&app, "/api/v1/host/widget_approval", &host, answer("cancel")).await;
+        assert_eq!(note("keptroute.a").as_deref(), Some("1"));
+        // Nor does removing that widget take it.
+        widgets_uninstall(&state, WidgetIdReq { id: "keptroute.a".into() }).await.unwrap();
+        assert_eq!(note("keptroute.a").as_deref(), Some("1"));
+
+        widgets_install(&state, WidgetInstallReq { path: lone.to_string_lossy().into_owned(), replace: false }).await.unwrap();
+        let (status, body) = send(&app, "/api/v1/host/widget_approval", &host, answer("approve")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(note("keptroute.a"), None);
+        let aside = format!("keptroute.a@{}", crate::backend::widget::signature::test_keys::public_key(11));
+        assert_eq!(note(&aside).as_deref(), Some("1"));
     }
 }

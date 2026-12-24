@@ -21,6 +21,20 @@ use serde_json::{Map, Value};
 const LOCK_FILE: &str = ".lock";
 const SWAP_DIR: &str = ".swap";
 const JOURNAL: &str = "journal.json";
+/// A staging folder whose journal can't be read is renamed to this and a time, and left for the person.
+pub(super) const UNFINISHED: &str = ".unfinished-";
+
+/// A new file, on the disk before this returns.
+pub(super) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| e.to_string())
+}
+
+/// A file another write made, on the disk before this returns.
+pub(super) fn sync(path: &Path) -> Result<(), String> {
+    std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+}
 
 pub(super) fn swap_dir(root: &Path) -> PathBuf {
     root.join(SWAP_DIR)
@@ -113,8 +127,12 @@ pub(super) fn write_journal(root: &Path, journal: &Journal) -> Result<(), String
     let dir = swap_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("journal.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(journal).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(JOURNAL)).map_err(|e| e.to_string())
+    write_synced(&tmp, &serde_json::to_vec(journal).map_err(|e| e.to_string())?)?;
+    std::fs::rename(&tmp, dir.join(JOURNAL)).map_err(|e| e.to_string())?;
+    // The new name, too, where a folder can be synced.
+    #[cfg(unix)]
+    let _ = File::open(&dir).and_then(|d| d.sync_all());
+    Ok(())
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), String> {
@@ -182,7 +200,13 @@ pub(super) fn repair(root: &Path) -> Result<(), String> {
     let path = dir.join(JOURNAL);
     match std::fs::read(&path) {
         Ok(bytes) => {
-            let journal: Journal = serde_json::from_slice(&bytes).map_err(|e| format!("can't read the packs journal: {e}"))?;
+            let Ok(journal) = serde_json::from_slice::<Journal>(&bytes) else {
+                // Nobody can say what it was doing: what it had moved is kept, and packs go on.
+                let aside = root.join(format!("{UNFINISHED}{}", chrono::Utc::now().timestamp_millis()));
+                std::fs::rename(&dir, &aside).map_err(|e| format!("can't set the packs journal aside: {e}"))?;
+                tracing::warn!(dir = %aside.display(), "a pack change's journal can't be read; what it moved is kept there");
+                return Ok(());
+            };
             if journal.commit.made() {
                 finish(&journal)?;
             } else {

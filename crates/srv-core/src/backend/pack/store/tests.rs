@@ -284,14 +284,14 @@ fn an_older_version_is_a_downgrade_and_going_back_keeps_the_data() {
     assert_eq!(pc.stage(&older).unwrap().change, PackChange::Downgrade);
     pc.store.waiting(&pc.app).iter().for_each(|ask| pc.store.cancel(&ask.id, &ask.question));
 
-    let back = pc.store.stage_previous("acme.desk", &pc.app).unwrap();
+    let back = pc.store.stage_previous("acme.desk", None, &pc.app).unwrap();
     assert_eq!((back.change, back.rollback, back.version.as_str()), (PackChange::Downgrade, true, "1.0.0"));
     assert_eq!(back.widgets[0].dropped_permissions, ["files".to_string()]);
     pc.answer(&back).unwrap();
     assert_eq!(pc.page("acme.a").as_deref(), Some("a1"));
     assert_eq!(pc.app.has_data("acme.a"), Some(true));
     assert_eq!(pc.pack("acme.desk").unwrap().previous, None);
-    assert_eq!(code(pc.store.stage_previous("acme.desk", &pc.app)), "no-previous");
+    assert_eq!(code(pc.store.stage_previous("acme.desk", None, &pc.app)), "no-previous");
 }
 
 #[test]
@@ -459,6 +459,109 @@ fn a_removal_stopped_at_any_step_leaves_the_pack_or_nothing_of_it() {
         }
     }
     assert_eq!(ends, BTreeSet::from(["gone", "there"]));
+}
+
+#[test]
+fn a_takeover_drops_a_version_still_waiting_and_a_packs_widget_is_approved_only_as_the_pack_has_it() {
+    let pc = Computer::new();
+    pc.widget_by_hand("acme.a", "by hand", None);
+    let lone = pc.tmp.path().join("lone").join("acme.a");
+    write_widget(&lone, "acme.a", "newer by hand", &[], None);
+    let widgets_dir = pc.tmp.path().join("widgets");
+    packages::pending::offer(&widgets_dir, true, |into| packages::install(into, &lone, true)).unwrap();
+    let waiting = pc.app.widgets.waiting("acme.a").unwrap();
+
+    pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], None));
+    assert!(pc.app.widgets.waiting("acme.a").is_none());
+    assert!(pc.app.widgets.approve("acme.a", &waiting.hash, "").is_err());
+    assert_eq!(pc.page("acme.a").as_deref(), Some("a1"));
+
+    std::fs::write(widgets_dir.join("acme.a/index.html"), "edited").unwrap();
+    let edited = pc.widget("acme.a").unwrap();
+    let err = pc.app.widgets.approve("acme.a", &edited.hash, "").unwrap_err();
+    assert!(err.contains("acme.desk"), "{err}");
+}
+
+#[test]
+fn a_removal_with_the_data_stopped_anywhere_keeps_both_or_neither() {
+    let mut ends = BTreeSet::new();
+    for stop_at in 1.. {
+        let mut pc = Computer::new();
+        pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[]), ("acme.b", "b1", &[])], Some(7)));
+        pc.saves("acme.a");
+        pc.store.stop_at.store(stop_at, Ordering::SeqCst);
+        let stopped = catch_unwind(AssertUnwindSafe(|| pc.store.remove("acme.desk", true, &pc.app))).is_err();
+        pc.restart();
+        let there = pc.pack("acme.desk").is_some();
+        assert_eq!(pc.app.has_data("acme.a"), Some(there), "stopped at {stop_at}");
+        ends.insert(there);
+        if !stopped {
+            break;
+        }
+    }
+    assert_eq!(ends, BTreeSet::from([false, true]));
+}
+
+#[test]
+fn a_reinstall_stopped_anywhere_still_gives_the_maker_its_data_back() {
+    for stop_at in 1.. {
+        let mut pc = Computer::new();
+        let mine = pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7));
+        pc.install(&mine);
+        pc.saves("acme.a");
+        pc.store.remove("acme.desk", false, &pc.app).unwrap();
+        pc.install(&pc.source("other", "acme.desk", "1.0.0", &[("acme.a", "x", &[])], Some(8)));
+        pc.store.remove("acme.desk", true, &pc.app).unwrap();
+        let ask = pc.stage(&mine).unwrap();
+        pc.store.stop_at.store(stop_at, Ordering::SeqCst);
+        let stopped = catch_unwind(AssertUnwindSafe(|| pc.answer(&ask))).is_err();
+        pc.restart();
+        let installed = pc.pack("acme.desk").is_some();
+        let aside = format!("acme.a@{}", test_keys::public_key(7));
+        assert_eq!((pc.app.has_data("acme.a"), pc.app.has_data(&aside)), (Some(installed), Some(!installed)), "stopped at {stop_at}");
+        if !stopped {
+            break;
+        }
+    }
+}
+
+#[test]
+fn an_earlier_version_whose_files_changed_is_not_brought_back() {
+    let pc = Computer::new();
+    pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7)));
+    pc.install(&pc.source("desk", "acme.desk", "2.0.0", &[("acme.a", "a2", &[])], Some(7)));
+    let previous = pc.tmp.path().join("packs/acme.desk/previous");
+    std::fs::remove_file(previous.join(signature::PACK.sig_file)).unwrap();
+    std::fs::write(previous.join("widgets/acme.a/index.html"), "not theirs").unwrap();
+    assert_eq!(code(pc.store.stage_previous("acme.desk", None, &pc.app)), "changed");
+}
+
+#[test]
+fn an_unsigned_version_of_a_pack_that_became_signed_is_not_shown_as_signed() {
+    let pc = Computer::new();
+    pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], None));
+    pc.install(&pc.source("desk", "acme.desk", "2.0.0", &[("acme.a", "a2", &[])], Some(7)));
+    let back = pc.store.stage_previous("acme.desk", None, &pc.app).unwrap();
+    pc.answer(&back).unwrap();
+    assert_eq!(pc.widget("acme.a").unwrap().signature.fingerprint, None);
+    let pack = pc.pack("acme.desk").unwrap();
+    assert_eq!((pack.signature.fingerprint, pack.can_keep_data), (None, Some(true)), "the key still owns what was saved");
+}
+
+#[test]
+fn a_journal_that_cant_be_read_is_set_aside_and_said_and_packs_go_on() {
+    let mut pc = Computer::new();
+    let source = pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], None);
+    pc.install(&source);
+    assert_eq!(pc.store.notice(), None);
+    std::fs::create_dir_all(pc.tmp.path().join("packs/.swap/old")).unwrap();
+    std::fs::write(pc.tmp.path().join("packs/.swap/old/kept.txt"), "moved").unwrap();
+    std::fs::write(pc.tmp.path().join("packs/.swap/journal.json"), "").unwrap();
+    pc.restart();
+    assert!(pc.pack("acme.desk").is_some());
+    pc.stage(&source).unwrap();
+    let notice = pc.store.notice().unwrap();
+    assert!(notice.contains(".unfinished-"), "{notice}");
 }
 
 const HOLD_LOCK: &str = "AGENTMUX_TEST_HOLD_PACK_LOCK";

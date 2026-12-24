@@ -89,13 +89,15 @@ An answer counts only for the question it was given to. When the installed versi
 
 - A pack with skills or a Factory plan is refused for now, whole.
 - A pack that was signed and now comes signed by another key, or unsigned, is not an update and is refused. An unsigned pack that starts to be signed is an update.
-- A widget installed by hand moves into a pack of its publisher and keeps its data, unless another maker signed it, in which case the pack is refused.
+- A widget installed by hand moves into a pack of its publisher and keeps its data, unless another maker signed it, in which case the pack is refused. A new version of it still waiting for the person is dropped.
 - A widget belongs to one pack. It changes and goes only with its pack.
 - Under the name `agentmux` no signature says who made a pack, and no key is kept for that name.
 
-An update that stops part way, for any reason, leaves the old version or the new one, never a mix. One earlier version is kept, and going back to it keeps the data; the older version may not understand what the newer one saved.
+An update that stops part way, for any reason, leaves the old version or the new one, never a mix. One earlier version is kept, and going back to it keeps the data; the older version may not understand what the newer one saved. It is brought back only if its files are still the ones that were installed.
 
-Removing a pack removes its widgets. What they saved is kept for a later pack signed by the same key, unless the person chooses to delete it. For an unsigned pack it is deleted. Data kept for one maker is never given to a widget of another.
+Removing a pack removes its widgets. What they saved is kept for a later pack signed by the same key, unless the person chooses to delete it. For an unsigned pack it is deleted. Data kept for one maker is never given to a widget of another: nothing of it moves until the person approves something at that widget's id, and then, if that is another maker's, it is set aside under the first maker's name.
+
+A removal that stops part way is finished or taken back whole: nothing is deleted for a removal that did not happen. If a stopped change can't be read, what it had moved is kept in the packs folder, the person is told, and packs keep working.
 
 ## 7. Not yet
 

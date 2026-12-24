@@ -113,7 +113,10 @@ async fn widget_install(state: AppState, request: Request) -> Result<(), String>
     }
     let svc = service.clone();
     let t = target.clone();
-    tokio::task::spawn_blocking(move || svc.approve(&t.id, &t.hash, &t.signer)).await.map_err(|e| e.to_string())??;
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || crate::server::widget_handlers::approve_widget(&st, &svc, &t.id, &t.hash, &t.signer))
+        .await
+        .map_err(|e| e.to_string())??;
     tracing::info!(id = %target.id, requester = %request.requester_slug, approver = ?request.decided_by, "widget package approved through a sensitive request");
     crate::backend::widget::packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
     if crate::backend::widget::requests::requests().answer(&target.id, &target.hash, crate::backend::widget::requests::Answer::Approved) {
