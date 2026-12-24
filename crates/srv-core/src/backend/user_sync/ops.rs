@@ -875,6 +875,29 @@ pub fn answer(ctx: &mut Ctx, collection: &str, asked: &BTreeSet<String>, out: &B
     Ok(entry)
 }
 
+/// Who would be out if `me` answered the question `asked` by putting `out` out: [`answer`] tried on a copy, with nothing
+/// signed or stored. `None` when it would be refused, would leave the question open or would put `me` out.
+pub fn would_leave(chain: &Chain, collection: &str, me: &str, asked: &BTreeSet<String>, out: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    let question = chain.verdict(collection, me).questions.into_iter().find(|q| q.asked == *asked)?;
+    if out.contains(me) || (!question.mutual && !question.asked.is_subset(out)) {
+        return None;
+    }
+    let machines = |state: &State| state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.clone()).collect::<BTreeSet<_>>();
+    let mut held: Vec<Entry> = chain.entries.iter().chain(chain.side()).cloned().collect();
+    let base = chain_without(collection, &held, me, out);
+    let without = Chain::from_entries(collection, base.clone()).and_then(|c| c.state(collection)).ok()?;
+    let ended = if out.iter().any(|m| without.members.contains_key(m)) { machines(&without).into_iter().map(|id| (id, 0)).collect() } else { BTreeMap::new() };
+    let change = Change::Settle { asked: asked.iter().cloned().collect(), out: out.iter().cloned().collect(), over: Vec::new(), ended };
+    let prev = base.last().map(Entry::hash);
+    let entry = Entry { collection: collection.to_string(), n: base.len() as u64 + 1, prev, change, signer: me.to_string(), sig: String::new() };
+    held.push(entry.clone());
+    let after = super::resolve::resolve(collection, &held, me);
+    let answered = after.chain.filter(|c| c.contains(&entry) && after.questions.iter().all(|q| q.asked.is_disjoint(asked)))?;
+    let left = machines(&Chain::from_entries(collection, answered).and_then(|c| c.state(collection)).ok()?);
+    let now = machines(&chain.state(collection).ok()?);
+    left.contains(me).then(|| now.difference(&left).cloned().collect())
+}
+
 /// The entry of an answer: signed where the chain would be with `out` gone, naming the answers it replaces.
 fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<String>, out: &BTreeSet<String>) -> Result<Entry, OpError> {
     let me = ctx.me.id;

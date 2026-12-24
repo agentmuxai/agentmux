@@ -1873,3 +1873,19 @@ fn every_answer_two_computers_are_offered_is_taken() {
 fn every_answer_three_computers_are_offered_is_taken_when_one_removed_both_others() {
     every_offered_answer_is_taken(one_removed_both_others);
 }
+
+#[test]
+fn once_answered_with_two_computers_the_one_answered_out_is_named_as_maybe_still_asking() {
+    let computers = two_apart_asked();
+    let ((a, on_a), (b, on_b)) = (&computers[0], &computers[1]);
+    let collection = sharing::get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    say(a, on_a, &[b], NOW + 4).unwrap();
+    let may_ask = shown(a, on_a).answered.expect("something left to say").may_ask.expect("b may still ask");
+    assert!(!may_ask.maker, "a made the Vault, b did not");
+    // b hears a's answer and goes on asking its own person, who takes it out by stopping there.
+    all_hear(&computers, &collection);
+    assert!(shown(b, on_b).question.is_some(), "b still asks");
+    sharing_stop::stop(&b.store, &identity(b), Some(&seal::test_key()), &Known(&[]), on_b, NOW + 10).unwrap();
+    assert!(vaults::list_for(&b.store, Some(&b.id)).unwrap().iter().all(|v| v.sharing.is_none()), "nothing is shared on b, nor asked");
+    assert!(shown(a, on_a).question.is_none());
+}

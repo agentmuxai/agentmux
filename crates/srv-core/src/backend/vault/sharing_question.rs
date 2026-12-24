@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::seal::Key;
 use super::sharing::{self, clean_label, ShareError};
+use super::sharing_remove;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::members::{Chain, Change, Entry, Kind};
 use crate::backend::user_sync::ops::{self, OpError};
@@ -50,10 +51,10 @@ pub struct QuestionComputer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct QuestionChoice {
+    // Sent back with the answer.
     pub out: Vec<String>,
+    // Everyone who is out after it, by name.
     pub names: Vec<String>,
-    // The computer the pane is on is one of them.
-    pub here: bool,
 }
 
 /// What is left of a question answered here.
@@ -64,6 +65,18 @@ pub struct AnsweredLine {
     pub waiting: Vec<String>,
     // Computers that answered otherwise.
     pub differing: Vec<DifferingAnswer>,
+    // With two computers, the one this answer put out: it may still ask its own person.
+    #[ts(optional)]
+    pub may_ask: Option<MayAsk>,
+}
+
+/// The other computer of two, put out here and not heard to have answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MayAsk {
+    pub machine: String,
+    // It made the Vault, so there it turns sharing off rather than stops syncing.
+    pub maker: bool,
 }
 
 /// Another computer's answer that differs from this one's.
@@ -117,15 +130,23 @@ pub fn question(conn: &Connection, collection: &str, me: &str) -> Option<Questio
             QuestionComputer { id: id.clone(), name: name_in(&chain, id), here: id == me, by: by.into_iter().collect(), heard_at }
         })
         .collect();
-    // Two that removed each other: either of them leaves. Otherwise the removed one stays out, alone or with those it removed.
+    // Two that removed each other: either of them leaves, or, where one removed several, everyone but this computer does.
+    // Otherwise the removed one stays out, alone or with those it removed.
     let outs: Vec<BTreeSet<String>> = if open.mutual {
-        concerned.iter().map(|id| BTreeSet::from([id.clone()])).collect()
+        let others = concerned.iter().filter(|id| *id != me).cloned().collect();
+        concerned.iter().map(|id| BTreeSet::from([id.clone()])).chain([others]).collect()
     } else {
         vec![open.asked.clone(), concerned]
     };
+    // Only what would be taken here and close the question is offered, once for each set of computers it puts out.
+    let mut offered = BTreeSet::new();
     let choices = outs
         .into_iter()
-        .map(|out| QuestionChoice { names: out.iter().map(|id| name_in(&chain, id)).collect(), here: out.contains(me), out: out.into_iter().collect() })
+        .filter_map(|out| {
+            let gone = ops::would_leave(&chain, collection, me, &open.asked, &out)?;
+            let names: Vec<String> = gone.iter().map(|id| name_in(&chain, id)).collect();
+            offered.insert(gone).then(|| QuestionChoice { names, out: out.into_iter().collect() })
+        })
         .collect();
     Some(QuestionLine { asked: open.asked.into_iter().collect(), computers, choices })
 }
@@ -157,7 +178,12 @@ pub fn answered(conn: &Connection, collection: &str, me: &str) -> Option<Answere
         .iter()
         .map(|e| DifferingAnswer { machine: name_in(&chain, &e.signer), left_here: e.change.puts_out().contains(&me) })
         .collect();
-    let line = AnsweredLine { waiting, differing };
+    let answered_from = |id: &str| entries.iter().any(|e| e.signer == id && matches!(e.change, Change::Settle { .. }));
+    let may_ask = before
+        .iter()
+        .find(|id| before.len() == 2 && **id != me && !state.members.contains_key(**id) && !answered_from(id))
+        .map(|id| MayAsk { machine: name_in(&chain, id), maker: sharing_remove::maker(conn, collection).as_deref() == Some(*id) });
+    let line = AnsweredLine { waiting, differing, may_ask };
     (line != AnsweredLine::default()).then_some(line)
 }
 

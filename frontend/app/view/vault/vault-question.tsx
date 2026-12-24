@@ -21,8 +21,8 @@ import { answerQuestion } from "./vault-store";
 
 /** What a choice's button says: who leaves. */
 function choiceLabel(choice: QuestionChoice): string {
-    if (choice.out.length > 1) return t("vault.question.leaveAll", { machines: choice.names.join(", ") });
-    return choice.here ? t("vault.question.leaveHere") : t("vault.question.leave", { machine: choice.names[0] });
+    if (choice.names.length > 1) return t("vault.question.leaveAll", { machines: choice.names.join(", ") });
+    return t("vault.question.leave", { machine: choice.names[0] });
 }
 
 function computerLine(c: QuestionComputer): string {
@@ -31,7 +31,7 @@ function computerLine(c: QuestionComputer): string {
     return c.heard_at ? t("vault.question.removedByHeard", { machine, by, when: formatWhen(c.heard_at) }) : t("vault.question.removedBy", { machine, by });
 }
 
-function Ask(props: { vault: VaultInfo; question: QuestionLine }): JSX.Element {
+function Ask(props: { vault: VaultInfo; role: string; question: QuestionLine }): JSX.Element {
     // The choice being confirmed, by who leaves: the list is read again while the person reads.
     const [picked, setPicked] = createSignal<string | null>(null);
     const { busy, error, run } = createAsyncAction({ keepError: true });
@@ -57,6 +57,7 @@ function Ask(props: { vault: VaultInfo; question: QuestionLine }): JSX.Element {
                     )}
                 </For>
             </div>
+            <p class="vault-sync-line warden-manager-dim">{props.role === "replica" ? t("vault.question.outByStopping") : t("vault.question.outByTurningOff")}</p>
             <Show when={asking()}>
                 {(choice) => (
                     <ConfirmPanel
@@ -84,10 +85,17 @@ function Ask(props: { vault: VaultInfo; question: QuestionLine }): JSX.Element {
 export function VaultQuestion(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
     return (
         <>
-            <Show when={props.sharing.question}>{(question) => <Ask vault={props.vault} question={question()} />}</Show>
+            <Show when={props.sharing.question}>{(question) => <Ask vault={props.vault} role={props.sharing.role} question={question()} />}</Show>
             <Show when={props.sharing.answered}>
                 {(answered) => (
                     <>
+                        <Show when={answered().may_ask}>
+                            {(other) => (
+                                <p class="vault-sync-line">
+                                    {other().maker ? t("vault.question.mayAskMaker", { machine: other().machine }) : t("vault.question.mayAsk", { machine: other().machine })}
+                                </p>
+                            )}
+                        </Show>
                         <Show when={answered().waiting.length > 0}>
                             <p class="vault-sync-line warden-manager-dim">{t("vault.question.waiting", { machines: answered().waiting.join(", ") })}</p>
                         </Show>

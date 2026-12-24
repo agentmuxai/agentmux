@@ -3,4 +3,4 @@
 /**
  * One answer to a question: the computers that leave.
  */
-export type QuestionChoice = { out: Array<string>, names: Array<string>, here: boolean, };
+export type QuestionChoice = { out: Array<string>, names: Array<string>, };
