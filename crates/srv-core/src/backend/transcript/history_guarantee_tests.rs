@@ -82,7 +82,7 @@ impl Home {
     /// One line as the stdout reader appends it, (a defined agent's line is written once, to its zone).
     fn write(&self, line: &Value) {
         let data = format!("{line}\n");
-        append_transcript(None, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
+        append_transcript(None, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), Some(ZONE), None);
     }
 
     /// The provider's session file and a spill file of its session folder, under the agent's provider home.
