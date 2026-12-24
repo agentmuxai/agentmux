@@ -107,15 +107,17 @@ pub fn read(channel_dir: &Path) -> Result<Settings, String> {
 }
 
 /// The settings `setup` starts from: as [`read`], except that a channel whose server has never run (`never_ran`) and that has no
-/// file starts from [`Settings::first_run`] with the store `first_run_store` finds (asked only then), and the line that says why
-/// when that is files. A server that has run with no file has been using the defaults, so its choice stays.
+/// file starts from [`Settings::first_run`] with the store `named` on the command line, else the one `find` finds (asked only
+/// then), and the line that says why when that is files. A server that has run with no file has been using the defaults, so its
+/// choice stays.
 ///
 /// A file that is there and does not read is what the error tells a person to run `setup` for, so setup gets past it: a copy is
-/// kept beside it, the line says so, and the choices start over from the store `first_run_store` finds, to be asked again.
-pub fn read_for_setup(channel_dir: &Path, never_ran: bool, first_run_store: impl FnOnce() -> (SecretStore, Option<String>)) -> Result<(Settings, Option<String>), String> {
+/// kept beside it, the line says so, and the choices start over from the store `find` finds, to be asked again. Not from the
+/// `named` one: that is where the person wants to go, and taken as where the secrets are now it would move them unasked.
+pub fn read_for_setup(channel_dir: &Path, never_ran: bool, named: Option<SecretStore>, find: impl FnOnce() -> (SecretStore, Option<String>)) -> Result<(Settings, Option<String>), String> {
     let path = settings_path(channel_dir);
     if never_ran && !path.exists() {
-        let (store, why) = first_run_store();
+        let (store, why) = first_run_store_unless_named(named, find);
         return Ok((Settings::first_run(store), why));
     }
     match read(channel_dir) {
@@ -124,7 +126,7 @@ pub fn read_for_setup(channel_dir: &Path, never_ran: bool, first_run_store: impl
             let copy = path.with_extension("json.damaged");
             std::fs::copy(&path, &copy).map_err(|c| format!("{e} (and no copy of it could be kept: {c})"))?;
             println!("{} did not read. A copy is kept in {}; check the port and where secrets are kept.", path.display(), copy.display());
-            let (store, why) = first_run_store();
+            let (store, why) = find();
             Ok((Settings::first_run(store), why))
         }
         Err(e) => Err(e),
@@ -208,10 +210,20 @@ mod tests {
         for damaged in ["{ not json", ""] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(settings_path(dir.path()), damaged).unwrap();
-            let (start, _) = read_for_setup(dir.path(), false, || (SecretStore::Keychain, None)).unwrap();
+            let (start, _) = read_for_setup(dir.path(), false, None, || (SecretStore::Keychain, None)).unwrap();
             assert_eq!(start, Settings::first_run(SecretStore::Keychain));
             assert_eq!(std::fs::read_to_string(settings_path(dir.path()).with_extension("json.damaged")).unwrap(), damaged);
             assert!(read(dir.path()).is_err(), "the file stays as it was until setup writes the new choices");
+        }
+    }
+
+    #[test]
+    fn a_store_named_for_a_damaged_file_is_not_taken_for_the_one_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(settings_path(dir.path()), "{ not json").unwrap();
+        for never_ran in [false, true] {
+            let (start, _) = read_for_setup(dir.path(), never_ran, Some(SecretStore::Keychain), || (SecretStore::File, None)).unwrap();
+            assert_eq!(start.secret_store, SecretStore::File, "never_ran={never_ran}");
         }
     }
 
@@ -236,15 +248,15 @@ mod tests {
         assert!(!first_run_applies(true, false));
         // Setup starts from the first run's choices only for a channel whose server never ran and that kept no file.
         let dir = tempfile::tempdir().unwrap();
-        let (first, why) = read_for_setup(dir.path(), true, || (SecretStore::File, Some("no keychain".to_string()))).unwrap();
+        let (first, why) = read_for_setup(dir.path(), true, None, || (SecretStore::File, Some("no keychain".to_string()))).unwrap();
         assert_eq!((first, why), (Settings::first_run(SecretStore::File), Some("no keychain".to_string())));
-        let (keychain, why) = read_for_setup(dir.path(), true, || (SecretStore::Keychain, None)).unwrap();
+        let (keychain, why) = read_for_setup(dir.path(), true, Some(SecretStore::Keychain), || panic!("a named store is not probed for")).unwrap();
         assert_eq!((keychain.secret_store, why), (SecretStore::Keychain, None));
-        let (kept, why) = read_for_setup(dir.path(), false, || panic!("a server that has run is not asked again")).unwrap();
+        let (kept, why) = read_for_setup(dir.path(), false, None, || panic!("a server that has run is not asked again")).unwrap();
         assert_eq!((kept, why), (Settings::default(), None), "a server that has run keeps what it used");
         // A choice an earlier run kept is read back as it is, whatever the machine has.
         std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "file" }"#).unwrap();
-        assert_eq!(read_for_setup(dir.path(), true, || panic!("a kept choice is not asked again")).unwrap().0.secret_store, SecretStore::File);
+        assert_eq!(read_for_setup(dir.path(), true, None, || panic!("a kept choice is not asked again")).unwrap().0.secret_store, SecretStore::File);
         assert_eq!(read(dir.path()).unwrap().secret_store, SecretStore::File);
     }
 
