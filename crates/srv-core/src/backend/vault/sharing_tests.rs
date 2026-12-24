@@ -27,6 +27,7 @@ use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sharing_rejoin;
+use crate::backend::vault::sharing_question;
 use crate::backend::vault::sharing_remove;
 use crate::backend::vault::sharing_review;
 use crate::backend::vault::sharing_stop;
@@ -1383,6 +1384,95 @@ fn while_members_have_removed_each_other_the_pane_says_paused_and_a_removal_that
     let again = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 4);
     let still = sharing_remove::machines(&a.store.conn().lock().unwrap(), &collection).iter().any(|m| m.id == b.id);
     assert_eq!(again.is_err(), still, "it says it removed b only when b is out: {again:?}");
+}
+
+/// The shared Vault as the pane of `m` lists it.
+fn shown(m: &Machine, vault: &str) -> vaults::VaultSharing {
+    vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap()
+}
+
+/// The person on `m` picks the choice of its open question that takes out exactly `out`.
+fn say(m: &Machine, vault: &str, out: &[&Machine], at: i64) -> Result<(), ShareError> {
+    let question = shown(m, vault).question.expect("a question");
+    let mut out: Vec<String> = out.iter().map(|x| x.id.clone()).collect();
+    out.sort();
+    sharing_question::answer(&m.store, &identity(m), &seal::test_key(), vault, &question.asked, &out, at)
+}
+
+/// `a` and `b` have each removed the other before hearing of it, and `c` has heard both.
+fn two_removed_each_other() -> (Machine, Machine, Machine, String, String, String) {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    (a, b, c, collection, on_b, on_c)
+}
+
+#[test]
+fn the_question_names_both_computers_and_only_one_of_its_answers_is_taken() {
+    let (a, b, c, _, _, on_c) = two_removed_each_other();
+    let question = shown(&c, &on_c).question.expect("c is asked");
+    let mut both = vec![a.id.clone(), b.id.clone()];
+    both.sort();
+    assert_eq!(question.computers.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), both);
+    assert_eq!(question.choices.iter().map(|x| x.out.len()).collect::<Vec<_>>(), [1, 1], "either leaves");
+
+    let other = sharing_question::answer(&c.store, &identity(&c), &seal::test_key(), &on_c, &question.asked, &both, NOW + 4);
+    assert_eq!(other, Err(ShareError::NoQuestion), "not one of the answers offered");
+    say(&c, &on_c, &[&b], NOW + 5).unwrap();
+    assert!(shown(&c, &on_c).question.is_none());
+    assert_eq!(shown(&c, &on_c).answered.expect("others still to answer").waiting.len(), 1);
+}
+
+#[test]
+fn once_answered_here_nothing_the_computer_put_out_signs_pauses_the_vault_again() {
+    let (a, b, c, collection, on_b, on_c) = two_removed_each_other();
+    say(&c, &on_c, &[&b], NOW + 4).unwrap();
+    // b has not heard. It goes on removing: the others, whatever it dates them.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 5).unwrap();
+    let _ = round(&c, &b, &collection);
+    let _ = round(&b, &c, &collection);
+    assert!(shown(&c, &on_c).question.is_none(), "c is not asked again");
+    assert!(shown(&c, &on_c).machines.iter().all(|m| m.id != b.id), "b stays out");
+
+    // a answers for itself, and the two go on syncing while b keeps at it.
+    let _ = round(&c, &a, &collection);
+    say(&a, WORK, &[&b], NOW + 6).unwrap();
+    let _ = round(&c, &a, &collection);
+    let _ = round(&c, &b, &collection);
+    let _ = round(&a, &b, &collection);
+    c.add_entry("entry-2", "Mail login", &on_c);
+    c.pass(NOW + 10);
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    a.pass(NOW + 11);
+    let link = crate::backend::vault::link_ids(&c.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
+    assert!(shown(&a, WORK).question.is_none() && shown(&c, &on_c).question.is_none());
+}
+
+#[test]
+fn answering_differently_on_two_computers_shows_each_the_other_as_left() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+    let _ = round(&b, &a, &collection);
+    let _ = round(&a, &b, &collection);
+
+    say(&a, WORK, &[&b], NOW + 4).unwrap();
+    say(&b, &on_b, &[&a], NOW + 5).unwrap();
+    let _ = round(&a, &b, &collection);
+    let _ = round(&b, &a, &collection);
+
+    assert!(shown(&a, WORK).machines.iter().all(|m| m.id != b.id), "a shows b as left");
+    assert!(shown(&b, &on_b).machines.iter().all(|m| m.id != a.id), "b shows a as left");
+    assert!(shown(&a, WORK).question.is_none() && shown(&b, &on_b).question.is_none());
 }
 
 #[test]
