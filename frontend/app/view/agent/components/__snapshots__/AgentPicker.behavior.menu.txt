@@ -108,11 +108,7 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
             <strong>
               "AgentMux keeps its files in its own folders."
             "What it does outside them is what you choose or what the installer sets up:"
-          <ul>
-            <li>
-              "its folder on your"
-              <strong>
-                "PATH"
+          <ul data-testid="agent-templates-outside">
             <li>
               "a"
               <strong>
@@ -122,11 +118,7 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
               "optional"
               <strong>
                 "pairing"
-              "with your other computers (your system may ask about it)"
-            <li>
-              "on Windows, a small"
-              <strong>
-                "service that guards the Vault key"
+              "with your other computers"
           <p>
             <strong>
               "What an agent can touch depends on its kind:"
@@ -265,11 +257,7 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
             <strong>
               "AgentMux keeps its files in its own folders."
             "What it does outside them is what you choose or what the installer sets up:"
-          <ul>
-            <li>
-              "its folder on your"
-              <strong>
-                "PATH"
+          <ul data-testid="agent-templates-outside">
             <li>
               "a"
               <strong>
@@ -279,11 +267,7 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
               "optional"
               <strong>
                 "pairing"
-              "with your other computers (your system may ask about it)"
-            <li>
-              "on Windows, a small"
-              <strong>
-                "service that guards the Vault key"
+              "with your other computers"
           <p>
             <strong>
               "What an agent can touch depends on its kind:"
@@ -421,11 +405,7 @@ setTemplateMenu null
             <strong>
               "AgentMux keeps its files in its own folders."
             "What it does outside them is what you choose or what the installer sets up:"
-          <ul>
-            <li>
-              "its folder on your"
-              <strong>
-                "PATH"
+          <ul data-testid="agent-templates-outside">
             <li>
               "a"
               <strong>
@@ -435,11 +415,7 @@ setTemplateMenu null
               "optional"
               <strong>
                 "pairing"
-              "with your other computers (your system may ask about it)"
-            <li>
-              "on Windows, a small"
-              <strong>
-                "service that guards the Vault key"
+              "with your other computers"
           <p>
             <strong>
               "What an agent can touch depends on its kind:"
