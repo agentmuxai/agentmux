@@ -38,7 +38,13 @@ export function useHeldAccount<P extends AccountProps>(
         const timer = setTimeout(() => setExpired(true), HELD_ACCOUNT_MS);
         onCleanup(() => clearTimeout(timer));
     }
-    const holding = (): boolean => !!before && !expired() && (props.authStatus ?? "unknown") === "unknown" && !shownAnyway();
+    // Held until the check has answered as before and the pane has its own address. An answer that differs ends it
+    // at once, so the remembered address is only ever in a slot nobody sees.
+    const holding = (): boolean => {
+        if (!before || expired() || shownAnyway()) return false;
+        const status = props.authStatus ?? "unknown";
+        return status === "unknown" || (status === before.status && !!before.email && !props.authEmail);
+    };
     if (key) {
         onCleanup(
             rememberOverReload(key, () =>
@@ -48,14 +54,13 @@ export function useHeldAccount<P extends AccountProps>(
             )
         );
     }
-    // While held, the slot is drawn as it was, so it takes the width it will have. The address can also arrive
-    // after the check, so it is kept for as long as the room is.
+    // While held, the slot is drawn as it was, so it takes the width it will have.
     const held = mergeProps(props, {
         get authStatus() {
             return holding() ? before!.status : props.authStatus;
         },
         get authEmail() {
-            return props.authEmail ?? (!expired() ? (before?.email ?? undefined) : undefined);
+            return props.authEmail ?? (holding() ? (before!.email ?? undefined) : undefined);
         },
     }) as P;
     return { props: held, holding };

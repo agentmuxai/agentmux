@@ -904,12 +904,31 @@ describe("AgentComposerStrip — the account's place in the first frame after a 
     it("keeps the room, unseen, while the sign-in check has not answered, and shows it when it has", () => {
         remember({ status: "authenticated", email: "alice@example.com" });
         const [status, setStatus] = createSignal<"unknown" | "authenticated">("unknown");
-        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} />);
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
         expect(chip(container)).toHaveTextContent("alice@example.com");
         expect(unseen(container)).toBe(true);
+        // The check has answered and the address is not in yet: the room is still kept, unseen.
         setStatus("authenticated");
+        expect(unseen(container)).toBe(true);
+        setEmail("alice@example.com");
         expect(chip(container)).toHaveTextContent("alice@example.com");
         expect(unseen(container)).toBe(false);
+    });
+
+    it("never shows the remembered address when the check answers otherwise, or another account is signed in", () => {
+        remember({ status: "authenticated", email: "alice@example.com" });
+        const [status, setStatus] = createSignal<"unknown" | "authenticated" | "unauthenticated">("unknown");
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
+        setStatus("unauthenticated");
+        expect(unseen(container)).toBe(false);
+        expect(chip(container)?.textContent).toContain("Not logged in");
+        expect(container.textContent).not.toContain("alice@example.com");
+        setStatus("authenticated");
+        setEmail("bob@example.com");
+        expect(chip(container)).toHaveTextContent("bob@example.com");
+        expect(container.textContent).not.toContain("alice@example.com");
     });
 
     it("keeps no room with nothing remembered, or something too old", () => {
