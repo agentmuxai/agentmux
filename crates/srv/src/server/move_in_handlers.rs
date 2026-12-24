@@ -1031,6 +1031,7 @@ type PlanStatus = (
     Vec<vault_store::VaultRequestRecord>,
     Value,
     Vec<plan::EarlierPlan>,
+    Option<Value>,
 );
 
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
