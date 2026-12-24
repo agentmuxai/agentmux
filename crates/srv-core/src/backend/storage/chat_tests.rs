@@ -159,7 +159,9 @@ fn a_page_is_in_the_order_written_however_the_messages_arrived() {
     assert_eq!(page(None, None), ("01F 01G 01H".to_string(), true, false));
     assert_eq!(page(Some("01F"), None), ("01C 01D 01E".to_string(), true, true));
     assert_eq!(page(Some("01C"), None), ("01A 01B".to_string(), false, true));
-    assert_eq!(page(None, Some("01B")), ("01C 01D 01E".to_string(), true, true));
+    // `after` is what has arrived since that message, so a late one is not missed; the page is still in the order written.
+    assert_eq!(page(None, Some("01B")), ("01C 01D 01H".to_string(), true, false));
+    assert_eq!(page(None, Some("01G")), ("01B 01C 01D".to_string(), true, true));
     let found = s.chat_search(&c, &me, "note", Some("01F"), Some(3)).unwrap();
     assert_eq!((ids(&found.messages).join(" "), found.has_more), ("01E 01D 01C".to_string(), true));
 }

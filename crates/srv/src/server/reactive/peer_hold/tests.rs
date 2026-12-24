@@ -497,3 +497,33 @@ async fn a_held_message_that_expires_is_recorded_as_expired() {
     let ended = state.mstore.jekt_peer_ends_untold(10).unwrap();
     assert_eq!(ended.iter().map(|e| (e.request_id.as_str(), e.state.as_str(), e.from.as_str())).collect::<Vec<_>>(), vec![("req-held-late", "expired", "tester")]);
 }
+
+#[tokio::test]
+async fn a_sender_hears_of_every_ending_however_many_there_are() {
+    let state = test_state();
+    listed("Pmanyends", "charlie");
+    for i in 0..12 {
+        let (mut req, resp) = request("Pmanyends", &format!("req-many-{i:02}"));
+        req.source_agent = Some("manyends".into());
+        hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    }
+    for row in state.mstore.jekt_held_for_target("peer:pmanyends", 20).unwrap() {
+        settle(&state, &row, Sent::Delivered).await;
+    }
+    crate::backend::reactive::get_global_handler().register_agent("manyends", "many-ends-block", None).unwrap();
+    replay_pass(&state).await;
+    let (told, _taken) = crate::backend::reactive::held_notes::attach("many-ends-block", "x");
+    assert!((0..12).all(|i| told.contains(&format!("req-many-{i:02}"))), "{told}");
+}
+
+#[tokio::test]
+async fn an_answer_that_arrives_after_the_hold_ran_out_says_delivered() {
+    let state = test_state();
+    listed("Prace", "charlie");
+    let (req, resp) = request("Prace", "req-race");
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    let row = state.mstore.jekt_held_for_target("peer:prace", 10).unwrap().remove(0);
+    state.mstore.jekt_held_delete_expired(agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000).unwrap();
+    settle(&state, &row, Sent::Delivered).await;
+    assert_eq!(state.mstore.jekt_peer_message("tester", "req-race").unwrap().map(|m| m.1).as_deref(), Some("delivered"));
+}
