@@ -221,6 +221,118 @@ describe("a client disposed while start waits for srv", () => {
     });
 });
 
+describe("a client disposed while initialize is in flight", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("stays disposed and sends no initialized or didOpen when the initialize answer arrives", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        let releaseStop!: () => void;
+        stop.mockReturnValue(new Promise<void>((resolve) => (releaseStop = resolve)));
+        let initId: number | undefined;
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") initId = req.message.id;
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await settle();
+        expect(initId).toBeDefined();
+        const disposing = client.dispose();
+        hear?.({ server_id: "srv-1", message: { id: initId, result: { capabilities: {} } } });
+
+        expect(await starting).toBe(false);
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        releaseStop();
+        await disposing;
+        await settle();
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        const methods = () => send.mock.calls.map((call) => (call[1] as { message: Sent }).message.method);
+        expect(methods()).toContain("initialize");
+        expect(methods()).not.toContain("initialized");
+        await client.didOpen("/proj/src/a.ts", "x", "typescript");
+        expect(methods()).not.toContain("textDocument/didOpen");
+    });
+
+    it("stays disposed when initialize fails after dispose", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        let releaseStop!: () => void;
+        stop.mockReturnValue(new Promise<void>((resolve) => (releaseStop = resolve)));
+        let initId: number | undefined;
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") initId = req.message.id;
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await settle();
+        const disposing = client.dispose();
+        hear?.({
+            server_id: "srv-1",
+            message: { id: initId, error: { code: -32603, message: "closed" } },
+        });
+        expect(await starting).toBe(false);
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        releaseStop();
+        await disposing;
+        await settle();
+        expect(client.getState()).toEqual({ kind: "disposed" });
+    });
+});
+
+describe("a server reused from another pane or a reconnect", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("treats a second initialize's MethodNotFound as already ready and sends no initialized", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() =>
+                    hear?.({
+                        server_id: "srv-1",
+                        message: { id: req.message.id, error: { code: -32601, message: "unknown request" } },
+                    }),
+                );
+            }
+        });
+        const client = new LspClient("language", "/proj/src/a.rs");
+        expect(await client.start()).toBe(true);
+        await settle();
+        expect(client.getState()).toEqual({ kind: "ready", capabilities: {} });
+        const methods = () => send.mock.calls.map((call) => (call[1] as { message: Sent }).message.method);
+        expect(methods()).toEqual(["initialize"]);
+        await client.didOpen("/proj/src/a.rs", "fn main() {}", "rust");
+        expect(methods()).toContain("textDocument/didOpen");
+    });
+
+    it("still shows another initialize error as crashed", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() =>
+                    hear?.({
+                        server_id: "srv-1",
+                        message: { id: req.message.id, error: { code: -32603, message: "initialize failed" } },
+                    }),
+                );
+            }
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        expect(await client.start()).toBe(false);
+        await settle();
+        expect(client.getState()).toEqual({ kind: "crashed", error: "initialize failed" });
+    });
+});
+
 describe("diagnostics for a Windows file", () => {
     beforeEach(() => {
         start.mockReset();

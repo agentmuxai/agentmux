@@ -587,27 +587,26 @@ async fn server_output_ended(
     event_bus: Arc<EventBus>,
 ) {
     let Some(handle) = weak_handle.upgrade() else { return };
-    let removed = {
+    let handle = {
         let mut running = servers.lock().await;
         if !running.get(&key).is_some_and(|current| Arc::ptr_eq(current, &handle)) {
             return;
         }
-        let removed = running.remove(&key);
-        if removed.is_some() {
-            let mut connections = holds.lock().await;
-            for by_key in connections.values_mut() {
-                by_key.remove(&key);
-            }
-            connections.retain(|_, by_key| !by_key.is_empty());
+        let Some(removed) = running.remove(&key) else { return };
+        // Tell clients while the entry is still removed under the lock: a start that runs after the lock is
+        // dropped makes a new server with the same id, and a later notice would mark that new one as crashed.
+        let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
+        let event = crate::backend::mps_events::LspMessageEvent { server_id, message: notice };
+        event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
+        let mut connections = holds.lock().await;
+        for by_key in connections.values_mut() {
+            by_key.remove(&key);
         }
+        connections.retain(|_, by_key| !by_key.is_empty());
         removed
     };
-    let Some(handle) = removed else { return };
     handle.end().await;
     tracing::warn!(server_id = %server_id, "LSP: server exited by itself");
-    let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
-    let event = crate::backend::mps_events::LspMessageEvent { server_id, message: notice };
-    event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
 }
 
 /// Read framed LSP messages from the server's stdout. Each message is
