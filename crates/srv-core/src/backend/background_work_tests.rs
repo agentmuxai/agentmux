@@ -218,3 +218,16 @@ fn work_stopped_while_a_note_was_on_its_way_is_still_to_be_told() {
     let left = state.items.lock().unwrap();
     assert_eq!(labels(&left), vec!["b"]);
 }
+
+#[test]
+fn a_note_that_replaces_an_unread_one_says_what_that_one_said() {
+    use crate::backend::reactive::held_notes;
+    let block = "block-replaced-note";
+    TOLD_NOT_READ.lock().unwrap().push((block.to_string(), vec![one("Korp", "a")]));
+    held_notes::hold(block, NOTE_KEY, "[AgentMux] note");
+    assert_eq!(labels(&with_unread(block, "uid-Korp", vec![one("Korp", "b")])), vec!["a", "b"]);
+    // Once it has been read, only what is new is told.
+    held_notes::forget_key(block, NOTE_KEY);
+    assert_eq!(labels(&with_unread(block, "uid-Korp", vec![one("Korp", "b")])), vec!["b"]);
+    TOLD_NOT_READ.lock().unwrap().retain(|(b, _)| b != block);
+}

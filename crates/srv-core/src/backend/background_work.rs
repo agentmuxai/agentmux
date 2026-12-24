@@ -376,6 +376,21 @@ fn drop_told(state: &State, told: &[Work]) {
     state.items.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| !told.iter().any(|t| same(t, w)));
 }
 
+/// `items`, after what the note still unread in `block_id` says of the same agent: a new note replaces that one, and
+/// its items are no longer kept anywhere else.
+fn with_unread(block_id: &str, key: &str, items: Vec<Work>) -> Vec<Work> {
+    let unread = TOLD_NOT_READ.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all: Vec<Work> = unread
+        .iter()
+        .filter(|(b, _)| b == block_id && crate::backend::reactive::held_notes::holds(b, NOTE_KEY))
+        .flat_map(|(_, held)| held.iter())
+        .filter(|w| w.key == key && !items.iter().any(|new| same(new, w)))
+        .cloned()
+        .collect();
+    all.extend(items);
+    all
+}
+
 /// A quit is about to close every pane (`SaveSessionSnapshot` with
 /// `for_quit`): [`record_stopping`], and on Windows tell another AgentMux
 /// among it that the session is ending, so it saves its windows before its
@@ -529,10 +544,11 @@ pub fn on_registered(block_id: &str) {
             // However long srv has run since it started.
             all.iter().filter(|w| w.key == key && now - w.stopped_at_ms < TELL_FOR.as_millis() as i64).cloned().collect()
         };
-        let at_ms = items.iter().map(|w| w.stopped_at_ms).max().unwrap_or_default();
         if items.is_empty() || !state.telling.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
             return;
         }
+        let items = with_unread(&block_id, &key, items);
+        let at_ms = items.iter().map(|w| w.stopped_at_ms).max().unwrap_or_default();
         let text = note_text(&items, at_ms);
         use crate::backend::upgrade_notice::{deliver_with_retry, Undelivered, RETRIES, RETRY_GAP};
         let delivered = deliver_with_retry(

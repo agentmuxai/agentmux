@@ -1316,8 +1316,6 @@ mod tests {
         assert_ne!(live_window_id, dead_window.oid);
     }
 
-    /// A pane that can't be recreated (a browser profile that is gone) leaves the layout: the panes saved after it
-    /// keep their own places, and a magnify that named it is dropped.
     #[test]
     fn a_missing_visible_tab_gives_way_to_its_right_hand_neighbour() {
         let missing = placeholder(2);
@@ -1336,6 +1334,8 @@ mod tests {
         assert_eq!((data.block_id.as_str(), data.active_block_id.as_str()), ("d", "d"));
     }
 
+    /// A pane that can't be recreated (a browser profile that is gone) leaves the layout: the panes saved after it
+    /// keep their own places, and a magnify that named it is dropped.
     #[tokio::test]
     async fn a_pane_that_cannot_come_back_does_not_shift_the_panes_after_it() {
         let state = test_state();
