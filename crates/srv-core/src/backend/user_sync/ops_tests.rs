@@ -565,6 +565,22 @@ fn a_removal_that_loses_a_fork_leaves_neither_its_epoch_nor_its_ends_behind() {
 }
 
 #[test]
+fn a_machine_waited_for_that_a_removal_names_is_served_nothing() {
+    let (mut a, mut b, c) = three("kanban");
+    let policy = ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    // c takes itself out, apart from that change, and loses the place to it: c is waited for, and its removal names it.
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    let left = b.chains[C].next(&c.private, C, &c.id, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    ops::members(&mut b.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![left], beside: Vec::new() }).unwrap();
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new() }).unwrap();
+    assert!(b.chains[C].state(C).unwrap().members.contains_key(&c.id), "the change that won still lists c");
+    assert!(matches!(ops::pull(&b.ctx(), &c.id, &c.pull_req(C, 10)), Err(OpError::Paused)));
+    let push = PushReq { collection: C.into(), records: vec![], ..Default::default() };
+    assert!(matches!(ops::push(&mut b.ctx(), &c.id, &push, &NewestWins), Err(OpError::Paused)));
+    assert!(matches!(ops::keys(&b.ctx(), &c.id, &ops::KeysReq { collection: C.into(), have: Vec::new() }), Err(OpError::Paused)));
+}
+
+#[test]
 fn a_later_sequence_after_a_cut_is_never_taken_before_the_ones_before_it() {
     let (mut a, mut b, c) = three("kanban");
     a.write(C, "x", "1");

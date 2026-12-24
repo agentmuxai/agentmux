@@ -287,11 +287,12 @@ pub(super) fn round_waits(ctx: &Ctx, collection: &str) -> bool {
 }
 
 /// Refuses `caller` while the collection is paused. A machine whose removals alone are waited for is served all the same:
-/// it may have records of its own to take back before it can sign.
+/// it may have records of its own to take back before it can sign. Not one that a removal which holds names
+/// ([`Verdict::named`](super::resolve::Verdict::named)).
 fn not_paused(ctx: &Ctx, collection: &str, caller: &str) -> Result<(), OpError> {
     let Some(chain) = ctx.chains.get(collection) else { return Ok(()) };
     let verdict = chain.verdict(collection, ctx.me.id);
-    let waited_for = !verdict.asks() && verdict.owed.values().all(|by| by.contains(caller) && !by.contains(ctx.me.id));
+    let waited_for = !verdict.asks() && !verdict.named.contains(caller) && verdict.owed.values().all(|by| by.contains(caller) && !by.contains(ctx.me.id));
     if verdict.paused() && !waited_for {
         return Err(OpError::Paused);
     }
