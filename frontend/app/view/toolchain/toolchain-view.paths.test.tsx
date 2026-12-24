@@ -933,6 +933,7 @@ describe("the view", () => {
             "Core tools",
             "Local models",
             "Agent CLIs",
+            "AgentMux Packs",
         ]);
         const core = within(screen.getByRole("group", { name: "Core tools" }));
         expect(core.getAllByRole("button", { name: /,/ }).map((b) => b.getAttribute("data-tool"))).toEqual([

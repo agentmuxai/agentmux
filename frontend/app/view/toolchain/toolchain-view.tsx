@@ -31,6 +31,8 @@ import { CliDiskSpace } from "./CliDiskSpace";
 import { ProviderUpdateInline } from "./ProviderUpdateInline";
 import { ProviderUninstallInline } from "./ProviderUninstallInline";
 import { UsePathToggle } from "./UsePathToggle";
+import { PacksSection, packsMatching } from "./packs/PacksSection";
+import { packs, refreshPacks, startPacks } from "./packs/packs-store";
 import { toolNotes, toolStatus } from "./toolchain-status";
 import "./toolchain-view.scss";
 import { Button, Card, CardGrid, EmptyState, FilterInput, IconButton, Pill, SectionHeader } from "@/app/element/ui";
@@ -157,7 +159,9 @@ function createToolchainState(): ToolchainState {
      *  deliberately counts `behind-pin` only, NOT `pin-behind-upstream`, which
      *  is ours to fix and must never be dressed up as the user's problem. */
     const behindCount = createMemo(
-        () => rows.filter((r) => !r.loading && rowDrift(r).drift === "behind-pin").length
+        () =>
+            rows.filter((r) => !r.loading && rowDrift(r).drift === "behind-pin").length +
+            packs().filter((p) => p.newer).length
     );
 
     const [expandedInstalls, setExpandedInstalls] = createSignal<ReadonlySet<string>>(new Set());
@@ -304,6 +308,7 @@ function startProbes(s: ToolchainState): void {
 
 async function refresh(s: ToolchainState): Promise<void> {
     s.setRefreshing(true);
+    void refreshPacks();
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
     try {
         await Promise.all([
@@ -423,7 +428,8 @@ function nothingMatches(s: ToolchainState): boolean {
         s.filter() !== "" &&
         toolKeys(s, "core").length === 0 &&
         toolKeys(s, "local").length === 0 &&
-        toolKeys(s, "provider").length === 0
+        toolKeys(s, "provider").length === 0 &&
+        packsMatching(s.filter()).length === 0
     );
 }
 
@@ -624,7 +630,10 @@ function renderEnvironment(s: ToolchainState): JSX.Element {
 export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element {
     const s = createToolchainState();
     syncLivenessRows(s);
-    onMount(() => startProbes(s));
+    onMount(() => {
+        startProbes(s);
+        startPacks();
+    });
 
     return (
         <div class="toolchain-view ui-density-compact" style={{ zoom: props.zoom?.() ?? 1 }}>
@@ -660,6 +669,7 @@ export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element 
                 {group(s, t("toolchain.group.core"), () => toolKeys(s, "core"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.local"), () => toolKeys(s, "local"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.agentClis"), () => toolKeys(s, "provider"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
+                <PacksSection filter={s.filter} openKey={s.openKey} setOpenKey={s.setOpenKey} />
                 <Show when={nothingMatches(s)}>
                     <EmptyState>{t("toolchain.noMatch", { filter: s.filter() })}</EmptyState>
                 </Show>

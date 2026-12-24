@@ -84,6 +84,7 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
         match spec.kind {
             Kind::Save => dialog.save_file(),
             Kind::Open => dialog.pick_file(),
+            Kind::Folder => dialog.pick_folder(),
         }
     }));
     match shown {

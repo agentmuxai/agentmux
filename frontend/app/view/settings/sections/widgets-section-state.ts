@@ -18,7 +18,10 @@ export function errorText(e: unknown): string {
 }
 
 export function createWidgetsSection() {
-    const list = widgetPackages();
+    const all = widgetPackages();
+    // A pack's panes are managed with their pack, in the Toolchain: only widgets installed one by one are listed here.
+    const list = () => all().filter((p) => !(p as { pack?: string | null }).pack);
+    const [packPicked, setPackPicked] = createSignal(false);
     const publishers = widgetPublishers();
     const [error, setError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal<string | null>(null);
@@ -59,6 +62,7 @@ export function createWidgetsSection() {
         const path = await getApi().showOpenFileDialog();
         if (!path) return;
         setBusy("install");
+        setPackPicked(false);
         try {
             const r = await RpcApi.WidgetsInstallCommand(TabRpcClient, { path, replace: false });
             setWidgetPackages(r.packages);
@@ -66,7 +70,8 @@ export function createWidgetsSection() {
             setError(null);
         } catch (e) {
             const msg = errorText(e);
-            if (/already installed/.test(msg)) setReplacePath(path);
+            if (/is-a-pack/.test(msg)) setPackPicked(true);
+            else if (/already installed/.test(msg)) setReplacePath(path);
             else setError(msg);
         } finally {
             setBusy(null);
@@ -80,7 +85,7 @@ export function createWidgetsSection() {
             return null;
         }
     };
-    return { list, publishers, error, busy, asking, setAsking, confirmRemove, setConfirmRemove, replacePath, setReplacePath, reveal, run, installFrom, install, widgetsDir };
+    return { packPicked, list, publishers, error, busy, asking, setAsking, confirmRemove, setConfirmRemove, replacePath, setReplacePath, reveal, run, installFrom, install, widgetsDir };
 }
 
 export type WidgetsSectionState = ReturnType<typeof createWidgetsSection>;

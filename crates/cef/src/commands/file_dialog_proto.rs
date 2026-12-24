@@ -32,6 +32,8 @@ pub(crate) enum Kind {
     #[default]
     Save,
     Open,
+    /// Choose a folder.
+    Folder,
 }
 
 /// One filter of the dialog: a label and the extensions it offers, without the dot (`*` for any).
@@ -77,7 +79,12 @@ impl DialogSpec {
     /// can hold any character and never changes what the other arguments mean.
     pub(crate) fn to_args(&self) -> Vec<String> {
         let mut args = vec![HELPER_FLAG.to_string()];
-        args.push(format!("--kind={}", if self.kind == Kind::Open { "open" } else { "save" }));
+        let kind = match self.kind {
+            Kind::Save => "save",
+            Kind::Open => "open",
+            Kind::Folder => "folder",
+        };
+        args.push(format!("--kind={kind}"));
         args.push(format!("--title={}", self.title));
         if let Some(name) = &self.file_name {
             args.push(format!("--name={name}"));
@@ -108,6 +115,7 @@ impl DialogSpec {
                     spec.kind = match value {
                         "save" => Kind::Save,
                         "open" => Kind::Open,
+                        "folder" => Kind::Folder,
                         _ => return Err("an unknown kind".into()),
                     };
                     saw_kind = true;
@@ -175,6 +183,8 @@ mod tests {
         let back = DialogSpec::from_args(spec.to_args()).unwrap();
         assert_eq!(back, spec);
         // An open dialog with nothing else set.
+        let folder = DialogSpec::new(Kind::Folder, "Choose a pack");
+        assert_eq!(DialogSpec::from_args(folder.to_args()).unwrap().kind, Kind::Folder);
         let open = DialogSpec::new(Kind::Open, "");
         assert_eq!(DialogSpec::from_args(open.to_args()).unwrap(), open);
     }

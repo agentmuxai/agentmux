@@ -1,0 +1,52 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The "AgentMux Packs" section: cards and details are the Toolchain pane's own; what is here is the question panel
+// and the words inside it.
+
+.toolchain-packs {
+    p {
+        margin: 0;
+    }
+
+    .toolchain-packs-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-1-5);
+    }
+
+    // The panel clips by default, which would hold its sticky buttons at its own end, off screen in a short pane.
+    .pack-ask.ui-confirm-panel {
+        overflow: visible;
+        font-size: var(--text-xs);
+
+        .ui-confirm-panel__actions {
+            position: sticky;
+            bottom: calc(-1 * var(--space-2));
+            padding: var(--space-2) 0;
+            background: var(--prompt-surface);
+            border-top: 1px solid var(--border-color);
+        }
+    }
+}
+
+.pack-muted {
+    color: var(--secondary-text-color);
+}
+
+.pack-warning {
+    color: var(--warning-color);
+}
+
+.pack-new-permissions {
+    padding: var(--space-1) var(--space-2);
+    border-left: 3px solid var(--warning-color);
+    background: var(--tint-2);
+}
+
+.pack-permissions {
+    margin: var(--space-0-5) 0 0;
+    padding-left: var(--space-5);
+}
