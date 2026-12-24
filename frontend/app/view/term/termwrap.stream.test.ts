@@ -114,6 +114,32 @@ describe("output pushed after a gap", () => {
         expect(t.ptyOffset).toBe(7);
     });
 
+    it("fetches a gap found while a fetch was under way, with no word of dropped events", async () => {
+        const t = term();
+        append(t, "a", 0);
+        const answers: ((v: unknown) => void)[] = [];
+        fetchMuxFile.mockImplementation(() => new Promise((r) => answers.push(r)));
+        const first = t.catchUp();
+        // "b" is dropped, and "c" arrives after the fetch read the file.
+        append(t, "c", 2);
+        answers[0](stored("a", 1));
+        await first;
+        expect(answers).toHaveLength(2);
+        answers[1](stored("abc", 1));
+        await settle();
+        expect(screen).toBe("abc");
+    });
+
+    it("writes a chunk past a gap the stored output does not have", async () => {
+        const t = term();
+        fetchMuxFile.mockImplementation(async () => stored("", 0));
+        append(t, "later", 10);
+        await settle();
+        await settle();
+        expect(screen).toBe("later");
+        expect(fetchMuxFile).toHaveBeenCalledTimes(2);
+    });
+
     it("writes the chunk anyway when the gap can't be fetched", async () => {
         const t = term();
         fetchMuxFile.mockRejectedValue(new Error("offline"));

@@ -96,12 +96,14 @@ impl Run {
         // After another pane's Not now, or (durable only by default) its failed try, this asks nothing and installs
         // nothing (`Need`).
         let need = Need::Terminal { by_default: self.by_default };
+        // Read before the yes is looked for: a removal confirmed from here on takes it back.
+        let before = helper_install::removals(&self.conn);
         if !self.upgrades_a_waiting_session(need).await {
             helper_consent::allow_install(&self.conn, Some(&self.block_id), need)
                 .await
                 .map_err(|why| InstallFailed { refused: true, why })?;
         }
-        helper_install::ensure(&self.host, &self.conn, &self.session, |size| {
+        helper_install::ensure(&self.host, &self.conn, &self.session, before, |size| {
             self.note_owned(format!(
                 "Installing AgentMux's helper on {} ({} KB, in ~/.agentmux-remote) so this pane can stay alive…",
                 self.conn,

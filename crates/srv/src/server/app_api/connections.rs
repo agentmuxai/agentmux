@@ -377,10 +377,17 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     let ending = sessions::confirm_removal(count, confirm).await?;
     // The yes to removing takes back every earlier yes to installing, at once and under every name of the machine: a
     // pane that reconnects from here on asks rather than installs.
-    helper_consent::take_back_yes(&name);
+    // Nor does it stay a host the helper is known on, which is what lets an upgrade go ahead unasked.
+    let take_back = |name: &str| {
+        helper_consent::take_back_yes(name);
+        if let Err(e) = helper_hosts::forget_helper(name) {
+            tracing::warn!(connection = %name, error = %e, "could not forget the helper being removed");
+        }
+    };
+    take_back(&name);
     let mut names = vec![name.clone()];
     names.extend(helper_hosts::same_machine(&name).await);
-    names.iter().skip(1).for_each(|other| helper_consent::take_back_yes(other));
+    names.iter().skip(1).for_each(|other| take_back(other));
     let _no_installs = helper_install::hold_installs(&names).await;
     let mut host = HostSsh::for_connection(&name)?;
     let _grant = host.ask_user_in(block, &name, &state.auth_key);

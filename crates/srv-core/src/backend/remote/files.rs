@@ -522,6 +522,7 @@ pub async fn connect(conn: &str, ask: Option<AskIn<'_>>) -> Result<Arc<RemoteFil
         // with ssh's prompts going to the user as for the connection itself
         // (the grant lives until the install is done).
         Err((e, true)) => {
+            let before = super::helper_install::removals(&name);
             super::helper_consent::allow_install(&name, ask.map(|a| a.block_id), super::helper_consent::Need::Files)
                 .await
                 .map_err(|why| {
@@ -530,7 +531,7 @@ pub async fn connect(conn: &str, ask: Option<AskIn<'_>>) -> Result<Arc<RemoteFil
                     ))
                 })?;
             let _install_grant = ask.and_then(|a| host.ask_user_in(a.block_id, &name, a.auth_key));
-            super::helper_install::ensure(&host, &name, "files", |_| async {})
+            super::helper_install::ensure(&host, &name, "files", before, |_| async {})
                 .await
                 .map_err(|i| {
                     RemoteError::link(format!(

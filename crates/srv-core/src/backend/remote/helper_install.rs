@@ -179,7 +179,9 @@ fn turns(connection: &str) -> std::sync::Arc<Turns> {
     ALL.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_default().clone()
 }
 
-fn removals(connection: &str) -> u64 {
+/// How many removals of `connection`'s helper have been confirmed. An install reads this before it looks for the
+/// person's yes, and hands it to [`ensure`].
+pub fn removals(connection: &str) -> u64 {
     turns(connection).removals.load(std::sync::atomic::Ordering::SeqCst)
 }
 
@@ -286,6 +288,7 @@ pub async fn ensure<F, Fut>(
     host: &super::host::HostSsh,
     connection: &str,
     tag: &str,
+    before: u64,
     announce: F,
 ) -> Result<(), String>
 where
@@ -298,7 +301,6 @@ where
             .ok()
     };
     let version = env!("CARGO_PKG_VERSION");
-    let before = removals(connection);
     let probe = parse_probe(&run(probe_command(version), None).await?, version);
     // Connectors → Remotes shows the host's platform (SPEC_REMOTES_PANE_2026_10_05.md §4.6).
     super::helper_hosts::record_uname(connection, &probe.uname);

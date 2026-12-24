@@ -102,8 +102,12 @@ export class TermWrap {
     private catchingUp = false;
     /** Asked to catch up while already fetching: that fetch may have read the file before what was missed reached it. */
     private catchUpAgain = false;
+    /** The last catch-up read nothing new: a gap still there after a second such is not in the stored output. */
+    private fetchedNothing = false;
     /** Set from a parser recovery until the stored output has been read back: the saved screen is not overwritten. */
     private cacheStale = false;
+    /** Set when a reload takes so long that the parser may be stuck: keys go to the shell anyway. */
+    private keysDuringReload = false;
     /** After a reconnect or dropped events, what was written meanwhile is fetched: a quiet terminal gets no later chunk to show the gap. */
     private readonly stopFollowingResync = onResync(() => void this.catchUp());
     hasResized: boolean;
@@ -619,7 +623,7 @@ export class TermWrap {
     private predict: PredictiveEcho | null = null;
 
     handleTermData(data: string) {
-        if (!this.loaded) {
+        if (!this.loaded && !this.keysDuringReload) {
             return;
         }
         markStart('term-keypress');
@@ -1079,6 +1083,8 @@ export class TermWrap {
             return;
         }
         this.catchingUp = true;
+        const began = this.streamEnd;
+        let fetched = false;
         try {
             do {
                 this.catchUpAgain = false;
@@ -1091,11 +1097,16 @@ export class TermWrap {
                     else this.writeAt(data, start, false);
                 }
             } while (this.catchUpAgain);
+            fetched = true;
         } catch (e) {
             console.warn("[term] could not fetch missed output", this.blockId, e);
         } finally {
             this.catchingUp = false;
-            this.flushHeldData(false);
+            const nothing = fetched && this.streamEnd === began;
+            // A held chunk past a gap asks for another fetch, which may have been read before the gap was stored.
+            const again = fetched && !(nothing && this.fetchedNothing);
+            this.fetchedNothing = nothing;
+            this.flushHeldData(again);
         }
     }
 
@@ -1162,18 +1173,19 @@ export class TermWrap {
             this.ptyOffset = 0;
             this.streamEnd = 0;
             try {
-                const loading = this.loadInitialTerminalData().then(() => true);
-                // A parser that stays stuck never finishes this, and keys are not sent until it does: don't wait on it.
-                const gaveUp = new Promise<boolean>((r) => setTimeout(() => r(false), wedge.WEDGE_TIMEOUT_MS));
-                const loaded = await Promise.race([loading, gaveUp]);
+                // A parser that stays stuck never finishes this: keys must not wait for it. Output stays held, so
+                // what a slow reload writes still lands before what came after.
+                const unblock = setTimeout(() => (this.keysDuringReload = true), wedge.WEDGE_TIMEOUT_MS);
+                await this.loadInitialTerminalData().finally(() => clearTimeout(unblock));
                 // A reload that was given up on says nothing about the screen now.
                 if (this.wedge.lastRecoveryTs !== recovery) return;
-                this.cacheStale = !loaded;
+                this.cacheStale = false;
             } catch (e) {
                 console.error("[term] reload during wedge recovery failed", this.blockId, e);
             }
         }
         this.loaded = true;
+        this.keysDuringReload = false;
         this.flushHeldData();
     }
 

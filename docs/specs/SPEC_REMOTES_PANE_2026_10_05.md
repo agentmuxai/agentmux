@@ -268,7 +268,7 @@ This builds decision 2 of the remote-terminals spec (§11.1), still outstanding 
 - deletes `~/.agentmux-remote`;
 - clears the host from `remote-helper-hosts.json`.
 
-On a later need, the question is asked again unless the answer was Always.
+On a later need, the question is asked again. Confirming the removal takes back every earlier yes: an Always stored for the host, or set for all hosts, is replaced by Ask on this host.
 
 ### 4.10 Agents allowed on a remote
 
