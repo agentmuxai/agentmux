@@ -2636,7 +2636,7 @@
     "toolSeries.running": "running…",
     "toolSeries.denied": "denied",
     "watermarkCommand.label": "Agent watermark: {{level}}",
-    "providerCatalog.geminiSignIn": "Gemini CLI has no sign-in to open here. Add a Gemini API key (GEMINI_API_KEY) to this agent's environment variables and open the agent again, or move to Antigravity CLI.",
+    "providerCatalog.geminiSignIn": "Gemini CLI has no sign-in to open here. Add a Gemini API key (GEMINI_API_KEY) to this agent's environment variables, shut the agent down, then open it again. Or move to Antigravity CLI.",
     "providerCatalog.installGitWindows": "Install Git for Windows",
     "providerCatalog.installGitMac": "Install Git for macOS",
     "providerCatalog.installGit": "Install Git",
