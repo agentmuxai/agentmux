@@ -26,7 +26,7 @@ $logo-flip-cycle: 1.5s;
     // The mark's own colour, as logo-mark.svg has it: the same in every theme.
     // stylelint-disable color-no-hex
     .face-front, .face-back { background: rgb(107, 130, 222); }
-    .face-core { background: rgb(86, 104, 178); }
+    .face-core { background: rgb(86, 104, 178); border: 1px solid; border-color: rgb(86, 104, 178) rgb(59, 72, 122) rgb(64, 78, 133) rgb(77, 94, 160); }
     .face-top { background: rgb(86, 104, 178); }
     .face-bottom { background: rgb(64, 78, 133); }
     .face-left { background: rgb(77, 94, 160); }

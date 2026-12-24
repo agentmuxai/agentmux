@@ -83,7 +83,10 @@ describe("the boxes", () => {
         const css = splashCss();
         expect(boxesHtml().match(/<div class="logo-box"><i class="face-core"><\/i>/g)).toHaveLength(4);
         expect(css).toContain(".logo-box .face-core { inset: 0; transform: translateZ(-3.75px); backface-visibility: visible; }");
-        expect(css).toContain(`.face-core { background: rgb(${mark.color.map((c) => Math.round(c * 0.8)).join(", ")}); }`);
+        const rgb = (k) => `rgb(${mark.color.map((c) => Math.round(c * k)).join(", ")})`;
+        // Each edge of the slice lies on a side face and can show along it, so it has that side's own shade
+        // (top, right, bottom, left).
+        expect(css).toContain(`.face-core { background: ${rgb(0.8)}; border: 1px solid; border-color: ${rgb(0.8)} ${rgb(0.55)} ${rgb(0.6)} ${rgb(0.72)}; }`);
     });
 
     it("show the logo's own colour on the front and the back, and darker sides", () => {

@@ -152,7 +152,10 @@ function boxRules(at, duration, mark) {
 /** The rules that colour the faces: the mark's own colour, and a fixed darker shade of it for each side. */
 function faceColours(at, mark) {
     const rule = (selector, face) => `${selector} { background: ${shade(mark.color, FACE_SHADE[face])}; }`;
-    const core = rule(`${at}.face-core`, "top");
+    // Each edge of the slice lies on a side face, where the browser can draw it through as a dotted line: in that
+    // side's own shade, it can't be seen.
+    const sides = ["top", "right", "bottom", "left"].map((f) => shade(mark.color, FACE_SHADE[f])).join(" ");
+    const core = `${at}.face-core { background: ${shade(mark.color, FACE_SHADE.top)}; border: 1px solid; border-color: ${sides}; }`;
     return [rule(`${at}.face-front, ${at}.face-back`, "front"), core, ...["top", "bottom", "left", "right"].map((f) => rule(`${at}.face-${f}`, f))];
 }
 
