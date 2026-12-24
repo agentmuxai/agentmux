@@ -281,7 +281,7 @@ pub(crate) async fn run_unix(
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, &startup_sink, None)
     );
     let (saga_coord, _ipc_handle, host_pipe) = setup_result;
-    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state));
+    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state), &paths.data_dir, &dir_hash);
     let (first_srv_result, first_srv_child) = match srv_spawn_result {
         Ok(pair) => pair,
         Err(e) => {

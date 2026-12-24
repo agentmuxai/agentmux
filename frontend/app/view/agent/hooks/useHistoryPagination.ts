@@ -195,8 +195,10 @@ const whenIdle = (): Promise<void> =>
         else setTimeout(resolve, 0);
     });
 
-/** Schema versions. v1 = nodes[] embedded; v2 = overlay only + NDJSON replay. */
-const SNAPSHOT_SCHEMA_VERSION_V1 = 1;
+/**
+ * Schema versions. v2 = overlay only + NDJSON replay. v1 embedded the rows, which say nothing of who
+ * wrote them: it is not read, and the transcript is replayed instead.
+ */
 const SNAPSHOT_SCHEMA_VERSION_V2 = 2;
 /** Version written by writeSnapshotNow. */
 export const SNAPSHOT_SCHEMA_VERSION = SNAPSHOT_SCHEMA_VERSION_V2;
@@ -608,8 +610,6 @@ async function openFirstScreen(opts: UseHistoryPaginationOptions, s: HistoryStat
         }
     }
     const schema: number = snapshot?.schemaVersion ?? 0;
-    // A v1 snapshot carries its nodes: the usual path restores from it.
-    if (schema === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) return firstScreenFallback(opts, "v1_snapshot");
     return paintFirstScreen(opts, s, tail, snapshot, schema, tailTurns);
 }
 
@@ -813,12 +813,6 @@ async function restoreFromSnapshot(opts: UseHistoryPaginationOptions, s: History
             }
             if ((snapshot?.schemaVersion ?? 0) >= SNAPSHOT_SCHEMA_VERSION_V2) noteUnusedV2Snapshot(opts, s, snapshot);
 
-            // --- Schema v1: nodes[] embedded (legacy fast path) ---
-            if (snapshot?.schemaVersion === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) {
-                restoreV1Snapshot(opts, s, snapshot);
-                return true;
-            }
-
             opts.log(
                 "history",
                 `snapshot schema mismatch (got v${snapshot?.schemaVersion}); falling back to NDJSON replay`,
@@ -957,24 +951,6 @@ function noteUnusedV2Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState
             : "v2 snapshot has no usable highWaterMark; falling back to NDJSON replay",
         "warn",
     );
-}
-
-function restoreV1Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState, snapshot: any): void {
-    batch(() => opts.model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes: snapshot.nodes }));
-    // A v1 snapshot has no line positions.
-    opts.transcriptSettle?.settle(null);
-    const offset = typeof snapshot.historyOffset === "number" && snapshot.historyOffset >= 0
-        ? snapshot.historyOffset
-        : 0;
-    s.setHistoryOffset(offset);
-    s.setHistoryTotal(typeof snapshot.highWaterMark === "number" ? snapshot.highWaterMark : snapshot.nodes.length);
-    opts.log(
-        "history",
-        `v1 restore: ${snapshot.nodes.length} nodes from snapshot ` +
-            `(savedAt=${snapshot.savedAt ?? "unknown"}, loadOlder offset=${offset})`,
-    );
-    opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
-    opts.onHistoryReady?.();
 }
 
 // The usual open: the count, then the newest page. A retriable failure
