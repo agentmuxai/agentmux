@@ -9,6 +9,17 @@
 use super::*;
 use std::future::IntoFuture;
 
+/// Has the sensitive requests run and looked after from the start, not from the first window that connects.
+fn start_sensitive_requests(state: &AppState) {
+    // What runs each approved operation (an upgrade, a rollback, ...). A Headless host with no browser open has no connection,
+    // and approving an upgrade there was refused with "can't be run from here yet". (Each connection registers them again; the
+    // first registration stays.)
+    crate::sagas::sensitive_runners::register_all();
+    // The requests that are asked again after the restart can be looked after now: what runs them is known.
+    let asking = state.clone();
+    crate::backend::sensitive_restart::look_after_asked_again(move |request| crate::sagas::sensitive_fallback::watch_again(&asking, &request.id));
+}
+
 /// Wires delivery and the restart-time resumers to the app state, and starts the native
 /// memory watchers.
 pub fn install_state_hooks(state: &AppState) {
@@ -16,10 +27,7 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
-    // What runs each approved sensitive operation (an upgrade, a rollback, ...) is known from the start, not from the first
-    // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
-    // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
-    crate::sagas::sensitive_runners::register_all();
+    start_sensitive_requests(state);
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.

@@ -545,7 +545,8 @@ fn start_cloud_services(
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
-    // The sensitive requests the last run left open end here, and who has to know is told.
+    // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
+    // is told.
     crate::backend::sensitive_restart::start(mstore.clone(), broker.clone());
     // What the last quit stopped of the agents' background work, to tell them.
     crate::backend::background_work::init();

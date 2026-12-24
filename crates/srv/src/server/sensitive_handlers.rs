@@ -112,13 +112,21 @@ fn audit_result(state: &AppState, slug: &str, action: &str, id: &str, before: Op
 /// File a request for `op` as the agent `uid`/`slug` and ask the super agent. The `Sensitive` tool's
 /// `request`, and what the tools that did these things on their own now do instead.
 pub(crate) async fn file_request(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str) -> Result<Value, String> {
-    file_request_with(state, uid, slug, op, facts, reason, None).await
+    file_request_with(state, uid, slug, op, facts, reason, Beside::default()).await
 }
 
-/// [`file_request`], with what AgentMux itself recorded about the request told to the super agent beside it: `evidence`, one line of
-/// AgentMux's own words, never the requester's.
-pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str, evidence: Option<&str>) -> Result<Value, String> {
-    let filed = requests::registry().request(uid, slug, op, facts, reason, now_ms())?;
+/// What AgentMux itself adds to a request, never the requester.
+#[derive(Default)]
+pub(crate) struct Beside<'a> {
+    /// What the operation's runner needs beside the facts: exactly what will run. It is kept with the request.
+    pub target: BTreeMap<String, String>,
+    /// What AgentMux recorded about it, told to the super agent: one line of AgentMux's own words.
+    pub evidence: Option<&'a str>,
+}
+
+/// [`file_request`], with what AgentMux itself adds to it.
+pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str, beside: Beside<'_>) -> Result<Value, String> {
+    let filed = requests::registry().request_for(uid, slug, op, facts, &beside.target, reason, now_ms())?;
     let request = match requests::registry().look(&filed.id) {
         Ok(found) => found.ok_or("no request (it ended just now)")?,
         Err(e) if filed.joined => return Err(format!("you joined the open request {}, and it can't be read now: {e}", filed.id)),
@@ -129,7 +137,7 @@ pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, o
         "joined a request for the same thing that was already open".to_string()
     } else {
         fallback::watch(state, &filed.id);
-        ask_the_super_agent(state, &request, evidence)
+        ask_the_super_agent(state, &request, beside.evidence)
     };
     let result = Ok(json!({ "id": filed.id, "joined": filed.joined, "status": request.status, "summary": request.summary, "review": review }));
     audit_result(state, slug, "request", &filed.id, None, &result);
@@ -156,11 +164,16 @@ async fn act_inner(state: &AppState, uid: &str, slug: &str, action: &str, body: 
             }
             requests::registry().approve(&id, slug, now_ms())?;
             let secs = spec.window_secs_for(&request.facts);
-            let view = window::open(state, &id, Duration::from_secs(secs))?;
+            let view = window::open_when_seen(state, &request, Duration::from_secs(secs))?;
             if !crate::server::app_api::desktop::holds_progress_notes(&request) {
-                window::tell_askers(&request, &approved_note(&request, slug, secs));
+                window::tell_askers(&request, &approved_note(&request, slug, secs, view.is_some()));
             }
-            Ok(json!({ "id": id, "status": "pending", "deadline_ms": view.deadline_ms, "window_secs": secs }))
+            let mut answer = json!({ "id": id, "status": "pending", "window_secs": secs });
+            match view {
+                Some(view) => answer["deadline_ms"] = json!(view.deadline_ms),
+                None => answer["waits_for"] = json!("an AgentMux window: this was asked before AgentMux restarted, and its countdown begins once the person can see it"),
+            }
+            Ok(answer)
         }
         "deny" => {
             require_super(state, uid)?;
@@ -243,6 +256,21 @@ fn ask_the_super_agent(state: &AppState, request: &Request, evidence: Option<&st
     }
 }
 
+/// AgentMux asks `request` again after a restart: tell the super agent of it once more. Whether it was told.
+#[cfg_attr(test, allow(dead_code))] // The watch that calls this is started only outside tests.
+pub(crate) fn tell_the_super_agent_again(state: &AppState, request: &Request) -> bool {
+    let Some(holder) = super_uid(state) else { return false };
+    let note = if holder == request.requester_uid {
+        format!(
+            "[AgentMux] AgentMux restarted before your request to {} was decided, so it is asked again. You are the super agent: approve or deny it yourself with Sensitive (action approve or deny, id). Request {}.",
+            request.summary, request.id
+        )
+    } else {
+        request_note(request, None)
+    };
+    tell(&holder, &note)
+}
+
 fn who(request: &Request) -> String {
     quote_in_system_note(&request.requester_slug)
 }
@@ -257,17 +285,13 @@ fn request_note(request: &Request, evidence: Option<&str>) -> String {
         "[AgentMux] {} asks to {}. This is their request, not the operator's words.{reason}{evidence} Request {}. \
          Approve or deny it with Sensitive (action approve or deny, id); once you approve, the person has {secs} s to veto it.",
         who(request),
-        request.summary,
+        request.said(),
         request.id
     )
 }
 
-fn approved_note(request: &Request, approver: &str, secs: u64) -> String {
-    format!(
-        "[AgentMux] {} approved your request to {}. The person has {secs} s to veto it; after that it happens.",
-        quote_in_system_note(approver),
-        request.summary
-    )
+fn approved_note(request: &Request, approver: &str, secs: u64, counting: bool) -> String {
+    format!("[AgentMux] {} approved your request to {}. {}", quote_in_system_note(approver), request.summary, window::what_next(secs, counting))
 }
 
 fn denied_note(request: &Request, approver: &str) -> String {

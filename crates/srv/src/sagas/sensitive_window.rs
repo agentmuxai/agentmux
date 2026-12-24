@@ -21,6 +21,10 @@
 //! approved. So a veto holds from the moment it is given, also when it can't be
 //! written yet.
 //!
+//! A request that AgentMux asks again after a restart counts down only once a
+//! window of the person's is open ([`open_when_seen`]): no answer lets it go
+//! ahead, so there must be somebody who could have said no.
+//!
 //! The `Sensitive` routes start a countdown when the super agent approves. The
 //! runners, the code that does each operation, arrive with the later steps of
 //! that spec's §9; an operation with none is not approved.
@@ -155,6 +159,67 @@ pub fn pending() -> Vec<SensitiveView> {
     entries().values().filter(|e| e.view.status == "pending").map(|e| e.view.clone()).collect()
 }
 
+/// How often a countdown that waits for a window of the person's looks for one.
+const SEEN_POLL: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(2) };
+
+/// [`open`], except that a request asked again after a restart waits until a window of the person's is open. `None`: it waits,
+/// and its countdown begins by itself then.
+pub fn open_when_seen(state: &AppState, request: &Request, window: Duration) -> Result<Option<SensitiveView>, String> {
+    open_when(state, request, window, crate::server::operator_proof::window_open_now)
+}
+
+fn open_when(state: &AppState, request: &Request, window: Duration, seen: fn() -> bool) -> Result<Option<SensitiveView>, String> {
+    if request.restarts == 0 || seen() {
+        return open(state, &request.id, window).map(Some);
+    }
+    tracing::info!(request_id = %request.id, "sensitive request: asked again after a restart; its countdown waits for an AgentMux window");
+    let (state, id) = (state.clone(), request.id.clone());
+    tokio::spawn(async move { open_once_seen(&state, &id, window, seen).await });
+    Ok(None)
+}
+
+/// Wait for a window of the person's, then start the countdown. A request that is a day old by then ends instead.
+async fn open_once_seen(state: &AppState, request_id: &str, window: Duration, seen: fn() -> bool) {
+    loop {
+        tokio::time::sleep(SEEN_POLL).await;
+        let request = match requests::registry().look(request_id) {
+            Ok(Some(r)) if r.status == Status::Pending => r,
+            // Withdrawn, or no longer needed.
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!(request_id, error = %e, "sensitive request: its record could not be read; looking again");
+                continue;
+            }
+        };
+        if now_ms() - request.created_ms >= requests::ASKED_AGAIN_FOR_MS {
+            return never_seen(state, &request);
+        }
+        if seen() {
+            // One whose countdown can't be opened has ended, and its agents were told.
+            if let Err(e) = open(state, request_id, window) {
+                tracing::warn!(request_id, error = %e, "sensitive request: its countdown did not start");
+            }
+            return;
+        }
+    }
+}
+
+fn never_seen(state: &AppState, request: &Request) {
+    const WHY: &str = "no AgentMux window was open to show it in";
+    let actor = request.decided_by.as_deref().unwrap_or("no super agent");
+    audit_step(state, actor, request, "sensitive.run", false, Some(WHY), "expired");
+    let what = crate::backend::reactive::sanitize::quote_in_system_note(&request.summary);
+    let note = format!("[AgentMux] Your request to {what} ended and was not done: {WHY}. Ask again if you still need it.");
+    let say = move |r: &Request| {
+        if matches!(r.status, Status::Expired | Status::Pending) {
+            report(r, Settled::Ended, &note);
+        }
+    };
+    if let Some(r) = end_request(&request.id, Status::Expired, say.clone()) {
+        say(&r);
+    }
+}
+
 /// Start the countdown for the approved request `request_id`, running `window`.
 /// One already counting for the request is returned as it is: the clock never restarts. When it can't start, the request ends
 /// and its agents are told, so none is left approved with nobody counting for it.
@@ -184,7 +249,7 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         let view = SensitiveView {
             request_id: request.id.clone(),
             op: request.op.clone(),
-            summary: request.summary.clone(),
+            summary: request.said(),
             cancel_label: sensitive_ops::spec(&request.op).map_or("Veto", |o| o.cancel).to_string(),
             now_label: sensitive_ops::spec(&request.op).map_or("Approve now", |o| o.now).to_string(),
             requester: request.requester_slug.clone(),
@@ -217,8 +282,13 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         if !begin(&v.request_id) {
             return;
         }
-        // A request withdrawn in the last moment is not run.
-        let request = match requests::registry().start(&v.request_id) {
+        // A request withdrawn in the last moment is not run, and neither is one from before a restart whose agent is gone by now.
+        let started = if request.restarts > 0 && !requests::registry().still_asked_for(&request) {
+            Err("the agent that asked for it no longer exists".to_string())
+        } else {
+            requests::registry().start(&v.request_id)
+        };
+        let request = match started {
             Ok(started) => started,
             Err(e) => {
                 could_not_start(&state, &v, request, e);
@@ -380,6 +450,15 @@ pub(crate) fn done_another_way(state: &AppState, request: &Request, note: String
 fn report(request: &Request, how: Settled, note: &str) {
     if !crate::server::app_api::desktop::settled(request, how) {
         tell_askers(request, note);
+    }
+}
+
+/// What the agents that asked are told happens next once their request goes to its countdown. `counting`: it has begun.
+pub(crate) fn what_next(secs: u64, counting: bool) -> String {
+    if counting {
+        format!("The person has {secs} s to veto it; after that it happens.")
+    } else {
+        format!("AgentMux restarted since you asked, so it waits until an AgentMux window is open; then the person has {secs} s to veto it, and after that it happens.")
     }
 }
 

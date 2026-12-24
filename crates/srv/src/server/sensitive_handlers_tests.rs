@@ -326,3 +326,25 @@ fn the_evidence_is_srvs_one_line_beside_the_request_and_cannot_open_a_note_of_it
     assert!(!note.contains('\n') && note.matches("[AgentMux]").count() == 1, "{note}");
     assert!(request_note(&request, None).find("own record").is_none());
 }
+
+/// Such a request would say nothing of which files it is for.
+#[tokio::test]
+async fn a_direct_request_to_install_a_widget_is_refused_and_says_what_to_ask_with() {
+    let f = fixture();
+    let asker = f.agent("asker");
+    let facts = json!({ "widget": "Clock (acme.clock 1.0.0, content 0123)", "publisher": "Acme (unsigned)", "permissions": "none" });
+    let err = f.call(&asker, "request", json!({ "op": "widget_install", "reason": "a clock", "facts": facts })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Widget install"), "{err}");
+    assert!(requests::registry().list(&asker.0, false).is_empty(), "nothing was filed");
+}
+
+#[tokio::test]
+async fn after_a_restart_the_super_agent_reads_when_it_was_asked_and_nobody_is_told_with_no_holder() {
+    let f = fixture();
+    let asker = f.agent("asker");
+    let id = f.call(&asker, "request", repin("again")).await.unwrap()["id"].as_str().unwrap().to_string();
+    let request = requests::registry().as_after_a_restart(&id);
+    let note = request_note(&request, None);
+    assert!(note.contains("before AgentMux restarted") && note.contains(&id), "{note}");
+    assert!(!tell_the_super_agent_again(&f.state, &request));
+}

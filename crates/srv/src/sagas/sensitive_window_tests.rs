@@ -492,3 +492,85 @@ fn an_asker_on_another_machine_is_not_told_by_a_note_and_that_is_not_a_failure()
     // Its request is owned as `remote:<agent>@<machine>`: no pane here to put a note in. It reads the status.
     assert!(!tell_one("remote:agenty@narko", "[AgentMux] nothing to deliver"));
 }
+
+// ---- A request that is asked again after a restart counts down only in front of a window of the person's.
+
+/// An approved request from before a restart, filed `ago_ms` ago.
+fn approved_before_a_restart(op: &str, fact: &str, ago_ms: i64) -> Request {
+    let reg = requests::registry();
+    let id = reg.request("u-asker", "asker", op, &facts(&[(fact, &uuid::Uuid::new_v4().to_string())]), "", now_ms() - ago_ms).unwrap().id;
+    reg.as_after_a_restart(&id);
+    reg.approve(&id, "super", now_ms()).unwrap()
+}
+
+#[tokio::test]
+async fn a_countdown_after_a_restart_waits_for_a_window_and_nothing_runs_before() {
+    static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let _turn = TEST_RUNNER_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let state = test_state();
+    let ran = Arc::new(AtomicUsize::new(0));
+    register_runner("tower_pair", counting_runner(&ran, Ok(())));
+    let r = approved_before_a_restart("tower_pair", "device", 1_000);
+    let waits = open_when(&state, &r, Duration::from_millis(30), || OPEN.load(Ordering::SeqCst)).unwrap();
+    assert!(waits.is_none());
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!((ran.load(Ordering::SeqCst), requests::registry().get(&r.id).unwrap().status), (0, Status::Pending), "far longer than its countdown");
+    assert!(status(&r.id).is_none(), "and none has begun");
+    OPEN.store(true, Ordering::SeqCst);
+    for _ in 0..200 {
+        if status(&r.id).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(status(&r.id).expect("a countdown").summary.ends_with("before AgentMux restarted"), "the person reads that it is an old one");
+    assert_eq!(settled(&r.id).await.status, "done");
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_countdown_begins_at_once_for_a_new_request_or_when_a_window_is_open() {
+    let state = test_state();
+    let new = requests::registry().get(&approved("tower_pair", &[("device", "phone")])).unwrap();
+    let old = approved_before_a_restart("tower_pair", "device", 1_000);
+    let (closed, open): (fn() -> bool, fn() -> bool) = (|| false, || true);
+    for (r, seen) in [(new, closed), (old, open)] {
+        assert!(open_when(&state, &r, Duration::from_secs(60), seen).unwrap().is_some());
+        assert_eq!(veto(&state, &r.id), "vetoed");
+    }
+}
+
+#[tokio::test]
+async fn one_withdrawn_while_it_waits_for_a_window_never_counts_down() {
+    static LOOKED: AtomicUsize = AtomicUsize::new(0);
+    let state = test_state();
+    let r = approved_before_a_restart("tower_pair", "device", 1_000);
+    let seen = || LOOKED.fetch_add(1, Ordering::SeqCst) > 0;
+    requests::registry().cancel(&r.id, "u-asker", now_ms()).unwrap();
+    assert!(open_when(&state, &r, Duration::from_millis(10), seen).unwrap().is_none());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(status(&r.id).is_none());
+    assert_eq!(LOOKED.load(Ordering::SeqCst), 1, "it stopped waiting");
+}
+
+#[tokio::test]
+async fn one_that_no_window_showed_for_a_day_ends() {
+    let state = test_state();
+    let r = approved_before_a_restart("tower_pair", "device", requests::ASKED_AGAIN_FOR_MS);
+    assert!(open_when(&state, &r, Duration::from_millis(10), || false).unwrap().is_none());
+    for _ in 0..200 {
+        if requests::registry().get(&r.id).unwrap().status != Status::Pending {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(requests::registry().get(&r.id).unwrap().status, Status::Expired);
+    assert!(status(&r.id).is_none());
+}
+
+#[test]
+fn the_agents_are_told_what_a_countdown_waits_for() {
+    assert_eq!(what_next(30, true), "The person has 30 s to veto it; after that it happens.");
+    let waits = what_next(30, false);
+    assert!(waits.contains("until an AgentMux window is open") && waits.contains("30 s to veto"), "{waits}");
+}

@@ -860,3 +860,209 @@ fn an_ended_request_leaves_the_list_after_a_while_and_the_database_after_a_month
     file(1_000 + KEEP_ROW_MS, "y");
     assert_eq!(disk.count(&format!("id='{id}'")), 0);
 }
+
+// ---- Requests that are asked again after a restart.
+
+/// The version these tests' requests are filed by.
+const THIS: &str = env!("CARGO_PKG_VERSION");
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+impl Disk {
+    fn agent(&self, uid: &str) {
+        let mut def = crate::backend::storage::agents::test_agent_def(uid, uid, "claude", "agent", 1, "");
+        self.store().agent_def_insert(&mut def).unwrap();
+    }
+
+    fn agent_deleted(&self, uid: &str) {
+        assert!(self.store().agent_def_delete(uid).unwrap());
+    }
+
+    /// AgentMux starts again at `now_ms`: what it settled, and itself.
+    fn restart(&self, now_ms: i64) -> (Vec<Request>, Registry) {
+        let reg = self.srv();
+        (reg.settle(THIS, now_ms), reg)
+    }
+}
+
+fn package(hash: &str) -> BTreeMap<String, String> {
+    facts(&[("id", "acme.clock"), ("hash", hash), ("signer", "")])
+}
+
+fn install(reg: &Registry, uid: &str, hash: &str) -> Filed {
+    let shown = facts(&[("widget", "Clock"), ("publisher", "Acme"), ("permissions", "none")]);
+    reg.request_for(uid, &format!("slug-{uid}"), "widget_install", &shown, &package(hash), "my reason", 100).unwrap()
+}
+
+#[test]
+fn an_undecided_request_is_asked_again_from_the_beginning() {
+    let disk = Disk::new();
+    ["u1", "u2"].iter().for_each(|u| disk.agent(u));
+    let before = disk.srv();
+    let asked = install(&before, "u1", "aa").id;
+    let counting = install(&before, "u2", "bb").id;
+    before.approve(&counting, "super", 200).unwrap();
+    before.count_down(&counting, 200, 30_200).unwrap();
+    drop(before);
+
+    let (settled, after) = disk.restart(1_000);
+    assert_eq!(settled.iter().map(|r| (r.status, r.restarts)).collect::<Vec<_>>(), [(Status::Asked, 1), (Status::Asked, 1)]);
+    for (id, hash) in [(&asked, "aa"), (&counting, "bb")] {
+        let r = after.get(id).unwrap();
+        assert_eq!((r.status, r.decided_by.clone(), r.decided_ms, r.opened_ms, r.deadline_ms), (Status::Asked, None, None, None, None), "no approval and no countdown is carried over");
+        assert_eq!((r.target.clone(), r.facts["widget"].as_str(), r.reason.as_str(), r.created_ms), (package(hash), "Clock", "my reason", 100));
+        assert!(after.start(id).is_err(), "nothing runs before it is approved again");
+        assert!(r.said().starts_with(&r.summary) && r.said().ends_with("before AgentMux restarted"), "{}", r.said());
+    }
+    assert!(after.untold().is_empty() && after.untold_to_person().is_empty(), "nobody is told that it ended");
+    after.approve(&counting, "super", 1_100).unwrap();
+    assert_eq!(after.count_down(&counting, 1_200, 31_200).unwrap().deadline_ms, Some(31_200), "a whole new countdown");
+    assert_eq!(after.start(&counting).unwrap().target, package("bb"), "what runs is what was asked for before the restart");
+    assert!(install(&after, "u1", "aa").joined, "asking for the same thing joins it");
+}
+
+#[test]
+fn one_that_was_under_way_is_never_asked_again() {
+    let disk = Disk::new();
+    disk.agent("u1");
+    let before = disk.srv();
+    let id = install(&before, "u1", "aa").id;
+    before.begun(&id);
+    drop(before);
+    let (_, after) = disk.restart(1_000);
+    assert_eq!(after.get(&id).unwrap().status, Status::Unknown);
+}
+
+/// Everything that makes a restart end an undecided request, one at a time; with none of them it is asked again.
+#[test]
+fn a_request_ends_at_a_restart_when_it_may_not_be_asked_again() {
+    let one = |now_ms: i64, version: &str, asker: &str, change: fn(&Disk)| {
+        let disk = Disk::new();
+        disk.agent("u1");
+        let before = disk.srv();
+        let id = install(&before, asker, "aa").id;
+        drop(before);
+        change(&disk);
+        let after = disk.srv();
+        after.settle(version, now_ms);
+        let r = after.get(&id).unwrap();
+        assert!(r.status == Status::Asked || r.deny_reason == RESTARTED, "{}", r.deny_reason);
+        r.status
+    };
+    assert_eq!(one(1_000, THIS, "u1", |_| {}), Status::Asked);
+    assert_eq!(one(1_000, VERSION, "u1", |_| {}), Status::Expired, "another version's");
+    assert_eq!(one(100 + DAY_MS, THIS, "u1", |_| {}), Status::Expired, "a day old");
+    assert_eq!(one(100 + DAY_MS - 1, THIS, "u1", |_| {}), Status::Asked);
+    assert_eq!(one(100 - DAY_MS, THIS, "u1", |_| {}), Status::Expired, "its time can't be right");
+    assert_eq!(one(1_000, THIS, "u1", |d| d.agent_deleted("u1")), Status::Expired, "nobody asks for it any more");
+    assert_eq!(one(1_000, THIS, "remote:x@elsewhere", |_| {}), Status::Expired, "whether that agent still exists can't be told here");
+}
+
+#[test]
+fn the_third_restart_ends_it() {
+    let disk = Disk::new();
+    disk.agent("u1");
+    let id = install(&disk.srv(), "u1", "aa").id;
+    for (restart, status) in [(1, Status::Asked), (2, Status::Asked), (3, Status::Expired)] {
+        let (settled, after) = disk.restart(1_000 * restart);
+        assert_eq!((settled.len(), after.get(&id).unwrap().status), (1, status), "restart {restart}");
+    }
+}
+
+#[test]
+fn it_goes_on_for_those_that_are_left() {
+    let disk = Disk::new();
+    ["u1", "u2"].iter().for_each(|u| disk.agent(u));
+    let before = disk.srv();
+    let id = install(&before, "u1", "aa").id;
+    for joins in ["remote:x@elsewhere", "u2"] {
+        assert!(install(&before, joins, "aa").joined);
+    }
+    drop(before);
+    disk.agent_deleted("u1");
+    let (_, after) = disk.restart(1_000);
+    let r = after.get(&id).unwrap();
+    assert_eq!((r.status, r.askers()), (Status::Asked, vec!["u2", "remote:x@elsewhere"]));
+    assert!(after.still_asked_for(&r));
+    disk.agent_deleted("u2");
+    assert!(!after.still_asked_for(&r), "looked up again just before it runs");
+}
+
+#[test]
+fn an_upgrade_to_the_version_that_runs_now_is_not_asked_again() {
+    let disk = Disk::new();
+    disk.agent("u1");
+    let before = disk.srv();
+    let (made, wanted) = (upgrade(&before, THIS), upgrade(&before, "999.0.0"));
+    drop(before);
+    let (settled, after) = disk.restart(1_000);
+    assert_eq!(settled.iter().map(|r| r.status).collect::<Vec<_>>(), [Status::Done, Status::Asked]);
+    assert!(after.get(&made).is_none());
+    assert_eq!(after.get(&wanted).unwrap().status, Status::Asked);
+}
+
+/// It could not be settled at the start. Later it is, once, whoever uses the database next; and what is settled stays so.
+#[test]
+fn one_that_could_not_be_written_at_the_start_is_asked_again_later() {
+    let disk = Disk::new();
+    disk.agent("u1");
+    let before = disk.srv();
+    let (again, ends) = (install(&before, "u1", "aa").id, ask(&before, "u2", "a"));
+    drop(before);
+    let store = disk.store();
+    let after = Registry::with_keys(key, key);
+    after.attach_store(store.clone());
+    let writes = |on: &str| store.conn().lock().unwrap().execute_batch(&format!("PRAGMA query_only={on}")).unwrap();
+    writes("ON");
+    assert!(after.settle(THIS, 1_000).is_empty());
+    assert!(after.approve(&again, "super", 1_100).is_err(), "not before it is settled");
+    assert!(after.open_for("widget_install", |_| true).is_err(), "nobody can say yet which are open");
+    writes("OFF");
+    assert_eq!(after.settle(THIS, 2_000).len(), 2);
+    for _ in 0..2 {
+        assert_eq!((after.get(&again).unwrap().status, after.get(&again).unwrap().restarts), (Status::Asked, 1));
+        assert_eq!(after.get(&ends).unwrap().status, Status::Expired);
+        assert!(after.settle(THIS, 3_000).is_empty(), "one that is asked again is not settled a second time");
+    }
+}
+
+/// The card shows only the start of a widget's hash. What was asked for is told apart by all of it.
+#[test]
+fn a_request_for_another_target_is_another_request() {
+    let reg = Disk::new().srv();
+    let first = install(&reg, "u1", "aa-1");
+    assert_ne!(install(&reg, "u1", "aa-2").id, first.id);
+    assert_eq!(install(&reg, "u2", "aa-1"), Filed { id: first.id, joined: true });
+}
+
+/// A program that has the key can seal a row of its own. It can't make one that was shown here into another.
+#[test]
+fn what_was_shown_can_not_become_something_else_even_with_the_key() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = install(&reg, "u1", "shown").id;
+    reg.approve(&id, "super", 200).unwrap();
+    let conn = disk.other_program();
+    let row = approvals::get(&conn, &id).unwrap().unwrap();
+    let plain = to_json(&Subject { facts: reg.get(&id).unwrap().facts, target: package("swapped") });
+    let mut swapped = ApprovalRow { digest: digest(&row.op, plain.as_bytes(), &row.card), rev: row.rev + 1, ..row };
+    swapped.subject = Some(subject_for(Place::Disk, &swapped, &plain, key()).unwrap());
+    conn.execute("DELETE FROM db_approvals", []).unwrap();
+    approvals::insert(&conn, &swapped).unwrap();
+    assert_eq!(disk.srv().get(&id).unwrap().target, package("swapped"), "the row by itself is in order");
+    assert!(reg.start(&id).is_err());
+    let r = reg.get(&id).unwrap();
+    assert_eq!((r.status, r.deny_reason.as_str()), (Status::Expired, UNREADABLE));
+}
+
+#[test]
+fn the_open_requests_for_one_thing_are_found_or_it_is_said_that_they_can_not_be_read() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let (wanted, other, runs) = (install(&reg, "u1", "aa").id, install(&reg, "u1", "bb").id, install(&reg, "u1", "cc").id);
+    reg.begun(&runs);
+    let ids = |hash: &'static str| reg.open_for("widget_install", |r| hash.is_empty() || r.target["hash"] == hash).map(|found| found.into_iter().map(|r| r.id).collect::<Vec<_>>());
+    assert_eq!(ids("aa").unwrap(), [wanted.clone()]);
+    assert_eq!(ids("").unwrap(), [wanted, other], "one under way can't be stopped any more");
+    disk.sql("ALTER TABLE db_approvals RENAME TO elsewhere");
+    assert!(ids("aa").is_err());
+}

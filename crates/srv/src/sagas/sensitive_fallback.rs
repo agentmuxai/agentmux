@@ -6,6 +6,9 @@
 //! here for a few seconds, or the one that does hasn't answered in two minutes, the countdown
 //! starts anyway with twice the usual window (at most the longest), the banner says no super
 //! agent reviewed it, and the person's veto is the only check.
+//!
+//! A request that AgentMux asks again after a restart comes through here too: the super agent is
+//! told of it again once it is up, and then has as long to answer as for a new one.
 
 // The watcher is started only outside tests, so the constants and `watch` look unused there.
 #![cfg_attr(test, allow(dead_code))]
@@ -23,6 +26,10 @@ const ASK_WAIT: Duration = Duration::from_secs(120);
 /// How long there may be no super agent running here before it does. Covers a restart.
 const ABSENT_GRACE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(2);
+/// How long the super agent may take to come back after AgentMux restarted, before a request that is asked again goes ahead
+/// without it.
+#[cfg(not(test))]
+const COMES_BACK: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
 pub struct Timing {
@@ -44,6 +51,36 @@ pub fn watch(state: &AppState, request_id: &str) {
     }
     #[cfg(test)]
     let _ = (state, request_id);
+}
+
+/// AgentMux asks the request again after a restart: tell the super agent of it when it is up, and watch it as one just filed.
+pub fn watch_again(state: &AppState, request_id: &str) {
+    #[cfg(not(test))]
+    {
+        let (state, id) = (state.clone(), request_id.to_string());
+        let tell = crate::server::sensitive_handlers::tell_the_super_agent_again;
+        tokio::spawn(async move { watch_again_with(&state, &id, TIMING, COMES_BACK, reviewer_here, tell).await });
+    }
+    #[cfg(test)]
+    let _ = (state, request_id);
+}
+
+/// `tell` says whether the super agent was told.
+pub async fn watch_again_with(state: &AppState, request_id: &str, timing: Timing, comes_back: Duration, reviewer: impl Fn(&AppState) -> bool, tell: impl Fn(&AppState, &Request) -> bool) {
+    let started = tokio::time::Instant::now();
+    while started.elapsed() < comes_back {
+        match requests::registry().look(request_id) {
+            Ok(Some(r)) if r.status == Status::Asked => {
+                if reviewer(state) && tell(state, &r) {
+                    break;
+                }
+            }
+            Ok(_) => return,
+            Err(e) => tracing::warn!(request_id, error = %e, "sensitive request: its record could not be read; looking again"),
+        }
+        tokio::time::sleep(timing.poll).await;
+    }
+    watch_with(state, request_id, timing, reviewer).await;
 }
 
 /// Whether a super agent holds the seat and runs in this AgentMux.
@@ -107,18 +144,18 @@ fn go_ahead(state: &AppState, request: Request, no_reviewer: bool) -> bool {
     };
     let window_secs = sensitive_ops::spec(&request.op).map_or(sensitive_ops::MAX_WINDOW_SECS, |s| s.fallback_window_secs_for(&request.facts));
     // One whose countdown can't be opened has ended, and its agents were told.
-    if let Err(e) = window::open(state, &request.id, Duration::from_secs(window_secs)) {
-        tracing::warn!(request_id = %request.id, error = %e, "sensitive request: the fallback countdown did not start");
-        window::audit_step(state, "no super agent", &request, "sensitive.fallback", false, Some(&e), "failed");
-        crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Ended);
-        return true;
-    }
+    let counting = match window::open_when_seen(state, &request, Duration::from_secs(window_secs)) {
+        Ok(view) => view.is_some(),
+        Err(e) => {
+            tracing::warn!(request_id = %request.id, error = %e, "sensitive request: the fallback countdown did not start");
+            window::audit_step(state, "no super agent", &request, "sensitive.fallback", false, Some(&e), "failed");
+            crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Ended);
+            return true;
+        }
+    };
     window::audit_step(state, "no super agent", &request, "sensitive.fallback", true, None, &format!("countdown {window_secs} s, no super agent reviewed it"));
     if !crate::server::app_api::desktop::holds_progress_notes(&request) {
-        window::tell_askers(
-            &request,
-            &format!("[AgentMux] Nobody reviewed your request to {} ({why}). The person has {window_secs} s to veto it; after that it happens.", request.summary),
-        );
+        window::tell_askers(&request, &format!("[AgentMux] Nobody reviewed your request to {} ({why}). {}", request.summary, window::what_next(window_secs, counting)));
     }
     true
 }

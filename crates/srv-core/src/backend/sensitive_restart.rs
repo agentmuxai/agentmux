@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a restart does to the requests for sensitive operations that were still open
-//! (`sensitive_requests::Registry::settle_after_restart`), the note that tells the agents that asked, and what the
-//! person is told when nobody can say whether one happened.
+//! (`sensitive_requests::Registry::settle_after_restart`): the note that tells the agents that asked when one ended, what
+//! the person is told when nobody can say whether one happened, and handing on those that are asked again.
 //!
 //! Who has to be told is kept with the request until the note went through, so an agent that starts much later, or
 //! after a second restart, still hears it. The person is told until they answer that they saw it ([`seen`]). Both texts
@@ -40,9 +40,33 @@ struct Notes {
 }
 
 static NOTES: LazyLock<Mutex<Notes>> = LazyLock::new(Default::default);
-/// Set once the requests left open by the last run are settled.
+/// Set as soon as the requests left open by the last run are being settled.
 static STARTED: AtomicBool = AtomicBool::new(false);
 static BROKER: OnceLock<Arc<Broker>> = OnceLock::new();
+/// The requests that are asked again, on their way to whoever looks after them.
+static ASKED_AGAIN: LazyLock<Mutex<AskedAgain>> = LazyLock::new(Default::default);
+
+#[derive(Default)]
+struct AskedAgain {
+    /// Has one reviewed and counted down, as one just filed.
+    look_after: Option<Box<dyn Fn(Request) + Send>>,
+    /// Those that came before anybody could.
+    waiting: Vec<Request>,
+}
+
+impl AskedAgain {
+    fn hand_on(&mut self, r: Request) {
+        match &self.look_after {
+            Some(look_after) => look_after(r),
+            None => self.waiting.push(r),
+        }
+    }
+
+    fn give_to(&mut self, look_after: Box<dyn Fn(Request) + Send>) {
+        std::mem::take(&mut self.waiting).into_iter().for_each(&look_after);
+        self.look_after = Some(look_after);
+    }
+}
 /// The notes in front of the person now. Held while what is owed is read and sent, so that an older reading is never sent last.
 static SHOWN: LazyLock<Mutex<Vec<SensitiveUnknownEvent>>> = LazyLock::new(Default::default);
 
@@ -70,19 +94,35 @@ impl Notes {
     }
 }
 
-/// At start, before any request can be filed: keep requests in `store` from now on, end those the last run left open, and
-/// tell the agents that asked, now or when they come back, and the person.
+/// At start, before any request can be filed: keep requests in `store` from now on, settle those the last run left open, and
+/// tell the agents that asked, now or when they come back, and the person. Those that are asked again wait for
+/// [`look_after_asked_again`].
 pub fn start(store: Arc<Store>, broker: Arc<Broker>) {
     let _ = BROKER.set(broker);
-    let settled = registry().settle_after_restart(store, env!("CARGO_PKG_VERSION"), agentmux_common::time::now_ms());
-    settled.iter().for_each(audit);
+    // Before they are settled: one that can't be settled now is settled by whoever uses the database next, at any moment.
     STARTED.store(true, Ordering::SeqCst);
+    let settled = registry().settle_after_restart(store, env!("CARGO_PKG_VERSION"), agentmux_common::time::now_ms());
+    settled.iter().for_each(hand_on);
     tell_all();
 }
 
-/// A request ended while AgentMux runs, and not by an answer: its row is not what AgentMux wrote, or the last run left it open
-/// and it could not be ended at the start. Called with nothing known about the locks the caller holds, so the work is done in a
-/// task of its own.
+/// From now on `look_after` gets every request that is asked again after the restart, those of this start first. It must only
+/// begin to look after one, never wait: the requests of others may wait for it.
+pub fn look_after_asked_again(look_after: impl Fn(Request) + Send + 'static) {
+    ASKED_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).give_to(Box::new(look_after));
+}
+
+/// The request `r` was settled: it is recorded, and one that is asked again is handed to whoever looks after it.
+fn hand_on(r: &Request) {
+    audit(r);
+    if r.status.is_open() {
+        ASKED_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).hand_on(r.clone());
+    }
+}
+
+/// A request ended while AgentMux runs, and not by an answer: its row is not what AgentMux wrote. Or the last run left it open,
+/// it could not be settled at the start, and is now: it ended, or is asked again. Called with nothing known about the locks the
+/// caller holds, so the work is done in a task of its own.
 pub(crate) fn ended_late(request: &Request) {
     if !STARTED.load(Ordering::SeqCst) {
         return;
@@ -90,7 +130,7 @@ pub(crate) fn ended_late(request: &Request) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     let request = request.clone();
     runtime.spawn(async move {
-        audit(&request);
+        hand_on(&request);
         tell_all();
     });
 }
@@ -155,10 +195,14 @@ fn tell_all() {
 
 fn audit(r: &Request) {
     let label = sensitive_ops::spec(&r.op).map_or("an unknown operation", |s| s.label);
-    let outcome = if r.status == Status::Done { "done: AgentMux is that version now" } else { r.deny_reason.as_str() };
+    let (action, outcome) = match r.status {
+        Status::Done => ("sensitive.ended", "done: AgentMux is that version now"),
+        s if s.is_open() => ("sensitive.asked_again", "asked again: AgentMux restarted before it was decided"),
+        _ => ("sensitive.ended", r.deny_reason.as_str()),
+    };
     let note = format!("{label} | requested by {} | {outcome}", r.requester_slug);
-    let ok = r.status == Status::Done;
-    get_global_handler().log_sensitive_op_audit(Some("agentmux"), &r.requester_slug, "sensitive.ended", ok, (!ok).then_some(outcome), &r.id, Some(&note), None, None, None, false);
+    let ok = r.status == Status::Done || r.status.is_open();
+    get_global_handler().log_sensitive_op_audit(Some("agentmux"), &r.requester_slug, action, ok, (!ok).then_some(outcome), &r.id, Some(&note), None, None, None, false);
 }
 
 /// The agent in pane `block_id`, by the id requests know it by.
@@ -278,6 +322,25 @@ mod tests {
         let never = Untold { created_ms: i64::MAX, ..owed("a", "upgrade", Status::Unknown, "", &[PERSON]) };
         assert!(line(&never).starts_with("Your request to upgrade AgentMux was under way"), "{}", line(&never));
         assert!(person_note(&never).text.starts_with("An agent asked to upgrade AgentMux."));
+    }
+
+    /// The start settles requests before there is anything that could look after them.
+    #[test]
+    fn those_asked_again_wait_until_somebody_can_look_after_them() {
+        let reg = crate::backend::sensitive_requests::Registry::new();
+        let ask = |version: &str| {
+            let facts = [("version".to_string(), version.to_string())].into_iter().collect();
+            reg.get(&reg.request("u", "u", "upgrade", &facts, "", 0).unwrap().id).unwrap()
+        };
+        let (first, later) = (ask("1"), ask("2"));
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut asked = AskedAgain::default();
+        asked.hand_on(first.clone());
+        let to = seen.clone();
+        asked.give_to(Box::new(move |r| to.lock().unwrap().push(r.id)));
+        assert_eq!(*seen.lock().unwrap(), [first.id.clone()]);
+        asked.hand_on(later.clone());
+        assert_eq!(*seen.lock().unwrap(), [first.id, later.id], "each one once");
     }
 
     #[test]

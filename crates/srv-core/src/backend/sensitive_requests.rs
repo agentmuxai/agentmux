@@ -8,9 +8,10 @@
 //!
 //! The requests are rows in `objects.db` (`storage::approvals`), so a restart
 //! doesn't lose one in silence. **Nothing in storage counts as permission:** when
-//! AgentMux starts, every request it finds open ends
-//! ([`Registry::settle_after_restart`]), nothing is run, and the agents that asked
-//! are told (`backend::sensitive_restart`).
+//! AgentMux starts, nothing it finds open is run ([`Registry::settle_after_restart`]).
+//! A few operations are asked again from the beginning, by the super agent and with a
+//! whole new countdown (`sensitive_ops::asked_again_after_restart`); every other request
+//! ends, and the agents that asked are told (`backend::sensitive_restart`).
 //!
 //! What a request asks for is sealed with the Vault key, and the seal covers the
 //! rest of the row: an open row that is not exactly what AgentMux wrote doesn't
@@ -21,7 +22,8 @@
 //! revision it was made from (`approvals::replace`).
 //!
 //! While AgentMux runs it also remembers how far each request had come. An open row that says less than that is an
-//! earlier copy: its request ends, and one that had ended stays ended as it was.
+//! earlier copy: its request ends, and one that had ended stays ended as it was. So does one that asks for something else
+//! than what the request `id` was for when it was first read or written here: what was shown is what runs.
 //!
 //! This holds the state and its rules only. The `Sensitive` routes
 //! (`server/sensitive_handlers.rs`) decide who may file, approve or deny, and the
@@ -54,8 +56,12 @@ const KEEP_FINISHED_MS: i64 = 10 * 60 * 1000;
 const KEEP_ROW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// The most a request's subject may take.
 const SUBJECT_MAX: usize = 64 * 1024;
-/// The version of every operation's subject: its facts.
+/// The version of every operation's subject ([`Subject`]).
 const OP_VERSION: i64 = 1;
+/// The restart that ends a request which the ones before it asked again.
+const LAST_RESTART: i64 = 3;
+/// A request is asked again after a restart only this long after it was first asked.
+pub const ASKED_AGAIN_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often a change is tried again when somebody else changed the request first.
 const TRIES: usize = 8;
 /// How many requests are remembered until AgentMux stops: far more than a run files. The oldest that ended go first.
@@ -102,6 +108,15 @@ impl Status {
     }
 }
 
+/// What a request is for, as its record keeps it.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Subject {
+    /// What the person is shown.
+    facts: BTreeMap<String, String>,
+    /// What the operation's runner needs beside them: exactly what will run.
+    target: BTreeMap<String, String>,
+}
+
 /// An agent that asked for something already asked for.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Asker {
@@ -117,6 +132,9 @@ pub struct Request {
     pub op: String,
     /// The checked facts the banner is built from. Gone once the request ended; the call that ends it still returns them.
     pub facts: BTreeMap<String, String>,
+    /// What its runner needs beside the facts, by a name of the operation's own. Gone with them. Never shown, and never a secret.
+    #[serde(skip)]
+    pub target: BTreeMap<String, String>,
     /// What the banner says, from `facts`.
     pub summary: String,
     /// The requester's own words, cleaned. Shown as theirs, never as the operator's.
@@ -135,6 +153,8 @@ pub struct Request {
     pub opened_ms: Option<i64>,
     pub deadline_ms: Option<i64>,
     pub ended_ms: Option<i64>,
+    /// How many restarts of AgentMux it was asked again after.
+    pub restarts: i64,
     /// It is in the database. False: it lives in memory only.
     pub on_disk: bool,
 }
@@ -184,6 +204,10 @@ enum Place {
 #[derive(Debug, Clone, Default)]
 struct Known {
     rev: i64,
+    /// What it is for, as it was first read or written open here ([`digest`]).
+    digest: Option<String>,
+    /// The last run left it open, and this one asks it again. Never settled a second time.
+    asked_again: bool,
     /// It was started in this run. A row that doesn't open can't be asked: its state may be what was changed.
     started: bool,
     ended: Option<Ended>,
@@ -303,6 +327,16 @@ impl Registry {
         self.failing.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), next);
     }
 
+    /// The open request `id`, as one that AgentMux asks again after a restart.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn as_after_a_restart(&self, id: &str) -> Request {
+        self.change(id, |r| {
+            r.restarts += 1;
+            Ok(())
+        })
+        .expect("an open request")
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn fails_now(&self, id: &str, change: bool) -> Result<(), StoreError> {
         let mut failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
@@ -334,6 +368,9 @@ impl Registry {
         let status = status_of(&row.state);
         self.memory_of_requests().note(&row.id, row.rev, |known| {
             known.started |= status == Some(Status::Running);
+            if status.is_some_and(Status::is_open) {
+                known.digest.get_or_insert_with(|| row.digest.clone());
+            }
             if let Some(status) = status.filter(|s| !s.is_open()) {
                 known.ended = Some(Ended { status, why: row.deny_reason.clone(), to_tell: row.to_tell.clone() });
             }
@@ -394,7 +431,7 @@ impl Registry {
     /// it, ends here. One that was started may be happening or done, so its agents are told to check, never to ask again.
     fn read(&self, place: Place, row: &ApprovalRow) -> Request {
         if !is_open(row) {
-            return request_of(place, row, BTreeMap::new());
+            return request_of(place, row, Subject::default());
         }
         // The row was read before what is known of it. If it falls behind that, somebody may have changed it in between: only a
         // row that still falls behind when it is read once more is an earlier copy.
@@ -404,17 +441,18 @@ impl Registry {
         let earlier_copy = again.as_ref().is_some_and(|r| r.rev < known.rev);
         let row = again.as_ref().unwrap_or(row);
         if !is_open(row) {
-            return request_of(place, row, BTreeMap::new());
+            return request_of(place, row, Subject::default());
         }
         let now_ms = agentmux_common::time::now_ms();
         if let Some(before) = &known.ended {
             return self.end_again(place, row, known.rev, before, now_ms);
         }
         let status = status_of(&row.state);
-        let unread = match self.facts_of(place, row) {
-            Ok(facts) if status.is_some() && !earlier_copy => {
+        let for_something_else = known.digest.as_ref().is_some_and(|d| *d != row.digest);
+        let unread = match self.subject_of(place, row) {
+            Ok(subject) if status.is_some() && !earlier_copy && !for_something_else => {
                 self.remember(row);
-                return request_of(place, row, facts);
+                return request_of(place, row, subject);
             }
             Ok(_) => UNREADABLE,
             Err(why) => why,
@@ -432,7 +470,7 @@ impl Registry {
         ended.rev = known_rev.max(row.rev).wrapping_add(1);
         ended.to_tell = before.to_tell.clone();
         tracing::warn!(id = %row.id, op = %row.op, "sensitive request: it had ended, and its stored record was open again; ended as before");
-        let request = request_of(place, &ended, BTreeMap::new());
+        let request = request_of(place, &ended, Subject::default());
         match self.with(place, |c| approvals::replace(c, row, &ended)) {
             Ok(true) => {
                 self.remember(&ended);
@@ -445,18 +483,18 @@ impl Registry {
     }
 
     /// What an open row asks for, if the row is exactly what was written, or else why that can't be said.
-    fn facts_of(&self, place: Place, row: &ApprovalRow) -> Result<BTreeMap<String, String>, &'static str> {
-        let facts = match place {
-            Place::Memory => row.subject.as_deref().and_then(|plain| facts_in(row, plain)),
+    fn subject_of(&self, place: Place, row: &ApprovalRow) -> Result<Subject, &'static str> {
+        let subject = match place {
+            Place::Memory => row.subject.as_deref().and_then(|plain| subject_in(row, plain)),
             Place::Disk => opened(&(self.key)().ok_or(NO_KEY)?, row),
         };
-        facts.ok_or(UNREADABLE)
+        subject.ok_or(UNREADABLE)
     }
 
     /// End a request whose row doesn't open. The agents told are the ones the row names: all they hear is that it ended.
     fn end_unreadable(&self, place: Place, row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> Request {
         let mut ended = ended_row(row, outcome, why, now_ms);
-        let request = request_of(place, &ended, BTreeMap::new());
+        let request = request_of(place, &ended, Subject::default());
         ended.to_tell = to_json(&to_be_told(&request));
         tracing::warn!(id = %row.id, op = %row.op, why, "sensitive request: ended, because its stored record can't be opened or is not what AgentMux wrote");
         match self.with(place, |c| approvals::replace(c, row, &ended)) {
@@ -468,9 +506,9 @@ impl Registry {
         request
     }
 
-    /// The row for `next`, one revision after `was`: sealed again while it is open, without its subject once it ended. Whoever
-    /// changes a request tells its agents, so the row owes nobody anything.
-    fn row_after(&self, place: Place, was: &ApprovalRow, next: &Request) -> Result<ApprovalRow, String> {
+    /// The row for `next`, one revision after `was`: sealed again with `key` while it is open, without its subject once it ended.
+    /// Whoever changes a request tells its agents, so the row owes nobody anything.
+    fn row_after(&self, place: Place, was: &ApprovalRow, next: &Request, key: Option<seal::Key>) -> Result<ApprovalRow, String> {
         let mut row = ApprovalRow {
             subject: None,
             requester_uid: next.requester_uid.clone(),
@@ -484,30 +522,21 @@ impl Registry {
             opened: next.opened_ms,
             deadline: next.deadline_ms,
             ended: next.ended_ms,
+            restarts: next.restarts,
             to_tell: "[]".to_string(),
             ..was.clone()
         };
         if next.status.is_open() {
-            row.subject = Some(self.subject(place, &row, &to_json(&next.facts))?);
+            let plain = to_json(&Subject { facts: next.facts.clone(), target: next.target.clone() });
+            row.subject = Some(subject_for(place, &row, &plain, key)?);
         }
         Ok(row)
-    }
-
-    /// `plain`, as `row` keeps it in `place`.
-    fn subject(&self, place: Place, row: &ApprovalRow, plain: &str) -> Result<Vec<u8>, String> {
-        match place {
-            Place::Memory => Ok(plain.as_bytes().to_vec()),
-            Place::Disk => {
-                let key = (self.key)().ok_or("the Vault key isn't open")?;
-                seal::seal_bytes(&key, &context(row), plain.as_bytes())
-            }
-        }
     }
 
     /// Write a new request: on disk if it can be sealed and written there, else in memory.
     fn insert(&self, mut row: ApprovalRow, plain: &str) -> Result<(), String> {
         if self.places().contains(&Place::Disk) {
-            let written = match self.subject(Place::Disk, &row, plain) {
+            let written = match subject_for(Place::Disk, &row, plain, (self.key)()) {
                 Ok(sealed) => {
                     row.subject = Some(sealed);
                     self.with(Place::Disk, |c| approvals::insert(c, &row)).map_err(|e| e.to_string())
@@ -528,14 +557,22 @@ impl Registry {
         Ok(())
     }
 
-    /// File a request for `op` from the agent `requester_uid`/`requester_slug`.
-    /// A second request for the same operation and facts while one is open joins it.
-    pub fn request(
+    /// [`request_for`](Self::request_for) an operation whose runner needs no more than the facts.
+    pub fn request(&self, requester_uid: &str, requester_slug: &str, op: &str, given: &BTreeMap<String, String>, reason: &str, now_ms: i64) -> Result<Filed, String> {
+        self.request_for(requester_uid, requester_slug, op, given, &BTreeMap::new(), reason, now_ms)
+    }
+
+    /// File a request for `op` from the agent `requester_uid`/`requester_slug`. `target` is what its runner will get beside
+    /// the facts: AgentMux's own record of what will run, never the requester's words.
+    /// A second request for the same operation, facts and target while one is open joins it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_for(
         &self,
         requester_uid: &str,
         requester_slug: &str,
         op: &str,
         given: &BTreeMap<String, String>,
+        target: &BTreeMap<String, String>,
         reason: &str,
         now_ms: i64,
     ) -> Result<Filed, String> {
@@ -547,7 +584,8 @@ impl Registry {
             return Err(format!("INVALID_ARG: {} has its own window and no super agent in front of it", spec.op));
         }
         let facts = spec.check_facts(given)?;
-        let (plain, card) = (to_json(&facts), spec.summary(&facts));
+        let card = spec.summary(&facts);
+        let plain = to_json(&Subject { facts, target: target.clone() });
         if plain.len() > SUBJECT_MAX {
             return Err("INVALID_ARG: the facts are too long".to_string());
         }
@@ -591,7 +629,7 @@ impl Registry {
             reason: crate::backend::shutdown_events::clean_reason(reason),
             state: status_word(Status::Asked),
             rev: 0,
-            made_by: made_by(),
+            made_by: made_by(env!("CARGO_PKG_VERSION")),
             decided_by: None,
             deny_reason: String::new(),
             created: now_ms,
@@ -758,6 +796,21 @@ impl Registry {
         found
     }
 
+    /// The open requests for `op` that `wanted` picks and that have not started. An error when they can't all be read now.
+    pub fn open_for(&self, op: &str, wanted: impl Fn(&Request) -> bool) -> Result<Vec<Request>, String> {
+        let places = self.places();
+        if self.disk.get().is_some() && !places.contains(&Place::Disk) {
+            return Err("the requests the last run left open can't be read yet".to_string());
+        }
+        let mut found = Vec::new();
+        for place in places {
+            let rows = self.with(place, approvals::open).map_err(|e| e.to_string())?;
+            found.extend(rows.iter().filter(|row| row.op == op).map(|row| self.read(place, row)));
+        }
+        found.retain(|r| matches!(r.status, Status::Asked | Status::Pending) && wanted(r));
+        Ok(found)
+    }
+
     /// The request `id`. `None` when there is none, and also when it can't be read now: a caller that must tell the two apart
     /// uses [`look`](Self::look).
     pub fn get(&self, id: &str) -> Option<Request> {
@@ -793,7 +846,7 @@ impl Registry {
             let (place, row) = found.ok_or_else(|| format!("no request {id}"))?;
             let mut next = self.read(place, &row);
             edit(&mut next)?;
-            let after = self.row_after(place, &row, &next).map_err(not_recorded)?;
+            let after = self.row_after(place, &row, &next, (self.key)()).map_err(not_recorded)?;
             let starts = next.status == Status::Running && place == Place::Disk;
             let write = |c: &Connection| {
                 if starts {
@@ -811,50 +864,115 @@ impl Registry {
         Err(format!("request {id} is being answered by others; try again"))
     }
 
-    /// AgentMux just started: keep requests in `store` (`objects.db`) from now on, and end every request found open there.
+    /// AgentMux just started: keep requests in `store` (`objects.db`) from now on, and settle every request found open there.
     /// Until this is called they live in memory. It is one step: nobody can use the database before what the last run left
-    /// open is ended.
+    /// open is settled.
     ///
-    /// One that was asked or counting down expires. One that was under way may have happened, and is never started again; an upgrade or a rollback is
-    /// settled by the version now running. Returns the requests that ended here.
+    /// One that was asked or counting down is asked again ([`to_ask_again`](Self::to_ask_again)) or expires. One that was under way may have
+    /// happened, and is never started again; an upgrade or a rollback is settled by the version now running. Returns the
+    /// requests that ended here, and those that are asked again, which are open: somebody has to look after them.
     ///
     /// Those stay answerable for a while. One that had ended before, and an upgrade that this start completed, is not
     /// answered for any more: another machine that asked for an upgrade takes that as "it restarted" and then reads the
     /// version (`remote_ops::upgrade_watch`).
     ///
-    /// If one can't be ended (the database is busy or can't be written), this is tried again before the database is next used.
+    /// If one can't be settled (the database is busy or can't be written), this is tried again before the database is next used.
     pub fn settle_after_restart(&self, store: Arc<Store>, running_version: &str, now_ms: i64) -> Vec<Request> {
-        // Held from before the database is there until its open requests have ended: `places` waits for it.
+        // Held from before the database is there until its open requests are settled: `places` waits for it.
         let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
         *unsettled = Some(running_version.to_string());
         let _ = self.disk.set(store);
-        let (settled, all) = self.end_left_open(running_version, now_ms);
+        let (settled, all) = self.settle_left_open(running_version, now_ms);
         if all {
             *unsettled = None;
         }
         settled
     }
 
-    /// Whether nothing the last run left open is still open. What could not be ended at the start is tried again here.
+    /// Whether everything the last run left open is settled. What could not be settled at the start is tried again here.
     fn settled(&self) -> bool {
         let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
         let Some(version) = unsettled.clone() else { return true };
-        let (ended, all) = self.end_left_open(&version, agentmux_common::time::now_ms());
+        let (settled, all) = self.settle_left_open(&version, agentmux_common::time::now_ms());
         if all {
             *unsettled = None;
         }
         drop(unsettled);
-        ended.iter().for_each(crate::backend::sensitive_restart::ended_late);
+        settled.iter().for_each(crate::backend::sensitive_restart::ended_late);
         all
     }
 
-    /// End what is open in the database: the requests that ended, and whether none is left. It uses the database directly,
-    /// never through `places`, which waits for this.
-    fn end_left_open(&self, running_version: &str, now_ms: i64) -> (Vec<Request>, bool) {
+    /// The request of an undecided `row` as it is asked again after a restart, and its row; `None` when it ends instead. It is
+    /// as if it had just been asked: nobody has approved it, and no countdown has begun.
+    ///
+    /// It ends when its operation isn't one that is asked again; when another install or version wrote it (an upgrade copies the
+    /// database, so the same request can be open in two versions); at its third restart; a day after it was first asked; and
+    /// when no agent of this computer that asked for it is left. An agent of another computer can't be looked up here, so it
+    /// doesn't keep a request alive.
+    fn to_ask_again(&self, row: &ApprovalRow, subject: &Subject, running_version: &str, key: Option<seal::Key>, now_ms: i64) -> Option<(ApprovalRow, Request)> {
+        let undecided = matches!(status_of(&row.state), Some(Status::Asked | Status::Pending));
+        let in_time = now_ms.saturating_sub(row.created).saturating_abs() < ASKED_AGAIN_FOR_MS;
+        let ours = row.made_by == made_by(running_version);
+        if !undecided || !in_time || !ours || row.restarts + 1 >= LAST_RESTART || !sensitive_ops::asked_again_after_restart(&row.op) {
+            return None;
+        }
+        let was = request_of(Place::Disk, row, subject.clone());
+        let mut askers = was.also_asked_by.clone();
+        askers.insert(0, Asker { uid: was.requester_uid.clone(), slug: was.requester_slug.clone() });
+        askers.retain(|a| is_remote(&a.uid) || self.agent_exists(&a.uid));
+        let first = askers.iter().position(|a| !is_remote(&a.uid))?;
+        let first = askers.remove(first);
+        let request = Request {
+            requester_uid: first.uid,
+            requester_slug: first.slug,
+            also_asked_by: askers,
+            status: Status::Asked,
+            decided_by: None,
+            decided_ms: None,
+            opened_ms: None,
+            deadline_ms: None,
+            restarts: was.restarts + 1,
+            ..was
+        };
+        match self.row_after(Place::Disk, row, &request, key) {
+            Ok(next) => Some((next, request)),
+            Err(e) => {
+                tracing::warn!(id = %row.id, error = %e, "sensitive request: not asked again after the restart, because it could not be sealed");
+                None
+            }
+        }
+    }
+
+    /// Whether the agent `uid` still exists on this computer. When that can't be read, it does: at worst the person is asked.
+    fn agent_exists(&self, uid: &str) -> bool {
+        let Some(store) = self.disk.get() else { return true };
+        store.agent_def_get_strict(uid).map_or_else(
+            |e| {
+                tracing::warn!(uid, error = %e, "sensitive requests: whether the agent that asked still exists could not be read");
+                true
+            },
+            |def| def.is_some(),
+        )
+    }
+
+    /// Whether an agent of this computer that asked for `r` still exists. For a request that was asked again after a restart:
+    /// it is looked up once more just before it runs.
+    pub fn still_asked_for(&self, r: &Request) -> bool {
+        r.askers().into_iter().any(|uid| !is_remote(uid) && self.agent_exists(uid))
+    }
+
+    /// Settle what the last run left open in the database: the requests that ended or are asked again, and whether that is all of
+    /// them. It uses the database directly, never through `places`, which waits for this.
+    fn settle_left_open(&self, running_version: &str, now_ms: i64) -> (Vec<Request>, bool) {
         if let Err(e) = self.with(Place::Disk, |c| approvals::prune(c, now_ms, now_ms - KEEP_ROW_MS)) {
             tracing::warn!(error = %e, "sensitive requests: old ones could not be cleared at start");
         }
-        let rows = match self.with(Place::Disk, approvals::open) {
+        let left_open = || {
+            let mut rows = self.with(Place::Disk, approvals::open)?;
+            rows.retain(|row| !self.known(&row.id).asked_again);
+            Ok::<_, StoreError>(rows)
+        };
+        let rows = match left_open() {
             Ok(rows) => rows,
             Err(e) => {
                 tracing::warn!(error = %e, "sensitive requests: the stored requests could not be read at start");
@@ -869,7 +987,7 @@ impl Registry {
         for row in rows {
             let state = status_of(&row.state);
             let was_running = state == Some(Status::Running);
-            let Some(facts) = key.as_ref().and_then(|k| opened(k, &row)) else {
+            let Some(subject) = key.as_ref().and_then(|k| opened(k, &row)) else {
                 // With no key to open it, nothing is known to be wrong with the row: it ends as any other.
                 let undecided = if key.is_some() { UNREADABLE } else { RESTARTED };
                 // A state AgentMux never writes for an open request says nothing, so it may have been under way.
@@ -879,32 +997,40 @@ impl Registry {
                 continue;
             };
             // Whether AgentMux is now the version an upgrade or a rollback asked for; `None` for every other operation.
-            let there = matches!(row.op.as_str(), "upgrade" | "rollback").then(|| facts.get("version").is_some_and(|v| v.trim_start_matches('v') == running_version.trim_start_matches('v')));
+            let there = matches!(row.op.as_str(), "upgrade" | "rollback").then(|| subject.facts.get("version").is_some_and(|v| v.trim_start_matches('v') == running_version.trim_start_matches('v')));
             let (outcome, why) = match (there, was_running) {
                 (Some(true), _) => (Status::Done, ""),
                 (Some(false), true) => (Status::Failed, OTHER_VERSION),
                 (None, true) => (Status::Unknown, CUT_OFF),
                 (_, false) => (Status::Expired, RESTARTED),
             };
-            let mut ended = ended_row(&row, outcome, why, now_ms);
-            let request = request_of(Place::Disk, &ended, facts);
-            if outcome == Status::Done {
-                ended.listed = false;
-            } else {
-                ended.to_tell = to_json(&to_be_told(&request));
-            }
-            match self.with(Place::Disk, |c| approvals::replace(c, &row, &ended)) {
+            // An upgrade to the version that runs now has happened, whoever made it.
+            let again = if outcome == Status::Expired { self.to_ask_again(&row, &subject, running_version, key.clone(), now_ms) } else { None };
+            let (next, request) = again.unwrap_or_else(|| {
+                let mut ended = ended_row(&row, outcome, why, now_ms);
+                let request = request_of(Place::Disk, &ended, subject);
+                if outcome == Status::Done {
+                    ended.listed = false;
+                } else {
+                    ended.to_tell = to_json(&to_be_told(&request));
+                }
+                (ended, request)
+            });
+            match self.with(Place::Disk, |c| approvals::replace(c, &row, &next)) {
                 Ok(true) => {
-                    self.remember(&ended);
+                    self.remember(&next);
+                    let asked_again = request.status.is_open();
+                    self.memory_of_requests().note(&row.id, next.rev, |known| known.asked_again = asked_again);
                     settled.push(request);
                 }
                 Ok(false) => {}
-                Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: the end of one left open could not be written"),
+                Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: one left open could not be settled"),
             }
         }
-        let Ok(left) = self.with(Place::Disk, approvals::open) else { return (Vec::new(), false) };
-        settled.retain(|r| left.iter().all(|l| l.id != r.id));
-        (settled, left.is_empty())
+        // Those already asked again have to be handed on, also when the rest can't be read now.
+        let left = left_open().map(|rows| rows.into_iter().map(|row| row.id).collect::<Vec<_>>());
+        settled.retain(|r| r.status.is_open() || left.as_ref().is_ok_and(|left| !left.contains(&r.id)));
+        (settled, left.is_ok_and(|left| left.is_empty()))
     }
 
     /// The ended requests whose agents still have to be told.
@@ -967,13 +1093,21 @@ impl Registry {
     }
 }
 
-/// What a sealed row asks for, if `key` opens it and it is exactly what was written.
-fn opened(key: &seal::Key, row: &ApprovalRow) -> Option<BTreeMap<String, String>> {
-    facts_in(row, &seal::open_bytes(key, &context(row), row.subject.as_deref()?)?)
+/// `plain`, as `row` keeps it in `place`: sealed with `key` on the disk.
+fn subject_for(place: Place, row: &ApprovalRow, plain: &str, key: Option<seal::Key>) -> Result<Vec<u8>, String> {
+    match place {
+        Place::Memory => Ok(plain.as_bytes().to_vec()),
+        Place::Disk => seal::seal_bytes(&key.ok_or("the Vault key isn't open")?, &context(row), plain.as_bytes()),
+    }
 }
 
-/// The facts in `plain`, if they are the ones `row` was filed with.
-fn facts_in(row: &ApprovalRow, plain: &[u8]) -> Option<BTreeMap<String, String>> {
+/// What a sealed row asks for, if `key` opens it and it is exactly what was written.
+fn opened(key: &seal::Key, row: &ApprovalRow) -> Option<Subject> {
+    subject_in(row, &seal::open_bytes(key, &context(row), row.subject.as_deref()?)?)
+}
+
+/// What `plain` asks for, if it is what `row` was filed with.
+fn subject_in(row: &ApprovalRow, plain: &[u8]) -> Option<Subject> {
     if row.op_version != OP_VERSION || digest(&row.op, plain, &row.card) != row.digest {
         return None;
     }
@@ -990,6 +1124,20 @@ impl Request {
     pub fn asked_by(&self, uid: &str) -> bool {
         self.requester_uid == uid || self.also_asked_by.iter().any(|a| a.uid == uid)
     }
+
+    /// What it asks for, as whoever decides reads it: with when it was asked, if AgentMux restarted since.
+    pub fn said(&self) -> String {
+        if self.restarts == 0 {
+            return self.summary.clone();
+        }
+        let when = crate::backend::person_zone::format(self.created_ms, "%b %-d at %-I:%M %p").map_or_else(String::new, |at| format!(" on {at}"));
+        format!("{}; asked{when}, before AgentMux restarted", self.summary)
+    }
+}
+
+/// Whether `uid` is an agent of another computer.
+fn is_remote(uid: &str) -> bool {
+    uid.starts_with(REMOTE_OWNER_PREFIX)
 }
 
 fn not_asked(r: &Request) -> String {
@@ -1012,13 +1160,14 @@ fn to_json(v: &impl serde::Serialize) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
-fn request_of(place: Place, row: &ApprovalRow, facts: BTreeMap<String, String>) -> Request {
+fn request_of(place: Place, row: &ApprovalRow, subject: Subject) -> Request {
     Request {
         id: row.id.clone(),
         requester_uid: row.requester_uid.clone(),
         requester_slug: row.requester.clone(),
         op: row.op.clone(),
-        facts,
+        facts: subject.facts,
+        target: subject.target,
         summary: row.card.clone(),
         reason: row.reason.clone(),
         status: status_of(&row.state).unwrap_or(Status::Expired),
@@ -1030,6 +1179,7 @@ fn request_of(place: Place, row: &ApprovalRow, facts: BTreeMap<String, String>) 
         opened_ms: row.opened,
         deadline_ms: row.deadline,
         ended_ms: row.ended,
+        restarts: row.restarts,
         on_disk: place == Place::Disk,
     }
 }
@@ -1047,16 +1197,16 @@ fn is_open(row: &ApprovalRow) -> bool {
 /// Who has to be told that AgentMux itself ended a request: the agents of this AgentMux that asked (one of another machine reads
 /// how it ended itself, `sensitive_window::tell_one`), and the person when nobody can say whether it happened.
 fn to_be_told(r: &Request) -> Vec<String> {
-    let mut who: Vec<String> = r.askers().into_iter().filter(|uid| !uid.starts_with(REMOTE_OWNER_PREFIX) && *uid != PERSON).map(str::to_string).collect();
+    let mut who: Vec<String> = r.askers().into_iter().filter(|uid| !is_remote(uid) && *uid != PERSON).map(str::to_string).collect();
     if r.status == Status::Unknown {
         who.push(PERSON.to_string());
     }
     who
 }
 
-/// The install and the version that file a request.
-fn made_by() -> String {
-    format!("{}/{}", crate::backend::fleet_source::install_id().unwrap_or_default(), env!("CARGO_PKG_VERSION"))
+/// The install and the version, `version`, that file a request.
+fn made_by(version: &str) -> String {
+    format!("{}/{version}", crate::backend::fleet_source::install_id().unwrap_or_default())
 }
 
 /// What is asked for and what is shown for it, as one value. Each part goes in with its length, so text can't move from one

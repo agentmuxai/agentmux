@@ -192,3 +192,45 @@ async fn one_whose_countdown_can_not_be_opened_ends() {
         assert!(window::status(&id).is_none(), "{readings:?} {changes:?}");
     }
 }
+
+// ---- After a restart.
+
+#[tokio::test]
+async fn the_super_agent_is_told_again_once_it_is_up_and_then_has_its_time() {
+    let state = test_state();
+    let id = asked();
+    requests::registry().as_after_a_restart(&id);
+    let (looks, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    // Up at the third look, and its pane takes the note at the second try.
+    let up = |_: &AppState| {
+        looks.set(looks.get() + 1);
+        looks.get() >= 3
+    };
+    let tell = |_: &AppState, r: &Request| {
+        assert_eq!(r.id, id);
+        told.set(told.get() + 1);
+        if told.get() == 2 {
+            requests::registry().deny(&id, "boss", "no", now_ms()).unwrap();
+        }
+        told.get() == 2
+    };
+    tokio::time::timeout(Duration::from_secs(10), watch_again_with(&state, &id, FAST, Duration::from_secs(30), up, tell)).await.expect("it ends once it is answered");
+    assert_eq!((looks.get(), told.get()), (4, 2), "told once, and not looked after any more once it was answered");
+    assert_eq!(requests::registry().get(&id).unwrap().status, requests::Status::Denied);
+}
+
+#[tokio::test]
+async fn a_super_agent_that_does_not_come_back_is_gone_around() {
+    let _turn = turn();
+    run_nothing();
+    let state = test_state();
+    let id = asked();
+    requests::registry().as_after_a_restart(&id);
+    let began = tokio::time::Instant::now();
+    let comes_back = Duration::from_millis(60);
+    watch_again_with(&state, &id, AT_ONCE, comes_back, |_| false, |_, _| panic!("there is nobody to tell")).await;
+    assert!(began.elapsed() >= comes_back);
+    let r = requests::registry().get(&id).unwrap();
+    assert_eq!((r.status, r.decided_by), (requests::Status::Pending, None));
+    window::refused_by_person(&state, &id);
+}

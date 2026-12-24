@@ -57,6 +57,7 @@ On `approve`, srv opens a window per op (table in section 2). It is a sibling of
 - At the deadline the operation runs as the super agent's approved act on behalf of the requester. Each action's own code path runs unchanged (the install, the upgrade, the grant), so no new power is added; only who may trigger it changes.
 - A second request for the same op and target while one is pending joins it (the clock never restarts), as `pending_shutdown::request` does for its window.
 - When AgentMux stops while an operation is under way and can't say afterwards whether it happened, the person is told so in the same place (`sensitive:unknown`), again at every start, until they answer that they saw it (`sensitive.seen`, from the proven window only). The agents that asked are told to check before they ask again.
+- When AgentMux restarts before a request was decided, a widget install, an upgrade or a rollback is asked again from the beginning: the super agent reviews it again, the card says that it was asked before the restart, and its whole countdown begins only once a proven AgentMux window is open. It runs exactly what was asked for before the restart, or not at all. It ends instead at its third restart, a day after it was first asked, in another version, or when the agent that asked no longer exists. Every other request ends at a restart, and its agent is told.
 
 ## 6. No super agent running
 

@@ -154,7 +154,6 @@ pub(super) fn note_proven(engine: &Arc<WshRpcEngine>) {
 /// Whether a window of the person's is open right now: a connection that would pass `operator_only` at this moment. One
 /// that closed, registered as an agent, or whose proof lapsed or was taken back doesn't count, and neither does one that
 /// was only opened. For what must not happen while nobody could see it.
-#[allow(dead_code)] // A countdown that comes back after a restart will ask this; for now every request ends at a restart.
 pub(crate) fn window_open_now() -> bool {
     // Copied out of the lock first: `any_still_theirs` may drop the last reference to an engine.
     let proven = PROVEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
