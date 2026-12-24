@@ -156,6 +156,41 @@ fn carried_from_name(source: &Path) -> String {
     }
 }
 
+/// In a version's `data/db/` while a Headless server's copy is not yet confirmed. An update can be undone for some
+/// minutes after the new version starts, so until it has served for [`CONFIRM_AFTER`] the older version keeps everything,
+/// and if the person went back to it and worked there, the next start copies afresh.
+const PROVISIONAL_FILE: &str = "carry-provisional";
+
+/// How long a new version serves before its copy is confirmed: longer than an update is watched.
+pub const CONFIRM_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The data in `data_dir` was just copied for a Headless server: not confirmed yet ([`confirm_copy`]).
+pub(crate) fn make_provisional(data_dir: &Path) {
+    let mark = data_dir.join("db").join(PROVISIONAL_FILE);
+    if let Err(e) = std::fs::write(&mark, b"") {
+        tracing::warn!(error = %e, "carry-forward: couldn't write {}", mark.display());
+    }
+}
+
+/// The version of `data_dir` has served long enough: its data is its own from here, and what was copied for it to hold
+/// in one place leaves the older version.
+pub fn confirm_copy(data_dir: &Path) {
+    if std::fs::remove_file(data_dir.join("db").join(PROVISIONAL_FILE)).is_ok() {
+        retire_carried_dirs(data_dir);
+    }
+}
+
+/// Whether an older version has written its databases since `mark` was: the person went back to it and worked there.
+fn written_since(older: &[((u64, u64, u64), PathBuf)], mark: &Path) -> bool {
+    older.iter().any(|(_, db)| {
+        DATABASES.iter().any(|name| {
+            // A reader can leave an empty write-ahead file behind; only one with something in it was written to.
+            let wal = db.join(format!("{name}-wal"));
+            changed_after(&db.join(name), mark) || (std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) && changed_after(&wal, mark))
+        })
+    })
+}
+
 /// Where the databases in `db_dir` were copied from, if a copy-forward seeded them.
 fn carried_from(db_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(db_dir.join(CARRIED_FROM_FILE)).ok()?;
@@ -247,7 +282,8 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
     };
     let from = source.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| source.clone());
     let from_name = carried_from_name(&source);
-    if db_dir.join(UNFINISHED_FILE).exists() {
+    // Here with a provisional copy only when the older version has been worked in since.
+    if db_dir.join(UNFINISHED_FILE).exists() || db_dir.join(PROVISIONAL_FILE).exists() {
         set_aside(db_dir)?;
     }
     std::fs::create_dir_all(db_dir).map_err(|e| format!("can't create {}: {e}", db_dir.display()))?;
@@ -480,7 +516,8 @@ pub(crate) fn source_for(db_dir: &Path, version: &str) -> Option<PathBuf> {
         return None;
     }
     let unfinished = || db_dir.join(UNFINISHED_FILE).exists() && last_started(versions_dir) != Some(current);
-    if db_dir.join("objects.db").exists() && !unfinished() {
+    let gone_back = || db_dir.join(PROVISIONAL_FILE).exists() && written_since(&older_db_dirs(versions_dir, current), &db_dir.join(CARRIED_FROM_FILE));
+    if db_dir.join("objects.db").exists() && !unfinished() && !gone_back() {
         return None;
     }
     let older = older_db_dirs(versions_dir, current);
@@ -495,8 +532,9 @@ pub(crate) fn source_for(db_dir: &Path, version: &str) -> Option<PathBuf> {
 pub(crate) fn mark_prepared(data_dir: &Path) {
     let mark = data_dir.join("db").join(UNFINISHED_FILE);
     match std::fs::remove_file(&mark) {
-        // There was a mark: this is the start that finishes a copy.
-        Ok(()) => retire_carried_dirs(data_dir),
+        // There was a mark: this is the start that finishes a copy. A provisional one keeps the older version whole.
+        Ok(()) if !data_dir.join("db").join(PROVISIONAL_FILE).exists() => retire_carried_dirs(data_dir),
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!(error = %e, "carry-forward: couldn't remove {}", mark.display()),
     }
@@ -507,6 +545,10 @@ pub(crate) fn mark_prepared(data_dir: &Path) {
 /// that is still there, so it is removed instead, and retries don't fill the disk.
 fn set_aside(db_dir: &Path) -> Result<(), String> {
     let data = db_dir.parent().ok_or_else(|| format!("{} has no parent folder", db_dir.display()))?;
+    // Copies of files the older version still has: they are copied again from what it holds now.
+    for name in DATA_ROOT_DIRS {
+        let _ = std::fs::remove_dir_all(data.join(name));
+    }
     let aside = data.join(SET_ASIDE_DIR);
     if aside.exists() {
         std::fs::remove_dir_all(db_dir).map_err(|e| format!("can't remove {}: {e}", db_dir.display()))?;
@@ -720,6 +762,46 @@ mod tests {
             assert_eq!(std::fs::metadata(new_data.join("move-archives")).unwrap().permissions().mode() & 0o077, 0, "owner-only folder");
             assert_eq!(std::fs::metadata(new_data.join("move-archives").join("worker-5.abf")).unwrap().permissions().mode() & 0o077, 0, "owner-only file");
         }
+    }
+
+    /// The older version writes again, after the copy was made.
+    fn worked_in_again(db: &Path) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::OpenOptions::new().write(true).open(db.join("objects.db")).unwrap().set_modified(later).unwrap();
+    }
+
+    #[test]
+    fn until_a_headless_copy_is_confirmed_going_back_and_working_there_copies_it_again() {
+        let root = tempfile::tempdir().unwrap();
+        drop(seed(root.path(), "0.59.26", "previous"));
+        let old_db = db_dir(root.path(), "0.59.26");
+        let journal = old_db.parent().unwrap().join("move-journals").join("agent-1.json");
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(&journal, "{}").unwrap();
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+        assert!(source_for(&new, "0.59.27").is_none(), "nothing happened in the older version: the copy is used");
+        assert!(journal.exists(), "undone now, the older version finds its stopped move");
+
+        // The update was undone, and the person worked in the older version before trying again.
+        Connection::open(old_db.join("objects.db")).unwrap().execute("UPDATE t SET v = 'worked in again'", []).unwrap();
+        worked_in_again(&old_db);
+        assert_eq!(source_for(&new, "0.59.27"), Some(old_db.clone()), "the next try copies again");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(marker(&new), "worked in again");
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+        assert!(new_data.join("move-journals").join("agent-1.json").exists() && journal.exists());
+
+        // Served long enough: from here the data is this version's own.
+        confirm_copy(&new_data);
+        assert!(!journal.exists(), "the stopped move is kept in one place");
+        worked_in_again(&old_db);
+        assert!(source_for(&new, "0.59.27").is_none(), "a later return to the older version replaces nothing");
     }
 
     #[test]

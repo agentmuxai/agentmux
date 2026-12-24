@@ -82,6 +82,11 @@ pub fn state_dir() -> Option<PathBuf> {
 /// start for a desktop app that is not there.
 pub const PREPARE_FOR_HEADLESS_ENV: &str = "AGENTMUX_PREPARE_FOR_HEADLESS";
 
+/// Was this process started to prepare a Headless's data ([`PREPARE_FOR_HEADLESS_ENV`])?
+pub(crate) fn prepares_for_headless() -> bool {
+    std::env::var_os(PREPARE_FOR_HEADLESS_ENV).is_some()
+}
+
 pub(super) fn counts_as_headless(hostless: bool, prepares_for_headless: Option<&std::ffi::OsStr>) -> bool {
     hostless || prepares_for_headless.is_some()
 }

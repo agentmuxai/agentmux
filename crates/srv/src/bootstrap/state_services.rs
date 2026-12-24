@@ -506,6 +506,13 @@ pub fn announce_ready(
 
     crate::boot_timing::log_summary();
 
+    // A Headless's copy of the previous version's data is its own once this version has served for a while.
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
+        let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
+    });
+
     // After ESTART, off the boot path: drop sagas that finished cleanly over
     // 30 days ago, so sagas.db stops growing.
     let saga_log = Arc::clone(&state.saga_log);
