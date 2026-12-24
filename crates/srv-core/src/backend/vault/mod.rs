@@ -83,6 +83,7 @@ pub mod sync_seal;
 pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
+pub mod sync_tags;
 pub mod tidy;
 pub mod totp;
 pub mod transfer;

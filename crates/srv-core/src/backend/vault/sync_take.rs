@@ -40,10 +40,12 @@ use super::seal::{self, Key, Parts};
 use super::sync_activity::{self, ActivityBody};
 use super::sync_adapter::{merge_of, Kind, Rotations, VaultAdapter};
 use super::sync_capture;
+use super::sync_capture_kinds as noted;
 use super::sync_links::{self, LinkOwners, Links};
-use super::sync_merge::{self, Decision, Kept, Side as Chose};
+use super::sync_merge::{Decision, Kept, Side as Chose};
 use super::sync_record::{EntryBody, Profiles};
 use super::sync_store::{apply_activity, links_of};
+use super::sync_tags::{self, merge_tags};
 use super::versions::{self, KEPT_PREFIX, PREVIOUS};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
@@ -380,6 +382,7 @@ impl Taker<'_> {
         match Kind::of(&rec.header.record) {
             Kind::Activity => return self.line(rec),
             Kind::Grant => return self.grant(rec),
+            Kind::Tag => return self.tag(rec),
             Kind::Entry => {}
         }
         if !sync_links::is_link_id(&rec.header.record) {
@@ -500,17 +503,13 @@ impl Taker<'_> {
         };
         let mut kept = Vec::new();
         match (&existing, lost) {
-            // A conflict: the value this machine held is kept as it was, and the tags are the two sides' together.
+            // A conflict: the value this machine held is kept as it was, and so are its tags that ask the person more.
             (Some(old), Some(why)) => {
                 kept.push(version(&old.id, old.created_at, old.sealed.clone(), format!("{KEPT_PREFIX}{why}"), machine, now_ms));
-                row.tags = tags_json(&sync_merge::union_tags(&body.tags, &tags_of(old)));
+                row.tags = tags_json(&merge_tags(&body.tags, &tags_of(old)));
             }
             // A change that follows on: the value it replaces is kept for 7 days, if it differs.
             (Some(old), None) => {
-                // Tags a conflict added here, that no record says yet, are not dropped by a change made without them.
-                if sync_capture::resend_owed(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &old.id)? {
-                    row.tags = tags_json(&sync_merge::union_tags(&body.tags, &tags_of(old)));
-                }
                 let same = seal::open(self.key, &old.id, &old.sealed).is_ok_and(|p| p.0 == body.parts);
                 if !same {
                     kept.push(version(&old.id, old.created_at, old.sealed.clone(), PREVIOUS.to_string(), machine, now_ms));
@@ -519,6 +518,11 @@ impl Taker<'_> {
             // The entry was deleted here, and this change is later than the delete: it comes back, and the delete is kept.
             (None, Some(why)) => kept.push(version(&entry_id, row.created_at, Vec::new(), format!("{KEPT_PREFIX}{why}"), machine, now_ms)),
             (None, None) => {}
+        }
+        // A tag a merge added here stays on through a change made without having seen it.
+        if let Some(old) = &existing {
+            let merged = noted::merged_tags(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &old.id)?;
+            row.tags = tags_json(&merge_tags(&serde_json::from_str::<Vec<String>>(&row.tags).unwrap_or_default(), &merged));
         }
         let write = TakeWrite {
             row: &row,
@@ -539,6 +543,7 @@ impl Taker<'_> {
         // What was written is what is marked as seen, not what the store holds by now: a change made here after the write is
         // not in the log, and the next capture has to send it.
         sync_capture::mark_seen(store, &row, &h.record, self.key, self.profiles)?;
+        self.note_tags(&h.collection, &row, &body.tags, &links.ids())?;
         // The record this machine wrote it under is ended by its next capture, so a machine that has only that one (a
         // new member) does not make a second entry of it.
         if let Some((vault, mine)) = adopting.filter(|(vault, _)| !vault.is_empty()) {
@@ -654,11 +659,8 @@ impl Taker<'_> {
         // One try, as in `current`: an entry changed here since it was read is not written over.
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
         let mut next = row.clone();
-        let mut tags_added = false;
         if let Some(theirs) = &theirs {
-            let mine = tags_of(&row);
-            tags_added = theirs.iter().any(|t| !mine.contains(t));
-            next.tags = tags_json(&sync_merge::union_tags(&mine, theirs));
+            next.tags = tags_json(&merge_tags(&tags_of(&row), theirs));
         }
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
@@ -671,18 +673,23 @@ impl Taker<'_> {
         if !unsent {
             sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
         }
-        // A machine that took this record before the one that won merged no tags from it. The winner's author sends them,
-        // and only it, so that two machines do not write the same change apart from each other.
-        if tags_added && self.wrote_current(h)? {
-            sync_capture::owe_resend(self.store, &id)?;
-        }
+        // A machine that took this record before the one that won added nothing from it, so what was added here is sent.
+        self.note_tags(&h.collection, &next, &tags_of(&row), &links.ids())?;
         Ok(Effect::Wrote { entry: id })
     }
 
-    /// Whether the current state of `h`'s record is another version than `h`, one this machine wrote.
-    fn wrote_current(&self, h: &Header) -> Result<bool, String> {
-        let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
-        Ok(current.is_some_and(|c| c.header.version != h.version && c.header.version.machine == self.machine))
+    /// Notes the tags of `row` that a merge brought: those `from` lacks are still to be sent, and one the log already
+    /// carries is noted as sent, so that the person taking it off here ends its record.
+    fn note_tags(&self, vault: &str, row: &VaultRow, from: &[String], links: &[String]) -> Result<(), String> {
+        let tags = tags_of(row);
+        let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        for tag in tags.iter().filter(|t| sync_tags::may_merge(t)) {
+            let carried = links.iter().any(|id| matches!(log::current(&conn, vault, &sync_tags::record_id(id, tag)), Ok(Some(c)) if !c.header.tombstone));
+            if carried || !from.contains(tag) {
+                noted::note_merged_tag(&conn, vault, &row.id, tag, carried)?;
+            }
+        }
+        Ok(())
     }
 }
 

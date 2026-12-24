@@ -23,8 +23,10 @@ use zeroize::Zeroizing;
 
 use super::sync_activity::{self, ActivityBody};
 use super::sync_capture::{sealer, tombstone};
+use super::login_tags::has_tag;
 use super::sync_grant::{self, GrantBody};
 use super::sync_store::links_of;
+use super::sync_tags::{self, TagBody};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultActivityRow, VaultRow};
 use crate::backend::user_sync::log::{self, Signer};
@@ -54,7 +56,23 @@ pub(super) const SCHEMA: &str = "
         entry_created_at INTEGER NOT NULL,
         PRIMARY KEY (vault, record)
     );
-    -- Grants taken from another machine whose entry is not here yet: the entry's link id, to apply them when it arrives.
+    -- Tags a merge added to an entry here. `sent` once the record that carries the tag is in the log.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_merged_tags (
+        vault    TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        tag      TEXT NOT NULL,
+        sent     INTEGER NOT NULL,
+        PRIMARY KEY (vault, entry_id, tag)
+    );
+    -- Grant records that have been ended, and when: a grant is taken only if it was made knowing of each that bears on it.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_withdrawn (
+        vault  TEXT NOT NULL,
+        record TEXT NOT NULL,
+        at     INTEGER NOT NULL,
+        PRIMARY KEY (vault, record, at)
+    );
+    -- Grants and tags taken from another machine whose entry is not here yet: the entry's link id, to apply them when it
+    -- arrives.
     CREATE TABLE IF NOT EXISTS db_sync_vault_grants_waiting (
         vault      TEXT NOT NULL,
         record     TEXT NOT NULL,
@@ -105,10 +123,73 @@ pub(super) fn waiting_for(store: &Store, vault: &str, links: &[String]) -> Resul
     Ok(out)
 }
 
+/// The tags merges have added in `vault`: the entry, the tag, and whether its record has been sent.
+pub(super) fn all_merged_tags(conn: &Connection, vault: &str) -> Result<Vec<(String, String, bool)>, String> {
+    let mut stmt = conn.prepare("SELECT entry_id, tag, sent FROM db_sync_vault_merged_tags WHERE vault = ?1 ORDER BY entry_id, tag").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![vault], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// The tags merges have added to `entry_id`.
+pub(super) fn merged_tags(conn: &Connection, vault: &str, entry_id: &str) -> Result<Vec<String>, String> {
+    Ok(all_merged_tags(conn, vault)?.into_iter().filter(|(entry, _, _)| entry == entry_id).map(|(_, tag, _)| tag).collect())
+}
+
+/// Notes that a merge added `tag` to `entry_id`, or that its record is in the log (`sent`, which is not taken back).
+pub(super) fn note_merged_tag(conn: &Connection, vault: &str, entry_id: &str, tag: &str, sent: bool) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO db_sync_vault_merged_tags (vault, entry_id, tag, sent) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (vault, entry_id, tag) DO UPDATE SET sent = MAX(sent, excluded.sent)",
+        params![vault, entry_id, tag, sent],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn drop_merged_tag(conn: &Connection, vault: &str, entry_id: &str, tag: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM db_sync_vault_merged_tags WHERE vault = ?1 AND entry_id = ?2 AND tag = ?3", params![vault, entry_id, tag]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Remembers that the grant record `record` was ended at `at`. A grant waiting under it is not waited for any more.
+pub(super) fn note_withdrawn(conn: &Connection, vault: &str, record: &str, at: i64) -> Result<(), String> {
+    conn.execute("INSERT OR IGNORE INTO db_sync_vault_withdrawn (vault, record, at) VALUES (?1, ?2, ?3)", params![vault, record, at]).map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM db_sync_vault_grants_waiting WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// When any of `records` was ended: each time once, in order.
+pub(super) fn withdrawn(conn: &Connection, vault: &str, records: &[String]) -> Result<Vec<i64>, String> {
+    let mut stmt = conn.prepare("SELECT at FROM db_sync_vault_withdrawn WHERE vault = ?1 AND record = ?2").map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for record in records {
+        let rows = stmt.query_map(params![vault, record], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
+        for at in rows {
+            out.push(at.map_err(|e| e.to_string())?);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
 /// What a capture reads from the store before it takes the connection.
 pub(super) struct Reads {
     lines: Vec<VaultActivityRow>,
     grants: Vec<Grant>,
+    tags: Vec<Merged>,
+}
+
+/// A tag a merge added, with every link id of its entry.
+struct Merged {
+    entry_id: String,
+    tag: String,
+    sent: bool,
+    links: Vec<String>,
+}
+
+fn merged(store: &Store, vault_id: &str) -> Result<Vec<Merged>, String> {
+    let noted = all_merged_tags(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), vault_id)?;
+    noted.into_iter().map(|(entry_id, tag, sent)| Ok(Merged { links: links_of(store, &entry_id)?.ids(), entry_id, tag, sent })).collect()
 }
 
 /// A grant as the store holds it, with when its entry was made: the grant is that entry's, and not one made later under the
@@ -153,7 +234,7 @@ pub(super) fn read(store: &Store, vault_id: &str) -> Result<Reads, String> {
         let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT seq FROM db_sync_vault_lines_sent WHERE vault = ?1", params![vault_id], |r| r.get::<_, i64>(0)).unwrap_or(0)
     };
-    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)? })
+    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)?, tags: merged(store, vault_id)? })
 }
 
 /// Writes the lines and grants of `vault_id`. `rows` are its entries that are captured, and `records` the record each is
@@ -167,6 +248,36 @@ pub(super) fn write(conn: &Connection, signer: &mut Signer, vault_id: &str, ring
     out.grants = grants;
     out.tombstoned = tombstoned;
     Ok(out)
+}
+
+/// Run before the entries are written. A tag a merge added that the person has since taken off is ended for the other
+/// machines, ahead of the entry's own record so that none puts it back; one not sent yet is sent. Says how many records
+/// were written and ended.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_tags(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &KeyRing, reads: &Reads, rows: &[VaultRow], records: &HashMap<&str, &str>, now_ms: i64) -> Result<(usize, usize), String> {
+    let (mut written, mut ended) = (0, 0);
+    for m in &reads.tags {
+        let (Some(row), Some(&record)) = (rows.iter().find(|r| r.id == m.entry_id), records.get(m.entry_id.as_str())) else { continue };
+        let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
+        if !has_tag(&tags, &m.tag) {
+            for link in &m.links {
+                if tombstone(conn, signer, vault_id, &sync_tags::record_id(link, &m.tag), now_ms)? {
+                    ended += 1;
+                }
+            }
+            drop_merged_tag(conn, vault_id, &m.entry_id, &m.tag)?;
+        } else if !m.sent {
+            let id = sync_tags::record_id(record, &m.tag);
+            if !log::current(conn, vault_id, &id).map_err(|e| e.to_string())?.is_some_and(|c| !c.header.tombstone) {
+                let body = TagBody { entry_id: record.to_string(), tag: m.tag.clone() };
+                let bytes = Zeroizing::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?);
+                log::append_local_with(conn, signer, vault_id, &id, false, now_ms, sealer(ring, &bytes)).map_err(|e| format!("{e:?}"))?;
+                written += 1;
+            }
+            note_merged_tag(conn, vault_id, &m.entry_id, &m.tag, true)?;
+        }
+    }
+    Ok((written, ended))
 }
 
 /// How long after a capture ends a deleted entry's record its lines are still looked for. A delete's line follows the delete
@@ -250,13 +361,15 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
         if !is_site(origin) || *entry_created_at != created_at {
             continue;
         }
-        let body = GrantBody::new(entry_record, origin, *granted_at, created_at);
+        let mut body = GrantBody::new(entry_record, origin, *granted_at, created_at);
         let record = body.record_id();
         current.insert(record.clone());
         held.extend(ids.iter().map(String::as_str));
         if seen.iter().any(|s| s.record == record && s.granted_at == *granted_at && s.entry_created_at == created_at) {
             continue;
         }
+        // It says which endings it was made knowing of, so a machine that knows them takes it.
+        body.after = withdrawn(conn, vault_id, ids)?;
         let bytes = Zeroizing::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?);
         log::append_local_with(conn, signer, vault_id, &record, false, now_ms, sealer(ring, &bytes)).map_err(|e| format!("{e:?}"))?;
         conn.execute(
@@ -278,6 +391,9 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
         }
         if tombstone(conn, signer, vault_id, &s.record, now_ms)? {
             ended += 1;
+            if let Some(end) = log::current(conn, vault_id, &s.record).map_err(|e| e.to_string())? {
+                note_withdrawn(conn, vault_id, &s.record, end.header.version.wall_ms)?;
+            }
         }
         conn.execute("DELETE FROM db_sync_vault_grants_seen WHERE vault = ?1 AND record = ?2", params![vault_id, s.record]).map_err(|e| e.to_string())?;
     }

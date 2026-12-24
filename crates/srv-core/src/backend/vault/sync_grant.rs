@@ -24,6 +24,11 @@ pub struct GrantBody {
     /// When the entry was made. A grant only applies to the entry the person was asked about: a re-made entry of the same
     /// name has the same id and a new `created_at`, and does not inherit the site (the same check the local store makes).
     pub entry_created_at: i64,
+    /// When the grant records of this entry and site were ended, as far as the machine that made this one had heard. A
+    /// machine that knows of an ending not listed here does not take the grant: it was made without hearing of it. A list,
+    /// not a time, so that no clock decides it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<i64>,
 }
 
 /// Whether `id` has the shape of a grant's record id (`record_id`): `g-` and 32 lowercase hex characters.
@@ -46,7 +51,7 @@ pub fn record_id(entry_id: &str, origin: &str) -> String {
 
 impl GrantBody {
     pub fn new(entry_id: &str, origin: &str, granted_at: i64, entry_created_at: i64) -> Self {
-        Self { entry_id: entry_id.to_string(), origin: origin.to_string(), granted_at, entry_created_at }
+        Self { entry_id: entry_id.to_string(), origin: origin.to_string(), granted_at, entry_created_at, after: Vec::new() }
     }
 
     pub fn record_id(&self) -> String {

@@ -10,6 +10,7 @@
 //! taken. A revoke is a tombstone of the grant's record, which says neither entry nor site: the grants here that have that
 //! record id, under any id of their entry, are the ones it ends.
 
+use super::sync_adapter::Kind;
 use super::sync_capture_kinds as kinds;
 use super::sync_grant::{self, GrantBody};
 use super::sync_store::links_of;
@@ -54,6 +55,14 @@ impl Taker<'_> {
             kinds::forget_grant(store, vault, record)?;
             return Ok(Effect::Skipped("a grant made for another entry of that name".to_string()));
         }
+        // Under any id of the entry: the older record of a grant withdrawn under a newer id does not make it again.
+        let mut records: Vec<String> = links_of(store, &row.id)?.ids().iter().map(|id| sync_grant::record_id(id, &body.origin)).collect();
+        records.push(record.to_string());
+        let ended = kinds::withdrawn(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), vault, &records)?;
+        if ended.iter().any(|at| !body.after.contains(at)) {
+            kinds::forget_grant(store, vault, record)?;
+            return Ok(Effect::Skipped("a grant withdrawn since it was made".to_string()));
+        }
         store.vault_grant_add(&row.id, &body.origin, body.granted_at, body.entry_created_at).map_err(|e| e.to_string())?;
         if !store.vault_grant_check(&row.id, &body.origin).map_err(|e| e.to_string())? {
             return Err("the entry changed while its grant was taken: it will be taken again when the record is next sent".to_string());
@@ -66,6 +75,8 @@ impl Taker<'_> {
     /// `rec`, a tombstone, ends every grant here that is that record.
     fn revoke(&self, rec: &Record) -> Result<Effect, String> {
         let h = &rec.header;
+        let at = h.version.wall_ms;
+        kinds::note_withdrawn(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record, at)?;
         let mut ended = None;
         let local_vault = super::sharing::vault_of(self.store, &h.collection);
         for (entry, origin, _) in self.store.vault_grant_rows().map_err(|e| e.to_string())? {
@@ -74,7 +85,11 @@ impl Taker<'_> {
                 continue;
             }
             let in_vault = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == local_vault);
-            if in_vault && links_of(self.store, &entry)?.ids().iter().any(|id| sync_grant::record_id(id, &origin) == h.record) {
+            let records: Vec<String> = links_of(self.store, &entry)?.ids().iter().map(|id| sync_grant::record_id(id, &origin)).collect();
+            if in_vault && records.contains(&h.record) {
+                for record in &records {
+                    kinds::note_withdrawn(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, record, at)?;
+                }
                 self.store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())?;
                 ended = Some(entry);
             }
@@ -86,7 +101,7 @@ impl Taker<'_> {
         })
     }
 
-    /// The grants that were waiting for `entry_id`, now that it is here.
+    /// The grants and merged tags that were waiting for `entry_id`, now that it is here.
     pub(super) fn apply_waiting(&self, entry_id: &str, vault: &str) -> Result<(), String> {
         let links = links_of(self.store, entry_id)?.ids();
         for record in kinds::waiting_for(self.store, vault, &links)? {
@@ -95,6 +110,12 @@ impl Taker<'_> {
                 kinds::forget_grant(self.store, vault, &record)?;
                 continue;
             };
+            if Kind::of(&record) == Kind::Tag {
+                // It notes itself as waiting again if the entry is still not here.
+                kinds::forget_grant(self.store, vault, &record)?;
+                self.tag(&rec)?;
+                continue;
+            }
             let body: GrantBody = open_body(self.ring, &rec)?;
             self.apply_grant(vault, &record, &body)?;
         }

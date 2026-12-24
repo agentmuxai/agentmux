@@ -16,6 +16,7 @@ use super::sync_activity;
 use super::sync_grant;
 use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
 use super::sync_seal::Version;
+use super::sync_tags;
 use super::versions::PENDING;
 use crate::backend::user_sync::adapter::{Adapter, AdapterSource, Merge, Side};
 use crate::backend::user_sync::record::Header;
@@ -53,6 +54,8 @@ pub enum Kind {
     Activity,
     /// A site grant, `g-<hex>` (`sync_grant`): the later version, a grant or its revoking, is the one to follow.
     Grant,
+    /// A tag a merge added, `t-<hex>` (`sync_tags`): the later version, the tag or its taking off, is the one to follow.
+    Tag,
 }
 
 impl Kind {
@@ -61,6 +64,8 @@ impl Kind {
             Kind::Activity
         } else if sync_grant::is_record_id(record) {
             Kind::Grant
+        } else if sync_tags::is_record_id(record) {
+            Kind::Tag
         } else {
             Kind::Entry
         }
@@ -123,7 +128,7 @@ impl VaultAdapter<'_> {
     pub fn decide(&self, local: Option<&Header>, incoming: &Header) -> Decision {
         match Kind::of(&incoming.record) {
             Kind::Activity => return sync_activity::merge(local.is_some()),
-            Kind::Grant => {
+            Kind::Grant | Kind::Tag => {
                 let had = versions_held(self.conn, incoming).unwrap_or_default();
                 return sync_grant::merge(local.map(|l| &l.version), &had, &incoming.version);
             }
