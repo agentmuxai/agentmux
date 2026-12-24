@@ -240,7 +240,8 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             "The header and the endpoint are moving. The tests need one decision: which payment provider should they stub?",
             isoAt(now, 5)
         ),
-        { type: "text", content: "One decision is yours." },
+        // The app files messages between agents apart from the transcript, so the foreman says what it was told.
+        { type: "text", content: "\n\ndelivery-lead says the header and the endpoint are moving. The tests need one decision from you first." },
         {
             type: "tool_call",
             tool: "AskUserQuestion",
@@ -261,7 +262,7 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             },
         },
     ];
-    if (story?.paymentProvider) raws.push(...replyLines(now, story.paymentProvider, story.phase ?? STORY_DONE));
+    if (story?.paymentProvider) raws.push(...replyLines(story.paymentProvider, story.phase ?? STORY_DONE));
     return raws.map((raw) => JSON.stringify(raw));
 }
 
@@ -271,17 +272,17 @@ export const STORY_DONE = 4;
 const stubFile = (provider: string) =>
     `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
 
-/** What reaches the person's pane after the answer, up to `phase`: the crew does the work, the foreman reports it. */
-function replyLines(now: number, provider: string, phase: number): Obj[] {
+/** What the person reads after the answer, up to `phase`: the crew does the work, the foreman reports it. */
+function replyLines(provider: string, phase: number): Obj[] {
     const lines: Obj[] = [
         { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "success", duration: 0.4, result: provider },
         { type: "text", content: `Using ${provider} as the test stub. I've told delivery-lead.` },
     ];
-    if (phase >= 2) lines.push(fromAgent("delivery-lead", "foreman", `The tester has written ${stubFile(provider)} and is running the cart tests.`, isoAt(now, 0)));
-    if (phase >= 3) lines.push(fromAgent("delivery-lead", "foreman", "All 12 cart total tests pass. The pull request is going up.", isoAt(now, 0)));
+    if (phase >= 2) lines.push({ type: "text", content: "\n\nendpoint-tests has the answer and is writing the stub." });
+    if (phase >= 3) lines.push({ type: "text", content: "\n\nAll 12 cart total tests pass." });
     if (phase >= STORY_DONE) {
         // colour: fixed (a pull request reference in demo copy, not a colour)
-        lines.push({ type: "text", content: "\n\nPull request #143 is up with all 12 tests passing. The card is in Review for you." });
+        lines.push({ type: "text", content: "\n\nPull request #143 is up. The card is in Review for you." });
         // The turn ends here; without it a live pane stays on "Working…".
         lines.push({ type: "result", subtype: "success" });
     }
