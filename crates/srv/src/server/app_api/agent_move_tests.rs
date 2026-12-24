@@ -156,6 +156,13 @@ fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_b
 }
 
 #[test]
+fn a_resumed_move_refused_for_its_saved_route_says_to_resume() {
+    // At the offer the agent is already handed over, so what is left to do after picking a model is the resume.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"route_to_copy(state, &target, "resume the move").map_err(stopped)"#), "the refusal at the offer names the resume");
+}
+
+#[test]
 fn a_resume_goes_only_to_the_install_the_move_was_offered_to() {
     let src = include_str!("agent_move.rs");
     assert!(src.contains("dest_install: tell.dest_install.to_string()"), "the journal keeps the destination's install");

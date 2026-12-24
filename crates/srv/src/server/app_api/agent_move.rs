@@ -598,7 +598,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     }
     // A first move and its dry run are refused here, before the other computer is looked for; a resume at its offer.
     if !req.resume {
-        super::agent_export::route_to_copy(state, &target)?;
+        super::agent_export::route_to_copy(state, &target, "export or move it")?;
     }
     let host = req.host.trim().to_string();
     // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
@@ -632,7 +632,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let binding = MoveBinding::new(&journal.move_id, journal.attempt, &journal.manifest_hash, &me.instance_id, &dest.install_id, chunk_count(size)).map_err(internal)?;
     let key = ContentKey::generate().map_err(internal)?;
     let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
-    let route = super::agent_export::route_to_copy(state, &target).map_err(stopped)?;
+    let route = super::agent_export::route_to_copy(state, &target, "resume the move").map_err(stopped)?;
     let (harness, route) = offered_harness(state, &target, route);
     let summary = OfferSummary {
         move_id: journal.move_id.clone(),

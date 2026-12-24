@@ -150,7 +150,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         ));
     }
     // Before anything is stopped or marked.
-    route_to_copy(state, &target)?;
+    route_to_copy(state, &target, "export or move it")?;
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
@@ -193,10 +193,11 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
 }
 
 /// The model route a copy of `target` carries. One that is saved and can't be read refuses the export or the move: the copy
-/// would arrive with none, on its harness's own sign-in, and nothing would say so.
-pub(super) fn route_to_copy(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::backend::model_gateway::launch::Choice>, Refusal> {
+/// would arrive with none, on its harness's own sign-in, and nothing would say so. `then` is what the caller does once a model
+/// is picked, for the refusal to say.
+pub(super) fn route_to_copy(state: &AppState, target: &crate::backend::storage::AgentDefinition, then: &str) -> Result<Option<crate::backend::model_gateway::launch::Choice>, Refusal> {
     crate::backend::model_gateway::launch::saved_choice(&state.mstore, &target.id)
-        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{}'s saved model route can't be read ({e}). Pick a model for it, then export or move it.", target.name)))
+        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{}'s saved model route can't be read ({e}). Pick a model for it, then {then}.", target.name)))
 }
 
 /// Builds and writes the file from a frozen read of the agent's stores: under the caller's working folder, or, for a move,
