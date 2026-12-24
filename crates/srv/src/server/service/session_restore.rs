@@ -26,6 +26,7 @@
 //! for floating-pane placement on `Block.meta`), so this needs no new
 //! `StoreObj` type, table, or migration.
 
+use crate::backend::storage::person_text;
 use std::collections::HashMap;
 
 use agentmux_common::ipc::{Command, Event};
@@ -407,6 +408,9 @@ pub(crate) struct ReplayTab {
     pub rootnode: Option<LayoutNode>,
     pub focused: String,
     pub magnified: String,
+    /// The tabs come from srv's own record of them: held text comes back, as possibly gone. A layout file's
+    /// brings none.
+    pub keep_held: bool,
 }
 
 /// A tab that `replay_tabs` actually rebuilt, with its blocks' new ids in
@@ -414,6 +418,20 @@ pub(crate) struct ReplayTab {
 pub(crate) struct ReplayedTab {
     pub tab_id: String,
     pub block_ids: Vec<String>,
+}
+
+/// The person's stored text of a saved pane, as it comes back: a new block has none, so a restored one is given
+/// it again, not to be sent by itself.
+fn held_to_keep(tab: &ReplayTab, meta: &Value) -> Vec<(&'static str, Value)> {
+    person_text::KEYS.iter().filter(|_| tab.keep_held).filter_map(|key| Some((*key, person_text::unsent(key, meta.get(*key)?)?))).collect()
+}
+
+fn keep_held_text(state: &AppState, block_id: &str, kept: Vec<(&str, Value)>, log_ctx: &str) {
+    for (key, value) in kept {
+        if let Err(e) = state.mstore.set_person_text(block_id, key, Some(value)) {
+            tracing::warn!(error = %e, "{log_ctx}: held text of a restored pane was not kept");
+        }
+    }
 }
 
 /// Rebuild `tabs` inside an existing workspace: per tab `CreateTab`, each
@@ -483,6 +501,7 @@ pub(crate) async fn replay_tabs(
             if !crate::server::browser_identity::refresh_for_replay(&mut meta, &mut fresh_jars, jars_available, profiles.as_ref()) {
                 continue;
             }
+            let kept = held_to_keep(tab, &meta);
             let blk_events = dispatch_to_reducer(
                 state,
                 Command::CreateBlock { tab_id: tab_id.clone(), meta },
@@ -500,6 +519,7 @@ pub(crate) async fn replay_tabs(
                 Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
                 _ => None,
             }) {
+                keep_held_text(state, &block_id, kept, log_ctx);
                 new_block_ids.push(block_id);
             }
             all_events.extend(blk_events);
@@ -641,6 +661,7 @@ pub(crate) fn replay_tabs_of(snapshot: &Value) -> Vec<ReplayTab> {
             // never captured/passed at all (reagentx P2 on PR #2560), so a tab
             // closed with a pane magnified relaunched showing the full tree.
             magnified: tab_json.get("magnifiednodeid").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            keep_held: true,
         })
         .collect()
 }
@@ -693,6 +714,35 @@ mod tests {
     async fn no_snapshot_means_nothing_to_load() {
         let state = test_state();
         assert!(load_last_session_snapshot(&state.mstore).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_restored_pane_keeps_held_messages_as_possibly_gone_and_a_layout_file_brings_none() {
+        let state = test_state();
+        let ws_id = dispatch_apply(&state, agentmux_common::ipc::Command::CreateWorkspace { name: "w".into() })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                agentmux_common::ipc::Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let held = json!({ "agentId": "ag", "proven": true, "messages": [{ "id": "m", "text": "hi", "heldAt": 1 }] });
+        let record = json!({ "tabs": [{ "name": "t", "blocks": [{ "meta": { "view": "agent", "agentId": "ag", "agent:held_input": held } }] }] });
+        let meta_of = |replayed: &[Option<ReplayedTab>]| {
+            let id = replayed[0].as_ref().unwrap().block_ids[0].clone();
+            state.mstore.must_get::<crate::backend::obj::Block>(&id).unwrap().meta
+        };
+
+        let (_, restored) = replay_tabs(&state, &ws_id, &replay_tabs_of(&record), "test").await;
+        let message = meta_of(&restored)["agent:held_input"]["messages"][0].clone();
+        assert_eq!((message["text"].as_str(), message["unconfirmed"].as_bool()), (Some("hi"), Some(true)));
+
+        // As a layout file brings the same tabs.
+        let mut tabs = replay_tabs_of(&record);
+        tabs.iter_mut().for_each(|t| t.keep_held = false);
+        let (_, opened) = replay_tabs(&state, &ws_id, &tabs, "test").await;
+        assert!(!meta_of(&opened).contains_key("agent:held_input"));
     }
 
     #[tokio::test]

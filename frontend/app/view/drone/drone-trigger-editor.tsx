@@ -16,7 +16,7 @@ import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { TriggerCaps } from "@/types/rpc/TriggerCaps";
 import type { TriggerPolicy } from "@/types/rpc/TriggerPolicy";
 import { describeCron } from "../warden-jobs/jobs-format";
-import { EVENT_SOURCES, eventSourceLabel, triggerKindLabel } from "./drone-trigger-kind";
+import { EVENT_SOURCES, eventSourceLabel, isTriggerOff, triggerKindLabel } from "./drone-trigger-kind";
 import type { DroneViewModel } from "./drone-model";
 
 /** A trigger's editable fields, as text (numbers blank when unset), mirroring the Jobs editor's draft. */
@@ -312,8 +312,8 @@ const numField = (props: FormProps, key: keyof TriggerForm, label: string) => (
     </Field>
 );
 
-/** When it runs: the kind, and the fields that kind reads. */
-function WhenFields(props: FormProps): JSX.Element {
+/** When it runs: the kind, and the fields that kind reads. `off`: the trigger being edited will not start by itself. */
+function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
     const kinds = (): SelectOption[] => [
         { value: "cron", label: t("drone.when.kindCron") },
         { value: "every", label: t("drone.when.kindEvery") },
@@ -350,6 +350,9 @@ function WhenFields(props: FormProps): JSX.Element {
                 <Field label={t("jobs.fields.at")} layout="compact" description={t("jobs.fields.atHelp")}>
                     <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} />
                 </Field>
+                <Show when={props.off && new Date(props.form.onceAt).getTime() > Date.now()}>
+                    <p class="drone-trigger-note">{t("drone.when.offUntilResume")}</p>
+                </Show>
             </Show>
             <Show when={props.form.kind === "event"}>
                 <div class="drone-when-grid">
@@ -496,6 +499,11 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
     const [errors, setErrors] = createSignal<string[]>([]);
     const asOpened = JSON.stringify(formFromTrigger(props.trigger));
     onCleanup(m.watchTriggerForm(() => JSON.stringify(form) !== asOpened));
+    // Read from the draft by id: Pause and Resume change it while the editor is open.
+    const off = () => {
+        const now = m.triggersAtom().find((other) => other.id === props.trigger?.id);
+        return now != null && isTriggerOff(now);
+    };
     const save = () => {
         const built = triggerFromForm(form, props.trigger, m.draftAtom().name);
         if (built.errors.length > 0) {
@@ -510,7 +518,7 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
             <Field label={t("drone.when.name")} layout="compact">
                 <TextInput value={form.name} onInput={(e) => setForm("name", e.currentTarget.value)} spellcheck={false} placeholder={m.draftAtom().name} />
             </Field>
-            <WhenFields form={form} set={setForm} />
+            <WhenFields form={form} set={setForm} off={off()} />
             <PolicyFields form={form} set={setForm} />
             <p class="drone-trigger-note">{t("drone.when.draftHint")}</p>
             <Show when={errors().length > 0}>
