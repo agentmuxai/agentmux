@@ -58,15 +58,29 @@ fn plain(name: &str) -> String {
 
 /// The handle for a pairing: the nickname the person gave it, else the name it paired under, cleaned. When that would be a
 /// name `handle_ok` refuses, or another pairing already has it, the first characters of the install id are added, so
-/// the handle is unique on this machine and never an agent's.
+/// the handle is unique on this machine and never an agent's. A handle stays with the install it was first used for,
+/// so an address does not come to name another computer.
 pub(crate) fn handle_for(state: &AppState, pairing: &Pairing, others: &[Pairing]) -> String {
     let base = plain(if pairing.nickname.trim().is_empty() { &pairing.person_name } else { &pairing.nickname });
     let taken = |h: &str| others.iter().any(|o| o.install_id != pairing.install_id && plain(if o.nickname.trim().is_empty() { &o.person_name } else { &o.nickname }).eq_ignore_ascii_case(h));
-    if handle_ok(state, &base).is_ok() && !taken(&base) {
-        return base;
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global);
+    let held = wan.as_ref().and_then(|w| w.lan_handle_holder(&base).ok().flatten());
+    let free = match held.as_deref() {
+        Some(holder) => holder == pairing.install_id,
+        None => !taken(&base),
+    };
+    let handle = if free && handle_ok(state, &base).is_ok() {
+        base
+    } else {
+        let suffix: String = pairing.install_id.chars().take(4).collect();
+        format!("{base}-{suffix}")
+    };
+    if let Some(wan) = wan {
+        if let Err(e) = wan.lan_handle_claim(&handle, &pairing.install_id) {
+            tracing::warn!(error = %e, "lan pairing: the handle could not be kept for its computer");
+        }
     }
-    let suffix: String = pairing.install_id.chars().take(4).collect();
-    format!("{base}-{suffix}")
+    handle
 }
 
 /// The person record for a message from a paired install.

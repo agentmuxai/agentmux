@@ -19,6 +19,9 @@ fn owed_key(install_id: &str) -> String {
     format!("lan_unpair_owed:{install_id}")
 }
 
+/// The `wan_meta` key of the install a person's handle was first used for, before the handle itself.
+const HANDLE_PREFIX: &str = "lan_handle:";
+
 /// The `wan_meta` key of a person id this machine has had, before the id itself.
 const HELD_PREFIX: &str = "lan_person_held:";
 
@@ -301,6 +304,21 @@ impl WanIdentityStore {
             tx.execute("INSERT OR REPLACE INTO lan_person_agents (install_id, agent, public_key, since) VALUES (?1, ?2, ?3, ?4)", params![install_id, name.trim(), key, now])?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// The install `handle` (in any letter case) was first used for here, if any.
+    pub fn lan_handle_holder(&self, handle: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let key = format!("{HANDLE_PREFIX}{}", handle.to_ascii_lowercase());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![key], |r| r.get(0)).optional()?)
+    }
+
+    /// Keeps `handle` for `install_id` when no install has it. It is never taken back, an unpair included.
+    pub fn lan_handle_claim(&self, handle: &str, install_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let key = format!("{HANDLE_PREFIX}{}", handle.to_ascii_lowercase());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, ?2)", params![key, install_id])?;
         Ok(())
     }
 

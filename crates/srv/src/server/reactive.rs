@@ -28,6 +28,13 @@ pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
 
+/// The LAN gate's refusal of a forward, asked about the name that is sent: for another person's shared agent that is not
+/// the name typed.
+async fn gate_refusal(state: &AppState, req: &InjectionRequest, sent: &InjectionRequest, kind: &str, url: &str) -> Option<serde_json::Value> {
+    let renamed = (sent.target_agent != req.target_agent).then(|| InjectionRequest { target_agent: sent.target_agent.clone(), ..req.clone() });
+    super::lan_gate::forward_refusal(state, renamed.as_ref().unwrap_or(req), kind, url, sent.files.is_some()).await
+}
+
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
 /// passed `delivery_tier` wrong failed silently and differently from its siblings
@@ -52,7 +59,7 @@ pub(super) async fn forward_inject_to_peer(
         return ForwardOutcome::Refused(lan_v2::refusal(req, &why));
     }
     // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
+    if let Some(refusal) = gate_refusal(state, req, forwarded_req, peer.kind, peer.url).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
@@ -274,6 +281,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 mod channel_v2; mod detached;
 mod flow_notes;
 mod forward_tiers;
+mod shared_target;
 pub(super) mod peer_hold;
 pub(crate) mod lan_signer;
 mod registration_flags;
@@ -518,6 +526,7 @@ pub(crate) async fn deliver(
         Err(answer) => return flow_notes::noted(state, &req, answer),
     };
     if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
+    if let Some(answer) = Box::pin(shared_target::send(state, auth_via, caller_uid, &req, &mut replay)).await { return answer; } // `name@handle`: another person's shared agent
 
     // 1. Try local ReactiveHandler first (fast path — same instance).
     let resp = super::lan_watch::during("local delivery", super::cron::inject_here_following_runs(state, &req)).await;
@@ -1368,6 +1377,11 @@ mod forward_inject_tests;
 #[cfg(test)]
 #[path = "tests/reactive/lan_direct_tests.rs"]
 mod lan_direct_tests;
+
+/// A message to another person's shared agent, end to end against a stub peer.
+#[cfg(test)]
+#[path = "tests/reactive/shared_target_tests.rs"]
+mod shared_target_tests;
 
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]

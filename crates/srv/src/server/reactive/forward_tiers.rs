@@ -37,6 +37,8 @@ pub(super) struct Tiers<'a> {
     /// The refusal for a sensitive action whose target runs in another AgentMux on this computer: the answer unless a route
     /// that carries the proof takes it.
     action_kept_back: Option<serde_json::Value>,
+    /// The message goes to a LAN peer as words, once: never as an envelope that is kept and sent again.
+    as_words: bool,
 }
 
 impl<'a> Tiers<'a> {
@@ -92,6 +94,7 @@ impl<'a> Tiers<'a> {
             silent_peer: false,
             unclear_peer: false,
             action_kept_back: None,
+            as_words: false,
         }
     }
 
@@ -134,12 +137,36 @@ impl<'a> Tiers<'a> {
                 return Some(refusal);
             }
         }
+        if let Some(answer) = Box::pin(self.only_a_shared_agent_has_it(replay)).await {
+            return Some(answer);
+        }
         let body = self.relay_or_hold(replay).await?;
         // A queued message was reported where the relay took it; what is left here is held or refused.
         if flow_notes::answer_outcome(&body) != MessageFlowOutcome::Delivered {
             self.note_flow(flow_notes::arrival_via(self.req), &body, None);
         }
         Some(body)
+    }
+
+    /// A bare name that only another person's shared agent has is not held for it: unless a machine of mine may have
+    /// the name, or the relay says another install of my account does, the answer gives the shared agent's address.
+    async fn only_a_shared_agent_has_it(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+        let answer = shared_target::only_shared(self.state, self.req)?;
+        if self.candidate_seen || self.silent_peer || self.unclear_peer {
+            return None;
+        }
+        if let Some(held) = self.hold_for_peer_cases(replay).await {
+            return Some(held);
+        }
+        if peer_hold::down_hold_may_follow(self.candidate_seen, self.silent_peer) {
+            if let Some(held) = peer_hold::hold_for_down_peer(self.state, self.auth_via, self.req, self.resp, self.caller_uid).await {
+                return Some(held);
+            }
+        }
+        match cloud_relay_verdict(self.state, self.req, self.caller_uid).await {
+            CloudVerdict::Accepted(body) if body["target_in_account"] != false => Some(body),
+            _ => Some(answer),
+        }
     }
 
     /// Tells the Atlas map what `body`, the answer of a forwarding tier, made of the message.
@@ -371,7 +398,11 @@ impl<'a> Tiers<'a> {
                 Ok(false) => continue,
                 Err(refusal) => return Some(refusal),
             }
-            let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
+            let enveloped = if self.as_words {
+                self.forwarded_req.clone()
+            } else {
+                Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await
+            };
             let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
             if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
                 // This candidate could not take the envelope: this machine's own reason when it refused to make it (a copy
@@ -570,6 +601,20 @@ pub(super) async fn to_install(state: &AppState, auth_via: crate::server::Reacti
     let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
     let sent = Box::pin(tiers.try_peers(candidates)).await;
     sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
+}
+
+/// `req`, sent to `candidates` (one paired person's computer) under `agent`, the name that computer knows: signed again for
+/// that name, and sent as words, once. It is never kept to be sent again, which would look the name up among my own
+/// machines.
+pub(super) async fn to_shared(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest, agent: &str, candidates: Vec<(String, String)>) -> Option<serde_json::Value> {
+    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: agentmux_common::time::now_ms_u64(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
+    let out = &mut tiers.forwarded_req;
+    out.target_agent = agent.to_string();
+    (out.lan_sig, out.lan_sig_v2, out.source_uid) = (None, None, None);
+    (out.jekt_sig, out.channel_sig, out.channel_sig_v2) = (None, None, None);
+    tiers.as_words = true;
+    Box::pin(tiers.try_peers(candidates)).await
 }
 
 /// The answer to a send that was refused, with the reason for the sender in plain words.
