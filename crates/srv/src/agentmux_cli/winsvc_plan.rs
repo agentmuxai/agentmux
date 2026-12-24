@@ -358,9 +358,9 @@ pub fn kept_port(asked: Option<u16>, installed_command: Option<&str>) -> Option<
     asked.or_else(|| installed_command.and_then(port_of_command))
 }
 
-/// Why a server is not started on `port`.
-pub fn port_taken(port: u16) -> String {
-    format!("port {} or {} is in use by another program: choose another with `agentmux setup --port <port>`, or `agentmux service install --port <port>` for a Windows service", port, port.saturating_add(1))
+/// Why a server is not started on `port`. `choose` is the command that picks another one for whoever reads this.
+pub fn port_taken(port: u16, choose: &str) -> String {
+    format!("port {} or {} is in use by another program: choose another with `{choose}`", port, port.saturating_add(1))
 }
 
 /// What a failed install ends with: whether the service is still there. `made`: this install made it, so it is removed again.

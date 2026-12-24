@@ -205,13 +205,17 @@ fn lan_firewall_check(status: &agentmux_lan_firewall::Status, port: u16) -> Opti
 
 const MIB: u64 = 1024 * 1024;
 
-/// `agentmux doctor [--port N]`: the checks, for the port asked, else the one `setup` kept (a running server is judged on the
-/// port it runs on). Prints them as lines or as JSON; 1 when one failed.
+/// The port `doctor` judges: the one asked for; with none, the running server's own, which a `--port` at its start may have
+/// made another than the saved one; with no server, the saved one.
+fn judged_port<E>(asked: Option<u16>, running: Option<u16>, saved: impl FnOnce() -> Result<u16, E>) -> Result<u16, E> {
+    asked.or(running).map_or_else(saved, Ok)
+}
+
+/// `agentmux doctor [--port N]`: the checks, for [`judged_port`]. Prints them as lines or as JSON; 1 when one failed.
 pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
-    let port = match (port, crate::settings::read(&paths.instance_dir)) {
-        (Some(port), _) => port,
-        (None, Ok(s)) => s.port,
-        (None, Err(e)) => return crate::fail(&e),
+    let port = match judged_port(port, crate::running(paths).map(|s| s.web_port), || crate::settings::read(&paths.instance_dir).map(|s| s.port)) {
+        Ok(port) => port,
+        Err(e) => return crate::fail(&e),
     };
     let mut checks = evaluate(&crate::facts(paths, port, None, None));
     let store = crate::settings::read(&paths.instance_dir).map_or(crate::settings::SecretStore::File, |s| s.secret_store);
@@ -694,6 +698,18 @@ mod tests {
 
         let asked = Facts { running: Some(running("0.60.26")), answering: true, port: 7500, port_free: Some(false), ..good() };
         assert_eq!(level_of(&evaluate(&asked), "port"), vec![Level::Fail]);
+    }
+
+    /// A server started on a port of its own: `doctor` judges that port, not the saved one another program may hold.
+    #[test]
+    fn with_no_port_asked_the_running_server_is_judged_on_its_own() {
+        let saved = || Ok::<u16, String>(7380);
+        assert_eq!(judged_port(None, Some(7500), saved), Ok(7500));
+        assert_eq!(judged_port(Some(7600), Some(7500), saved), Ok(7600));
+        assert_eq!(judged_port(None, None, saved), Ok(7380));
+        let server = ServerState { web_port: 7500, ws_port: 7501, ..running("0.60.26") };
+        let facts = Facts { running: Some(server), answering: true, port: 7500, port_free: None, ..good() };
+        assert_eq!(level_of(&evaluate(&facts), "port"), vec![Level::Ok]);
     }
 
     #[test]

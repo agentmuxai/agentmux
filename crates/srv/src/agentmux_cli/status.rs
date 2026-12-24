@@ -110,7 +110,7 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
         if let Some(status) = ended {
             warn!("AgentMux Headless stopped while starting ({status}). The end of its log:");
             show_log_tail(paths, 15);
-            if log_mentions(paths, "Address already in use") || log_mentions(paths, "is in use by another program") {
+            if log_mentions(paths, "Address already in use") {
                 warn!("that port is in use by another program: choose another with `agentmux setup --port <port>`.");
             }
             return 3;

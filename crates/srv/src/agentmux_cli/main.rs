@@ -293,7 +293,7 @@ fn dispatch(cli: Cli) -> i32 {
         Err(e) => return fail(&e),
     };
     match cli.command {
-        Cmd::Run(args) => cmd_run(&paths, &args),
+        Cmd::Run(args) => cmd_run(&paths, &args, "agentmux setup --port <port>"),
         Cmd::Start(args) => cmd_start(&paths, &args),
         Cmd::Stop { force } => cmd_stop(&paths, force),
         Cmd::Restart(args) => cmd_restart(&paths, args, in_a_pane),
@@ -581,7 +581,7 @@ fn cmd_version(channel: &str, json: bool) -> i32 {
     0
 }
 
-fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
+fn cmd_run(paths: &DataPaths, args: &ServerArgs, choose_port: &str) -> i32 {
     if let Err(e) = ensure_channel_dirs(paths) {
         return fail(&e);
     }
@@ -623,7 +623,7 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     state::clear_blocked(&paths.instance_dir);
     // Before the record is written: whoever waits on it would take the other program's answer for this server's.
     if !doctor::ports_free(port) {
-        return fail(&winsvc_plan::port_taken(port));
+        return fail(&winsvc_plan::port_taken(port, choose_port));
     }
     let record = ServerState {
         pid: std::process::id(),
