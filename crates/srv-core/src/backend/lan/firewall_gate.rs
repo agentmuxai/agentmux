@@ -21,6 +21,32 @@ use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus
 /// The watcher's last verdict on this computer, for a reader with no status bar (App health).
 static VERDICT: std::sync::RwLock<Option<FirewallStatus>> = std::sync::RwLock::new(None);
 
+/// The ports the watcher's verdict was last judged on, so another reading judges the same.
+static NEEDS: std::sync::RwLock<Vec<Need>> = std::sync::RwLock::new(Vec::new());
+
+pub(crate) fn note_needs(needs: &[Need]) {
+    if let Ok(mut kept) = NEEDS.write() {
+        *kept = needs.to_vec();
+    }
+}
+
+/// What the firewall says at this moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reading {
+    pub status: FirewallStatus,
+    /// A connected network's profile is set to block all incoming connections, which no rule overrides.
+    pub block_all: bool,
+}
+
+/// Reads the firewall now and judges it as the watcher does. `None` where that cannot be told. Blocks while it reads.
+pub(crate) fn read_now() -> Option<Reading> {
+    let needs = NEEDS.read().ok().map(|n| n.clone()).filter(|n| !n.is_empty())?;
+    let exe = std::env::current_exe().ok()?.to_string_lossy().to_string();
+    let snapshot = super::firewall::read_snapshot().ok()?;
+    let block_all = snapshot.adapters.iter().filter_map(|a| a.category).any(|c| snapshot.profiles.get(c).block_all_inbound);
+    Some(Reading { status: super::firewall::report(&snapshot, &exe, &needs).status, block_all })
+}
+
 /// `None`: the LAN setting is off.
 pub(crate) fn note_verdict(status: Option<FirewallStatus>) {
     if let Ok(mut verdict) = VERDICT.write() {
