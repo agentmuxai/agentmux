@@ -264,11 +264,7 @@ fn no_hit(e: &str) -> String {
 /// Is the canvas `backend` what the mouse would reach at `at` (a dialog, a sticky bar or anything else over it would take
 /// the click, which the person approved for the canvas)?
 async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> Result<(), String> {
-    let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
-    let hit = cdp
-        .call("DOM.getNodeForLocation", json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }))
-        .await
-        .map_err(|e| no_hit(&e.to_string()))?;
+    let hit = super::locate::node_at(cdp, at.0, at.1).await.map_err(|e| no_hit(&e))?;
     if hit.get("backendNodeId").and_then(Value::as_i64) == Some(backend) {
         return Ok(());
     }
@@ -280,11 +276,23 @@ pub fn in_view(v: (f64, f64), client: (f64, f64)) -> bool {
     v.0 >= 0.0 && v.1 >= 0.0 && v.0 <= client.0 && v.1 <= client.1
 }
 
-/// The points of `g` as points of the viewport, the canvas scrolled into view first, or why one is not in view.
+/// The part of the canvas (shown at `shown`) that holds all of `points`, with some room around it, as
+/// `DOM.scrollIntoViewIfNeeded` takes it: a canvas larger than the pane is scrolled to where it is acted on, not to its middle.
+fn part_to_show(shown: (f64, f64), drawn: (f64, f64), points: &[(f64, f64)]) -> Value {
+    const ROOM: f64 = 16.0;
+    let at: Vec<_> = points.iter().map(|p| viewport_point((0.0, 0.0, shown.0, shown.1), drawn, *p)).collect();
+    let least = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::INFINITY, f64::min) - ROOM;
+    let most = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::NEG_INFINITY, f64::max) + ROOM;
+    let (x, y) = (least(|p| p.0), least(|p| p.1));
+    json!({ "x": x, "y": y, "width": most(|p| p.0) - x, "height": most(|p| p.1) - y })
+}
+
+/// The points of `g` as points of the viewport, that part of the canvas scrolled into view first, or why one is not in view.
 async fn placed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
-    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend })).await;
-    let seen = canvas_clip::target(cdp, backend, name).await?;
-    let r = &seen.region;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
+    let part = part_to_show((r.width, r.height), drawn, &g.points());
+    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend, "rect": part })).await;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
     let rect = (r.x, r.y, r.width, r.height);
     let (_, client) = view(cdp).await?;
     g.points()
@@ -371,6 +379,11 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
 }
 
 async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, backend: i64, req: &ActReq) -> Result<(Value, Option<super::types::ScreenshotData>, Option<Value>), String> {
+    if req.approved {
+        // The page is getting back the room the card had. A picture taken across that change would leave the page at the
+        // size it had when the picture began, so the size is waited for first.
+        click_delivery::settle(cdp).await;
+    }
     let now = page_url(cdp).await;
     if !table.url.is_empty() && now != table.url {
         return Err(format!("the page changed since the snapshot (now {}); take a new snapshot", agentmux_common::shown_url::shown_url(&now)));
@@ -426,6 +439,14 @@ mod tests {
         assert_eq!(no_hit("CDP DOM.getNodeForLocation error: No node found at given location"), NOT_IN_VIEW);
         let failed = no_hit("CDP timeout waiting for reply to DOM.getNodeForLocation");
         assert!(failed.contains("could not be found") && failed.contains("timeout"), "{failed}");
+    }
+
+    #[test]
+    fn the_part_of_a_tall_canvas_that_is_acted_on_is_what_is_scrolled_to() {
+        // An 800x1200 canvas shown at 280x300: (400, 1100) is 25 px above its bottom edge.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0)]), json!({ "x": 124.0, "y": 259.0, "width": 32.0, "height": 32.0 }));
+        // Both ends of a drag, whichever way it goes.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0), (200.0, 800.0)]), json!({ "x": 54.0, "y": 184.0, "width": 102.0, "height": 107.0 }));
     }
 
     fn at(x: f64, y: f64, to: Option<(f64, f64)>) -> Point {
