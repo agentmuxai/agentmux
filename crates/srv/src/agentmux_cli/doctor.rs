@@ -673,6 +673,19 @@ mod tests {
         assert_eq!(level_of(&evaluate(&stuck), "port"), vec![Level::Warn]);
     }
 
+    /// `setup --port` while a server runs: the port asked for is looked at, the running server's own two are not (#51461).
+    #[test]
+    fn a_port_asked_for_while_the_server_runs_is_looked_at() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = held.local_addr().unwrap().port();
+        assert_eq!(port_free_for(taken, Some([7380, 7381])), Some(false), "another program holds it");
+        assert_eq!(port_free_for(taken, None), Some(false));
+        assert_eq!(port_free_for(7380, Some([7380, 7381])), None, "the server's own ports are not another program's");
+
+        let asked = Facts { running: Some(running("0.60.26")), answering: true, port: 7500, port_free: Some(false), ..good() };
+        assert_eq!(level_of(&evaluate(&asked), "port"), vec![Level::Fail]);
+    }
+
     #[test]
     fn a_machine_with_no_certificates_fails_and_names_the_package() {
         let mut f = good();

@@ -1395,6 +1395,27 @@ mod tests {
         });
     }
 
+    /// Another server answering on the port must not count for the one just started, which has ended (#51459).
+    #[test]
+    fn a_start_whose_server_has_ended_is_not_running_however_the_port_answers() {
+        use std::io::{Read, Write};
+        with_channel(|paths| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let _ = stream.read(&mut [0u8; 512]);
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+                }
+            });
+            // A program that ends at once, standing for a server that could not take the port.
+            let mut child = Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            child.wait().unwrap();
+            state::write(&paths.instance_dir, &ServerState { web_port: port, ..record(child.id()) }).unwrap();
+            assert_eq!(status::wait_for_server(paths, Some(child)), 3);
+        });
+    }
+
     #[test]
     fn update_and_uninstall_parse_and_remove_data_is_never_the_default() {
         match Cli::try_parse_from(["agentmux", "update"]).unwrap().command {

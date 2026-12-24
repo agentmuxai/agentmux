@@ -426,6 +426,25 @@ mod tests {
         assert_eq!(port_of_command("agentmux service run --port"), None);
     }
 
+    /// `service install` run again with no `--port` keeps the port the service was given (#51462).
+    #[test]
+    fn an_install_over_a_service_keeps_its_port_unless_one_is_given() {
+        let line = "\"C:\\p\\agentmux.exe\" --channel headless --home C:\\d service run --port 7500";
+        assert_eq!(kept_port(None, Some(line)), Some(7500));
+        assert_eq!(kept_port(Some(7600), Some(line)), Some(7600), "a port given wins");
+        assert_eq!(kept_port(None, Some("\"C:\\p\\agentmux.exe\" service run")), None);
+        assert_eq!(kept_port(None, None), None, "no service yet");
+    }
+
+    #[test]
+    fn a_failed_install_says_the_service_stays_only_when_it_does() {
+        let dir = Path::new("C:\\d");
+        let made = install_failed("cannot start it", true, dir);
+        assert!(made.starts_with("cannot start it.") && made.contains("removed again") && !made.contains("stays installed"), "{made}");
+        let was_there = install_failed("cannot start it", false, dir);
+        assert!(was_there.contains("stays installed") && was_there.contains("agentmux service status"), "{was_there}");
+    }
+
     #[test]
     fn an_update_goes_on_for_an_older_service_stops_for_the_same_version_and_refuses_to_go_back() {
         assert_eq!(update_verdict(Some("0.60.41"), "0.60.47"), Ok(None));
