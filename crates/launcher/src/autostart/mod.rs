@@ -63,6 +63,7 @@ pub mod login_item;
 #[cfg(target_os = "windows")]
 pub mod packaged;
 
+mod service_start;
 #[cfg(any(target_os = "windows", test))]
 mod task_xml;
 #[cfg(any(target_os = "windows", test))]
@@ -108,9 +109,11 @@ pub fn login_start() -> bool {
 /// A launcher that finds AgentMux already running forwards `open_new_window`
 /// to it, so a double-click opens a window. A login entry firing while the
 /// user already has AgentMux open must not (`SPEC_START_WITH_OS_2026_09_25.md`
-/// §3.6): it just exits.
+/// §3.6): it just exits. Nor must a service that starts AgentMux again: with
+/// `Restart=always` that would be a new window every few seconds. A deep link is
+/// still handed over.
 pub fn second_instance_opens_window(args: &[String]) -> bool {
-    !background_requested(args)
+    !background_requested(args) && (crate::launch_link::link().is_some() || !service_start::by_systemd())
 }
 
 /// Environment the host must receive when the launcher was started with

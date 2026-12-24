@@ -28,7 +28,8 @@ vars:
     # one codegen unit, which is slow and takes several GB of commit to link; that is right for a release and
     # wrong for a build someone is going to run once and edit. The profile stays `release` (so every
     # `target/release/...` path the dev flow reads is unchanged) with these four settings overridden through
-    # the environment; package and release builds do not pass this and keep Cargo.toml's profile.
+    # the environment; package and release builds do not pass this and keep Cargo.toml's profile (macOS and
+    # Windows with thin LTO: scripts/release-lto.sh).
     # Empty for any build that does not ask: `{{.CARGO_ENV}}` below renders nothing.
     DEV_CARGO_ENV: 'export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_INCREMENTAL=true; '
 

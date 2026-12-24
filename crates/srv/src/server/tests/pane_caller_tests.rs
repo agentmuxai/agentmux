@@ -74,8 +74,8 @@ fn assert_reached(resp: &RpcMessage) {
 #[tokio::test]
 async fn setmeta_writes_the_pane_of_the_agent_that_runs_it_and_of_the_window_and_refuses_another_agent() {
     let Fleet { state, owner, panes: [mine, theirs, persons], .. } = fleet();
-    let write = |block: &str, n: i64| serde_json::json!({ "oref": format!("block:{block}"), "meta": { "term:agentlockuntil": n } });
-    let lock = |block: &str| state.mstore.must_get::<Block>(block).unwrap().meta.get("term:agentlockuntil").cloned();
+    let write = |block: &str, n: i64| serde_json::json!({ "oref": format!("block:{block}"), "meta": { "frame:title": n } });
+    let lock = |block: &str| state.mstore.must_get::<Block>(block).unwrap().meta.get("frame:title").cloned();
 
     assert_reached(&call(&state, agent(&owner), "setmeta", write(&mine, 1)).await);
     assert_eq!(lock(&mine), Some(serde_json::json!(1)), "an agent writes the meta of its own pane");
@@ -237,4 +237,34 @@ async fn setmeta_on_a_tab_window_or_workspace_is_the_persons_and_an_agent_is_tol
             assert_reached(&call(&state, ctx, "setmeta", write.clone()).await);
         }
     }
+}
+
+#[tokio::test]
+async fn an_agents_connection_writes_only_the_listed_keys_on_its_own_pane() {
+    let Fleet { state, owner, panes: [mine, ..], .. } = fleet();
+    let write = |key: &str, value: serde_json::Value| serde_json::json!({ "oref": format!("block:{mine}"), "meta": { key: value } });
+    let meta = || state.mstore.must_get::<Block>(&mine).unwrap().meta;
+    for key in ["frame:title", "term:osc_title", "term:reported_agent"] {
+        assert_reached(&call(&state, agent(&owner), "setmeta", write(key, "x".into())).await);
+        assert_eq!(meta().get(key), Some(&serde_json::json!("x")), "{key}");
+    }
+    let before = meta();
+    for key in ["agent:held_input", "agent:retried_turn", "agentId", "agentProvider", "agent:parked", "cmd:env", "cmd:cwd", "controller"] {
+        let resp = call(&state, agent(&owner), "setmeta", write(key, serde_json::json!({ "agentId": owner, "messages": [] }))).await;
+        assert!(resp.error.starts_with("FORBIDDEN"), "{key}: {}", resp.error);
+    }
+    assert_eq!(meta(), before, "a refused write changes nothing");
+}
+
+#[tokio::test]
+async fn the_window_stores_the_persons_held_input_marked_as_theirs() {
+    let Fleet { state, panes: [mine, ..], .. } = fleet();
+    let write = |value: serde_json::Value| serde_json::json!({ "oref": format!("block:{mine}"), "meta": { "agent:held_input": value } });
+    let held = || state.mstore.must_get::<Block>(&mine).unwrap().meta.get("agent:held_input").cloned();
+    let value = serde_json::json!({ "agentId": "ag", "messages": [{ "id": "m", "text": "hi", "heldAt": 1 }] });
+    assert_reached(&call(&state, RpcContext::operator_for_tests(), "setmeta", write(value)).await);
+    let stored = held().expect("stored");
+    assert_eq!((stored["messages"][0]["text"].as_str(), stored["proven"].as_bool()), (Some("hi"), Some(true)));
+    assert_reached(&call(&state, RpcContext::operator_for_tests(), "setmeta", write(serde_json::Value::Null)).await);
+    assert_eq!(held(), None, "and clears it");
 }

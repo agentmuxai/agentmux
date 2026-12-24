@@ -20,6 +20,8 @@
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
+    // The card draws its own surface, so it carries its own ink (a white pane backdrop in a dark app theme).
+    color: var(--main-text-color);
     overflow: hidden;
 }
 
@@ -67,6 +69,11 @@
 }
 
 .factory-offer > .factory-offer__types {
+    // The list clips at its sides and a focus ring is drawn outside its control, so the list reaches that far into the
+    // card's padding: Create's ring stays whole.
+    margin-inline: calc(-1 * var(--space-1));
+    padding-inline: var(--space-1);
+    max-width: calc(100% + 2 * var(--space-1));
     flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;

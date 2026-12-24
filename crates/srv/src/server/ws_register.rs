@@ -4,6 +4,7 @@
 //! The commands every WebSocket connection registers, in the order `register_handlers` adds them.
 //! Moved out of `websocket.rs` unchanged; each command with a body of its own is a named handler.
 
+use crate::backend::storage::person_text;
 use std::sync::Arc;
 
 use crate::backend::background_task_feed::publish_background_task_updated;
@@ -229,7 +230,18 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
             cmd.meta.extend(also);
         }
     }
-    update_object_meta(&mstore, &oref_str, &cmd.meta)?;
+    // Text kept to be sent as the person's is stored only for the person's window.
+    let (theirs, rest): (MetaMapType, MetaMapType) = cmd.meta.clone().into_iter().partition(|(key, _)| person_text::is_key(key));
+    if !theirs.is_empty() {
+        crate::server::agent_handlers::window_only(ctx)?;
+    }
+    update_object_meta(&mstore, &oref_str, &rest)?;
+    if let Some(block_id) = oref_str.strip_prefix("block:") {
+        for (key, value) in theirs {
+            let value = (!value.is_null()).then_some(value);
+            mstore.set_person_text(block_id, &key, value).map_err(|e| format!("setmeta: {e}"))?;
+        }
+    }
     // Per-agent zoom persistence (SPEC_AGENT_ZOOM_PERSISTENCE): the
     // frontend writes term:zoom via this WebSocket path, not the HTTP
     // UpdateObjectMeta handler where the mirror was originally placed.
@@ -268,7 +280,8 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
-/// the person's too, so an agent never writes it. Nor a pane's `supervisor:*` keys: the Supervisor tool is the way in.
+/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
+/// `supervisor:*` key: the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
@@ -279,8 +292,16 @@ fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &
     if meta.keys().any(|key| key.starts_with("supervisor:")) {
         return Err("FORBIDDEN: a pane's supervisor settings are not written with setmeta; use the Supervisor tool, or ask the person".to_string());
     }
-    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)
+    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)?;
+    if let Some(key) = meta.keys().find(|key| !AGENT_PANE_KEYS.contains(&key.as_str())) {
+        return Err(format!("FORBIDDEN: an agent's connection writes only {} on its pane, not {key}", AGENT_PANE_KEYS.join(", ")));
+    }
+    Ok(())
 }
+
+/// What an agent's connection writes on the pane it runs: how the pane is named. Who it is and how it runs are not
+/// the agent's to write here.
+const AGENT_PANE_KEYS: [&str; 3] = ["frame:title", "term:osc_title", "term:reported_agent"];
 
 /// `getmeta`: an object's metadata (the whole object when it has no `meta` field).
 fn get_meta(state: &AppState, data: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -1181,6 +1202,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // OS notification Router (notify.emit / focus / ack / test / takeactivation
     // — docs/specs/SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §3.3).
     super::notify_handlers::register_notify_handlers(engine, &state, conn_id.to_string());
+
+    // vault.deepseek_key: the DeepSeek key from a page with no host, the person's alone.
+    super::vault_person_key::register(engine, &state);
 
     // operator.challenge: this connection's first step in proving it is the AgentMux window.
     super::operator_proof::register_challenge(engine);
