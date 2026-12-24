@@ -14,7 +14,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { linksRevision } from "@/app/view/identity/account-agents";
+import { agentsUsingAccount, linksRevision } from "@/app/view/identity/account-agents";
 import {
     accountLabel,
     parseAgentAccounts,
@@ -83,18 +83,18 @@ export function accountSearchText(a: Account, all?: readonly Account[]): string[
 }
 
 /**
- * How many agents use each account: the link rows (what launches use) plus
- * the legacy `agent.accounts` index, fetched once for every card and
+ * How many agents use each account, by the rule the open panel names them with
+ * (`agentsUsingAccount`): the link rows are fetched once for every card and
  * refreshed when accounts or their bindings change.
  */
 export function useAccountUseCounts(agents: Accessor<AgentDefinition[]>): Accessor<Map<string, number>> {
-    const [links, setLinks] = createSignal<{ agent_id: string; account_id: string }[]>([]);
+    const [links, setLinks] = createSignal<{ agent_id: string; account_id: string; provider: string }[]>([]);
     let seq = 0;
     const load = () => {
         const mine = ++seq;
         RpcApi.ListAllAgentIdentitiesCommand(TabRpcClient)
             .then((rows) => {
-                if (mine === seq) setLinks(rows.map((l) => ({ agent_id: l.agent_id, account_id: l.account_id })));
+                if (mine === seq) setLinks(rows.map((l) => ({ agent_id: l.agent_id, account_id: l.account_id, provider: l.provider })));
             })
             .catch(() => {});
     };
@@ -103,19 +103,13 @@ export function useAccountUseCounts(agents: Accessor<AgentDefinition[]>): Access
     // An unbind announces itself per agent only, so it asks for a reload here.
     createEffect(on(linksRevision, () => load(), { defer: true }));
     return () => {
-        const byAccount = new Map<string, Set<string>>();
-        const add = (account: string, agent: string) => {
-            const set = byAccount.get(account) ?? new Set<string>();
-            set.add(agent);
-            byAccount.set(account, set);
-        };
-        for (const l of links()) add(l.account_id, l.agent_id);
+        const accounts = new Set(links().map((l) => l.account_id));
         for (const agent of agents()) {
             for (const id of Object.values(parseAgentAccounts(agent))) {
-                if (id) add(id, agent.id);
+                if (id) accounts.add(id);
             }
         }
-        return new Map([...byAccount].map(([k, v]) => [k, v.size]));
+        return new Map([...accounts].map((id) => [id, agentsUsingAccount(id, agents(), links()).length]));
     };
 }
 
