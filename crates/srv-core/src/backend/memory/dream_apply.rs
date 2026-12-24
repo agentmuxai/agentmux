@@ -161,7 +161,8 @@ pub fn plan_revert(ops: &[DreamOp], heads: Heads) -> Plan {
 
 /// `plan_revert`, for an apply that stopped part way: an operation in `unfinished` noted nothing, so only its files that
 /// this dream left as the apply leaves them (`ran`) are undone. A file the apply had not reached, edited since or not, is
-/// left alone, and so is one that someone else gave the same text.
+/// left alone, and so is one that someone else gave the same text. A removal writes no proof of its own: once the apply had
+/// begun, a file someone else removed counts as removed by it and comes back.
 pub fn plan_take_back(ops: &[DreamOp], unfinished: &[DreamOp], heads: Heads, ran: Ran) -> Plan {
     let mut steps = Vec::new();
     for o in ops.iter().filter(|o| !o.applied_version_id.is_empty()) {
