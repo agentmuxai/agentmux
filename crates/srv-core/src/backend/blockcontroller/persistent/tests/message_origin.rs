@@ -139,6 +139,26 @@ async fn the_persons_words_reach_the_agent_marked_and_are_stored_as_typed() {
 }
 
 #[tokio::test]
+async fn a_persons_compact_reaches_the_cli_as_the_command() {
+    // Typed, or the pane's Compact button: both send these words as the person's, and a held note must not follow.
+    let block_id = "block-origin-compact";
+    let (c, mut rx, fs) = controller_with_store(block_id);
+    let from = MessageOrigin::user();
+    let text = from.as_model_text("/compact").into_owned();
+    held_notes::hold(block_id, "compact-hint", "[AgentMux] Your context is 512K");
+    let (text, held) = held_notes::attach(block_id, &text);
+    c.send_user_message_with_images_from(text, None, Vec::new(), RecordOrigin::new(from), None, held.keyed_notes()).unwrap();
+    held.delivered();
+
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(sent["message"]["content"], "/compact");
+    let records = stored_user_records(&fs, block_id);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["message"]["content"], "/compact");
+    assert_eq!(records[0]["amx"]["origin"], serde_json::json!({ "kind": "user" }), "still recorded as the person's");
+}
+
+#[tokio::test]
 async fn the_persons_words_with_a_picture_carry_the_same_mark() {
     let block_id = "block-origin-user-mark-image";
     let (c, mut rx, fs) = controller_with_store(block_id);

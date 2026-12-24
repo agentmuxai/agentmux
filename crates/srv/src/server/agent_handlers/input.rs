@@ -190,8 +190,6 @@ pub async fn run_agent_turn_joining(
     joins_turn: Option<u64>,
     resend: bool,
 ) -> Result<(), String> {
-    let origin = from.turn_origin();
-
     let ctrl = blockcontroller::get_controller(&block_id)
         .ok_or_else(|| format!("no controller for block {}", block_id))?;
 
@@ -232,12 +230,12 @@ pub async fn run_agent_turn_joining(
     // The awaits that prepare the turn are over: a Supervisor continuation turned off meanwhile is dropped here.
     steps::refuse_dropped_continuation(&from, &block_id)?;
     // A new agent's first turn, whoever starts it (the person, a leader's brief, AgentMux's own), carries its introduction,
-    // held here for `attach_for_turn` below. It is checked on the text as it came, before the mark below goes on it, so a
+    // held here for `held_notes::attach` below. It is checked on the text as it came, before the mark below goes on it, so a
     // slash command is still seen as one.
     let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
     let message = marked_and_noted(&from, message, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
-    let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
+    let (message, held_notes) = crate::backend::reactive::held_notes::attach(&block_id, &message);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
 

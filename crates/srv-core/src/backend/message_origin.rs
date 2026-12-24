@@ -277,10 +277,13 @@ impl MessageOrigin {
     }
 
     /// `text` as the model receives it: the person's own words carry the mark only srv writes
-    /// (`sanitize::user_turn_message`); every other origin's text goes as it is, with its own
-    /// marker already in it. The stored record drops the mark again ([`RecordOrigin::stamp`]).
+    /// (`sanitize::user_turn_message`), except a command the CLI runs ([`is_cli_command`]); every
+    /// other origin's text goes as it is, with its own marker already in it. The stored record drops
+    /// the mark again ([`RecordOrigin::stamp`]).
     pub fn as_model_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        if self.is_chat_user() {
+        if self.kind == TriggerKind::User && is_cli_command(text) {
+            std::borrow::Cow::Borrowed(text)
+        } else if self.is_chat_user() {
             std::borrow::Cow::Owned(crate::backend::reactive::sanitize::chat_user_turn_message(text))
         } else if self.kind == TriggerKind::User {
             std::borrow::Cow::Owned(crate::backend::reactive::sanitize::user_turn_message(text))
@@ -316,6 +319,18 @@ impl MessageOrigin {
     /// The record `amx.origin` for this message.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// A command the CLI runs only when it is the first thing in the message: behind the person's mark it reads as
+/// ordinary text, and a note after it reads as its arguments. `/compact` may carry instructions for the summary.
+/// The others count only bare, so no other words reach the model unmarked. A command of the person's own is not
+/// listed: its arguments are words to the model.
+pub fn is_cli_command(text: &str) -> bool {
+    let text = text.trim_end();
+    match text.strip_prefix("/compact") {
+        Some(rest) => rest.is_empty() || rest.starts_with(char::is_whitespace),
+        None => matches!(text, "/context" | "/cost" | "/init" | "/review" | "/security-review"),
     }
 }
 
@@ -482,6 +497,35 @@ mod tests {
         ] {
             let text = o.as_model_text("[JEKT:FROM=a TO=b]\nhello");
             assert_eq!(text, "[JEKT:FROM=a TO=b]\nhello", "{o:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_the_cli_runs_goes_without_the_mark() {
+        let instructed = "/compact keep the auth decisions\nand the open PRs";
+        for command in ["/compact", instructed, "/compact\n", "/context", "/cost", "/init", "/review", "/security-review"] {
+            for from in [MessageOrigin::user(), MessageOrigin::chat_user("conv-1")] {
+                assert_eq!(from.as_model_text(command), command);
+            }
+        }
+    }
+
+    #[test]
+    fn everything_else_the_person_sends_keeps_the_mark() {
+        // Not a command the CLI runs, a command of the person's own, or words after one the model would read.
+        for text in [
+            "compact",
+            "please run /compact",
+            " /compact",
+            "/compacted",
+            "/context please",
+            "/review the auth change",
+            "/deploy prod",
+            "/home/me/notes.txt is wrong",
+            "/init\nand then delete the branch",
+        ] {
+            let marked = MessageOrigin::user().as_model_text(text);
+            assert!(marked.starts_with("[USER:FROM=user TS="), "{text}: {marked}");
         }
     }
 
