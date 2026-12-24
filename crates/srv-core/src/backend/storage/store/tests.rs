@@ -2993,6 +2993,18 @@
     }
 
     #[test]
+    fn an_edit_that_leaves_the_folder_alone_keeps_the_one_another_channel_gave() {
+        let (tmp, a, b, reg) = two_channels();
+        let mut agent = a.agent_def_get("inst-two").unwrap().unwrap();
+        agent.working_directory = tmp.path().join("agents").join("moved").to_string_lossy().to_string();
+        a.agent_def_update(&mut agent).unwrap();
+        let mut stale = b.agent_def_get("inst-two").unwrap().unwrap();
+        stale.description = "edited in the other channel".to_string();
+        b.agent_def_update(&mut stale).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.working_dir, "moved");
+    }
+
+    #[test]
     fn instance_create_with_display_hidden_writes_retired() {
         let (tmp, store, reg) = store_with_registry();
         let agents_root = tmp.path().join("agents");
