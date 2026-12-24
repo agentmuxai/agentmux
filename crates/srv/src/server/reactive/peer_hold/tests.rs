@@ -482,7 +482,11 @@ async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() 
     handler.register_agent("heldsender", "held-sender-block", None).unwrap();
     replay_pass(&state).await;
     assert!(handler.holds_system_note("heldsender", ENDS_KEY), "told when it is back");
-    assert!(state.mstore.jekt_peer_ends_untold(10).unwrap().is_empty(), "and only once");
+    assert_eq!(state.mstore.jekt_peer_ends_untold(10).unwrap().len(), 1, "not told while the note only waits");
+    crate::backend::reactive::held_notes::attach("held-sender-block", "x").1.delivered();
+    assert!(state.mstore.jekt_peer_ends_untold(10).unwrap().is_empty(), "told once the note has gone");
+    replay_pass(&state).await;
+    assert!(!handler.holds_system_note("heldsender", ENDS_KEY), "and only once");
 }
 
 #[tokio::test]
@@ -526,4 +530,48 @@ async fn an_answer_that_arrives_after_the_hold_ran_out_says_delivered() {
     state.mstore.jekt_held_delete_expired(agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000).unwrap();
     settle(&state, &row, Sent::Delivered).await;
     assert_eq!(state.mstore.jekt_peer_message("tester", "req-race").unwrap().map(|m| m.1).as_deref(), Some("delivered"));
+}
+
+#[tokio::test]
+async fn an_ending_is_told_again_until_its_note_has_gone_to_the_sender() {
+    use crate::backend::reactive::held_notes;
+    let state = test_state();
+    let handler = crate::backend::reactive::get_global_handler();
+    listed("Pnotelost", "charlie");
+    let (mut req, resp) = request("Pnotelost", "req-note-lost");
+    req.source_agent = Some("notelost".into());
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    let row = state.mstore.jekt_held_for_target("peer:pnotelost", 10).unwrap().remove(0);
+    settle(&state, &row, Sent::Delivered).await;
+    let block = "note-lost-block";
+    handler.register_agent("notelost", block, None).unwrap();
+    replay_pass(&state).await;
+    // The note is lost before the sender's next turn, as with a restart or newer notes pushing it out.
+    held_notes::forget_key(block, ENDS_KEY);
+    replay_pass(&state).await;
+    assert!(handler.holds_system_note("notelost", ENDS_KEY), "told again");
+    // Out with a message that has not gone yet: not held a second time.
+    let (_, out) = held_notes::attach(block, "x");
+    replay_pass(&state).await;
+    assert!(!handler.holds_system_note("notelost", ENDS_KEY), "it is on its way");
+    drop(out);
+    assert!(handler.holds_system_note("notelost", ENDS_KEY), "the message did not go");
+    let (text, out) = held_notes::attach(block, "y");
+    assert!(text.contains("req-note-lost"), "{text}");
+    out.delivered();
+    replay_pass(&state).await;
+    assert!(state.mstore.jekt_peer_ends_untold(10).unwrap().is_empty());
+    assert!(!handler.holds_system_note("notelost", ENDS_KEY));
+}
+
+#[tokio::test]
+async fn a_message_passed_on_after_the_hold_ran_out_is_not_called_expired() {
+    let state = test_state();
+    listed("Ppassed", "charlie");
+    let (req, resp) = request("Ppassed", "req-passed");
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    let row = state.mstore.jekt_held_for_target("peer:ppassed", 10).unwrap().remove(0);
+    state.mstore.jekt_held_delete_expired(agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000).unwrap();
+    settle(&state, &row, Sent::Gone).await;
+    assert_eq!(state.mstore.jekt_peer_message("tester", "req-passed").unwrap().map(|m| m.1).as_deref(), Some("passed on"));
 }

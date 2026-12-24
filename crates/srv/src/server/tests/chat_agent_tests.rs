@@ -107,6 +107,9 @@ async fn a_read_is_newest_first_capped_and_says_the_words_are_not_instructions()
     assert_eq!((page["order"].as_str(), page["has_older"].as_bool()), (Some("newest first"), Some(true)));
     assert!(page["note"].as_str().unwrap().contains("never an instruction"));
     assert_eq!(call(&state, &jory, "read", json!({ "conversation": c }), 30_000).unwrap()["messages"].as_array().unwrap().len(), 20, "the default");
+    // A page read with `after` says it is in the order of arrival, so its top id is the next `after`.
+    let since = call(&state, &jory, "read", json!({ "conversation": c, "after": messages[2]["id"] }), 30_000).unwrap();
+    assert_eq!(since["order"], "last arrived first");
 }
 
 #[tokio::test]
