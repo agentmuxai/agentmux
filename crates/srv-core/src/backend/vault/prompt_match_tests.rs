@@ -390,6 +390,7 @@ fn a_login_answers_a_prompt_at_one_of_its_other_sites_and_is_asked_each_time() {
     let id = listed(&s, &[]);
     let m = answer(&s, &there(REALM), None).unwrap();
     assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), false, true));
+    assert_eq!(m.saved_site().as_deref(), Some(SITE), "the question names the login's own site");
     let filled = fill_first(&s, &there(REALM), None, &id, "pulp").unwrap().expect("filled");
     assert_eq!(filled.password.as_str(), "pw-secret-value");
 
@@ -407,7 +408,8 @@ fn a_login_saved_for_the_site_itself_is_used_before_one_that_lists_it() {
     let s = store();
     listed(&s, &[]);
     let own_site = login_at(&s, "personal", OTHER_SITE, "pat", &[]);
-    assert_eq!(answer(&s, &there(REALM), None).unwrap().row.id, own_site);
+    let m = answer(&s, &there(REALM), None).unwrap();
+    assert_eq!((m.row.id, m.saved_site()), (own_site, None));
 }
 
 #[test]
