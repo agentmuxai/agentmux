@@ -35,7 +35,6 @@ on:
       - "crates/remote/**"
       - "scripts/tmux-tests.sh"
       - "scripts/install-tmux.sh"
-      - "scripts/ci-linux-swap.sh"
       - ".github/workflows/tmux-tests.yml"
       - ".config/nextest.toml"
       - "Cargo.toml"
@@ -95,13 +94,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
-      # srv-core's test binary takes rustc near the runner's 16 GB (ci-pr.yml's `rust` job).
-      - name: Use the mold linker (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        uses: rui314/setup-mold@v1
-      - name: Free disk and add swap (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: bash scripts/ci-linux-swap.sh
+      # No mold linker and no extra swap here, unlike ci-pr.yml's `rust` job: with them, runners of these jobs stopped
+      # answering and left no log (#52051). The cause is not found yet.
       - uses: Swatinem/rust-cache@v2
         with:
           # A PR restores; the nightly saves the build of the run's dependencies.
@@ -168,11 +162,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
-      # srv-core's test binary takes rustc near the runner's 16 GB (ci-pr.yml's `rust` job).
-      - name: Use the mold linker (Linux)
-        uses: rui314/setup-mold@v1
-      - name: Free disk and add swap (Linux)
-        run: bash scripts/ci-linux-swap.sh
+      # No mold linker and no extra swap here, unlike ci-pr.yml's `rust` job: with them, runners of these jobs stopped
+      # answering and left no log (#52051). The cause is not found yet.
       - uses: Swatinem/rust-cache@v2
         with:
           # A PR restores; the nightly and a dispatch on main save (a PR's own copy can be read by no other ref).

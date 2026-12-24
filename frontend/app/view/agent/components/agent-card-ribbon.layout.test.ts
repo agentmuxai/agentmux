@@ -7,7 +7,8 @@
  * and the caption. A 200px pane at 200% still shows the words. A card narrower than
  * that (80px, and a 168px pane at 200%) shows the icon alone, and the box stays inside.
  * At that same 168px pane the word "Local" is wider than the card, so the chips are hidden.
- * A 200px pane still shows them, inside the card.
+ * A 200px pane still shows them, inside the card. A selection across the chips holds only
+ * the words seen, not the description each chip carries for a screen reader.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -42,6 +43,7 @@ function card(
     zoom = 1,
     icon = false,
     action = true,
+    height = 0,
 ): string {
     const classes = ["agent-card"];
     if (action) classes.push("agent-card--has-action", "agent-card--needs-install");
@@ -56,7 +58,7 @@ function card(
         : icon
           ? `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right" title="Click to install" aria-label="Click to install"><i></i></span>`
           : `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>`;
-    const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%">
+    const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%${height ? `;height:${height}px` : ""}">
 <span class="agent-card-icon"></span>
 <span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span><span class="agent-card-caption">Runs on this computer from your own sign-in.</span></span>
 ${ribbon}
@@ -64,6 +66,16 @@ ${tags}
 </div>`;
     if (zoom === 1) return `<div class="pane" style="width:${width}px">${body}</div>`;
     return `<div class="pane" style="width:${width}px"><div class="agent-view" style="zoom:${zoom}"><div class="agent-picker">${body}</div></div></div>`;
+}
+
+/** A card whose chips carry their hidden description, as `Tag` draws them. */
+function describedCard(): string {
+    const chip = (word: string) =>
+        `<div class="ui-tag-anchor"><span class="ui-tag ui-tag--neutral ui-tag--xs">${word}</span><span class="ui-tag-sr">Unseen words about ${word}</span></div>`;
+    return `<div class="pane" style="width:420px"><div id="described" class="agent-card agent-card--has-tags" role="button">
+<span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span></span>
+<span class="ui-tag-list agent-card-tags">${chip("Free")}${chip("Local")}</span>
+</div></div>`;
 }
 
 const MEASURE = `
@@ -110,6 +122,8 @@ const measure = (id) => {
     pastLeft: text ? c.left - text.left : 0,
     boxPastLeft: c.left - r.left,
     boxPastRight: r.right - c.right,
+    gapBottom: c.bottom - r.bottom,
+    gapRight: c.right - r.right,
     lineCount: textNode ? range.getClientRects().length : 0,
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
@@ -132,7 +146,12 @@ const result = {
   chip200: measure("chip200"),
   chipBare: measure("chipBare"),
   zoomed: measure("zoomed"),
+  stretched: measure("stretched"),
 };
+const selection = window.getSelection();
+selection.selectAllChildren(document.getElementById("described"));
+result.selected = selection.toString();
+selection.removeAllRanges();
 const out = document.createElement("pre");
 out.id = "result";
 out.textContent = JSON.stringify(result);
@@ -148,6 +167,8 @@ interface Box {
     pastLeft: number;
     boxPastLeft: number;
     boxPastRight: number;
+    gapBottom: number;
+    gapRight: number;
     lineCount: number;
     overCaption: number;
     overTitle: number;
@@ -170,6 +191,8 @@ let measured: {
     chip200: Box;
     chipBare: Box;
     zoomed: Box;
+    stretched: Box;
+    selected: string;
 };
 
 if (BROWSER) beforeAll(async () => {
@@ -183,6 +206,9 @@ if (BROWSER) beforeAll(async () => {
         card("chip168", 168, true, true, 2, true),
         card("chip200", 200, true, true, 2),
         card("chipBare", 168, true, true, 2, false, false),
+        // A card in a grid row is as tall as the tallest one beside it.
+        card("stretched", 250, true, false, 1, false, true, 300),
+        describedCard(),
     ].join("");
     const zoomed = card("zoomed", 168, true, false, 2, true);
     measured = await measureInBrowser(
@@ -230,6 +256,18 @@ describe.skipIf(!BROWSER)("the install ribbon on a New Agent card", () => {
             expect(box.overCaption).toBeLessThanOrEqual(1);
             expect(box.overTitle).toBeLessThanOrEqual(1);
         }
+    });
+
+    it("sits in the bottom corner of a narrow card without chips that is taller than it needs", () => {
+        expect(Math.abs(measured.stretched.gapBottom - measured.wide.gapBottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs(measured.stretched.gapRight - measured.wide.gapRight)).toBeLessThanOrEqual(1);
+        // At its own height the ribbon keeps its distance from the caption.
+        expect(-measured.pane250.overCaption).toBeGreaterThanOrEqual(15);
+    });
+
+    it("gives a selection across the chips only the words that are seen", () => {
+        for (const word of ["Antigravity CLI", "Free", "Local"]) expect(measured.selected).toContain(word);
+        expect(measured.selected).not.toContain("Unseen words");
     });
 
     it("stays clear of the chips on a narrow card", () => {
