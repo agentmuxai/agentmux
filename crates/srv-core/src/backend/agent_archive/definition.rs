@@ -28,6 +28,10 @@ pub struct RouteChoice {
 /// written, and again when one is read, since a file need not come from this program.
 pub const MAX_INSTRUCTIONS_BYTES: usize = 256 * 1024;
 
+/// The most `agent.json` may be when it is read: both instruction texts at their limit with every byte escaped as long
+/// as JSON escapes one (six bytes), and a mebibyte for the rest of the definition.
+pub const MAX_DEFINITION_BYTES: u64 = (2 * 6 * MAX_INSTRUCTIONS_BYTES + (1 << 20)) as u64;
+
 /// What the agent had that the file does not hold, so the computer it arrives on can say so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

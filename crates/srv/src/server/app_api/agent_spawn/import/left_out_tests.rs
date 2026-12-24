@@ -50,6 +50,26 @@ async fn the_person_deciding_is_told_the_file_brings_instructions() {
     assert!(warnings.iter().any(|w| w.contains("startup instructions of its own (3 KiB)")), "{answer}");
 }
 
+#[tokio::test]
+async fn two_instruction_texts_at_their_limit_still_import() {
+    use crate::backend::agent_archive::definition::MAX_INSTRUCTIONS_BYTES;
+    let source = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let mut def = test_agent_def("agent-with-long-texts", "Scribe", "claude", "host", 1, "");
+    source.mstore.agent_def_insert(&mut def).unwrap();
+    // A backslash is two bytes in JSON, so the two of them pass a mebibyte on the way into the file.
+    for kind in ["soul", "agentmd"] {
+        let text = AgentContent { agent_id: def.id.clone(), content_type: kind.into(), content: "\\".repeat(MAX_INSTRUCTIONS_BYTES), updated_at: 1 };
+        source.mstore.agent_content_set(&text).unwrap();
+    }
+    let (path, _) = archive_of(&source, &def, dir.path());
+
+    let loaded = load(&path).map_err(|e| e.message).unwrap();
+    let definition = &loaded.parsed.definition;
+    assert_eq!(definition.soul.as_ref().map(String::len), Some(MAX_INSTRUCTIONS_BYTES));
+    assert_eq!(definition.agentmd.as_ref().map(String::len), Some(MAX_INSTRUCTIONS_BYTES));
+}
+
 #[test]
 fn a_size_and_a_count_read_as_a_person_says_them() {
     assert_eq!(counted(1, "conversation"), "1 conversation");

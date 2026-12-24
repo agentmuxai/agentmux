@@ -21,7 +21,7 @@ use crate::registry::RetiredMark;
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
-use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition};
+use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition, MAX_DEFINITION_BYTES};
 use crate::backend::agent_archive::manifest::Manifest;
 use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
@@ -176,7 +176,7 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| bad(e.to_string()))?;
     // Every part before any is used: a changed archive is refused whole, not placed up to the part that was changed.
     reader.verify_all().map_err(|e| bad(e.to_string()))?;
-    let json = reader.read_part_bytes("agent.json", 1 << 20).map_err(|e| bad(e.to_string()))?;
+    let json = reader.read_part_bytes("agent.json", MAX_DEFINITION_BYTES).map_err(|e| bad(e.to_string()))?;
     let parsed = PortableDefinition::parse(&json).map_err(|e| bad(e.to_string()))?;
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
 }

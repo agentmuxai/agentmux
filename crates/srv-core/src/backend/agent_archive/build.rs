@@ -140,10 +140,11 @@ fn add_instructions(portable: &mut PortableDefinition, def: &AgentDefinition, in
                     "agentmd" => &mut portable.agentmd,
                     _ => continue,
                 };
-                if content.content.len() > MAX_INSTRUCTIONS_BYTES {
+                let text = clean(&content.content, opts);
+                if text.len() > MAX_INSTRUCTIONS_BYTES {
                     warnings.push(format!("its {} instructions are larger than 256 KiB and are not carried", content.content_type));
                 } else {
-                    *slot = Some(clean(&content.content, opts));
+                    *slot = Some(text);
                 }
             }
         }

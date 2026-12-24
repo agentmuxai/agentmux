@@ -178,6 +178,14 @@ pub fn scan(request: &Request) -> Inventory {
     inventory
 }
 
+/// Whether the never-read list covers `source`, or the file that is read in its place: a Copilot session is a folder,
+/// and its chat is the `events.jsonl` inside it, which a file's own path or a name pattern means just as well.
+fn never_read_source(tool: Tool, source: &Path, request: &Request) -> bool {
+    let fold = request.home.os != Os::Linux;
+    let covered = |path: &Path| never_read::excluded(path, &request.exclusions, fold);
+    covered(source) || (tool == Tool::Copilot && covered(&source.join("events.jsonl")))
+}
+
 /// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
 /// ongoing watcher skips a scan when the stamp is unchanged. A SQLite store in WAL mode (Cursor, OpenCode)
 /// can change only its `-wal` sidecar while the database file's size and time stand still, so a present
@@ -193,7 +201,7 @@ pub fn source_stamp(request: &Request) -> String {
             _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
         };
         for source in sources {
-            if never_read::excluded(&source, &request.exclusions, request.home.os != Os::Linux) {
+            if never_read_source(tool, &source, request) {
                 continue;
             }
             parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
@@ -243,7 +251,7 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
     };
     for source in sources {
-        if never_read::excluded(&source, &request.exclusions, request.home.os != Os::Linux) {
+        if never_read_source(tool, &source, request) {
             continue;
         }
         let bytes = size_of(&source);
@@ -623,6 +631,31 @@ mod tests {
         req.exclusions = vec![home.join(".claude").to_string_lossy().into_owned()];
         let inv = scan(&req);
         assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+    }
+
+    #[test]
+    fn a_never_read_file_leaves_a_copilot_chat_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join(".copilot").join("session-state").join("s1");
+        std::fs::create_dir_all(&session).unwrap();
+        let events = session.join("events.jsonl");
+        let chat = concat!(
+            r#"{"type":"session.start","data":{"sessionId":"s1","version":1}}"#,
+            "\n",
+            r#"{"type":"user.message","data":{"content":"why 500s"}}"#,
+            "\n",
+        );
+        std::fs::write(&events, chat).unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Copilot];
+        assert_eq!(scan(&req).summary.parsed, 1, "read when nothing leaves it out");
+        assert_ne!(source_stamp(&req), "");
+        let file = events.to_string_lossy().into_owned();
+        for entry in ["*.jsonl", "**/events.jsonl", file.as_str()] {
+            req.exclusions = vec![entry.to_string()];
+            assert!(scan(&req).sessions.is_empty(), "{entry}");
+            assert_eq!(source_stamp(&req), "", "{entry}");
+        }
     }
 
     #[test]
