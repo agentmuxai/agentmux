@@ -1320,6 +1320,8 @@ declare global {
         paneBackend?: "views" | "hwnd";
         /** Windows and Linux: a Views pane under a menu is cut around it and stays live, where it used to hide whole. */
         paneClip?: boolean;
+        /** AgentMux stays up after its last window closes: the host's answer, not the setting's. */
+        keepsRunning?: boolean;
         arch?: string;
     }
 
