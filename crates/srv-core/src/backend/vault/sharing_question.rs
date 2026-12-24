@@ -158,6 +158,16 @@ pub fn answered(conn: &Connection, collection: &str, me: &str) -> Option<Answere
     let verdict = chain.verdict(collection, me);
     let state = chain.state(collection).ok()?;
     let entries = held(&chain);
+    // The computers in the Vault when the question arose: those still in it and those the answer puts out. One removed
+    // long before is neither.
+    let then: BTreeSet<&str> = state
+        .members
+        .values()
+        .filter(|m| m.kind == Kind::Machine)
+        .map(|m| m.id.as_str())
+        .chain(chain.entries[at].change.puts_out())
+        .filter(|id| *id != me)
+        .collect();
     // Only computers that were in before the answer can be asked the same.
     let before: BTreeSet<&str> = chain.entries[..at]
         .iter()
@@ -179,9 +189,9 @@ pub fn answered(conn: &Connection, collection: &str, me: &str) -> Option<Answere
         .map(|e| DifferingAnswer { machine: name_in(&chain, &e.signer), left_here: e.change.puts_out().contains(&me) })
         .collect();
     let answered_from = |id: &str| entries.iter().any(|e| e.signer == id && matches!(e.change, Change::Settle { .. }));
-    let may_ask = before
+    let may_ask = then
         .iter()
-        .find(|id| before.len() == 2 && **id != me && !state.members.contains_key(**id) && !answered_from(id))
+        .find(|id| then.len() == 1 && !state.members.contains_key(**id) && !answered_from(id))
         .map(|id| MayAsk { machine: name_in(&chain, id), maker: sharing_remove::maker(conn, collection).as_deref() == Some(*id) });
     let line = AnsweredLine { waiting, differing, may_ask };
     (line != AnsweredLine::default()).then_some(line)

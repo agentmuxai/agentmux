@@ -616,6 +616,11 @@ pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
     }
 }
 
+/// Whether `peer` names `collection` to this machine now: it holds it and has not left this machine out. Nothing else is asked.
+pub fn still_names<P: PeerCalls>(peer: &mut P, collection: &str) -> bool {
+    matches!(held_by(peer, collection), Ok(Some(_)))
+}
+
 /// Asks a peer for its removal of this machine, and takes it: only an entry that names this machine, verified as any other.
 fn take_own_removal<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, out: &mut Round) -> Result<(), Ended> {
     let have_n = lent(s, |ctx| ctx.chains.get(collection).map(|c| c.entries.len() as u64).ok_or(Ended::NotHere))??;

@@ -6,8 +6,8 @@
 //! wants this machine out of the Vault there removes it as any machine is removed.
 //!
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry is a copy
-//!   only when the machine that made the Vault, still in it, wrote it as it is here, and a round with it ended lately with
-//!   both holding the same: that machine's own stop keeps its entries.
+//!   only when the machine that made the Vault, still in it, wrote it as it is here, a round with it ended lately with
+//!   both holding the same, and it says, asked now, that it still shares the Vault: that machine's own stop keeps its entries.
 //!   Any other stays, and so does one with a later record in the log that has not reached the Vault here, one with a value beside it that is only here (kept by a conflict, or waiting from a
 //!   rotation or a password change), and one added or changed while syncing stops. The Vault then stays on this computer
 //!   with what it kept, not shared and with the same agents as before. Nothing is moved, so nothing kept reaches another machine
@@ -79,7 +79,7 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
 /// Each of `entries` that the other machines now in `collection` are known to have as it is here ([`only_here`] has the rest),
 /// with the hash it was judged by. The answer is written down before the sync state goes: a try that follows one which ended
 /// part-way finds nothing left to judge by, and reads it.
-fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64) -> Result<Vec<(String, Option<String>)>, ShareError> {
+fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64, maker_shares: bool) -> Result<Vec<(String, Option<String>)>, ShareError> {
     let forgotten = log::collection_epoch(conn, collection).map_err(db)?.is_none();
     let saved: Option<String> = conn
         .query_row("SELECT held FROM db_vault_stopping WHERE vault_id = ?1", params![vault_id], |r| r.get(0))
@@ -89,7 +89,7 @@ fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str,
         let held: Vec<(String, String)> = serde_json::from_str(&saved).map_err(|e| ShareError::Layer(e.to_string()))?;
         return Ok(held.into_iter().map(|(id, hash)| (id, Some(hash))).collect());
     }
-    let only = only_here(conn, me, collection, entries, now_ms).map_err(db)?;
+    let only = only_here(conn, me, collection, entries, now_ms, maker_shares).map_err(db)?;
     let held: Vec<(&String, &String)> = entries.iter().filter(|(id, _)| !only.contains(id)).filter_map(|(id, hash)| hash.as_ref().map(|h| (id, h))).collect();
     let written = serde_json::to_string(&held).map_err(|e| ShareError::Layer(e.to_string()))?;
     conn.execute("INSERT OR REPLACE INTO db_vault_stopping (vault_id, held) VALUES (?1, ?2)", params![vault_id, written]).map_err(db)?;
@@ -99,9 +99,10 @@ fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str,
 /// Which of `entries` (id, the hash of what it holds now) of `collection` are not sure to be kept by a machine other than this
 /// one (`me`): changed since it was last written or taken, never written into the log, or not written as it is here by the
 /// machine that made the Vault, while that one is still in it: that machine's stop keeps its entries. Content is compared,
-/// never times: the machines' clocks need not agree. Nor is one that was deleted elsewhere and is still here, or one with a
+/// never times: the machines' clocks need not agree. With `maker_shares` false (it was asked just now and did not say
+/// yes, see [`maker_to_ask`]) nothing is taken to be held by it. Nor is one that was deleted elsewhere and is still here, or one with a
 /// later record that the log holds and the Vault here does not yet: what is here may be nowhere else.
-fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64) -> rusqlite::Result<Vec<String>> {
+fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64, maker_shares: bool) -> rusqlite::Result<Vec<String>> {
     super::sync_capture::init(conn)?;
     // Back after being away, this machine does not know what the others still have.
     if away::is_away(conn, collection, now_ms)? {
@@ -111,7 +112,7 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
     // And only while a round with it ended lately with both holding the same: one that stopped, was wiped or can't be
     // reached may no longer have what it wrote.
     let maker = sharing_remove::maker(conn, collection)
-        .filter(|maker| maker != me && status::same_lately(collection, maker, now_ms) && sharing_remove::machines(conn, collection).iter().any(|m| m.id == *maker));
+        .filter(|maker| maker_shares && maker != me && status::same_lately(collection, maker, now_ms) && sharing_remove::machines(conn, collection).iter().any(|m| m.id == *maker));
     let mut out = Vec::new();
     for (id, now) in entries {
         let seen: Option<(String, String)> = conn
@@ -176,9 +177,24 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
     Ok((deleted, kept))
 }
 
+/// Who is asked, before a stop here may delete anything, whether it still shares the Vault with this machine: the machine
+/// that made a Vault that arrived, with the collection's id. None for a Vault made here, or whose maker is not known.
+pub fn maker_to_ask(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Option<(String, String)> {
+    within(store, me, false, now_ms, |ctx| {
+        let s = sharing::get(ctx.conn, vault_id).ok()??;
+        if !matches!(s.role, Role::Replica) {
+            return None;
+        }
+        let maker = sharing_remove::maker(ctx.conn, &s.collection).filter(|maker| maker.as_str() != ctx.me.id)?;
+        Some((s.collection, maker))
+    })
+    .ok()
+    .flatten()
+}
+
 /// What stopping would do to the Vault `vault_id` as things stand: how many entries it has, and how many of them would stay
 /// here. Nothing is changed. A Vault made here keeps them all.
-pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, vault_id: &str, now_ms: i64) -> Result<(usize, usize), ShareError> {
+pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, vault_id: &str, now_ms: i64, maker_shares: bool) -> Result<(usize, usize), ShareError> {
     // Read before the step, which holds the store.
     let entries = held_now(store, entries_of(store, vault_id)?, key, profiles)?;
     within(store, me, false, now_ms, |ctx| {
@@ -187,7 +203,7 @@ pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles,
         }
         let Some(s) = sharing::get(ctx.conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
         let stay = match s.role {
-            Role::Replica => only_here(ctx.conn, ctx.me.id, &s.collection, &entries, ctx.now_ms).map_err(db)?.len(),
+            Role::Replica => only_here(ctx.conn, ctx.me.id, &s.collection, &entries, ctx.now_ms, maker_shares).map_err(db)?.len(),
             Role::Origin => entries.len(),
         };
         Ok((entries.len(), stay))
@@ -198,7 +214,7 @@ pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles,
 /// Stops this machine taking part in the shared Vault `vault_id`. Refused by an install that does not hold the computer's sync lock,
 /// for a Vault that is not shared, and for a Vault that arrived while the Vault `key` is not open here: what this machine
 /// holds alone cannot be told then.
-pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Profiles, vault_id: &str, now_ms: i64) -> Result<Stopped, ShareError> {
+pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Profiles, vault_id: &str, now_ms: i64, maker_shares: bool) -> Result<Stopped, ShareError> {
     // Read before the step, which holds the store.
     let entries = match key {
         Some(key) => Some(held_now(store, entries_of(store, vault_id)?, key, profiles)?),
@@ -212,7 +228,7 @@ pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Prof
         let Some(s) = sharing::get(conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
         // Asked while the log and what each member said it holds are still here.
         let held = match s.role {
-            Role::Replica => held_elsewhere(conn, ctx.me.id, vault_id, &s.collection, entries.as_deref().ok_or(ShareError::Locked)?, ctx.now_ms)?,
+            Role::Replica => held_elsewhere(conn, ctx.me.id, vault_id, &s.collection, entries.as_deref().ok_or(ShareError::Locked)?, ctx.now_ms, maker_shares)?,
             Role::Origin => Vec::new(),
         };
         forget_collection(conn, &s.collection).map_err(db)?;

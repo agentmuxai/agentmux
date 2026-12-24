@@ -92,6 +92,8 @@ pub fn refused(collection: &str, peer: &str, kinds: &[String]) {
     if kinds.is_empty() {
         return;
     }
+    // Nor does such a round count as both holding the same.
+    same().remove(&(collection.to_string(), peer.to_string()));
     if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
         s.refused = Some(kinds.iter().any(|k| k == "skew"));
     }

@@ -64,7 +64,9 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
     let key = seal::cached();
     let profiles = person_profiles();
-    sharing_stop::stop(&state.identity_store, &id, key.as_ref(), &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+    // Asked here and again whatever the question before the person's yes heard: the maker can change between them.
+    let maker_shares = maker_still_shares(state, &id, vault_id);
+    sharing_stop::stop(&state.identity_store, &id, key.as_ref(), &Known(&profiles), vault_id, agentmux_common::time::now_ms(), maker_shares).map_err(|e| e.to_string())
 }
 
 /// How many entries the shared Vault `vault_id` has and how many would stay here if this machine stopped now (`sharing_stop`):
@@ -75,7 +77,15 @@ pub(crate) fn stop_preview(state: &AppState, vault_id: &str) -> Result<(usize, u
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
     let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
     let profiles = person_profiles();
-    sharing_stop::preview(&state.identity_store, &id, &key, &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+    let maker_shares = maker_still_shares(state, &id, vault_id);
+    sharing_stop::preview(&state.identity_store, &id, &key, &Known(&profiles), vault_id, agentmux_common::time::now_ms(), maker_shares).map_err(|e| e.to_string())
+}
+
+/// Whether the machine that made the shared Vault `vault_id` says now that it still shares it with this one. Asked over
+/// the network before the store is held for the stop.
+fn maker_still_shares(state: &AppState, me: &Identity, vault_id: &str) -> bool {
+    sharing_stop::maker_to_ask(&state.identity_store, me, vault_id, agentmux_common::time::now_ms())
+        .is_some_and(|(collection, maker)| super::sync_loop::still_names(state, &maker, &collection))
 }
 
 /// This machine's browser profiles, which a sign-in's entry names by name.

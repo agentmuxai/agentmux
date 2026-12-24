@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 
-use super::sync_loop::{answer_of, retry_after, seen_on_lan, Mine, Peer, REASON};
+use super::sync_loop::{answer_of, seen_on_lan, tell_again_after, Mine, Peer, REASON};
 use super::{fleet_sync, send, sync_ops};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
@@ -115,7 +115,8 @@ pub(super) async fn tell_removed(state: &AppState, memory: &mut Memory) {
             memory.told.insert(key, Told { done: true, retry_at: None, failures: 0 });
         } else {
             let failures = failures.saturating_add(1);
-            memory.told.insert(key, Told { done: false, retry_at: Some(Instant::now() + retry_after(failures)), failures });
+            let stopped = done.as_ref().is_some_and(|r| matches!(r.ended, Ended::NotAMemberThere));
+            memory.told.insert(key, Told { done: false, retry_at: Some(Instant::now() + tell_again_after(failures, stopped)), failures });
         }
     }
 }

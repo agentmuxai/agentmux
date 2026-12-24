@@ -55,6 +55,18 @@ const RETRY_FIRST: Duration = Duration::from_secs(30);
 pub(super) fn retry_after(failures: u32) -> Duration {
     RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(8)).min(RETRY)
 }
+/// The longest wait before a removed computer that is in no such Vault is told again: it has stopped syncing.
+const RETRY_STOPPED: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long until a removed computer that could not be told is tried again. One that answers that it is in no such Vault
+/// (`stopped`) is still tried, in case it hears it later, with waits that grow to hours.
+pub(super) fn tell_again_after(failures: u32, stopped: bool) -> Duration {
+    if stopped {
+        RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(10)).min(RETRY_STOPPED)
+    } else {
+        retry_after(failures)
+    }
+}
 pub(super) const REASON: &str = "sync layer";
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -273,6 +285,24 @@ pub(super) fn seen_on_lan(state: &AppState) -> Vec<Seen> {
             Seen { install_id: p.install_id, host }
         })
         .collect()
+}
+
+/// How long the maker of a Vault has to answer when a stop here asks it.
+const NAMES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Whether `machine`, on the network now and proven the person's own, names `collection` to this one, asked now. Anything
+/// but a yes within [`NAMES_WITHIN`] is a no. The call runs on a thread of its own, so it can be given up on.
+pub(super) fn still_names(state: &AppState, machine: &str, collection: &str) -> bool {
+    let (Some(slug), Ok(handle)) = (fleet_sync::signer(state), Handle::try_current()) else { return false };
+    let Some(seen) = seen_on_lan(state).into_iter().find(|p| p.install_id == machine) else { return false };
+    let mut peer = Peer { state: state.clone(), slug, host: seen.host, handle };
+    let (say, heard) = std::sync::mpsc::channel();
+    let (machine, collection) = (machine.to_string(), collection.to_string());
+    std::thread::spawn(move || {
+        let trust = peer.handle.block_on(instance_trust(&peer.state, &machine));
+        let _ = say.send(sync_ops::proves_the_person(&trust) && round::still_names(&mut peer, &collection));
+    });
+    heard.recv_timeout(NAMES_WITHIN).unwrap_or(false)
 }
 
 /// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
