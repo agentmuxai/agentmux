@@ -510,6 +510,7 @@ impl MspSession {
     fn fail(&mut self, fx: &mut Effects) {
         self.failed = true;
         if self.pending.take().is_some() {
+            fx.turn_failed = true;
             fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
         }
         self.settle(fx);

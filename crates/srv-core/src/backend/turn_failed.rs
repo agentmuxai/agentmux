@@ -24,6 +24,23 @@ pub fn take(block_id: &str) -> bool {
     failed().remove(block_id)
 }
 
+/// For a driver's test: what the pane's mark was when `health` first published each turn as ended, which is as early as the
+/// Supervisor can hear of it. The publisher takes the mark.
+#[cfg(test)]
+pub(crate) fn marks_at_end(health: &crate::backend::blockcontroller::health::TurnActivityTracker, block_id: &str) -> std::sync::Arc<Mutex<Vec<bool>>> {
+    use crate::backend::blockcontroller::health::TurnLedger;
+    let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let (marks, block_id, last) = (seen.clone(), block_id.to_string(), Mutex::new(0u64));
+    health.set_ledger_publisher(std::sync::Arc::new(move |ledger: &TurnLedger| {
+        let mut last = last.lock().unwrap();
+        if ledger.end.is_some() && *last != ledger.turn_id {
+            *last = ledger.turn_id;
+            marks.lock().unwrap().push(take(&block_id));
+        }
+    }));
+    seen
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

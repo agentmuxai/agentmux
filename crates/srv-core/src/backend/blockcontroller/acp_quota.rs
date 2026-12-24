@@ -81,6 +81,18 @@ impl AcpStdoutReader {
         }
     }
 
+    /// Whether the answer that ends the turn says it failed: an error, or a refusal said as an ordinary reply (a busy
+    /// provider, a used-up quota, a gateway that turns the token down). Asked before the end is published, while the reply is
+    /// still kept.
+    pub(super) fn answer_failed(&self, json: &Value) -> bool {
+        if json.get("error").is_some() || json.pointer("/result/stopReason").and_then(Value::as_str) == Some("error") {
+            return true;
+        }
+        let reply = self.watch.lock().unwrap().reply.clone();
+        let busy = self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply);
+        busy || reply_failure(&reply).is_some() || self.warned_limit(&reply).is_some()
+    }
+
     /// Keep the pane's stored failure in step with a turn's end.
     pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
         let block_id = &self.block_id_stdout;

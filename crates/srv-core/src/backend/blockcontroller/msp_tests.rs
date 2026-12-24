@@ -926,3 +926,18 @@ fn a_session_started_on_the_model_asked_for_is_not_set_again() {
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(methods(&fx), ["model/list"]);
 }
+
+#[test]
+fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let controller = MspController::new("msp-failed".to_string(), None, None, None, None);
+    let outlet = controller.outlet();
+    let marked = crate::backend::turn_failed::marks_at_end(&controller.health_monitor, &controller.block_id);
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    let started = ack(&mut s, id, "t1", "started");
+    let ended = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {"sessionId": "s1", "turnId": "t1", "terminal": "failed"}}));
+    let inner = controller.inner.lock().unwrap();
+    outlet.turn_of(&inner, &Effects { turn_active: Some(true), ..started });
+    outlet.turn_of(&inner, &ended);
+    assert_eq!(*marked.lock().unwrap(), [true]);
+}
