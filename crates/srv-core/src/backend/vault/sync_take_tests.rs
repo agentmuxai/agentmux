@@ -206,9 +206,12 @@ fn two_changes_made_apart_keep_both_values_and_every_machine_ends_on_the_same_on
         let tags: Vec<String> = serde_json::from_str(&m.store.vault_get(id).unwrap().unwrap().tags).unwrap();
         assert!(["prod", "a", "b"].iter().all(|t| tags.iter().any(|x| x == t)), "tags on {}: {tags:?}", m.id);
     }
-    // Neither side's taking is written back as a new change.
+    // Neither side's taking is written back as a new change, but that b, whose change won, sends the merged tags once.
     assert_eq!(a.capture(VAULT, NOW + 400), sync_capture::Captured::default());
-    assert_eq!(b.capture(VAULT, NOW + 400), sync_capture::Captured::default());
+    assert_eq!(b.capture(VAULT, NOW + 400), sync_capture::Captured { written: 1, ..Default::default() });
+    ship(&b, &mut a, &p, NOW + 410);
+    assert_eq!(a.capture(VAULT, NOW + 420), sync_capture::Captured::default());
+    assert_eq!(b.capture(VAULT, NOW + 420), sync_capture::Captured::default());
     // A month later the value that lost is still there, and the person can put it back.
     b.store.vault_versions_prune(NOW + 30 * DAY, KEPT_PREFIX, versions::SENT).unwrap();
     assert_eq!(b.versions(&on_b).len(), 1);
@@ -954,4 +957,100 @@ fn clearing_an_old_archived_entry_deletes_it_on_this_machine_only() {
     ship(&a, &mut b, &p, NOW + 300);
     settle(&b, NOW + 320);
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
+}
+
+/// The entry's tags here, sorted.
+fn tags_on(m: &Machine, id: &str) -> Vec<String> {
+    let mut tags: Vec<String> = serde_json::from_str(&m.store.vault_get(id).unwrap().unwrap().tags).unwrap();
+    tags.sort();
+    tags
+}
+
+#[test]
+fn tags_merged_by_a_conflict_are_not_lost_to_a_change_made_without_seeing_them() {
+    // a changes the entry, b changes it twice later, and neither has heard of the other. Either side may be heard first.
+    for b_hears_first in [false, true] {
+        let (mut a, mut b, p, _, on_b) = both_hold_one();
+        a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\",\"a\"]", NOW + 100);
+        a.capture(VAULT, NOW + 100);
+        b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\",\"b\"]", NOW + 200);
+        b.capture(VAULT, NOW + 200);
+        b.edit(&on_b, "sk_test_invented_from_b_again", "[\"prod\",\"b\"]", NOW + 250);
+        b.capture(VAULT, NOW + 250);
+        if b_hears_first {
+            ship(&a, &mut b, &p, NOW + 300);
+            ship(&b, &mut a, &p, NOW + 300);
+        } else {
+            ship(&b, &mut a, &p, NOW + 300);
+            ship(&a, &mut b, &p, NOW + 300);
+        }
+        // Another round each way: what was merged on one reaches the other.
+        b.capture(VAULT, NOW + 400);
+        ship(&b, &mut a, &p, NOW + 410);
+        a.capture(VAULT, NOW + 420);
+        ship(&a, &mut b, &p, NOW + 430);
+        assert_eq!(tags_on(&a, "entry-a"), ["a", "b", "prod"], "on a, b hears first: {b_hears_first}");
+        assert_eq!(tags_on(&b, &on_b), ["a", "b", "prod"], "on b, b hears first: {b_hears_first}");
+        assert_eq!(a.value("entry-a").as_deref(), Some("sk_test_invented_from_b_again"));
+        assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b_again"));
+    }
+}
+
+#[test]
+fn a_value_that_lost_and_could_not_be_kept_is_kept_by_a_later_pass() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // b changes it, and a later: a's is the entry's value, and b's is the one to keep.
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 200);
+    a.capture(VAULT, NOW + 200);
+    arrive(&b, &mut a, &p, NOW + 300);
+    let (own, none) = (key(), KeyRing::new());
+    let blind = Taker { machine: &a.id, store: &a.store, ring: &none, key: &own, profiles: &Known(&[]) };
+    let failed = blind.take_arrived(VAULT, NOW + 310).unwrap();
+    assert!(matches!(&failed[..], [(_, Err(_))]), "{failed:?}");
+    assert!(a.versions("entry-a").is_empty());
+    // The next pass, with the key.
+    let sighted = Taker { machine: &a.id, store: &a.store, ring: &a.ring, key: &own, profiles: &Known(&[]) };
+    sighted.retake(VAULT, NOW + 320).unwrap();
+    sighted.take_arrived(VAULT, NOW + 330).unwrap();
+    assert_eq!(a.value("entry-a").as_deref(), Some("sk_test_invented_from_a"));
+    assert_eq!(a.versions("entry-a"), [(format!("{KEPT_PREFIX}changed on b at the same time"), true)]);
+}
+
+#[test]
+fn an_entry_that_moves_to_the_smaller_id_keeps_its_site_grant_on_both_machines() {
+    let (mut a, mut b, p) = diverged("sk_test_invented_0001");
+    b.store.vault_grant_add("entry-b", SITE, NOW + 2, 1).unwrap();
+    b.capture(VAULT, NOW + 3);
+    ship(&b, &mut a, &p, NOW + 10);
+    assert!(a.store.vault_grant_check("entry-a", SITE).unwrap(), "a takes b's grant");
+    // b takes a's record, and writes the entry and its grant under the smaller id from now on.
+    ship(&a, &mut b, &p, NOW + 20);
+    b.capture(VAULT, NOW + 30);
+    ship(&b, &mut a, &p, NOW + 40);
+    assert!(a.store.vault_grant_check("entry-a", SITE).unwrap(), "the move to the smaller id does not end the grant");
+    assert!(b.store.vault_grant_check("entry-b", SITE).unwrap());
+    // Revoked, it ends on both, whatever ids it was written under.
+    b.store.vault_grant_revoke("entry-b", SITE).unwrap();
+    b.capture(VAULT, NOW + 50);
+    ship(&b, &mut a, &p, NOW + 60);
+    assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap(), "a revoke still ends it");
+}
+
+#[test]
+fn a_grant_that_waited_for_an_id_is_made_when_the_id_turns_out_to_be_an_entry_s_second() {
+    let (mut a, b, _) = diverged("sk_test_invented_0001");
+    let mut c = machine("c", 3);
+    let p: Pins = [(a.id.clone(), a.public), (b.id.clone(), b.public), (c.id.clone(), c.public)].into_iter().collect();
+    // c takes b's entry, under b's id, and grants a site.
+    ship(&b, &mut c, &p, NOW + 5);
+    let on_c = c.entry_of(P_B).expect("c has b's entry");
+    c.store.vault_grant_add(&on_c, SITE, NOW + 6, 1).unwrap();
+    c.capture(VAULT, NOW + 7);
+    // a gets the grant, named by b's id, before it has heard that the id is its own entry's.
+    let taken = ship_first_from(&c, &mut a, &p, "c", NOW + 10);
+    assert!(taken.iter().any(|t| matches!(&t.effect, Effect::Skipped(why) if why.contains("waits"))), "{taken:?}");
+    assert_eq!(a.entry_of(P_B).as_deref(), Some("entry-a"), "the id is now one of a's entry's");
+    assert!(a.store.vault_grant_check("entry-a", SITE).unwrap(), "and the grant that waited for it is made");
 }

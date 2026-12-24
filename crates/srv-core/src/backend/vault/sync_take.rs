@@ -207,27 +207,43 @@ impl Taker<'_> {
         let none = |outcome| Taken { outcome, effect: Effect::None, kept: None };
         // The adapter is not asked about a record the layer already holds or voids.
         let Some(decision) = decision else { return Ok(none(outcome)) };
-        // Why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
-        let lost = match &decision {
-            Decision::Conflict { current: Chose::Incoming, kept, .. } => Some(kept.label()),
-            _ => None,
-        };
-        let result = match decision {
+        // `kept` is why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
+        let (kept, result) = match decision {
             Decision::KeptLocal => return Ok(none(outcome)),
-            Decision::Applied => self.current(rec, None, false, now_ms).map(|effect| Taken { outcome, effect, kept: None }),
+            Decision::Applied => (None, self.current(rec, None, false, now_ms)),
             Decision::Conflict { current: Chose::Incoming, kept, .. } => {
                 let label = kept.label();
-                self.current(rec, Some(&label), false, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                let result = self.current(rec, Some(&label), false, now_ms);
+                (Some(label), result)
             }
+            // This record lost, so it is not the record's current state and `retake` has nothing to do with it.
             Decision::Conflict { current: Chose::Local, kept, .. } => {
                 let label = kept.label();
-                self.keep_incoming(rec, &label, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                return match self.keep_or_note(rec, &label, now_ms)? {
+                    Ok(effect) => Ok(Taken { outcome, effect, kept: Some(label) }),
+                    Err(e) => Err(format!("{e}: the log holds the record, and a later pass keeps it")),
+                };
             }
         };
         // The log holds the record now. What the store could not take of it is noted, so a record that is never sent again is
         // still taken; what it took, or is not going to, is not.
-        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. })), lost.as_deref())?;
-        result.map_err(|e| format!("{e}: the log holds the record, and `retake` takes it again"))
+        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), kept.as_deref())?;
+        match result {
+            Ok(effect) => Ok(Taken { outcome, effect, kept }),
+            Err(e) => Err(format!("{e}: the log holds the record, and `retake` takes it again")),
+        }
+    }
+
+    /// Keeps `rec`, the side of a conflict that lost, beside its entry. One that cannot be kept now is noted as such, and each
+    /// pass tries it again until it can: a retake takes a record's current state, which the losing side is not.
+    fn keep_or_note(&self, rec: &Record, label: &str, now_ms: i64) -> Result<Result<Effect, String>, String> {
+        let h = &rec.header;
+        let result = self.keep_incoming(rec, label, now_ms);
+        match &result {
+            Ok(_) => sync_capture::kept_now(self.store, &h.collection, &h.record)?,
+            Err(_) => sync_capture::keep_later(self.store, h, label)?,
+        }
+        Ok(result)
     }
 
     /// The log holds the record now. What the store could not take of it (`again`) is noted, so a record that is never sent again
@@ -259,17 +275,25 @@ impl Taker<'_> {
                 sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
                 continue;
             };
-            let won = if a.how == "won" { a.kept.clone() } else { None };
-            let result = match a.how.as_str() {
-                "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
-                _ if self.written_over_here(&rec)? => {
-                    let apart = Kept::SameTime { machine: rec.header.version.machine.clone() };
-                    self.keep_incoming(&rec, &apart.label(), now_ms)
-                }
-                _ => self.current(&rec, won.as_deref(), false, now_ms),
+            // Why the record is to be kept beside the entry, if it is not to be the entry's value.
+            let keep = match a.how.as_str() {
+                "lost" => Some(a.kept.clone().unwrap_or_default()),
+                _ if self.written_over_here(&rec)? => Some(Kept::SameTime { machine: rec.header.version.machine.clone() }.label()),
+                _ => None,
             };
-            self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
-            sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            let result = match &keep {
+                Some(label) => self.keep_or_note(&rec, label, now_ms)?,
+                None => {
+                    let won = if a.how == "won" { a.kept.as_deref() } else { None };
+                    let result = self.current(&rec, won, false, now_ms);
+                    self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won)?;
+                    result
+                }
+            };
+            // A value that could not be kept stays here, noted, for the next pass.
+            if keep.is_none() || result.is_ok() {
+                sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            }
             out.push((rec.header.record.clone(), result));
         }
         Ok(out)
@@ -408,6 +432,26 @@ impl Taker<'_> {
         })
     }
 
+    /// One entry is one record. An entry written here under another record than `h`'s has two, and the smaller id's is the one
+    /// every machine follows. `Err` is what the take comes to when `h`'s is the larger: it is not taken, but the ids it names
+    /// are learned, so a link made from it opens the entry. Otherwise the answer is this machine's own larger record, to be
+    /// left for `h`'s, if it has one.
+    fn followed(&self, h: &Header, old: &VaultRow, ids: &[String]) -> Result<Result<Option<(String, String)>, Effect>, String> {
+        let store = self.store;
+        let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)?.filter(|(_, mine)| *mine != h.record) else { return Ok(Ok(None)) };
+        if h.record < mine {
+            return Ok(Ok(Some((vault, mine))));
+        }
+        let local = links_of(store, &old.id)?;
+        let settled = sync_links::settle(store, &old.id, &local, ids);
+        if settled != local {
+            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
+        }
+        // A grant that came naming one of the ids just learned has its entry now.
+        self.apply_waiting(&old.id, &h.collection)?;
+        Ok(Err(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())))
+    }
+
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
         let _writing = super::write_lock();
@@ -425,25 +469,13 @@ impl Taker<'_> {
         if let Some(stop) = existing.as_ref().filter(|r| r.vault_id != local_vault).map(|old| self.moves_in(old, h)).transpose()?.flatten() {
             return Ok(Some(stop));
         }
-        // One entry is one record. An entry that is written under another record than this one has two: the smaller id's is
-        // the one every machine follows, so the larger's is not taken (it names the entry's ids, so a link made from it
-        // opens it), and this machine's own larger one is left for the smaller (below).
-        let mut adopting: Option<(String, String)> = None;
-        if let Some(old) = &existing {
-            if let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)? {
-                if mine != h.record {
-                    if h.record > mine {
-                        let local = links_of(store, &old.id)?;
-                        let settled = sync_links::settle(store, &old.id, &local, &ids);
-                        if settled != local {
-                            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
-                        }
-                        return Ok(Some(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())));
-                    }
-                    adopting = Some((vault, mine));
-                }
-            }
-        }
+        let adopting = match &existing {
+            Some(old) => match self.followed(h, old, &ids)? {
+                Ok(adopting) => adopting,
+                Err(stop) => return Ok(Some(stop)),
+            },
+            None => None,
+        };
         let entry_id = existing.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |r| r.id.clone());
         // The ids: the record's own, then the ones the sender says the entry has. A new entry takes the record's as its own.
         let local = if existing.is_some() { links_of(store, &entry_id)? } else { Links::default() };
@@ -475,6 +507,10 @@ impl Taker<'_> {
             }
             // A change that follows on: the value it replaces is kept for 7 days, if it differs.
             (Some(old), None) => {
+                // Tags a conflict added here, that no record says yet, are not dropped by a change made without them.
+                if sync_capture::resend_owed(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &old.id)? {
+                    row.tags = tags_json(&sync_merge::union_tags(&body.tags, &tags_of(old)));
+                }
                 let same = seal::open(self.key, &old.id, &old.sealed).is_ok_and(|p| p.0 == body.parts);
                 if !same {
                     kept.push(version(&old.id, old.created_at, old.sealed.clone(), PREVIOUS.to_string(), machine, now_ms));
@@ -618,8 +654,11 @@ impl Taker<'_> {
         // One try, as in `current`: an entry changed here since it was read is not written over.
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
         let mut next = row.clone();
+        let mut tags_added = false;
         if let Some(theirs) = &theirs {
-            next.tags = tags_json(&sync_merge::union_tags(&tags_of(&row), theirs));
+            let mine = tags_of(&row);
+            tags_added = theirs.iter().any(|t| !mine.contains(t));
+            next.tags = tags_json(&sync_merge::union_tags(&mine, theirs));
         }
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
@@ -632,7 +671,18 @@ impl Taker<'_> {
         if !unsent {
             sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
         }
+        // A machine that took this record before the one that won merged no tags from it. The winner's author sends them,
+        // and only it, so that two machines do not write the same change apart from each other.
+        if tags_added && self.wrote_current(h)? {
+            sync_capture::owe_resend(self.store, &id)?;
+        }
         Ok(Effect::Wrote { entry: id })
+    }
+
+    /// Whether the current state of `h`'s record is another version than `h`, one this machine wrote.
+    fn wrote_current(&self, h: &Header) -> Result<bool, String> {
+        let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
+        Ok(current.is_some_and(|c| c.header.version != h.version && c.header.version.machine == self.machine))
     }
 }
 

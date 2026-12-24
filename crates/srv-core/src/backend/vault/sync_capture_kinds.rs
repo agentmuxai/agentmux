@@ -23,7 +23,8 @@ use zeroize::Zeroizing;
 
 use super::sync_activity::{self, ActivityBody};
 use super::sync_capture::{sealer, tombstone};
-use super::sync_grant::GrantBody;
+use super::sync_grant::{self, GrantBody};
+use super::sync_store::links_of;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultActivityRow, VaultRow};
 use crate::backend::user_sync::log::{self, Signer};
@@ -34,6 +35,15 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_sync_vault_lines_sent (
         vault TEXT PRIMARY KEY,
         seq   INTEGER NOT NULL
+    );
+    -- Entries deleted here whose record a capture has ended: a delete writes its own line after it takes the entry, so that
+    -- line can come after the capture, and still has to go.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_gone (
+        vault    TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        record   TEXT NOT NULL,
+        at       INTEGER NOT NULL,
+        PRIMARY KEY (vault, entry_id)
     );
     -- The grants written, and what they were written for: a grant is written again only when one of these changed.
     CREATE TABLE IF NOT EXISTS db_sync_vault_grants_seen (
@@ -98,7 +108,35 @@ pub(super) fn waiting_for(store: &Store, vault: &str, links: &[String]) -> Resul
 /// What a capture reads from the store before it takes the connection.
 pub(super) struct Reads {
     lines: Vec<VaultActivityRow>,
-    grants: Vec<(String, String, i64)>,
+    grants: Vec<Grant>,
+}
+
+/// A grant as the store holds it, with when its entry was made: the grant is that entry's, and not one made later under the
+/// same id.
+struct Grant {
+    entry_id: String,
+    origin: String,
+    granted_at: i64,
+    entry_created_at: i64,
+    /// The id this grant's record has under each of its entry's link ids.
+    records: Vec<String>,
+}
+
+/// Every grant with its entry, read in one step, so that an entry deleted and made again while a capture reads is never
+/// given the grant of the one before it.
+fn grants(store: &Store) -> Result<Vec<Grant>, String> {
+    let mut grants: Vec<Grant> = {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn
+            .prepare("SELECT g.entry_id, g.origin, g.granted_at, e.created_at FROM db_vault_grants g JOIN db_vault_entries e ON e.id = g.entry_id ORDER BY g.entry_id, g.origin")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok(Grant { entry_id: r.get(0)?, origin: r.get(1)?, granted_at: r.get(2)?, entry_created_at: r.get(3)?, records: Vec::new() })).map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    for grant in &mut grants {
+        grant.records = links_of(store, &grant.entry_id)?.ids().iter().map(|id| sync_grant::record_id(id, &grant.origin)).collect();
+    }
+    Ok(grants)
 }
 
 /// What [`write`] did.
@@ -115,7 +153,7 @@ pub(super) fn read(store: &Store, vault_id: &str) -> Result<Reads, String> {
         let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT seq FROM db_sync_vault_lines_sent WHERE vault = ?1", params![vault_id], |r| r.get::<_, i64>(0)).unwrap_or(0)
     };
-    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: store.vault_grant_rows().map_err(|e| e.to_string())? })
+    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)? })
 }
 
 /// Writes the lines and grants of `vault_id`. `rows` are its entries that are captured, and `records` the record each is
@@ -131,13 +169,27 @@ pub(super) fn write(conn: &Connection, signer: &mut Signer, vault_id: &str, ring
     Ok(out)
 }
 
+/// How long after a capture ends a deleted entry's record its lines are still looked for. A delete's line follows the delete
+/// at once; this is far more than that.
+const GONE_FOR_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Remembers the record of `entry_id`, deleted here, whose record is being ended.
+pub(super) fn note_gone(conn: &Connection, vault_id: &str, entry_id: &str, record: &str, now_ms: i64) -> Result<(), String> {
+    conn.execute("DELETE FROM db_sync_vault_gone WHERE at < ?1", params![now_ms - GONE_FOR_MS]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO db_sync_vault_gone (vault, entry_id, record, at) VALUES (?1, ?2, ?3, ?4)", params![vault_id, entry_id, record, now_ms]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// The entries whose lines go to `vault_id`, each with its record: the ones captured now, and the ones it has written that are
 /// gone since (their last lines, the delete's included, are still to go). An entry that still exists is not one of the second
 /// kind: one that moved to another Vault, or stays on this machine, has its lines go where it is, not here.
 fn entries_of(conn: &Connection, vault_id: &str, records: &HashMap<String, String>) -> Result<HashMap<String, String>, String> {
     let mut ids = records.clone();
     let mut stmt = conn
-        .prepare("SELECT entry_id, record FROM db_sync_vault_seen s WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id)")
+        .prepare(
+            "SELECT entry_id, record FROM db_sync_vault_seen s WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id) \
+             UNION ALL SELECT entry_id, record FROM db_sync_vault_gone g WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = g.entry_id)",
+        )
         .map_err(|e| e.to_string())?;
     let seen = stmt.query_map(params![vault_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
     for pair in seen {
@@ -191,14 +243,17 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
     let seen = seen_grants(conn, vault_id)?;
     let (mut written, mut ended) = (0, 0);
     let mut current = HashSet::new();
-    for (entry_id, origin, granted_at) in &reads.grants {
+    // Every id a current grant's record can have.
+    let mut held: HashSet<&str> = HashSet::new();
+    for Grant { entry_id, origin, granted_at, entry_created_at, records: ids } in &reads.grants {
         let (Some(&created_at), Some(entry_record)) = (captured.get(entry_id.as_str()), records.get(entry_id)) else { continue };
-        if !is_site(origin) {
+        if !is_site(origin) || *entry_created_at != created_at {
             continue;
         }
         let body = GrantBody::new(entry_record, origin, *granted_at, created_at);
         let record = body.record_id();
         current.insert(record.clone());
+        held.extend(ids.iter().map(String::as_str));
         if seen.iter().any(|s| s.record == record && s.granted_at == *granted_at && s.entry_created_at == created_at) {
             continue;
         }
@@ -214,6 +269,11 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
     for s in seen.iter().filter(|s| !current.contains(&s.record)) {
         // An entry that is only no longer kept here (its profile is gone) keeps its grants for the other machines.
         if here.contains(s.entry_id.as_str()) && !captured.contains_key(s.entry_id.as_str()) {
+            continue;
+        }
+        // A current grant's record under another of its entry's ids (the entry moved to a smaller one). A machine that takes
+        // the end of a grant's record ends the grant under any of those ids, so this one is ended only when the grant is.
+        if held.contains(s.record.as_str()) {
             continue;
         }
         if tombstone(conn, signer, vault_id, &s.record, now_ms)? {
