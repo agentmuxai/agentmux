@@ -59,6 +59,7 @@ pub mod jsonl;
 pub mod parse;
 pub mod query;
 pub mod reconcile_steps;
+pub mod replay;
 pub mod scan;
 pub mod types;
 

@@ -44,6 +44,8 @@ struct SubagentMeta {
     /// The Agent tool's `description`: the parent model's own 3–5 word summary
     /// of the task. Absent for workflow members.
     description: Option<String>,
+    /// Written `true` by newer CLIs when the subagent ends. Any other value, or none, says nothing.
+    finished: Option<serde_json::Value>,
 }
 
 fn read_meta(subagent_jsonl: &Path) -> Option<SubagentMeta> {
@@ -58,6 +60,13 @@ fn read_meta(subagent_jsonl: &Path) -> Option<SubagentMeta> {
 /// conservative behaviour rather than erroring.
 pub(super) fn tool_use_id_for(subagent_jsonl: &Path) -> Option<String> {
     read_meta(subagent_jsonl)?.tool_use_id
+}
+
+/// The sidecar's `tool_use_id`, and whether it says the subagent finished: one read for a replayed one.
+pub(super) fn id_and_finished_for(subagent_jsonl: &Path) -> (Option<String>, bool) {
+    read_meta(subagent_jsonl).map_or((None, false), |m| {
+        (m.tool_use_id, m.finished == Some(serde_json::Value::Bool(true)))
+    })
 }
 
 /// The subagent's display name from the parent's description of its task, read

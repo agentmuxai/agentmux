@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::completion;
 use super::parse::file_mtime;
+use super::replay::ReplayEvidence;
 use super::types::*;
 use super::SubagentWatcher;
 
@@ -131,7 +132,9 @@ impl SubagentWatcher {
                     dir = %subagents_dir.display(),
                     "backfilling session subagents on pane (re)open"
                 );
-                self.scan_subagents_dir(parent_agent, parent_block_id, &subagents_dir);
+                let mut replay = ReplayEvidence::of(parent_block_id);
+                self.scan_subagents_dir(parent_agent, parent_block_id, &subagents_dir, &mut replay);
+                self.finish_replay(parent_block_id, session_id, replay);
                 self.reconcile_stale_subagents(parent_block_id, session_id);
                 return; // session ids are unique — no need to keep scanning
             }
@@ -329,7 +332,7 @@ impl SubagentWatcher {
     /// still show up via `list_active`'s normal file-count telemetry if
     /// something later reads them directly — this only bounds the *push*
     /// (broadcast) side of a cold backfill.
-    fn scan_subagents_dir(&self, parent_agent: &str, parent_block_id: &str, dir: &Path) {
+    fn scan_subagents_dir(&self, parent_agent: &str, parent_block_id: &str, dir: &Path, replay: &mut ReplayEvidence) {
         let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
 
         if let Ok(files) = std::fs::read_dir(dir) {
@@ -383,13 +386,17 @@ impl SubagentWatcher {
             );
         }
         for (_, path) in candidates.into_iter().take(BACKFILL_MAX_FILES) {
-            // live=false: this is a cold-backfill replay (pane reopen / srv
-            // restart), not a genuinely-live spawn — must never trigger eager
-            // Haiku naming (see process_jsonl_change's `live` param doc).
-            self.process_jsonl_change(parent_agent, parent_block_id, &path, false);
+            // A cold-backfill replay (pane reopen / srv restart), not a genuinely-live
+            // spawn — must never trigger eager Haiku naming (see
+            // process_jsonl_change's `live` param doc).
+            self.apply_jsonl_change(parent_agent, parent_block_id, &path, Some(&mut *replay));
         }
         for path in journals {
             self.process_journal_change(parent_agent, parent_block_id, &path);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod replay_tests;

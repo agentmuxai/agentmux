@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::parse::*;
+use super::replay::ReplayEvidence;
 use super::types::*;
 use super::SubagentWatcher;
 
@@ -33,14 +34,39 @@ impl SubagentWatcher {
     /// docs/retro/retro-subagent-backfill-storm-oom-2026-07-17.md, just for
     /// Haiku spend instead of WS events.
     pub(super) fn process_jsonl_change(&self, parent_agent: &str, parent_block_id: &str, jsonl_path: &Path, live: bool) {
-        let Some(change) = steps::Change::of(parent_agent, parent_block_id, jsonl_path, live) else {
+        if live {
+            self.apply_jsonl_change(parent_agent, parent_block_id, jsonl_path, None);
+            return;
+        }
+        let mut replay = ReplayEvidence::of(parent_block_id);
+        self.apply_jsonl_change(parent_agent, parent_block_id, jsonl_path, Some(&mut replay));
+        if !replay.abandoned_ids.is_empty() {
+            self.broadcast_subagents_abandoned(parent_block_id, &replay.abandoned_ids);
+        }
+    }
+
+    /// [`Self::process_jsonl_change`] for one file of a pass: `replay` is the pass's evidence, `None` when
+    /// the change is live.
+    pub(super) fn apply_jsonl_change(
+        &self,
+        parent_agent: &str,
+        parent_block_id: &str,
+        jsonl_path: &Path,
+        replay: Option<&mut ReplayEvidence>,
+    ) {
+        let Some(change) = steps::Change::of(parent_agent, parent_block_id, jsonl_path, replay.is_none()) else {
             return;
         };
         let Some((new_events, new_offset, meta)) = self.read_new_lines(&change, jsonl_path) else {
             return;
         };
+        // Read before the lock, like the lines above.
+        let replay = replay.map(|evidence| {
+            let proof = evidence.proof_for(jsonl_path);
+            (evidence, proof)
+        });
         // Mutex released here — broadcast outside the lock
-        let (is_new, info_snapshot, completed) = match self.record_change(&change, jsonl_path, &new_events, new_offset, meta) {
+        let (is_new, info_snapshot, completed) = match self.record_change(&change, jsonl_path, &new_events, new_offset, meta, replay) {
             steps::Recorded::Quiet { id_learned, name_learned } => {
                 self.announce_learned(&change, id_learned, name_learned);
                 return;
