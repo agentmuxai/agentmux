@@ -310,7 +310,7 @@ class TermViewModel {
         this.unregisterCommands = registerPaneCommandRunner(
             blockId,
             (command) => (command === "term:paste" ? this.agentPaste() : this.runTermCommand(command)),
-            async (command) => (command === "term:paste" ? this.pasteRefusal() : undefined)
+            async (command) => (command === "term:paste" ? this.pasteKeyRefusal() : undefined)
         );
     }
 
@@ -454,10 +454,21 @@ class TermViewModel {
             : undefined;
     }
 
+    /** Why an agent may not press the paste key: the key pastes as the person's does, into every terminal. */
+    async pasteKeyRefusal(): Promise<string | undefined> {
+        if (this.termRef.current?.multiInputCallback) {
+            return "multi-input is on, so the paste key would paste into every terminal; UI's command action with term:paste pastes into this one only";
+        }
+        return this.pasteRefusal();
+    }
+
     async agentPaste(): Promise<RunResult> {
         const why = await this.pasteRefusal();
         if (why) return { ran: false, reason: `term:paste: ${why}` };
-        return this.runTermCommand("term:paste") ? { ran: true } : { ran: false, reason: "term:paste didn't apply" };
+        clipboardReadText()
+            .then((text) => this.termRef.current?.pasteHere(text))
+            .catch((e) => console.log("clipboard read failed", e));
+        return { ran: true };
     }
 
     /** The terminal's own commands, run by its keys and by MuxAPI's RunCommand. */

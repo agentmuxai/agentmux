@@ -25,6 +25,7 @@ function multiInputPane() {
         terminal: {
             cols: 80,
             buffer: { active: { cursorX: 0 } },
+            modes: { bracketedPasteMode: true },
             paste: (text: string) => wrap.handleTermData(`\x1b[200~${text.replace(/\n/g, "\r")}\x1b[201~`),
         },
     });
@@ -35,11 +36,25 @@ function multiInputPane() {
 const bytes = "\x1b[200~one\rtwo\x1b[201~";
 
 describe("a paste with multi-input on", () => {
-    it("by the paste key or an agent reaches the other terminals as the focused one got it", async () => {
+    it("by the paste key reaches the other terminals as the focused one got it", async () => {
         const { model, focused, others } = multiInputPane();
         model.runTermCommand("term:paste");
         await vi.waitFor(() => expect(focused).toEqual([bytes]));
         expect(others).toEqual([bytes]);
+    });
+
+    it("by an agent reaches the terminal it named and no other", async () => {
+        const { model, focused, others } = multiInputPane();
+        expect(await model.agentPaste()).toEqual({ ran: true });
+        await vi.waitFor(() => expect(focused).toEqual([bytes]));
+        expect(others).toEqual([]);
+    });
+
+    it("by an agent pressing the paste key is refused, as the key would reach every terminal", async () => {
+        const { wrap, model } = multiInputPane();
+        expect(await model.pasteKeyRefusal()).toMatch(/multi-input is on/);
+        wrap.multiInputCallback = null;
+        expect(await model.pasteKeyRefusal()).toBeUndefined();
     });
 
     it("from the menu does too", () => {
