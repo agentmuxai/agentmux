@@ -766,12 +766,16 @@ mod tests {
         }
     }
 
+    /// Each folder an upgrade copies, and whether the two versions then share its files. Written out here, so that a
+    /// folder that drops out of the lists above fails these tests.
+    const EXPECTED_COPIES: [(&str, bool); 4] = [("move-in", false), ("retired-agents", true), ("agy-keys", false), ("audit/signin-shots", true)];
+
     #[test]
     fn what_a_version_keeps_in_its_data_folders_goes_to_the_next_one() {
         let root = tempfile::tempdir().unwrap();
         let _prev = seed(root.path(), "0.59.26", "previous");
         let old = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
-        for dir in DATA_ROOT_COPIED_DIRS {
+        for (dir, _) in EXPECTED_COPIES {
             std::fs::create_dir_all(old.join(dir).join("nested")).unwrap();
             std::fs::write(old.join(dir).join("nested").join("kept.json"), dir).unwrap();
         }
@@ -779,7 +783,7 @@ mod tests {
 
         assert!(from_previous_version(&new, "0.59.27").is_some());
 
-        for dir in DATA_ROOT_COPIED_DIRS {
+        for (dir, _) in EXPECTED_COPIES {
             let kept = new.parent().unwrap().join(dir).join("nested").join("kept.json");
             assert_eq!(std::fs::read_to_string(&kept).unwrap(), dir, "{dir}");
         }
@@ -790,17 +794,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let _prev = seed(root.path(), "0.59.26", "previous");
         let old = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
-        for dir in DATA_ROOT_COPIED_DIRS {
+        for (dir, _) in EXPECTED_COPIES {
             std::fs::create_dir_all(old.join(dir)).unwrap();
             std::fs::write(old.join(dir).join("kept"), "as it was").unwrap();
         }
         let new = db_dir(root.path(), "0.59.27");
         assert!(from_previous_version(&new, "0.59.27").is_some());
 
-        for dir in DATA_ROOT_COPIED_DIRS {
+        for (dir, shared) in EXPECTED_COPIES {
             // Written in place, which no code does to the write-once folders: it shows which files are one and the same.
             std::fs::write(new.parent().unwrap().join(dir).join("kept"), "written over").unwrap();
-            let expected = if WRITE_ONCE_DIRS.contains(&dir) { "written over" } else { "as it was" };
+            let expected = if shared { "written over" } else { "as it was" };
             assert_eq!(std::fs::read_to_string(old.join(dir).join("kept")).unwrap(), expected, "{dir}");
         }
     }
