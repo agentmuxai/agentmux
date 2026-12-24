@@ -32,6 +32,7 @@ import { ClientService, WorkspaceService } from "@/app/store/services";
 import { LayoutTreeActionType, newLayoutNode, setActiveBlockInStack, type LayoutTreeInsertNodeAction } from "@/layout/index";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
+import { unmaximizeToShow } from "@/layout/lib/layoutRestoreCover";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { LayoutNode } from "@/layout/lib/types";
 import { withoutTrail } from "@/app/store/trail-hooks";
@@ -125,7 +126,7 @@ export function showBlockInPane(model: LayoutModel, node: LayoutNode, blockId: s
     // Another pane magnified would keep the target hidden behind it. A plain
     // toggle requests node focus once committed; this one must not.
     const magnified = model.magnifiedNodeId;
-    if (magnified && magnified !== node.id) model.magnifyNodeToggle(magnified, true, false);
+    if (magnified && magnified !== node.id) unmaximizeToShow(model, magnified);
 
     // A no-op for a single-block pane or the already-active tab.
     setActiveBlockInStack(model, node.id, blockId);

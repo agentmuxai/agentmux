@@ -24,11 +24,14 @@ export type ErrorName =
     | "internal"
     | "error";
 
-/** An error answer from AgentMux. */
+/** An error answer from AgentMux: what a call rejects with when it is refused or fails. Tell the cases apart by `name`.
+ *  Any call can reject with `limit_exceeded` (`inFlight`: 64 calls of this pane wait for their answer), `not_ready` (the
+ *  pane has closed) and `internal` (AgentMux failed; `message` says how). */
 export declare class AgentMuxError extends Error {
     readonly code: number;
     readonly name: ErrorName;
-    /** e.g. `{ permission: "storage" }` for `permission_denied`. */
+    /** `{ permission: "storage" }` for `permission_denied`: what `widget.json` doesn't list. `{ limit: "files" }` for
+     *  `limit_exceeded`: which limit. */
     readonly data: Record<string, unknown> | null;
 }
 
@@ -172,20 +175,25 @@ export interface AgentMux {
     call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
     meta: {
         get(): Promise<Record<string, unknown>>;
-        /** A `null` value deletes the key. At most 64 KB per pane. */
+        /** A `null` value deletes the key. At most 64 KB per pane: more rejects with `limit_exceeded` (`meta`) and changes
+         *  nothing. */
         set(patch: Record<string, unknown>): Promise<void>;
     };
     ui: {
+        /** At most 200 characters, else `invalid_params`. */
         setTitle(text: string, icon?: string): Promise<void>;
-        /** Up to 4. A click comes back as the `action` event. */
+        /** Up to 4, else `invalid_params`. A click comes back as the `action` event. */
         setHeaderActions(actions: HeaderAction[]): Promise<void>;
-        /** Up to 20. A click comes back as the `action` event. */
+        /** Up to 20, else `invalid_params`. A click comes back as the `action` event. */
         setContextMenu(items: MenuItem[]): Promise<void>;
+        /** At most 500 characters, else `invalid_params`. */
         toast(text: string, kind?: "info" | "success" | "warning" | "error"): Promise<void>;
-        /** Opens an http(s) link in a browser pane next to the widget. Needs `links:open`. */
+        /** Opens an http(s) link in a browser pane next to the widget. Needs `links:open`, else `permission_denied`.
+         *  Another kind of address is `invalid_params`. */
         openUrl(url: string): Promise<void>;
         /** Updates one of the widget's status bar items while this pane is
-         *  open; with no look, the manifest's is shown again. */
+         *  open; with no look, the manifest's is shown again. An item the manifest
+         *  doesn't declare is `not_found`. */
         setStatusItem(id: string, look?: StatusItemLook): Promise<void>;
     };
     theme: { get(): Promise<Theme> };
@@ -202,7 +210,8 @@ export interface AgentMux {
          *  For an own view, `meta` becomes that pane's widget meta (what `meta.get` reads there).
          *  Another view gets only its section (`{ "swarm:section": "broadcast" }`; also `vault:`,
          *  `connectors:`, `memory:` and `settings:section`) or, for `browser`, an http(s) `url`;
-         *  every other key is dropped. */
+         *  every other key is dropped.
+         *  Another view without `panes` is `permission_denied`; over 64 KB of `meta` is `limit_exceeded` (`meta`). */
         open<V extends string>(
             // A sectioned pane's own name takes the typed overload above, so its sections are checked.
             view: V & (V extends keyof PaneSections ? never : unknown),
@@ -210,34 +219,58 @@ export interface AgentMux {
             split?: "right" | "down" | "tab"
         ): Promise<{ pane: string }>;
     };
-    /** Needs `storage`. Per package, at most 5 MB, values up to 1 MB. */
+    /** Needs `storage`, else `permission_denied`. Per package, at most 5 MB, values up to 1 MB. A key is 1 to 256 bytes,
+     *  else `invalid_params`. */
     storage: {
+        /** `null` when there is no such key. */
         get<T = unknown>(key: string): Promise<T | null>;
+        /** Over a limit it rejects with `limit_exceeded` (`storageValue`: this value; `storage`: the package's 5 MB) and keeps
+         *  what was stored. */
         set(key: string, value: unknown): Promise<void>;
+        /** Resolves also when there is no such key. */
         delete(key: string): Promise<void>;
         list(prefix?: string): Promise<string[]>;
     };
-    /** Needs `net:<origin>` for the request's origin. */
-    net: { fetch(url: string, init?: FetchInit): Promise<FetchResult> };
-    /** Needs `files`. */
+    net: {
+        /** Needs `net:<origin>` for the request's origin, else `permission_denied`. An address that isn't absolute is
+         *  `invalid_params`. An error status (404, 500) resolves, with `ok: false`. No response is `network_error`: no such
+         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A response body over
+         *  10 MB is `limit_exceeded` (`responseBody`); a request over 5 MB (about 3.7 MB of binary body, sent as base64) is
+         *  `internal`. */
+        fetch(url: string, init?: FetchInit): Promise<FetchResult>;
+    };
+    /** Needs `files`, else `permission_denied`. Both open a dialog only from a user's click, else they reject with
+     *  `unavailable`. They answer Cancel differently. */
     files: {
+        /** Rejects with `cancelled` when the user cancels the dialog: a choice, not an error to show. Files over 25 MB in all
+         *  are `limit_exceeded` (`files`), once the user has picked them. */
         pick(opts?: { accept?: string[]; multiple?: boolean }): Promise<PickedFile[]>;
+        /** Resolves to `false` when the user cancels the dialog. Where there is no save dialog the file is downloaded, and the
+         *  answer is always `true`. Over 25 MB is `limit_exceeded` (`files`), before any dialog. */
         save(name: string, data: string | Uint8Array, type?: string): Promise<boolean>;
     };
-    /** Needs `clipboard:write`. */
-    clipboard: { writeText(text: string): Promise<void> };
+    clipboard: {
+        /** Needs `clipboard:write`, else `permission_denied`. Over 1,048,576 characters is `limit_exceeded`
+         *  (`clipboard`). */
+        writeText(text: string): Promise<void>;
+    };
     agents: {
-        /** Needs `agents:read`. */
+        /** Needs `agents:read`, else `permission_denied`. */
         list(): Promise<AgentInfo[]>;
-        /** Needs `agents:send`. Returns the message id. */
+        /** Needs `agents:send`, else `permission_denied`. Returns the message id. An agent that isn't running on this computer
+         *  is `not_found`. Over 8 KB, or over 10 messages a minute from all the widget's panes, is `limit_exceeded`
+         *  (`message`, `rate`). */
         send(agent: string, text: string): Promise<string>;
     };
     tasks: {
-        /** Needs `tasks:read`. The Kanban's unfinished tasks and those finished in the last 7 days. */
+        /** Needs `tasks:read`, else `permission_denied`. The Kanban's unfinished tasks and those finished in the last 7 days;
+         *  of more than 500, the 500 changed last, with no error. */
         list(): Promise<TaskInfo[]>;
     };
 }
 
+/** Rejects with a plain `Error`, not an `AgentMuxError`, when the page isn't inside AgentMux or AgentMux doesn't connect
+ *  within `timeoutMs` (default 10 000). */
 export declare function connect(options?: { applyTheme?: boolean; timeoutMs?: number }): Promise<AgentMux>;
 
 export declare function useVisibility(am: AgentMux, handlers?: { onActive?: () => void; onDormant?: () => void }): () => void;

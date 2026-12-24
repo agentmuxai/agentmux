@@ -19,6 +19,7 @@ import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
+import { rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
 import {
     AgentDocumentCommand,
@@ -362,17 +363,18 @@ function onSessionEnd(
 }
 
 function onHistoryLoaded(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryLoaded">,
     nowMs: number,
 ): ReducerResult {
     if (command.nodes.length === 0) {
-        return { state, events: [] };
+        return { state: before, events: [] };
     }
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
     let duplicates = 0;
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) {
             duplicates++;
             continue;
@@ -419,7 +421,7 @@ function onHistoryLoaded(
     // canceled. Tools are still scrubbed by status field.
     // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
     const scrubResult = scrubOrphanedInProgress(fresh, nowMs, {
-        hasContentAfter: state.nodes.length > 0,
+        hasContentAfter: before.nodes.length > 0,
     });
     const scrubbed = scrubResult ? scrubResult.nodes : fresh;
     // Planned against the whole document, as a pass would: a background
@@ -459,10 +461,11 @@ function onHistoryLoaded(
 }
 
 function onHistoryRestored(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryRestored">,
     nowMs: number,
 ): ReducerResult {
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     // Prepend snapshot nodes (older) onto whatever live-stream
     // nodes have already landed during the async snapshot read
     // window. Dedup by id so any overlap (snapshot saved 30s
@@ -476,7 +479,7 @@ function onHistoryRestored(
     // Spec docs/specs/SPEC_AGENT_PANE_STATE_PERSISTENCE_2026_05_15.md §4.5.
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) continue;
         nextIdSet.add(n.id);
         fresh.push(n);
@@ -1236,6 +1239,7 @@ function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): Do
     // answer case there is no guarantee the cancelled echo's raw status
     // happens to already equal "denied".
     const existingTool = existing as ToolNode;
+    replacement = withItsCall(existingTool, replacement);
     if (existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
         return {
             ...(replacement as ToolNode),

@@ -186,6 +186,7 @@ for (const id of ${JSON.stringify(Object.keys(LOOKS))}) {
   const cr = card.getBoundingClientRect();
   results[id] = {
     createIn: within(card.querySelector("[data-create]").getBoundingClientRect(), cr),
+    ringRoom: card.querySelector("[data-create]").getBoundingClientRect().left - card.querySelector(".factory-offer__types").getBoundingClientRect().left,
     backIn: within(card.querySelector("[data-back]").getBoundingClientRect(), cr),
     cardOverflowX: card.scrollWidth - card.clientWidth,
     boardRatio: pane.querySelector("[data-board]").getBoundingClientRect().height / pane.getBoundingClientRect().height,
@@ -253,6 +254,14 @@ describe("the factory offer inside its pane", () => {
             expect(m.backIn, `${name} Back`).toBe(true);
             expect(m.cardOverflowX, `${name} overflow`).toBeLessThanOrEqual(1);
             expect(m.boardRatio, `${name} board ratio`).toBeGreaterThanOrEqual(0.14);
+        }
+    });
+
+    it("leaves Create's focus ring room inside the list that clips it", () => {
+        if (!BROWSER) return;
+        for (const name of Object.keys(LOOKS)) {
+            // The kit's ring is 2px, set 1px out (mixins.focus-ring).
+            expect((measured as unknown as Record<string, { ringRoom: number }>)[name].ringRoom, name).toBeGreaterThanOrEqual(3);
         }
     });
 

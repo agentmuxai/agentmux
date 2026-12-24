@@ -12,11 +12,8 @@
 //!
 //! The figure is read, never added to: reading the same log twice gives the same day, so a restart or a re-read counts
 //! nothing twice. Only the numbers are read; the conversation in a log is neither kept nor shown.
-//!
-//! An agent in a container has its harness's home in its own volume, not on the host: [`container`] reads those logs.
 
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead as _, Read as _};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -30,21 +27,6 @@ use crate::backend::usage_of::{Buckets, CallKind, CallUsage, Source};
 pub const ROUTE: &str = "dsh";
 
 const DAY_MS: i64 = 86_400_000;
-
-/// The most of one session log that is decompressed, of one line that is parsed, and of the calls one log may hold. A
-/// container agent writes its own logs, so a log is not trusted to be of any size. A log is read a line at a time, so
-/// the first bound is on the work, not on memory: it is far past what a session grows to, since a log over it is not
-/// counted at all (it only grows, so today's calls are at its end).
-#[cfg(not(test))]
-const MOST_DECODED: u64 = 4 << 30;
-/// Small in tests, so that a log over it is cheap to make.
-#[cfg(test)]
-const MOST_DECODED: u64 = 32 << 20;
-const MOST_LINE: usize = 16 << 20;
-const MOST_CALLS: usize = 500_000;
-
-#[path = "dsh_spend_container.rs"]
-pub mod container;
 
 /// DeepSeek's published price for one model, in dollars per million tokens, at the peak rate. The page lists off-peak
 /// rates at half of these (`https://api-docs.deepseek.com/quick_start/pricing`).
@@ -104,21 +86,14 @@ pub struct SessionLog {
 pub fn parse_log(jsonl: &str) -> SessionLog {
     let mut log = SessionLog::default();
     for line in jsonl.lines() {
-        read_line(&mut log, line);
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        match row.get("type").and_then(|t| t.as_str()) {
+            Some("session") => log.cwd = row.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
+            Some("assistant/message") => log.calls.extend(call_of(&row)),
+            _ => {}
+        }
     }
     log
-}
-
-fn read_line(log: &mut SessionLog, line: &str) {
-    if line.len() > MOST_LINE {
-        return;
-    }
-    let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { return };
-    match row.get("type").and_then(|t| t.as_str()) {
-        Some("session") => log.cwd = row.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
-        Some("assistant/message") => log.calls.extend(call_of(&row)),
-        _ => {}
-    }
 }
 
 fn call_of(row: &serde_json::Value) -> Option<Call> {
@@ -137,7 +112,12 @@ pub fn day_of(log: &SessionLog, now_ms: i64) -> Spend {
     let day = now_ms.div_euclid(DAY_MS);
     let mut sum = Spend::default();
     for call in log.calls.iter().filter(|c| c.at_ms.div_euclid(DAY_MS) == day) {
-        add(&mut sum, &Spend { requests: 1, tokens: call.tokens.clone(), cost_usd: call.cost_usd() });
+        sum.requests += 1;
+        sum.cost_usd += call.cost_usd();
+        sum.tokens.input += call.tokens.input;
+        sum.tokens.output += call.tokens.output;
+        sum.tokens.cache_creation += call.tokens.cache_creation;
+        sum.tokens.cache_read += call.tokens.cache_read;
     }
     sum
 }
@@ -152,7 +132,7 @@ fn same_folder(a: &str, b: &str) -> bool {
     !a.is_empty() && norm(a) == norm(b)
 }
 
-/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`.
+/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`, the newest first.
 fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime, u64)> {
     let day_start = std::time::UNIX_EPOCH + std::time::Duration::from_millis((now_ms.div_euclid(DAY_MS) * DAY_MS).max(0) as u64);
     let mut found = Vec::new();
@@ -171,7 +151,38 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
             }
         }
     }
+    found.sort_by(|a, b| b.1.cmp(&a.1));
     found
+}
+
+/// The most of one log that is unpacked: a log copied out of a container is the agent's own file, and a small one can
+/// unpack to any size.
+const MAX_LOG: u64 = 256 << 20;
+
+/// The most one read of the logs unpacks in all: there can be many, each up to [`MAX_LOG`], once a minute. The newest are
+/// read first; one the total cuts short is read the next time, the newer ones being kept by then.
+const MAX_READ: u64 = 512 << 20;
+
+/// A log's bytes, unpacking no more than [`MAX_LOG`] nor than is `left` of the read's total. `None` when the total cuts it
+/// short: it is then not taken as read.
+fn decode(path: &Path, left: &mut u64) -> std::io::Result<Option<Vec<u8>>> {
+    let limit = MAX_LOG.min(*left);
+    let mut bytes = Vec::new();
+    let read = std::io::Read::read_to_end(&mut std::io::Read::take(zstd::Decoder::new(std::fs::File::open(path)?)?, limit), &mut bytes);
+    *left -= bytes.len() as u64;
+    read?;
+    if bytes.len() as u64 == limit {
+        if limit < MAX_LOG {
+            // Said once a read, by the log that used up the total: those after it have nothing left.
+            if limit > 0 {
+                tracing::warn!(path = %path.display(), "one read of the session logs reached its limit, so this log and any new ones after it are not counted yet");
+            }
+            return Ok(None);
+        }
+        // What is cut off is the newest calls.
+        tracing::warn!(path = %path.display(), "a session log is larger than is read, so its newest calls are not counted");
+    }
+    Ok(Some(bytes))
 }
 
 /// What one log read: its folder, its day and its calls, kept until the file changes.
@@ -184,120 +195,45 @@ fn seen() -> &'static Mutex<HashMap<PathBuf, Seen>> {
 
 /// One log's folder, day and calls, read again only when the file has changed. A log that cannot be read now (it is
 /// being written) keeps what was read of it before.
-fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
+fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64, left: &mut u64) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
     let day = now_ms.div_euclid(DAY_MS);
     if let Some((m, l, d, cwd, spend, calls)) = seen().lock().unwrap().get(path) {
         if *m == modified && *l == len && *d == day {
             return Some((cwd.clone(), spend.clone(), calls.clone()));
         }
     }
+    let read = decode(path, left).ok().flatten().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
     // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
     // read yesterday is not today's.
-    std::fs::File::open(path)
-        .ok()
-        .and_then(|file| keep(path, modified, len, now_ms, file).ok())
-        .or_else(|| seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())))
-}
-
-/// Why a log's bytes gave nothing.
-#[derive(Debug, PartialEq)]
-enum Unread {
-    /// Not a whole compressed stream, as one being written is not.
-    Undecodable,
-    /// Over [`MOST_DECODED`] or [`MOST_CALLS`].
-    TooLarge,
-}
-
-/// The log `packed` holds, within the bounds. It is decompressed a line at a time, so the whole is never held.
-fn decode(packed: impl std::io::Read) -> Result<SessionLog, Unread> {
-    let decoder = zstd::stream::read::Decoder::new(packed).map_err(|_| Unread::Undecodable)?;
-    let mut lines = std::io::BufReader::new(decoder.take(MOST_DECODED + 1));
-    let mut log = SessionLog::default();
-    let (mut line, mut decoded) = (Vec::new(), 0u64);
-    loop {
-        line.clear();
-        // One byte past the most a line may be, for its newline.
-        let read = (&mut lines).take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line).map_err(|_| Unread::Undecodable)?;
-        if read == 0 {
-            break;
-        }
-        decoded += read as u64;
-        let whole = line.strip_suffix(b"\n");
-        if whole.is_none() && line.len() > MOST_LINE {
-            decoded += lines.skip_until(b'\n').map_err(|_| Unread::Undecodable)? as u64;
-            continue;
-        }
-        read_line(&mut log, &String::from_utf8_lossy(whole.unwrap_or(&line)));
-        if log.calls.len() > MOST_CALLS {
-            return Err(Unread::TooLarge);
-        }
-    }
-    if decoded > MOST_DECODED {
-        return Err(Unread::TooLarge);
-    }
-    Ok(log)
-}
-
-/// Says once for each log and day that it was not read.
-fn warn_once(path: &Path, now_ms: i64, why: &str) {
-    static SAID: OnceLock<Mutex<HashSet<(PathBuf, i64)>>> = OnceLock::new();
-    if SAID.get_or_init(Default::default).lock().unwrap().insert((path.to_path_buf(), now_ms.div_euclid(DAY_MS))) {
-        tracing::warn!(path = %path.display(), why, "a DeepSeek Harness session log was not read: the day's spend may be short");
-    }
-}
-
-/// Decodes a session log and keeps what it says under `path` until the file changes. One that cannot be decoded keeps
-/// nothing, so it is read again; one that is too large keeps what was read of it before, until it changes.
-fn keep(path: &Path, modified: SystemTime, len: u64, now_ms: i64, packed: impl std::io::Read) -> Result<(Option<String>, Spend, Arc<Vec<Call>>), Unread> {
-    let day = now_ms.div_euclid(DAY_MS);
-    let (cwd, spend, calls) = match decode(packed) {
-        Ok(log) => (log.cwd.clone(), day_of(&log, now_ms), Arc::new(log.calls)),
-        Err(Unread::TooLarge) => {
-            warn_once(path, now_ms, "it is too large");
-            seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())).unwrap_or_default()
-        }
-        Err(why) => return Err(why),
-    };
-    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, cwd.clone(), spend.clone(), calls.clone()));
-    Ok((cwd, spend, calls))
-}
-
-/// One log with today's calls: where it is, its day and its calls.
-type Read = (PathBuf, Spend, Arc<Vec<Call>>);
-
-/// The logs under `dsh_home` written today that ran in `cwd`.
-fn host_reads(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<Read> {
-    logs_touched_today(dsh_home, now_ms)
-        .into_iter()
-        .filter_map(|(path, modified, len)| {
-            let (log_cwd, spend, calls) = read_one(&path, modified, len, now_ms)?;
-            log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)).then_some((path, spend, calls))
-        })
-        .collect()
-}
-
-/// Adds the day `more` to `sum`.
-pub fn add(sum: &mut Spend, more: &Spend) {
-    sum.requests = sum.requests.saturating_add(more.requests);
-    sum.cost_usd += more.cost_usd;
-    sum.tokens.input = sum.tokens.input.saturating_add(more.tokens.input);
-    sum.tokens.output = sum.tokens.output.saturating_add(more.tokens.output);
-    sum.tokens.cache_creation = sum.tokens.cache_creation.saturating_add(more.tokens.cache_creation);
-    sum.tokens.cache_read = sum.tokens.cache_read.saturating_add(more.tokens.cache_read);
-}
-
-fn total(reads: &[Read]) -> Spend {
-    let mut sum = Spend::default();
-    for (_, spend, _) in reads {
-        add(&mut sum, spend);
-    }
-    sum
+    let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())) };
+    let spend = day_of(&log, now_ms);
+    let calls = Arc::new(log.calls);
+    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, log.cwd.clone(), spend.clone(), calls.clone()));
+    Some((log.cwd, spend, calls))
 }
 
 /// What the agent whose working folder is `cwd` has used today: every call of every session log under `dsh_home` that ran
 /// in that folder.
 pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
-    total(&host_reads(dsh_home, cwd, now_ms))
+    today_within(dsh_home, cwd, now_ms, MAX_READ)
+}
+
+/// [`today`], unpacking no more than `left` bytes of logs.
+fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64) -> Spend {
+    let mut sum = Spend::default();
+    for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
+        let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
+            continue;
+        }
+        sum.requests += spend.requests;
+        sum.cost_usd += spend.cost_usd;
+        sum.tokens.input += spend.tokens.input;
+        sum.tokens.output += spend.tokens.output;
+        sum.tokens.cache_creation += spend.tokens.cache_creation;
+        sum.tokens.cache_read += spend.tokens.cache_read;
+    }
+    sum
 }
 
 /// What the call counts as for the per-task token ledger: the harness's four counts, in the ledger's buckets. The
@@ -326,14 +262,14 @@ fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
 /// the log, which only grows, so a restart (which forgets what was handed out) counts nothing twice: the ledger keeps each
 /// id it counted. Earlier days are not read: the tally starts the day the reader does.
 pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
-    gained(host_reads(dsh_home, cwd, now_ms), now_ms)
-}
-
-/// The calls of today each of these logs has gained since it was last asked.
-fn gained(reads: Vec<Read>, now_ms: i64) -> Vec<FoundCall> {
     let day = now_ms.div_euclid(DAY_MS);
     let mut found = Vec::new();
-    for (path, _, calls) in reads {
+    let mut left = MAX_READ;
+    for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
+        let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
+            continue;
+        }
         // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
         let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let from = {

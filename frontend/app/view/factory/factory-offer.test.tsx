@@ -50,6 +50,7 @@ vi.mock("@/app/store/palette-open-pane", () => ({
 
 import {
     FACTORY_DOCS_URL,
+    factoryBeingMade,
     factoryOfferDismissRecord,
     factoryOfferReachVisible,
     factoryOfferRecord,
@@ -294,6 +295,20 @@ describe("looking at a template", () => {
         press(rows(view.container)[0]);
         const purpose = view.container.querySelector(".factory-look__text");
         expect(purpose?.nextElementSibling?.classList.contains("factory-look__makes")).toBe(true);
+    });
+
+    it("counts a factory as being made until its pane is there", async () => {
+        let opened: () => void = () => {};
+        h.openPane.mockImplementationOnce(() => new Promise<void>((resolve) => (opened = resolve)));
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        h.now += MAKE_GUARD_MS;
+        expect(factoryBeingMade()).toBe(false);
+        press(buttonNamed(view.container, "Create this factory"));
+        await vi.waitFor(() => expect(h.openPane).toHaveBeenCalled());
+        expect(factoryBeingMade()).toBe(true);
+        opened();
+        await vi.waitFor(() => expect(factoryBeingMade()).toBe(false));
     });
 
     it("leaves nothing behind on Escape", async () => {
