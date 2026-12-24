@@ -297,6 +297,7 @@ found more ways to answer confidently and wrongly.
 | The MCP parsed the body before the status (a non-JSON error lost its status) and reported every non-timeout transport failure as "error sending request" (#3473) | one helper, `srv_get_json`: status first, srv's own message kept, refused connection / timeout / 401 / 503 told apart |
 | Only the first argument of a tool call was searched, cut to 100 characters; the keys come sorted, so for `Message` that was `action`, and a search for who it went to found nothing and said `complete: true` | every argument is searched, whole, as text; the snippet is cut around the match; a value AgentMux holds secret is neither shown nor found, in a tool call or in a message |
 | Only Claude Code's conversations are read, yet an agent on another harness got `complete: true` too | the harnesses the agent runs or ran on in the window (its own row and the segment log) that aren't read are listed in `harnesses_not_read`, and the answer is incomplete (`harness_not_read`). The first message of a fresh session names `search_history` only on a harness it reads |
+| An answer that could not read every text could still say `complete: true` | it is incomplete (`texts_not_read`), whatever was asked and found, and `hint` says to ask again |
 
 Still open after §8: attribution by the agent's UID-keyed record rather than
 account links + working directory (§9), adapters for the other harnesses,

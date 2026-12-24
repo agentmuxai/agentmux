@@ -9,6 +9,7 @@ pub mod index;
 pub mod agent_sessions;
 pub mod record;
 mod snippet;
+mod texts_read;
 pub mod typed;
 
 use std::sync::Arc;
@@ -633,7 +634,7 @@ impl HistoryService {
             .collect();
         in_window.sort_by(|a, b| b.meta.modified_at.cmp(&a.meta.modified_at));
 
-        let mut outcome = index::search_candidates(&in_window, opts, &|c| self.load(c));
+        let mut outcome = texts_read::search(&in_window, opts, &|c| self.load(c));
         outcome.ledger_sessions = in_ledger.len() as u32;
         outcome.record_only_sessions = record_only;
         outcome.inferred_sessions_excluded = inferred_excluded;
@@ -651,8 +652,7 @@ impl HistoryService {
         match &candidate.source {
             index::Source::Transcript => self.index.get_full(&candidate.meta.session_id),
             index::Source::Record(session) if session.ranges.is_empty() => Err(HistoryError::Other(
-                "in the agent's segment log, but neither a provider transcript nor AgentMux's record holds it"
-                    .into(),
+                "in the agent's segment log, but neither a provider transcript nor AgentMux's record holds it".into(),
             )),
             index::Source::Record(session) => {
                 let (messages, skipped_records) = self.records.read(session)?;

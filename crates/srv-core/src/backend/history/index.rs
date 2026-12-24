@@ -145,7 +145,7 @@ pub struct HistorySearchOutcome {
     /// says why.
     pub complete: bool,
     /// `"hit_limit"`, `"max_sessions"`, `"time_limit"`, `"unreadable_sessions"`,
-    /// `"unreadable_records"`, `"discovery_errors"`, `"harness_not_read"`.
+    /// `"unreadable_records"`, `"discovery_errors"`, `"harness_not_read"`, `"texts_not_read"`.
     pub incomplete_reasons: Vec<&'static str>,
     /// Candidates left unopened: by `max_sessions`, or by the time limit.
     pub sessions_skipped: u32,
