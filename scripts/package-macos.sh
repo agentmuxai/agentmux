@@ -196,10 +196,13 @@ unpack() {  # <tar path>: restores the piece's files where the packaging below l
     tar -xf "$1"
     echo "==> unpacked $1"
 }
+# Thin LTO for the server and the host, in one piece or apart (scripts/release-lto.sh says why).
+. "$REPO_ROOT/scripts/release-lto.sh"
 case "$ONLY" in
     srv)
         # A memory line about every 30 seconds while srv builds, so a slow link can be read against memory pressure.
         . "$REPO_ROOT/scripts/mem-sampler.sh"
+        release_lto_begin
         mem_sampler_start
         task build:backend
         mem_sampler_stop
@@ -207,6 +210,7 @@ case "$ONLY" in
         exit 0 ;;
     host)
         task build:frontend
+        release_lto_begin
         task build:host
         pack macos-host.tar dist/frontend dist/cef/agentmux-cef dist/cef/agentmux-launcher target/release/agentmux-mcp target/release/agentmux-bashwrap
         exit 0 ;;
@@ -228,6 +232,7 @@ else
     task build:frontend
     phase_done "frontend"
 fi
+release_lto_begin
 if [ -n "${PREBUILT_SRV:-}" ]; then
     unpack "$PREBUILT_SRV"
     phase_done "srv (prebuilt)"
@@ -241,6 +246,7 @@ if [ -z "${PREBUILT_HOST:-}" ]; then
     task build:host
     phase_done "host"
 fi
+release_lto_end
 task copy:schema
 task bundle
 phase_done "schema and CEF bundle"
