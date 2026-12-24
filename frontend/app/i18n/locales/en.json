@@ -2912,6 +2912,8 @@
     "vault.machineCopy.profile": "AWS profile",
     "vault.machineCopy.profileDescription": "The login a check reads it with; empty for this computer's default.",
     "vault.kept.in.vault-key": "{{where}}",
+    "vault.keyRequest.unreadTitle": "Couldn't check for a key request",
+    "vault.keyRequest.unreadMessage": "An agent may be waiting for a DeepSeek API key. {{error}}",
     "vault.key.backup": "Back up…",
     "vault.key.restore": "Restore…",
     "vault.key.managedIn": "Here",

@@ -9,6 +9,7 @@
 
 import { createRoot, createSignal } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/util/app-api";
 import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
 import { onReconnectRefresh } from "@/app/store/domain-store";
@@ -260,8 +261,8 @@ async function refreshKeyRequests(): Promise<void> {
             pushNotification({
                 id: KEY_REQUESTS_UNREAD,
                 icon: "fa-triangle-exclamation",
-                title: "Couldn't check for a key request",
-                message: `An agent may be waiting for a DeepSeek API key. ${errorText(e)}`,
+                title: t("vault.keyRequest.unreadTitle"),
+                message: t("vault.keyRequest.unreadMessage", { error: errorText(e) }),
                 timestamp: new Date().toISOString(),
                 type: "warning",
             });

@@ -10,6 +10,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agentmux_common::time::now_secs_u64;
+
 use super::*;
 
 fn state() -> AppState {
@@ -155,7 +157,7 @@ fn page(state: &AppState) -> Page {
 impl Page {
     fn proven(state: &AppState) -> Page {
         let page = page(state);
-        assert!(page.engine.mark_operator_proven_for("person", now_secs() + 300));
+        assert!(page.engine.mark_operator_proven_for("person", now_secs_u64() + 300));
         page
     }
 
@@ -177,10 +179,6 @@ impl Page {
         let answer = if resp.error.is_empty() { Ok(resp.data.unwrap_or_default()) } else { Err(resp.error) };
         (answer, serde_json::to_string(&rows).unwrap())
     }
-}
-
-fn now_secs() -> u64 {
-    agentmux_common::time::now_secs_u64()
 }
 
 #[derive(Clone, Default)]
@@ -212,9 +210,9 @@ async fn only_the_persons_own_window_may_call_the_command() {
     let unproven = page(&state);
     let agent = page(&state);
     agent.engine.set_rpc_context(RpcContext { agent_id: "AgentX".to_string(), ..Default::default() });
-    assert!(!agent.engine.mark_operator_proven_for("person", now_secs() + 300), "a registered agent is never proven");
+    assert!(!agent.engine.mark_operator_proven_for("person", now_secs_u64() + 300), "a registered agent is never proven");
     let lapsed = page(&state);
-    assert!(lapsed.engine.mark_operator_proven_for("person", now_secs() - 1));
+    assert!(lapsed.engine.mark_operator_proven_for("person", now_secs_u64() - 1));
     // What a sign-out does to a connection that was proven.
     let signed_out = Page::proven(&state);
     signed_out.engine.clear_operator_proof();
