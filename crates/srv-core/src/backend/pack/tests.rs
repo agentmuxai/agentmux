@@ -194,7 +194,7 @@ fn an_icon_is_a_name_and_never_a_file() {
         check(&files, &Pins::new(), "0.60.94")
     };
     assert_eq!(with("rocket").unwrap().icon.as_deref(), Some("rocket"));
-    for file in ["icon.svg", "widgets/acme.hq/icon.png", "../x", "https://example.com/i.png"] {
+    for file in ["icon.svg", "widgets/acme.desk/icon.png", "../x", "https://example.com/i.png"] {
         assert_eq!(with(&format!("\"{file}\"")).unwrap_err().code, "bad-field", "{file}");
     }
 }
