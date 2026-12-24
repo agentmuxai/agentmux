@@ -19,6 +19,7 @@ type Ask = {
     masked_username: string;
     first_use: boolean;
     extra_site: boolean;
+    saved_site: string;
 };
 
 function readAsk(value: unknown): Ask | null {
@@ -34,6 +35,7 @@ function readAsk(value: unknown): Ask | null {
         masked_username: typeof v.masked_username === "string" ? v.masked_username : "",
         first_use: v.first_use === true,
         extra_site: v.extra_site === true,
+        saved_site: typeof v.saved_site === "string" ? v.saved_site : "",
     };
 }
 
@@ -93,6 +95,7 @@ export function BrowserCredentialApproval(props: { blockId: string }): JSX.Eleme
                             maskedUsername: ask.masked_username,
                             firstUse: ask.first_use,
                             extraSite: ask.extra_site,
+                            savedSite: ask.saved_site,
                         });
                         return (
                             <ConfirmPanel

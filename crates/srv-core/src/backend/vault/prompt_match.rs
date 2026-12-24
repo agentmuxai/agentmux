@@ -60,6 +60,13 @@ pub struct Match {
     pub extra_site: bool,
 }
 
+impl Match {
+    /// The login's own site, for the question to name, when the prompt's origin is one of its other sites.
+    pub fn saved_site(&self) -> Option<String> {
+        self.extra_site.then(|| signins::fields_of(&self.row).remove(signins::SITE).unwrap_or_default())
+    }
+}
+
 /// Why nothing answers a prompt. Never a value: at most the names of realms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {

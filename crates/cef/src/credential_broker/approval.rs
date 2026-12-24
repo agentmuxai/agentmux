@@ -77,7 +77,7 @@ struct Entry {
     ask_ready: bool,
     masked_username: String,
     first_use: bool,
-    extra_site: bool,
+    saved_site: Option<String>,
     auth_requests: Vec<AuthRequest>,
     epoch: u64,
 }
@@ -91,8 +91,8 @@ pub struct Panel {
     pub is_proxy: bool,
     pub masked_username: String,
     pub first_use: bool,
-    /// The site is one of the login's other sites, which the question says.
-    pub extra_site: bool,
+    /// The login's own site, when this one is one of its other sites: the question names both.
+    pub saved_site: Option<String>,
 }
 
 fn pending() -> &'static Mutex<HashMap<String, Entry>> {
@@ -160,7 +160,7 @@ pub fn reserve_or_join(
             ask_ready: false,
             masked_username: String::new(),
             first_use: false,
-            extra_site: false,
+            saved_site: None,
             auth_requests: vec![AuthRequest { request_id, block_id }],
             epoch,
         },
@@ -237,18 +237,18 @@ fn panel_of(approval_id: &str, e: &Entry) -> Panel {
         is_proxy: e.is_proxy,
         masked_username: e.masked_username.clone(),
         first_use: e.first_use,
-        extra_site: e.extra_site,
+        saved_site: e.saved_site.clone(),
     }
 }
 
 /// The question's words are known. Returns the panel and every pane that
 /// should draw it, or `None` when the reservation is already gone.
-pub fn note_ask(approval_id: &str, masked_username: String, first_use: bool, extra_site: bool) -> Option<(Panel, Vec<String>)> {
+pub fn note_ask(approval_id: &str, masked_username: String, first_use: bool, saved_site: Option<String>) -> Option<(Panel, Vec<String>)> {
     let mut g = pending().lock();
     let e = g.get_mut(approval_id)?;
     e.masked_username = masked_username;
     e.first_use = first_use;
-    e.extra_site = extra_site;
+    e.saved_site = saved_site;
     e.ask_ready = true;
     let blocks = e.auth_requests.iter().map(|r| r.block_id.clone()).collect();
     Some((panel_of(approval_id, e), blocks))
@@ -700,7 +700,7 @@ mod tests {
             Reservation::Joined => unreachable!(),
         };
         reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-2".into(), "block-2".into());
-        assert!(note_ask(&approval_id, "al***".into(), false, false).is_some());
+        assert!(note_ask(&approval_id, "al***".into(), false, None).is_some());
         assert!(finalize_window(&approval_id, "win-1".into()));
 
         let left = leave_for("block-1", "https://a", "realm", false);
@@ -741,7 +741,7 @@ mod tests {
             Reservation::Joined => unreachable!(),
         };
         assert!(panel_for_block("block-1").is_none());
-        let (panel, blocks) = note_ask(&approval_id, "al***".into(), true, false).expect("the reservation is live");
+        let (panel, blocks) = note_ask(&approval_id, "al***".into(), true, None).expect("the reservation is live");
         assert_eq!(blocks, vec!["block-1".to_string()]);
         assert!(panel.first_use);
         assert_eq!(panel.origin, "https://pulse.example");

@@ -68,6 +68,7 @@ const ASK = {
     masked_username: "us***",
     first_use: false,
     extra_site: false,
+    saved_site: "",
 };
 
 const challenge = (request_id: string) => ({
