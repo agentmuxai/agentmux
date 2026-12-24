@@ -15,6 +15,8 @@ const LARGE = { w: 1000, h: 700 };
 const SMALL = { w: 320, h: 300 };
 let size = { ...LARGE };
 let observers: (() => void)[] = [];
+/** `focusWhenRendered` gives the focus once what a press or a resize shows is in the page: two microtasks later. */
+const focusGiven = () => new Promise((done) => setTimeout(done, 0));
 const resize = (to: typeof LARGE) => {
     size = { ...to };
     observers.forEach((run) => run());
@@ -122,22 +124,25 @@ describe("the Atlas's bar", () => {
         }
     });
 
-    it("gives the focus of a button that goes to what takes its place", () => {
+    it("gives the focus of a button that goes to what takes its place", async () => {
         const a = open(SMALL);
         a.opener().focus();
         resize(LARGE);
+        await focusGiven();
         expect(document.activeElement).toBe(a.field());
         resize(SMALL);
         a.hosts()!.focus();
         resize(LARGE);
+        await focusGiven();
         expect(document.activeElement).toBe(a.getByRole("radio", { name: "By machine" }));
     });
 });
 
 describe("the search in a folded bar", () => {
-    it("opens focused, and closes when it is left empty", () => {
+    it("opens focused, and closes when it is left empty", async () => {
         const a = open(SMALL);
         fireEvent.click(a.opener());
+        await focusGiven();
         expect(a.shown(a.field())).toBe(true);
         expect(document.activeElement).toBe(a.field());
         a.field().blur();

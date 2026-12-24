@@ -552,7 +552,9 @@ export function fitMap(
     heights: NodeHeights = NO_HEIGHTS,
     held?: MapForm
 ): FittedMap {
-    const area = pane.w > 0 && pane.h > 0 ? pane : { w: 1000, h: 700 };
+    // A pane with no more than the margins in it has no room for any picture: it is laid out for the least that has.
+    const side = (length: number) => Math.max(length, FIT_MARGIN * 2 + 1);
+    const area = pane.w > 0 && pane.h > 0 ? { w: side(pane.w), h: side(pane.h) } : { w: 1000, h: 700 };
     const best = bestFor(graph, mode, area, heights, held?.compact ? WHOLE_AGAIN_K : MIN_READABLE_K);
     if (held && held.compact === best.form.compact) {
         const now = drawn(graph, mode, held, heights);

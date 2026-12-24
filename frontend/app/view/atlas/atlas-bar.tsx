@@ -10,6 +10,7 @@
 import { Button, IconButton, SegmentedControl, type SegmentedOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { focusWhenRendered } from "@/util/focusutil";
 import { createEffect, createUniqueId, on, Show, type JSX } from "solid-js";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
 import type { AtlasFold } from "./atlas-fold";
@@ -66,7 +67,7 @@ function AtlasSearch(props: { filter: AtlasData["swarm"]["filter"]; fold: AtlasF
     let opener: HTMLSpanElement | undefined;
     const open = () => {
         fold.setSearch(true);
-        field.querySelector("input")?.focus();
+        focusWhenRendered(() => field.querySelector("input"));
     };
     // The pane grew while its search button had the focus: the field that takes the button's place has it now.
     createEffect(on(fold.folded, (folded, before) => {
@@ -113,7 +114,7 @@ export function AtlasTop(props: AtlasTopProps): JSX.Element {
     let hostsButton: HTMLSpanElement | undefined;
     // The pane grew while the hosts' button had the focus: it goes to the control before it, not to nothing.
     createEffect(on(fold.folded, (folded, before) => {
-        if (before && !folded && hostsButton?.contains(document.activeElement)) bar.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus();
+        if (before && !folded && hostsButton?.contains(document.activeElement)) focusWhenRendered(() => bar.querySelector<HTMLElement>('[role="radio"][tabindex="0"]'));
     }));
     return (
         <>

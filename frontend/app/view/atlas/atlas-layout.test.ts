@@ -196,6 +196,17 @@ describe("the whole map is in the pane", () => {
         for (const mode of MODES) expect(fitMap(none, mode, PANES.tall).layout).toMatchObject({ width: 0, height: 0 });
         expect(fitMap(realFleet(), "machine", { w: 0, h: 0 }).layout.nodes.size).toBeGreaterThan(0);
     });
+
+    it("lays the fleet out in a pane with no more room than the margins", () => {
+        for (const pane of [{ w: 320, h: 16 }, { w: 16, h: 320 }, { w: 1, h: 1 }, { w: 20, h: 20 }]) {
+            for (const mode of MODES) {
+                const { layout, k, form } = fitMap(realFleet(), mode, pane);
+                expect(layout.nodes.size).toBeGreaterThan(0);
+                expect(k).toBeGreaterThan(0);
+                expect(fitMap(realFleet(), mode, pane, undefined, form).k).toBeGreaterThan(0);
+            }
+        }
+    });
 });
 
 describe("a pane too small for whole cards", () => {
