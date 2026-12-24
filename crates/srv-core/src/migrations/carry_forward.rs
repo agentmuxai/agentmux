@@ -39,6 +39,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::storage::db_copy::copy_database;
+use super::carry_missed;
 
 /// The databases copied, `objects.db` last: its presence is what marks a
 /// version as started, so a copy cut short is tried again on the next start.
@@ -285,6 +286,9 @@ pub fn stop_message(error: &str) -> String {
 /// that failed are removed again, so a retry starts clean.
 pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<PathBuf>, String> {
     let Some(source) = source_for(db_dir, version) else {
+        if let Some(data) = db_dir.parent() {
+            carry_missed::retry_missed(data);
+        }
         return Ok(None);
     };
     let from = source.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| source.clone());
@@ -319,8 +323,9 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
         }
         Ok(())
     })?;
-    carry_data_root_files(&source, db_dir);
-    carry_data_root_dirs(&source, db_dir);
+    let mut failed = carry_data_root_files(&source, db_dir);
+    failed.extend(carry_data_root_dirs(&source, db_dir));
+    carry_missed::record_missed(&source, db_dir, failed)?;
     // Best-effort: without it the first start after this upgrade reports that
     // the data didn't come from the previous version (`continuity_problem`),
     // which is wrong but harmless; failing the copy over it would not be.
@@ -378,13 +383,13 @@ const DATA_ROOT_COPIED_DIRS: [&str; 4] = ["move-in", "retired-agents", "agy-keys
 /// The folders of [`DATA_ROOT_COPIED_DIRS`] whose files are written once and never changed (a retirement's archive is made with
 /// `create_new`, a sign-in picture is named by its own hash). Their files are hard-linked, not copied, where the disk can: an
 /// archive holds an agent's whole history, and a copy of each on every update would cost the start that time and the disk that room.
-const WRITE_ONCE_DIRS: [&str; 2] = ["retired-agents", "audit/signin-shots"];
+pub(super) const WRITE_ONCE_DIRS: [&str; 2] = ["retired-agents", "audit/signin-shots"];
 
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
 /// left (the version starts without it, as it did before).
-fn carry_data_root_files(source: &Path, db_dir: &Path) {
-    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+fn carry_data_root_files(source: &Path, db_dir: &Path) -> Vec<&'static str> {
+    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return Vec::new() };
     for name in DATA_ROOT_FILES {
         let (src, dst) = (from.join(name), to.join(name));
         if !src.is_file() || dst.exists() {
@@ -395,12 +400,13 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) {
         }
     }
     carry_viewer_certificate(from, to);
-    carry_data_root_copies(from, to);
+    carry_data_root_copies(from, to)
 }
 
 /// Copies [`DATA_ROOT_COPIED_DIRS`] from one data root into another. Best-effort, each folder whole or not at all: one that this
 /// version already has stays, and one that cannot be copied is logged and left.
-fn carry_data_root_copies(from: &Path, to: &Path) {
+fn carry_data_root_copies(from: &Path, to: &Path) -> Vec<&'static str> {
+    let mut failed = Vec::new();
     for name in DATA_ROOT_COPIED_DIRS {
         let (src, dst) = (from.join(name), to.join(name));
         if !src.is_dir() || dst.exists() {
@@ -412,8 +418,10 @@ fn carry_data_root_copies(from: &Path, to: &Path) {
         if let Err(e) = done {
             let _ = std::fs::remove_dir_all(&part);
             tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the folder forward; this version starts without it");
+            failed.push(name);
         }
     }
+    failed
 }
 
 /// `src`'s files and folders under `dst`, owner-only. A symbolic link is neither followed nor copied: what it points at is not
@@ -475,13 +483,15 @@ const DATA_ROOT_DIRS: [&str; 2] = ["move-journals", "move-archives"];
 /// version's files stay where they are until this version's data is prepared ([`retire_carried_dirs`]), so an update that
 /// fails or is undone at any moment loses nothing. A file the new version already has stays, unless the older version has
 /// changed it since it was copied; one that cannot be copied is logged. Best-effort.
-fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
-    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<&'static str> {
+    let mut failed = Vec::new();
+    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return failed };
     for name in DATA_ROOT_DIRS {
         let (src_dir, dst_dir) = (from.join(name), to.join(name));
         let Ok(entries) = std::fs::read_dir(&src_dir) else { continue };
         if let Err(e) = make_dir_private(&dst_dir) {
             tracing::warn!(folder = name, error = %e, "carry-forward: couldn't make the folder; this version starts without it");
+            failed.push(name);
             continue;
         }
         for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
@@ -491,10 +501,18 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
             }
             if let Err(e) = copy_private(&src, &dst) {
                 tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder");
+                if !failed.contains(&name) {
+                    failed.push(name);
+                }
             }
         }
     }
+    failed
 }
+
+/// In a version's `data/`: what an update could not copy into it, and where each still is. While it stands the version
+/// that holds it is not cleared away, every start tries the copy again, and the next update takes the record along.
+pub(super) const CARRY_MISSED_FILE: &str = "carry-missed.json";
 
 /// Whether `a` was written after `b`; `false` when either cannot be asked.
 fn changed_after(a: &Path, b: &Path) -> bool {
@@ -544,7 +562,7 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
 }
 
 /// A folder only this user can open, made if it is not there.
-fn make_dir_private(dir: &Path) -> Result<(), String> {
+pub(super) fn make_dir_private(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
@@ -558,7 +576,7 @@ fn make_dir_private(dir: &Path) -> Result<(), String> {
 
 /// `src` as `dst` through a temporary file in the same folder, so a reader never sees half of it; owner-only, as every file here is
 /// (mode 0600 from the start, the user's own access list on Windows).
-fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
+pub(super) fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
     let tmp = dst.with_extension("carrying");
     let mut from = std::fs::File::open(src).map_err(|e| e.to_string())?;
     let mut opts = std::fs::OpenOptions::new();
@@ -635,7 +653,7 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
     let aside = if had_run { free_name(data, UNDONE_DIR) } else { data.join(SET_ASIDE_DIR) };
     if !had_run && aside.exists() {
         std::fs::remove_dir_all(db_dir).map_err(|e| format!("can't remove {}: {e}", db_dir.display()))?;
-        for name in DATA_ROOT_FILES {
+        for name in DATA_ROOT_FILES.into_iter().chain([CARRY_MISSED_FILE]) {
             let _ = std::fs::remove_file(data.join(name));
         }
         for name in VIEWER_FILES {
@@ -648,7 +666,7 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
     }
     std::fs::rename(db_dir, &aside).map_err(|e| format!("can't set {} aside: {e}", db_dir.display()))?;
     // Everything carried beside it goes along, so that all of it is copied again from what the older version holds now.
-    for name in DATA_ROOT_FILES.into_iter().chain([VIEWER_DIR]).chain(DATA_ROOT_DIRS).chain(DATA_ROOT_COPIED_DIRS) {
+    for name in DATA_ROOT_FILES.into_iter().chain([VIEWER_DIR]).chain(DATA_ROOT_DIRS).chain(DATA_ROOT_COPIED_DIRS).chain([CARRY_MISSED_FILE]) {
         let (from, to) = (data.join(name), aside.join(name));
         if !from.exists() {
             continue;
@@ -1041,6 +1059,37 @@ mod tests {
         std::fs::write(&b, b"short").unwrap();
         assert!(!same_bytes(&a, &b));
         assert!(!same_bytes(&a, &dir.path().join("missing")));
+    }
+
+    #[test]
+    fn a_folder_that_could_not_be_copied_keeps_its_version_until_a_later_start_copies_it() {
+        use crate::backend::old_versions::{plan, InUse, Keep, Layout, Policy};
+        let root = tempfile::tempdir().unwrap();
+        drop(seed(root.path(), "0.59.26", "previous"));
+        let data = |v: &str| db_dir(root.path(), v).parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(data("0.59.26").join("move-in")).unwrap();
+        std::fs::write(data("0.59.26").join("move-in").join("undo.json"), "the only copy").unwrap();
+        // A file where the copy of that folder is made: the copy fails.
+        std::fs::create_dir_all(data("0.59.27")).unwrap();
+        std::fs::write(data("0.59.27").join("move-in.carrying"), b"in the way").unwrap();
+        // Two more updates on top of the one that failed.
+        for v in ["0.59.27", "0.59.28", "0.59.29"] {
+            assert!(from_previous_version(&db_dir(root.path(), v), v).is_some(), "{v}");
+            mark_prepared(&data(v));
+            assert!(!data(v).join("move-in").exists(), "{v}");
+        }
+        let layout = Layout { versions_root: root.path().join("channels/stable/versions"), running: "0.59.29".into(), channel: "stable".into(), portable_parents: Vec::new() };
+        let policy = Policy { idle: std::time::Duration::ZERO, ..Policy::default() };
+        let looked = || plan(&layout, &policy, std::time::SystemTime::now(), &InUse { procs: Some(Vec::new()) });
+        let found = looked();
+        assert!(found.kept.iter().any(|(dir, why)| dir.ends_with("0.59.26") && *why == Keep::NotCarried), "{:?}", found.kept);
+        assert!(found.removable.iter().any(|c| c.dir.ends_with("0.59.27")), "a version that holds no only copy goes");
+
+        // The next start of the running version copies it, and the older one may go.
+        assert!(from_previous_version(&db_dir(root.path(), "0.59.29"), "0.59.29").is_none());
+        assert_eq!(std::fs::read_to_string(data("0.59.29").join("move-in").join("undo.json")).unwrap(), "the only copy");
+        assert!(!data("0.59.29").join(CARRY_MISSED_FILE).exists());
+        assert!(looked().removable.iter().any(|c| c.dir.ends_with("0.59.26")));
     }
 
     #[test]

@@ -13,6 +13,7 @@
         {"name": "dev-servers.json", "answer": "carried", "why": "dev servers kept up for container agents"},
         {"name": "turn_gate_marks.json", "answer": "carried", "why": "which agents still wait on their person"},
         {"name": "last-download-dir.txt", "answer": "carried", "why": "where the person last saved a download"},
+        {"name": "carry-missed.json", "answer": "carried", "why": "what an update could not copy yet, and where it still is"},
         {"name": "viewer", "answer": "carried", "why": "the viewer's certificate and key, which paired devices pinned"},
         {"name": "move-in", "answer": "carried", "why": "Move in's plan, undo, ongoing import and waiting requests"},
         {"name": "move-journals", "answer": "carried", "why": "moves to another computer that have not ended"},

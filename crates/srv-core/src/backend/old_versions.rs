@@ -21,7 +21,8 @@
 //!
 //! Before a version folder goes, its `data/attachments` (the images and files old conversations
 //! show) are copied into the running version's attachments store, so no old image vanishes; a
-//! copy that cannot finish keeps the folder.
+//! copy that cannot finish keeps the folder. So is a folder that holds something an update could not copy into the
+//! running version yet (`data/carry-missed.json`).
 //!
 //! A removal renames the folder first, which Windows refuses while any file in it is open, and only
 //! then deletes it, so a crash leaves a `*.removing-<pid>` folder the next pass finishes. Portable
@@ -151,6 +152,8 @@ pub enum Keep {
     ScanFailed,
     /// Written to within the idle time.
     RecentlyActive,
+    /// It holds something the running version does not have yet.
+    NotCarried,
     /// A folder that is not an AgentMux version or not one the updater unpacked for this channel,
     /// or a symlink.
     NotOurs,
@@ -445,7 +448,20 @@ pub fn plan(layout: &Layout, policy: &Policy, now: SystemTime, in_use: &InUse) -
             None => plan.removable.push(Candidate { bytes: dir_size(&dir), version: String::new(), dir, kind }),
         }
     }
+    keep_what_has_not_arrived(&mut plan, layout);
     plan
+}
+
+/// A version folder that holds something the running version could not copy yet is not cleared away, and while the
+/// record of that cannot be read, none is.
+fn keep_what_has_not_arrived(plan: &mut Plan, layout: &Layout) {
+    let missed = crate::migrations::carry_missed::missed_from(&layout.versions_root.join(&layout.running).join("data"));
+    let holds = |c: &Candidate| {
+        c.kind == Kind::VersionData && missed.as_ref().is_none_or(|names| c.dir.file_name().is_some_and(|n| names.iter().any(|m| n == m.as_str())))
+    };
+    let (kept, removable): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.removable).into_iter().partition(holds);
+    plan.removable = removable;
+    plan.kept.extend(kept.into_iter().map(|c| (c.dir, Keep::NotCarried)));
 }
 
 #[derive(Debug, Default, Serialize)]
