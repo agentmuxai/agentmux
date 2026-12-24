@@ -30,6 +30,10 @@ const css = [
     sass.compile(join(__dirname, "../people/share/share.scss")).css,
 ].join("\n");
 
+// Tailwind's preflight (tailwindsetup.css, loaded after app.scss) emits this base-layer rule; a base-layer placeholder
+// rule in app.scss loses to it, so the app's placeholder rule must stay unlayered.
+const tailwindPreflight = "@layer base { ::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); } }";
+
 const THEMES = ["omarchy-anduril-bluechip", "omarchy-catppuccin-latte"] as const;
 const BACKDROPS: Record<string, string | null> = {
     none: null,
@@ -101,6 +105,7 @@ for (const id of ${JSON.stringify(CASES.map((c) => c.id))}) {
   const shareBg = flat(getComputedStyle(share).backgroundColor, "rgb(255,255,255)");
   results[id] = {
     bg: bgRgb,
+    typed: flat(getComputedStyle(pane.querySelector(".kanban-drawer__text")).color, bgCss),
     docs: flat(getComputedStyle(pane.querySelector(".factory-offer__docs")).color, bgCss),
     prompt: placeholder(pane.querySelector(".kanban-drawer__text"), bgCss),
     answer: placeholder(pane.querySelector(".drawer-answer"), bgCss),
@@ -135,11 +140,20 @@ const MARKUP = (c: (typeof CASES)[number]) => `<div id="${c.id}" class="app" sty
 
 describe.skipIf(!BROWSER)("Kanban text on a pane backdrop", () => {
     it("keeps the New task placeholder and the What's a factory? link at 4.5:1", async () => {
-        const html = `<!doctype html><meta charset="utf-8"><style>${BASE_TOKENS}\n${css}</style>${CASES.map(MARKUP).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+        const html = `<!doctype html><meta charset="utf-8"><style>${BASE_TOKENS}\n${css}\n${tailwindPreflight}</style>${CASES.map(MARKUP).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
         const measured = await measureInBrowser<
             Record<
                 string,
-                { bg: number[]; docs: number[]; prompt: number[]; answer: number[]; input: number[]; shareBg: number[]; share: number[] }
+                {
+                    bg: number[];
+                    typed: number[];
+                    docs: number[];
+                    prompt: number[];
+                    answer: number[];
+                    input: number[];
+                    shareBg: number[];
+                    share: number[];
+                }
             >
         >(BROWSER!, html, { width: 900, height: 2600 });
         const failures: string[] = [];
@@ -157,6 +171,11 @@ describe.skipIf(!BROWSER)("Kanban text on a pane backdrop", () => {
                 const ratio = contrast(fg, bg);
                 if (ratio < 4.5) failures.push(`${c.id} ${name}: ${ratio.toFixed(2)}:1`);
             }
+            // A hint must also stay visibly apart from typed text (Catppuccin Latte's muted ink was close).
+            const hint = parseColor(`rgb(${m.prompt.join(",")})`)!;
+            const typed = parseColor(`rgb(${m.typed.join(",")})`)!;
+            const apart = contrast(hint, typed);
+            if (apart < 1.5) failures.push(`${c.id} placeholder vs typed text: ${apart.toFixed(2)}:1`);
         }
         expect(failures).toEqual([]);
     }, 90_000);

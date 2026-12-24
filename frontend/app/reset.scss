@@ -117,12 +117,6 @@
         margin-inline-end: var(--space-1);
     }
 
-    ::placeholder {
-        opacity: 1; /* 1 */
-        // The theme's muted ink at full strength: 50% of currentColor fell under 4.5:1 on every surface.
-        color: var(--secondary-text-color); /* 2 */
-    }
-
     textarea {
         resize: vertical;
     }
@@ -201,4 +195,12 @@
     select {
         font: inherit;
     }
+}
+
+// Unlayered on purpose: Tailwind's preflight (tailwindsetup.css, loaded after app.scss) sets its own base-layer
+// ::placeholder rule, and a base-layer rule here would lose to it. Unlayered beats every layer. Muted ink at 88%
+// keeps a hint at 4.5:1 or better yet visibly lighter than typed text in every theme.
+::placeholder {
+    opacity: 0.88; /* 1 */
+    color: var(--secondary-text-color); /* 2 */
 }
