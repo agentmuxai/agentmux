@@ -180,7 +180,7 @@ fn folders_used(spec: &HostSpec) -> Vec<PathBuf> {
 /// Every graph a step can run from, each with the name of a saved drone that reaches it: the saved drones, and each
 /// version one of those calls, however far down.
 fn graphs_that_can_run(state: &AppState) -> Result<Vec<(String, DroneGraph)>, String> {
-    let unreadable = |e| format!("the drones can't be read: {e}");
+    let unreadable = |e: crate::backend::storage::error::StoreError| format!("the drones can't be read: {e}");
     let drones = state.id_store.drone_list().map_err(unreadable)?;
     let mut graphs: Vec<(String, DroneGraph)> = drones.into_iter().map(|d| (d.name, d.graph)).collect();
     let mut seen = std::collections::HashSet::new();
