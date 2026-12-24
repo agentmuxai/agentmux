@@ -9,7 +9,7 @@
 # commits the staged changes and opens a release PR.
 #
 # Usage:
-#   scripts/release.sh [--dry-run] [--as <patch|minor|major>]
+#   scripts/release.sh [--dry-run] [--as <patch|minor|major>] [--nightly-red-reason "<why>"]
 #
 # By default the bump type is the HIGHEST among the pending changesets
 # (major > minor > patch). `--as <type>` forces a specific bump regardless —
@@ -17,6 +17,11 @@
 # queued. This intentionally under-claims: the higher-typed changesets are
 # still consumed and listed in VERSION_HISTORY, just under the forced version.
 # The script warns loudly when the override is lower than the computed type.
+#
+# Before it changes anything it asks whether the nightly package build of main is green
+# (scripts/release-nightly-check.sh, which can also be run by itself). If not, it names the
+# failed runs and stops; `--nightly-red-reason "<why>"` goes on, and prints the reason for the
+# release PR. A dry run does not ask.
 #
 # After the release PR merges the release workflow builds every package and publishes only when ALL of them succeeded
 # (the desktop installers and the Headless server package for every platform). If a package job fails, for example on a
@@ -30,6 +35,7 @@ set -euo pipefail
 DRY_RUN=0
 FORCE_TYPE=""
 FORCE_SET=0   # whether --as/--bump was passed (so an empty value still errors)
+NIGHTLY_RED_REASON=""
 # Each branch consumes its own args — no loop-bottom `shift`, which under
 # `set -euo pipefail` would abort cryptically when `--as` is the final token
 # (the in-branch shift empties $@, then a second shift fails).
@@ -53,8 +59,16 @@ while [[ $# -gt 0 ]]; do
             FORCE_TYPE="${1#*=}"          # empty for `--as=` → caught below
             shift
             ;;
+        --nightly-red-reason)
+            NIGHTLY_RED_REASON="${2:-}"   # empty counts as no reason: the check stops
+            shift 2 2>/dev/null || shift
+            ;;
+        --nightly-red-reason=*)
+            NIGHTLY_RED_REASON="${1#*=}"
+            shift
+            ;;
         *)
-            echo "ERROR: unknown argument '$1' (expected --dry-run and/or --as <patch|minor|major>)." >&2
+            echo "ERROR: unknown argument '$1' (expected --dry-run, --as <patch|minor|major> and/or --nightly-red-reason \"<why>\")." >&2
             exit 1
             ;;
     esac
@@ -169,6 +183,10 @@ if (( DRY_RUN )); then
     done
     exit 0
 fi
+
+# A red nightly package build means this release would most likely fail in the same place, with its tag already made.
+# Asked before anything is changed; the script names the runs and says how to go on.
+bash scripts/release-nightly-check.sh --reason "$NIGHTLY_RED_REASON" || exit 1
 
 # Bump version + sync lockfiles. The wrapper handles --commit; we run WITHOUT
 # --commit so we can fold the version-history update + changeset deletes into
