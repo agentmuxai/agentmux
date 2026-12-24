@@ -22,6 +22,9 @@ async fn the_importing_computer_is_told_what_the_file_does_not_hold() {
     let plan = make_plan_on(&dest, &loaded, Mode::Copy, None, &Where::native(), false).map_err(|e| e.message).unwrap();
     let said = |warnings: &[String]| warnings.iter().any(|w| w.contains("1 picked instruction set") && w.contains("add them again here"));
     assert!(said(&plan.warnings), "{:?}", plan.warnings);
+    // The person decides on the card, so it names them too.
+    let body = card_body(&plan, &loaded);
+    assert!(body.contains("It had 1 picked instruction set, which the file does not hold."), "{body}");
     let answer = report(&loaded, &plan, true, None);
     assert!(said(&serde_json::from_value::<Vec<String>>(answer["warnings"].clone()).unwrap()), "{answer}");
 }

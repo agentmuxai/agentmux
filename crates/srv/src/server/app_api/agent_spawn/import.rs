@@ -137,17 +137,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         return Err(refuse(StatusCode::CONFLICT, format!("Agents import: {}", plan.blockers.join("; "))));
     }
 
-    let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
     let headline = format!("{} is importing an agent, {}", one_line(&leader.def.name, 60), one_line(&plan.name, 60));
-    let body = format!(
-        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
-        one_line(&loaded.manifest.source.os, 12),
-        origin_line(&plan, &loaded),
-        counted(plan.memory.len(), "memory file"),
-        counted(plan.conversations(), "conversation"),
-        size_words(size),
-        one_line(&plan.name, 60),
-    ) + &plan.route_line;
+    let body = card_body(&plan, &loaded);
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
     // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
     announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
@@ -640,6 +631,22 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         });
     }
     out
+}
+
+/// The text of the card the person decides an import on: what arrives, what the file does not hold, who would pay.
+fn card_body(plan: &Plan, loaded: &Loaded) -> String {
+    let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
+    let left = loaded.parsed.definition.left_out.and_then(|left| left.words());
+    let left = left.map_or_else(String::new, |what| format!(" It had {what}, which the file does not hold."));
+    format!(
+        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.{left}",
+        one_line(&loaded.manifest.source.os, 12),
+        origin_line(plan, loaded),
+        counted(plan.memory.len(), "memory file"),
+        counted(plan.conversations(), "conversation"),
+        size_words(size),
+        one_line(&plan.name, 60),
+    ) + &plan.route_line
 }
 
 /// What the agent had that does not come with it, a sentence each.
