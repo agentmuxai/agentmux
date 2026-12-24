@@ -16,6 +16,7 @@ use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNIN
 use crate::backend::obj::Block;
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
+use crate::backend::supervisor::control::{self, Mute, Rank, SetBy};
 use crate::backend::supervisor::settings::{self, SupervisorSettings};
 use crate::backend::supervisor::policy::{Action, TurnFacts};
 use crate::backend::supervisor::send_gate;
@@ -154,6 +155,45 @@ async fn a_stop_takes_the_look_away() {
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.starts_with("You stopped it"), "{}", state.reason);
     assert_eq!(state.look_at_ms, 0, "nothing says it looks again");
+}
+
+#[tokio::test]
+async fn a_stop_by_another_agent_is_not_said_to_be_yours() {
+    let (store, sup, pane) = answered("agent-look-stopped-by-lead");
+    turn_ends(&sup, &pane).await;
+    crate::backend::user_stop::note_agent_stop(&pane, "builder");
+    // The stop is reported again as it takes effect, with no name.
+    crate::backend::user_stop::note_user_stop(&pane);
+    sup.look_now(&pane, generation(&sup, &pane)).await;
+    assert_eq!(state(&store, &pane).reason, "builder stopped it; it waits for its next message.");
+}
+
+#[tokio::test]
+async fn a_look_that_falls_inside_a_mute_is_taken_when_the_mute_ends() {
+    let (store, sup, pane) = answered("agent-look-muted");
+    turn_ends(&sup, &pane).await;
+    let until_ms = agentmux_common::time::now_ms_u64() + 3_600_000;
+    set_meta(&store, &pane, &[(control::META_MUTE, Mute { until_ms, rank: Rank::Person, by: String::new(), reason: String::new() }.to_value())]);
+    let armed = generation(&sup, &pane);
+    sup.look_now(&pane, armed).await;
+    assert_eq!(state(&store, &pane).look_at_ms, until_ms);
+    assert!(state(&store, &pane).history.is_empty(), "no judge was asked");
+
+    // Lifted early, it is taken then and not at the old end.
+    let person = SetBy { rank: Rank::Person, by: String::new(), at_ms: 1 };
+    sup.mute(&pane, 0, &person, "").unwrap();
+    assert!(state(&store, &pane).look_at_ms < until_ms);
+}
+
+#[tokio::test]
+async fn a_look_of_an_agent_wanted_stopped_is_not_taken() {
+    let (store, sup, pane) = answered("agent-look-now-wanted-stopped");
+    turn_ends(&sup, &pane).await;
+    set_meta(&store, &pane, &[("agent:desired", json!("stopped"))]);
+    sup.look_now(&pane, generation(&sup, &pane)).await;
+    let state = state(&store, &pane);
+    assert!(state.history.is_empty(), "no judge was asked");
+    assert_eq!((state.status, state.look_at_ms), (SupervisorStatus::Watching, 0));
 }
 
 #[tokio::test]
