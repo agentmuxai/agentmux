@@ -178,6 +178,10 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
         let user_home = backend::base::get_home_dir();
         let home = user_home.join(".agentmux");

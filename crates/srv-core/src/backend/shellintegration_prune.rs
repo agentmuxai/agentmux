@@ -29,6 +29,13 @@ pub struct PruneReport {
     pub unattributed: usize,
 }
 
+/// Whether this instance may tidy what is under the person's real home. The integration folders and zsh histories
+/// there are the person's own AgentMux's, so an instance isolated with `AGENTMUX_HOME_OVERRIDE` (a test or capture
+/// run) leaves them alone.
+pub fn may_tidy_the_persons_home(home_override: Option<&std::ffi::OsStr>) -> bool {
+    home_override.is_none_or(std::ffi::OsStr::is_empty)
+}
+
 /// Records which instance `base` belongs to. Called at deploy.
 pub fn stamp_instance(base: &Path, data_dir: &Path) {
     let canonical = data_dir.canonicalize().unwrap_or_else(|_| data_dir.to_path_buf());
@@ -207,6 +214,15 @@ mod tests {
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("muxlog.mjs"), "x").unwrap();
         p
+    }
+
+    #[test]
+    fn an_isolated_instance_leaves_the_persons_folders_and_histories_alone() {
+        assert!(may_tidy_the_persons_home(None));
+        assert!(may_tidy_the_persons_home(Some("".as_ref())));
+        assert!(!may_tidy_the_persons_home(Some(
+            "/tmp/a-test-home".as_ref()
+        )));
     }
 
     #[test]
