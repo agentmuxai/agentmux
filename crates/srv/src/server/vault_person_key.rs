@@ -35,7 +35,7 @@
 //! are dropped (`vault::seal::Parts`). The buffers it arrived in (the HTTP body, or the connection's parsed call, which
 //! the engine copies for its record) are freed without being wiped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,8 @@ type Outcome = Result<Value, Refusal>;
 const NOT_ACCEPTED: Refusal = (StatusCode::BAD_REQUEST, "not accepted");
 const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "that is more than a key");
 const TOO_SOON: Refusal = (StatusCode::TOO_MANY_REQUESTS, "a moment, then try again");
+const BEING_SAVED: Refusal = (StatusCode::CONFLICT, "that key is being saved");
+const NOT_SAVED: Refusal = (StatusCode::INTERNAL_SERVER_ERROR, "the Vault could not save the key");
 
 /// The page's three fields, moved out of the parsed request: the key into [`Zeroizing`] before anything can refuse the
 /// rest. A field left out is empty; `None` for another field, a value that is not text, or no object at all.
@@ -105,6 +107,28 @@ fn respond(outcome: Outcome) -> Response {
     match outcome {
         Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response(),
         Err((status, why)) => (status, Json(json!({ "ok": false, "error": why }))).into_response(),
+    }
+}
+
+/// The requests being answered now, by id. A request stays waiting until its key is written, so without this a second Save
+/// while a slow first write is still running would make a second entry.
+static ANSWERING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// One request held while it is answered, and let go when this is dropped, however that comes about.
+struct Held(String);
+
+impl Held {
+    fn take(request_id: &str) -> Result<Held, Refusal> {
+        if !ANSWERING.lock().unwrap_or_else(|e| e.into_inner()).insert(request_id.to_string()) {
+            return Err(BEING_SAVED);
+        }
+        Ok(Held(request_id.to_string()))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        ANSWERING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
     }
 }
 
@@ -235,11 +259,26 @@ fn request_ok(request_id: &str) -> Result<(), Refusal> {
 /// The key into the Vault, and the agent's request answered when one is named.
 async fn save(state: &AppState, body: KeyBody) -> Outcome {
     let KeyBody { key, request_id, .. } = body;
+    // Held from before the request is looked at until it is answered.
+    let held = if request_id.is_empty() { None } else { Some(Held::take(&request_id)?) };
     request_ok(&request_id)?;
     let entry = entry_from(key.as_str()).ok_or((StatusCode::BAD_REQUEST, "a key is one line of at most 512 characters"))?;
     if too_soon() {
         return Err(TOO_SOON);
     }
+    // A task of its own: once started, the write runs on to the request's answer even if the caller has gone, so no request
+    // is left waiting with its key already saved.
+    let state = state.clone();
+    tokio::spawn(async move {
+        let _held = held;
+        write(&state, entry, request_id).await
+    })
+    .await
+    .unwrap_or(Err(NOT_SAVED))
+}
+
+/// [`save`]'s write, and the answer to the request it was for.
+async fn write(state: &AppState, entry: NewEntry, request_id: String) -> Outcome {
     let store = state.identity_store.clone();
     let written = tokio::task::spawn_blocking(move || vault::create_in(&store, entry, PERSONAL_VAULT)).await;
     let id = match written {
@@ -248,7 +287,7 @@ async fn save(state: &AppState, body: KeyBody) -> Outcome {
             tracing::warn!(error = %why, "vault: the key from the person's page was not saved");
             return Err((StatusCode::CONFLICT, "the Vault could not save the key"));
         }
-        Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "the Vault could not save the key")),
+        Err(_) => return Err(NOT_SAVED),
     };
     if !request_id.is_empty() {
         if let Some(request) = requests::requests().get(&request_id) {
@@ -265,6 +304,7 @@ fn decline(state: &AppState, request_id: &str) -> Outcome {
     if request_id.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "which request?"));
     }
+    let _held = Held::take(request_id)?;
     request_ok(request_id)?;
     if too_soon() {
         return Err(TOO_SOON);

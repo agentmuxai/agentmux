@@ -138,6 +138,65 @@ async fn a_refused_key_never_takes_the_writes_slot_and_two_writes_wait_for_each_
     GATE_ENABLED.store(false, Ordering::Relaxed);
 }
 
+// ---- One request is answered once ----
+
+fn key_request(agent: &str, id: &str) -> String {
+    ask(agent, "api-key", crate::backend::dsh_balance::KEY_LABEL, id)
+}
+
+#[tokio::test]
+async fn two_saves_for_one_request_at_once_make_one_entry() {
+    let state = state();
+    let request = key_request("test-key-agent-twice", "req-key-twice");
+    let before = labels(&state).len();
+    // Whichever is polled first holds the request; its write cannot end before the other has been polled.
+    let (first, second) = tokio::join!(save(&state, body(KEY, &request)), save(&state, body(KEY, &request)));
+    let outcomes = [first, second];
+    assert_eq!(outcomes.iter().filter(|o| o.is_ok()).count(), 1, "{outcomes:?}");
+    assert!(outcomes.iter().any(|o| o.as_ref().err() == Some(&BEING_SAVED)), "{outcomes:?}");
+    assert_eq!(labels(&state).len(), before + 1, "one entry");
+}
+
+#[tokio::test]
+async fn a_decline_during_a_save_is_refused_and_a_save_whose_caller_has_gone_still_answers() {
+    let state = state();
+    let request = key_request("test-key-agent-during", "req-key-during");
+    let before = labels(&state).len();
+    {
+        let saving = save(&state, body(KEY, &request));
+        tokio::pin!(saving);
+        // One poll: the request is taken and the write is on its way.
+        tokio::select! {
+            biased;
+            _ = &mut saving => panic!("the write cannot have ended yet"),
+            _ = std::future::ready(()) => {}
+        }
+        assert_eq!(decline(&state, &request), Err(BEING_SAVED));
+    }
+    // The caller is gone; the write goes on and answers the request.
+    for _ in 0..500 {
+        if requests::requests().get(&request).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(requests::requests().get(&request).is_none(), "the request is answered");
+    assert_eq!(labels(&state).len(), before + 1, "one entry");
+}
+
+#[tokio::test]
+async fn a_failed_write_lets_the_next_save_through() {
+    let state = state();
+    let request = key_request("test-key-agent-failed", "req-key-failed");
+    state.identity_store.vault_run_sql_for_tests("CREATE TRIGGER no_new_entry BEFORE INSERT ON db_vault_entries BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    let failed = save(&state, body(KEY, &request)).await;
+    assert_eq!(failed.err().map(|(_, why)| why), Some("the Vault could not save the key"));
+    assert!(requests::requests().get(&request).is_some(), "the request still waits");
+    state.identity_store.vault_run_sql_for_tests("DROP TRIGGER no_new_entry;");
+    let again = save(&state, body(KEY, &request)).await;
+    assert!(again.is_ok(), "{again:?}");
+}
+
 // ---- The command, over the page's connection ----
 
 use crate::backend::rpc_types::RpcMessage;
