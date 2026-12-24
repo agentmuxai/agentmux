@@ -30,13 +30,13 @@ pub(crate) struct NewWindow<'a> {
 }
 
 impl NewWindow<'_> {
-    /// Gives the sign-in popup `opener` opens its place, on the opener's screen. With no work area to go by (Linux) the
-    /// window keeps the browser's default size. `url` is the popup's address as it may be logged.
+    /// Gives the sign-in popup `opener` opens its place, on the opener's screen. Where that screen isn't known (its
+    /// work area, on Linux) the browser places and sizes the window itself, as it did. `url` is the popup's address as it may be logged.
     pub fn place_sign_in(self, opener: Option<&Browser>, url: &impl std::fmt::Display) {
         let side = |set: i32, v: i32| (set != 0 && v > 0).then_some(v);
         let asked = self.features.map_or((None, None), |f| (side(f.width_set, f.width), side(f.height_set, f.height)));
-        let (x, y) = opener.and_then(corner_of).unwrap_or((0, 0));
-        let place = crate::app::get_monitor_work_area(x, y).map(|work| sign_in_bounds(work, asked));
+        let work = opener.and_then(middle_of).and_then(|(x, y)| crate::app::get_monitor_work_area(x, y));
+        let place = work.map(|work| sign_in_bounds(work, asked));
         if let (Some((x, y, width, height)), Some(info)) = (place, self.info) {
             info.bounds = Rect { x, y, width, height };
         }
@@ -44,19 +44,26 @@ impl NewWindow<'_> {
     }
 }
 
-/// A point of the opener's window, as [`crate::app::get_monitor_work_area`] takes it.
+/// The middle of the opener's window, as [`crate::app::get_monitor_work_area`] takes a point: a corner of a maximised window
+/// lies outside its own screen. A pane is a view of its window on macOS and Linux, and a child window on Windows.
+fn middle_of(browser: &Browser) -> Option<(i32, i32)> {
+    use cef::{browser_view_get_for_browser, ImplView};
+    let window = browser_view_get_for_browser(Some(&mut browser.clone())).and_then(|view| view.window());
+    window.map(|w| w.bounds()).map(|r| (r.x + r.width / 2, r.y + r.height / 2)).or_else(|| middle_of_handle(browser))
+}
+
 #[cfg(target_os = "windows")]
-fn corner_of(browser: &Browser) -> Option<(i32, i32)> {
+fn middle_of_handle(browser: &Browser) -> Option<(i32, i32)> {
     use cef::{ImplBrowser, ImplBrowserHost};
     use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
     let hwnd = browser.host()?.window_handle().0;
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: a window handle CEF gave for a live browser, and a rect of ours to write to.
-    (unsafe { GetWindowRect(hwnd as _, &mut r) } != 0).then_some((r.left, r.top))
+    (unsafe { GetWindowRect(hwnd as _, &mut r) } != 0).then_some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
 }
 
 #[cfg(not(target_os = "windows"))]
-fn corner_of(_: &Browser) -> Option<(i32, i32)> {
+fn middle_of_handle(_: &Browser) -> Option<(i32, i32)> {
     None
 }
 
