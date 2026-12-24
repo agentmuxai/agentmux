@@ -1081,6 +1081,23 @@ mod tests {
 
     static ENV: Mutex<()> = Mutex::new(());
 
+    /// The process's variables, for one test at a time. `context` drops the shell's, and with them the folder of its own that this
+    /// test program was given: it is put back for the tests after it.
+    struct Env(Option<std::ffi::OsString>, #[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for Env {
+        fn drop(&mut self) {
+            if let Some(folder) = &self.0 {
+                std::env::set_var("AGENTMUX_DATA_HOME", folder);
+            }
+        }
+    }
+
+    fn env() -> Env {
+        let lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        Env(std::env::var_os("AGENTMUX_DATA_HOME"), lock)
+    }
+
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from([&["agentmux"], args].concat())
     }
@@ -1168,7 +1185,7 @@ mod tests {
     /// desktop AgentMux has that instance's channel and folders in its environment.
     #[test]
     fn the_channel_folders_ignore_the_environment_of_the_shell() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         std::env::set_var("AGENTMUX_CHANNEL", "stable");
@@ -1187,7 +1204,7 @@ mod tests {
 
     #[test]
     fn a_channel_name_that_would_leave_its_folder_is_refused() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         for bad in ["..", "a/b", "shared", "channels"] {
@@ -1202,7 +1219,7 @@ mod tests {
     /// inherit the variable, so the one flag is enough.
     #[test]
     fn a_home_flag_moves_the_channel_and_the_shared_folder_and_reaches_the_server() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let (desktop, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", desktop.path());
         let paths = context("headless", Some(own.path())).unwrap();
@@ -1263,7 +1280,7 @@ mod tests {
 
     #[test]
     fn a_relative_program_or_web_folder_is_made_absolute() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let root = tempfile::tempdir().unwrap();
         let srv_name = if cfg!(windows) { "agentmux-srv.exe" } else { "agentmux-srv" };
         std::fs::write(root.path().join(srv_name), b"").unwrap();
@@ -1290,7 +1307,7 @@ mod tests {
     }
 
     fn with_channel<T>(f: impl FnOnce(&DataPaths) -> T) -> T {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         let paths = context("headless", None).unwrap();
