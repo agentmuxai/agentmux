@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::backend::move_in::{create, manifest, ongoing, plan, vault_store};
+use crate::backend::move_in::{create, dream, manifest, ongoing, plan, vault_store};
 use crate::backend::storage::dreams::state as dstate;
 use crate::backend::transcript::provider_end::{FsZone, Zone};
 
@@ -105,7 +105,7 @@ pub(crate) async fn undo_plan(
     let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
     if !sealed {
         if let Some(left) = left {
-            plan::write_ready(data_dir, &left).map_err(|e| format!("what was removed could not be recorded: {e}"))?;
+            record_part_undo(data_dir, plan_id, &left)?;
             answer["ready"] = json!(left);
         }
         return Ok(answer);
@@ -113,6 +113,16 @@ pub(crate) async fn undo_plan(
     answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
     Ok(answer)
+}
+
+/// Write down what an unfinished Undo did remove, in the ready record and in the memory-pass record.
+fn record_part_undo(data_dir: &Path, plan_id: &str, left: &create::ReadyState) -> Result<(), String> {
+    let failed = |e: String| format!("what was removed could not be recorded: {e}");
+    plan::write_ready(data_dir, left).map_err(|e| failed(e.to_string()))?;
+    if let Some(dreaming) = plan::read_dreaming(data_dir, plan_id)? {
+        plan::write_dreaming(data_dir, &dream::without_removed(&dreaming, left)).map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Record the outcome: a failed step keeps the manifest retryable; a clean undo marks it undone and
@@ -632,6 +642,7 @@ mod tests {
             dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
             legacy_dream_id: None,
             updated_ms: UNDO_NOW,
+            agent_removed: false,
         });
         plan::write_dreaming(data_dir, &dreaming).unwrap();
     }
