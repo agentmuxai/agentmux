@@ -205,6 +205,43 @@ describe("open files after the app reconnects", () => {
     });
 });
 
+describe("a deleted file whose tab holds the only copy", () => {
+    const gone = async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        h.files.delete("/home/u/a.txt");
+        await changedOnDisk(model, "/home/u/a.txt", true);
+        return model;
+    };
+
+    it("counts as unsaved, so a close or a quit asks", async () => {
+        const model = await gone();
+        expect(tabOf(model).dirty).toBe(true);
+        await changedOnDisk(model, "/home/u/a.txt", true); // reported twice
+        expect(tabOf(model).dirty).toBe(true);
+    });
+
+    it("is saved again when the file comes back and nothing was typed, showing what it holds now", async () => {
+        const model = await gone();
+        h.files.set("/home/u/a.txt", "two");
+        await changedOnDisk(model, "/home/u/a.txt");
+        await flush();
+        expect(tabOf(model).dirty).toBe(false);
+        expect(model.diskConflicts.has(tabOf(model).id)).toBe(false);
+        expect(buffer(model)).toBe("two");
+    });
+
+    it("stays unsaved when it was typed in while the file was gone", async () => {
+        const model = await gone();
+        model.onContentChange("one and typed");
+        h.files.set("/home/u/a.txt", "one");
+        await changedOnDisk(model, "/home/u/a.txt");
+        await flush();
+        expect(tabOf(model).dirty).toBe(true);
+        expect(buffer(model)).toBe("one and typed");
+    });
+});
+
 describe("a save that was in flight while the person typed", () => {
     it("leaves the tab unsaved, holding the newer text", async () => {
         const model = modelOf();

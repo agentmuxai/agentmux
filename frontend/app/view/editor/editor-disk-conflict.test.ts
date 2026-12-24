@@ -31,6 +31,8 @@ function setup() {
         current: (id) => live.get(id),
         reload: async (t) => void calls.push(`reload:${t.id}`),
         overwrite: async (t) => void calls.push(`overwrite:${t.id}`),
+        markUnsaved: () => {},
+        markSavedIfUnchanged: async () => {},
     });
     return { conflicts, calls };
 }

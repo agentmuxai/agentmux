@@ -10,7 +10,8 @@
  * change. Before a save, a file the tab loaded that cannot be read now (deleted, moved, grown too large) is asked about
  * too: nothing says what the save would replace. Scratch buffers have no other writer and are never checked.
  *
- * A file the watcher saw removed is marked deleted on its tab instead: the text stays, and a save writes it again.
+ * A file the watcher saw removed is marked deleted on its tab instead: the text stays, and a save writes it again. That
+ * text may be the only copy, so the tab counts as unsaved until a save, or until the file is back with nothing typed.
  */
 
 import { createSignal, type Signal } from "solid-js";
@@ -36,6 +37,10 @@ interface DiskConflictHost {
     reload(tab: DiskConflictTab): Promise<void>;
     /** Save the tab's buffer over the file, without asking again. */
     overwrite(tab: DiskConflictTab): Promise<void>;
+    /** Count the tab as unsaved. */
+    markUnsaved(tabId: string): void;
+    /** Count it as saved again, if its text is still what was loaded. */
+    markSavedIfUnchanged(tabId: string): Promise<void>;
 }
 
 export class DiskConflicts {
@@ -44,6 +49,8 @@ export class DiskConflicts {
     private readonly kept = new Map<string, string>();
     /** Tabs whose file is gone from disk. */
     private readonly gone = createSignal<ReadonlySet<string>>(new Set());
+    /** Gone tabs that had nothing unsaved before their file was removed. */
+    private readonly wasSaved = new Set<string>();
     /** Tabs whose Save is waiting on the answer. */
     private readonly saving = new Set<string>();
 
@@ -61,9 +68,18 @@ export class DiskConflicts {
 
     /** The watcher saw the tab's file removed: nothing is left to reload, so no question about it stays. */
     noteGone(tab: DiskConflictTab): void {
-        if (tab.isScratch) return;
+        if (tab.isScratch || this.isGone(tab.id)) return;
+        const saved = !this.host.current(tab.id)?.dirty;
         this.forget(tab.id);
         setMember(this.gone, tab.id, true);
+        if (saved) this.wasSaved.add(tab.id);
+        this.host.markUnsaved(tab.id);
+    }
+
+    /** The watcher saw the file there again. */
+    async fileReturned(tabId: string): Promise<void> {
+        this.noteBack(tabId);
+        if (this.wasSaved.delete(tabId)) await this.host.markSavedIfUnchanged(tabId);
     }
 
     /** The tab's file is there again. */
@@ -75,6 +91,7 @@ export class DiskConflicts {
     forget(tabId: string): void {
         this.kept.delete(tabId);
         this.saving.delete(tabId);
+        this.wasSaved.delete(tabId);
         this.setFlag(tabId, false);
         this.noteBack(tabId);
     }

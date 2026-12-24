@@ -285,6 +285,14 @@ export class EditorViewModel {
         reload: async (t) => void ((await this._loadFileIntoTab(t.id, t.filePath, { replaceUnsaved: true })) && dispatch(this.blockId, { type: "ClearDirty", tabId: t.id, source: "system" })),
         // saveFile writes the tab in front: only when it is still this one.
         overwrite: async (t) => void (this.activeTabAtom()?.id === t.id && (await this.saveFile({ overwrite: true }))),
+        markUnsaved: (id) => dispatch(this.blockId, { type: "MarkDirty", tabId: id, source: "system" }),
+        markSavedIfUnchanged: async (id) => {
+            const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === id);
+            const text = this._contentByTab.get(id);
+            if (!tab || text === undefined) return;
+            // Typed in while the file was away: that text is still unsaved.
+            if ((await sha256Hex(text)) === tab.contentHash && this._contentByTab.get(id) === text) dispatch(this.blockId, { type: "ClearDirty", tabId: id, source: "system" });
+        },
     });
 
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
@@ -884,8 +892,8 @@ export class EditorViewModel {
                 this.diskConflicts.noteGone(tab);
                 continue;
             }
-            this.diskConflicts.noteBack(tab.id);
-            if (tab.dirty) {
+            await this.diskConflicts.fileReturned(tab.id);
+            if (snapshot(this.blockId)?.tabs.find((t) => t.id === tab.id)?.dirty) {
                 void this.diskConflicts.noteChange(tab);
                 continue;
             }
