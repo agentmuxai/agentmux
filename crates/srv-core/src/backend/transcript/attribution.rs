@@ -58,13 +58,23 @@ fn unstamped_lines_are_a_containers(mstore: &Store, gfs: &FileStore, owner: &str
 
 /// Marks, in each of `lines` (already vetted), the messages whose words a container may have written
 /// (`amx.writer.runtime = "container"`, with `attributed: true`). `sender` gives the runtime of the agent a
-/// message names as its sender. A line that is not one of those is left as it is.
+/// message names as its sender. A line that is not one of those is left as it is, with one exception: where
+/// `unstamped_container` is true, a line that holds a `{` and can't be read here is shown blank (the stored
+/// bytes stay), and a streaming delta is marked like any other line.
 pub fn attribute_lines(unstamped_container: bool, sender: &dyn Fn(&str) -> WriterRuntime, lines: &mut [String]) {
     for line in lines.iter_mut() {
-        if !(unstamped_container || line.contains("\"kind\":\"agent\"")) || super::origin_sig::is_stream_delta(line.as_bytes()) {
+        // The cheap look at a line's text is enough only where an unmarked line needs nothing.
+        if !unstamped_container
+            && (!line.contains("\"kind\":\"agent\"") || super::origin_sig::is_stream_delta(line.as_bytes()))
+        {
             continue;
         }
-        let Ok(mut record) = serde_json::from_str::<Value>(line.trim_end_matches('\n')) else { continue };
+        let Ok(mut record) = serde_json::from_str::<Value>(line.trim_end_matches('\n')) else {
+            if unstamped_container && line.contains('{') {
+                *line = if line.ends_with('\n') { "\n".to_string() } else { String::new() };
+            }
+            continue;
+        };
         if !is_a_containers(&record, unstamped_container, sender) {
             continue;
         }
@@ -157,12 +167,62 @@ mod tests {
     }
 
     #[test]
-    fn a_streaming_delta_is_never_rewritten_and_a_line_keeps_its_trailing_newline() {
-        let delta = r#"{"type":"stream_event","event":{"x":1}}"#.to_string();
-        let mut lines = [format!("{delta}\n"), "{\"type\":\"assistant\"}".to_string()];
+    fn outside_such_a_fork_a_streaming_delta_is_never_rewritten() {
+        let delta = "{\"type\":\"stream_event\",\"event\":{\"x\":1}}\n".to_string();
+        let mut lines = [delta.clone()];
+        attribute_lines(false, &|_| WriterRuntime::Container, &mut lines);
+        assert_eq!(lines, [delta]);
+    }
+
+    #[test]
+    fn in_such_a_fork_a_streaming_delta_is_marked_and_a_line_keeps_its_trailing_newline() {
+        let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"![](/x.png)"}}}"#;
+        let mut lines = [format!("{delta}\n"), delta.to_string()];
         attribute_lines(true, &|_| WriterRuntime::Host, &mut lines);
-        assert_eq!(lines[0], format!("{delta}\n"));
-        assert!(lines[1].contains("\"container\"") && !lines[1].ends_with('\n'));
+        assert!(lines[0].ends_with('\n') && !lines[1].ends_with('\n'));
+        for line in &lines {
+            let shown: Value = serde_json::from_str(line.trim_end()).unwrap();
+            assert_eq!(runtime(&shown), Some("container"), "{line}");
+            assert_eq!(shown.pointer("/event/delta/text").unwrap(), "![](/x.png)");
+        }
+    }
+
+    /// A line serde can't read: a lone surrogate, and nesting past its limit.
+    fn unreadable() -> [String; 2] {
+        let surrogate = r#"{"type":"assistant","message":{"content":"\ud83d"}}"#.to_string();
+        let deep = format!(r#"{{"type":"assistant","x":{}{}}}"#, "[".repeat(200), "]".repeat(200));
+        [surrogate, deep]
+    }
+
+    #[test]
+    fn in_such_a_fork_a_line_that_cannot_be_read_here_is_shown_blank() {
+        for line in unreadable() {
+            assert!(serde_json::from_str::<Value>(&line).is_err(), "{line}");
+            let mut lines = [format!("{line}\n"), line.clone()];
+            attribute_lines(true, &|_| WriterRuntime::Host, &mut lines);
+            assert_eq!(lines, ["\n".to_string(), String::new()], "{line}");
+        }
+    }
+
+    #[test]
+    fn outside_such_a_fork_a_line_that_cannot_be_read_here_keeps_its_bytes() {
+        for line in unreadable() {
+            let named = line.replacen('{', r#"{"kind":"agent","#, 1);
+            let mut lines = [format!("{line}\n"), format!("{named}\n")];
+            attribute_lines(false, &|_| WriterRuntime::Container, &mut lines);
+            assert_eq!(lines, [format!("{line}\n"), format!("{named}\n")]);
+        }
+    }
+
+    #[test]
+    fn in_such_a_fork_a_record_is_marked_whatever_its_text_starts_with() {
+        let line = r#"{"note":"stream_event","x":["stream_event"],"type":"assistant"}"#;
+        let early = r#"{"stream_event":1,"type":"assistant"}"#;
+        for line in [line, early] {
+            let mut lines = [line.to_string()];
+            attribute_lines(true, &|_| WriterRuntime::Host, &mut lines);
+            assert!(lines[0].contains("\"container\""), "{line}");
+        }
     }
 
     #[test]

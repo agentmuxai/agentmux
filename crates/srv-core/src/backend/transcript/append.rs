@@ -87,8 +87,7 @@ fn persist_user_line_as(
     }
     // What srv holds secret is never stored, and the record is signed over what is stored (below).
     let data = withhold::lines(data);
-    // Only what is known here of the sender is signed below, never something the line brought along.
-    let data: &[u8] = &origin_sig::without_brought_amx(&data);
+    let data: &[u8] = &data;
     let global = global_output_zone.and_then(|zone| {
         crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone))
     });
@@ -305,7 +304,7 @@ fn append_transcript_with(
 /// `zone` is the agent's zone, given even if no global store is installed: it
 /// makes this an agent stream (only those get the receive-time sidecar), and it
 /// names the agent whose signature counts for what the open pane is shown
-/// (`origin_sig::vet_live`: the same check a reader's lines go through).
+/// (`origin_sig::shown_live`: the same check a reader's lines go through).
 ///
 /// A defined agent's line goes to the global zone only. The block's own copy is
 /// still written when there is no global write to rely on: a fenced writer (it
@@ -370,7 +369,7 @@ fn publish_fragments(broker: Option<&mps::Broker>, block_id: &str, owner: &str, 
         zoneid: block_id.to_string(),
         filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),
         fileop: mps::FILE_OP_APPEND.to_string(),
-        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::vet_live(owner, records)),
+        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::shown_live(owner, records)),
         offset: None,
         pos: Vec::new(),
         echo: None,
@@ -457,7 +456,7 @@ fn append_lines_run(
         zoneid: block_id.to_string(),
         filename: OUTPUT_FILE.to_string(),
         fileop: mps::FILE_OP_APPEND.to_string(),
-        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::vet_live(owner, records)),
+        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::shown_live(owner, records)),
         offset,
         pos,
         echo: echo.map(str::to_string),

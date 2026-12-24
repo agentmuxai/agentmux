@@ -640,16 +640,18 @@ impl PersistentSubprocessController {
     /// therefore not yet visible — surfacing "N waiting" is a UI question
     /// tracked as spec §8 Q3.
     pub(super) fn append_delivered_message(&self, json_str: &str, record: &RecordOrigin) {
-        let Some(ref broker) = self.broker else { return };
+        if self.broker.is_none() {
+            return;
+        }
         // A line with inline images is stored without their base64, as
         // `persist_message_to_blockfile` stores one.
         let json_str = &*crate::backend::attachments::prompt::persisted_line(json_str);
         let global_zone =
             crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-        // Stored and signed as every message srv delivers is: who sent it (a paired device too), where it came from and
-        // the notes that went with it. The agent's stdin got it without.
+        // Stored as srv's record of a message no pane typed: who sent it (a paired device among them; the
+        // agent's stdin got it without), where it came from and the notes that went with it, signed.
         crate::backend::transcript::append::persist_injected_user_line(
-            Some(broker),
+            self.broker.as_deref(),
             &self.block_id,
             format!("{json_str}\n").as_bytes(),
             self.filestore.as_ref(),
