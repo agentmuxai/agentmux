@@ -23,6 +23,16 @@ pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &Arc<crate::b
     token
 }
 
+/// Refresh the sign-in if it is stale, in a task of its own: a caller that stops waiting (a request's time limit, a
+/// client that left) must not cancel a refresh part-way, when the request may already be with the server.
+pub(super) async fn refresh_to_its_end(scheduler: &Arc<crate::broker::RefreshScheduler>) {
+    let refreshing = scheduler.clone();
+    let outcome = tokio::spawn(async move { refreshing.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await })
+        .await
+        .unwrap_or_else(|e| Err(format!("the refresh task failed: {e}")));
+    note_refresh(outcome);
+}
+
 /// What the last refresh failure said, while it still stands: the one the log has already shown.
 static SHOWN_REFRESH_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -36,7 +46,7 @@ fn is_news(shown: &std::sync::Mutex<Option<String>>, failure: Option<String>) ->
 }
 
 /// Log how a refresh went: a failure at warn when it is news, at debug when it only repeats the last one.
-pub(super) fn note_refresh<T, E: std::fmt::Display>(outcome: Result<T, E>) {
+fn note_refresh<T, E: std::fmt::Display>(outcome: Result<T, E>) {
     let failure = outcome.err().map(|e| e.to_string());
     let words = failure.clone().unwrap_or_default();
     if is_news(&SHOWN_REFRESH_FAILURE, failure) {
