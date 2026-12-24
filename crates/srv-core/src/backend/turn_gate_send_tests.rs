@@ -117,16 +117,16 @@ fn only_a_message_that_asks_for_work_carries_the_mark() {
 fn a_mark_carried_is_bound_to_its_root_and_clearing_the_root_clears_the_whole_chain() {
     let (root, one, two) = ("send-test-root", "send-test-one", "send-test-two");
     marked(root);
-    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-2", 2, &turn_gate::root_of(root).unwrap());
+    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-2", 2, &turn_gate::roots_of(root));
     // The second one is marked by the first, which records the same root and not itself.
-    turn_gate::mark_carried(two, "one-agent", "host-verified", "m-3", 3, &turn_gate::root_of(one).unwrap());
-    assert_eq!(turn_gate::mark_of(two).unwrap().root, root);
-    assert_eq!(turn_gate::root_of(root).as_deref(), Some(root));
+    turn_gate::mark_carried(two, "one-agent", "host-verified", "m-3", 3, &turn_gate::roots_of(one));
+    assert_eq!(turn_gate::mark_of(two).unwrap().roots, [root]);
+    assert_eq!(turn_gate::roots_of(root), [root]);
     // Clearing a carried mark alone does not lift the root's, nor the others'.
     assert!(turn_gate::clear(one));
     assert!(turn_gate::mark_of(root).is_some() && turn_gate::mark_of(two).is_some());
     // Carry once more, then lift the root: every mark carried from it goes in one answer.
-    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-4", 4, root);
+    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-4", 4, &[root.to_string()]);
     assert!(turn_gate::clear(root));
     assert!([root, one, two].iter().all(|b| turn_gate::mark_of(b).is_none()));
 }
@@ -136,11 +136,11 @@ fn an_agent_already_marked_keeps_its_mark_and_an_agent_never_carries_a_mark_to_i
     let (root, other) = ("send-test-keep-root", "send-test-keep-other");
     marked(root);
     marked(other);
-    turn_gate::mark_carried(other, "root-agent", "host-verified", "m-5", 5, root);
-    assert!(turn_gate::mark_of(other).unwrap().root.is_empty(), "it was marked by a message of its own, which stays");
-    turn_gate::mark_carried(root, "root-agent", "host-verified", "m-6", 6, root);
-    assert!(turn_gate::mark_of(root).unwrap().root.is_empty());
-    turn_gate::mark_carried("send-test-nobody", "x", "host-verified", "m-7", 7, "");
+    turn_gate::mark_carried(other, "root-agent", "host-verified", "m-5", 5, &[root.to_string()]);
+    assert!(turn_gate::mark_of(other).unwrap().roots.is_empty(), "it was marked by a message of its own, which stays");
+    turn_gate::mark_carried(root, "root-agent", "host-verified", "m-6", 6, &[root.to_string()]);
+    assert!(turn_gate::mark_of(root).unwrap().roots.is_empty());
+    turn_gate::mark_carried("send-test-nobody", "x", "host-verified", "m-7", 7, &[]);
     assert!(turn_gate::mark_of("send-test-nobody").is_none(), "no root, no mark");
 }
 
