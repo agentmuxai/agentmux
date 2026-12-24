@@ -77,6 +77,21 @@ describe.skipIf(process.platform === "win32")("a release and the nightly package
         expect(r.wentOn).toBe(false);
     });
 
+    // Read as the reason, `--dry-run` would be lost and the release would do the real bump.
+    it.each([[["--nightly-red-reason", "--dry-run"]], [["--nightly-red-reason", "--as", "patch"]], [["--dry-run", "--nightly-red-reason"]]])("refuses the option without its reason, before anything else: %j", (args) => {
+        const r = release([run(2, "failure"), run(1, "success")], args);
+        expect(r.status).toBe(1);
+        expect(r.wentOn).toBe(false);
+        expect(r.err).toContain("--nightly-red-reason needs the reason after it");
+        expect(r.err).not.toContain("pending changeset");
+    });
+
+    it("takes a reason that starts with a dash with =", () => {
+        const r = release([run(2, "failure")], ["--nightly-red-reason=-- see #12"]);
+        expect(r.wentOn).toBe(true);
+        expect(r.err).toContain("Released although: -- see #12");
+    });
+
     it("stops when GitHub can't be read or has no finished run, and goes on with a reason", () => {
         expect(release(null).err).toContain("could not be read from GitHub");
         expect(release(null).wentOn).toBe(false);
