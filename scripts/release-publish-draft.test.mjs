@@ -66,6 +66,8 @@ describe("release-core.yml publish step", () => {
     it.skipIf(process.platform === "win32" && !existsSync(bash))("does not make a release the latest when a newer one is already published", () => {
         expect(publishWith(["v0.60.87", "v0.60.85"], "v0.60.86")).toBe("gh release edit v0.60.86 --draft=false --latest=false --repo o/r");
         expect(publishWith(["v0.60.87", "v0.60.9"], "v0.60.100")).toBe("gh release edit v0.60.100 --draft=false --repo o/r");
+        // A release that is not a version sorts after "v", and is not a newer one.
+        expect(publishWith(["v0.60.85", "widgets-2"], "v0.60.86")).toBe("gh release edit v0.60.86 --draft=false --repo o/r");
     });
 
     it("reads the release list a hundred to a page", () => {
