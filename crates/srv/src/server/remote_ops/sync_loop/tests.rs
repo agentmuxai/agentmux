@@ -17,7 +17,7 @@ fn seen(install_id: &str, host: &str) -> Seen {
 }
 
 fn round(ended: Ended, pulled: usize) -> Round {
-    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0 }
+    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0, set_aside: false }
 }
 
 #[test]
@@ -76,6 +76,13 @@ fn a_peer_that_keeps_failing_is_asked_less_often_up_to_five_minutes_and_a_finish
     assert!(!due(Some(&l), "g", now + retry_after(4) - Duration::from_secs(1)));
     let l = remember(&round(Ended::Synced, 0), "f", now, l.failures);
     assert_eq!(l.failures, 0, "a round that finished ends the run of failures");
+}
+
+#[test]
+fn a_machine_that_is_in_no_such_vault_is_told_less_and_less_often_up_to_hours() {
+    let waits = |stopped: bool| [1, 2, 6, 40].map(|n| tell_again_after(n, stopped).as_secs());
+    assert_eq!(waits(false), [30, 60, 300, 300]);
+    assert_eq!(waits(true), [30, 60, 960, 6 * 60 * 60]);
 }
 
 #[test]

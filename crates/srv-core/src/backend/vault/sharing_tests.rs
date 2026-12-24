@@ -21,7 +21,7 @@ use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::members::{Change, Policy};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
-use crate::backend::user_sync::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::round::{still_names, sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::status;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
@@ -404,7 +404,7 @@ fn identity(m: &Machine) -> Identity<'_> {
 
 /// Stop syncing on `m`, its Vault open.
 fn stop(m: &Machine, vault: &str, at: i64) -> Result<sharing_stop::Stopped, ShareError> {
-    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at)
+    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at, true)
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn an_edit_not_yet_sent_is_kept_whatever_the_clocks_say() {
     row.updated_at = 2;
     b.store.vault_update(&row).unwrap();
 
-    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2);
+    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2, true);
     assert_eq!(locked, Err(ShareError::Locked), "what is only here cannot be told: nothing is stopped");
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some());
 
@@ -1917,7 +1917,7 @@ fn once_answered_with_two_computers_the_one_answered_out_is_named_as_maybe_still
     // b hears a's answer and goes on asking its own person, who takes it out by stopping there.
     all_hear(&computers, &collection);
     assert!(shown(b, on_b).question.is_some(), "b still asks");
-    sharing_stop::stop(&b.store, &identity(b), Some(&seal::test_key()), &Known(&[]), on_b, NOW + 10).unwrap();
+    sharing_stop::stop(&b.store, &identity(b), Some(&seal::test_key()), &Known(&[]), on_b, NOW + 10, true).unwrap();
     assert!(vaults::list_for(&b.store, Some(&b.id)).unwrap().iter().all(|v| v.sharing.is_none()), "nothing is shared on b, nor asked");
     assert!(shown(a, on_a).question.is_none());
 }
@@ -1933,6 +1933,42 @@ fn an_entry_is_kept_when_the_computer_that_made_the_vault_was_not_reached_lately
 
     let stopped = stop(&b, &on_b, NOW + 20 * 60_000).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_stop_asks_the_maker_and_keeps_everything_when_it_no_longer_shares() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let asks = || still_names(&mut Link { asker: b.id.clone(), host: &a }, &collection);
+    assert!(asks(), "a maker that shares names it");
+    stop(&a, WORK, NOW + 2).unwrap();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    // No round in between.
+    let shares = asks();
+    assert!(!shares);
+    let said = sharing_stop::preview(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 3, shares).unwrap();
+    assert_eq!(said, (1, 1), "the count says so");
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), Some(&seal::test_key()), &Known(&[]), &on_b, NOW + 3, shares).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_computer_removed_long_before_does_not_hide_that_the_other_may_still_ask() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 2).unwrap();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 4).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b)];
+    all_hear(&computers, &collection);
+    let ((a, on_a), (b, _)) = (&computers[0], &computers[1]);
+    say(a, on_a, &[b], NOW + 5).unwrap();
+    assert!(shown(a, on_a).answered.expect("something left to say").may_ask.is_some(), "b may still ask");
 }
 
 #[test]

@@ -6,6 +6,18 @@ use super::*;
 const NOW: i64 = 1_000_000;
 
 #[test]
+fn a_round_that_had_something_refused_does_not_count_as_holding_the_same() {
+    let c = "status-refused";
+    note(c, "a", NOW, &Ended::Synced, 0);
+    assert!(same_lately(c, "a", NOW + 1));
+    refused(c, "a", &[]);
+    assert!(same_lately(c, "a", NOW + 1), "nothing was refused");
+    refused(c, "a", &["fork".to_string()]);
+    assert!(!same_lately(c, "a", NOW + 1));
+    forget(c);
+}
+
+#[test]
 fn nothing_is_said_before_a_round_and_the_line_follows_what_the_machines_that_answered_left_behind() {
     let c = "status-1";
     assert_eq!(line(c, NOW), None, "no round yet");
