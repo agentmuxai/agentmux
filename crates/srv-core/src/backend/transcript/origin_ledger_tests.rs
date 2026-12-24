@@ -45,6 +45,13 @@ fn a_delivered_message_is_taken_once_by_its_own_block_and_words() {
     assert_eq!(take(&a, "same").unwrap().origin.from.as_deref(), Some("agent1"));
     assert_eq!(take(&a, "same").unwrap().origin.from, None);
 
+    // A failed send takes back its own entry, not an older one with the same words.
+    expect(&a, "again", RecordOrigin::new(MessageOrigin::from_sender("agent1")));
+    let failed = expect(&a, "again", RecordOrigin::new(MessageOrigin::user()));
+    retract(failed);
+    assert_eq!(take(&a, "again").unwrap().origin.from.as_deref(), Some("agent1"));
+    assert!(take(&a, "again").is_none());
+
     // A block holds at most PER_BLOCK, and the oldest goes.
     for i in 0..PER_BLOCK + 1 {
         expect(&b, &format!("m{i}"), RecordOrigin::new(MessageOrigin::user()));

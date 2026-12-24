@@ -982,6 +982,27 @@ async fn muses_record_of_a_delivered_message_says_who_sent_it() {
     assert!(read[4].get("amx").is_none(), "{}", read[4]);
 }
 
+#[tokio::test]
+async fn a_message_that_could_not_be_written_takes_back_its_own_entry_only() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-unsent";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, mut stdin) = mpsc::channel(1);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+    }
+    c.send_message("same words".into(), None, Some(&RecordOrigin::new(MessageOrigin::from_sender("agent1")))).unwrap();
+    // The channel is full: the person's copy of the same words is not written.
+    c.send_message("same words".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap_err();
+    stdin.try_recv().unwrap();
+    c.outlet().write(&echo("same words"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    assert_eq!(parse(String::from_utf8(stored).unwrap().trim())["amx"]["origin"]["from"], "agent1");
+}
+
 #[test]
 fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
     use crate::backend::message_origin::MessageOrigin;

@@ -15,7 +15,7 @@
 //! An entry nobody takes within [`KEEP`] (the provider never echoed it) is dropped, and a block
 //! holds at most [`PER_BLOCK`], so words typed faster than a provider echoes them can't grow it.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,8 @@ pub const KEEP: Duration = Duration::from_secs(600);
 pub const PER_BLOCK: usize = 64;
 
 struct Expected {
+    /// Which call of [`expect`] made it, for [`retract`].
+    id: u64,
     block_id: String,
     text: String,
     record: RecordOrigin,
@@ -38,6 +40,7 @@ struct Expected {
 static EXPECTED: OnceLock<parking_lot::Mutex<Vec<Expected>>> = OnceLock::new();
 /// Entries waiting, read without the lock so storing a line costs nothing while none are.
 static WAITING: AtomicUsize = AtomicUsize::new(0);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn expected() -> &'static parking_lot::Mutex<Vec<Expected>> {
     EXPECTED.get_or_init(|| parking_lot::Mutex::new(Vec::new()))
@@ -48,8 +51,8 @@ fn prune(list: &mut Vec<Expected>, now: Instant) {
     WAITING.store(list.len(), Ordering::Release);
 }
 
-/// `text` was delivered to `block_id`'s provider, from `record`.
-pub fn expect(block_id: &str, text: &str, record: RecordOrigin) {
+/// `text` was delivered to `block_id`'s provider, from `record`. Returns the entry, for [`retract`].
+pub fn expect(block_id: &str, text: &str, record: RecordOrigin) -> u64 {
     let mut list = expected().lock();
     let now = Instant::now();
     prune(&mut list, now);
@@ -58,7 +61,16 @@ pub fn expect(block_id: &str, text: &str, record: RecordOrigin) {
             list.remove(oldest);
         }
     }
-    list.push(Expected { block_id: block_id.to_string(), text: text.trim().to_string(), record, at: now });
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    list.push(Expected { id, block_id: block_id.to_string(), text: text.trim().to_string(), record, at: now });
+    WAITING.store(list.len(), Ordering::Release);
+    id
+}
+
+/// The delivery behind `entry` failed after all: that entry is taken back, not an older one with the same words.
+pub fn retract(entry: u64) {
+    let mut list = expected().lock();
+    list.retain(|e| e.id != entry);
     WAITING.store(list.len(), Ordering::Release);
 }
 

@@ -616,12 +616,10 @@ impl MspController {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
                 self.set_turn(&inner, true);
-                if let Some(record) = record {
-                    origin_ledger::expect(&self.block_id, &message, record.clone());
-                }
+                let noted = record.map(|record| origin_ledger::expect(&self.block_id, &message, record.clone()));
                 if let Err(e) = tx.try_send(line) {
-                    if record.is_some() {
-                        origin_ledger::take(&self.block_id, &message);
+                    if let Some(noted) = noted {
+                        origin_ledger::retract(noted);
                     }
                     if inner.session.prompt_unsent(id) {
                         self.set_turn(&inner, false);
