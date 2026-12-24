@@ -107,13 +107,21 @@ const hours = (n: number) => Date.now() + n * 3_600_000;
 describe("AgentRow — an agent with no process", () => {
     const word = (status: "running" | "idle") => renderRow(status).container.querySelector(".swarm-status-label")?.textContent;
 
-    it.each(["stopped", "error"])("says stopped when srv says %s and no turn runs", (state) => {
+    it("says stopped when srv says stopped and no turn runs", () => {
         seedBlockMeta({});
-        runtime.state = state;
+        runtime.state = "stopped";
         expect(word("idle")).toBe("stopped");
     });
 
-    it("says idle while its process is there", () => {
+    // srv reads a per-turn agent (Codex, a container agent) as idle between turns, and as `error` after a turn
+    // that failed or was interrupted: its next message still starts it, so it is not stopped.
+    it("does not say stopped after a turn that ended with an error", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("idle")).toBe("idle");
+    });
+
+    it("says idle for an agent between turns", () => {
         seedBlockMeta({});
         runtime.state = "idle";
         expect(word("idle")).toBe("idle");

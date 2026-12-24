@@ -44,8 +44,8 @@ export function isProviderBusy(meta: Record<string, unknown> | null | undefined)
 
 export interface AgentUnavailable {
     reason: UnavailableReason;
-    /** Signed out because it never had a sign-in, not because one was refused. */
-    neverSignedIn?: true;
+    /** There is no sign-in to use (none yet, or one that has gone blank): no request was refused. */
+    notSignedIn?: true;
     /** The route's balance stopped it, not a plan's quota: its time is only when a message may try again. */
     routeCredits?: true;
     /** The provider stayed busy through every retry, so srv holds messages to it until the reset. */
@@ -56,7 +56,7 @@ export interface AgentUnavailable {
     limitWindow?: string;
 }
 
-/** Srv's title for a sign-in failure of an agent that has none yet (`failure_rules.rs`): no request was refused. */
+/** Srv's title for a sign-in failure where there is no sign-in to use (`failure_rules.rs`): no request was refused. */
 export const NOT_SIGNED_IN_TITLE = "Not signed in";
 
 /**
@@ -81,8 +81,8 @@ export function unavailableOfMeta(
         limitWindow?: unknown;
     };
     if (code === "auth") {
-        const never = (failure as { title?: unknown }).title === NOT_SIGNED_IN_TITLE;
-        return { reason: "signed_out", ...(never ? { neverSignedIn: true as const } : {}) };
+        const none = (failure as { title?: unknown }).title === NOT_SIGNED_IN_TITLE;
+        return { reason: "signed_out", ...(none ? { notSignedIn: true as const } : {}) };
     }
     const providerBusy = isProviderBusy(meta);
     if (code !== "usage_limit" && !providerBusy) return null;

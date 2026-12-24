@@ -24,11 +24,11 @@ export function modelFactsForRow(meta: Record<string, unknown> | undefined): Mod
     }
 }
 
-/** Whether srv says the agent of the pane `blockId` has no process: stopped, or ended with an error. */
-export function hasNoProcess(blockId: string): boolean {
+/** Whether srv says the agent of the pane `blockId` is stopped. Its `error` is not this: a per-turn agent reads so
+ * after a turn that failed or was interrupted, and its next message still starts it. */
+export function isStopped(blockId: string): boolean {
     try {
-        const state = sharedAgentRuntime().rowOfBlock(blockId)?.state;
-        return state === "stopped" || state === "error";
+        return sharedAgentRuntime().rowOfBlock(blockId)?.state === "stopped";
     } catch {
         return false;
     }

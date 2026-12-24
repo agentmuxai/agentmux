@@ -2,4 +2,4 @@
 type: patch
 ---
 
-An agent that never had a sign-in is said to be not signed in, not refused
+An agent with no sign-in to use is said to be not signed in, not refused

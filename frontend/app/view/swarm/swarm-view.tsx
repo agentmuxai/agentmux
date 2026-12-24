@@ -21,7 +21,7 @@ import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
-import { hasNoProcess, modelFactsForRow } from "./swarm-model-facts";
+import { isStopped, modelFactsForRow } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
 import { phaseToDisplayStatus, type AgentDisplayStatus } from "./swarm-display-status";
@@ -328,7 +328,7 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
 function rowDisplayStatus(node: AgentTreeNode): AgentDisplayStatus {
     const status = phaseToDisplayStatus(node.blockId, node.agentStatus);
     const busy = status === "working" || status === "tools" || status === "stopping" || node.agentStatus === "running";
-    return !busy && hasNoProcess(node.blockId) ? "stopped" : status;
+    return !busy && isStopped(node.blockId) ? "stopped" : status;
 }
 
 function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {

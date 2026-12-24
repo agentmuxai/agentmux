@@ -378,7 +378,7 @@ fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
     // The CLI holds no sign-in at all (Claude: "Not logged in · Please run /login"): it sent nothing, so nothing was
     // rejected. The pane and the Swarm read this title, and say "not signed in" rather than "refused".
     if hay.contains("not logged in") {
-        return Some(ev.failure(FailureClass::Auth, "Not signed in", "This agent isn't signed in yet. Sign in to start.", false));
+        return Some(ev.failure(FailureClass::Auth, "Not signed in", "This agent isn't signed in. Sign in to start it.", false));
     }
     if hay.contains("authentication_error")
         || hay.contains("authentication_failed")
