@@ -151,6 +151,13 @@ impl Initiative {
         self.unproductive == UNPRODUCTIVE_MAX
     }
 
+    /// Without what looks and reminders found: what another computer is given, and starts from.
+    fn forgetting_looks(mut self) -> Self {
+        (self.finding, self.finding_at_ms, self.reminded_at_ms, self.ran_since_reminder, self.unproductive) = (None, 0, 0, false, 0);
+        self.finding_why.clear();
+        self
+    }
+
     /// Who set it, as the agent is told: it must never read as the person's words.
     fn set_by_words(&self) -> String {
         match self.set_by.rank {
@@ -419,6 +426,42 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     initiative.held = initiative.held.max(actor.rank);
     save(store, &initiative)?;
     Ok(initiative)
+}
+
+/// The part of an agent's archive that carries its initiatives, so a move takes them.
+pub const ARCHIVE_PART: &str = "initiatives.json";
+
+/// What an archive of the agent carries: those that have not ended, without what looks found here. `None` for an agent
+/// that never had one; empty when all it had have ended, which the arriving side has to hear too.
+pub fn carried(store: &Store, agent_id: &str) -> Option<Vec<Initiative>> {
+    let all = list(store, agent_id);
+    (!all.is_empty()).then(|| all.into_iter().filter(|i| i.state != InitiativeState::Ended).map(Initiative::forgetting_looks).collect())
+}
+
+/// Keep what an archive carried for the agent that arrived. One kept here from before and not in it has ended since. The
+/// limits hold here too.
+pub fn arrive(store: &Store, agent_id: &str, body: &[u8], now_ms: u64) -> Result<(), String> {
+    let carried: Vec<Initiative> = serde_json::from_slice(body).map_err(|e| format!("they could not be read: {e}"))?;
+    for mut stale in list(store, agent_id).into_iter().filter(|i| !carried.iter().any(|c| c.id == i.id)) {
+        stale.state = InitiativeState::Ended;
+        save(store, &stale)?;
+    }
+    let mut active = 0;
+    for one in carried {
+        let mut one = one.forgetting_looks();
+        one.agent_id = agent_id.to_string();
+        one.name = field(&one.name, "name", NAME_MAX, true)?;
+        one.aim = field(&one.aim, "aim", AIM_MAX, true)?;
+        one.signs = field(&one.signs, "signs", SIGNS_MAX, false)?;
+        if one.live(now_ms) {
+            active += 1;
+            if active > ACTIVE_MAX {
+                one.state = InitiativeState::Paused;
+            }
+        }
+        save(store, &one)?;
+    }
+    Ok(())
 }
 
 pub fn clock(store: &Store, agent_id: &str) -> LookClock {

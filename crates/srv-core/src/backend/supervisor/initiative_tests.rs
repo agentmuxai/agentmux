@@ -120,6 +120,29 @@ fn the_wait_doubles_to_four_hours_and_a_restart_takes_no_look_at_once() {
 }
 
 #[test]
+fn a_move_takes_those_that_have_not_ended_and_ends_what_was_left_behind() {
+    let from = Store::open_in_memory().unwrap();
+    assert_eq!(carried(&from, "x"), None, "an agent that never had one");
+    let kept = add(&from, "x", by(Rank::Person, 1), named("kept")).unwrap();
+    let gone = add(&from, "x", by(Rank::Person, 1), named("gone")).unwrap();
+    change(&from, "x", &gone.id, &by(Rank::Person, 2), state(InitiativeState::Ended)).unwrap();
+    let mut reminded = list(&from, "x")[0].clone();
+    reminded.note_reminded(3);
+    keep(&from, &reminded);
+
+    let taken = carried(&from, "x").unwrap();
+    assert_eq!(taken.iter().map(|i| (i.name.as_str(), i.reminded_at_ms)).collect::<Vec<_>>(), [("kept", 0)]);
+
+    let to = Store::open_in_memory().unwrap();
+    add(&to, "x", by(Rank::Person, 1), named("from before")).unwrap();
+    arrive(&to, "x", &serde_json::to_vec(&taken).unwrap(), 4).unwrap();
+    let here: Vec<(String, InitiativeState)> = list(&to, "x").into_iter().map(|i| (i.name, i.state)).collect();
+    assert_eq!(here, [("from before".to_string(), InitiativeState::Ended), ("kept".to_string(), InitiativeState::Active)]);
+    assert_eq!(list(&to, "x")[1].set_by, kept.set_by, "who set it travels with it");
+    assert!(arrive(&to, "x", b"not json", 4).is_err());
+}
+
+#[test]
 fn a_day_has_room_for_twenty_four_looks() {
     let mut clock = LookClock::default();
     for _ in 0..LOOKS_PER_DAY {

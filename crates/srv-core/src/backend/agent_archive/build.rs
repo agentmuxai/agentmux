@@ -114,6 +114,7 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
     w.add_bytes("agent.json", &portable.to_json()?)?;
+    add_initiatives(&mut w, def, inputs, opts)?;
     if let Some(to) = &opts.hand_over_to {
         w.add_bytes(super::manifest::HANDOVER_PART, &serde_json::to_vec(&serde_json::json!({ "to": to })).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
     }
@@ -125,6 +126,18 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let source = Source { instance_id: opts.instance_id.clone(), host_hint: opts.host_hint.clone(), app_version: opts.app_version.clone(), os: std::env::consts::OS.to_string() };
     let (manifest, out) = w.finish(info, source, agentmux_common::time::now_ms(), signer)?;
     Ok((Report { manifest, warnings, memory_files, sessions }, out))
+}
+
+/// Its initiatives are the agent's, so they go with it, their words cleaned like the rest of what a person wrote.
+fn add_initiatives<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options) -> Result<(), ArchiveError> {
+    use crate::backend::supervisor::initiative;
+    let Some(mut carried) = initiative::carried(inputs.mstore, &def.id) else { return Ok(()) };
+    for one in &mut carried {
+        one.name = clean(&one.name, opts);
+        one.aim = clean(&one.aim, opts);
+        one.signs = clean(&one.signs, opts);
+    }
+    w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)
 }
 
 fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
