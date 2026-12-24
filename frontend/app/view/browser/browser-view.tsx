@@ -139,6 +139,19 @@ export function BrowserViewComponent(props: { model: BrowserViewModel }): JSX.El
     );
 }
 
+/** The site's own icon, or the moon when it has none or its image doesn't load. */
+function SleepCardIcon(props: { favicon?: string }): JSX.Element {
+    const [failed, setFailed] = createSignal<string>();
+    return (
+        <Show
+            when={props.favicon && failed() !== props.favicon}
+            fallback={<i class="fa-solid fa-moon" aria-hidden="true" />}
+        >
+            <img class="browser-sleep-card-icon" src={props.favicon} alt="" onError={() => setFailed(props.favicon)} />
+        </Show>
+    );
+}
+
 /**
  * Shown in place of a hibernated pane's page while it wakes: what is
  * restoring, about how long it takes, and why it slept
@@ -164,9 +177,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
         <div class="browser-sleep-card" role="status" data-pane-overlay ref={box}>
             <div class="browser-sleep-card-body">
                 <div class="browser-sleep-card-head">
-                    <Show when={props.sleep.favicon} fallback={<i class="fa-solid fa-moon" aria-hidden="true" />}>
-                        <img class="browser-sleep-card-icon" src={props.sleep.favicon} alt="" />
-                    </Show>
+                    <SleepCardIcon favicon={props.sleep.favicon} />
                     <span class="browser-sleep-card-title" {...tip(props.sleep.url)}>
                         {t("browserView.restoring", { name: sleepName(props.sleep) })}
                     </span>

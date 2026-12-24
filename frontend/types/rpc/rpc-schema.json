@@ -5759,6 +5759,25 @@
     }
   },
   {
+    "command": "history.entry_location",
+    "request": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocationReq",
+    "requestName": "HistoryEntryLocationReq",
+    "requestTs": {
+      "imports": [
+        "HistoryEntryLocationReq"
+      ],
+      "name": "HistoryEntryLocationReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocation",
+    "responseName": "HistoryEntryLocation",
+    "responseTs": {
+      "imports": [
+        "HistoryEntryLocation"
+      ],
+      "name": "HistoryEntryLocation"
+    }
+  },
+  {
     "command": "history.locate",
     "request": "agentmux_srv_core::backend::rpc_types::history::HistoryLocateReq",
     "requestName": "HistoryLocateReq",
@@ -10593,6 +10612,25 @@
         "Bundle"
       ],
       "name": "Bundle"
+    }
+  },
+  {
+    "command": "vault.deepseek_key",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {

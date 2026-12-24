@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod agent_folders;
 pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;

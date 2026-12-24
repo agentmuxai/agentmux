@@ -229,6 +229,7 @@ function useOpenRequest(
     let asking: string | null = null;
     const show = (task: KanbanTask) => {
         asking = null;
+        model.dismissError();
         select(boardSlugOf(task, defaultSlugOf(model.everything())));
         remember(task);
         setOpenId(task.id);
@@ -254,6 +255,15 @@ function useOpenRequest(
         });
     });
     return { linked, setLinked };
+}
+
+/** Opening another task makes a failed open of the last one moot; its red line goes with the new card. */
+function taskOpeners(model: KanbanModel, setOpenId: (id: string | null) => void) {
+    const openById = (id: string) => {
+        model.dismissError();
+        setOpenId(id);
+    };
+    return { openById, open: (t: KanbanTask) => openById(t.id) };
 }
 
 /** The Kanban section's state: everything its markup reads, and what it does. */
@@ -343,7 +353,7 @@ export function createKanbanSection(props: SectionProps) {
     const laneList = createMemo(() => repoLanes(tasks()));
     // The soft limit is on the board's whole Review column: every lane's, and those a filter hides.
     const reviewTotal = createMemo(() => (board()?.tasks ?? []).filter((t) => columnOf(t) === "review").length);
-    const open = (t: KanbanTask) => setOpenId(t.id);
+    const { openById, open } = taskOpeners(model, setOpenId);
     // "Go to this agent": the pane's owner may place it (`onOpenAgent`); on its own, the agent is revealed where it is.
     const openAgent = (blockId: string) =>
         props.onOpenAgent ? props.onOpenAgent(blockId) : void revealBlock(blockId, { source: "kanban" });
@@ -353,7 +363,7 @@ export function createKanbanSection(props: SectionProps) {
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
-        board, agents, repos, tasks, openTask, holding, untracked, laneList, reviewTotal, open, openAgent,
+        board, agents, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
 }
