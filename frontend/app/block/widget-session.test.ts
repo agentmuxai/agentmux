@@ -14,7 +14,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://localhost:1" }));
 vi.mock("@/app/store/auth-headers", () => ({ authHeaders: (h: object) => ({ ...h, "X-AuthKey": "key" }) }));
 
-import { BridgeError, ERR } from "./widget-bridge";
+import { BridgeError, ERR, handleBridgeRequest, type BridgeHost } from "./widget-bridge";
 import { BIG_CALL_CHARS, widgetSession } from "./widget-session";
 
 const pkg = { id: "acme.draw", hash: "h" } as WidgetPackageInfo;
@@ -45,6 +45,23 @@ describe("a widget's calls", () => {
         expect(url).toBe("http://localhost:1/agentmux/widget/call");
         expect(init.headers).toMatchObject({ "X-AuthKey": "key", "Content-Type": "application/json" });
         expect(JSON.parse(init.body)).toEqual({ token: "t1", method: "net.fetch", params: big });
+    });
+
+    it("carry a body of 9 MB whole, and refuse one of 11 MB before it is sent", async () => {
+        const host = { pkg: { ...pkg, granted: ["net:https://api.example.com"] }, srv: widgetSession(pkg, "b1").srv } as unknown as BridgeHost;
+        const send = (megabytes: number) => handleBridgeRequest(host, { ready: true } as never, "net.fetch", { url: "https://api.example.com/", method: "POST", bodyBase64: Buffer.alloc(megabytes * 1024 * 1024, 7).toString("base64") });
+        http.mockResolvedValue(answer({ result: { status: 200 } }));
+        expect(await send(9)).toEqual({ result: { status: 200 } });
+        expect(Buffer.from(JSON.parse(http.mock.calls[0][1].body).params.bodyBase64, "base64")).toHaveLength(9 * 1024 * 1024);
+        expect(await send(11)).toMatchObject({ error: { code: ERR.LIMIT_EXCEEDED, data: { limit: "requestBody" } } });
+        expect(http).toHaveBeenCalledTimes(1);
+        expect(srv.call).not.toHaveBeenCalled();
+    });
+
+    it("stay under the socket's 5 MB, however the text is written", async () => {
+        await widgetSession(pkg, "b1").srv("net.fetch", { url: "https://api.example.com/", body: "\u0001".repeat(BIG_CALL_CHARS - 100) });
+        expect(srv.call).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(srv.call.mock.calls[0][1]).length).toBeLessThan(5 * 1024 * 1024 - 1024);
     });
 
     it("end in an error with a code whatever goes wrong on the way", async () => {

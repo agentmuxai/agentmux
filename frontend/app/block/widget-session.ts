@@ -15,8 +15,8 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import { BridgeError, bridgeErrorOf, ERR, type BridgeHost } from "./widget-bridge";
 
-/** Text of a call from here on goes over HTTP. A character is up to 3 bytes, so what stays is well under the socket's 5 MB. */
-export const BIG_CALL_CHARS = 1_500_000;
+/** Text of a call from here on goes over HTTP. A character is at most 6 bytes as JSON, so what stays is under the socket's 5 MB. */
+export const BIG_CALL_CHARS = 800_000;
 
 const textOf = (params: Record<string, unknown>): number =>
     Object.values(params).reduce<number>((n, v) => n + (typeof v === "string" ? v.length : 0), 0);
