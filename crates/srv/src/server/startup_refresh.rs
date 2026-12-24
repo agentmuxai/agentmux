@@ -24,7 +24,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::backend::agent_config::{AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_MANAGED_MARKER};
-use crate::backend::obj::{self, Block};
+use crate::backend::obj::{self, Block, Tab};
 use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
@@ -250,17 +250,16 @@ fn refresh_running(state: &AppState) {
 /// agent usually has, and which a walk of the tabs never reaches).
 fn agent_panes(mstore: &Store) -> Vec<String> {
     let Ok(defs) = mstore.agent_def_list() else { return Vec::new() };
-    let mut panes: Vec<String> = defs.iter().flat_map(|def| crate::backend::worker_notes::live_panes_of(mstore, &def.id)).collect();
-    let Ok(blocks) = mstore.get_all::<Block>() else { return panes };
-    let mut known: std::collections::HashSet<String> = panes.iter().cloned().collect();
-    for block in blocks {
-        let parked = obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false);
-        let agent = obj::meta_get_string(&block.meta, "agentId", "");
-        if parked && defs.iter().any(|def| def.id == agent) && known.insert(block.oid.clone()) {
-            panes.push(block.oid);
-        }
-    }
-    panes
+    let Ok(blocks) = mstore.get_all::<Block>() else { return Vec::new() };
+    let shown: std::collections::HashSet<String> = mstore.get_all::<Tab>().unwrap_or_default().into_iter().flat_map(|t| t.blockids).collect();
+    let agents: std::collections::HashSet<String> = defs.into_iter().map(|def| def.id).collect();
+    // One pass over the blocks: this runs on every Global Memory change, and a walk per agent grows with both.
+    let (in_tab, elsewhere): (Vec<Block>, Vec<Block>) = blocks
+        .into_iter()
+        .filter(|b| agents.contains(&obj::meta_get_string(&b.meta, "agentId", "")))
+        .partition(|b| shown.contains(&b.oid));
+    let parked = elsewhere.into_iter().filter(|b| obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false));
+    in_tab.into_iter().chain(parked).map(|b| b.oid).collect()
 }
 
 /// Refreshes the startup file of each pane in turn, once per folder, and returns how many it wrote. A folder counts
