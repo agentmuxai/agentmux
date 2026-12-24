@@ -71,11 +71,20 @@ pub fn local_person() -> ChatPrincipal {
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A new message or conversation id: a ULID (48 bits of milliseconds, 80 random), so ids sort by time and the same
-/// text is never written twice by chance.
+/// text is never written twice by chance. Each one made here sorts after the one before, in the same millisecond too:
+/// messages are shown in id order.
 pub fn new_message_id() -> String {
+    static LAST: std::sync::Mutex<u128> = std::sync::Mutex::new(0);
     let ms = chrono::Utc::now().timestamp_millis().max(0) as u128;
     let random = uuid::Uuid::new_v4().as_u128() & ((1u128 << 80) - 1);
     let mut n = (ms << 80) | random;
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if (n >> 80) <= (*last >> 80) {
+            n = *last + 1;
+        }
+        *last = n;
+    }
     let mut out = [b'0'; 26];
     for slot in out.iter_mut().rev() {
         *slot = CROCKFORD[(n & 31) as usize];
@@ -161,6 +170,12 @@ mod tests {
         assert_eq!(a.len(), 26);
         assert!(a < b, "{a} {b}");
         assert!(a.bytes().all(|c| CROCKFORD.contains(&c)));
+    }
+
+    #[test]
+    fn ids_made_one_after_another_sort_in_that_order() {
+        let ids: Vec<String> = (0..2000).map(|_| new_message_id()).collect();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]
