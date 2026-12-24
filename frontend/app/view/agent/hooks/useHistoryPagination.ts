@@ -31,7 +31,7 @@
  *                       user scrolls near the top
  */
 
-import { batch, createSignal, onCleanup, onMount, type Accessor, type Setter } from "solid-js";
+import { batch, createSignal, onCleanup, onMount, type Accessor, type Setter, untrack } from "solid-js";
 import { hasScrolledUpMemo, noteOlderHistoryLoaded } from "../virtualization/scroll-memo";
 import { msSinceLastInput } from "@/app/store/last-input";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -46,6 +46,7 @@ import { endHistoryLoad } from "@/app/store/agent-document-store";
 import { logAgentOpenRest, markAgentOpen } from "../open-trace";
 import { hiddenFill } from "./hidden-fill";
 import { linesBytes, planFill, runHistoryFill } from "./history-fill";
+import { findEarlierCalls, isUnnamedRow, type EarlierLines } from "./call-lookback";
 import { HUGE_TRANSCRIPT_BYTES, OPEN_TAIL_BYTES, readOpenTail, startsAtTurn, type OpenTailResult } from "./open-tail";
 import type { RemotePage, RemotePaneSource } from "../remote-pane-source";
 
@@ -195,8 +196,10 @@ const whenIdle = (): Promise<void> =>
         else setTimeout(resolve, 0);
     });
 
-/** Schema versions. v1 = nodes[] embedded; v2 = overlay only + NDJSON replay. */
-const SNAPSHOT_SCHEMA_VERSION_V1 = 1;
+/**
+ * Schema versions. v2 = overlay only + NDJSON replay. v1 embedded the rows, which say nothing of who
+ * wrote them: it is not read, and the transcript is replayed instead.
+ */
 const SNAPSHOT_SCHEMA_VERSION_V2 = 2;
 /** Version written by writeSnapshotNow. */
 export const SNAPSHOT_SCHEMA_VERSION = SNAPSHOT_SCHEMA_VERSION_V2;
@@ -278,6 +281,10 @@ interface HistoryState {
     contextSeeded: boolean;
     /** False once the pane has closed: nothing is dispatched after that. */
     mounted: boolean;
+    /** The background fill is running: it reads the lines a look back would. */
+    filling: boolean;
+    /** Calls looked for below a read and not found (or being looked for), in the transcript generation `gen`. */
+    sought: { gen?: string; ids: Set<string> };
 }
 
 function createHistoryState(): HistoryState {
@@ -297,6 +304,8 @@ function createHistoryState(): HistoryState {
         pageChain: Promise.resolve(),
         contextSeeded: true,
         mounted: true,
+        filling: false,
+        sought: { ids: new Set() },
     };
 }
 
@@ -316,6 +325,53 @@ function parseOptsAt(opts: UseHistoryPaginationOptions, resp: { stream?: string;
         idGen: resp.gen,
         ...(resp.stream && resp.gen ? { source: { stream: resp.stream, gen: resp.gen, firstLine } } : {}),
     };
+}
+
+/** The lines just below line `before` of what this pane reads from, for a tool's call that a read started under. */
+async function linesBelow(opts: UseHistoryPaginationOptions, gen: string | undefined, before: number, max: number): Promise<EarlierLines | null> {
+    if (opts.remote) {
+        const page = await opts.remote.older(before, max);
+        return page && { lines: page.lines, from: page.from_line };
+    }
+    const offset = Math.max(0, before - max);
+    const resp = await RpcApi.BlockfileReadRangeCommand(TabRpcClient, {
+        block_id: opts.blockId,
+        filename: "output",
+        offset,
+        limit: before - offset,
+        ...(gen ? { expect_gen: gen } : {}),
+    }, { timeout: 15000 });
+    return resp.gen_mismatch ? null : { lines: resp.lines ?? [], from: offset };
+}
+
+/** Names the rows of a read that started under their calls (call-lookback.ts). Adds no rows and moves no offset. */
+function nameRowsFromBelow(opts: UseHistoryPaginationOptions, s: HistoryState, nodes: ParsedHistory["nodes"], readStart: number, gen?: string): void {
+    // While the fill runs, what it leaves unnamed is looked for when it stops.
+    if (s.filling || readStart <= 0) return;
+    if (s.sought.gen !== gen) s.sought = { gen, ids: new Set() };
+    const sought = s.sought.ids;
+    const ids = nodes.filter((n) => isUnnamedRow(n) && !sought.has(n.id)).map((n) => n.id);
+    if (ids.length === 0) return;
+    for (const id of ids) sought.add(id);
+    void findEarlierCalls(
+        ids,
+        readStart,
+        (before, max) => (s.mounted ? linesBelow(opts, gen, before, max) : Promise.resolve(null)),
+        (lines) => parseHistoryLines(lines, opts.outputFormat(), opts.agentName?.()).nodes,
+    )
+        .then((calls) => {
+            for (const call of calls) sought.delete(call.id);
+            if (s.mounted && calls.length > 0) batch(() => opts.model.dispatchDoc({ type: "ToolCallsFound", calls }));
+        })
+        .catch((err) => {
+            for (const id of ids) sought.delete(id);
+            opts.log("history", `reading back for a tool's name failed: ${err?.message ?? String(err)}`, "warn");
+        });
+}
+
+/** With no fill, or after it: the rows still unnamed, looked for below the lowest line loaded. */
+function nameRowsStillUnnamed(opts: UseHistoryPaginationOptions, s: HistoryState): void {
+    if (s.mounted) nameRowsFromBelow(opts, s, untrack(opts.model.document), s.historyOffset(), s.gen);
 }
 
 function exclusive<T>(s: HistoryState, fn: () => Promise<T>): Promise<T> {
@@ -416,6 +472,7 @@ async function fetchOlderPage(
 
     s.setHistoryOffset(readStart);
     s.gen = resp.gen;
+    nameRowsFromBelow(opts, s, newNodes, readStart, resp.gen);
     return { lines: lines.length, bytes: linesBytes(lines), nodes: newNodes.length, trimmed };
 }
 
@@ -488,6 +545,7 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
         s.setHistoryOffset(page.from_line);
         s.setHistoryTotal(next);
+        nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
         opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
         opts.onHistoryReady?.();
@@ -510,6 +568,7 @@ async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: Histor
         seedContextFromHistory(opts.model, parsed);
     }
     s.setHistoryOffset(page.from_line);
+    nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
     return { lines: page.lines.length, bytes: linesBytes(page.lines), nodes: parsed.nodes.length, trimmed: false };
 }
 
@@ -608,8 +667,6 @@ async function openFirstScreen(opts: UseHistoryPaginationOptions, s: HistoryStat
         }
     }
     const schema: number = snapshot?.schemaVersion ?? 0;
-    // A v1 snapshot carries its nodes: the usual path restores from it.
-    if (schema === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) return firstScreenFallback(opts, "v1_snapshot");
     return paintFirstScreen(opts, s, tail, snapshot, schema, tailTurns);
 }
 
@@ -709,10 +766,12 @@ async function fillRest(opts: UseHistoryPaginationOptions, s: HistoryState, gen:
     if (!plan || turnCapped) {
         markAgentOpen(opts.blockId, "rest_loaded", { rest_pages: 0 });
         endHistoryLoad(opts.blockId);
+        nameRowsStillUnnamed(opts, s);
         return;
     }
     let fillBytes = 0;
     const holding = () => opts.fillPaused?.() === true || msSinceLastInput() < FILL_QUIET_MS;
+    s.filling = true;
     const out = await runHistoryFill({
         plan,
         pageLines: OLDER_PAGE_LINES,
@@ -745,12 +804,14 @@ async function fillRest(opts: UseHistoryPaginationOptions, s: HistoryState, gen:
         idle: whenIdle,
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
+    s.filling = false;
     const took = Math.round(performance.now() - began);
     opts.log("history", `background fill ${out.outcome}: ${out.pages} pages, ${out.lines} lines, ${out.bytes} bytes in ${took} ms`);
     markAgentOpen(opts.blockId, "rest_loaded", { rest_pages: out.pages, rest_lines: out.lines });
     logAgentOpenRest(opts.blockId, out.outcome, { pages: out.pages, lines: out.lines, bytes: out.bytes, ms: took });
     // The history is as loaded as it will be: tool chunks the pane held for tools it still lacks are dropped.
     endHistoryLoad(opts.blockId);
+    nameRowsStillUnnamed(opts, s);
 }
 
 /** Restore from the agent's saved snapshot; true when that finished the open (or the pane closed), false to read the transcript. */
@@ -812,12 +873,6 @@ async function restoreFromSnapshot(opts: UseHistoryPaginationOptions, s: History
                 return true;
             }
             if ((snapshot?.schemaVersion ?? 0) >= SNAPSHOT_SCHEMA_VERSION_V2) noteUnusedV2Snapshot(opts, s, snapshot);
-
-            // --- Schema v1: nodes[] embedded (legacy fast path) ---
-            if (snapshot?.schemaVersion === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) {
-                restoreV1Snapshot(opts, s, snapshot);
-                return true;
-            }
 
             opts.log(
                 "history",
@@ -883,6 +938,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     s.setHistoryOffset(clampedStart);
     s.gen = rangeResp.gen;
     s.setHistoryTotal(available);
+    nameRowsFromBelow(opts, s, nodes, readStart, rangeResp.gen);
     opts.log(
         "history",
         `v2 restore: ${nodes.length} nodes from lines [${clampedStart}, ${available})` +
@@ -959,24 +1015,6 @@ function noteUnusedV2Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState
     );
 }
 
-function restoreV1Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState, snapshot: any): void {
-    batch(() => opts.model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes: snapshot.nodes }));
-    // A v1 snapshot has no line positions.
-    opts.transcriptSettle?.settle(null);
-    const offset = typeof snapshot.historyOffset === "number" && snapshot.historyOffset >= 0
-        ? snapshot.historyOffset
-        : 0;
-    s.setHistoryOffset(offset);
-    s.setHistoryTotal(typeof snapshot.highWaterMark === "number" ? snapshot.highWaterMark : snapshot.nodes.length);
-    opts.log(
-        "history",
-        `v1 restore: ${snapshot.nodes.length} nodes from snapshot ` +
-            `(savedAt=${snapshot.savedAt ?? "unknown"}, loadOlder offset=${offset})`,
-    );
-    opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
-    opts.onHistoryReady?.();
-}
-
 // The usual open: the count, then the newest page. A retriable failure
 // gets a few more tries before the pane gives up; giving up shows
 // HistoryLoadFailedBanner instead of an empty pane with no word why.
@@ -1032,6 +1070,7 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             s.setHistoryOffset(offset);
             s.gen = rangeResp.gen;
             s.setHistoryTotal(available);
+            nameRowsFromBelow(opts, s, nodes, offset, rangeResp.gen);
 
             opts.log("history", `loaded ${nodes.length} of ${available} previous messages`);
             opts.model.dispatchPane({

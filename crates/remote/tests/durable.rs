@@ -543,6 +543,20 @@ fn a_session_somebody_is_attached_to_is_not_ended_by_who_left_it() {
     assert_eq!(end(), "none");
 }
 
+/// A job left in the background keeps the terminal open: the shell's exit is still sent.
+#[test]
+fn the_exit_is_sent_while_a_background_job_holds_the_terminal_open() {
+    let home = std::env::temp_dir().join(format!("amr-exit-job-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let mut a = attach(&home, "t1", 0);
+    a.until(|f, _| matches!(f, Frame::Hello { .. }));
+    let started = Instant::now();
+    a.send(Frame::Input(b"sleep 20 & exit\n".to_vec()));
+    let (frames, _) = a.until(|f, _| matches!(f, Frame::Exited { .. }));
+    assert!(started.elapsed() < Duration::from_secs(5), "{frames:?}");
+}
+
 #[test]
 fn version_names_the_protocol() {
     let out = Command::new(BIN).arg("version").output().unwrap();

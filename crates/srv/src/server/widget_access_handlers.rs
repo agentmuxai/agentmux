@@ -10,6 +10,10 @@
 
 use std::sync::Arc;
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -82,6 +86,33 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let st = st.clone();
         async move { call(&st, &packages(), req).await.map(|result| WidgetCallResult { result }).map_err(|e| e.to_rpc()) }
     });
+}
+
+/// The most a call over HTTP carries. Past every limit of the calls themselves (a 10 MB request body is 13.4 MB as
+/// base64), so what is too big is refused by the call, in its own words.
+pub(super) const MAX_CALL_BODY: usize = 32 * 1024 * 1024;
+
+/// `POST /agentmux/widget/call`: `widgets.call` for a request too big for the window's socket, which carries at most
+/// 5 MB a message and the person's keystrokes besides. Same request, same checks; the session is what allows it.
+pub(super) async fn handle_widget_call(State(st): State<AppState>, Json(req): Json<WidgetCallReq>) -> Response {
+    match call(&st, &packages(), req).await {
+        Ok(result) => Json(WidgetCallResult { result }).into_response(),
+        Err(e) => refused(&e),
+    }
+}
+
+/// A refusal over HTTP: the status, and the error as the window's socket would carry it.
+pub(super) fn refused(e: &AccessError) -> Response {
+    let status = match e.code {
+        1001 => StatusCode::FORBIDDEN,
+        1002 => StatusCode::PAYLOAD_TOO_LARGE,
+        1003 => StatusCode::NOT_FOUND,
+        1004 => StatusCode::BAD_GATEWAY,
+        1005 => StatusCode::GONE,
+        1099 => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    (status, Json(json!({ "error": e.to_rpc(), "code": e.code, "message": e.message, "data": e.data }))).into_response()
 }
 
 fn param<'a>(params: &'a Value, name: &str) -> Option<&'a str> {
@@ -401,3 +432,7 @@ mod tests {
         access::sessions().close(&token);
     }
 }
+
+#[cfg(test)]
+#[path = "widget_call_tests.rs"]
+pub(super) mod call_tests;

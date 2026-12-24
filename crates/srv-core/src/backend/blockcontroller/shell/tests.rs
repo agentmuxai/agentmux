@@ -304,6 +304,38 @@ use std::sync::Arc;
         assert_eq!(status.shellprocexitcode, -1);
     }
 
+    /// "running" goes out before the process exists, so a start that fails must publish that it ended, or the page
+    /// goes on showing a running shell and Enter has nothing to retry.
+    #[test]
+    fn a_failed_start_is_published_as_ended() {
+        let broker = Arc::new(mps::Broker::new());
+        let ctrl = ShellController::new(
+            "shell".to_string(),
+            "tab-1".to_string(),
+            "block-failed-start".to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            None,
+            String::new(),
+        );
+        assert!(ctrl.try_lock_run());
+
+        ctrl.end_failed_start();
+
+        let history =
+            broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, "block:block-failed-start", 1);
+        assert_eq!(
+            history.len(),
+            1,
+            "a failed start must publish a controllerstatus event"
+        );
+        let published: super::super::BlockControllerRuntimeStatus =
+            serde_json::from_value(history[0].data.clone().unwrap()).unwrap();
+        assert_eq!(published.shellprocstatus, STATUS_DONE);
+        assert_eq!(published.shellprocexitcode, -1);
+    }
+
     #[test]
     fn test_shell_controller_send_input_not_running() {
         let ctrl = ShellController::new(
@@ -1441,4 +1473,32 @@ mod close_never_types {
         assert!(!marker.exists(), "closing the pane ran the half-typed `touch` line");
         assert!(ended, "the hang-up must end the shell");
     }
+}
+
+/// A terminal restored after quitting inside a full-screen program must not stay in it: the reset goes after the
+/// stored output, and nowhere when there is none.
+#[test]
+fn a_new_process_in_a_pane_with_stored_output_resets_the_terminal_first() {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let broker = Arc::new(mps::Broker::new());
+    let controller = |block_id: &str| {
+        ShellController::new(
+            "shell".to_string(),
+            "tab-reset".to_string(),
+            block_id.to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            Some(fs.clone()),
+            String::new(),
+        )
+    };
+    let left_in_vim: &[u8] = b"$ vim a\r\n\x1b[?1049h\x1b[?1002h~";
+    super::file_ops::handle_append_block_file(&broker, "reset-old", "term", left_in_vim, Some(&fs), None);
+    controller("reset-old").reset_restored_terminal();
+    let stored = fs.read_file("reset-old", "term").unwrap().unwrap();
+    assert_eq!(stored, [left_in_vim, super::start_io::NEW_PROCESS_RESET].concat());
+
+    controller("reset-new").reset_restored_terminal();
+    assert!(fs.read_file("reset-new", "term").unwrap().is_none_or(|data| data.is_empty()), "a new pane gets nothing");
 }

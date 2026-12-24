@@ -2,11 +2,15 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { render } from "@solidjs/testing-library";
+import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { tabContentReady } from "@/app/store/pane-content-holds";
 import { AgentDormancyProvider } from "../agent-dormancy";
 import { SHOW_COVER_MAX_MS, useSettleOnShow, type ShowCoverDeps } from "./settle-on-show";
+
+// A pane left mounted with its cover up would still be counted by the next test.
+afterEach(cleanup);
 
 function mount(following: boolean, dormantAtMount = true) {
     const [dormant, setDormant] = createSignal(dormantAtMount);
@@ -171,6 +175,27 @@ function mountCovered(following = true) {
 
 // SPEC_AGENT_PANE_NO_CATCH_UP_MOTION_2026_10_15.md §3.7.
 describe("useSettleOnShow's cover", () => {
+    it("holds a show while it is up, so a restore's cover over the tab waits for it", () => {
+        const settled = () => tabContentReady([], new Set(), true);
+        const p = mountCovered();
+        p.setDormant(true);
+        p.setChanges(1);
+        expect(settled()).toBe(true);
+        p.setDormant(false);
+        expect(settled()).toBe(false);
+        // A window-tab switch does not wait for it.
+        expect(tabContentReady([], new Set(), false)).toBe(true);
+        for (let i = 0; i < 6 && p.covered(); i++) p.frame(16);
+        expect(p.covered()).toBe(false);
+        expect(settled()).toBe(true);
+        // Hidden again before it lifted: the hold goes with the cover.
+        p.setDormant(true);
+        p.setChanges(2);
+        p.setDormant(false);
+        p.setDormant(true);
+        expect(settled()).toBe(true);
+    });
+
     it("covers a pane shown with content it got while hidden until its size holds still", () => {
         const p = mountCovered();
         p.setDormant(true);

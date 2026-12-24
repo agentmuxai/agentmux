@@ -68,6 +68,7 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "tower.pair",
     "tower.peers",
     "tower.sample",
+    "vault.deepseek_key",
     "widgets.session",
     "writeagentconfig",
 ]);
@@ -91,6 +92,7 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/drone/drone-template-picker.tsx": ["app/view/drone/drone-template-picker.tsx"],
     "app/view/factory/factory-run.tsx": ["app/view/factory/factory-run.tsx"],
     "app/view/swarm/swarm-model.ts": ["app/view/swarm/swarm-broadcast.tsx"],
+    "web-host/web-api.ts": ["app/view/agent/components/vault-request-card/vault-request-cards.tsx"],
     "app/view/tower/tower-model.ts": ["app/view/tower/tower-view.tsx"],
     "app/view/settings/sections/sent-files.tsx": ["app/view/settings/sections/sent-files.tsx"],
     "app/view/warden-jobs/jobs-model.ts": ["app/view/warden-jobs/job-template-approval.tsx"],
@@ -104,7 +106,7 @@ const SETTING = "a setting the person changes in Settings or a pane an agent's U
 
 /** Files that call a person-only command and are not prompts, with why. */
 const CONTROLS: Record<string, string> = {
-    "app/block/sandboxed-widget-host.tsx": "opens a widget's own session; no prompt",
+    "app/block/widget-session.ts": "opens a widget's own session; no prompt",
     "app/element/blockstats.tsx": READ,
     "app/statusbar/HistoryUsageIndicator.tsx": READ,
     "app/statusbar/LanPeerRow.tsx": READ,

@@ -18,6 +18,10 @@ pub(super) async fn handle_pane_open(
     caller: Option<axum::Extension<super::caller::Caller>>,
     Json(req): Json<crate::backend::rpc_types::CommandPaneOpenData>,
 ) -> impl IntoResponse {
+    // Before anything is opened: what the caller may put in a new pane's meta.
+    if let Err(e) = check_caller_meta(&req) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
+    }
     open_pane_for(state, grant, caller, req, false).await
 }
 
@@ -138,6 +142,26 @@ const BACKGROUND_TAB_NOTE: &str = "It is a background tab of the pane group that
 /// asks: `quiet_pane_open`). An agent's browser after its first is the exception that asks, so it shows.
 fn opens_behind(req: &crate::backend::rpc_types::CommandPaneOpenData) -> bool {
     req.floating != Some(true) && req.stack_onto_block_id.as_deref().is_some_and(|b| !b.is_empty()) && req.focus == Some(false)
+}
+
+/// The `meta` a pane open over HTTP may carry: the view it asks for and, for a widget's view, the widget's own
+/// (`widget:`) keys. Everything else a pane starts with, srv builds from the request's fields. An agent pane is
+/// opened with `agent.open`.
+fn check_caller_meta(req: &crate::backend::rpc_types::CommandPaneOpenData) -> Result<(), String> {
+    if req.view == "agent" {
+        return Err("INVALID_ARG: an agent pane is opened with agent.open (Agents open)".to_string());
+    }
+    let widget = req.view.starts_with("ext:");
+    let other = req.meta.iter().flatten().find(|(key, value)| match key.as_str() {
+        "view" => value.as_str() != Some(req.view.as_str()),
+        key => !(widget && key.starts_with("widget:")),
+    });
+    match other {
+        Some((key, _)) => Err(format!(
+            "INVALID_ARG: a pane open takes no {key:?} in meta: only the view asked for and a widget's own keys. Use the request's fields."
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The caller's `meta`, with srv's own keys taken out: a named browser profile only if the user lets the agent use it.
@@ -446,5 +470,44 @@ mod open_error_status_tests {
             open_error_status("agent.open: meta serialize: boom"),
             StatusCode::INTERNAL_SERVER_ERROR
         );
+    }
+}
+
+#[cfg(test)]
+mod caller_meta_tests {
+    use super::*;
+    use crate::backend::obj::Block;
+    use crate::backend::rpc_types::CommandPaneOpenData;
+
+    #[tokio::test]
+    async fn a_pane_open_over_http_takes_only_what_its_view_needs_in_every_form() {
+        let state = crate::server::tests::test_state();
+        let held = json!({ "agentId": "ag", "messages": [{ "id": "m", "text": "x", "heldAt": 1 }] });
+        let refused = [
+            ("agent", json!({ "view": "agent", "agentId": "ag" })),
+            ("editor", json!({ "view": "agent", "agentId": "ag" })),
+            ("editor", json!({ "view": "editor", "agent:held_input": held })),
+            ("term", json!({ "view": "term", "agent:parked": true })),
+            ("ext:a.b/main", json!({ "view": "ext:a.b/main", "agentId": "ag" })),
+        ];
+        let forms = [
+            json!({}),
+            json!({ "split_direction": "right", "split_reference_block_id": "b1" }),
+            json!({ "stack_onto_block_id": "b1" }),
+            json!({ "floating": true }),
+            json!({ "skip_placement": true }),
+        ];
+        let before = state.mstore.get_all::<Block>().unwrap().len();
+        for (view, meta) in &refused {
+            for form in &forms {
+                let mut body = form.clone();
+                body["view"] = json!(view);
+                body["meta"] = meta.clone();
+                let req: CommandPaneOpenData = serde_json::from_value(body).unwrap();
+                let resp = handle_pane_open(State(state.clone()), None, None, Json(req)).await.into_response();
+                assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{view} {meta} {form}");
+            }
+        }
+        assert_eq!(state.mstore.get_all::<Block>().unwrap().len(), before, "nothing was opened");
     }
 }
