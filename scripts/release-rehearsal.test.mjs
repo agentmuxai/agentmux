@@ -37,6 +37,8 @@ const flatten = ({ src, out }, env = {}) => {
     return { status: r.status, text: `${r.stdout}${r.stderr}`, files: existsSync(out) ? readdirSync(out).sort() : [] };
 };
 const have = (cmd) => spawnSync(cmd, ["-V"], { encoding: "utf8" }).error === undefined || spawnSync(cmd, ["version"], { encoding: "utf8" }).error === undefined;
+const hasEd25519 = have("openssl") && spawnSync("openssl", ["genpkey", "-algorithm", "ed25519"], { stdio: "ignore" }).status === 0;
+const keySkipReason = !have("openssl") ? "needs openssl" : !hasEd25519 ? "needs an openssl with ed25519" : !have("ssh-keygen") ? "needs ssh-keygen" : null;
 
 const PORTABLE = "windows-portable/agentmux-0.1.0-x64-portable.7z";
 const DMG = "macos-dmg/AgentMux_0.1.0_arm64.dmg";
@@ -83,10 +85,10 @@ describe("release-flatten.sh", () => {
 });
 
 describe("release-rehearse-manifest.sh", () => {
-    const usable = have("openssl") && have("ssh-keygen");
     const rehearse = (files, tag, work) => spawnSync("bash", [REHEARSE, files, tag, work], { encoding: "utf8" });
 
-    it.skipIf(!usable)("builds a manifest over the files, signs it with a key made on the spot and verifies what the app checks", () => {
+    it("builds a manifest over the files, signs it with a key made on the spot and verifies what the app checks", (ctx) => {
+        if (keySkipReason) ctx.skip(keySkipReason);
         const t = tree([PORTABLE, "linux-deb/agentmux_0.1.0_amd64.deb"]);
         expect(flatten(t).status).toBe(0);
         const work = join(t.root, "work");
@@ -101,7 +103,8 @@ describe("release-rehearse-manifest.sh", () => {
         expect(existsSync(join(work, "key.pem"))).toBe(false);
     });
 
-    it.skipIf(!usable)("stops on a file the manifest cannot name", () => {
+    it("stops on a file the manifest cannot name", (ctx) => {
+        if (keySkipReason) ctx.skip(keySkipReason);
         const t = tree([PORTABLE]);
         flatten(t);
         writeFileSync(join(t.out, "bad name with spaces.7z"), "x");

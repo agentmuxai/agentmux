@@ -87,7 +87,8 @@ beforeAll(() => {
 
     // Corrupt fff on disk: an overflow page from the middle of its part 3 is lost (read back as zeros).
     // dbstat names a cell's overflow pages "<leaf path><cell, 3 digits>+<overflow index, 6 digits>".
-    const q = (sql) => spawnSync(cli.path, ["-readonly", "-separator", "|", store, sql], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+    // -list: macOS's sqlite3 prints boxed tables by default, which do not split on the "|" separator.
+    const q = (sql) => spawnSync(cli.path, ["-readonly", "-list", "-separator", "|", store, sql], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
     const rowid = Number(q("SELECT rowid FROM db_file_data WHERE zoneid = 'agent:fff:current' AND name = 'output' AND partidx = 3;")[0]);
     let before = Number(q(`SELECT COUNT(*) FROM db_file_data WHERE rowid < ${rowid};`)[0]);
     let leaf = null;
