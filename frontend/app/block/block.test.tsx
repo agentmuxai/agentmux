@@ -19,7 +19,7 @@
 
 import { cleanup, render } from "@solidjs/testing-library";
 import { createMemo, createSignal, onCleanup } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PANE_REVEAL_BOUND_MS } from "@/app/store/pane-readiness";
 import type { NodeModel } from "@/layout/index";
 import { registerPaneTab, type PaneTabHostContext } from "@/app/store/pane-tab-registry";
@@ -241,6 +241,9 @@ async function loadBlock() {
     const mod = await import("./block");
     return mod.Block;
 }
+
+// The first load brings in every module the pane frame needs: seconds on a busy machine, and not the first test's to pay.
+beforeAll(async () => void (await loadBlock()), 60_000);
 
 function makeNodeModel(overrides: Partial<NodeModel> & { blockId: string }): NodeModel {
     return {

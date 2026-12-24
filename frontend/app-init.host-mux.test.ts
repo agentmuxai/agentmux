@@ -12,7 +12,7 @@
 
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
 import { DISPLAY_NAME_MAX_LEN, DISPLAY_NAME_META_KEY } from "@/util/window-title";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
     const all: Array<ReturnType<typeof vi.fn>> = [];
@@ -323,6 +323,9 @@ const sentLogs = () => h.api.sendLog.mock.calls.map((c) => String(c[0]));
 
 /** The options initMux was started with. */
 const initOpts = () => h.initGlobalEventSubs.mock.calls[0]?.[0];
+
+// The first load brings in everything app-init imports: seconds on a busy machine, and not the first test's to pay.
+beforeAll(async () => void (await import(/* @vite-ignore */ `./app-init?run=${++runs}`)), 60_000);
 
 beforeEach(() => {
     for (const f of h.all) f.mockReset();

@@ -58,6 +58,7 @@ export default mergeConfig(
                     test: {
                         name: "node",
                         environment: "node",
+                        setupFiles: ["./test/vitest-buffer-pool.ts"],
                         exclude: [...EXCLUDE, ...JSDOM_INCLUDE, ...SCRIPT_INCLUDE],
                     },
                 },
@@ -80,7 +81,7 @@ export default mergeConfig(
                         // Spec: docs/specs/SPEC_LAUNCH_MODAL_INTEGRATION_TESTS_2026_05_19.md.
                         name: "jsdom",
                         environment: "jsdom",
-                        setupFiles: ["./test/vitest-setup.ts"],
+                        setupFiles: ["./test/vitest-buffer-pool.ts", "./test/vitest-setup.ts"],
                         include: JSDOM_INCLUDE,
                         exclude: EXCLUDE,
                     },
