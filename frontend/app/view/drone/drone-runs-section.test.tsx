@@ -63,7 +63,7 @@ afterEach(cleanup);
 
 describe("a run's details", () => {
     it("say that a run waits for an answer, and what to do", () => {
-        const text = detailOf({ links: { needs_answer: { since: 1, asked: 1 } } });
+        const text = detailOf({ drone_run_id: "dr1", links: { needs_answer: { since: 1, asked: 1 } } });
         expect(text).toContain("Waiting for an answer");
         expect(text).toContain("A step was running when AgentMux stopped.");
         expect(text).not.toContain("Still running");
@@ -83,6 +83,12 @@ describe("a run's details", () => {
         expect(detailOf({ drone_run_id: "dr1", result: "waiting" })).not.toContain("Run the step again");
         cleanup();
         expect(detailOf({ drone_run_id: "dr1", ended_at_ms: 2_000 })).not.toContain("Run the step again");
+    });
+
+    it("warn that running a step again may repeat it wherever the buttons show", () => {
+        const text = detailOf({ drone_run_id: "dr1", result: "needs_attention" });
+        expect(text).toContain("Run the step again");
+        expect(text).toContain("may repeat what it already did");
     });
 
     it("say that a waiting run is waiting, not running", () => {

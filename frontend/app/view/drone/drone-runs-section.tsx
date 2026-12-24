@@ -228,11 +228,13 @@ function RunFields(props: { row: RunRow; runs: DroneRunsModel }): JSX.Element {
                 {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
                 {!waitsForAnswer(row()) && summary() ? field(t("drone.runs.summary"), summary()) : null}
             </div>
-            <Show when={waitsForAnswer(row())}>
-                <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
-            </Show>
             <Show when={askingRun(row())} keyed>
-                {(runId) => <DroneRunAnswer runs={props.runs} runId={runId} />}
+                {(runId) => (
+                    <>
+                        <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
+                        <DroneRunAnswer runs={props.runs} runId={runId} />
+                    </>
+                )}
             </Show>
         </>
     );

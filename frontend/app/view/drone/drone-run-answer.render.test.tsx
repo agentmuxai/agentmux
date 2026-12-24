@@ -37,6 +37,11 @@ afterEach(() => {
 });
 
 describe("answering a run that asks what to do with its step", () => {
+    it("is the person's to answer: agents have the Drone tool, under their own name", () => {
+        mount();
+        expect(document.querySelector(".drone-runs-answer[data-operator-only][data-operator-item]")).not.toBeNull();
+    });
+
     it("runs the step again, then reads the runs again", async () => {
         mount();
         fireEvent.click(screen.getByRole("button", { name: "Run the step again" }));

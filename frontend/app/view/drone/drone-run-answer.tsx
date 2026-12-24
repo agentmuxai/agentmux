@@ -31,7 +31,8 @@ export function DroneRunAnswer(props: { runs: DroneRunsModel; runId: string }): 
         setRefused(await props.runs.answer(props.runId, action, action === "skip" ? skipOutput(output()) : undefined));
     };
     return (
-        <div class="drone-runs-answer">
+        // The answer is recorded as the person's: agents can't read or press these, and they hold no keyboard command back.
+        <div class="drone-runs-answer" data-operator-only="" data-operator-item="">
             <Show
                 when={skipping()}
                 fallback={
