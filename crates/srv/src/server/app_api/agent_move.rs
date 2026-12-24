@@ -586,6 +586,10 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     if !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(StatusCode::CONFLICT, "an agent cannot move itself: it keeps running until it is stopped. Ask the agent that leads it, or the person in My Agents."));
     }
+    // A first move and its dry run are refused here, before the other computer is looked for; a resume at its offer.
+    if !req.resume {
+        super::agent_export::route_to_copy(state, &target)?;
+    }
     let host = req.host.trim().to_string();
     // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
     let _claim = if req.dry_run { None } else { Some(MoveClaim::take(&target.id)?) };
@@ -618,6 +622,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let binding = MoveBinding::new(&journal.move_id, journal.attempt, &journal.manifest_hash, &me.instance_id, &dest.install_id, chunk_count(size)).map_err(internal)?;
     let key = ContentKey::generate().map_err(internal)?;
     let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
+    let route = super::agent_export::route_to_copy(state, &target).map_err(stopped)?;
     let summary = OfferSummary {
         move_id: journal.move_id.clone(),
         attempt: journal.attempt,
@@ -637,7 +642,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         dest_install: dest.install_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
-        route: crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id)
+        route: route
             .map(|c| crate::backend::agent_move::signed::RouteRef { harness: target.provider.clone(), route: c.route, model: c.model }),
         harness: target.provider.clone(),
     };

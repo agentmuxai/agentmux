@@ -149,6 +149,8 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
             "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
         ));
     }
+    // Before anything is stopped or marked.
+    route_to_copy(state, &target)?;
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
@@ -188,6 +190,13 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         "warnings": report.warnings,
         "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
+}
+
+/// The model route a copy of `target` carries. One that is saved and can't be read refuses the export or the move: the copy
+/// would arrive with none, on its harness's own sign-in, and nothing would say so.
+pub(super) fn route_to_copy(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::backend::model_gateway::launch::Choice>, Refusal> {
+    crate::backend::model_gateway::launch::saved_choice(&state.mstore, &target.id)
+        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{}'s saved model route can't be read ({e}). Pick a model for it, then export or move it.", target.name)))
 }
 
 /// Builds and writes the file from a frozen read of the agent's stores: under the caller's working folder, or, for a move,
