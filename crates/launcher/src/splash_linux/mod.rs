@@ -43,7 +43,7 @@ pub(crate) const PADDING: i32 = 28;
 /// ~60 fps animation tick.
 pub(crate) const FRAME_MS: u64 = 16;
 /// Self-dismiss if the host never signals first paint (crash before frame).
-pub(crate) const DISMISS_TIMEOUT: Duration = Duration::from_secs(10);
+const DISMISS_TIMEOUT: Duration = Duration::from_secs(10);
 /// Rounded-corner radius for the backdrop (px). Matches splash_mac.rs.
 pub(crate) const CORNER_RADIUS_PX: f32 = 16.0;
 /// Opacity fade-out duration on dismiss. Matches splash_mac.rs.
@@ -122,6 +122,11 @@ impl StageList {
     /// arrive in the same call.
     pub(super) fn apply_tick(&mut self, fresh: Vec<StartupEvent>) -> bool {
         self.timeline.apply_tick(fresh)
+    }
+
+    /// [`StageTimeline::gave_up`] with [`DISMISS_TIMEOUT`].
+    pub(super) fn gave_up(&self, started: std::time::Instant) -> bool {
+        self.timeline.gave_up(started, std::time::Instant::now(), DISMISS_TIMEOUT)
     }
 
     /// Call once, at the instant dismiss becomes eligible (fade about to

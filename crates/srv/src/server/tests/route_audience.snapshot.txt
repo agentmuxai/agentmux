@@ -83,6 +83,7 @@
 /agentmux/viewer/pair	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/widget-files/x/x/x/x	everyone	open
 /agentmux/widget-sdk/x	everyone	open
+/agentmux/widget/call	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/work	everyone	open
 /agentmux/work/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /agentmux/work/act	everyone	open
