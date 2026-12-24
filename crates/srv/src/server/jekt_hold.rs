@@ -87,8 +87,12 @@ pub(in crate::server) async fn hold_for_refusal_here(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     let error = resp.error.as_deref().unwrap_or_default();
-    if super::jekt_held::is_spawn_gate_refusal(error) {
+    if super::jekt_held::waits_for_the_gate(error) {
         let held = hold_for_absent_target(state, auth_via, req, resp, HoldReason::NeedsLogin, replay).await;
+        // A route's refusal that can't be held is told as it is: no sign-in would clear it.
+        if !super::jekt_held::is_spawn_gate_refusal(error) {
+            return held;
+        }
         return Some(held.unwrap_or_else(|| needs_login_refusal(serde_json::to_value(resp).unwrap_or_default())));
     }
     // Its sign-in is being renewed by another spawn: it is starting, and the replay loop tries again.
@@ -96,6 +100,14 @@ pub(in crate::server) async fn hold_for_refusal_here(
         return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
     }
     None
+}
+
+/// What the sender of a message held for the spawn gate is told.
+fn held_for_the_gate_text(target: &str, refusal: Option<&str>) -> String {
+    if refusal.is_some_and(|e| e.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)) {
+        return format!("agent {target}'s model route can't be used — held for delivery on this AgentMux instance for up to 24 h, delivered once a usable model is picked for it");
+    }
+    format!("agent {target} is not signed in — held for delivery on this AgentMux instance for up to 24 h, delivered when it signs in")
 }
 
 /// A message from a machine on the LAN that proved who it is, for an agent defined here that is not running: kept here, as for
@@ -376,12 +388,10 @@ async fn hold_with_reason(
             let error = match reason {
                 HoldReason::NotRunning | HoldReason::Starting => start.not_running_text(target),
                 HoldReason::NeedsLogin => {
-                    if resp.error.as_deref().is_some_and(super::jekt_held::is_spawn_gate_refusal) {
+                    if resp.error.as_deref().is_some_and(super::jekt_held::waits_for_the_gate) {
                         super::jekt_held::mark_needs_login(&target_uid);
                     }
-                    format!(
-                        "agent {target} is not signed in — held for delivery on this AgentMux instance for up to 24 h, delivered when it signs in"
-                    )
+                    held_for_the_gate_text(target, resp.error.as_deref())
                 }
                 HoldReason::Limited => format!(
                     "agent {target}'s account is out of quota — held for delivery on this AgentMux instance for up to 24 h, delivered when it can work again (an account move or the reset)"
