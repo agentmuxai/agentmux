@@ -188,12 +188,18 @@ pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
     exempt_agent(state, &live.agent_id, &live.uid).or_else(|| background_work_of(state, &live.block_id))
 }
 
+/// How long a command left running keeps its agent. One that runs longer is a server, not something the agent waits for,
+/// and would hold a place among the running agents for good.
+const BACKGROUND_WAIT_MS: i64 = 6 * 60 * 60 * 1000;
+
 /// Whether a command the agent left running in the background keeps it: a stop would end that command, and the turn its
-/// end was to start would never come.
+/// end was to start would never come. Only a command of the process that runs now: one from before ended with its own.
 fn background_work_of(state: &AppState, block_id: &str) -> Option<&'static str> {
     use crate::backend::storage::background_tasks::BackgroundTaskStatus::Running;
+    let spawned = blockcontroller::get_controller(block_id).and_then(|c| c.get_runtime_status().spawn_ts_ms);
+    let since = (agentmux_common::time::now_ms() - BACKGROUND_WAIT_MS).max(spawned.unwrap_or(0));
     match state.mstore.background_task_list_for_block(block_id) {
-        Ok(tasks) if !tasks.iter().any(|t| t.status == Running) => None,
+        Ok(tasks) if !tasks.iter().any(|t| t.status == Running && t.started_at_ms >= since) => None,
         Ok(_) => Some("waits for its background work"),
         Err(_) => Some("its background work could not be read"),
     }
