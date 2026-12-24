@@ -20,7 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 
@@ -686,7 +686,7 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.turnAttempted === false) return describe("no_account", f);
+        if (failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {

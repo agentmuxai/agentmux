@@ -648,6 +648,7 @@
     "unavailable.line.providerBusyNoReset": "Provider busy",
     "unavailable.line.outOfQuota": "Out of quota",
     "unavailable.line.outOfQuotaUntil": "Out of quota until {{time}}",
+    "unavailable.tooltip.notSignedIn": "This agent isn't signed in yet, so it can't take a turn until you sign in.",
     "unavailable.tooltip.signedOut": "The provider refused this agent's sign-in, so it can't take a turn until it is signed in again.",
     "unavailable.tooltip.routeCredits": "The route this agent runs on has no credits left, so every agent on it waits until its key has some.",
     "unavailable.tooltip.providerBusy": "The provider stayed busy through every retry, so messages to this agent are held until {{time}} ({{in}}) instead of starting a turn it would turn away.",

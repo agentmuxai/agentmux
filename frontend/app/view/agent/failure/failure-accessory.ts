@@ -18,7 +18,7 @@
 import type { PaneRowAction } from "../components/PaneRow";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { FailureVerdict } from "./failure-verdict";
-import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
+import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 import { t } from "@/app/i18n/i18n";
 
 /** Handlers the pane wires to the recovery actions. */
@@ -222,7 +222,7 @@ function rowTitle(f: AgentFailure, view: FailureViewState): string {
 }
 
 /** The title srv gives a turn refused because the agent has no sign-in at all (failure_rules.rs `no_model_provider`). */
-export const NOT_SIGNED_IN_TITLE = "Not signed in";
+export { NOT_SIGNED_IN_TITLE };
 
 /** Whether a sign-in was tried before this failure: not when it is the pane's own pre-launch row, nor a turn refused for lack of any
  *  sign-in (srv's "Not signed in", Hermes with no provider), which is a first sign-in too: "Log in", not "Login Again". */

@@ -36,6 +36,11 @@ describe("unavailableOfMeta", () => {
 
     it("is signed out on a refused sign-in", () => {
         expect(unavailableOfMeta(failure({ code: "auth" }), false, NOW)).toEqual({ reason: "signed_out" });
+        // Srv titles an agent that never had a sign-in: nothing was refused.
+        expect(unavailableOfMeta(failure({ code: "auth", title: "Not signed in" }), false, NOW)).toEqual({
+            reason: "signed_out",
+            neverSignedIn: true,
+        });
     });
 
     it("is neither while a turn is in flight", () => {

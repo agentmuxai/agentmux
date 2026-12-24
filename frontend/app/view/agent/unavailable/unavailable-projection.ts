@@ -33,7 +33,7 @@ export function projectUnavailable(u: AgentUnavailable, now: number): Unavailabl
         return {
             chip: t("unavailable.chip.signedOut"),
             line: t("unavailable.line.signIn"),
-            tooltip: t("unavailable.tooltip.signedOut"),
+            tooltip: t(u.neverSignedIn ? "unavailable.tooltip.notSignedIn" : "unavailable.tooltip.signedOut"),
             tone: "error",
         };
     }
