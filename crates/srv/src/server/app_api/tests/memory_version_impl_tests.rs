@@ -221,8 +221,6 @@ async fn revert_restores_live_content_and_appends_a_new_version() {
     assert_eq!(versions_after.len(), 3, "revert must not delete or rewrite prior versions");
 }
 
-// SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md — same rationale as
-// write_publishes_agent_memory_changed_scoped_to_the_canonical_id above.
 #[tokio::test]
 async fn revert_keeps_an_edit_of_the_live_file_that_no_version_recorded() {
     let tmp = tempfile::tempdir().unwrap();
@@ -244,6 +242,24 @@ async fn revert_keeps_an_edit_of_the_live_file_that_no_version_recorded() {
     assert!(kept, "the edit that was written over is still a version to go back to");
 }
 
+#[tokio::test]
+async fn revert_writes_over_no_file_it_cannot_keep_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent("agent-app-whole", tmp.path());
+    memory_write_impl(&state, "agent-app-whole", "MEMORY.md", "first", None).unwrap();
+    let history = memory_history_impl(&state, "agent-app-whole", "MEMORY.md").unwrap();
+    let first = history["versions"][0]["id"].as_str().unwrap().to_string();
+    let path = SelfOwner::Uid("agent-app-whole").dir_for_write(&state.mstore).unwrap().join("MEMORY.md");
+    let too_large = vec![b'a'; crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize + 1];
+    for (what, bytes) in [("too large", too_large), ("not UTF-8", b"caf\xe9".to_vec())] {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(memory_revert_impl(&state, "agent-app-whole", "MEMORY.md", &first).is_err(), "{what}");
+        assert!(std::fs::read(&path).unwrap() == bytes, "{what}: the file is as it was");
+    }
+}
+
+// SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md — same rationale as
+// write_publishes_agent_memory_changed_scoped_to_the_canonical_id above.
 #[tokio::test]
 async fn revert_publishes_agent_memory_changed_scoped_to_the_canonical_id() {
     let tmp = tempfile::tempdir().unwrap();

@@ -434,7 +434,7 @@ pub(crate) fn memory_revert_impl<'o>(
     let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.revert"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.revert: mkdir: {e}"))?;
 
-    crate::server::native_memory_handlers::keep_unrecorded_edit(&state.id_store, &version_agent_id, &dir, filename, "memory.revert")?;
+    crate::server::native_memory_handlers::keep_unrecorded_edit(&state.id_store, &version_agent_id, &dir, filename, "revert", "memory.revert")?;
 
     // Version recorded BEFORE the live-file write below — same fs-watch-race
     // rationale as memory_write_impl above (reagent P1). Fatal on failure,

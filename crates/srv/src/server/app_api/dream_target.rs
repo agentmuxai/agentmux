@@ -94,17 +94,9 @@ fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
 }
 
 impl MemoryTarget<'_> {
-    /// Before a file is overwritten or removed: keep what is in it now, when no version holds it (an edit made outside
-    /// AgentMux that its drift detector has not recorded yet, or made while the agent was stopped). A file that matches its
-    /// latest version records nothing.
+    /// Before a file is overwritten or removed: keep what is in it now, as a restore does.
     fn keep_live(&self, file: &str) -> Result<(), String> {
-        let Some(live) = live_text(&self.dir, file)? else { return Ok(()) };
-        let detail = json!({ "detected_via": "dream" }).to_string();
-        self.state
-            .id_store
-            .agent_native_memory_version_insert_if_changed(&self.owner_id, file, &live, "external_fs_write", &detail, "")
-            .map(|_| ())
-            .map_err(|e| format!("{file}: keeping the edit: {e}"))
+        crate::server::native_memory_handlers::keep_unrecorded_edit(&self.state.id_store, &self.owner_id, &self.dir, file, "dream", "dream")
     }
 }
 

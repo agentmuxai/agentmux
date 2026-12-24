@@ -418,21 +418,23 @@ fn write_memory_file_atomically(dir: &std::path::Path, filename: &str, content: 
     Ok(())
 }
 
-/// Before a file is written over: keep what is in it now when it is not the newest recorded version (an edit made
-/// outside AgentMux, or while the agent was stopped), so restoring an older version never loses it. An error means
-/// nothing was kept and the file must not be written.
+/// Before a file is written over or removed: keep what is in it now when it is not the newest recorded version (an edit
+/// made outside AgentMux, or while the agent was stopped), so a restore or a dream never loses it. A file that can't be
+/// kept exactly as it is (too large, not text, not a regular file) is refused. An error means nothing was kept and the
+/// file must not be written. `detected_via` says in the kept version which of the two it was.
 pub(crate) fn keep_unrecorded_edit(
     id_store: &crate::backend::storage::store::Store,
     agent_id: &str,
     dir: &std::path::Path,
     filename: &str,
+    detected_via: &str,
     who: &str,
 ) -> Result<(), String> {
     use std::io::Read;
     let path = dir.join(filename);
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_file() => {}
-        Ok(_) => return Ok(()),
+        Ok(_) => return Err(format!("{who}: {filename} is not a regular file, so it was not written over")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("{who}: {filename}: {e}")),
     }
@@ -443,9 +445,12 @@ pub(crate) fn keep_unrecorded_edit(
     if buf.len() as u64 > MAX_MEMORY_FILE_BYTES {
         return Err(format!("{who}: {filename} is too large to keep a copy of, so it was not written over"));
     }
-    let detail = serde_json::json!({ "detected_via": "revert" }).to_string();
+    let Ok(text) = std::str::from_utf8(&buf) else {
+        return Err(format!("{who}: {filename} is not valid UTF-8, so a copy could not be kept and it was not written over"));
+    };
+    let detail = serde_json::json!({ "detected_via": detected_via }).to_string();
     id_store
-        .agent_native_memory_version_insert_if_changed(agent_id, filename, &String::from_utf8_lossy(&buf), "external_fs_write", &detail, "")
+        .agent_native_memory_version_insert_if_changed(agent_id, filename, text, "external_fs_write", &detail, "")
         .map(|_| ())
         .map_err(|e| format!("{who}: keeping the edit in {filename}: {e}"))
 }
@@ -778,7 +783,7 @@ pub(crate) fn native_memory_revert(state: &AppState, cmd: CommandNativeMemoryRev
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("agent:memory:revert: mkdir: {e}"))?;
 
-    keep_unrecorded_edit(id_store, &agent.id, &dir, &cmd.filename, "agent:memory:revert")?;
+    keep_unrecorded_edit(id_store, &agent.id, &dir, &cmd.filename, "revert", "agent:memory:revert")?;
 
     // Version recorded BEFORE the live-file write below — same
     // fs-watch-race rationale as agent:memory:write_file's own

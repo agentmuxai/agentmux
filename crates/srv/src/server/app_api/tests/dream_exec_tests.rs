@@ -282,6 +282,21 @@ async fn reverting_a_stopped_apply_keeps_a_file_the_agent_made_with_the_proposed
     assert_eq!(read(&state, "c.md").as_deref(), Some("C"), "the agent's own file is not deleted");
 }
 
+#[tokio::test]
+async fn a_dream_writes_over_or_removes_no_file_it_cannot_keep_whole() {
+    let (_tmp, state) = seeded();
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    let target = crate::server::app_api::dream_target::target_of(&state, &d, "test").unwrap();
+    let path = SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap().join("a.md");
+    let too_large = vec![b'a'; crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize + 1];
+    for (what, bytes) in [("too large", too_large), ("not UTF-8", b"caf\xe9".to_vec())] {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(target.write("a.md", "new", "dream", "{}").is_err(), "{what}: write");
+        assert!(target.remove("a.md").is_err(), "{what}: remove");
+        assert!(std::fs::read(&path).unwrap() == bytes, "{what}: the file is as it was");
+    }
+}
+
 /// Apply and reject of one dream at once (two windows): never files changed under a rejected dream.
 #[tokio::test]
 async fn an_apply_and_a_reject_at_once_leave_the_files_and_the_state_agreeing() {
