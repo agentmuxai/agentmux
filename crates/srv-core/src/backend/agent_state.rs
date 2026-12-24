@@ -208,6 +208,8 @@ pub struct StoredFailure {
     pub resets_at_ms: Option<u64>,
     /// When it was recorded (unix ms); absent on one stored before this field.
     pub at_ms: Option<u64>,
+    /// The provider's name for a usage limit's window, such as `seven_day`, when it said.
+    pub limit_window: Option<String>,
 }
 
 /// The block's stored failure, or `None` when it has none (or one this build
@@ -219,6 +221,7 @@ pub fn failure_of_block(block: &Block) -> Option<StoredFailure> {
         title: f.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
         resets_at_ms: f.get("resetsAtMs").and_then(|r| r.as_u64()),
         at_ms: f.get(blockcontroller::core::META_FAILURE_AT_MS).and_then(|r| r.as_u64()),
+        limit_window: f.get("limitWindow").and_then(|w| w.as_str()).map(str::to_string),
     })
 }
 
@@ -276,6 +279,7 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
             title: "Needs sign-in".to_string(),
             resets_at_ms: None,
             at_ms: block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).and_then(|at| at.as_u64()),
+            limit_window: None,
         },
         None => return None,
     };
