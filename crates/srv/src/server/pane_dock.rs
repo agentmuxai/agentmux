@@ -195,7 +195,11 @@ pub(crate) async fn float_pane(
     super::pane_openers::set_floating(target, true);
     drop(counting);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
-    super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, open.len()).await;
+    if let Err(why) = super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, open.len()).await {
+        // No window came for it: back where it was.
+        undo_float(state, target, (&src_tab, &src_ws)).await;
+        return Err((StatusCode::BAD_GATEWAY, format!("the pane could not be floated: the window could not open it: {why}")));
+    }
     let mut body = json!({ "pane": target });
     if let Some(placed) = &result.placed {
         body["placed"] = json!(placed);
@@ -204,6 +208,14 @@ pub(crate) async fn float_pane(
         body["queued"] = json!(true);
     }
     Ok(body)
+}
+
+/// Dock `target` again into `home`, the tab and workspace it was floated from.
+async fn undo_float(state: &AppState, target: &str, home: (&str, &str)) {
+    let Some((tab, ws)) = home_of(state, target).await else { return };
+    if let Err(e) = redock_into(state, target, (&tab, &ws), home, None).await {
+        tracing::warn!(pane = %target, "float: the refused pane could not be docked again: {e}");
+    }
 }
 
 /// A browser handoff that asked for `floating: true`: the pane the person is asked to work in gets a window of its own

@@ -157,6 +157,30 @@ async fn floating_opens_at_once_cannot_pass_the_cap_or_take_the_same_step() {
 }
 
 #[tokio::test]
+async fn a_window_that_refuses_the_floater_fails_the_open_and_leaves_nothing() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        if let Some(id) = ev.data.as_ref().filter(|_| ev.event == "openfloatingpane").and_then(|d| d["place"]["request_id"].as_str()) {
+            crate::server::app_api::floater_place::answered(id, Err("a pane is closing".into()));
+        }
+    }));
+    let agent = an_agent();
+    let (blocks, workspaces) = {
+        let s = state.srv_state.lock().await;
+        (s.blocks.len(), s.workspaces.len())
+    };
+
+    let refused = open_pane(&state, floating(&tab, Some(&agent))).await.unwrap_err();
+
+    assert!(refused.contains("the window could not open it: a pane is closing"), "{refused}");
+    let s = state.srv_state.lock().await;
+    assert_eq!((s.blocks.len(), s.workspaces.len()), (blocks, workspaces), "neither the pane nor its workspace stays");
+    drop(s);
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty(), "and it does not count toward the four");
+}
+
+#[tokio::test]
 async fn a_window_that_does_not_answer_leaves_the_open_queued() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;

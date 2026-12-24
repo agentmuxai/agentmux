@@ -137,8 +137,19 @@ pub(super) async fn open_pane_floating(
     // Recorded: the wait for the window below holds no one else up.
     drop(counting);
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
-    announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
+    if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await {
+        undo_floater(state, &block_id, &new_ws_id).await;
+        return Err(format!("pane.open: floating: the window could not open it: {why}"));
+    }
     Ok(result)
+}
+
+/// The window refused to open the floater: the pane made for it goes, with its workspace and its opener record.
+async fn undo_floater(state: &AppState, block_id: &str, workspace_id: &str) {
+    crate::server::pane_openers::forget(block_id);
+    if let Err(e) = crate::sagas::delete_workspace::run(state, workspace_id.to_string()).await {
+        tracing::warn!(block = %block_id, "pane.open: floating: the refused pane could not be removed: {e}");
+    }
 }
 
 /// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
@@ -188,7 +199,7 @@ async fn tear_off_into_floater(state: &AppState, block_id: &str, source_tab_id: 
 
 /// Tell the source window to open the floater. For an agent's open the event carries what it asked for, and
 /// the open waits for the window to say where the pane went (`placed`), or says `queued` when it does not
-/// answer in time.
+/// answer in time. An error is the window's refusal: the caller undoes what it made.
 pub(crate) async fn announce_floater(
     state: &AppState,
     source_ws_id: &str,
@@ -196,14 +207,14 @@ pub(crate) async fn announce_floater(
     cmd: &CommandPaneOpenData,
     result: &mut PaneOpenResult,
     already_open: usize,
-) {
+) -> Result<(), String> {
     let window_id = {
         let s = state.srv_state.lock().await;
         s.windows.iter().find(|(_, w)| w.workspace_id == source_ws_id).map(|(id, _)| id.clone())
     };
     let Some(win) = window_id else {
         tracing::warn!(source_ws = %source_ws_id, "pane.open: floating: no window mapped to source workspace — floater not opened");
-        return;
+        return Ok(());
     };
     let (place, waiting) = match cmd.opener {
         Some(_) => {
@@ -217,15 +228,19 @@ pub(crate) async fn announce_floater(
     };
     let open = crate::backend::mps_events::OpenFloatingPaneEvent { block_id: result.block_id.clone(), workspace_id: new_ws_id.to_string(), place };
     state.broker.publish_event::<crate::backend::mps_events::OpenFloatingPane>(&open, vec![win], 0);
-    let Some((id, rx)) = waiting else { return };
+    let Some((id, rx)) = waiting else { return Ok(()) };
     match tokio::time::timeout(super::floater_place::WAIT, rx).await {
         Ok(Ok(Ok(placed))) => result.placed = Some(placed),
-        Ok(Ok(Err(why))) => tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}"),
+        Ok(Ok(Err(why))) => {
+            tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}");
+            return Err(why);
+        }
         _ => {
             super::floater_place::forget(&id);
             result.queued = true;
         }
     }
+    Ok(())
 }
 
 /// The title the opener gave the pane. A browser pane also records the address it was opened at, so it keeps

@@ -222,6 +222,27 @@ async fn a_floating_browser_with_no_size_is_the_browsers_default() {
 }
 
 #[tokio::test]
+async fn a_float_the_window_refuses_leaves_the_pane_docked_where_it_was() {
+    let state = test_state();
+    let (tab, _, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        if let Some(id) = ev.data.as_ref().filter(|_| ev.event == "openfloatingpane").and_then(|d| d["place"]["request_id"].as_str()) {
+            floater_place::answered(id, Err("a pane is closing".into()));
+        }
+    }));
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("a pane is closing"), "{body}");
+    assert!(!pane_openers::is_floating(&pane), "it does not count as a floater");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "back in the tab it was in");
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
 async fn an_agent_with_four_floaters_open_cannot_float_a_fifth() {
     let state = test_state();
     let (_, _, own, docked) = a_tab_with_two_panes(&state, "sysinfo").await;
