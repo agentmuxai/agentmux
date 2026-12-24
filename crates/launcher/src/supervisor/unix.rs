@@ -355,7 +355,7 @@ pub(crate) async fn run_unix(
                 startup_events::StartupStatus::Ok,
                 None,
             );
-            crate::portable_command::follow_once_up(&host_pipe);
+            crate::portable_command::follow_once_up();
             c
         }
         None => {
