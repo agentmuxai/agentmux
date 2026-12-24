@@ -329,5 +329,12 @@ grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed w
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
 wait "$H16" 2>/dev/null
 
+# The command carries the run's token, which every process it starts inherits: srv counts their CPU by it, also the
+# ones Git Bash breaks off the holder's process tree.
+newroot run-token
+out=$(bash "$SUT" -- bash -c 'bash -c "echo run=\$BUILD_SLOT_RUN"; sed -n "s/^token=/token=/p" "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"' 2>/dev/null)
+run=$(printf '%s\n' "$out" | sed -n 's/^run=//p'); tok=$(printf '%s\n' "$out" | sed -n 's/^token=//p')
+[ -n "$run" ] && [ "$run" = "$tok" ] && ok || bad "a grandchild does not see the run's token (got '${run:-nothing}', owner '${tok:-nothing}')"
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-slot-version: 11
+# build-slot-version: 12
 # build-slot: run one heavy build or test command while holding the host-wide
 # build slot, so only one such command runs on this machine at a time.
 # Spec: docs/specs/SPEC_BUILD_SLOT_ENFORCEMENT_2026_10_20.md. AgentMux installs this file to
@@ -197,16 +197,18 @@ ticket_live() {
   kill -0 "$pid" 2>/dev/null
 }
 
-# AgentMux's srv watches the CPU of the holder's process tree (Git Bash cannot see native
-# processes' CPU or children) and writes <slot>/idle (token=, idle_since=) once the tree has used
-# none for a while. It only says so; nothing here or there stops the run.
+# AgentMux's srv watches the CPU of the holder's processes (Git Bash cannot see native
+# processes' CPU or children) and writes <slot>/idle (token=, idle_since=, measured=) once they
+# have used none for a while. It only says so; nothing here or there stops the run.
 idle_note() {
-  local itok since
+  local itok since measured
   itok=$(sed -n 's/^token=//p' "$SLOT/idle" 2>/dev/null | head -1)
   since=$(sed -n 's/^idle_since=//p' "$SLOT/idle" 2>/dev/null | head -1)
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   [ -n "$itok" ] && [ "$itok" = "$(field token)" ] || return 0   # left by an earlier holder
-  echo "      idle for $(( ($(now) - since) / 60 )) min, no CPU: its process tree has used none since then (may be stuck; it was not stopped)"
+  echo "      idle for $(( ($(now) - since) / 60 )) min, no CPU: its processes have used none since then (may be stuck; it was not stopped)"
+  measured=$(sed -n 's/^measured=//p' "$SLOT/idle" 2>/dev/null | head -1)
+  [ -z "$measured" ] || echo "      counted: $measured (a build process not listed here was not counted)"
 }
 
 # One lane's slots and queue. The glob for a lane's extra slots matches only its own names, so a
@@ -537,7 +539,8 @@ rm -f "$TICKET"
 HB_PID=$!
 echo "build-slot: acquired by $ME after ${ACQ_WAIT}s (${LANE} lane): $CMDLINE" >&2
 
-BUILD_SLOT_HELD=1 "$@"
+# BUILD_SLOT_RUN reaches everything the command starts, also what Git Bash breaks off our process tree.
+BUILD_SLOT_HELD=1 BUILD_SLOT_RUN="$TOKEN" "$@"
 rc=$?
 # Still holding the slot here, so a rotation cannot overlap another holder's.
 LOGGED=1

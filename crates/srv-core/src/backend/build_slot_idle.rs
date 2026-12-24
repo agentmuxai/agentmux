@@ -1,22 +1,24 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Notices a build-slot holder that has stopped working: its process tree has used no CPU for
+//! Notices a build-slot holder that has stopped working: the processes of its run have used no CPU for
 //! [`IDLE_AFTER_SECS`] (a hung test, a prompt waiting for input, a lost network call), while
 //! everyone else waits in the queue. Never stops anything.
 //!
 //! Git Bash cannot do this itself: it sees no CPU time for native programs and reports pid 1 for a
 //! parent that is one. So the script records its Windows process id (`winpid` in the owner file)
 //! and srv, once a minute while a slot is held, adds up the CPU of that process and everything
-//! below it. When it has not moved, srv
+//! below it. Git Bash can break that chain (a native program it starts may not be its child), so
+//! the script also gives the command `BUILD_SLOT_RUN=<token>`, which everything it starts
+//! inherits: those processes are counted too. When the sum has not moved, srv
 //!
 //! - writes `<slot>/idle` (`build-slot status` prints "idle for N min, no CPU"), and
 //! - tells the holder's agent once, then at most once an hour while it stays idle.
 //!
-//! The decisions are pure ([`Watch::observe`], [`tree_cpu_ms`]) and the process list is a
+//! The decisions are pure ([`Watch::observe`], [`run_processes`]) and the process list is a
 //! parameter of [`check`], so they are tested without a clock or a running build.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::time::Duration;
@@ -36,33 +38,51 @@ const CHECK_EVERY: Duration = Duration::from_secs(60);
 const NOISE_FLOOR_MS: u64 = 500;
 const NOISE_MS_PER_SEC: u64 = 5;
 
+/// The variable the script gives the command it runs: the run's token.
+const RUN_VAR: &str = "BUILD_SLOT_RUN=";
+
 /// One process, as far as the check needs to know it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proc {
     pub pid: u32,
     pub parent: Option<u32>,
     /// CPU time used since it started, user plus kernel, in milliseconds.
     pub cpu_ms: u64,
+    pub name: String,
+    /// The build-slot run it was started by, from its environment.
+    pub run: Option<String>,
 }
 
-/// The CPU time of `root` and every process below it, or `None` when `root` is not running.
-pub fn tree_cpu_ms(procs: &[Proc], root: u32) -> Option<u64> {
-    procs.iter().find(|p| p.pid == root)?;
-    let mut seen: HashSet<u32> = HashSet::from([root]);
-    let mut queue = vec![root];
-    let mut total = 0u64;
+/// The processes of the run `token` whose script is `root`: `root`, those that carry the token, and everything below
+/// either. Empty when none of them is running.
+pub fn run_processes<'a>(procs: &'a [Proc], root: u32, token: &str) -> Vec<&'a Proc> {
+    let mut seen: HashSet<u32> = procs.iter().filter(|p| p.pid == root || p.run.as_deref() == Some(token)).map(|p| p.pid).collect();
+    let mut queue: Vec<u32> = seen.iter().copied().collect();
     while let Some(pid) = queue.pop() {
         for p in procs {
-            if p.pid == pid {
-                total = total.saturating_add(p.cpu_ms);
-            }
             // A parent link can be stale (a reused pid): `seen` keeps it from looping.
             if p.parent == Some(pid) && seen.insert(p.pid) {
                 queue.push(p.pid);
             }
         }
     }
-    Some(total)
+    procs.iter().filter(|p| seen.contains(&p.pid)).collect()
+}
+
+/// What was counted, by program: `bash.exe x2, cargo.exe, rustc.exe x4`.
+pub fn measured_text(counted: &[&Proc]) -> String {
+    const SHOWN: usize = 8;
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    for p in counted {
+        let name: String = p.name.chars().filter(|c| !c.is_control() && *c != ',').collect();
+        *names.entry(name).or_default() += 1;
+    }
+    let others = names.len().saturating_sub(SHOWN);
+    let mut parts: Vec<String> = names.into_iter().take(SHOWN).map(|(name, n)| if n > 1 { format!("{name} x{n}") } else { name }).collect();
+    if others > 0 {
+        parts.push(format!("and {others} other programs"));
+    }
+    parts.join(", ")
 }
 
 /// What the last look at the holder found.
@@ -129,6 +149,8 @@ pub struct Idle {
     pub holder: SlotHolder,
     pub since: u64,
     pub notify: bool,
+    /// The processes whose CPU was counted ([`measured_text`]).
+    pub measured: String,
 }
 
 /// One look at the slot under `root` at `now` (epoch seconds). `processes` lists the machine's
@@ -145,17 +167,20 @@ pub fn check(root: &Path, watch: &mut Watch, now: u64, processes: impl FnOnce() 
         watch.forget();
         return None;
     };
-    let cpu = tree_cpu_ms(&processes(), pid);
+    let procs = processes();
+    let counted = run_processes(&procs, pid, &holder.token);
+    let cpu = (!counted.is_empty()).then(|| counted.iter().fold(0u64, |sum, p| sum.saturating_add(p.cpu_ms)));
     match watch.observe(&holder.token, cpu, now) {
         Step::Busy => {
             slot::clear_idle(root);
             None
         }
         Step::Idle { since, notify } => {
-            if let Err(e) = slot::write_idle(root, &holder.token, since) {
+            let measured = measured_text(&counted);
+            if let Err(e) = slot::write_idle(root, &holder.token, since, &measured) {
                 tracing::debug!(error = %e, "build slot: could not write the idle note");
             }
-            Some(Idle { holder, since, notify })
+            Some(Idle { holder, since, notify, measured })
         }
     }
 }
@@ -172,15 +197,25 @@ pub fn note_text(idle: &Idle, now: u64) -> String {
         "The build you started in the build slot has used no CPU for {minutes} min: {command}\n\
          It may be stuck (a hung test, a prompt waiting for input, a lost network call), and anyone queued behind it is waiting. \
          `build-slot status` shows it. AgentMux has not stopped it: if it is stuck, end it ({process}) so the slot is free. \
-         You hear of it again at most once an hour while it stays idle."
+         It counted these processes: {measured}. If your build's compiler or test program is running and is not among them, \
+         it was not counted: end nothing. You hear of it again at most once an hour while it stays idle.",
+        measured = idle.measured
     )
 }
 
 fn snapshot(sys: &mut sysinfo::System) -> Vec<Proc> {
-    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing().with_cpu());
+    // A process's environment does not change, so it is read once.
+    let wanted = sysinfo::ProcessRefreshKind::nothing().with_cpu().with_environ(sysinfo::UpdateKind::OnlyIfNotSet);
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, wanted);
     sys.processes()
         .iter()
-        .map(|(pid, p)| Proc { pid: pid.as_u32(), parent: p.parent().map(|p| p.as_u32()), cpu_ms: p.accumulated_cpu_time() })
+        .map(|(pid, p)| Proc {
+            pid: pid.as_u32(),
+            parent: p.parent().map(|p| p.as_u32()),
+            cpu_ms: p.accumulated_cpu_time(),
+            name: p.name().to_string_lossy().into_owned(),
+            run: p.environ().iter().find_map(|e| e.to_str()?.strip_prefix(RUN_VAR)).map(str::to_string),
+        })
         .collect()
 }
 
@@ -229,16 +264,44 @@ mod tests {
     use super::*;
 
     fn p(pid: u32, parent: Option<u32>, cpu_ms: u64) -> Proc {
-        Proc { pid, parent, cpu_ms }
+        Proc { pid, parent, cpu_ms, name: format!("p{pid}.exe"), run: None }
+    }
+
+    fn of_run(token: &str, name: &str, pid: u32, parent: Option<u32>, cpu_ms: u64) -> Proc {
+        Proc { pid, parent, cpu_ms, name: name.into(), run: Some(token.into()) }
+    }
+
+    fn cpu_of(procs: &[Proc], root: u32) -> u64 {
+        run_processes(procs, root, "tok").iter().map(|p| p.cpu_ms).sum()
     }
 
     #[test]
     fn the_tree_adds_the_root_and_everything_below_it_and_nothing_else() {
         let procs = [p(1, None, 5), p(10, Some(1), 100), p(11, Some(10), 200), p(12, Some(10), 300), p(20, Some(1), 7000)];
-        assert_eq!(tree_cpu_ms(&procs, 10), Some(600), "the root, a child and a grandchild; not its sibling or parent");
-        assert_eq!(tree_cpu_ms(&procs, 99), None, "a root that is not running");
+        assert_eq!(cpu_of(&procs, 10), 600, "the root, a child and a grandchild; not its sibling or parent");
+        assert!(run_processes(&procs, 99, "tok").is_empty(), "a root that is not running");
         let looped = [p(1, Some(2), 1), p(2, Some(1), 2)];
-        assert_eq!(tree_cpu_ms(&looped, 1), Some(3), "a parent cycle (a reused pid) does not loop");
+        assert_eq!(cpu_of(&looped, 1), 3, "a parent cycle (a reused pid) does not loop");
+    }
+
+    /// Git Bash on Windows: cargo's parent is not the script's child, and another run's build is not this one's.
+    #[test]
+    fn processes_that_carry_the_runs_token_are_counted_although_the_parent_chain_is_broken() {
+        let procs = [
+            p(10, None, 100),
+            of_run("tok", "cargo.exe", 30, Some(999), 5000),
+            p(31, Some(30), 700),
+            of_run("tok", "rustc.exe", 32, Some(30), 9000),
+            of_run("another", "rustc.exe", 40, Some(998), 1_000_000),
+        ];
+        assert_eq!(cpu_of(&procs, 10), 14_800);
+        assert_eq!(measured_text(&run_processes(&procs, 10, "tok")), "cargo.exe, p10.exe, p31.exe, rustc.exe");
+    }
+
+    #[test]
+    fn what_was_counted_reads_by_program() {
+        let procs = [of_run("tok", "rustc.exe", 1, None, 0), of_run("tok", "rustc.exe", 2, None, 0), of_run("tok", "cargo.exe", 3, None, 0)];
+        assert_eq!(measured_text(&run_processes(&procs, 99, "tok")), "cargo.exe, rustc.exe x2");
     }
 
     const T0: u64 = 1_000_000;
@@ -321,7 +384,7 @@ mod tests {
         let idle = check(root, &mut w, t0 + 11 * 60, quiet).expect("11 minutes with no CPU");
         assert_eq!((idle.since, idle.notify, idle.holder.agent.as_str()), (t0, true, "lazo"));
         let text = std::fs::read_to_string(&idle_file).unwrap();
-        assert_eq!(text, format!("token=tok\nidle_since={t0}\n"));
+        assert_eq!(text, format!("token=tok\nidle_since={t0}\nmeasured=p700.exe, p701.exe\n"));
         let busy = || vec![p(700, None, 100), p(701, Some(700), 90_000)];
         assert_eq!(check(root, &mut w, t0 + 12 * 60, busy), None);
         assert!(!idle_file.exists(), "work removes the note");
@@ -342,9 +405,10 @@ mod tests {
     #[test]
     fn the_note_names_the_command_and_says_nothing_was_stopped() {
         let holder = SlotHolder { agent: "lazo".into(), command: "cargo test -p srv\nsecond line".into(), pid: Some(4321), winpid: Some(4321), ..Default::default() };
-        let text = note_text(&Idle { holder, since: T0, notify: true }, T0 + 12 * 60 + 5);
+        let text = note_text(&Idle { holder, since: T0, notify: true, measured: "bash.exe, cargo.exe".into() }, T0 + 12 * 60 + 5);
         assert!(text.contains("12 min") && text.contains("cargo test -p srv second line"), "got {text}");
         assert!(text.contains("has not stopped it"));
+        assert!(text.contains("bash.exe, cargo.exe"), "the note names what was counted: {text}");
         assert!(text.contains("process id is 4321"), "the note gives the id to end: {text}");
     }
 
@@ -356,7 +420,7 @@ mod tests {
     /// What the watch finds: `lazo`'s build idle since `T0`, to be told now.
     fn idle_lazo() -> Idle {
         let holder = SlotHolder { agent: "lazo".into(), command: "cargo test -p srv".into(), pid: Some(700), winpid: Some(700), ..Default::default() };
-        Idle { holder, since: T0, notify: true }
+        Idle { holder, since: T0, notify: true, measured: "cargo.exe".into() }
     }
 
     /// A handler with `lazo` registered whose sender does what starting a turn does: spawn a task (the status heartbeat).
