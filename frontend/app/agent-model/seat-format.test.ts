@@ -35,7 +35,7 @@ describe("seat-format", () => {
     it("labels the role, with the qualifier after it", () => {
         expect(seatBadgeText(leader)).toBe("Leader · product");
         expect(seatBadgeText(worker)).toBe("Worker");
-        expect(roleLabel("platform_tester")).toBe("Platform tester");
+        expect(roleLabel("platform_tester")).toBe("Tester");
         expect(roleLabel("super")).toBe("Super agent");
         expect(roleLabel("captain")).toBe("captain");
     });
@@ -125,10 +125,21 @@ describe("seat-format", () => {
     });
 });
 
+describe("the roles", () => {
+    it("offers the foreman first, above the leaders", () => {
+        expect(SEAT_ROLES.slice(0, 2).map((r) => r.value)).toEqual(["foreman", "leader"]);
+        expect(roleLabel("foreman")).toBe("Foreman");
+    });
+
+    it("calls a platform_tester seat Tester, the word New agent uses", () => {
+        expect(roleLabel("platform_tester")).toBe("Tester");
+    });
+});
+
 describe("seatHue", () => {
     it("gives every role its own hue, named for the role", () => {
         const hues = SEAT_ROLES.map((r) => seatHue(r.value));
-        expect(hues).toEqual(["seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
+        expect(hues).toEqual(["seat-foreman", "seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
         expect(new Set(hues).size).toBe(SEAT_ROLES.length);
     });
 
