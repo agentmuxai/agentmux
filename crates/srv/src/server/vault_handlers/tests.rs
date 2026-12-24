@@ -814,3 +814,17 @@ async fn the_review_is_the_hosts_and_answers_each_group_with_a_count() {
     }
     assert!(body["data"]["duplicates"]["groups"].is_array() && body["data"]["agent_changes"]["seqs"].is_array(), "{body}");
 }
+
+#[test]
+fn a_web_workspace_answers_at_once_for_what_nobody_there_can_give() {
+    use agentmux_common::server_kind::{caps_for, ServerKind};
+    let key = crate::backend::dsh_balance::KEY_LABEL;
+    let web = caps_for(ServerKind::Web).vault_requests;
+    assert!(super::someone_can_give(web, "api-key", key), "the page answers this one");
+    for (kind, label) in [("api-key", "Stripe test key"), ("login", key), ("card", "Company card")] {
+        assert!(!super::someone_can_give(web, kind, label), "{kind} {label}");
+        for other in [ServerKind::Desktop, ServerKind::Headless] {
+            assert!(super::someone_can_give(caps_for(other).vault_requests, kind, label), "{other:?} waits as before");
+        }
+    }
+}
