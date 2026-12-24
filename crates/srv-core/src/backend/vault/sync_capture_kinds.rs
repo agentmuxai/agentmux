@@ -25,6 +25,7 @@ use super::sync_activity::{self, ActivityBody};
 use super::sync_capture::{sealer, tombstone};
 use super::login_tags::has_tag;
 use super::sync_grant::{self, GrantBody};
+use super::sync_seal::Version;
 use super::sync_store::links_of;
 use super::sync_tags::{self, TagBody};
 use crate::backend::storage::store::Store;
@@ -73,12 +74,15 @@ pub(super) const SCHEMA: &str = "
         sent     INTEGER NOT NULL,
         PRIMARY KEY (vault, entry_id, tag)
     );
-    -- Grant records that have been ended, and when: a grant is taken only if it was made knowing of each that bears on it.
+    -- Grant records that have been ended, each ending by its version: a grant is taken only if it was made knowing of each
+    -- that bears on it.
     CREATE TABLE IF NOT EXISTS db_sync_vault_withdrawn (
-        vault  TEXT NOT NULL,
-        record TEXT NOT NULL,
-        at     INTEGER NOT NULL,
-        PRIMARY KEY (vault, record, at)
+        vault   TEXT NOT NULL,
+        record  TEXT NOT NULL,
+        wall_ms INTEGER NOT NULL,
+        counter INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        PRIMARY KEY (vault, record, wall_ms, counter, machine)
     );
     -- Grants and tags taken from another machine whose entry is not here yet: the entry's link id, to apply them when it
     -- arrives.
@@ -188,9 +192,13 @@ pub(super) fn drop_merged_tag(conn: &Connection, vault: &str, entry_id: &str, ta
     Ok(())
 }
 
-/// Remembers that the grant record `record` was ended at `at`. A grant waiting under it is not waited for any more.
-pub(super) fn note_withdrawn(conn: &Connection, vault: &str, record: &str, at: i64) -> Result<(), String> {
-    conn.execute("INSERT OR IGNORE INTO db_sync_vault_withdrawn (vault, record, at) VALUES (?1, ?2, ?3)", params![vault, record, at]).map_err(|e| e.to_string())?;
+/// Remembers that the grant record `record` had the ending `at`. A grant waiting under it is not waited for any more.
+pub(super) fn note_withdrawn(conn: &Connection, vault: &str, record: &str, at: &Version) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO db_sync_vault_withdrawn (vault, record, wall_ms, counter, machine) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![vault, record, at.wall_ms, at.counter, at.machine],
+    )
+    .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM db_sync_vault_grants_waiting WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -198,23 +206,26 @@ pub(super) fn note_withdrawn(conn: &Connection, vault: &str, record: &str, at: i
 /// Remembers the ending that is the current state of the grant record `record`.
 pub(super) fn note_ending(conn: &Connection, vault: &str, record: &str) -> Result<(), String> {
     if let Some(end) = log::current(conn, vault, record).map_err(|e| e.to_string())? {
-        note_withdrawn(conn, vault, record, end.header.version.wall_ms)?;
+        note_withdrawn(conn, vault, record, &end.header.version)?;
     }
     Ok(())
 }
 
-/// When any of `records` was ended: each time once, in order.
-pub(super) fn withdrawn(conn: &Connection, vault: &str, records: &[String]) -> Result<Vec<i64>, String> {
-    let mut stmt = conn.prepare("SELECT at FROM db_sync_vault_withdrawn WHERE vault = ?1 AND record = ?2").map_err(|e| e.to_string())?;
+/// The endings any of `records` has had, each once.
+pub(super) fn withdrawn(conn: &Connection, vault: &str, records: &[String]) -> Result<Vec<Version>, String> {
+    let mut stmt = conn
+        .prepare("SELECT wall_ms, counter, machine FROM db_sync_vault_withdrawn WHERE vault = ?1 AND record = ?2 ORDER BY wall_ms, counter, machine")
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for record in records {
-        let rows = stmt.query_map(params![vault, record], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(params![vault, record], |r| Ok(Version { wall_ms: r.get(0)?, counter: r.get(1)?, machine: r.get(2)? })).map_err(|e| e.to_string())?;
         for at in rows {
-            out.push(at.map_err(|e| e.to_string())?);
+            let at = at.map_err(|e| e.to_string())?;
+            if !out.contains(&at) {
+                out.push(at);
+            }
         }
     }
-    out.sort_unstable();
-    out.dedup();
     Ok(out)
 }
 

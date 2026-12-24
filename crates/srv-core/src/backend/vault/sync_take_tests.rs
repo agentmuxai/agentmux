@@ -1362,3 +1362,34 @@ fn a_grant_taken_drops_the_end_still_to_be_written_for_any_of_its_records() {
     ship(&a, &mut later, &all, NOW + 60);
     assert!(!granted(&later));
 }
+
+#[test]
+fn two_endings_made_while_a_clock_is_held_behind_are_told_apart() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // b's time is three minutes ahead of a's, and a has heard from b: a's clock stays at b's time until its own passes it.
+    let ahead = NOW + 3 * 60_000;
+    b.edit(&on_b, "sk_test_invented_0002", "[\"prod\"]", ahead);
+    b.capture(VAULT, ahead);
+    ship(&b, &mut a, &p, NOW + 10);
+    let record = sync_grant::record_id(&a.link("entry-a"), SITE);
+    let ending = |m: &Machine| log::current(&m.store.conn().lock().unwrap(), VAULT, &record).unwrap().expect("written").header.version;
+    a.store.vault_grant_add("entry-a", SITE, NOW + 20, 1).unwrap();
+    a.capture(VAULT, NOW + 21);
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 22);
+    let first = ending(&a);
+    // b hears of that withdrawal and grants the site again.
+    ship(&a, &mut b, &p, ahead + 10);
+    b.store.vault_grant_add(&on_b, SITE, ahead + 20, 1).unwrap();
+    b.capture(VAULT, ahead + 21);
+    // Before a hears of that, a grants and withdraws once more.
+    a.store.vault_grant_add("entry-a", SITE, NOW + 30, 1).unwrap();
+    a.capture(VAULT, NOW + 31);
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 32);
+    let second = ending(&a);
+    assert_eq!(first.wall_ms, second.wall_ms, "a's clock had not moved");
+    assert_ne!(first, second);
+    ship(&b, &mut a, &p, NOW + 40);
+    assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap(), "made without hearing of the second ending");
+}

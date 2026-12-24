@@ -13,6 +13,7 @@
 use super::sync_adapter::Kind;
 use super::sync_capture_kinds as kinds;
 use super::sync_grant::{self, GrantBody};
+use super::sync_seal::Version;
 use super::sync_store::links_of;
 use super::sync_take::{open_body, Effect, Taker};
 use crate::backend::user_sync::log;
@@ -79,7 +80,7 @@ impl Taker<'_> {
     /// `rec`, a tombstone, ends every grant here that is that record.
     fn revoke(&self, rec: &Record) -> Result<Effect, String> {
         let h = &rec.header;
-        let at = h.version.wall_ms;
+        let at = &h.version;
         kinds::note_withdrawn(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record, at)?;
         let mut ended = None;
         let local_vault = super::sharing::vault_of(self.store, &h.collection);
@@ -110,14 +111,14 @@ impl Taker<'_> {
     }
 
     /// Whether a grant now current under one of `records`, for the entry made at `created_at`, lists the ending at `at`.
-    fn granted_knowing(&self, vault: &str, records: &[String], created_at: i64, at: i64) -> Result<bool, String> {
+    fn granted_knowing(&self, vault: &str, records: &[String], created_at: i64, at: &Version) -> Result<bool, String> {
         let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
         for record in records {
             let current = log::current(&conn, vault, record).map_err(|e| e.to_string())?;
             let Some(rec) = current.filter(|r| !r.header.tombstone) else { continue };
             // One that does not open lists nothing.
             let Ok(body) = open_body::<GrantBody>(self.ring, &rec) else { continue };
-            if body.record_id() == *record && body.applies_to(Some(created_at)) && body.after.contains(&at) {
+            if body.record_id() == *record && body.applies_to(Some(created_at)) && body.after.contains(at) {
                 return Ok(true);
             }
         }
