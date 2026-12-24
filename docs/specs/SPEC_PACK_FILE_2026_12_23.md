@@ -1,6 +1,6 @@
 # The pack file: read, check, sign and install
 
-**Status:** first version. A pack can be checked and signed, and a pack of widgets can be installed from a folder.
+**Status:** proposed — nothing has shipped yet. The first version checks and signs a pack, and installs a pack of widgets from a folder.
 
 ## 1. What a pack is
 
