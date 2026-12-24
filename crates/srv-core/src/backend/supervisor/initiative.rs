@@ -287,6 +287,10 @@ pub struct LookClock {
     /// The person stopped its last turn: no look of its own until it runs another.
     #[serde(default)]
     pub stopped: bool,
+    /// When a verdict's call was last asked about them and said nothing. It is no look, so the idle waits do not count it;
+    /// a busy agent does, so that a judge which leaves them out does not have every turn end judged at once.
+    #[serde(default)]
+    pub asked_ms: u64,
 }
 
 impl LookClock {
@@ -324,7 +328,8 @@ impl LookClock {
     /// Whether an agent that keeps taking turns is due a look at this turn's end: none for `busy_minutes` (0 turns these
     /// off). `since_ms` is when this AgentMux started, or when the first initiative was set if that is later.
     pub fn busy_due(&self, now_ms: u64, since_ms: u64, busy_minutes: u64) -> bool {
-        busy_minutes > 0 && now_ms.saturating_sub(self.last_look_ms.max(since_ms)) >= busy_minutes.saturating_mul(MINUTE_MS)
+        let from = self.last_look_ms.max(self.asked_ms).max(since_ms);
+        busy_minutes > 0 && now_ms.saturating_sub(from) >= busy_minutes.saturating_mul(MINUTE_MS)
     }
 }
 

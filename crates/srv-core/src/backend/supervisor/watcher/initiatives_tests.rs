@@ -101,7 +101,7 @@ async fn judge_that(during: impl std::future::Future<Output = ()> + Send + 'stat
 
 #[tokio::test]
 async fn what_changes_while_the_judge_reads_stops_the_reminder() {
-    for case in ["nothing", "muted", "switched off", "a turn ended", "ended", "paused", "edited"] {
+    for case in ["nothing", "muted", "switched off", "all switched off", "a turn ended", "ended", "paused", "edited"] {
         let agent = format!("agent-during-{}", case.replace(' ', "-"));
         let (store, sup, pane) = idle(&agent);
         let aim_id = aim(&store, &agent, "Nightly build");
@@ -114,6 +114,7 @@ async fn what_changes_while_the_judge_reads_stops_the_reminder() {
                     during.mute(&id, 30, &person, "").unwrap();
                 }
                 "switched off" => during.set_mode(&id, SupervisorMode::Off).await.unwrap(),
+                "all switched off" => settings::set_enabled_for_test(false),
                 "a turn ended" => {
                     during.new_generation_for_test(&id);
                 }
@@ -196,11 +197,10 @@ async fn a_busy_agent_is_looked_at_when_a_turn_that_needs_no_verdict_ends() {
             set_meta(&store, &pane, META_MODE, json!("steady"));
             let ask = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": {} }] } });
             sup.filestore.append_data(&pane, "output", format!("{ask}\n").as_bytes()).unwrap();
-            sup.aims_turn_ended(&pane);
-            sup.evaluate(&pane, Some(TriggerKind::User), 2, true, false).await;
-        } else {
-            sup.aims_turn_ended(&pane);
         }
+        // As the Supervisor takes a turn's end: the books first, then its evaluation.
+        sup.aims_turn_ended(&pane);
+        sup.evaluate(&pane, Some(TriggerKind::User), 2, true, false).await;
         assert!(looked(&store, &agent).await, "supervised: {supervised}");
     }
 }
@@ -225,6 +225,22 @@ fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
 }
 
 #[tokio::test]
+async fn a_look_that_waits_for_the_pane_gives_way_to_a_turn_that_ended_meanwhile() {
+    let (store, sup, pane) = idle("agent-waits");
+    aim(&store, "agent-waits", "Nightly build");
+    judge_that(async {}).await;
+    let lock = sup.lock_for(&pane);
+    let held = lock.lock().await;
+    let (look, id) = (sup.clone(), pane.clone());
+    let waiting = tokio::spawn(async move { look.look_at_aims(&id, false).await });
+    tokio::task::yield_now().await;
+    sup.new_generation_for_test(&pane);
+    drop(held);
+    waiting.await.unwrap();
+    assert_eq!((initiative::clock(&store, "agent-waits").looks, reminders(&sup)), (0, 0), "the turn's evaluation has the pane");
+}
+
+#[tokio::test]
 async fn a_look_beside_a_verdict_adds_no_judge_figures_of_its_own() {
     let (store, sup, pane) = idle("agent-figures");
     aim(&store, "agent-figures", "Nightly build");
@@ -243,7 +259,9 @@ async fn a_verdict_that_left_the_aims_out_is_not_a_look_at_them() {
     aim(&store, "agent-silent-verdict", "Nightly build");
     let asked = initiative::list(&store, "agent-silent-verdict");
     sup.take_beside(&block(&store, &pane), &asked, &[], true).await;
-    assert_eq!(initiative::clock(&store, "agent-silent-verdict"), Default::default());
+    let silent = initiative::clock(&store, "agent-silent-verdict");
+    assert_eq!((silent.last_look_ms, silent.backoff), (0, 0), "no look");
+    assert!(silent.asked_ms > 0 && !silent.busy_due(silent.asked_ms, 0, 180), "and not judged at once again for it");
     sup.take_beside(&block(&store, &pane), &asked, &slipped(), true).await;
     assert!(initiative::clock(&store, "agent-silent-verdict").last_look_ms > 0);
     assert_eq!(reminders(&sup), 1);

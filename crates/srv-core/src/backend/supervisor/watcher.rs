@@ -736,7 +736,9 @@ impl Supervisor {
         }
         let (mode, auto) = task_facts::mode_in_force(&self.mstore, &block);
         if mode == SupervisorMode::Off {
-            return self.release_auto(block_id, generation, &block);
+            self.release_auto(block_id, generation, &block);
+            // No verdict is asked for it: asked from here, so the look comes after this evaluation and not across it.
+            return self.aims_look_if_overdue(block_id);
         }
         let now_ms = agentmux_common::time::now_ms_u64();
         if self.muted(block_id, generation, &block, mode, now_ms) {

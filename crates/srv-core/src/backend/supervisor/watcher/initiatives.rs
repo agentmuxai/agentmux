@@ -23,7 +23,7 @@ use super::super::control::{self, Mute, Rank};
 use super::super::initiative::{self, Finding, Initiative, InitiativeState, LookClock};
 use super::super::initiative_judge::{self, Said};
 use super::super::settings::{self, SupervisorSettings};
-use super::super::{caps, judge, pacing, send_gate, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, SupervisorStatus, META_INITIATIVES};
+use super::super::{caps, judge, pacing, send_gate, supports, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, SupervisorStatus, META_INITIATIVES};
 use super::{turn_active, Supervisor};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -227,9 +227,10 @@ impl Supervisor {
     /// Ask the judge about the pane's initiatives alone: an idle agent's look, or a `busy` one's at a turn no verdict is
     /// asked about.
     pub(super) async fn look_at_aims(self: &Arc<Self>, block_id: &str, busy: bool) {
+        // Read before the wait for the pane: a turn that ends during it takes the pane, and the look gives way.
+        let seen = self.generation_of(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
-        let seen = self.generation_of(block_id);
         let Some(block) = self.block(block_id) else { return };
         let agent_id = agent_of(&block);
         if agent_id.is_empty() || !settings::enabled() {
@@ -252,14 +253,13 @@ impl Supervisor {
             return;
         }
         let day = caps::day_of(now_ms);
-        let mut clock = initiative::clock(&self.mstore, &agent_id);
-        if !clock.has_room(day) {
-            return self.pause_looks(block_id, &agent_id, clock, PAUSED_DAY, now_ms);
+        if !initiative::clock(&self.mstore, &agent_id).has_room(day) {
+            return self.pause_looks(block_id, &agent_id, PAUSED_DAY, now_ms);
         }
         let Some(activity) = self.read_activity(&block) else { return };
         let (target, ticket) = match self.judge_target(&block, now_ms).await {
             Ok(admitted) => admitted,
-            Err((refused, _)) => return self.pause_looks(block_id, &agent_id, clock, &refused.why, now_ms),
+            Err((refused, _)) => return self.pause_looks(block_id, &agent_id, &refused.why, now_ms),
         };
         if self.moved_on(block_id, &block) {
             return caps::give_back(&self.mstore, &self.budget, ticket);
@@ -273,11 +273,12 @@ impl Supervisor {
         let Some(generation) = self.next_generation_if(block_id, seen) else {
             return caps::give_back(&self.mstore, &self.budget, ticket);
         };
-        // A turn the fleet budget stopped waits for room, and this look takes its generation: the wait is armed again.
+        let Some((judged, why_not, generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
+        // A turn the fleet budget stopped waits for room, and this look took its generation: the wait is armed again, with
+        // the one the call ended at (a second try takes another).
         if run.is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED)) {
             self.retry_when_budget_frees(block_id, generation, None);
         }
-        let Some((judged, why_not, generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
         let now_ms = now();
         // Read again: a turn that ran during the call has written it.
         let mut clock = initiative::clock(&self.mstore, &agent_id);
@@ -295,12 +296,16 @@ impl Supervisor {
 
     /// The verdict's call has said something about the aims asked beside it.
     pub(super) async fn take_beside(&self, block: &Block, asked: &[Initiative], said: &[Said], may_send: bool) {
-        // No verdict, or one that left the aims out, is no look at them.
-        if asked.is_empty() || said.is_empty() {
+        if asked.is_empty() {
             return;
         }
         let (agent_id, now_ms) = (agent_of(block), now());
         let mut clock = initiative::clock(&self.mstore, &agent_id);
+        // No verdict, or one that left the aims out, is no look at them: only that it was asked is kept.
+        if said.is_empty() {
+            clock.asked_ms = now_ms;
+            return initiative::keep_clock(&self.mstore, &agent_id, &clock);
+        }
         clock.looked(now_ms);
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
         self.take_findings(&block.oid, &agent_id, asked, said, now_ms, Call::Verdict { continued: !may_send }).await;
@@ -309,6 +314,10 @@ impl Supervisor {
     /// Whether a reminder may go now: what is free to know is asked again, since a judge call takes a while and a verdict's
     /// was not asked any of it.
     fn may_speak(&self, block_id: &str, agent_id: &str) -> bool {
+        // Switching the whole Supervisor off takes no pane's generation, so it is asked here.
+        if !settings::enabled() {
+            return false;
+        }
         let Some(block) = self.block(block_id) else { return false };
         let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
         let why = self.aims_blocker(&block, agent_id, now(), quiet);
@@ -394,9 +403,9 @@ impl Supervisor {
         true
     }
 
-    /// A turn of the pane's ended: the agent's quiet starts again, a reminder is judged by what the turn did, and a busy
-    /// agent no verdict is asked about is looked at if it is overdue.
-    pub(super) fn aims_turn_ended(self: &Arc<Self>, block_id: &str) {
+    /// A turn of the pane's ended: the agent's quiet starts again, and a reminder is judged by what the turn did. Looking at
+    /// a busy agent is its evaluation's part, which follows.
+    pub(super) fn aims_turn_ended(&self, block_id: &str) {
         let now_ms = now();
         self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), now_ms);
         let Some(block) = self.block(block_id) else { return };
@@ -428,11 +437,6 @@ impl Supervisor {
             }
         }
         self.show_aims(block_id, &agent_id);
-        let unjudged = task_facts::mode_in_force(&self.mstore, &block).0 == SupervisorMode::Off;
-        // A supervised agent's turn is evaluated next, and that asks for the look.
-        if !stopped && unjudged {
-            self.aims_look_if_overdue(block_id);
-        }
     }
 
     /// Two reminders led to no work: the agent's lead is told once, when it has one open here. The chip says it either way.
@@ -443,7 +447,9 @@ impl Supervisor {
     }
 
     /// Looks can't be taken: say why on the chip, and try again after the usual wait.
-    fn pause_looks(&self, block_id: &str, agent_id: &str, mut clock: LookClock, why: &str, now_ms: u64) {
+    fn pause_looks(&self, block_id: &str, agent_id: &str, why: &str, now_ms: u64) {
+        // Read now: a turn that ended while the judge was found has written it.
+        let mut clock = initiative::clock(&self.mstore, agent_id);
         clock.last_look_ms = now_ms;
         let why = why.strip_prefix(super::super::runner::NOT_JUDGED).unwrap_or(why);
         let new = clock.paused != why;
