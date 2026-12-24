@@ -56,7 +56,6 @@ function PackAskPanel(props: {
     let root: HTMLDivElement | undefined;
     onMount(() => root?.scrollIntoView?.({ block: "nearest" }));
     const changed = () => props.ask.change !== "install";
-    const names = (ids: string[]) => ids.map((id) => props.ask.widgets.find((w) => w.id === id)?.name ?? id).join(", ");
     const gained = () => props.ask.widgets.filter((w) => changed() && w.addedPermissions.length > 0);
     const adopted = () => props.ask.widgets.filter((w) => w.replacesInstalledWidget);
     return (
@@ -93,9 +92,6 @@ function PackAskPanel(props: {
                 </Show>
                 <For each={props.ask.widgets}>{(w) => paneEntry(w, changed())}</For>
                 <For each={adopted()}>{(w) => <p>{t("toolchain.packs.adopts", { name: w.name })}</p>}</For>
-                <Show when={props.ask.deletesData.length > 0}>
-                    <p class="pack-warning">{t("toolchain.packs.deletesData", { names: names(props.ask.deletesData) })}</p>
-                </Show>
                 <Show when={props.ask.removedWidgets.length > 0}>
                     <p>{t("toolchain.packs.removedPanes", { names: props.ask.removedWidgets.join(", ") })}</p>
                 </Show>

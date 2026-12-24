@@ -596,7 +596,6 @@
     "toolchain.packs.available": "{{version}} · {{newer}} available",
     "toolchain.packs.cancel": "Cancel",
     "toolchain.packs.chooseFolder": "Choose a pack's folder",
-    "toolchain.packs.deletesData": "Installing this deletes what {{names}} saved earlier.",
     "toolchain.packs.empty": "A pack is a set of panes you install, update and remove together.",
     "toolchain.packs.goBack": "Go back to {{version}}…",
     "toolchain.packs.install": "Install from a folder…",
