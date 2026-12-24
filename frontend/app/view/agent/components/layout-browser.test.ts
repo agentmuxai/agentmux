@@ -7,13 +7,21 @@
  * app on macOS, where a direct launch gets a Dock tile.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
-import { browserSpawnOptions, liveBrowserCount, stopBrowserTree, trackBrowserProcess } from "./layout-browser-process";
+import {
+    browserSignals,
+    browserSpawnOptions,
+    liveBrowserCount,
+    stopBrowserTree,
+    stopTrackedBrowsersNow,
+    trackBrowserProcess,
+} from "./layout-browser-process";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -211,6 +219,83 @@ setInterval(() => {}, 1000);`
         },
         20_000
     );
+});
+
+const WIN = process.platform === "win32";
+
+function fakeChild(pid: number): ChildProcess {
+    const child = new EventEmitter() as unknown as ChildProcess;
+    (child as any).pid = pid;
+    (child as any).exitCode = null;
+    (child as any).signalCode = null;
+    return child;
+}
+
+describe("only signalling processes the harness started", () => {
+    it("does not signal a child that ended by itself on Windows, and signals its group once on macOS/Linux; the exit hook adds none", async () => {
+        const taskkill = vi.spyOn(browserSignals, "taskkill").mockImplementation(() => {});
+        const kill = vi.spyOn(browserSignals, "kill").mockImplementation(() => {});
+        vi.spyOn(browserSignals, "probe").mockReturnValue(false);
+        const child = fakeChild(99999991);
+        try {
+            trackBrowserProcess(child);
+            (child as any).exitCode = 0;
+            child.emit("exit", 0, null);
+            expect(liveBrowserCount()).toBe(0);
+            expect(taskkill).not.toHaveBeenCalled();
+            expect(kill.mock.calls).toEqual(WIN ? [] : [[-99999991, "SIGKILL"]]);
+            await stopBrowserTree(child);
+            stopTrackedBrowsersNow();
+            expect(taskkill).not.toHaveBeenCalled();
+            expect(kill.mock.calls.length).toBe(WIN ? 0 : 1);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
+    it("does not taskkill a child whose end is already known, and a stop on it signals at most its group once", async () => {
+        const taskkill = vi.spyOn(browserSignals, "taskkill").mockImplementation(() => {});
+        const kill = vi.spyOn(browserSignals, "kill").mockImplementation(() => {});
+        vi.spyOn(browserSignals, "probe").mockReturnValue(false);
+        const child = fakeChild(99999992);
+        (child as any).exitCode = 0; // The exit is known, even before its exit event arrives.
+        try {
+            trackBrowserProcess(child);
+            await stopBrowserTree(child);
+            await stopBrowserTree(child);
+            stopTrackedBrowsersNow();
+            expect(liveBrowserCount()).toBe(0);
+            expect(taskkill).not.toHaveBeenCalled();
+            expect(kill.mock.calls).toEqual(WIN ? [] : [[-99999992, "SIGKILL"]]);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
+    it("does nothing on a second stop of the same child", async () => {
+        const taskkill = vi.spyOn(browserSignals, "taskkill").mockImplementation(() => {});
+        let child!: ChildProcess;
+        const kill = vi.spyOn(browserSignals, "kill").mockImplementation((pid, signal) => {
+            if (signal === "SIGKILL" && pid < 0) {
+                (child as any).signalCode = "SIGKILL";
+                queueMicrotask(() => child.emit("exit", null, "SIGKILL"));
+            }
+        });
+        vi.spyOn(browserSignals, "probe").mockReturnValue(false);
+        child = fakeChild(99999993);
+        try {
+            trackBrowserProcess(child);
+            await stopBrowserTree(child);
+            const afterFirst = taskkill.mock.calls.length + kill.mock.calls.length;
+            expect(afterFirst).toBe(1);
+            await stopBrowserTree(child);
+            stopTrackedBrowsersNow();
+            expect(taskkill.mock.calls.length + kill.mock.calls.length).toBe(afterFirst);
+        } finally {
+            await Promise.resolve();
+            vi.restoreAllMocks();
+        }
+    });
 });
 
 describe("measureInBrowser", () => {
