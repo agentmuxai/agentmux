@@ -3,6 +3,10 @@
 
 //! Finding a search's words in a text, and the part of the text to show around them.
 
+use std::borrow::Cow;
+
+use crate::backend::transcript::withhold;
+
 /// Max characters of matched text returned per hit.
 ///
 /// A single history message can be hundreds of KB, and this tool must never be
@@ -80,12 +84,52 @@ pub(super) fn snippet_around(haystack: &str, match_at: usize) -> String {
     out
 }
 
-/// The part of a tool call's arguments to show around the match at `match_at`. A value AgentMux holds secret is not shown:
-/// the arguments can hold what a command was given, far past where the summary ends.
-pub(super) fn argument_snippet(arguments: &str, match_at: usize, needle: &str) -> String {
-    match crate::backend::transcript::withhold::text(arguments) {
-        std::borrow::Cow::Borrowed(same) => snippet_around(same, match_at),
-        // The text moved, so the match is looked for again; one that was itself withheld shows the start.
-        std::borrow::Cow::Owned(shown) => snippet_around(&shown, find_case_insensitive(&shown, needle).unwrap_or(0)),
+/// The part of `text` to show around the first place `needle` stands in it, if it does. A value AgentMux holds secret is
+/// neither shown nor found. The text is withheld only after a match, so a search pays for it only then.
+pub(super) fn matched(text: &str, needle: &str) -> Option<String> {
+    let at = find_case_insensitive(text, needle)?;
+    let shown = match withhold::text(text) {
+        Cow::Borrowed(same) => return Some(snippet_around(same, at)),
+        Cow::Owned(shown) => shown,
+    };
+    // Between the marks only: a mark is not part of the text.
+    let mut start = 0;
+    for part in shown.split(withhold::MARK) {
+        if let Some(at) = find_case_insensitive(part, needle) {
+            return Some(snippet_around(&shown, start + at));
+        }
+        start += part.len() + withhold::MARK.len();
+    }
+    None
+}
+
+/// The start of `text`, for a hit that is not on its words. A value AgentMux holds secret is not shown.
+pub(super) fn opening(text: &str) -> String {
+    snippet_around(&withhold::text(text), 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_text_and_one_that_changes_length_in_lowercase_are_searched_alike() {
+        assert_eq!(find_case_insensitive("Deploy The Fix", "the fix"), Some(7));
+        assert_eq!(find_case_insensitive("Deploy The Fix", "é"), None);
+        assert_eq!(find_case_insensitive("İİ The Fix", "the fix"), Some(5));
+    }
+
+    #[test]
+    fn case_insensitive_find_reports_offsets_into_the_original_string() {
+        // Direct unit coverage of the helper every search relies on.
+        assert_eq!(find_case_insensitive("Hello World", "world"), Some(6));
+        assert_eq!(find_case_insensitive("abc", "zzz"), None);
+        assert_eq!(find_case_insensitive("abc", ""), None);
+
+        // 'İ' is 2 bytes and lowercases to 3, so a naive lowercased-offset
+        // would report 3 here instead of the correct 2.
+        let s = "İX";
+        assert_eq!(find_case_insensitive(s, "x"), Some(2));
+        assert!(s.is_char_boundary(find_case_insensitive(s, "x").unwrap()));
     }
 }

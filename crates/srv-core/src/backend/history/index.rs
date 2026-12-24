@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::adapter::*;
-use super::snippet::{argument_snippet, find_case_insensitive, snippet_around};
+use super::snippet::{find_case_insensitive, matched, opening};
 
 /// Format version of the saved metadata cache (`SessionIndex::with_cache_file`).
 /// Bump when `SessionMeta` or what `extract_meta` derives changes meaning, so
@@ -269,18 +269,14 @@ fn match_message(
             }
             // Empty query + tool filter = "every call to this tool", so the
             // start of the arguments is the right window.
-            let at = if needle.is_empty() {
-                Some(0)
-            } else {
-                find_case_insensitive(&tu.arguments, needle)
-            };
-            if let Some(at) = at {
+            let snippet = if needle.is_empty() { Some(opening(&tu.arguments)) } else { matched(&tu.arguments, needle) };
+            if let Some(snippet) = snippet {
                 hits.push(HistorySearchHit {
                     session_id: meta.session_id.clone(),
                     file_path: meta.file_path.clone(),
                     timestamp: msg.timestamp,
                     role: msg.role.clone(),
-                    snippet: argument_snippet(&tu.arguments, at, needle),
+                    snippet,
                     tool_name: Some(tu.name.clone()),
                     source: candidate.source_label(),
                     attribution: candidate.attribution_label(),
@@ -294,18 +290,18 @@ fn match_message(
         // No tool filter: the query may match the tool's NAME or its
         // arguments. Searched separately so the snippet offset always belongs
         // to `arguments`, the string actually being cut.
-        let at = if find_case_insensitive(&tu.name, needle).is_some() {
-            Some(0)
+        let snippet = if find_case_insensitive(&tu.name, needle).is_some() {
+            Some(opening(&tu.arguments))
         } else {
-            find_case_insensitive(&tu.arguments, needle)
+            matched(&tu.arguments, needle)
         };
-        if let Some(at) = at {
+        if let Some(snippet) = snippet {
             hits.push(HistorySearchHit {
                 session_id: meta.session_id.clone(),
                 file_path: meta.file_path.clone(),
                 timestamp: msg.timestamp,
                 role: msg.role.clone(),
-                snippet: argument_snippet(&tu.arguments, at, needle),
+                snippet,
                 tool_name: Some(tu.name.clone()),
                 source: candidate.source_label(),
                 attribution: candidate.attribution_label(),
@@ -316,13 +312,13 @@ fn match_message(
     // Prose match — skipped entirely when the caller asked a structural
     // tool-only question.
     if opts.tool.is_none() && !needle.is_empty() {
-        if let Some(at) = find_case_insensitive(&msg.content, needle) {
+        if let Some(snippet) = matched(&msg.content, needle) {
             hits.push(HistorySearchHit {
                 session_id: meta.session_id.clone(),
                 file_path: meta.file_path.clone(),
                 timestamp: msg.timestamp,
                 role: msg.role.clone(),
-                snippet: snippet_around(&msg.content, at),
+                snippet,
                 tool_name: None,
                 source: candidate.source_label(),
                 attribution: candidate.attribution_label(),
@@ -1608,24 +1604,37 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_in_a_calls_arguments_shows_no_value_srv_holds_secret() {
-        let value = "canary-arguments-7713-QrSt";
+    fn a_value_srv_holds_secret_is_neither_shown_nor_found_by_a_search() {
+        // "held" stands in the value and in the mark that replaces it.
+        let value = "canary-held-7713-QrSt";
         crate::backend::transcript::withhold::register(value);
-        let args = format!("command: {} deploy --key {value} --now", "x".repeat(200));
-        let idx = search_index(vec![("s1", vec![msg("assistant", "", vec![("Bash", args.as_str())])])]);
-        let cands = vec![idx.get_meta("s1").unwrap()];
-        for query in ["deploy", "--now", value] {
-            let out = idx.search_sessions(&cands, &opts(query));
-            assert_eq!(out.hits.len(), 1, "{query}");
-            assert!(!out.hits[0].snippet.contains(value), "{query}: {}", out.hits[0].snippet);
+        let text = format!("command: {} deploy --key {value} --now", "x".repeat(200));
+        let idx = search_index(vec![
+            ("call", vec![msg("assistant", "", vec![("Bash", text.as_str())])]),
+            ("prose", vec![msg("user", &text, vec![])]),
+        ]);
+        for (session, tool) in [("call", None), ("call", Some("Bash".to_string())), ("prose", None)] {
+            let cands = vec![idx.get_meta(session).unwrap()];
+            let search = |query: &str| {
+                let mut o = opts(query);
+                o.tool = tool.clone();
+                idx.search_sessions(&cands, &o).hits
+            };
+            for query in ["deploy", "--now"] {
+                let hits = search(query);
+                assert_eq!(hits.len(), 1, "{session} {tool:?}: {query}");
+                assert!(hits[0].snippet.contains(query) && !hits[0].snippet.contains(value), "{query}: {}", hits[0].snippet);
+            }
+            for query in [value, &value[..8], "--key canary", "held"] {
+                assert!(search(query).is_empty(), "{session} {tool:?}: {query}");
+            }
         }
-    }
-
-    #[test]
-    fn a_plain_text_and_one_that_changes_length_in_lowercase_are_searched_alike() {
-        assert_eq!(find_case_insensitive("Deploy The Fix", "the fix"), Some(7));
-        assert_eq!(find_case_insensitive("Deploy The Fix", "é"), None);
-        assert_eq!(find_case_insensitive("İİ The Fix", "the fix"), Some(5));
+        // A hit on the tool's name shows the start of the call, the value withheld there too.
+        let args = format!("command: use {value}");
+        let idx = search_index(vec![("s1", vec![msg("assistant", "", vec![("Bash", args.as_str())])])]);
+        let hits = idx.search_sessions(&[idx.get_meta("s1").unwrap()], &opts("bash")).hits;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippet, "command: use [withheld]");
     }
 
     #[test]
@@ -1882,20 +1891,6 @@ mod tests {
             "snippet must still contain the match: {}",
             out.hits[0].snippet
         );
-    }
-
-    #[test]
-    fn case_insensitive_find_reports_offsets_into_the_original_string() {
-        // Direct unit coverage of the helper the three fixes above rely on.
-        assert_eq!(find_case_insensitive("Hello World", "world"), Some(6));
-        assert_eq!(find_case_insensitive("abc", "zzz"), None);
-        assert_eq!(find_case_insensitive("abc", ""), None);
-
-        // 'İ' is 2 bytes and lowercases to 3, so a naive lowercased-offset
-        // would report 3 here instead of the correct 2.
-        let s = "İX";
-        assert_eq!(find_case_insensitive(s, "x"), Some(2));
-        assert!(s.is_char_boundary(find_case_insensitive(s, "x").unwrap()));
     }
 
     #[test]
