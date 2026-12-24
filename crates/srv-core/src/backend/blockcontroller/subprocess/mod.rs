@@ -165,6 +165,21 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
         && config.record.as_ref().is_some_and(|r| r.origin.kind == crate::backend::blockcontroller::health::TriggerKind::System)
 }
 
+impl SubprocessController {
+    /// Drop the turns waiting to start that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut dropped = 0;
+        for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
+            let before = queue.len();
+            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            dropped += before - queue.len();
+        }
+        dropped
+    }
+}
+
 /// Where a message waiting for the running turn goes in the queue, and whether that is ahead of messages already
 /// waiting. A compaction runs next: the context it shrinks only grows while the messages ahead of it run, so it goes
 /// behind the compactions already waiting (their order is kept) and in front of everything else. Any other message

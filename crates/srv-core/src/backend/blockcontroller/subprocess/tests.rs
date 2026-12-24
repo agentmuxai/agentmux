@@ -683,3 +683,37 @@ fn a_turn_says_it_is_its_own_process() {
     let config = one_turn(SubprocessSpawnConfig::default());
     assert_eq!(config.env_vars.get(PER_TURN_VAR).map(String::as_str), Some("1"));
 }
+
+#[test]
+fn a_waiting_turn_from_a_removed_person_is_dropped_and_no_other() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    let ctrl = SubprocessController::new("tab-1".to_string(), "block-people".to_string(), None, None, None, None, None, std::sync::Arc::from("test-boot"));
+    ctrl.run_lock.store(true, Ordering::SeqCst);
+    let turn = |message: &str, person: Option<&str>| {
+        let mut origin = MessageOrigin::from_sender("an-agent");
+        origin.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+        SubprocessSpawnConfig {
+            cli_command: "claude".to_string(),
+            cli_args: vec!["-p".to_string()],
+            working_dir: String::new(),
+            env_vars: HashMap::new(),
+            message: message.to_string(),
+            resume_flag: "--resume".to_string(),
+            resume_strategy: "flag".to_string(),
+            session_id_field: "session_id".to_string(),
+            prompt_arg_flag: String::new(),
+            message_id: None,
+            session_id: None,
+            instance_id: String::new(),
+            record: Some(RecordOrigin::new(origin)),
+        }
+    };
+    let _ = ctrl.spawn_turn(turn("theirs", Some("loc:pat")));
+    let _ = ctrl.spawn_turn(turn("another's", Some("loc:kit")));
+    let _ = ctrl.spawn_turn(turn("mine", None));
+
+    assert_eq!(ctrl.drop_queued_from(&["loc:pat".to_string()]), 1);
+
+    let inner = ctrl.inner.lock().unwrap();
+    assert_eq!(inner.pending_messages.iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
+}

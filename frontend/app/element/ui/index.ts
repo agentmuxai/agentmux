@@ -24,7 +24,7 @@ export {
     TextInput,
     type SelectOption,
 } from "./inputs";
-export { Menu, type MenuEntry } from "./Menu";
+export { Menu, type MenuAction, type MenuEntry } from "./Menu";
 export { MenuTrigger } from "./MenuTrigger";
 export { openMenuAt } from "./open-menu-at";
 export { Notice } from "./Notice";

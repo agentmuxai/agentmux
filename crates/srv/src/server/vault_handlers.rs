@@ -978,7 +978,7 @@ const NOBODY_CAN_GIVE_IT: &str =
 
 /// Whether a request could ever be answered here (`vault.requests`). Where only the page's one key can be given, an
 /// agent asking for anything else is told so at once instead of waiting for nobody.
-fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
+pub(super) fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
     requests == VaultRequests::Any || super::vault_person_key::is_the_key(kind, label)
 }
 

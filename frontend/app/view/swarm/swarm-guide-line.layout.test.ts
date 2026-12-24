@@ -46,8 +46,7 @@ interface Item {
 
 let items: Item[] = [];
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const r = await measureInBrowser<{ items: Item[] }>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${HTML}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
