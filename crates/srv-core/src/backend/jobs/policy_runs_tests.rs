@@ -184,6 +184,33 @@ async fn a_one_time_jobs_run_waiting_for_a_place_ends_on_a_pause_or_a_new_time()
     }
 }
 
+/// AgentMux instances may share a job: a pause in one ends the runs another recorded, or that one still sends them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_ends_a_one_time_jobs_runs_another_instance_recorded() {
+    let rig = rig();
+    let once = |j: &mut CronJob| {
+        j.trigger_kind = "once".into();
+        j.once_at_ms = Some(SLOT0);
+    };
+    let busy = make(&rig, "j-two-a", |j| j.policy.group = Some("g".into()));
+    let queued = make(&rig, "j-two-b", |j| {
+        once(j);
+        j.policy.group = Some("g".into());
+    });
+    let away = make(&rig, "j-two-c", once);
+    rig.sched.fire(&busy, slot(0)).await;
+    let waits = rig.sched.fire(&queued, slot(0)).await.run_id.unwrap();
+    rig.answer(NOT_FOUND);
+    let pending = rig.sched.fire(&away, slot(0)).await.run_id.unwrap();
+    rig.store.conn().lock().unwrap().execute("UPDATE db_job_runs SET recorded_by = 'other@elsewhere'", []).unwrap();
+    rig.ledger.end_waiting_on_pause(&queued);
+    rig.ledger.end_waiting_on_pause(&away);
+    for run_id in [waits, pending] {
+        let run = rig.store.job_run_get(&run_id).unwrap().unwrap();
+        assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true), "{run:?}");
+    }
+}
+
 /// A job whose run waits for its group doesn't queue a second one for the next
 /// slot: skip skips it, buffer_one keeps the one it has.
 #[tokio::test(flavor = "multi_thread")]

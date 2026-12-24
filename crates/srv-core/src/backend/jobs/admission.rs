@@ -479,13 +479,12 @@ impl RunLedger {
             return;
         }
         let now = now_ms();
-        for run in self.waiting_here().into_iter().filter(|r| r.job_id == job.id) {
-            if let Err(e) = self.store.job_run_end_one_pending(&run.id, reason::PAUSED, now) {
-                tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's pending fire");
-            }
+        // Whichever instance recorded them: a job two of them share is paused for both.
+        if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
         }
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
-        for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL && self.recorded_here(r)) {
+        for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {
             if let Err(e) = self.store.job_run_skip(&run.id, reason::PAUSED, 1, now) {
                 tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's waiting run");
             }
