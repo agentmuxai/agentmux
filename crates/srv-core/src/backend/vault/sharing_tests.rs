@@ -1417,8 +1417,9 @@ fn say(m: &Machine, vault: &str, out: &[&Machine], at: i64) -> Result<(), ShareE
 /// ends as synced and brings `gone`'s own removal: `m` is asked.
 fn takes_its_removal_on_the_call(m: &Machine, vault: &str, gone: &Machine, collection: &str) {
     let r = round(m, gone, collection);
-    assert!(matches!(r.ended, Ended::Synced) && r.entries_taken > 0, "{r:?}");
-    assert!(shown(m, vault).question.is_some(), "a person is asked");
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert!(shown(m, vault).question.is_some(), "a person is asked: {r:?}");
+    assert!(r.entries_taken > 0, "what was learned is counted, so the pane hears of it: {r:?}");
 }
 
 /// `a` and `b` have each removed the other before hearing of it, and `c` has heard both.
