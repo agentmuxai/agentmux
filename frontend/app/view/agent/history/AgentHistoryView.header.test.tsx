@@ -18,7 +18,7 @@ const STREAM = "g:agent:a1:current";
 const ARCHIVE = "agent:a1:archive:1000";
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
-const user = (message: string) => ev({ type: "user_message", message });
+const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 const disk = { lines: [] as string[], archived: [] as string[], gen: "g1", stream: STREAM, failCount: false };
 const counts = { n: 0 };
