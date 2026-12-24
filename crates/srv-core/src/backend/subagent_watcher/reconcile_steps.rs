@@ -80,7 +80,8 @@ impl SubagentWatcher {
     }
 
     /// What each of this block's still-`Active` members became: `Completed` when the
-    /// PARENT recorded a `tool_result` for its `tool_use_id`, else `Abandoned`.
+    /// PARENT recorded a result for its `tool_use_id`, still `Active` when it runs in
+    /// the background, else `Abandoned`.
     ///
     /// AgentMux transcripts carry no `"type":"result"` line, so a missing one proves
     /// nothing (`completion.rs`, docs/reports/REPORT_SUBAGENT_COMPLETION_NEVER_DETECTED_2026_09_05.md).
@@ -92,7 +93,7 @@ impl SubagentWatcher {
         parent_block_id: &str,
         session_id: &str,
     ) -> HashMap<String, SubAgentStatus> {
-        let candidates: Vec<(String, PathBuf)> = {
+        let candidates: Vec<(String, PathBuf, u64)> = {
             let sessions = self.sessions.lock().unwrap();
             sessions
                 .get(session_id)
@@ -105,7 +106,7 @@ impl SubagentWatcher {
                                 && s.info.status == SubAgentStatus::Active
                         })
                         .map(|s| {
-                            (s.info.agent_id.clone(), PathBuf::from(&s.info.jsonl_path))
+                            (s.info.agent_id.clone(), PathBuf::from(&s.info.jsonl_path), s.info.last_event_at)
                         })
                         .collect()
                 })
@@ -116,17 +117,22 @@ impl SubagentWatcher {
         // (`subagents/workflows/<run-id>/`), and `candidates` comes from a HashMap in no
         // fixed order, so sharing one member's resolution would abandon Solo members
         // non-deterministically (#3007).
-        let mut results_by_parent: HashMap<PathBuf, HashMap<String, bool>> = HashMap::new();
+        let mut results_by_parent: HashMap<PathBuf, completion::ParentResults> = HashMap::new();
+        // The parent's running process, which a background subagent lives in.
+        let process = crate::backend::blockcontroller::get_block_controller_status(parent_block_id)
+            .filter(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
         candidates
             .into_iter()
-            .map(|(agent_id, path)| {
+            .map(|(agent_id, path, last_event_at)| {
+                // One that wrote nothing since this process started was an earlier process's.
+                let alive = process.as_ref().is_some_and(|p| p.spawn_ts_ms.is_none_or(|at| i64::try_from(last_event_at).is_ok_and(|seen| seen >= at)));
                 let status = match completion::parent_transcript_for(&path) {
                     Some(parent) => {
                         let results = results_by_parent
                             .entry(parent.clone())
                             .or_insert_with(|| completion::parent_tool_results_at(&parent));
                         let tool_use_id = completion::tool_use_id_for(&path);
-                        completion::terminal_status(tool_use_id.as_deref(), results)
+                        completion::terminal_status(tool_use_id.as_deref(), results, alive)
                     }
                     // No `subagents` ancestor — unrecognised layout.
                     // Fall back to the historical inference.
@@ -168,6 +174,10 @@ impl SubagentWatcher {
                     .get(&state.info.agent_id)
                     .cloned()
                     .unwrap_or(SubAgentStatus::Abandoned);
+                if resolved == SubAgentStatus::Active {
+                    member_statuses_by_dispatch.entry(state.info.dispatch_id.clone()).or_default().push(resolved);
+                    continue;
+                }
                 state.info.status = resolved.clone();
                 state.release_events_if_finished();
                 if resolved == SubAgentStatus::Completed {

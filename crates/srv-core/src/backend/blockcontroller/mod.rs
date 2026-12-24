@@ -960,9 +960,10 @@ fn is_runtime_config_only_replace(existing_type: &str, target_type: &str, force:
         && target_type == BLOCK_CONTROLLER_PERSISTENT
 }
 
-/// A controller is about to (re)start an agent: its bound skills are written first, so a skill bound after its
-/// first launch is on disk when the CLI reads its project.
+/// A controller is about to (re)start an agent: what an upgrade left behind of its files outside the folder is
+/// written again, then its bound skills, so a skill bound after its first launch is on disk when the CLI reads its project.
 fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, identity_store: &Option<Arc<Store>>) {
+    crate::backend::agent_outside_files::before_a_start(meta);
     if let (Some(m), Some(i)) = (mstore, identity_store) {
         crate::backend::agent_skill_files::refresh_for_block(meta, m, i);
     }

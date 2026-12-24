@@ -187,3 +187,16 @@ async fn a_prompt_job_is_one_step_drone_with_a_message_step() {
     assert_eq!(row.action_kind, "drone");
     assert_eq!(row.action["drone_id"], drone_id);
 }
+
+#[tokio::test]
+async fn an_edited_trigger_sent_as_on_does_not_switch_a_paused_one_on() {
+    let state = state_with_jobs();
+    let saved = upsert_drone(&state, drone("nightly", Some(vec![trigger("t1", "morning")]))).unwrap();
+    state.id_store.drone_set_trigger_enabled(&saved.id, "t1", false, "paused by hand").unwrap();
+    // The window read the drone before the pause, and its trigger was renamed there.
+    let mut stale = saved.clone();
+    stale.triggers.as_mut().unwrap()[0].name = "mornings".into();
+    let after = upsert_drone(&state, stale).unwrap();
+    let t = &after.triggers()[0];
+    assert_eq!((t.name.as_str(), t.enabled, t.paused_reason.as_str()), ("mornings", false, "paused by hand"));
+}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DEMO_ALLOWED_VIEWS, DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
+import { answerAgents } from "./agents";
 import { emptyRead } from "./classify";
 import { addPaneTab, answerPaneTabs, layouts } from "./pane-tabs";
 import type { AnswerKind } from "./log";
@@ -277,6 +278,8 @@ export function answerRpc(
     if (command === "kanban.act" && store && data && typeof data === "object") {
         return answerKanbanAct(data as KanbanAct, store);
     }
+    const agent = store && data && typeof data === "object" ? answerAgents(command, data as Obj, store) : null;
+    if (agent) return agent;
     const seeded = seededRpc(command, data as Obj | undefined, store);
     if (seeded) return seeded;
     if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {

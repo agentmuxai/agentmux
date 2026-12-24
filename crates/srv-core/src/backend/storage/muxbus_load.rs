@@ -271,7 +271,7 @@ fn unix_legacy_split_layout(ns: &str, allow_migration: bool, legacy: &Legacy) ->
 /// so other channels and `stable` keep theirs. From the next save on, this
 /// channel's tokens are its own. Only the same account's: `stable` may be
 /// signed in as another, and its tokens must not pair with this row.
-fn adopt_host_wide_session(ns: &str, user_sub: &str, allow_migration: bool) -> Result<Option<MuxBusTokens>, StoreError> {
+pub(super) fn adopt_host_wide_session(ns: &str, user_sub: &str, allow_migration: bool) -> Result<Option<MuxBusTokens>, StoreError> {
     // Its own lock: `stable` saves the host-wide set under that one.
     // Always taken after this channel's, never the other way round.
     let global_tokens = {

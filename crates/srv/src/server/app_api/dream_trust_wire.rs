@@ -126,10 +126,16 @@ pub(crate) fn record_revert(state: &super::AppState, dream_id: &str, now_ms: i64
         }
     };
     let Some(run) = runs.iter().rev().find(|r| r.role == run_role::PROPOSER && r.outcome == run_outcome::OK) else { return };
-    let (kind, runner) = if run.kind == run_kind::HARNESS { ("harness", run.harness.as_str()) } else { ("route", run.route.as_str()) };
+    // The same three kinds as `key_of`: an assistant is kept under its connection, which its row carries as the account.
+    let (kind, runner) = match run.kind.as_str() {
+        k if k == run_kind::HARNESS => ("harness", run.harness.as_str()),
+        k if k == run_kind::ASSISTANT => ("assistant", run.account_stable_id.as_str()),
+        _ => ("route", run.route.as_str()),
+    };
     // The trust table is keyed by the model the runner was configured to call, as `record_pass` credited it, never by what the
     // provider reported. A row made before that was kept falls back to the reported model.
     let model = if run.asked_model.trim().is_empty() { run.model.as_str() } else { run.asked_model.as_str() };
+    // An assistant row written before rows named their connection has none: there is no key to demote.
     if runner.is_empty() || model.trim().is_empty() {
         return;
     }
