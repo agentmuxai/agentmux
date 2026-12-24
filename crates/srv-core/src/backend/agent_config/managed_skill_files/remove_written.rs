@@ -11,20 +11,24 @@ use serde_json::Value;
 
 use super::super::edited_startup_file::{find_edit, Found};
 use super::super::{
-    read_managed_mcp_server_names, CLAUDE_MD_MANAGED_MARKER, MANAGED_MCP_SERVERS_MANIFEST, MCP_JSON_WRITE_LOCK,
+    read_managed_mcp_server_names, AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_IMPORT_MARKER_COMMENT, CLAUDE_MD_MANAGED_MARKER,
+    CLAUDE_MD_OWNERSHIP_MARKER_PATH, MANAGED_MCP_SERVERS_MANIFEST, MCP_JSON_WRITE_LOCK,
     STARTUP_INSTRUCTIONS_MANAGED_MARKER,
 };
-use super::{cleanup_stale_managed_skill_files, MANAGED_SKILL_FILES_MANIFEST};
+use super::{cleanup_stale_managed_skill_files, read_managed_skill_file_manifest, MANAGED_SKILL_FILES_MANIFEST};
 use crate::backend::claude_project_settings::without_our_hooks;
+use crate::backend::git_exclude::show_to_git;
+use crate::backend::startup_fit::STARTUP_OVERFLOW_FILENAME;
 use crate::backend::workdir_fs::Workdir;
 
 /// The startup-instructions files AgentMux writes, with the marker each carries.
-const WRITTEN_FILES: [(&str, &str); 5] = [
+const WRITTEN_FILES: [(&str, &str); 6] = [
     ("CLAUDE.md", CLAUDE_MD_MANAGED_MARKER),
     ("AGENTS.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
     ("GEMINI.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
     ("QWEN.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
     (".pi/APPEND_SYSTEM.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
+    (STARTUP_OVERFLOW_FILENAME, STARTUP_INSTRUCTIONS_MANAGED_MARKER),
 ];
 
 /// What was removed from the folder, and what was left because it holds a person's changes, each by name.
@@ -45,10 +49,15 @@ pub fn remove_written(base_path: &Path) -> (Vec<String>, Vec<String>) {
         } else if wd.remove_file(filename).is_ok() {
             removed.push(filename.to_string());
             let _ = wd.remove_file(&format!(".claude/.agentmux-written-{}", filename.replace('/', "-")));
+            // The person's own file by this name, made later, must show in git.
+            show_to_git(base_path, &[filename]);
         }
     }
+    take_back_import(&wd, base_path, &mut removed);
     if wd.resolve(MANAGED_SKILL_FILES_MANIFEST).is_ok() && base_path.join(MANAGED_SKILL_FILES_MANIFEST).is_file() {
-        cleanup_stale_managed_skill_files(base_path, &BTreeSet::new());
+        let edited = skill_files_changed_since(base_path);
+        cleanup_stale_managed_skill_files(base_path, &edited);
+        kept.extend(edited);
         if wd.remove_file(MANAGED_SKILL_FILES_MANIFEST).is_ok() {
             removed.push("its skill files".to_string());
         }
@@ -61,10 +70,52 @@ pub fn remove_written(base_path: &Path) -> (Vec<String>, Vec<String>) {
     }
     take_back_json(&wd, base_path, ".claude/settings.json", settings_are_only_ours, &mut removed, &mut kept);
     // Folders that are now empty; one with anything in it stays.
-    for dir in [".claude/skills", ".claude/commands", ".claude", ".pi"] {
+    for dir in [".claude/skills", ".claude/commands", ".claude", ".pi", ".agentmux"] {
         let _ = wd.remove_dir(dir);
     }
     (removed, kept)
+}
+
+/// Take back the side file and the line offered to a person's own `CLAUDE.md` to import it. Their text stays as it
+/// was. The record of the offer goes only with the line, so a person who had removed the line stays opted out.
+fn take_back_import(wd: &Workdir, base_path: &Path, removed: &mut Vec<String>) {
+    if wd.resolve(AGENTMUX_MEMORY_FILENAME).is_ok() && wd.remove_file(AGENTMUX_MEMORY_FILENAME).is_ok() {
+        removed.push(AGENTMUX_MEMORY_FILENAME.to_string());
+        show_to_git(base_path, &[AGENTMUX_MEMORY_FILENAME]);
+    }
+    if wd.resolve("CLAUDE.md").is_err() {
+        return;
+    }
+    let Ok(content) = std::fs::read_to_string(base_path.join("CLAUDE.md")) else { return };
+    let Some(without) = without_import(&content) else { return };
+    if wd.write("CLAUDE.md", without.as_bytes(), false).is_ok() {
+        removed.push("the import line in CLAUDE.md".to_string());
+        let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
+    }
+}
+
+/// `content` without the comment and import line AgentMux added, or `None` when it does not hold them as written
+/// (an editor's CRLF line ends aside).
+fn without_import(content: &str) -> Option<String> {
+    ["\n", "\r\n"].iter().find_map(|end| {
+        let lines = format!("{CLAUDE_MD_IMPORT_MARKER_COMMENT}{end}@{AGENTMUX_MEMORY_FILENAME}");
+        let (before, after) = content.split_once(&lines)?;
+        let after = after.strip_prefix(end).unwrap_or(after);
+        // Still at the end, as appended: the blank line added ahead of it goes too.
+        let gap = format!("{end}{end}");
+        let before = if after.is_empty() { before.strip_suffix(&gap).unwrap_or(before) } else { before };
+        Some(format!("{before}{after}"))
+    })
+}
+
+/// The skill files changed after AgentMux last wrote them: the list of what it wrote is saved after the files.
+fn skill_files_changed_since(base_path: &Path) -> BTreeSet<String> {
+    let modified = |name: &str| std::fs::metadata(base_path.join(name)).and_then(|m| m.modified()).ok();
+    let Some(written) = modified(MANAGED_SKILL_FILES_MANIFEST) else { return BTreeSet::new() };
+    read_managed_skill_file_manifest(base_path)
+        .into_iter()
+        .filter(|name| modified(name).is_some_and(|at| at > written))
+        .collect()
 }
 
 /// Remove `filename` when `only_ours` says all of it is AgentMux's, naming it in `kept` when only part of it is.
@@ -116,6 +167,54 @@ mod tests {
         write_mcp_json_respecting_user_servers,
     };
     use super::*;
+
+    #[test]
+    fn a_persons_own_claude_md_gets_its_text_back_and_the_side_file_goes() {
+        for theirs in ["# My project\nuse pnpm\n", "# My project\r\nuse pnpm"] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path();
+            std::fs::write(at.join("CLAUDE.md"), theirs).unwrap();
+            write_claude_md_respecting_ownership(at, "instructions").unwrap();
+            assert!(at.join(AGENTMUX_MEMORY_FILENAME).exists());
+
+            let (removed, _) = remove_written(at);
+
+            assert_eq!(std::fs::read_to_string(at.join("CLAUDE.md")).unwrap(), theirs, "{removed:?}");
+            assert!(!at.join(".claude").exists(), "{removed:?}");
+        }
+    }
+
+    #[test]
+    fn a_removed_file_is_shown_to_git_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::create_dir_all(at.join(".git/info")).unwrap();
+        write_claude_md_respecting_ownership(at, "instructions").unwrap();
+        let excluded = || std::fs::read_to_string(at.join(".git/info/exclude")).unwrap_or_default();
+        let hidden = || excluded().lines().any(|line| line == "/CLAUDE.md");
+        assert!(hidden(), "{}", excluded());
+
+        remove_written(at);
+
+        assert!(!hidden(), "{}", excluded());
+    }
+
+    #[test]
+    fn a_skill_file_changed_since_it_was_written_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::create_dir_all(at.join(".claude/skills/tidy")).unwrap();
+        let skill = at.join(".claude/skills/tidy/SKILL.md");
+        std::fs::write(&skill, "skill, and my note").unwrap();
+        std::fs::write(at.join(MANAGED_SKILL_FILES_MANIFEST), r#"[".claude/skills/tidy/SKILL.md"]"#).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&skill).unwrap().set_modified(later).unwrap();
+
+        let (_, kept) = remove_written(at);
+
+        assert_eq!(kept, vec![".claude/skills/tidy/SKILL.md".to_string()]);
+        assert!(skill.exists());
+    }
 
     fn write_json_files(at: &Path) {
         std::fs::create_dir_all(at.join(".claude")).unwrap();
