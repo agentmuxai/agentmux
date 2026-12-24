@@ -3,8 +3,8 @@
 
 //! The text of a command's output that the agent reads, kept ahead of publishing it to the pane: a server that is slow
 //! or doesn't answer must not leave the end of the output (often the test summary, or the error) out of it. While the
-//! pane takes lines, a command that prints faster than it can waits; once it stops taking them, the command runs on and
-//! only the model's text is kept.
+//! pane takes lines, a command that prints faster than it can waits; while it takes none, the command runs on and the
+//! lines that find no room are left out of the pane only.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -19,7 +19,8 @@ use crate::bash_wrap::LineEvent;
 
 /// How many lines may wait for the publisher before a command that prints faster has to wait too.
 const PANE_QUEUE: usize = 64;
-/// The longest a line waits for room before the pane is given up on for the rest of the command.
+/// The longest a line waits for room before it is skipped, and the lines after it are tried without waiting until the
+/// pane takes one again.
 const ROOM_WAIT: Duration = Duration::from_secs(1);
 /// How long a command that has ended waits for its lines to reach the pane.
 pub(crate) const PANE_DRAIN: Duration = Duration::from_secs(5);
@@ -105,6 +106,8 @@ async fn buffer_lines(
     forward: mpsc::Sender<LineEvent>,
     pane: Arc<PaneLines>,
 ) {
+    // The last line found no room: until one goes in, no other waits for it.
+    let mut stalled = false;
     while let Some(event) = rx.recv().await {
         {
             let mut buf = buffered.lock().await;
@@ -125,21 +128,29 @@ async fn buffer_lines(
             continue;
         }
         pane.waiting.fetch_add(1, SeqCst);
-        let offered = tokio::select! {
-            sent = forward.send_timeout(event, ROOM_WAIT) => sent.is_ok(),
-            () = pane.closing.notified() => false,
+        let offered = if stalled {
+            forward.try_send(event).is_ok()
+        } else {
+            tokio::select! {
+                sent = forward.send_timeout(event, ROOM_WAIT) => sent.is_ok(),
+                () = pane.closing.notified() => false,
+            }
         };
         if !offered {
             pane.waiting.fetch_sub(1, SeqCst);
             pane.left_out.store(true, SeqCst);
-            pane.closed.store(true, SeqCst);
         }
+        stalled = !offered;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(n: u32) -> LineEvent {
+        LineEvent { kind: ToolChunkKind::Stdout, bytes: format!("line {n}\n").into_bytes() }
+    }
 
     /// Runs `count` lines through, with a publisher that takes `per_line` for each (`None`: it takes none), then ends
     /// the command. Returns the model's text and how many lines the publisher took.
@@ -165,9 +176,7 @@ mod tests {
             }
         }));
         for n in 1..=count {
-            tx.send(LineEvent { kind: ToolChunkKind::Stdout, bytes: format!("line {n}\n").into_bytes() })
-                .await
-                .unwrap();
+            tx.send(line(n)).await.unwrap();
         }
         // A process the command left running keeps the output open.
         let _held = left_open.then(|| tx.clone());
@@ -201,6 +210,38 @@ mod tests {
         assert!(taken < 200);
         assert!(text.contains("line 200\n"));
         assert!(says_not_all_shown(&text));
+    }
+
+    #[tokio::test]
+    async fn a_pane_that_stalls_and_goes_on_gets_the_later_lines() {
+        let (tx, rx) = mpsc::channel::<LineEvent>(1024);
+        let buffered = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (mut to_publish, stage) = keep_text(rx, buffered.clone());
+        let taken = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let (pane, seen) = (stage.pane.clone(), taken.clone());
+        let publisher = stage.publishing(tokio::spawn(async move {
+            // Takes nothing for longer than a line waits for room, then goes on.
+            tokio::time::sleep(ROOM_WAIT * 2).await;
+            while let Some(event) = to_publish.recv().await {
+                seen.lock().await.push(event.bytes);
+                pane.published();
+            }
+        }));
+        for n in 1..=200 {
+            tx.send(line(n)).await.unwrap();
+        }
+        tokio::time::sleep(ROOM_WAIT * 3).await;
+        for n in 201..=400 {
+            tx.send(line(n)).await.unwrap();
+        }
+        drop(tx);
+        publisher.finish("t", &buffered, Duration::from_secs(8)).await;
+
+        let taken = taken.lock().await;
+        assert!(taken.len() < 400, "some were skipped during the stall");
+        assert!(taken.contains(&line(201).bytes) && taken.contains(&line(400).bytes));
+        let text = String::from_utf8_lossy(&buffered.lock().await).into_owned();
+        assert!(text.contains("line 150\n") && says_not_all_shown(&text));
     }
 
     #[tokio::test]
