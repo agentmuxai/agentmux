@@ -79,6 +79,7 @@ fn what_the_person_set_is_marked_and_can_be_removed_the_same_way() {
 #[test]
 fn what_was_stored_without_the_mark_may_have_gone_once_and_marked_values_are_left_alone() {
     let s = store();
+    assert_eq!(s.quarantine_person_text().unwrap(), 0, "the first pass, with nothing stored");
     let old = block(&s, json!({ "view": "agent" }));
     let new = block(&s, json!({ "view": "agent" }));
     s.set_person_text(&new, HELD_INPUT, Some(held("new"))).unwrap();

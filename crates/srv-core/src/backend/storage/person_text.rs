@@ -110,6 +110,7 @@ impl Store {
         let mut changed = 0;
         let mut unwritten = None;
         for oid in self.block_ids()? {
+            // A block passed over here gets the later passes only, not another first one.
             let block = match self.get::<Block>(&oid) {
                 Ok(Some(block)) => block,
                 Ok(None) => continue,
