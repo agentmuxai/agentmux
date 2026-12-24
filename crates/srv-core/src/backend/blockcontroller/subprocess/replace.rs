@@ -80,6 +80,14 @@ pub fn left_for_replacement_holds(message_id: &str) -> bool {
     held
 }
 
+/// Take `message_id` off what a replaced controller left for `block_id`'s next one: another pane is taking it over.
+pub fn release_left_for_replacement(block_id: &str, message_id: &str) {
+    if let Some(left) = LEFT_FOR_REPLACEMENT.lock().unwrap().as_mut().and_then(|map| map.get_mut(block_id)) {
+        left.held.retain(|c| !super::withdraw::typed_as(c, message_id));
+        left.queued.retain(|c| !super::withdraw::typed_as(c, message_id));
+    }
+}
+
 /// Drop what a replaced controller left for `block_id`: the block is gone, so nothing will take it.
 pub fn forget_left_for_replacement(block_id: &str) {
     if let Some(map) = LEFT_FOR_REPLACEMENT.lock().unwrap().as_mut() {

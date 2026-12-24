@@ -1193,6 +1193,15 @@ pub fn is_queued_anywhere(message_id: &str) -> bool {
     }) || subprocess::left_for_replacement_holds(message_id)
 }
 
+/// Take the person's `message_id` off what `block_id` holds it in, keeping its stored copy: another pane is taking the
+/// message over. `false` when it is being started there, and so stays that pane's.
+pub fn release_queued_message(block_id: &str, message_id: &str) -> bool {
+    subprocess::release_left_for_replacement(block_id, message_id);
+    get_controller(block_id)
+        .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().map(|c| c.release_queued(message_id)))
+        .unwrap_or(true)
+}
+
 /// Take back the message the person typed as `message_id` if it still waits in the queue behind `block_id`'s running
 /// process (`agentwithdraw`). `false` is "too late": it is already being delivered, it is not the person's, or this agent
 /// has no such queue (an agent whose process takes a message at once has nothing to take back from).

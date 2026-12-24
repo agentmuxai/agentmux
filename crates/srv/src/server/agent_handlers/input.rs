@@ -423,7 +423,7 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     };
     let claim = match claimed {
         Some(Claimed::Already | Claimed::InFlight) => {
-            held_messages::forget_delivered(&deps.mstore, &cmd.blockid, cmd.message_id.as_deref().unwrap_or_default());
+            held_messages::forget_delivered(&deps.mstore, cmd.message_id.as_deref().unwrap_or_default());
             return Ok(());
         }
         Some(Claimed::TakenBack) => return Err(held_messages::TAKEN_BACK.to_string()),

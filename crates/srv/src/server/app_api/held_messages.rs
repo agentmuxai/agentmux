@@ -120,9 +120,10 @@ pub(crate) fn release_abandoned(mstore: &Store, message_id: &str) {
     }
 }
 
-/// `agentinput` was sent an id it already has: a row still kept for a delivered one, not queued any more, goes.
-pub(crate) fn forget_delivered(mstore: &Store, block_id: &str, message_id: &str) {
-    if blockcontroller::queued_ahead(block_id, message_id).is_some() {
+/// `agentinput` was sent an id it already has: a row still kept for a delivered one goes, unless any queue still holds
+/// the message, when the row is the only copy outside memory.
+pub(crate) fn forget_delivered(mstore: &Store, message_id: &str) {
+    if blockcontroller::is_queued_anywhere(message_id) {
         return;
     }
     let ids = taken();
@@ -187,8 +188,12 @@ fn for_pane(
             let shown_there = mstore
                 .get::<crate::backend::obj::Block>(&message.block_id)?
                 .is_some_and(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", "") == agent_id);
-            // Not moved: another pane took it over meanwhile, and it is that pane's.
-            if shown_there || !mstore.held_message_move(&message.message_id, &message.block_id, block_id)? {
+            // A stop holds it in that pane's queue, which would refuse this pane's send as already queued: it leaves
+            // the queue first. Not taken while being started there, or once another pane has taken it over.
+            if shown_there
+                || !blockcontroller::release_queued_message(&message.block_id, &message.message_id)
+                || !mstore.held_message_move(&message.message_id, &message.block_id, block_id)?
+            {
                 continue;
             }
         }
@@ -293,11 +298,11 @@ mod tests {
         let claimed = claim("held-test-left").new_claim().unwrap();
         store.held_message_add("a", &row, 1).unwrap();
         // Still being delivered: the row stays, so a failed send is not lost.
-        forget_delivered(&store, "no-such-block", "held-test-left");
+        forget_delivered(&store, "held-test-left");
         assert_eq!(store.held_messages("a").unwrap().len(), 1);
         claimed.delivered(&store, "no-such-block");
         store.held_message_add("a", &row, 2).unwrap();
-        forget_delivered(&store, "no-such-block", "held-test-left");
+        forget_delivered(&store, "held-test-left");
         assert!(store.held_messages("a").unwrap().is_empty());
     }
 

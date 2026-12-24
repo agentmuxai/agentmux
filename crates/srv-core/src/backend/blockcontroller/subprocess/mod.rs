@@ -68,7 +68,7 @@ mod yield_to_queue;
 mod withdraw;
 pub mod host_spawn;
 pub(crate) mod replace;
-pub use replace::{forget_left_for_replacement, left_for_replacement_holds};
+pub use replace::{forget_left_for_replacement, left_for_replacement_holds, release_left_for_replacement};
 pub mod session;
 #[cfg(test)]
 mod tests;

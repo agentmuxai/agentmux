@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 
-use super::{SubprocessController, SubprocessSpawnConfig};
+use super::{SubprocessController, SubprocessControllerInner, SubprocessSpawnConfig};
 use crate::backend::blockcontroller::health::TriggerKind;
 
 /// Whether `config` is the message the pane sent as `message_id`, typed by the person: not a jekt, a broadcast, a
@@ -27,20 +27,34 @@ fn take(queue: &mut VecDeque<SubprocessSpawnConfig>, message_id: &str) -> bool {
     }
 }
 
+/// Remove the message from whichever queue it waits in. `true` when it was in one.
+fn take_queued(inner: &mut SubprocessControllerInner, message_id: &str) -> bool {
+    take(&mut inner.pending_messages, message_id)
+        || take(&mut inner.held_after_stop, message_id)
+        || take(&mut inner.queued_for_replacement, message_id)
+}
+
 impl SubprocessController {
     /// Remove the message the pane sent as `message_id` from the queues it can still be waiting in: behind the running
     /// process, held by a stop, or handed on to a replacement. `true` when it was there; nothing else changes.
     pub fn withdraw_queued(&self, message_id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap();
-        let gone = take(&mut inner.pending_messages, message_id)
-            || take(&mut inner.held_after_stop, message_id)
-            || take(&mut inner.queued_for_replacement, message_id);
-        drop(inner);
+        let gone = take_queued(&mut self.inner.lock().unwrap(), message_id);
         if gone {
             tracing::info!(block_id = %self.block_id, "a queued message was taken back by the person");
             self.forget_kept(message_id);
         }
         gone
+    }
+
+    /// Give the message up to another pane that is taking it over: off this one's queues, its kept copy staying.
+    /// `false` when it is being started here, and so is not to be taken.
+    pub fn release_queued(&self, message_id: &str) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.starting.as_ref().is_some_and(|c| typed_as(c, message_id)) {
+            return false;
+        }
+        take_queued(&mut inner, message_id);
+        true
     }
 
     /// How many messages are ahead of the person's `message_id` in the queue it waits in, and none for the one being
@@ -87,11 +101,28 @@ mod tests {
             |_| {
                 assert_eq!(ctrl.queued_ahead("m-1"), Some(0), "not accepted yet, so a reload must not send it again");
                 assert!(!ctrl.withdraw_queued("m-1"), "too late to take back");
+                assert!(!ctrl.release_queued("m-1"), "nor for another pane to take over");
                 Ok(())
             },
             |_| {},
         );
         assert_eq!(ctrl.queued_ahead("m-1"), None);
+    }
+
+    #[test]
+    fn a_message_released_to_another_pane_leaves_this_queue_and_stays_kept() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
+        let kept = HeldMessage { message_id: "m-9".into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() };
+        store.held_message_add("a", &kept, 1).unwrap();
+        let ctrl = SubprocessController::new("tab".into(), "block-left".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
+        // Where a stop holds it: what a pane does when the person leaves its agent.
+        ctrl.inner.lock().unwrap().held_after_stop.push_back(typed("m-9"));
+
+        assert!(ctrl.release_queued("m-9"));
+
+        assert_eq!(ctrl.queued_ahead("m-9"), None, "so the other pane's send is not refused as already queued");
+        assert_eq!(store.held_messages("a").unwrap().len(), 1, "the other pane still has it to send");
     }
 
     #[test]
