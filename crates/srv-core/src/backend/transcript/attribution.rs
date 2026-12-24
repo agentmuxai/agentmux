@@ -53,7 +53,7 @@ fn unstamped_lines_are_a_containers(mstore: &Store, gfs: &FileStore, owner: &str
 /// (`amx.writer.runtime = "container"`, with `attributed: true`). `sender` gives the runtime of the agent a
 /// message names as its sender. A line that is not one of those is left as it is, with one exception: where
 /// `unstamped_container` is true, a line that holds a `{` and can't be read here is shown blank (the stored
-/// bytes stay), and only a record whose type is `stream_event` counts as a delta.
+/// bytes stay), and a streaming delta is marked like any other line.
 pub fn attribute_lines(unstamped_container: bool, sender: &dyn Fn(&str) -> WriterRuntime, lines: &mut [String]) {
     for line in lines.iter_mut() {
         // The cheap look at a line's text is enough only where an unmarked line needs nothing.
@@ -68,8 +68,7 @@ pub fn attribute_lines(unstamped_container: bool, sender: &dyn Fn(&str) -> Write
             }
             continue;
         };
-        let delta = unstamped_container && record.get("type").and_then(Value::as_str) == Some("stream_event");
-        if delta || !is_a_containers(&record, unstamped_container, sender) {
+        if !is_a_containers(&record, unstamped_container, sender) {
             continue;
         }
         let Some(map) = record.as_object_mut() else { continue };
@@ -161,12 +160,24 @@ mod tests {
     }
 
     #[test]
-    fn a_streaming_delta_is_never_rewritten_and_a_line_keeps_its_trailing_newline() {
-        let delta = r#"{"type":"stream_event","event":{"x":1}}"#.to_string();
-        let mut lines = [format!("{delta}\n"), "{\"type\":\"assistant\"}".to_string()];
+    fn outside_such_a_fork_a_streaming_delta_is_never_rewritten() {
+        let delta = "{\"type\":\"stream_event\",\"event\":{\"x\":1}}\n".to_string();
+        let mut lines = [delta.clone()];
+        attribute_lines(false, &|_| WriterRuntime::Container, &mut lines);
+        assert_eq!(lines, [delta]);
+    }
+
+    #[test]
+    fn in_such_a_fork_a_streaming_delta_is_marked_and_a_line_keeps_its_trailing_newline() {
+        let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"![](/x.png)"}}}"#;
+        let mut lines = [format!("{delta}\n"), delta.to_string()];
         attribute_lines(true, &|_| WriterRuntime::Host, &mut lines);
-        assert_eq!(lines[0], format!("{delta}\n"));
-        assert!(lines[1].contains("\"container\"") && !lines[1].ends_with('\n'));
+        assert!(lines[0].ends_with('\n') && !lines[1].ends_with('\n'));
+        for line in &lines {
+            let shown: Value = serde_json::from_str(line.trim_end()).unwrap();
+            assert_eq!(runtime(&shown), Some("container"), "{line}");
+            assert_eq!(shown.pointer("/event/delta/text").unwrap(), "![](/x.png)");
+        }
     }
 
     /// A line serde can't read: a lone surrogate, and nesting past its limit.
@@ -197,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn in_such_a_fork_only_a_record_typed_as_a_delta_goes_unmarked() {
+    fn in_such_a_fork_a_record_is_marked_whatever_its_text_starts_with() {
         let line = r#"{"note":"stream_event","x":["stream_event"],"type":"assistant"}"#;
         let early = r#"{"stream_event":1,"type":"assistant"}"#;
         for line in [line, early] {
