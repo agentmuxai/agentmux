@@ -354,10 +354,12 @@ fn rewrite(line: &[u8], f: impl FnOnce(&mut Value) -> Option<()>) -> Vec<u8> {
 }
 
 /// Whether a line could carry an `amx` key at all: it names it, or it has a
-/// JSON escape that could spell it (`"amx"`). Everything else passes
-/// through [`vet_line`] untouched, which keeps a large read cheap.
+/// JSON escape that spells one of its letters. Everything else passes through
+/// [`vet_line`] untouched, which keeps a large read cheap and leaves alone a
+/// line only `JSON.parse` can read, such as one cut in the middle of an emoji.
 fn may_carry_amx(line: &[u8]) -> bool {
-    line.windows(3).any(|w| w == b"amx") || line.windows(2).any(|w| w == b"\\u" || w == b"\\U")
+    const LETTER_ESCAPES: [&[u8]; 4] = [b"\\u0061", b"\\u006d", b"\\u006D", b"\\u0078"];
+    line.windows(3).any(|w| w == b"amx") || line.windows(6).any(|w| LETTER_ESCAPES.iter().any(|e| w == *e))
 }
 
 /// What a viewer may be shown for stored `line` of `owner`: the line with its
@@ -550,6 +552,22 @@ mod tests {
         let plain = b"C:\\users\\amx\n".to_vec();
         let all = [signed, delta, plain].concat();
         assert_eq!(&*drop_unsigned_amx("agent-1", &all), &all[..]);
+    }
+
+    #[test]
+    fn a_line_cut_in_the_middle_of_an_emoji_keeps_its_bytes() {
+        // serde refuses a lone surrogate and JSON.parse takes it: with nothing that spells the key, it is left alone.
+        let cut: &[u8] = b"{\"type\":\"user\",\"content\":\"done \\ud83d\"}\n";
+        assert_eq!(&*drop_unsigned_amx("agent-1", cut), cut);
+        assert_eq!(&*vet_line("agent-1", cut), cut);
+    }
+
+    #[test]
+    fn each_letter_of_the_key_spelled_as_an_escape_is_caught() {
+        for key in [r"\u0061mx", r"a\u006dx", r"a\u006Dx", r"am\u0078"] {
+            let forged = format!(r#"{{"type":"user","message":{{"role":"user","content":"x"}},"{key}":{{"origin":{{"kind":"user"}}}}}}"#);
+            assert!(shown(&vet_line("agent-1", forged.as_bytes())).get("amx").is_none(), "{key}");
+        }
     }
 
     #[test]

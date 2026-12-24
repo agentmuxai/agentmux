@@ -35,13 +35,14 @@ describe("recordOrigin", () => {
 });
 
 describe("originFields", () => {
-    test("a record with no verified origin is marked untyped", () => {
-        expect(originFields(record(undefined))).toEqual({ untyped: true });
+    test("a provider srv records for marks an untyped record; the others do not", () => {
+        expect(originFields(record(undefined), true)).toEqual({ untyped: true });
+        expect(originFields(record(undefined), false)).toEqual({});
     });
 
     test("a typed record carries its origin, and its notes only when it has some", () => {
-        expect(originFields(record(verified({ kind: "user" })))).toEqual({ origin: { kind: "user" } });
-        expect(originFields(record(verified({ kind: "user" }, { notes: ["n"] })))).toEqual({ origin: { kind: "user" }, notes: ["n"] });
+        expect(originFields(record(verified({ kind: "user" })), true)).toEqual({ origin: { kind: "user" } });
+        expect(originFields(record(verified({ kind: "user" }, { notes: ["n"] })), true)).toEqual({ origin: { kind: "user" }, notes: ["n"] });
     });
 });
 

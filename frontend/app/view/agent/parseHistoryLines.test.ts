@@ -713,7 +713,7 @@ describe("parseHistoryLines — Gemini-family transcripts keep the user's messag
     it("restores the user message from the CLI's echo", () => {
         const lines = [
             JSON.stringify({ type: "init", session_id: "s", model: "gemini" }),
-            JSON.stringify({ type: "message", role: "user", content: "summarise the repo", amx: SIGNED_USER }),
+            JSON.stringify({ type: "message", role: "user", content: "summarise the repo" }),
             JSON.stringify({ type: "message", role: "assistant", content: "Here is", delta: true }),
             JSON.stringify({ type: "message", role: "assistant", content: " a summary.", delta: true }),
             JSON.stringify({ type: "result", status: "success", stats: {} }),
@@ -735,7 +735,7 @@ describe("parseHistoryLines — restored user messages keep their historical tim
 
     it("Gemini: the echo takes its line's batch stamp", () => {
         const lines = [
-            JSON.stringify({ type: "message", role: "user", content: "hi", amx: SIGNED_USER }),
+            JSON.stringify({ type: "message", role: "user", content: "hi" }),
             JSON.stringify({ type: "message", role: "assistant", content: "hello", delta: true }),
         ];
         const { nodes } = parseHistoryLines(lines, "gemini-json", undefined, [T0, T0 + 1000]);
@@ -755,7 +755,7 @@ describe("parseHistoryLines — restored user messages keep their historical tim
 
     it("no stamp available: the timestamp is unknown, never a fabricated 'now'", () => {
         const before = Date.now();
-        const { nodes } = parseHistoryLines([JSON.stringify({ type: "message", role: "user", content: "hi", amx: SIGNED_USER })], "gemini-json");
+        const { nodes } = parseHistoryLines([JSON.stringify({ type: "message", role: "user", content: "hi" })], "gemini-json");
         const user = nodes.find((n) => n.type === "user_message") as { timestamp?: number };
         expect(user.timestamp === undefined || user.timestamp < before).toBe(true);
     });

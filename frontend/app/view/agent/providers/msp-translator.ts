@@ -93,8 +93,7 @@ export class MspTranslator implements OutputTranslator {
                 // history it is the user's turn.
                 if (completed && this.opts.replay) {
                     const message = stringOr(item.displayText) || stringOr(item.text);
-                    // Nothing says who it is from, so it is untyped: not shown as the person's.
-                    if (message) events.push({ type: "user_message", message, untyped: true });
+                    if (message) events.push({ type: "user_message", message });
                 }
                 break;
             default: {

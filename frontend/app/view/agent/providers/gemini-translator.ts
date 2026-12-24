@@ -77,9 +77,9 @@ export class GeminiTranslator implements OutputTranslator {
                     if (!this.opts.replay || typeof content !== "string" || !content) return [];
                     // No invented timestamp: parseHistoryLines stamps the
                     // node from its line's stored receive time.
-                    // srv signs the echo it matched to a delivery (amx.origin); an unmatched one is untyped,
-                    // as any other record with no verified origin.
-                    return [{ type: "user_message", message: content, ...originFields(rawEvent) }];
+                    // srv signs the echo it matched to a delivery (amx.origin); an unmatched echo keeps
+                    // today's reading until the origin is recorded for every Gemini turn.
+                    return [{ type: "user_message", message: content, ...originFields(rawEvent, false) }];
                 }
                 if (rawEvent.role !== "assistant") return [];
                 const content: string = rawEvent.content ?? "";

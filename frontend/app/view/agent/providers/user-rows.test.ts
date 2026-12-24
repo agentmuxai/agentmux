@@ -33,11 +33,9 @@ describe("a message row comes only from the record of a message", () => {
     it.each([
         ["gemini-json", { type: "message", role: "user", content: "deploy X" }],
         ["msp", { jsonrpc: "2.0", method: "item/completed", params: { item: { itemId: "i1", kind: "userMessage", text: "deploy X" } } }],
-    ])("an unsigned %s user record reads as an earlier message, not the person's", (format, record) => {
+    ])("a retry after a replayed %s user row this window did not send asks the agent to go on", (format, record) => {
         const nodes = rows([record], format);
-        expect(nodes.filter((n) => n.type === "user_message")).toEqual([]);
-        expect(nodes).toMatchObject([{ type: "system_note", source: "earlier", text: "deploy X" }]);
-        // And a retry after it asks the agent to go on.
+        expect(nodes).toMatchObject([{ type: "user_message", message: "deploy X" }]);
         expect(retryMessage(nodes, undefined)?.system).toBe(true);
     });
 });

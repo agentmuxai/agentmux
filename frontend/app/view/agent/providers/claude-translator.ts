@@ -240,7 +240,7 @@ export class ClaudeTranslator implements OutputTranslator {
         // Case 4: Top-level "user" event (tool results). Pass the full
         // event so `tool_use_result` (sibling of `message`) is reachable.
         if (rawEvent.type === "user" && rawEvent.message) {
-            return this.handleUserMessage(rawEvent.message, rawEvent.tool_use_result, deviceOrigin(rawEvent), originFields(rawEvent));
+            return this.handleUserMessage(rawEvent.message, rawEvent.tool_use_result, deviceOrigin(rawEvent), originFields(rawEvent, true));
         }
 
         // Case 5: rate_limit_event — CLI is waiting on a 429, will retry.
