@@ -449,20 +449,44 @@ pub(crate) async fn mark_from_run(state: &AppState, run: &DroneRunMarker<'_>, bo
 
 // ---- the card's evidence hash ----
 
-/// `evidence`: whoever works a card says which hash its gates are judged against (§2.5). On a card someone holds, only
-/// that agent; on one nobody holds, any agent that can see the board. Where the new hash ends the person's own approval,
-/// the card's history says that the gate asks again.
-pub(crate) fn set_evidence(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+/// Whether `who` may name the evidence of `task`: its holder, or the lead of its holder (with none, of the agent it is
+/// for).
+fn may_set_evidence(task: &BoardTask, leads: &dyn Fn(&str) -> bool, who: (&str, &str)) -> Result<(), String> {
+    let item = &task.item;
+    let (holder, holder_uid) = (item.claimed_by.as_str(), item.claimed_by_uid.as_str());
+    let unheld = holder.is_empty() && holder_uid.is_empty();
+    if (!holder.is_empty() && holder == who.1) || (!holder_uid.is_empty() && holder_uid == who.0) {
+        return Ok(());
+    }
+    let theirs = if unheld { item.target_agent_uid.as_str() } else { holder_uid };
+    if !theirs.is_empty() && leads(theirs) {
+        return Ok(());
+    }
+    let card = &task.card.task_ref;
+    Err(if unheld {
+        format!("FORBIDDEN: nobody holds {card}: claim it before setting its evidence hash")
+    } else {
+        format!("FORBIDDEN: {card} is {holder}'s; its holder or their lead sets its evidence hash")
+    })
+}
+
+/// `evidence`: a card's holder, or the holder's lead, says which hash its gates are judged against (§2.5). On a card
+/// nobody holds, only the lead of the agent it is for. `leads` says whether the caller leads the agent with that uid.
+/// Where the new hash ends the person's own approval, the card's history says that the gate asks again.
+pub(crate) fn set_evidence(
+    store: &Store,
+    graph_of: &dyn Fn(&Board) -> Value,
+    leads: &dyn Fn(&str) -> bool,
+    who: (&str, &str),
+    body: &Value,
+    now: i64,
+) -> Result<Value, String> {
     let board_arg = text(body, "board");
     let (task, board) = resolve_task(store, who, &text(body, "task"), Some(board_arg.as_str()), now)?;
     if board.archived {
         return Err(format!("INVALID_ARG: board {} is archived and read-only", board.slug));
     }
-    let (holder, holder_uid) = (task.item.claimed_by.as_str(), task.item.claimed_by_uid.as_str());
-    let held_by_another = if holder_uid.is_empty() { !holder.is_empty() && holder != who.1 } else { holder_uid != who.0 && holder != who.1 };
-    if held_by_another && task.item.state != work_state::DONE {
-        return Err(format!("FORBIDDEN: {} is {holder}'s; its holder sets its evidence hash", task.card.task_ref));
-    }
+    may_set_evidence(&task, leads, who)?;
     let hash = evidence_hash(&text(body, "hash")).ok_or("INVALID_ARG: hash is `sha256:` and 64 hex digits")?;
     let graph = graph_of(&board);
     let tied: Vec<String> = rules_of(&graph).into_iter().filter(|r| r.resets_on == GateResets::NewEvidence).map(|r| r.id).collect();
@@ -733,16 +757,18 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
         return None;
     }
     let store = state.work_store.clone();
+    let mstore = state.mstore.clone();
     let (uid, slug) = (who.0.to_string(), who.1.to_string());
     let (action, body) = (action.to_string(), body.clone());
     let done = tokio::task::spawn_blocking(move || {
         let who = (uid.as_str(), slug.as_str());
         let now = now_ms();
+        let leads = |agent: &str| !uid.is_empty() && crate::backend::quiet_watch::leads(&mstore, &uid, agent);
         match action.as_str() {
             "gate_mark" => gate_mark(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "gate_clear" => gate_clear(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "watch" => watch(&store, who, &body, now).map(|v| (v, None)),
-            "evidence" => set_evidence(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|v| (v, None)),
+            "evidence" => set_evidence(&store, &|b| super::kanban_counts::graph_of(&store, b), &leads, who, &body, now).map(|v| (v, None)),
             _ => unwatch(&store, who, &body, now).map(|v| (v, None)),
         }
     })

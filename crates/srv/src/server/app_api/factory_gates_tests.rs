@@ -412,14 +412,24 @@ fn pass(s: &Store, gate: &str, hash: &str) -> Result<MarkOutcome, String> {
     gate_mark(s, &hashed, me(), &body, NOW)
 }
 
+fn leads_nobody(_: &str) -> bool {
+    false
+}
+
+fn claim(s: &Store, agent: &str, uid: &str) {
+    let filter = ClaimFilter { agent_id: agent.into(), agent_uid: uid.into(), ..ClaimFilter::default() };
+    s.work_claim_one("t1", &filter, NOW, 120_000).unwrap().unwrap();
+}
+
 fn evidence(s: &Store, who: (&str, &str), hash: &str) -> Result<Value, String> {
-    set_evidence(s, &hashed, who, &json!({ "task": "t1", "hash": hash }), NOW)
+    set_evidence(s, &hashed, &leads_nobody, who, &json!({ "task": "t1", "hash": hash }), NOW)
 }
 
 #[test]
 fn a_gate_that_wants_a_hash_takes_only_the_one_the_marker_checked() {
     let (s, _d) = store();
     add(&s, "t1");
+    claim(&s, "agent-a", "uid-a");
     let refused = pass(&s, "parity", "").err().unwrap();
     assert!(refused.contains("needs hash"), "{refused}");
     let refused = pass(&s, "parity", &sha('a')).err().unwrap();
@@ -448,7 +458,8 @@ fn signed(_: &Board) -> Value {
 fn a_new_hash_that_ends_the_persons_approval_says_so_on_the_card() {
     let (s, _d) = store();
     add(&s, "t1");
-    let set = |c: char| set_evidence(&s, &signed, me(), &json!({ "task": "t1", "hash": sha(c) }), NOW).unwrap();
+    claim(&s, "agent-a", "uid-a");
+    let set = |c: char| set_evidence(&s, &signed, &leads_nobody, me(), &json!({ "task": "t1", "hash": sha(c) }), NOW).unwrap();
     set('a');
     let at = NOW / 1000;
     jekt_quotes::record("agent-a", "the-person", "signed off", at);
@@ -462,11 +473,15 @@ fn a_new_hash_that_ends_the_persons_approval_says_so_on_the_card() {
 }
 
 #[test]
-fn only_the_holder_sets_a_held_cards_evidence() {
+fn only_the_holder_or_its_lead_sets_a_cards_evidence() {
     let (s, _d) = store();
     add(&s, "t1");
-    evidence(&s, ("uid-b", "agent-b"), &sha('a')).expect("nobody holds it");
-    s.work_claim_one("t1", &ClaimFilter { agent_id: "agent-a".into(), ..ClaimFilter::default() }, NOW, 120_000).unwrap().unwrap();
+    let refused = evidence(&s, ("uid-b", "agent-b"), &sha('a')).err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("claim it"), "{refused}");
+
+    claim(&s, "agent-a", "uid-a");
+    let leads_a = |uid: &str| uid == "uid-a";
+    set_evidence(&s, &hashed, &leads_a, ("uid-l", "lead"), &json!({ "task": "t1", "hash": sha('a') }), NOW).expect("its holder's lead");
     let refused = evidence(&s, ("uid-b", "agent-b"), &sha('b')).err().unwrap();
     assert!(refused.starts_with("FORBIDDEN:") && refused.contains("agent-a"), "{refused}");
     evidence(&s, me(), &sha('b')).unwrap();
@@ -477,6 +492,7 @@ fn only_the_holder_sets_a_held_cards_evidence() {
 fn words_typed_before_the_evidence_changed_pass_no_hash() {
     let (s, _d) = store();
     add(&s, "t1");
+    claim(&s, "agent-a", "uid-a");
     let at = NOW / 1000 - 3901;
     jekt_quotes::record("agent-a", "the-person", "that bundle is fine", at);
     evidence(&s, me(), &sha('a')).unwrap();

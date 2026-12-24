@@ -167,8 +167,8 @@ A mark is a line saying a gate was met. It can also carry the hash of what was j
 changes.
 
 - Whoever works a card sets its **evidence hash**: `Factory evidence` (`task`, `hash`: `sha256:` and 64 hex
-  digits). On a card someone holds, only that agent sets it; on a card nobody holds, any agent that can see the
-  board. AgentMux compares hashes it is told. It computes none and reads nothing the hash stands for.
+  digits). The card's holder sets it, or the holder's lead; on a card nobody holds, only the lead of the agent it is
+  for. AgentMux compares hashes it is told. It computes none and reads nothing the hash stands for.
 - `gate_mark` records the hash the card has. `hash` on the call must equal it, or the mark is refused.
 - A gate with `resets_on: new_evidence` takes a mark **only with `hash`**, the one the marker checked. There is no
   falling back to the card's own: the evidence may have changed between the check and the mark.
