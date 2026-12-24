@@ -9,7 +9,7 @@
 //!
 //! Functions take a `&Connection` so the whole layer is tested against in-memory stores of fake machines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,10 @@ pub fn set_epoch(conn: &Connection, id: &str, epoch: u32, ended: &Vector) -> rus
 /// for each epoch left, what each remaining member had written at it. Several statements: the caller makes them one
 /// (`ops::sync_epoch` and `ops::store_chain` do), so a failure part-way leaves nothing changed.
 pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vector)]) -> rusqlite::Result<()> {
+    // Most calls change nothing, and telling which rows a change moves reads the whole log twice.
+    if epochs_are(conn, id, epoch, cuts)? {
+        return Ok(());
+    }
     let before = standing(conn, id)?;
     conn.execute("DELETE FROM db_sync_epoch_cut WHERE collection = ?1", params![id])?;
     for (left, ended) in cuts {
@@ -224,6 +228,18 @@ pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vect
         }
     }
     Ok(())
+}
+
+/// Whether the log already holds exactly this key epoch and these ends.
+fn epochs_are(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vector)]) -> rusqlite::Result<bool> {
+    if collection_epoch(conn, id)? != Some(epoch) {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare("SELECT epoch, origin, last_seq FROM db_sync_epoch_cut WHERE collection = ?1")?;
+    let rows = stmt.query_map(params![id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+    let held: BTreeSet<(u32, String, i64)> = rows.collect::<Result<_, _>>()?;
+    let wanted = cuts.iter().flat_map(|(left, ended)| ended.iter().map(move |(origin, last)| (*left, origin.clone(), *last as i64)));
+    Ok(held == wanted.collect())
 }
 
 /// Whether each row of the collection counts: it is at the collection's epoch, or within the end its origin had at its

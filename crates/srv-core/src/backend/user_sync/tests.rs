@@ -448,6 +448,17 @@ fn a_record_that_a_removal_newly_makes_void_stops_being_the_state_of_its_record(
 }
 
 #[test]
+fn an_unchanged_epoch_is_set_without_reading_the_log() {
+    let b = machine("b", 2);
+    let ended: Vector = [("a".to_string(), 1)].into();
+    log::reset_epochs(&b.conn, COLLECTION, 1, &[(0, &ended)]).unwrap();
+    // The log taken away: a call that still read it would fail.
+    b.conn.execute_batch("ALTER TABLE db_sync_log RENAME TO db_sync_log_away").unwrap();
+    log::reset_epochs(&b.conn, COLLECTION, 1, &[(0, &ended)]).unwrap();
+    assert!(log::reset_epochs(&b.conn, COLLECTION, 0, &[]).is_err(), "a changed epoch settles the log's rows");
+}
+
+#[test]
 fn the_counter_carries_into_the_wall_time_instead_of_overflowing() {
     let mut clock = Clock::new("a");
     let seen = Version { wall_ms: NOW, counter: u32::MAX, machine: "b".into() };
