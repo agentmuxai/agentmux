@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { FIT_MARGIN, FIT_MAX_K } from "./atlas-layout";
 import {
     fitView,
     keepInPlace,
@@ -10,6 +11,8 @@ import {
     MIN_ZOOM,
     nearestPlaced,
     gapSpread,
+    onWholePixels,
+    screenPixels,
     wheelFactor,
     zoomAt,
     zoomCentered,
@@ -32,16 +35,19 @@ describe("zoomAt", () => {
 });
 
 describe("fitView", () => {
-    it("shrinks a large map to the pane, from the top left", () => {
-        const v = fitView(2000, 1000, 1000, 600);
-        expect(v.k).toBeLessThan(1);
-        expect(2000 * v.k + v.x).toBeLessThanOrEqual(1000);
-        expect(1000 * v.k + v.y).toBeLessThanOrEqual(600);
-        expect(v).toMatchObject({ x: 16, y: 16 });
+    it("shows the whole of a map in the middle of the pane, however large the map is", () => {
+        for (const [w, h] of [[2000, 1000], [9000, 700], [300, 8000]]) {
+            const v = fitView(w, h, 1000, 600);
+            expect(v.k).toBeLessThan(1);
+            expect(v.x).toBeGreaterThanOrEqual(FIT_MARGIN - 1e-6);
+            expect(v.y).toBeGreaterThanOrEqual(FIT_MARGIN - 1e-6);
+            expect(v.x + (w * v.k) / 2).toBeCloseTo(500);
+            expect(v.y + (h * v.k) / 2).toBeCloseTo(300);
+        }
     });
 
-    it("does not enlarge a small map", () => {
-        expect(fitView(200, 100, 1000, 600).k).toBe(1);
+    it("enlarges a small map, no further than the most a fit does", () => {
+        expect(fitView(200, 100, 1000, 600).k).toBe(FIT_MAX_K);
     });
 
     it("has a default for an empty map or pane", () => {
@@ -59,7 +65,7 @@ describe("zoomCentered", () => {
     });
 
     it("leaves a map that still fits where it is, so the first zoom in from the fit does not slide it sideways", () => {
-        // A 400 by 300 map fitted at the top left of a 1000 by 700 pane, zoomed in once.
+        // A 400 by 300 map at the top left of a 1000 by 700 pane, zoomed in once.
         const v = zoomCentered({ x: 16, y: 16, k: 1 }, 1.25, 400, 300, 1000, 700);
         expect(v).toEqual({ k: 1.25, x: 16, y: 16 });
         // ...and out again.
@@ -69,7 +75,7 @@ describe("zoomCentered", () => {
     it("keeps a map that fits inside the pane when it grows toward the far edge", () => {
         const v = zoomCentered({ x: 500, y: 16, k: 1 }, 1.5, 400, 300, 1000, 700);
         // 600 wide now: its right side stops at the pane's margin, not past it.
-        expect(v.x + 400 * v.k).toBeLessThanOrEqual(1000 - 16);
+        expect(v.x + 400 * v.k).toBeLessThanOrEqual(1000 - FIT_MARGIN);
         expect(v.y).toBe(16);
     });
 
@@ -153,5 +159,22 @@ describe("nearestPlaced and keepInPlace", () => {
         expect(kept.y + now.y * kept.k).toBeCloseTo(view.y + was.y * view.k);
         expect(kept.x + now.x * kept.k).toBeCloseTo(view.x + was.x * view.k);
         expect(kept.k).toBe(2);
+    });
+});
+
+describe("onWholePixels", () => {
+    it("moves the map to the nearest whole pixel of the screen, and leaves its scale", () => {
+        expect(onWholePixels({ x: 37.3, y: -22.7, k: 0.734 }, 1)).toEqual({ x: 37, y: -23, k: 0.734 });
+        expect(onWholePixels({ x: 37.3, y: 22.7, k: 1 }, 2)).toEqual({ x: 37.5, y: 22.5, k: 1 });
+        const at = onWholePixels({ x: 37.3, y: 22.7, k: 1 }, 1.25 * 1.5);
+        expect(at.x * 1.875).toBeCloseTo(70);
+        expect(at.y * 1.875).toBeCloseTo(43);
+    });
+
+    it("counts the screen's scale and the pane's zoom, and does without a browser that cannot say the zoom", () => {
+        vi.stubGlobal("devicePixelRatio", 2);
+        expect(screenPixels({ currentCSSZoom: 1.25 } as unknown as Element)).toBe(2.5);
+        expect(screenPixels({} as Element)).toBe(2);
+        vi.unstubAllGlobals();
     });
 });
