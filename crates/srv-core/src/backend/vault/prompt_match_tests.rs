@@ -369,3 +369,67 @@ fn the_words_keep_a_hostile_realm_to_one_short_line() {
     let text = words(&Why::Several(2), SITE, &long);
     assert!(!text.contains('\n') && text.len() < 400, "{text}");
 }
+
+// ── 3: a login's other sites (`also_sites`) ────────────────────────────────────────────────────────────────────
+
+const OTHER_SITE: &str = "https://sso.example.com";
+
+fn listed(s: &Store, extra: &[(&str, &str)]) -> String {
+    let mut fields = vec![(signins::ALSO, OTHER_SITE)];
+    fields.extend_from_slice(extra);
+    login_at(s, "personal", SITE, "alex", &fields)
+}
+
+fn there(realm: &str) -> Space {
+    space(signins::PERSONAL, OTHER_SITE, realm)
+}
+
+#[test]
+fn a_login_answers_a_prompt_at_one_of_its_other_sites_and_is_asked_each_time() {
+    let s = store();
+    let id = listed(&s, &[]);
+    let m = answer(&s, &there(REALM), None).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), false, true));
+    let filled = fill_first(&s, &there(REALM), None, &id, "pulp").unwrap().expect("filled");
+    assert_eq!(filled.password.as_str(), "pw-secret-value");
+
+    // One that names a realm answers that realm there too, and no other.
+    let s = store();
+    let id = listed(&s, &[("realm", REALM)]);
+    assert_eq!(answer(&s, &there(REALM), None).unwrap().row.id, id);
+    assert_eq!(why(&s, &there("Another"), None), Why::RealmMismatch(vec![REALM.to_string()]));
+    // Never a proxy's prompt.
+    assert_eq!(why(&s, &Space { proxy: true, ..there(REALM) }, None), Why::NoLogin);
+}
+
+#[test]
+fn a_login_saved_for_the_site_itself_is_used_before_one_that_lists_it() {
+    let s = store();
+    listed(&s, &[]);
+    let own_site = login_at(&s, "personal", OTHER_SITE, "pat", &[]);
+    assert_eq!(answer(&s, &there(REALM), None).unwrap().row.id, own_site);
+}
+
+#[test]
+fn nothing_is_written_onto_a_login_used_at_one_of_its_other_sites() {
+    let s = store();
+    let id = listed(&s, &[]);
+    assert!(!record_realm(&s, &there(REALM), None, &id, "you").unwrap(), "the realm belongs to another site");
+    assert!(!signins::fields_of(&s.vault_get(&id).unwrap().unwrap()).contains_key("realm"));
+    // Turned down there: it still works on its own site, so it is not marked.
+    signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
+    assert!(signins::offered(&s.vault_get(&id).unwrap().unwrap()));
+    signins::refused_by_id(&s, &id, SITE).unwrap();
+    assert!(!signins::offered(&s.vault_get(&id).unwrap().unwrap()), "turned down on its own site it is marked, as before");
+}
+
+#[test]
+fn a_shared_login_answers_at_its_other_sites_in_the_agents_own_profile() {
+    let s = store();
+    let id = listed(&s, &[]);
+    let sp = space(&own(PULP), OTHER_SITE, REALM);
+    assert_eq!(why(&s, &sp, Some(&pulp())), Why::NotShared);
+    shares::add(&s, &id, PULP).unwrap();
+    let m = answer(&s, &sp, Some(&pulp())).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), true, true));
+}
