@@ -7,7 +7,6 @@
 
 import { Button } from "@/app/element/ui";
 import { TextInput } from "@/app/element/ui/inputs";
-import { Notice } from "@/app/element/ui/Notice";
 import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
@@ -157,11 +156,6 @@ export function SessionPanel(props: { s: PairSession; actor: PairingActor }): JS
                 </Show>
             </div>
             {body()}
-            <Show when={props.actor.error()}>
-                <Notice tone="danger" onDismiss={props.actor.clearError}>
-                    {props.actor.error()}
-                </Notice>
-            </Show>
             <div class="lan-pair-actions">
                 <Button variant="link" onClick={cancel}>
                     {t("lanPairing.cancel")}
@@ -177,11 +171,6 @@ export function RequestPanel(props: { s: PairSession; actor: PairingActor }): JS
         <div class="lan-pair-panel lan-pair-request" role="group" aria-label={t("lanPairing.requestAria", { name: sessionLabel(props.s) })} data-testid="lan-pair-request">
             <div class="lan-pair-ask">{t("lanPairing.wantsToPair", { name: sessionLabel(props.s), host: props.s.host || props.s.install_id })}</div>
             <div class="lan-pair-note">{t("lanPairing.nameIsAClaim")}</div>
-            <Show when={props.actor.error()}>
-                <Notice tone="danger" onDismiss={props.actor.clearError}>
-                    {props.actor.error()}
-                </Notice>
-            </Show>
             <div class="lan-pair-actions">
                 <Button tone="accent" disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "accept", sid: props.s.sid })}>
                     {t("lanPairing.pair")}

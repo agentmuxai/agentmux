@@ -7,6 +7,7 @@
 // not there.
 
 import "./lan-pairing.scss";
+import { Notice } from "@/app/element/ui/Notice";
 import { t } from "@/app/i18n/i18n";
 import { lanInstancesAtom } from "@/app/store/global";
 import { formatRelativeTime } from "@/util/format-time";
@@ -55,8 +56,14 @@ export function LanPairingPanel(props: {
             requests().length + active().length + failed().length + list().pairings.length + list().refusals.length + list().legacy.length > 0
     );
     return (
-        <Show when={state.loaded() && !state.error() && anything()}>
+        <Show when={state.loaded() && !state.error() && (anything() || !!actor.error())}>
             <section class="lan-pair-section" aria-label={t("lanPairing.sectionAria")} data-testid="lan-pair-section" data-operator-only="">
+                {/* Why the last call was refused, once for the whole section: the row that made it may be gone by now. */}
+                <Show when={actor.error()}>
+                    <Notice tone="danger" onDismiss={actor.clearError}>
+                        {actor.error()}
+                    </Notice>
+                </Show>
                 <For each={requests()}>{(s) => <RequestPanel s={s} actor={actor} />}</For>
                 <For each={active()}>{(s) => <SessionPanel s={s} actor={actor} />}</For>
                 <For each={failed()}>{(s) => <FailedLine s={s} />}</For>

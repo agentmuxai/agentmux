@@ -6,7 +6,6 @@
 // and not over it, until the list is empty.
 
 import { Button } from "@/app/element/ui";
-import { Notice } from "@/app/element/ui/Notice";
 import { t } from "@/app/i18n/i18n";
 import { For, Show, type JSX } from "solid-js";
 import type { PairingActor } from "./lan-pairing-actor";
@@ -71,11 +70,6 @@ export function LegacyPanel(props: { peers: LegacyPeer[]; actor: PairingActor; o
             <div class="lan-pair-panel lan-pair-legacy" role="group" aria-label={t("lanPairing.legacyAria")} data-testid="lan-pair-legacy">
                 <div class="lan-pair-ask">{t("lanPairing.legacyTitle", { count: props.peers.length })}</div>
                 <div class="lan-pair-note">{t("lanPairing.legacyBody")}</div>
-                <Show when={props.actor.error()}>
-                    <Notice tone="danger" onDismiss={props.actor.clearError}>
-                        {props.actor.error()}
-                    </Notice>
-                </Show>
                 <For each={props.peers}>{(peer) => <LegacyRow peer={peer} actor={props.actor} onNetwork={props.onNetwork(peer.install_id)} />}</For>
             </div>
         </Show>

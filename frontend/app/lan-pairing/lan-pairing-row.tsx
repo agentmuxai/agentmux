@@ -9,11 +9,10 @@ import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import { TextInput } from "@/app/element/ui/inputs";
-import { Notice } from "@/app/element/ui/Notice";
 import { Pill } from "@/app/element/ui/Pill";
 import { t } from "@/app/i18n/i18n";
 import { formatRelativeTime } from "@/util/format-time";
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import type { PairingActor } from "./lan-pairing-actor";
 import { pairingLabel } from "./lan-pairing-model";
 import type { Pairing } from "./lan-pairing-state";
@@ -22,7 +21,12 @@ type Open = "none" | "unpair" | "name" | "share";
 
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
 function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingActor; onDone: () => void }): JSX.Element {
-    const [chosen, setChosen] = createSignal<string[]>(props.p.shared.map((n) => n.toLowerCase()));
+    // Only what the person ticked or unticked here; every other box follows what is shared now, which can change while this is open.
+    const [edits, setEdits] = createSignal<ReadonlyMap<string, boolean>>(new Map());
+    const chosen = (name: string): boolean => {
+        const key = name.toLowerCase();
+        return edits().get(key) ?? props.p.shared.some((n) => n.toLowerCase() === key);
+    };
     // What can be ticked: this machine's agents the window shows, and every agent already shared (a stopped one may not be in the list). A share is
     // replaced whole on Save, so an agent already shared is always offered and stays shared unless the person unticks it.
     const offered = createMemo(() => {
@@ -30,12 +34,9 @@ function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingAct
         for (const shared of props.p.shared) if (!names.has(shared.toLowerCase())) names.set(shared.toLowerCase(), shared);
         return [...names.values()];
     });
-    const toggle = (name: string, on: boolean) => {
-        const key = name.toLowerCase();
-        setChosen((now) => (on ? [...new Set([...now, key])] : now.filter((n) => n !== key)));
-    };
+    const toggle = (name: string, on: boolean) => setEdits((now) => new Map(now).set(name.toLowerCase(), on));
     const save = async () => {
-        const done = await props.actor.run({ action: "share", install_id: props.p.install_id, agents: offered().filter((n) => chosen().includes(n.toLowerCase())) });
+        const done = await props.actor.run({ action: "share", install_id: props.p.install_id, agents: offered().filter(chosen) });
         if (done !== undefined) props.onDone();
     };
     return (
@@ -47,17 +48,12 @@ function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingAct
                     <For each={offered()}>
                         {(name) => (
                             <label class="lan-pair-check">
-                                <input type="checkbox" checked={chosen().includes(name.toLowerCase())} onChange={(e) => toggle(name, e.currentTarget.checked)} />
+                                <input type="checkbox" checked={chosen(name)} onChange={(e) => toggle(name, e.currentTarget.checked)} />
                                 <span>{name}</span>
                             </label>
                         )}
                     </For>
                 </div>
-            </Show>
-            <Show when={props.actor.error()}>
-                <Notice tone="danger" onDismiss={props.actor.clearError}>
-                    {props.actor.error()}
-                </Notice>
             </Show>
             <div class="lan-pair-actions">
                 <Button onClick={props.onDone}>{t("lanPairing.cancel")}</Button>
@@ -92,11 +88,6 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
                 </Button>
                 <Button onClick={props.onDone}>{t("lanPairing.cancel")}</Button>
             </div>
-            <Show when={props.actor.error()}>
-                <Notice tone="danger" onDismiss={props.actor.clearError}>
-                    {props.actor.error()}
-                </Notice>
-            </Show>
         </div>
     );
 }
@@ -104,6 +95,8 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
 export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of this machine's agents, for Share; without it there is no Share. */ agentNames?: string[] }): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
+    // Paired anew, or now counted as another kind of computer: what was chosen or typed for the old pairing is not carried over.
+    createEffect(on([() => props.p.paired_at, () => props.p.relation], close, { defer: true }));
     const own = () => props.p.relation === "own";
     const seen = () => formatRelativeTime(props.p.last_seen_at * 1000, Date.now());
     return (

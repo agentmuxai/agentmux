@@ -339,3 +339,87 @@ describe("the first-start panel", () => {
         expect((await screen.findByText("that machine is not paired with this one")).textContent).toBeTruthy();
     });
 });
+
+describe("a list read again while the person is in the middle of something", () => {
+    /** As `machine`, but every read is a freshly parsed list, as from srv; `list` can be changed between reads. */
+    function reread(over: Partial<PairingList> = {}, refuse = "") {
+        const list: PairingList = { me: ME, sessions: [], pairings: [], refusals: [], legacy: [], ...over };
+        const calls: PairingAction[] = [];
+        const state = createPairingState(async (args: PairingAction) => {
+            calls.push(args);
+            if (args.action === "list") return structuredClone(list);
+            if (refuse) throw new Error(refuse);
+            return {};
+        }, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => ["Clare", "Masty"]} />);
+        return { list, calls, state };
+    }
+    const nameBox = () => screen.getByLabelText("Your name for this computer") as HTMLInputElement;
+    const tick = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+
+    it("keeps a rename being typed, with the row showing what the new list says", async () => {
+        const { list, state } = reread({ pairings: [pairing()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.input(nameBox(), { target: { value: "Studio" } });
+        list.pairings[0].host = "pats-desktop";
+        await state.refresh();
+        expect(nameBox().value).toBe("Studio");
+        expect(screen.getByTestId("lan-pair-row-host").textContent).toContain("pats-desktop");
+    });
+
+    it("keeps a six-digit code being typed, while another request comes in", async () => {
+        const { list, state } = reread({ sessions: [session({ phase: "code" })] });
+        const box = (await screen.findByLabelText("Six-digit pairing code")) as HTMLInputElement;
+        fireEvent.input(box, { target: { value: "048" } });
+        list.sessions[0].tries_left = 2;
+        list.sessions.push(session({ sid: "s2", install_id: "amx-kim", name: "Kim", host: "kims-pc" }));
+        await state.refresh();
+        await screen.findByTestId("lan-pair-request");
+        expect((screen.getByLabelText("Six-digit pairing code") as HTMLInputElement).value).toBe("048");
+    });
+
+    it("drops the typed code when the session moves to another step", async () => {
+        const { list, state } = reread({ sessions: [session({ phase: "code" })] });
+        fireEvent.input(await screen.findByLabelText("Six-digit pairing code"), { target: { value: "048" } });
+        list.sessions[0].phase = "relation";
+        await state.refresh();
+        expect(screen.queryByLabelText("Six-digit pairing code")).toBeNull();
+    });
+
+    it("keeps the ticked agents, and leaves ticked one that was shared meanwhile", async () => {
+        const { list, state, calls } = reread({ pairings: [pairing()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        fireEvent.click(tick("Clare"));
+        list.pairings[0].shared = ["Masty"];
+        await state.refresh();
+        expect(tick("Clare").checked).toBe(true);
+        expect(tick("Masty").checked).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "share")).toMatchObject({ agents: ["Clare", "Masty"] }));
+    });
+
+    it("closes what was open when the computer was paired anew, so nothing chosen for the old pairing is saved to it", async () => {
+        const { list, state } = reread({ pairings: [pairing()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        fireEvent.click(tick("Clare"));
+        list.pairings[0].paired_at += 60;
+        await state.refresh();
+        expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+
+    it("says once why a rename was refused, with the typed name still there", async () => {
+        reread({ pairings: [pairing()], sessions: [session()] }, "that name is too long");
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.input(nameBox(), { target: { value: "Studio" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(screen.getAllByText("that name is too long")).toHaveLength(1));
+        expect(nameBox().value).toBe("Studio");
+    });
+
+    it("says why an unpair was refused", async () => {
+        reread({ pairings: [pairing()] }, "the pairing could not be removed");
+        fireEvent.click(await screen.findByRole("button", { name: "Unpair" }));
+        fireEvent.click(screen.getAllByRole("button", { name: "Unpair" }).pop()!);
+        await waitFor(() => expect(screen.getAllByText("the pairing could not be removed")).toHaveLength(1));
+    });
+});

@@ -9,7 +9,8 @@
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { getApi } from "@/util/app-api";
-import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+import { batch, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 
 export type SessionPhase = "hello" | "exchange" | "code" | "relation" | "sealing" | "done" | "failed";
 export type Relation = "own" | "other";
@@ -105,7 +106,8 @@ async function pairingAct<T = unknown>(args: PairingAction): Promise<T> {
     return (await relay(args as Record<string, unknown>)) as T;
 }
 
-const EMPTY: PairingList = { me: { install_id: "", person_id: "", name: "" }, sessions: [], pairings: [], refusals: [], legacy: [] };
+/** A new one each time: the store writes into what it is given. */
+const emptyList = (): PairingList => ({ me: { install_id: "", person_id: "", name: "" }, sessions: [], pairings: [], refusals: [], legacy: [] });
 
 export interface PairingState {
     list: Accessor<PairingList>;
@@ -123,7 +125,17 @@ export interface PairingState {
  * `act` is the call to srv, so a test can stand in for it.
  */
 export function createPairingState(act: (args: PairingAction) => Promise<unknown> = pairingAct, subscribe = true): PairingState {
-    const [list, setList] = createSignal<PairingList>(EMPTY);
+    const [list, setList] = createStore<PairingList>(emptyList());
+    // Each read is matched with the last one by id, so a row on screen stays the same row, with what the person has open or typed in it.
+    const take = (next: PairingList) =>
+        batch(() => {
+            setList("me", reconcile(next.me));
+            setList("sessions", reconcile(next.sessions, { key: "sid" }));
+            setList("pairings", reconcile(next.pairings, { key: "install_id" }));
+            // No key: a refusal may name no machine, and its line holds nothing of the person's.
+            setList("refusals", reconcile(next.refusals, { key: null }));
+            setList("legacy", reconcile(next.legacy, { key: "install_id" }));
+        });
     const [loaded, setLoaded] = createSignal(false);
     const [error, setError] = createSignal("");
     let reading = false;
@@ -137,7 +149,7 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
         reading = true;
         try {
             const next = (await act({ action: "list" })) as Partial<PairingList> | null;
-            setList({ ...EMPTY, ...(next ?? {}) });
+            take({ ...emptyList(), ...(next ?? {}) });
             setError("");
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
@@ -155,5 +167,5 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
         if (getOwner()) onCleanup(off);
     }
     void refresh();
-    return { list, loaded, error, refresh, act };
+    return { list: () => list, loaded, error, refresh, act };
 }
