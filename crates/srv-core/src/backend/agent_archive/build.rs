@@ -97,7 +97,12 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let mut w = ArchiveWriter::new(out, limits);
     let mut warnings = Vec::new();
 
-    let route = crate::backend::model_gateway::launch::choice_of(inputs.mstore, &def.id).map(|c| RouteChoice { route: c.route, model: c.model });
+    // Export and move refuse a route that can't be read before they get here; a retirement still writes its file.
+    let saved = crate::backend::model_gateway::launch::saved_choice(inputs.mstore, &def.id).unwrap_or_else(|e| {
+        warnings.push(format!("the saved model route can't be read ({e}), so none is in the file"));
+        None
+    });
+    let route = saved.map(|c| RouteChoice { route: c.route, model: c.model });
     // The seat lives in the shared definition record, not in the row a channel's store returns.
     let mut stored = def.clone();
     if stored.seat.is_none() {

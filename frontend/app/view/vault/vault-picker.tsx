@@ -150,6 +150,7 @@ export function VaultPicker(props: { value: string; onChange: (id: string) => vo
             </div>
             <Show when={s.asking()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={s.editing() ? t("vault.vaults.discardTitle", { name: s.editing()?.name ?? "" }) : t("vault.vaults.discardNewTitle")}
                     confirmLabel={t("vault.vaults.discardConfirm")}
                     cancelLabel={t("vault.vaults.discardKeep")}
