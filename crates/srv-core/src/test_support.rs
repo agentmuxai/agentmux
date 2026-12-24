@@ -44,7 +44,7 @@ pub fn use_an_own_agentmux_folder() {
     if !own_root && !own_home {
         return;
     }
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let started = agentmux_common::time::now_ms();
     let folder = OWN_FOLDER.get_or_init(|| std::env::temp_dir().join(format!("{OWN_FOLDER_PREFIX}{}-{started}", std::process::id())));
     extern "C" {
         fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
