@@ -47,6 +47,20 @@ pub struct StoredSession {
     pub zone: String,
     /// The stored file name (`import/<sid>/<hash8>/transcript.jsonl`).
     pub name: String,
+    /// The stored file's length. A session that grew keeps its name, so this is what shows it. 0 in a scope
+    /// written before it was recorded.
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+/// Whether the sessions an earlier pass read (`read`) hold the same text as they do `now`. A length of 0 in
+/// `read` was never recorded, so it can't show a change.
+pub fn same_text(read: &[StoredSession], now: &[StoredSession]) -> bool {
+    read.len() == now.len()
+        && read.iter().zip(now).all(|(a, b)| {
+            (&a.tool, &a.session_id, &a.zone, &a.name) == (&b.tool, &b.session_id, &b.zone, &b.name)
+                && (a.bytes == 0 || a.bytes == b.bytes)
+        })
 }
 
 /// What a pass is scoped to: one created agent's domain's sessions. Stored in the dream's `scope` field, so the
@@ -224,6 +238,7 @@ pub fn stored_sessions(sessions: &[SessionRef], checkpoint: &CheckpointBook) -> 
             session_id: session.session_id.clone(),
             zone: entry.zone.clone(),
             name: entry.name.clone(),
+            bytes: entry.bytes,
         });
     }
     let missing = sessions.len().saturating_sub(out.len());
@@ -561,7 +576,7 @@ mod tests {
             domain_id: "d-1".into(),
             agent_id: "def-1".into(),
             private: false,
-            sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into() }],
+            sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into(), bytes: 0 }],
             before_source: None,
         };
         let trusted = read_trusted(&fs, &scope);
@@ -570,6 +585,22 @@ mod tests {
         assert_eq!(trusted.sources[0].name, "s1:1", "the citation resolves to session and line");
         assert_eq!(trusted.sources[1].name, "s1:2");
         assert!(trusted.problems.is_empty());
+    }
+
+    #[test]
+    fn a_session_that_grew_under_the_same_name_is_new_text() {
+        let sessions = vec![domain_session("s1", "claude_code")];
+        let mut checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        let (read, _) = stored_sessions(&sessions, &checkpoint);
+        assert!(same_text(&read, &stored_sessions(&sessions, &checkpoint).0));
+        // Import appends a grown session's tail to the file it has.
+        checkpoint.entries[0].bytes += 100;
+        let (now, _) = stored_sessions(&sessions, &checkpoint);
+        assert!(!same_text(&read, &now), "the appended text has not been read");
+        // A pass from before lengths were recorded is not taken as changed.
+        let mut old = read;
+        old[0].bytes = 0;
+        assert!(same_text(&old, &now));
     }
 
     #[test]

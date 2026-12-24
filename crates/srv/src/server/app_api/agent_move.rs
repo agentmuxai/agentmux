@@ -129,12 +129,66 @@ impl Drop for MoveClaim {
     }
 }
 
+fn journals_dir() -> PathBuf {
+    crate::backend::base::get_mux_data_dir().join("move-journals")
+}
+
 fn journal_path(uid: &str) -> PathBuf {
-    crate::backend::base::get_mux_data_dir().join("move-journals").join(format!("{uid}.json"))
+    journals_dir().join(format!("{uid}.json"))
 }
 
 fn read_journal(uid: &str) -> Option<Journal> {
-    serde_json::from_slice(&std::fs::read(journal_path(uid)).ok()?).ok()
+    read_journal_at(&journal_path(uid), &super::agent_move_archive::dir())
+}
+
+/// The journal at `path`, its archive looked for in `archives` when it was written in another version's folder.
+fn read_journal_at(path: &Path, archives: &Path) -> Option<Journal> {
+    let mut journal: Journal = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    journal.file = super::agent_move_archive::rebased(&journal.file, archives);
+    Some(journal)
+}
+
+/// At a start, removes the archives and journals that no move needs any more. A move needs its journal for as long as its agent
+/// is still handed over by that move (the manifest the mark names is the journal's, or the mark cannot be read), whether or not
+/// the archive file is still there: the journal is what makes `bring_back` ask the destination first. It needs its archive
+/// while the file exists. A journal whose agent was brought back, moved on or deleted, and any archive no journal names, are
+/// removed. Returns how many files were removed. Nothing is removed while a move runs, and a file written after the sweep
+/// looked at the folder is not looked at.
+pub(crate) fn sweep_unneeded(mstore: &crate::backend::storage::store::Store) -> usize {
+    sweep_in(mstore, &journals_dir(), &super::agent_move_archive::dir(), &|| !moving().is_empty())
+}
+
+/// [`sweep_unneeded`] over the named folders; `a_move_runs` says whether any move is running now.
+fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, archives: &Path, a_move_runs: &dyn Fn() -> bool) -> usize {
+    if a_move_runs() {
+        return 0;
+    }
+    // The archives that are there now: a move that begins after this writes its archive after the list was made.
+    let candidates = super::agent_move_archive::files_in(archives);
+    let mut keep = std::collections::HashSet::new();
+    let mut removed = 0;
+    for entry in std::fs::read_dir(journals).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(uid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|e| e == "json")) else { continue };
+        let Some(journal) = read_journal_at(&path, archives) else { continue };
+        // A mark that cannot be read is not "no move needs it": the journal and the archive stay.
+        let needed = match mstore.agent_handover_get(uid) {
+            Ok(mark) => mark.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash),
+            Err(_) => true,
+        };
+        if needed {
+            keep.insert(journal.file);
+        } else if move_in_flight(uid) {
+            // A move that ends between this look and the last check of `a_move_runs` keeps its archive.
+            keep.insert(journal.file);
+        } else {
+            removed += usize::from(std::fs::remove_file(&journal.file).is_ok()) + usize::from(std::fs::remove_file(&path).is_ok());
+        }
+    }
+    if a_move_runs() {
+        return removed;
+    }
+    removed + super::agent_move_archive::remove_unlisted(&candidates, &keep)
 }
 
 fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
@@ -181,8 +235,20 @@ pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &sup
     if move_in_flight(&target.id) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
     }
-    let Some(journal) = read_journal(&target.id) else { return Ok(()) };
-    let handed_over = super::agent_handover::current_mark(state, &target)?.is_some_and(|m| m.state == Handover::HANDED_OVER);
+    let mark = super::agent_handover::current_mark(state, &target)?;
+    let handed_over = mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER);
+    let Some(journal) = read_journal(&target.id) else {
+        // A hand-over to a computer with no record of where the move stands (the record was lost, or an upgrade left it behind): the
+        // agent may be running there, so it is not brought back without asking for that to be said on purpose.
+        let to = mark.as_ref().filter(|m| handed_over && !req.force).map(|m| m.to.as_str()).filter(|to| !to.is_empty() && *to != "a file");
+        if let Some(to) = to {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{} was handed over to {to} and there is no record here of where the move stands, so it may be running there: bring_back with force: true only if it is not.", target.name),
+            ));
+        }
+        return Ok(());
+    };
     if handed_over && !req.force {
         let operator = actor.slug().to_string();
         let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
