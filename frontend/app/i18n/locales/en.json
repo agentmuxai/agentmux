@@ -9584,6 +9584,8 @@
     "upgradeRequest.confirm": "Upgrade now",
     "upgradeRequest.later": "Later",
     "widgetInstall.title": "{{agent}} wants to install {{name}}",
+    "widgetInstall.titleCatalog": "{{name}} has an update from the widget catalog",
+    "widgetInstall.titleWaiting": "An update of {{name}} is waiting for your approval",
     "widgetInstall.deny": "Don't install",
     "missingWidget.notInstalled": "This widget isn't installed.",
     "missingWidget.needsApproval": "{{name}} is waiting for your approval.",
