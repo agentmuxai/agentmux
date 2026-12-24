@@ -7,9 +7,13 @@
 use std::path::{Path, PathBuf};
 
 use super::{describe, hash_files, read_package, sig, valid_id, Found, WidgetPackageInfo, WidgetPackages, WidgetState};
+use crate::backend::widget::requests::{requests, WidgetInstallRequest};
 
 /// Holds no `widget.json` of its own, so a scan of the widgets folder passes it by.
 const PENDING_DIR: &str = ".pending";
+
+/// Who a request asked again after a restart is from: the first asker isn't stored.
+const EARLIER_ASKER: &str = "An earlier request";
 
 fn held(widgets_dir: &Path, id: &str) -> PathBuf {
     widgets_dir.join(PENDING_DIR).join(id)
@@ -70,6 +74,22 @@ impl WidgetPackages {
         let found = waiting_found(&self.widgets_dir, id)?;
         let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         Some(describe(&found, &inner.approvals, &inner.pins, &self.secret, None))
+    }
+
+    /// Asks the person again about each update still waiting. The request is kept in memory only, and the list shows
+    /// just the installed version, so after a restart nothing else says one is there.
+    pub fn ask_again_for_waiting(&self) {
+        let Ok(entries) = std::fs::read_dir(self.widgets_dir.join(PENDING_DIR)) else { return };
+        for id in entries.flatten().filter_map(|e| e.file_name().into_string().ok()) {
+            if self.turned_off(&id) || !self.widgets_dir.join(&id).exists() {
+                continue;
+            }
+            let waiting = self.waiting(&id).filter(|w| !matches!(w.state, WidgetState::Approved | WidgetState::Invalid));
+            if let Some(pkg) = waiting {
+                // Nobody waits on the answer: the prompt is the person's.
+                drop(requests().ask(WidgetInstallRequest::of(&pkg, EARLIER_ASKER, "")));
+            }
+        }
     }
 
     /// Whether the person turned `id` off.
