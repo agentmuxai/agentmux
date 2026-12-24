@@ -152,7 +152,7 @@ fn proposal_json(p: Proposal) -> Value {
     }
 }
 
-/// The agent's lead, a leader or the super agent, or a person at this computer.
+/// The agent's lead, a leader, the foreman or the super agent, or a person at this computer.
 fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> bool {
     if actor.is_person() {
         return true;
@@ -160,7 +160,7 @@ fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> 
     if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
-    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
+    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| crate::backend::agent_seat::leads_the_roster(&s.role))
 }
 
 /// What is true of each agent now, for the rules. Reads the roster, the seats, the tasks and the history; asks no model.

@@ -167,8 +167,41 @@ pub(crate) fn plan_seats(
             crate::backend::agent_seat::no_cycle(&p.agent_id, lead, lead_of)?;
         }
     }
+    one_foreman(mstore, defs, &planned, refuse)?;
     one_super_agent(mstore, defs, &mut planned, refuse)?;
     Ok(planned)
+}
+
+/// At most one agent holds the `foreman` seat: a second one is refused, naming the present one. An agent has one role, so
+/// the foreman and the super agent are never the same agent.
+fn one_foreman(mstore: &Store, defs: &[AgentDefinition], planned: &[PlannedSeat], refuse: &str) -> Result<(), String> {
+    use crate::backend::agent_seat::{foreman_holder, FOREMAN_ROLE, SUPER_ROLE};
+    let becomes = |p: &PlannedSeat, role: &str| p.seat.as_ref().is_some_and(|s| s.role == role);
+    let had = |id: &str, role: &str| mstore.agent_seat_get(id).is_some_and(|s| s.role == role);
+    if let Some(p) = planned.iter().find(|p| becomes(p, SUPER_ROLE) && had(&p.agent_id, FOREMAN_ROLE)) {
+        let name = &p.name;
+        return Err(format!("{refuse}{name} is the foreman, and one agent can't be both the foreman and the super agent: choose another agent, or give {name} another role first"));
+    }
+    let mut new = planned.iter().filter(|p| becomes(p, FOREMAN_ROLE) && !had(&p.agent_id, FOREMAN_ROLE));
+    let Some(first) = new.next() else {
+        return Ok(());
+    };
+    if new.next().is_some() {
+        return Err(format!("{refuse}only one agent can be the foreman"));
+    }
+    if had(&first.agent_id, SUPER_ROLE) && !planned.iter().any(|p| p.agent_id != first.agent_id && becomes(p, SUPER_ROLE)) {
+        let name = &first.name;
+        return Err(format!("{refuse}{name} is the super agent, and one agent can't be both the super agent and the foreman: choose another agent, or move the super role first"));
+    }
+    let Some(holder) = foreman_holder(mstore, defs).filter(|h| *h != first.agent_id) else {
+        return Ok(());
+    };
+    // The holder may be in the same call, set to another role: that makes room.
+    if planned.iter().any(|p| p.agent_id == holder && !becomes(p, FOREMAN_ROLE)) {
+        return Ok(());
+    }
+    let name = defs.iter().find(|d| d.id == holder).map_or(holder.as_str(), |d| d.name.as_str());
+    Err(format!("{refuse}{name} is already the foreman: give {name} another role first (its Seat), then name the new one"))
 }
 
 /// At most one agent holds the `super` seat: naming a second one moves it. The
