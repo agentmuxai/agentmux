@@ -58,8 +58,8 @@ fn the_limit_defaults_to_twenty_is_capped_at_a_hundred_and_pulls_ten_times_as_ma
 
 /// Workers and imported agents made before those paths wrote the name row: listed from now on, and one that has run keeps
 /// its session, its pane and its times.
-#[test]
-fn a_worker_and_an_imported_agent_with_no_name_row_are_listed_with_what_they_have() {
+#[tokio::test]
+async fn a_worker_and_an_imported_agent_with_no_name_row_are_listed_with_what_they_have() {
     use crate::backend::storage::{agents::test_agent_def, filestore::FileStore, store::AgentContent, InstanceUpdate};
     use crate::server::app_api::agent_spawn::WORKER_OF_CONTENT;
     let state = test_state();
