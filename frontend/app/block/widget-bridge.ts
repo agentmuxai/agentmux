@@ -241,6 +241,15 @@ async function askSrv(host: BridgeHost, method: string, p: Record<string, unknow
     return host.srv(method, p);
 }
 
+/** The refusal of a call that may not run, or null: a `net.fetch` address that isn't absolute, which has no origin to
+ *  check a permission for, then a permission the widget wasn't granted. */
+function refusedAtOnce(method: string, p: Record<string, unknown>, pkg: WidgetPackageInfo): BridgeReply | null {
+    if (method === "net.fetch" && !URL.canParse(String(p.url))) return fail(ERR.INVALID_PARAMS, "net.fetch needs an absolute http(s) url");
+    const needs = permissionFor(method, p, pkg);
+    if (!needs || pkg.granted.includes(needs)) return null;
+    return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
+}
+
 async function answer(host: BridgeHost, state: BridgeState, method: string, params: unknown): Promise<BridgeReply> {
     const p = isObj(params) ? params : {};
     const { pkg, pane, ctx } = host;
@@ -262,10 +271,8 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
     }
     if (!state.ready) return fail(ERR.NOT_READY, "say hello first");
 
-    const needs = permissionFor(method, p, pkg);
-    if (needs && !pkg.granted.includes(needs)) {
-        return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
-    }
+    const refused = refusedAtOnce(method, p, pkg);
+    if (refused) return refused;
 
     switch (method) {
         case "meta.get":
@@ -428,9 +435,8 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             return ok({ saved: await host.saveFile(p.name, str(p.type, 100) ? p.type : "", data) });
         }
         case "clipboard.writeText": {
-            if (typeof p.text !== "string" || p.text.length > CLIPBOARD_LIMIT_CHARS) {
-                return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text } (at most 1 MB)");
-            }
+            if (typeof p.text !== "string") return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text }");
+            if (p.text.length > CLIPBOARD_LIMIT_CHARS) return fail(ERR.LIMIT_EXCEEDED, "copied text is limited to 1,048,576 characters", { limit: "clipboard" });
             if (!host.writeClipboard) return fail(ERR.UNAVAILABLE, "this AgentMux can't write the clipboard for widgets");
             await host.writeClipboard(p.text);
             return ok();

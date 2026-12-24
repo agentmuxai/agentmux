@@ -28,7 +28,8 @@
  *       merge queue applies the same rule to each entry's own diff against the
  *       entry ahead of it (classifyQueueEntry, `--queue`) and takes only `rust`
  *       from it; the rest of what the queue runs is set by ci-pr.yml. A README.md under scripts/ counts with the
- *       frontend files here: no crate and no Rust-job step reads one.
+ *       frontend files here: no crate and no Rust-job step reads one. An entry of unread text only (isTextOnlyPath) needs
+ *       no vitest, build or Rust job in the queue (`frontend=false` as well); a pull request still runs what it did.
  *
  *   R7  A PR that only moves the release version (a release PR) needs none
  *       of the build jobs: every changed file is documentation or a version
@@ -46,7 +47,7 @@
  * Usage:
  *   ci-classify-changes.mjs            # newline-separated paths on stdin
  *   ci-classify-changes.mjs a.md b.rs  # or as arguments (comment-hygiene: allow)
- *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust= and cef=
+ *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust=, frontend= and cef=
  *   ... | ci-classify-changes.mjs      # or a JSON array of {filename, patch}
  *                                      # (the PR files API), which R7 needs
  *
@@ -153,6 +154,14 @@ const RUST_READS_FRONTEND = [
  * being documentation, so the legs that test scripts/ still run.
  */
 const SCRIPT_READMES = /^scripts\/(.+\/)?README\.md$/;
+
+/**
+ * R8 in the merge queue. The text no test and no build reads, so an entry of it alone has nothing left to run. It lists
+ * what is known to be unread, not what looks like text: anything else runs the jobs. So not the pages the frontend job
+ * checks (docs/keybindings.md, docs/deep-links.md), not LICENSE or NOTICE (the demo package carries them) and not the
+ * READMEs crates compile in under sdk/ and templates/. A README under scripts/ is SCRIPT_READMES, above.
+ */
+const UNREAD_TEXT = [/^README\.md$/, /^\.changesets\/[^/]+\.md$/, /^docs\/(specs|reports)\/.+\.md$/];
 
 /**
  * R12. The documentation files the Rust tests read at run time (the app API manifest, which three crates check
@@ -332,6 +341,12 @@ export function isFrontendOnlyPath(rawPath) {
     return p.startsWith("frontend/") && !RUST_READS_FRONTEND.some((re) => re.test(p));
 }
 
+/** A text file nothing reads, so a merge queue entry of such files has nothing left to test (R8). */
+export function isTextOnlyPath(rawPath) {
+    const p = normalize(rawPath);
+    return SCRIPT_READMES.test(p) || UNREAD_TEXT.some((re) => re.test(p));
+}
+
 /** R9: a file the production frontend build never bundles. */
 export function isRustOnlyPath(rawPath) {
     const p = normalize(rawPath);
@@ -451,19 +466,21 @@ export function classifyChanges(files) {
 }
 
 /**
- * The merge queue's decision for one entry: whether the Rust job and the Windows agentmux-cef compile check run.
+ * The merge queue's decision for one entry: whether the Rust job, the frontend legs (vitest and the build) and the
+ * Windows agentmux-cef compile check run.
  * `files` are the paths the entry changes against its own base (the entry ahead of it in the queue, or main), a
  * rename listed under both names. Everything else the queue runs stays as ci-pr.yml's `merge_group` branch sets it.
  * It is the same decision as a PR's (classifyChanges), with R2 made stricter: a list that is empty, or has an entry
- * that is not a non-empty string, runs both jobs, where classifyChanges would drop the bad entry and judge the rest.
+ * that is not a non-empty string, runs all of them, where classifyChanges would drop the bad entry and judge the rest.
  */
 export function classifyQueueEntry(files) {
     const list = Array.isArray(files) ? files : [];
     if (list.length === 0 || list.some((f) => typeof f !== "string" || normalize(f) === "")) {
-        return { rust: true, cef: true, reason: "no usable file list for this queue entry, so the Rust and agentmux-cef Windows checks run (R2)" };
+        return { rust: true, frontend: true, cef: true, reason: "no usable file list for this queue entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)" };
     }
     const r = classifyChanges(list);
-    return { rust: r.rust, cef: r.cef, reason: `queue entry: ${r.reason}` };
+    const textOnly = list.every(isTextOnlyPath);
+    return { rust: r.rust, frontend: !textOnly, cef: r.cef, reason: `queue entry: ${textOnly ? `all ${list.length} changed file(s) are text` : r.reason}` };
 }
 
 /**
@@ -515,9 +532,10 @@ async function readStdin() {
 if (isMain(import.meta.url)) {
     const fromArgs = process.argv.slice(2);
     if (fromArgs[0] === "--queue") {
-        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=` and `cef=`.
+        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=`, `frontend=` and `cef=`.
         const queue = classifyQueueEntry((await readStdin()).split("\n").filter((l) => l.trim() !== ""));
         console.log(`rust=${queue.rust}`);
+        console.log(`frontend=${queue.frontend}`);
         console.log(`cef=${queue.cef}`);
         console.error(`ci-classify-changes: ${queue.reason}`);
         process.exit(0);
