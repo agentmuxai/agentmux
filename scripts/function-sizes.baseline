@@ -19,7 +19,7 @@
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
 193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
-394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
+390 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
@@ -29,7 +29,7 @@
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
-165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
+162 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
 113 crates/cef/src/client/navigation.rs::render_load_error_html
