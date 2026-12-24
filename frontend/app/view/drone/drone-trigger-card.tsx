@@ -62,6 +62,25 @@ function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy
     );
 }
 
+/** A Resume that lets the drone change things outside AgentMux, asked about in the card with what it will do. */
+type TurnOnQuestion = { trigger: DroneTrigger; text: string; lines: string[] };
+
+const TurnOnPanel = (p: { asked: TurnOnQuestion; onConfirm: () => Promise<void>; onCancel: () => void }): JSX.Element => (
+    <ConfirmPanel
+        operatorOnly
+        title={t("drone.when.turnOnTitle", { name: p.asked.trigger.name })}
+        confirmLabel={t("drone.when.turnOnConfirm")}
+        cancelLabel={t("drone.when.turnOnCancel")}
+        onConfirm={() => p.onConfirm()}
+        onCancel={() => p.onCancel()}
+    >
+        <p class="drone-trigger-note">{p.asked.text}</p>
+        <ul class="drone-trigger-turn-on">
+            <For each={p.asked.lines}>{(line) => <li>{line}</li>}</For>
+        </ul>
+    </ConfirmPanel>
+);
+
 export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
     // Stored manual triggers with nothing extra are the by-hand run; constrained ones keep a tile.
@@ -78,7 +97,7 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
     const [busyId, setBusyId] = createSignal("");
     const [actError, setActError] = createSignal("");
     // A Resume that lets the drone change things outside AgentMux is asked about here, in the card, with what it will do.
-    const [turnOn, setTurnOn] = createSignal<{ trigger: DroneTrigger; text: string; lines: string[] } | null>(null);
+    const [turnOn, setTurnOn] = createSignal<TurnOnQuestion | null>(null);
     const act = async (trigger: DroneTrigger, action: "pause" | "resume" | "run_now", confirmed = false) => {
         setBusyId(trigger.id);
         setActError("");
@@ -124,21 +143,7 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
                 </For>
             </div>
             <Show keyed when={turnOn()}>
-                {(asked) => (
-                    <ConfirmPanel
-                        operatorOnly
-                        title={t("drone.when.turnOnTitle", { name: asked.trigger.name })}
-                        confirmLabel={t("drone.when.turnOnConfirm")}
-                        cancelLabel={t("drone.when.turnOnCancel")}
-                        onConfirm={() => act(asked.trigger, "resume", true)}
-                        onCancel={() => setTurnOn(null)}
-                    >
-                        <p class="drone-trigger-note">{asked.text}</p>
-                        <ul class="drone-trigger-turn-on">
-                            <For each={asked.lines}>{(line) => <li>{line}</li>}</For>
-                        </ul>
-                    </ConfirmPanel>
-                )}
+                {(asked) => <TurnOnPanel asked={asked} onConfirm={() => act(asked.trigger, "resume", true)} onCancel={() => setTurnOn(null)} />}
             </Show>
             <Show when={actError()}>
                 <p class="drone-trigger-note drone-trigger-note-error" role="alert">

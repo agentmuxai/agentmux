@@ -94,7 +94,7 @@ export function DroneRunAnswer(props: { runId: string; reason: string | undefine
                         <Button density="compact" onClick={() => setAsked("")} disabled={busy()}>
                             {t("drone.answer.keepWaiting")}
                         </Button>
-                        <Button density="compact" busy={busy()} onClick={() => void answer("skip", said())}>
+                        <Button density="compact" busy={busy()} onClick={() => answer("skip", said())}>
                             {t("drone.answer.skipConfirm")}
                         </Button>
                     </div>
