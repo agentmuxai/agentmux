@@ -456,13 +456,22 @@ async fn a_task_for_an_unknown_group_is_refused_at_enqueue() {
 /// particular owns, after 30 minutes with its reset far off; nothing else changes
 /// its lease (R5 of SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md).
 mod lease_for_an_unavailable_holder {
-    use super::super::renews_lease;
+    use super::super::{holds_on, renews_lease};
     use crate::agents::failure::FailureClass;
     use crate::backend::agent_state::{AgentState, Unavailable};
     use crate::backend::storage::work_queue::WorkItem;
 
     const MIN: i64 = 60_000;
     const NOW: i64 = 10_000 * MIN;
+
+    #[test]
+    fn a_holder_that_said_it_is_waiting_keeps_its_task_until_that_time_ends() {
+        let now = NOW as u64;
+        assert!(holds_on(true, None, NOW), "running");
+        assert!(holds_on(false, Some(now + 1), NOW), "quiet, and said so");
+        assert!(!holds_on(false, Some(now), NOW), "the time it named has ended");
+        assert!(!holds_on(false, None, NOW), "gone and silent");
+    }
 
     fn task(target_agent: &str, target_uid: &str, target_group: &str) -> WorkItem {
         WorkItem {
