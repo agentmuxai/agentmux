@@ -35,13 +35,14 @@ fn list_windows(state: &AppState, ids: &[&str]) {
     state.mstore.update(&mut client).unwrap();
 }
 
-/// Names the first tab of `workspace_id` and gives it `panes`.
-fn set_tab(state: &AppState, workspace_id: &str, name: &str, panes: &[&str]) {
+/// Takes every pane off every tab of `workspace_id`.
+fn clear_panes(state: &AppState, workspace_id: &str) {
     let ws = state.mstore.get::<Workspace>(workspace_id).unwrap().unwrap();
-    let mut tab = state.mstore.get::<Tab>(&ws.tabids[0]).unwrap().unwrap();
-    tab.name = name.to_string();
-    tab.blockids = panes.iter().map(|p| p.to_string()).collect();
-    state.mstore.update(&mut tab).unwrap();
+    for tab_id in ws.pinnedtabids.iter().chain(ws.tabids.iter()) {
+        let mut tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
+        tab.blockids.clear();
+        state.mstore.update(&mut tab).unwrap();
+    }
 }
 
 /// A window made through the service, with one pane in a tab called `name`.
@@ -49,7 +50,13 @@ async fn window(state: &AppState, name: &str) -> Window {
     let ret = handle_create_window(state, &call("CreateWindow", vec![Value::Null, json!("")])).await;
     assert!(ret.success, "CreateWindow failed: {:?}", ret.error);
     let win: Window = serde_json::from_value(ret.data.unwrap()).unwrap();
-    set_tab(state, &win.workspaceid, name, &[name]);
+    let ws = state.mstore.get::<Workspace>(&win.workspaceid).unwrap().unwrap();
+    let mut tab = state.mstore.get::<Tab>(&ws.tabids[0]).unwrap().unwrap();
+    tab.name = name.to_string();
+    tab.blockids.clear();
+    state.mstore.update(&mut tab).unwrap();
+    let meta = serde_json::from_value(json!({ "view": "term" })).unwrap();
+    crate::backend::wcore::block::create_block(&state.mstore, &tab.oid, meta).unwrap();
     win
 }
 
@@ -122,7 +129,7 @@ async fn a_cold_start_forgets_an_empty_floating_row() {
     let state = test_state();
     let main = window(&state, "real").await;
     let pane = floating(&state, "floating").await;
-    set_tab(&state, &pane.workspaceid, "floating", &[]);
+    clear_panes(&state, &pane.workspaceid);
     list_windows(&state, &[&main.oid, &pane.oid]);
 
     settle_floating_windows(&state.mstore);
@@ -135,8 +142,8 @@ async fn a_cold_start_keeps_a_floating_row_when_there_is_nothing_else_to_show() 
     let state = test_state();
     let pane = floating(&state, "floating").await;
     for ws in state.mstore.get_all::<Workspace>().unwrap() {
-        if ws.oid != pane.workspaceid && !ws.tabids.is_empty() {
-            set_tab(&state, &ws.oid, "empty", &[]);
+        if ws.oid != pane.workspaceid {
+            clear_panes(&state, &ws.oid);
         }
     }
     list_windows(&state, &[&pane.oid]);
