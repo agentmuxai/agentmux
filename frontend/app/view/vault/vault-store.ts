@@ -9,7 +9,9 @@
 
 import { createRoot, createSignal } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/util/app-api";
+import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -236,14 +238,48 @@ export const dismissProposal = (id: string, field: string, at: number) => thenRe
 /** One entry's changes by agents, the ones marked seen too: what its History offers to undo. */
 export const loadEntryChanges = (id: string) => call<{ changes: AgentChange[] }>("agent_changes", { id, include_seen: true }).then((r) => r.changes);
 
+/** `vault.deepseek_key`'s answer: the new entry, the request declined, or the requests waiting. */
+export interface DeepSeekKeyAnswer {
+    id?: string;
+    declined?: boolean;
+    requests?: VaultRequest[];
+}
+
+/** The one notice that says the waiting key requests could not be read. */
+const KEY_REQUESTS_UNREAD = "vault-key-requests-unread";
+
+/** A page with no host reads back the requests it may answer. A read that fails is not "nobody is waiting": what was
+ *  read before stays, and the person is told. A server from before the command has nothing to answer with, and says so
+ *  only in the console. */
+async function refreshKeyRequests(): Promise<void> {
+    let waiting: VaultRequest[];
+    try {
+        waiting = await readDeepSeekKeyRequests();
+    } catch (e) {
+        console.log("vault: could not read the waiting key requests", e);
+        if (!errorText(e).includes("unknown command")) {
+            pushNotification({
+                id: KEY_REQUESTS_UNREAD,
+                icon: "fa-triangle-exclamation",
+                title: t("vault.keyRequest.unreadTitle"),
+                message: t("vault.keyRequest.unreadMessage", { error: errorText(e) }),
+                timestamp: new Date().toISOString(),
+                type: "warning",
+            });
+        }
+        return;
+    }
+    removeNotificationById(KEY_REQUESTS_UNREAD);
+    store.setRequests(waiting);
+    store.setAnswerable(waiting.map((r) => r.id));
+}
+
 /** Only the agents' requests: needs no keychain read. */
 export async function refreshVaultRequests(): Promise<void> {
     if (!vaultAvailable()) {
         // A page with no host cannot read the whole list, and would not be able to answer most of it: it reads back the
         // requests it may answer, so one already waiting when the page loads still gets its card.
-        const waiting = await readDeepSeekKeyRequests().catch(() => []);
-        store.setRequests(waiting);
-        store.setAnswerable(waiting.map((r) => r.id));
+        await refreshKeyRequests();
         return;
     }
     try {
@@ -775,29 +811,51 @@ export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] 
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
 /** Settles a sync conflict by keeping the entry as it is: the value the conflict kept is let go. */
 export const keepCurrent = (id: string, seq: number) => call<unknown>("keep_current", { id, seq });
+/** How long a page waits for an answer to a key call. A call over the page's connection has no end of its own, so one
+ *  lost with the connection would leave the form busy for good. The limit is the page's alone: the server is not told to
+ *  give up, which could leave an entry saved and its request still waiting. */
+export const KEY_CALL_WAIT_MS = 10_000;
+
+/** What to do when no answer came. A save may have arrived with only its answer lost, or may still go out. */
+const NO_ANSWER = {
+    save: "AgentMux didn't answer. If the request's card is gone, the key was saved. If it is still there, press Save again.",
+    decline: "AgentMux didn't answer. If the request's card is still there, try again.",
+    request: "AgentMux didn't answer.",
+};
+
+/** One call of the page's key-only way in, with that limit. */
+async function keyCall(args: { op: keyof typeof NO_ANSWER; key?: string; request_id?: string }) {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    let timer: ReturnType<typeof setTimeout>;
+    const noAnswer = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(NO_ANSWER[args.op])), KEY_CALL_WAIT_MS);
+    });
+    try {
+        return await Promise.race([relay(args), noAnswer]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
  *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
 export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {
-    const relay = getApi()?.approvals?.vaultKey;
-    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
     noteSwitchActivity("vault_op");
-    await relay({ op: "save", key, request_id: requestId });
+    await keyCall({ op: "save", key, request_id: requestId });
 }
 
 /** The person's Not now on a request, from a page with no host: only the DeepSeek key's request can be declined there. */
 export async function declineDeepSeekRequest(requestId: string): Promise<void> {
-    const relay = getApi()?.approvals?.vaultKey;
-    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
     noteSwitchActivity("vault_op");
-    await relay({ op: "decline", request_id: requestId });
+    await keyCall({ op: "decline", request_id: requestId });
 }
 
 /** Every DeepSeek key request waiting, read from a page with no host: their records only (agent, kind, label, why, id),
  *  never an entry or a value. Empty when none waits. Two DeepSeek agents may wait at once, so all of them are read. */
 async function readDeepSeekKeyRequests(): Promise<VaultRequest[]> {
-    const relay = getApi()?.approvals?.vaultKey;
-    if (!relay) return [];
-    const answer = await relay({ op: "request" });
+    if (!getApi()?.approvals?.vaultKey) return [];
+    const answer = await keyCall({ op: "request" });
     return (answer?.requests as VaultRequest[] | undefined) ?? [];
 }
 
