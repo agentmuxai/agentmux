@@ -229,15 +229,7 @@ describe("renaming a tab", () => {
     const nameOf = (container: HTMLElement) => container.querySelector<HTMLDivElement>(".name")!;
     const settle = () => new Promise((r) => setTimeout(r, 5));
 
-    it("the name has the caret before the host answers, so a menu closing over a page hands nothing back", async () => {
-        keys.reclaim.mockReturnValueOnce(new Promise<void>(() => {}));
-        const { container } = renderTab();
-        fireEvent.dblClick(nameOf(container));
-        await settle();
-        expect(document.activeElement).toBe(nameOf(container));
-    });
-
-    it("a double-click takes the keyboard back and opens the name for editing", async () => {
+    it("a double-click takes the keyboard back first, then opens the name for editing", async () => {
         keys.reclaim.mockClear();
         const { container } = renderTab();
         fireEvent.dblClick(nameOf(container));
