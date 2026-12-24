@@ -3502,7 +3502,7 @@
           "type": "string"
         },
         "after": {
-          "description": "read: the page of messages newer than this message id",
+          "description": "read: the messages that arrived since this message id, a late one written earlier too; such a page is last arrived first, so its top id is the next after",
           "type": "string"
         },
         "before": {

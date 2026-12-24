@@ -829,7 +829,7 @@ pub(crate) const CHAT_TOOL: &str = r#"{
       "on":           { "type": "boolean", "description": "react: false takes your reaction off (default true)" },
       "up_to":        { "type": "string", "description": "mark_read: a message id (default the newest)" },
       "before":       { "type": "string", "description": "read: the page of messages older than this message id" },
-      "after":        { "type": "string", "description": "read: the page of messages newer than this message id" },
+      "after":        { "type": "string", "description": "read: the messages that arrived since this message id, a late one written earlier too; such a page is last arrived first, so its top id is the next after" },
       "limit":        { "type": "integer", "description": "read: how many messages (default 20, at most 50)" }
     },
     "required": ["action"]

@@ -448,8 +448,9 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
         let joined = join_seq_of(&conn, conversation, me)?;
-        // A page is in the order the messages were written (their ids), not the order they arrived (`seq`): a computer that
-        // was away gets older messages after newer ones. `seq` still says what arrived after `me` joined.
+        // A page of history is in the order the messages were written (their ids), not the order they arrived (`seq`): a
+        // computer that was away gets older messages after newer ones. `seq` still says what arrived after `me` joined, and an
+        // `after` page is in that order, so that its last message is the one to go on from.
         let known = |id: &str| -> Result<(), ChatError> {
             conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |_| Ok(()))
                 .optional()?
@@ -475,9 +476,8 @@ impl Store {
             newest_first
         };
         let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
-        messages.sort_by(|a, b| a.id.cmp(&b.id));
         super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
-        let has_older = messages.first().is_some_and(|first| exists_before(&conn, conversation, &first.id, joined));
+        let has_older = messages.iter().map(|m| &m.id).min().is_some_and(|first| exists_before(&conn, conversation, first, joined));
         let has_newer = match after {
             Some(_) => seqs.iter().max().is_some_and(|last| exists_arrived_after(&conn, conversation, *last)),
             None => messages.last().is_some_and(|last| exists_after(&conn, conversation, &last.id, joined)),
