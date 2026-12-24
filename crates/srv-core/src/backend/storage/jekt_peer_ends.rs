@@ -63,10 +63,11 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn jekt_peer_end_told(&self, request_id: &str) -> Result<(), StoreError> {
+    /// The sender has been told that `request_id` ended as `state`. An ending that has changed since is still owed.
+    pub fn jekt_peer_end_told(&self, request_id: &str, state: &str) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
         conn.execute_batch(SCHEMA)?;
-        conn.execute("UPDATE db_jekt_peer_ends SET told = 1 WHERE request_id = ?1", params![request_id])?;
+        conn.execute("UPDATE db_jekt_peer_ends SET told = 1 WHERE request_id = ?1 AND state = ?2", params![request_id, state])?;
         Ok(())
     }
 

@@ -17,7 +17,6 @@
 //! so the replay for local agents never sees it.
 
 use super::*;
-use std::collections::HashMap;
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::lan::seen_agents::{self, SeenAgent};
 use crate::backend::reactive::types::InjectionResponse;
@@ -408,12 +407,9 @@ async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
     .await;
 }
 
-/// The key of a sender's one note about its held messages, and how many it names one by one.
+/// The key of a sender's one note about its held messages, and how many it names.
 const ENDS_KEY: &str = "jekt-held";
 const ENDS_NAMED: usize = 20;
-
-/// What the note held for each sender says, so that more endings add to it.
-static NOTED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
 
 fn end_line(end: &PeerEnd) -> String {
     let what = match end.state.as_str() {
@@ -425,19 +421,19 @@ fn end_line(end: &PeerEnd) -> String {
     format!("{} to {} {what}", end.request_id, end.to)
 }
 
-/// The one note about a sender's ended messages. Past [`ENDS_NAMED`] the oldest are counted, not named.
-fn ends_note(lines: &[String]) -> String {
-    let earlier = lines.len().saturating_sub(ENDS_NAMED);
-    let rest = if earlier > 0 { format!("; and {earlier} earlier") } else { String::new() };
+/// The one note about a sender's ended messages. `more` wait for a note after this one.
+fn ends_note(named: &[PeerEnd], more: usize) -> String {
+    let lines = named.iter().map(end_line).collect::<Vec<_>>().join("; ");
+    let rest = if more > 0 { format!("; and {more} more, named in a later note") } else { String::new() };
     format!(
-        "{} Messages of yours held while their computer was not answering have ended: {}{rest}. `Message` with action `receipt` and an id shows where one stands.",
-        crate::muxbus::delivery_status::notes::NOTE_MARKER,
-        lines[earlier..].join("; ")
+        "{} Messages of yours held while their computer was not answering have ended: {lines}{rest}. `Message` with action `receipt` and an id shows where one stands.",
+        crate::muxbus::delivery_status::notes::NOTE_MARKER
     )
 }
 
 /// Tell each sender how its held messages ended, on its next turn, in one note: a pane keeps only a few, and drops the
-/// oldest without a word. One that is not running now is told at a later pass.
+/// oldest without a word. An ending counts as told only when the note that names it has gone to the sender; until then
+/// each pass holds the note again if it was lost. One that is not running now is told at a later pass.
 async fn tell_ends(state: &AppState) {
     let mstore = state.mstore.clone();
     let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_PASS)).await.ok().and_then(Result::ok).unwrap_or_default();
@@ -446,24 +442,16 @@ async fn tell_ends(state: &AppState) {
         by_sender.entry(end.from.clone()).or_default().push(end);
     }
     let handler = crate::backend::reactive::get_global_handler();
-    for (sender, ends) in by_sender {
-        let mut lines = if handler.holds_system_note(&sender, ENDS_KEY) {
-            NOTED.lock().unwrap_or_else(|e| e.into_inner()).get(&sender).cloned().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        lines.extend(ends.iter().map(end_line));
-        if handler.hold_system_note(&sender, ENDS_KEY, &ends_note(&lines)).is_err() {
-            continue;
-        }
-        NOTED.lock().unwrap_or_else(|e| e.into_inner()).insert(sender, lines);
+    for (sender, mut ends) in by_sender {
+        let more = ends.len().saturating_sub(ENDS_NAMED);
+        ends.truncate(ENDS_NAMED);
+        let note = ends_note(&ends, more);
         let mstore = state.mstore.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = handler.hold_system_note_until_sent(&sender, ENDS_KEY, &note, move || {
             for end in ends {
-                let _ = mstore.jekt_peer_end_told(&end.request_id);
+                let _ = mstore.jekt_peer_end_told(&end.request_id, &end.state);
             }
-        })
-        .await;
+        });
     }
 }
 
