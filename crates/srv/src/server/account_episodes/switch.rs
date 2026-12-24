@@ -455,6 +455,9 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
     }
     let actor = actor_named(caller);
     let result = switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)?;
+    // Someone asked for this account: a route a moved agent still waits for is not put over it. srv's own moves (a
+    // failover, a merge of two logins) go through `switch_to` and choose nothing.
+    crate::backend::model_gateway::pending_route::forget_for_account(&state.mstore, &def_id, &provider);
     if matches!(result.status, AccountSwitchStatus::Switched | AccountSwitchStatus::Queued) && runs_in_container(state, &def_id) {
         say_container_needs_sign_in(state, &def_id, &result.account_label);
     }

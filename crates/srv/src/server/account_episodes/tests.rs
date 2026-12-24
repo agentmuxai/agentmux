@@ -1372,3 +1372,23 @@ async fn a_change_of_account_keeps_each_accounts_conversation() {
     assert_eq!(meta(conversations::META_SESSIONS_BY_ACCOUNT)["cx-b"], json!("sess-b"));
     cleanup(&[&id]);
 }
+
+/// A route a moved agent of `id` is waiting to take.
+fn waits_for_a_route(state: &AppState, id: &str) {
+    use crate::backend::model_gateway::pending_route::{set_pending, Pending};
+    let pending = Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
+    set_pending(&state.mstore, id, &pending).unwrap();
+}
+
+#[tokio::test]
+async fn an_account_someone_switches_to_drops_the_route_a_moved_agent_waits_for() {
+    let state = test_state();
+    state.id_store.identity_upsert(&account("chosen", "claude", "valid")).unwrap();
+    agent_def(&state, "moved");
+    waits_for_a_route(&state, "moved");
+
+    switch::switch(&state, "", &switch_req("moved", "chosen", switch::AccountSwitchWhen::AfterTurn)).unwrap();
+
+    assert_eq!(linked_account(&state, "moved"), ["chosen"]);
+    assert!(crate::backend::model_gateway::pending_route::pending_of(&state.mstore, "moved").is_none());
+}

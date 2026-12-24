@@ -62,6 +62,11 @@ pub enum SpawnGateError {
     /// — and used to spawn on the shared login with no identity at all; it
     /// is refused instead (#3577).
     AgentDeleted { agent_id: String },
+    /// The agent's saved model route no longer validates (an update or a rollback dropped the model, or the harness changed).
+    /// Refused: the only other place to start it is the person's own account, which they did not choose for it.
+    ModelRouteUnusable { route: String, model: String },
+    /// The agent has a saved model route that can't be read or checked.
+    ModelRouteUnreadable,
 }
 
 impl std::fmt::Display for SpawnGateError {
@@ -112,6 +117,18 @@ impl std::fmt::Display for SpawnGateError {
                  in Connectors → Accounts (delete the current {provider} account and log \
                  in again to create a fresh, isolated one), then retry.",
             ),
+            // "model route can't be used" is what `agents/failure.rs` classifies it by, as a route refusal: a model
+            // change clears it.
+            SpawnGateError::ModelRouteUnusable { route, model } => write!(
+                f,
+                "this agent's model route can't be used: its saved model {model} on the {route} route is not offered for \
+                 it any more. Pick another model for the agent; it is not started on your own account instead.",
+            ),
+            SpawnGateError::ModelRouteUnreadable => write!(
+                f,
+                "this agent's model route can't be used: its saved route can't be read. Pick a model for the agent again; \
+                 it is not started on your own account instead.",
+            ),
             SpawnGateError::ClaudeMdSeedFailed { provider, dir, error } => write!(
                 f,
                 "could not isolate this agent's {provider} config directory ({dir}): \
@@ -123,6 +140,34 @@ impl std::fmt::Display for SpawnGateError {
 }
 
 impl std::error::Error for SpawnGateError {}
+
+/// What a [`SpawnGateError::ModelRouteUnusable`] says, and what it is told apart by.
+pub const MODEL_ROUTE_UNUSABLE_MARK: &str = "model route can't be used";
+
+impl SpawnGateError {
+    /// The error of a turn this refused, as whoever sent it is told. Every refusal but an unusable model route begins
+    /// "identity spawn gate", which reads as signed out (`reactive::is_spawn_gate_refusal`): messages wait for a sign-in. No
+    /// sign-in clears a route whose model is gone, so that one is told as it is.
+    pub fn turn_error(&self) -> String {
+        match self {
+            SpawnGateError::ModelRouteUnusable { .. } | SpawnGateError::ModelRouteUnreadable => self.to_string(),
+            other => format!("identity spawn gate: {other}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod turn_error_tests {
+    use super::SpawnGateError;
+    use crate::backend::reactive::is_spawn_gate_refusal;
+
+    #[test]
+    fn a_route_whose_model_is_gone_is_not_told_as_signed_out() {
+        let gone = SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }.turn_error();
+        assert!(!is_spawn_gate_refusal(&gone) && gone.contains(super::MODEL_ROUTE_UNUSABLE_MARK) && gone.contains("gone/model"), "{gone}");
+        assert!(is_spawn_gate_refusal(&SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }.turn_error()));
+    }
+}
 
 /// The `linked` of a no-binding refusal for `provider`, following the
 /// binding lookup: the agent's own links, or its template's (`""` for none)

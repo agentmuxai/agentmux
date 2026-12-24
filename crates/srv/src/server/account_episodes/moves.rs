@@ -202,7 +202,12 @@ pub(super) fn move_agents(state: &AppState, req: &IdentityAccountMoveAgentsReq) 
             .map(|b| AccountEpisodeAgent { block_id: b.oid.clone(), agent_id: agent_id.clone(), agent_name: super::agent_name(&state.mstore, b) })
             .collect();
         // The one door the composer and agents use: an agent in a turn is queued, not left.
-        match super::switch::switch_to(state, "operator", &agent_id, to, &provider, &same_provider, super::switch::AccountSwitchWhen::AfterTurn) {
+        let outcome = super::switch::switch_to(state, "operator", &agent_id, to, &provider, &same_provider, super::switch::AccountSwitchWhen::AfterTurn);
+        // Someone asked for this account: a route a moved agent still waits for is not put over it.
+        if outcome.is_ok() {
+            crate::backend::model_gateway::pending_route::forget_for_account(&state.mstore, &agent_id, &provider);
+        }
+        match outcome {
             Ok(r) if matches!(r.status, super::switch::AccountSwitchStatus::Queued | super::switch::AccountSwitchStatus::Preparing) => result.busy.extend(agents),
             Ok(r) if r.failed.is_empty() => result.moved.extend(agents),
             // Linked, but some panes didn't restart. The failures don't say which pane, and the

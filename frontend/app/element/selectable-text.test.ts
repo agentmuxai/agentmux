@@ -76,10 +76,16 @@ describe("the agent pane's cards, panels and banners", () => {
         ".fork-provider-fallback-banner",
         ".agent-model-undone",
         ".btw-overlay",
+        ".agent-picker",
+        ".agent-picker-empty",
     ];
 
     it.each(CARDS)("%s is selectable", (card) => {
         expect(roots).toContain(card);
+    });
+
+    it("keeps a New agent card's words selectable although the card is a button", () => {
+        expect(ownDeclarations(rule(css, '.agent-picker .agent-card[role="button"]'))).toMatch(/user-select:\s*text/);
     });
 
     it("uses the shared mixin and is loaded by the pane's stylesheet", () => {
@@ -102,12 +108,20 @@ describe("the agent pane's cards, panels and banners", () => {
             "view/agent/styles/_fork-provider-fallback-banner.scss",
             "view/agent/styles/_model-undone.scss",
             "view/agent/styles/_btw.scss",
+            "view/agent/styles/_picker.scss",
+            "view/agent/styles/_control-bar.scss",
         ]
             .map(read)
             .join("\n");
         for (const card of CARDS) {
             expect(sheets, card).toContain(card);
         }
+    });
+});
+
+describe("a chip's hidden description", () => {
+    it("is not copied by a drag across the card that carries the chip", () => {
+        expect(ownDeclarations(rule(read("element/ui/tag.scss"), ".ui-tag-sr {"))).toMatch(/user-select:\s*none/);
     });
 });
 

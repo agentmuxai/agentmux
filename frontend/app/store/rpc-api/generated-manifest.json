@@ -2515,6 +2515,12 @@
         {
             "command": "notifications.notice_set",
             "method": "NotificationsNoticeSetCommand"
+        },
+        {
+            "command": "vault.deepseek_key",
+            "method": "VaultDeepSeekKeyCommand",
+            "dataType": "{ op: \"save\" | \"decline\" | \"request\"; key?: string; request_id?: string }",
+            "returns": "import(\"@/app/view/vault/vault-store\").DeepSeekKeyAnswer"
         }
     ]
 }
