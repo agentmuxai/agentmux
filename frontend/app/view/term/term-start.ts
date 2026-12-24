@@ -18,7 +18,13 @@ export class TermStartWatch {
 
     constructor(public report: (problem: TermStartProblem | null) => void = () => {}) {}
 
-    async run(request: () => Promise<unknown>): Promise<void> {
+    /** A `passive` request leaves an ended shell ended, so it doesn't take over from one still waiting for its
+     *  answer: that one's failure would go unheard. */
+    async run(request: () => Promise<unknown>, passive = false): Promise<void> {
+        if (passive && this.timer != null) {
+            await request();
+            return;
+        }
         this.stop();
         const mine = this.latest;
         this.timer = setTimeout(() => this.say({ kind: "slow" }), TERM_START_SLOW_MS);

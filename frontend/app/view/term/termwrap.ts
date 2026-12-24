@@ -1129,14 +1129,14 @@ export class TermWrap {
         const tabId = atoms.staticTabId();
         const rtOpts: RuntimeOpts = { termsize: { rows: this.terminal.rows, cols: this.terminal.cols } };
         try {
-            await this.startWatch.run(() =>
+            const send = () =>
                 RpcApi.ControllerResyncCommand(TabRpcClient, {
                     tabid: tabId,
                     blockid: this.blockId,
                     rtopts: rtOpts,
                     ...opts,
-                })
-            );
+                });
+            await this.startWatch.run(send, opts?.norespawn);
         } catch (e) {
             console.log(`error controller resync (${reason})`, this.blockId, e);
         }

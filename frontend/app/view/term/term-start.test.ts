@@ -75,6 +75,22 @@ describe("a terminal that doesn't start", () => {
         expect(last()).toMatchObject({ kind: "failed" });
     });
 
+    it("still says why a start failed when a reconnect was sent while it was waiting", async () => {
+        const term = aTerminal(report);
+        const start = aRequest();
+        const reconnect = aRequest();
+        resyncRpc.mockReturnValueOnce(start.reply).mockReturnValueOnce(reconnect.reply);
+        const first = term.resyncController("init");
+        const second = term.resyncController("page reconnected", { norespawn: true });
+
+        start.fail(new Error("failed to spawn command: no such file"));
+        await first;
+        reconnect.fail(new Error("resync_controller: controller already exited (respawn suppressed)"));
+        await second;
+
+        expect(last()).toEqual({ kind: "failed", message: "failed to spawn command: no such file" });
+    });
+
     it("clears a failure when the header's restart works", async () => {
         const term = aTerminal(report);
         resyncRpc.mockRejectedValueOnce(new Error("failed to spawn command: no such file"));
