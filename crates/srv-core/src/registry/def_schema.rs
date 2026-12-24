@@ -87,7 +87,7 @@ pub struct FormerSlug {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AgentSeat {
     #[serde(default)]
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     /// Shown after the role, e.g. "product".
     #[serde(default, skip_serializing_if = "Option::is_none")]

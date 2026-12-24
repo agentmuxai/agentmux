@@ -37,12 +37,12 @@ fn slot() -> MutexGuard<'static, BTreeMap<String, String>> {
     S.get_or_init(|| Mutex::new(if cfg!(test) { BTreeMap::new() } else { read_file(&path()) })).lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The agents whose seat is leader, as route ids, sorted by name.
+/// The agents whose seat is leader or foreman, as route ids, sorted by name.
 pub(super) fn leader_ids(state: &AppState) -> Vec<String> {
     let defs = state.mstore.agent_def_list().unwrap_or_default();
     let mut leaders: Vec<(String, String)> = defs
         .iter()
-        .filter(|d| state.mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == "leader"))
+        .filter(|d| state.mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::FOREMAN_ROLE))
         .map(|d| (d.name.to_lowercase(), d.slug.clone()))
         .filter(|(_, slug)| crate::backend::reactive::sanitize::validate_agent_id(slug))
         .collect();
