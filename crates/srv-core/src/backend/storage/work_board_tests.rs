@@ -73,6 +73,55 @@ fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
 }
 
 #[test]
+fn a_matching_read_filters_before_it_cuts() {
+    let (s, _d) = store();
+    for (id, at) in [("old", 1000), ("new-1", 5000), ("new-2", 6000), ("new-3", 7000)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>, limit: usize| -> Vec<String> {
+        s.work_board_match(&wanted, 0, limit, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = TaskMatch { updated_at_most: Some(2000), ..Default::default() };
+    assert_eq!(ids(idle, 1), ["old"], "newer tasks do not use up the limit");
+    assert_eq!(ids(TaskMatch::default(), 2), ["new-3", "new-2"]);
+    assert!(ids(TaskMatch { state: "claimed", ..Default::default() }, 10).is_empty());
+    assert_eq!(claim(&s, "masty", "uid-m").unwrap().id, "old");
+    assert_eq!(ids(TaskMatch { claimed_by: "masty", state: "claimed", ..Default::default() }, 1), ["old"]);
+}
+
+#[test]
+fn an_idle_read_with_more_matches_than_its_limit_keeps_the_longest_untouched() {
+    let (s, _d) = store();
+    for n in 0..250i64 {
+        s.work_queue_enqueue(&item(&format!("t{n:03}"), 1000 + n)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>| -> Vec<String> {
+        s.work_board_match(&wanted, 0, 200, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = ids(TaskMatch { updated_at_most: Some(2000), ..Default::default() });
+    assert_eq!((idle.len(), idle[0].as_str(), idle[199].as_str()), (200, "t000", "t199"));
+    // Without an idle filter the order stays newest first.
+    let newest = ids(TaskMatch::default());
+    assert_eq!((newest[0].as_str(), newest[199].as_str()), ("t249", "t050"));
+}
+
+#[test]
+fn an_idle_read_pages_from_the_last_task_seen() {
+    let (s, _d) = store();
+    // Three of them changed in the same millisecond.
+    for (id, at) in [("a", 1000), ("b", 1100), ("c", 1100), ("d", 1100), ("e", 1200)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let page = |after: Option<(i64, &str)>| -> Vec<String> {
+        let wanted = TaskMatch { updated_at_most: Some(2000), after, ..Default::default() };
+        s.work_board_match(&wanted, 0, 2, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    assert_eq!(page(None), ["a", "b"]);
+    assert_eq!(page(Some((1100, "b"))), ["c", "d"]);
+    assert_eq!(page(Some((1100, "d"))), ["e"]);
+}
+
+#[test]
 fn cards_get_increasing_numbers_and_older_tasks_get_one_when_listed() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("a", 1000)).unwrap();
@@ -467,6 +516,37 @@ fn taking_a_task_back_reopens_it_without_counting_the_attempt_and_fences_the_old
     assert_eq!(held.id, "f");
     let kept = s.work_take_back("f", None, "r", 4000).unwrap().unwrap();
     assert_eq!((kept.target_agent.as_str(), kept.state.as_str()), ("Loap-3", work_state::OPEN));
+}
+
+#[test]
+fn a_blocked_task_can_be_completed_or_released_by_its_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("c", 1000)).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    let cc = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert!(s.work_ask("c", "Loap-3", "uid-l", cc.attempts, 1500).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::BLOCKED);
+    assert!(s.work_queue_complete("c", "Loap-3", "uid-l", cc.attempts, "done", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::DONE);
+
+    s.work_queue_enqueue(&item("r", 1000)).unwrap();
+    s.work_card_create("r", &NewCard::default(), 1000).unwrap();
+    let cr = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!(cr.id, "r");
+    s.work_ask("r", "Loap-3", "uid-l", cr.attempts, 1500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 1600).unwrap();
+    assert!(s.work_queue_release("r", "Loap-3", "uid-l", cr.attempts, "back", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "release clears the open question");
+
+    // And a hand-back from blocked clears it too, giving the attempt back.
+    let cr2 = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!((cr2.id.as_str(), cr2.attempts), ("r", cr.attempts + 1));
+    s.work_ask("r", "Loap-3", "uid-l", cr2.attempts, 2500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 2600).unwrap();
+    assert!(s.work_queue_hand_back("r", "Loap-3", "uid-l", cr2.attempts, "outside my seat", 3000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "hand-back clears the open question");
 }
 
 #[test]

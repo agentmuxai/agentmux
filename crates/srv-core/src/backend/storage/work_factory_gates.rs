@@ -319,7 +319,8 @@ impl Store {
         if fresh > 0 {
             return Ok(None);
         }
-        Ok(first_use(&text)?)
+        // Nothing was written, so a row has this quote. None found is an error, never a free quote.
+        Ok(Some(first_use(&text)?.ok_or(StoreError::NotFound)?))
     }
 
     /// Return a task's gate to `waiting`. Whether there was a mark to clear.

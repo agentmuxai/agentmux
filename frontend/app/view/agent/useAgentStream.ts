@@ -52,6 +52,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { createPaneFlushQueue, paneCursorHold, releaseCursorWhenShown } from "./stream-flush-rate";
 import { createPaneInbox } from "./stream-inbox";
+import { renameOwnSend } from "./offline/own-send";
 import { createRekeyAccepted } from "./rekey-accepted";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { CATCH_UP_META_KEY, clearCatchUpRequest, parseCatchUpRequest } from "./catch-up-request";
@@ -339,7 +340,7 @@ export function useAgentStream({
             recordId: (record, at) =>
                 parseHistoryLines([record], outputFormat, agentName, undefined, { idFirstLine: at.line, idGen: at.gen })
                     .nodes.find((n) => n.type === "user_message")?.id,
-            rekey: (from, to) => batch(() => model.dispatchDoc({ type: "RekeyNode", from, to })).length > 0,
+            rekey: (from, to) => renameOwnSend(blockId, from, to, batch(() => model.dispatchDoc({ type: "RekeyNode", from, to })).length > 0),
             isQueued: (id) => queue.pendingNewNodes().some((n) => n.id === id),
             onRekeyed: addNodeId,
             nextFrame: (run) => requestAnimationFrame(run),

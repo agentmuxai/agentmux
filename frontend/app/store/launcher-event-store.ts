@@ -45,6 +45,7 @@ import {
     LauncherEventCommand,
     LauncherEventReducerEvent,
     LauncherEventState,
+    RECENT_CLOSE_MS,
 } from "./launcher-event/types";
 import { recordDispatch } from "./command-source";
 
@@ -60,6 +61,18 @@ let state: LauncherEventState = initialState();
 // Same event stream, different label filter: `isFloatingPaneLabel`.
 
 let floatingPanes: Map<string, FloatingPaneEntry> = new Map();
+/** When each floater closed: a snapshot taken while the host tears one down must not bring it back. */
+const closedFloaters = new Map<string, number>();
+
+const closedJustNow = (label: string): boolean => Date.now() - (closedFloaters.get(label) ?? -Infinity) < RECENT_CLOSE_MS;
+
+function dropFloater(label: string): boolean {
+    if (!floatingPanes.has(label)) return false;
+    floatingPanes = new Map(floatingPanes);
+    floatingPanes.delete(label);
+    closedFloaters.set(label, Date.now());
+    return true;
+}
 
 function handleFloatingPaneEvent(evt: { event: string; label?: unknown; window_id?: unknown }): boolean {
     const label = String(evt.label ?? "");
@@ -68,33 +81,28 @@ function handleFloatingPaneEvent(evt: { event: string; label?: unknown; window_i
     switch (evt.event) {
         case "window_opened":
         case "window_instance_assigned": {
+            closedFloaters.delete(label);
             if (floatingPanes.has(label)) return false;
             floatingPanes = new Map(floatingPanes);
             floatingPanes.set(label, { label, windowId: null });
             return true;
         }
         case "window_closed":
-        case "window_instance_released": {
-            if (!floatingPanes.has(label)) return false;
-            floatingPanes = new Map(floatingPanes);
-            floatingPanes.delete(label);
-            return true;
-        }
+        case "window_instance_released":
+            return dropFloater(label);
         case "backend_window_id_registered": {
             const windowId = typeof evt.window_id === "string" ? evt.window_id : null;
             const existing = floatingPanes.get(label);
-            if (existing?.windowId === windowId) return false;
+            if (existing?.windowId === windowId || (!existing && closedJustNow(label))) return false;
             floatingPanes = new Map(floatingPanes);
             // Ensure an entry exists even if window_opened was missed.
             floatingPanes.set(label, { label, windowId });
             return true;
         }
         case "backend_window_id_unregistered": {
-            const existing = floatingPanes.get(label);
-            if (!existing || existing.windowId === null) return false;
-            floatingPanes = new Map(floatingPanes);
-            floatingPanes.set(label, { label, windowId: null });
-            return true;
+            // Given up only on the way out, as for a window (see the reducer).
+            if (!floatingPanes.get(label)?.windowId) return false;
+            return dropFloater(label);
         }
         default:
             return false;
@@ -219,7 +227,7 @@ export function reconcileKnownEntriesFromSnapshot(
     // Wholesale replace the floating panes map with the fresh snapshot.
     const nextFloating = new Map<string, FloatingPaneEntry>();
     for (const e of entries) {
-        if (isFloatingPaneLabel(e.label)) {
+        if (isFloatingPaneLabel(e.label) && (floatingPanes.has(e.label) || !closedJustNow(e.label))) {
             nextFloating.set(e.label, { label: e.label, windowId: e.windowId });
         }
     }

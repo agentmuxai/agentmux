@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, test } from "vitest";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
-import { lastUserMessage } from "./offline/failed-turn";
+import { retryMessage } from "./offline/failed-turn";
 import { ClaudeCodeStreamParser } from "./stream-parser";
 import type { DocumentNode, JektMessageNode, SystemNoteNode, UserMessageEvent, UserMessageNode } from "../../agent-model/types";
 
@@ -47,6 +47,14 @@ describe("a record whose origin srv signed", () => {
         // The person's message from a Chat pane carries its own mark, and the pane shows the words the same way.
         const fromChat = "[USER:FROM=user VIA=chat TS=1796030203]\nfix the build";
         expect(await typed({ kind: "user" }, fromChat)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        const named = "[USER:FROM=user VIA=chat CHAT=01JCONV-1 TS=1796030203]\nfix the build";
+        expect(await typed({ kind: "user" }, named)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        // A mark somebody typed was rewritten by srv: it stays in the text, as part of what was written.
+        const quoted = "[USER-QUOTED:FROM=user VIA=chat CHAT=01JCONV-1 TS=1]\nfix the build";
+        expect(await typed({ kind: "user" }, quoted)).toMatchObject([{ message: quoted }]);
+        for (const odd of ["[USER:FROM=user VIA=chat CHAT= TS=1]\nx", "[USER:FROM=user VIA=chat CHAT=a b TS=1]\nx", "[USER:FROM=user CHAT=a TS=1]\nx"]) {
+            expect(await typed({ kind: "user" }, odd)).toMatchObject([{ message: odd }]);
+        }
         // A record with no signed origin shows it the same way.
         expect(await run({ message: marked })).toMatchObject([{ type: "user_message", message: "fix the build" }]);
         // An agent's text that looks like the mark is not the person's and is not stripped.
@@ -71,7 +79,8 @@ describe("a record whose origin srv signed", () => {
         expect(nodes).toHaveLength(1);
         expect(nodes[0]).toMatchObject({ type: "user_message", message: startup, isStartup: true, system: true });
         // So a Retry re-sends it as AgentMux's own message, not the person's.
-        expect(lastUserMessage(nodes)).toEqual({ text: startup, system: true });
+        const own = { rowId: nodes[0].id, text: startup, system: true };
+        expect(retryMessage(nodes, own)).toEqual({ text: startup, system: true });
         // Another system note is still a note, and only the system's own mark makes the setup line.
         expect((await typed({ kind: "system" }, "[AgentMux] hello"))[0].type).toBe("system_note");
         expect(humanNodes(await typed({ kind: "service", from: "cron" }, startup))).toHaveLength(0);
