@@ -32,7 +32,7 @@ interface TabSwitchCoverState {
     target: string | null;
     /** Bumped on every switch, so a settled wait from an older one cannot lift a newer cover. */
     gen: number;
-    /** The wait also lasts while a pane is covered because it is being shown again (`paneShowsHeld`). */
+    /** The wait also lasts while a pane is covered because it is being shown again (`holdPaneShow`). */
     waitShows?: boolean;
 }
 

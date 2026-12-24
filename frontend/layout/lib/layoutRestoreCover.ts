@@ -7,7 +7,7 @@
  * it come back and redraw (an agent's transcript hides while it catches up, a browser pane's page is put back), and
  * the cover fades once when they have settled (workspace.tsx), so no pane is seen doing that by itself.
  *
- * Maximizing, closing the maximized pane and minimizing it are not covered.
+ * Maximizing, closing the maximized pane and minimizing it are not covered, nor is a new pane ending the maximize.
  */
 
 import { atoms } from "@/app/store/global";

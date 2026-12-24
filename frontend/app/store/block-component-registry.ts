@@ -8,7 +8,6 @@ import { takeFloatRequest } from "./float-modifier";
 import { recordBlockOpened } from "./shortcuts-recent";
 import { createSignal, type Accessor } from "solid-js";
 import { getLayoutModelForStaticTab } from "@/layout/index";
-import { unmaximizeToShow } from "@/layout/lib/layoutRestoreCover";
 import { cleanupBlockAtomCache } from "./block-atom-cache";
 import { createBlock } from "./block-layout-actions";
 import { blockComponentModelMap } from "./block-component-models";
@@ -192,7 +191,8 @@ async function createVisibleBlock(def: BlockDef): Promise<string> {
     const model = getLayoutModelForStaticTab();
     const magnified = model?.magnifiedNodeId;
     const blockId = await createBlock(def);
-    if (magnified && model.magnifiedNodeId === magnified) unmaximizeToShow(model, magnified);
+    // No cover over the tab: this is not a restore, and the new pane shows its own loading.
+    if (magnified && model.magnifiedNodeId === magnified) model.magnifyNodeToggle(magnified, true, false);
     return blockId;
 }
 
