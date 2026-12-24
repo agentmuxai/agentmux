@@ -60,6 +60,62 @@ function createWaitingWatch(read: () => Promise<void>, anyWaiting: () => boolean
     return { sync, stop };
 }
 
+/** The code on screen: its countdown, the reading that goes on while it is good, and when it leaves. */
+function createShownCode(now: () => number) {
+    const [code, setCode] = createSignal<AwayCode | null>(null);
+    // Milliseconds left on the code on screen; ticks each second.
+    const [left, setLeft] = createSignal(0);
+    let tick: ReturnType<typeof setInterval> | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    // The browsers listed when the code was made; null when no list had been read yet.
+    let listedBefore: Set<string> | null = null;
+
+    const stopTimers = () => {
+        if (expiry !== undefined) clearTimeout(expiry);
+        if (watch !== undefined) clearInterval(watch);
+        if (tick !== undefined) clearInterval(tick);
+        expiry = watch = tick = undefined;
+    };
+
+    /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
+    const clear = () => {
+        stopTimers();
+        setCode(null);
+    };
+
+    /** Shows `next` until its time is up, reading the list with `read` meanwhile. `before` is what was listed when it was made. */
+    const show = (next: AwayCode, before: AwayPairingInfo[] | null, read: () => void) => {
+        stopTimers();
+        listedBefore = before && new Set(before.map((p) => p.pairing_id));
+        setCode(next);
+        setLeft(Math.max(0, next.expiresAt - now()));
+        tick = setInterval(() => setLeft(Math.max(0, next.expiresAt - now())), 1000);
+        expiry = setTimeout(() => {
+            clear();
+            read();
+        }, Math.max(0, next.expiresAt - now()));
+        watch = setInterval(read, WATCH_MS);
+    };
+
+    /**
+     * A browser listed that was not there when the code was made has used the code, which works once: it leaves the screen.
+     * The list is still read as often until the code's time would have been up, for the check code to appear.
+     */
+    const dropIfUsed = (listed: AwayPairingInfo[]) => {
+        if (!code()) return;
+        if (listedBefore === null) {
+            listedBefore = new Set(listed.map((p) => p.pairing_id));
+        } else if (listed.some((p) => !listedBefore!.has(p.pairing_id))) {
+            if (tick !== undefined) clearInterval(tick);
+            tick = undefined;
+            setCode(null);
+        }
+    };
+
+    return { code, left, show, clear, stopTimers, dropIfUsed };
+}
+
 /** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
 function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>) {
     const act = async (call: () => Promise<unknown>): Promise<void> => {
@@ -90,33 +146,21 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
 export function createAwayPanel(allowed: () => boolean, now: () => number = Date.now) {
-    const [code, setCode] = createSignal<AwayCode | null>(null);
+    const onScreen = createShownCode(now);
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
     const [error, setError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
-    // Milliseconds left on the code on screen; ticks each second.
-    const [left, setLeft] = createSignal(0);
-    let tick: ReturnType<typeof setInterval> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let watch: ReturnType<typeof setInterval> | undefined;
     // The slower read while a pairing is live, apart from the code's own timers, so a new code does not end it. Confirmed ones
     // count too: the browser can end its pairing, and the list should stop showing it.
     const waiting = createWaitingWatch(
         () => refresh(),
         () => allowed() && pairings().some((p) => !p.revoked && !p.ended_here),
     );
-
-    const stopTimers = () => {
-        if (expiry !== undefined) clearTimeout(expiry);
-        if (watch !== undefined) clearInterval(watch);
-        if (tick !== undefined) clearInterval(tick);
-        expiry = watch = tick = undefined;
-    };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
     onCleanup(() => {
         generation++;
-        stopTimers();
+        onScreen.stopTimers();
         waiting.stop();
     });
 
@@ -124,24 +168,6 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     // before a Disconnect cannot put the browser back.
     let asked = 0;
     let shown = 0;
-
-    // The browsers listed when the code on screen was made; null when no list had been read yet.
-    let listedBefore: Set<string> | null = null;
-
-    /**
-     * A browser listed that was not there when the code was made has used the code, which works once: it leaves the screen.
-     * The list is still read as often until the code's time would have been up, for the check code to appear.
-     */
-    const dropUsedCode = (listed: AwayPairingInfo[]) => {
-        if (!code()) return;
-        if (listedBefore === null) {
-            listedBefore = new Set(listed.map((p) => p.pairing_id));
-        } else if (listed.some((p) => !listedBefore!.has(p.pairing_id))) {
-            if (tick !== undefined) clearInterval(tick);
-            tick = undefined;
-            setCode(null);
-        }
-    };
 
     /** Reads the browsers paired from this computer. A failure is shown while the setting is on; the list stays as it was. */
     const refresh = async (): Promise<void> => {
@@ -155,17 +181,11 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             shown = mine;
             const listed = out.pairings.filter((p) => !p.revoked);
             setPairings(listed);
-            dropUsedCode(listed);
+            onScreen.dropIfUsed(listed);
             waiting.sync();
         } catch (e) {
             if (!stale() && allowed()) setError(refusalText(e));
         }
-    };
-
-    /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
-    const clearCode = () => {
-        stopTimers();
-        setCode(null);
     };
 
     /** "Pair a browser": asks for a code and shows it until its time is up. */
@@ -178,16 +198,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             const out = await RpcApi.AwayOfferCommand(TabRpcClient);
             // Turned off, or the panel closed, while the code was being made: nothing is shown and no timer starts.
             if (started !== generation) return;
-            stopTimers();
-            listedBefore = shown > 0 ? new Set(pairings().map((p) => p.pairing_id)) : null;
-            setCode({ code: out.code, expiresAt: out.expires_at });
-            setLeft(Math.max(0, out.expires_at - now()));
-            tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
-            expiry = setTimeout(() => {
-                clearCode();
-                void refresh();
-            }, Math.max(0, out.expires_at - now()));
-            watch = setInterval(() => void refresh(), WATCH_MS);
+            onScreen.show({ code: out.code, expiresAt: out.expires_at }, shown > 0 ? pairings() : null, () => void refresh());
         } catch (e) {
             if (started === generation) setError(refusalText(e));
         } finally {
@@ -200,12 +211,12 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     /** AgentMux Away is off: no code and no polling. The paired browsers stay listed, to be disconnected. */
     const turnedOff = () => {
         generation++;
-        clearCode();
+        onScreen.clear();
         waiting.stop();
         setError(null);
     };
 
-    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
+    return { code: onScreen.code, left: onScreen.left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
 }
 
 /** What `createAwayPanel` returns. */
