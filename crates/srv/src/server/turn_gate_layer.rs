@@ -44,6 +44,7 @@ pub(crate) fn start(state: &AppState) {
             runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    let _ = tokio::task::spawn_blocking(|| turn_gate::expire_marks(agentmux_common::time::now_ms_u64())).await;
                     let store = store.clone();
                     let _ = tokio::task::spawn_blocking(move || crate::backend::leader_waiting::tick(&store)).await;
                 }

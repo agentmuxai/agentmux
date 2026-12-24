@@ -159,17 +159,6 @@ fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
 }
 
 #[test]
-fn a_mark_nobody_lifted_is_dropped_after_a_month() {
-    let mut marks = Marks::default();
-    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new(), earlier: Vec::new() };
-    marks.set("old", at(1));
-    marks.set("recent", at(KEEP_MS));
-    marks.set("new", at(KEEP_MS + 5));
-    assert!(!marks.held.contains_key("old"));
-    assert!(marks.held.contains_key("recent") && marks.held.contains_key("new"));
-}
-
-#[test]
 fn a_route_that_serves_several_actions_is_told_by_its_body() {
     let call = |path: &str, body: &str| classify_call("POST", path, body.as_bytes());
     assert_eq!(call("/agentmux/work/act", r#"{"action":"reassign","id":"1"}"#), Row::Gated("Tasks.reassign"));
@@ -274,4 +263,50 @@ fn an_allow_of_an_own_tool_covers_the_same_question_asked_twice_and_not_another_
     assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 30), "the hook the settings and the command line both name");
     assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 31), "and a third question in the same moment");
     assert!(check_harness(GateMode::Enforce, block, "Bash", "d-2", "Bash command=pwd", 32), "another call is not covered");
+}
+
+/// The blocks of `marks` that hold a mark, in order.
+fn held_in(marks: &Marks) -> Vec<&str> {
+    let mut blocks: Vec<&str> = marks.held.keys().map(String::as_str).collect();
+    blocks.sort_unstable();
+    blocks
+}
+
+fn marked_at(marks: &mut Marks, block: &str, msg: &str, at_ms: u64, root: &str) {
+    marks.set(block, Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: msg.into(), at_ms, root: root.into(), earlier: Vec::new() });
+}
+
+// On a `Marks` of their own: ending the shared marks by time would end other tests' too.
+#[test]
+fn a_mark_ends_a_day_after_the_last_message_that_holds_it() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "one", "m-1", 1_000, "");
+    assert!(marks.expire(1_000 + EXPIRE_MS - 1).0.is_empty());
+    marks.hold("one", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-2".into() }, 5_000);
+    assert!(marks.expire(1_000 + EXPIRE_MS).0.is_empty(), "a later message starts its day again");
+    assert_eq!(marks.expire(5_000 + EXPIRE_MS).0, vec!["one".to_string()]);
+    assert!(held_in(&marks).is_empty());
+}
+
+#[test]
+fn a_carried_mark_ends_with_its_root_and_a_later_mark_stays() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "root", "m-1", 1_000, "");
+    marked_at(&mut marks, "carried", "m-2", 9_000, "root");
+    marked_at(&mut marks, "fresh", "m-3", 9_000, "");
+    assert_eq!(marks.expire(1_000 + EXPIRE_MS).0.len(), 2);
+    assert_eq!(held_in(&marks), vec!["fresh"]);
+}
+
+#[test]
+fn an_old_mark_read_back_after_a_restart_still_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("marks.json");
+    let mut before = Marks::default();
+    before.open(file.clone());
+    before.set("one", Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: "m-1".into(), at_ms: 1_000, root: String::new(), earlier: Vec::new() }).unwrap().write();
+    let mut after = Marks::default();
+    after.open(file);
+    assert_eq!(held_in(&after), vec!["one"], "a restart alone lifts nothing");
+    assert_eq!(after.expire(1_000 + EXPIRE_MS).0, vec!["one".to_string()]);
 }

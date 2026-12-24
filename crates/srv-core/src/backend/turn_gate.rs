@@ -6,7 +6,8 @@
 //! refused by AgentMux, whatever the agent was told or decided.
 //!
 //! - **The mark** is set where the message is delivered, by the decision that renders the marker, and lifted by the person's own
-//!   input in the agent's pane ([`person_spoke`]). It is kept with the agent's block and survives a restart of AgentMux.
+//!   input in the agent's pane ([`person_spoke`]). It is kept with the agent's block and survives a restart of AgentMux. It also
+//!   ends a day after the last message that holds it ([`expire_marks`]), and a carried mark ends with its root.
 //! - **The calls** are the rows of [`ROWS`]: one table, by method and route. A call that is on no row is free.
 //! - **The mode** is the setting `turn_gate`: `off`, `shadow` (the default: the gate only counts what it would refuse) or `enforce`.
 
@@ -96,9 +97,9 @@ impl Mark {
     }
 }
 
-/// How long a mark is kept with nobody to lift it: an agent that was deleted, or whose pane the person never opened, does not keep an
-/// entry in the file for ever.
-const KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// How long a mark stands after the last message that holds it, with nobody to lift it: a mark that never ends marks every agent
+/// it was carried to for good, and then says nothing.
+pub const EXPIRE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The marks, by the agent's block.
 #[derive(Default)]
@@ -136,8 +137,6 @@ impl Snapshot {
 
 impl Marks {
     fn set(&mut self, block_id: &str, mut mark: Mark) -> Option<Snapshot> {
-        let now = mark.at_ms;
-        self.held.retain(|_, held| now.saturating_sub(held.at_ms) < KEEP_MS);
         // The newest message names the mark; the ones that held it before still do.
         if let Some(old) = self.held.get(block_id) {
             for holder in old.earlier.iter().cloned().chain(std::iter::once(old.named())) {
@@ -168,10 +167,29 @@ impl Marks {
         (was, if was { self.snapshot() } else { None })
     }
 
-    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named.
-    fn hold(&mut self, block_id: &str, holder: Holder) -> Option<Snapshot> {
-        self.held.get_mut(block_id)?.hold(holder);
+    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named; the mark's day runs
+    /// again from it.
+    fn hold(&mut self, block_id: &str, holder: Holder, at_ms: u64) -> Option<Snapshot> {
+        let mark = self.held.get_mut(block_id)?;
+        mark.hold(holder);
+        mark.at_ms = mark.at_ms.max(at_ms);
         self.snapshot()
+    }
+
+    /// Remove the marks whose day is over at `now_ms`, and the ones carried from them. The blocks that lost one.
+    fn expire(&mut self, now_ms: u64) -> (Vec<String>, Option<Snapshot>) {
+        let over = |mark: &Mark| now_ms.saturating_sub(mark.at_ms) >= EXPIRE_MS;
+        let gone: Vec<String> = self
+            .held
+            .iter()
+            .filter(|(_, m)| over(m) || self.held.get(&m.root).is_some_and(over))
+            .map(|(block, _)| block.clone())
+            .collect();
+        for block in &gone {
+            self.held.remove(block);
+        }
+        let snapshot = if gone.is_empty() { None } else { self.snapshot() };
+        (gone, snapshot)
     }
 
     /// The message `msg_id` was confirmed: it holds the mark on `block_id` no more. Whether that lifted the mark (no other
@@ -233,7 +251,7 @@ pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms
     }
     if mark_of(block_id).is_some() {
         let holder = Holder { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string() };
-        if let Some(snapshot) = with_marks(|marks| marks.hold(block_id, holder)) {
+        if let Some(snapshot) = with_marks(|marks| marks.hold(block_id, holder, at_ms)) {
             snapshot.write();
         }
         return;
@@ -301,6 +319,21 @@ pub fn confirm_message(block_id: &str, msg_id: &str) -> bool {
         super::turn_gate_panel::announce(block_id);
     }
     lifted
+}
+
+/// End the marks whose day is over at `now_ms`, each with its panel and Allows. Not the person's answer: a message that waits
+/// on them still does. How many ended.
+pub fn expire_marks(now_ms: u64) -> usize {
+    let (gone, snapshot) = with_marks(|marks| marks.expire(now_ms));
+    if let Some(snapshot) = snapshot {
+        snapshot.write();
+    }
+    for block in &gone {
+        super::turn_gate_panel::forget(block);
+        super::turn_gate_send::forget(block);
+        tracing::info!(block_id = %block, "[gate] mark ended: a day with no message that holds it");
+    }
+    gone.len()
 }
 
 /// An input reached the agent in `block_id`: the person's own, typed in the agent's pane or sent to every pane from the Swarm, lifts
