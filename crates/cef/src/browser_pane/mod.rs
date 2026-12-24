@@ -7,6 +7,10 @@
 //! lifecycle now lives only in the host reducer (`HostState.browser_panes`).
 //! `RegisterResult` moved to `crate::reducer`.
 
+/// What a page with no background of its own is painted on, as in any browser. Left to the app's transparent default,
+/// its black text lands on a black pane.
+pub(crate) const PAGE_BASE_COLOR: u32 = 0xFFFF_FFFF;
+
 pub mod agent_input;
 pub mod auth;
 pub mod callbacks;

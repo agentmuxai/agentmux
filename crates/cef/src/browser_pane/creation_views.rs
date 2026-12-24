@@ -238,7 +238,7 @@ pub fn create_browser_pane_view(
 
     let settings = BrowserSettings {
         windowless_frame_rate: 60,
-        background_color: 0xFF000000, // opaque black baseline
+        background_color: crate::browser_pane::PAGE_BASE_COLOR,
         ..Default::default()
     };
 

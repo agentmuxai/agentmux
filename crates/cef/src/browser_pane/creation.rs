@@ -187,7 +187,7 @@ wrap_task! {
                 let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, false));
 
                 let url_cef = CefString::from(self.url.as_str());
-                let settings = BrowserSettings::default();
+                let settings = BrowserSettings { background_color: crate::browser_pane::PAGE_BASE_COLOR, ..Default::default() };
 
                 let parent_hwnd = sys::HWND(wrapper_hwnd as *mut _);
                 // CEF's browser fills the wrapper's entire client area — the
