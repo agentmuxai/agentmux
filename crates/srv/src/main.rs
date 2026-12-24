@@ -16,6 +16,7 @@ mod tray_helper;
 mod drone;
 mod messaging;
 mod open_cli;
+mod pack_cli;
 mod channel_import_cli;
 mod vault_key_cli;
 mod account_cli;

@@ -39,6 +39,9 @@ pub const JOB_TEMPLATE: Domain = Domain { prefix: b"agentmux-job-template-sig-v1
 /// A computer-use skill (docs/specs/SPEC_PACKS_2026_11_05.md §5): signed over `<publisher>.<id>`, its version and its content hash.
 pub const COMPUTER_USE_SKILL: Domain = Domain { prefix: b"agentmux-skill-sig-v1\0", sig_file: "skill.sig" };
 
+/// A pack (docs/specs/SPEC_PACK_FILE_2026_12_23.md §4): signed over its id, version and content hash.
+pub const PACK: Domain = Domain { prefix: b"agentmux-pack-sig-v1\0", sig_file: "pack.sig" };
+
 pub const SIG_FILE: &str = WIDGET.sig_file;
 
 #[derive(Debug, Deserialize)]

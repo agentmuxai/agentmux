@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "id": "acme.hq",
+  "name": "Panel",
+  "version": "1.0.0",
+  "permissions": [
+    "storage"
+  ],
+  "contributes": {
+    "panes": [
+      {
+        "name": "main",
+        "label": "Panel"
+      }
+    ]
+  }
+}

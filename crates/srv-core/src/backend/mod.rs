@@ -55,6 +55,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;

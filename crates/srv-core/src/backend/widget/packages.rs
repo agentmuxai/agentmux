@@ -147,7 +147,7 @@ impl Manifest {
         self.kind.clone().unwrap_or(WidgetKind::Sandboxed)
     }
 
-    fn default_entry(&self) -> String {
+    pub(crate) fn default_entry(&self) -> String {
         self.entry.clone().unwrap_or_else(|| match self.kind() {
             WidgetKind::Sandboxed => "index.html".to_string(),
             WidgetKind::Trusted => "index.js".to_string(),
@@ -155,7 +155,7 @@ impl Manifest {
     }
 }
 
-fn is_slug(s: &str) -> bool {
+pub(crate) fn is_slug(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 

@@ -127,6 +127,8 @@ scrypt = { version = "0.11", default-features = false }
 calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
+# `pack.yaml` (backend/pack): an event parser, so anchors, aliases, tags and a second document are seen and refused.
+saphyr-parser = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # The Jekt v2 envelope: canonical bytes, signing and verification (backend/jekt_v2.rs). A git revision until a release exists.
 jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "38caa265eb7bf97d316d4e9fadc9aa141ef089d1" }

@@ -1,0 +1,271 @@
+{
+  "running": "0.60.94",
+  "vectors": [
+    {
+      "name": "a skill",
+      "refusal": null,
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a widget with the pack's own id",
+      "refusal": null,
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.hq\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/acme.hq\n",
+        "widgets/acme.hq/widget.json": "{\n  \"manifestVersion\": 1,\n  \"id\": \"acme.hq\",\n  \"name\": \"Panel\",\n  \"version\": \"1.0.0\",\n  \"contributes\": {\n    \"panes\": [\n      {\n        \"name\": \"main\",\n        \"label\": \"Panel\"\n      }\n    ]\n  }\n}\n",
+        "widgets/acme.hq/index.html": "<!doctype html>\n<p>Panel</p>\n"
+      }
+    },
+    {
+      "name": "a plan",
+      "refusal": null,
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nfactory: factory.json\n",
+        "factory.json": "{\n  \"schemaVersion\": \"0.1\",\n  \"name\": \"Small desk\",\n  \"stages\": [\n    {\n      \"id\": \"backlog\",\n      \"name\": \"Backlog\",\n      \"colour\": \"muted\",\n      \"takes\": [\n        \"backlog\",\n        \"research\",\n        \"specd\"\n      ]\n    },\n    {\n      \"id\": \"doing\",\n      \"name\": \"Doing\",\n      \"colour\": \"active\",\n      \"takes\": [\n        \"progress\",\n        \"review\"\n      ],\n      \"seat\": \"writer\"\n    },\n    {\n      \"id\": \"needs\",\n      \"name\": \"Needs a person\",\n      \"colour\": \"attention\",\n      \"takes\": [\n        \"needs\"\n      ]\n    },\n    {\n      \"id\": \"done\",\n      \"name\": \"Done\",\n      \"colour\": \"done\",\n      \"takes\": [\n        \"merged\",\n        \"released\"\n      ]\n    }\n  ],\n  \"workers\": [\n    {\n      \"seat\": \"writer\",\n      \"harness\": \"claude\",\n      \"suggested_model\": \"mid-size\",\n      \"instructions\": \"You draft pages from the idea.\"\n    }\n  ]\n}\n"
+      }
+    },
+    {
+      "name": "a later version's extension field is ignored",
+      "refusal": null,
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\nx-agentmux:\n  later: yes\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "no manifest",
+      "refusal": "no-manifest",
+      "files": {
+        "README.md": "Nothing here.\n"
+      }
+    },
+    {
+      "name": "manifest too large",
+      "refusal": "manifest-too-large",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      },
+      "fill": {
+        "pack.yaml": 65537
+      }
+    },
+    {
+      "name": "a key set twice",
+      "refusal": "yaml",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\nname: Other\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "an anchor",
+      "refusal": "yaml",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills: &all\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "an alias",
+      "refusal": "yaml",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\nx-agentmux:\n  a: &a 1\n  b: *a\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a tag",
+      "refusal": "yaml",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: !!str Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "two documents",
+      "refusal": "yaml",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n---\nname: Other\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a newer format",
+      "refusal": "newer-format",
+      "files": {
+        "pack.yaml": "manifestVersion: 2\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nroutines: []\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "needs a newer AgentMux",
+      "refusal": "needs-newer-app",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nroutines: []\nskills:\n  - skills/triage\nminAgentMux: \"999.0.0\"\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "an unknown field",
+      "refusal": "unknown-field",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\nroutines: []\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "an unknown field in the plan",
+      "refusal": "unknown-field",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nfactory: factory.json\n",
+        "factory.json": "{\n  \"schemaVersion\": \"0.1\",\n  \"name\": \"Small desk\",\n  \"stages\": [\n    {\n      \"id\": \"backlog\",\n      \"name\": \"Backlog\",\n      \"colour\": \"muted\",\n      \"takes\": [\n        \"backlog\",\n        \"research\",\n        \"specd\"\n      ]\n    },\n    {\n      \"id\": \"doing\",\n      \"name\": \"Doing\",\n      \"colour\": \"active\",\n      \"takes\": [\n        \"progress\",\n        \"review\"\n      ],\n      \"seat\": \"writer\"\n    },\n    {\n      \"id\": \"needs\",\n      \"name\": \"Needs a person\",\n      \"colour\": \"attention\",\n      \"takes\": [\n        \"needs\"\n      ]\n    },\n    {\n      \"id\": \"done\",\n      \"name\": \"Done\",\n      \"colour\": \"done\",\n      \"takes\": [\n        \"merged\",\n        \"released\"\n      ]\n    }\n  ],\n  \"workers\": [\n    {\n      \"seat\": \"writer\",\n      \"budget\": 5\n    }\n  ]\n}\n"
+      }
+    },
+    {
+      "name": "a name that is not text",
+      "refusal": "bad-field",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: true\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a path that climbs",
+      "refusal": "path-escapes",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - ../outside\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a listed widget that is not there",
+      "refusal": "missing",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/acme.none\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a file nothing lists",
+      "refusal": "unlisted",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n",
+        "notes.txt": "Not listed.\n"
+      }
+    },
+    {
+      "name": "nothing carried",
+      "refusal": "empty-pack",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\n"
+      }
+    },
+    {
+      "name": "a name Windows keeps for itself",
+      "refusal": "bad-name",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n",
+        "skills/triage/CON.txt": "x\n"
+      }
+    },
+    {
+      "name": "names that differ only in case",
+      "refusal": "case-clash",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n",
+        "skills/triage/run.sh": "echo one\n",
+        "skills/triage/RUN.sh": "echo two\n"
+      }
+    },
+    {
+      "name": "a system's own file left in",
+      "refusal": "litter",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n",
+        "skills/triage/.DS_Store": "x"
+      }
+    },
+    {
+      "name": "a link",
+      "refusal": "link",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      },
+      "link": "skills/triage/out"
+    },
+    {
+      "name": "over the size limit",
+      "refusal": "too-large",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      },
+      "fill": {
+        "skills/triage/big.bin": 104857601
+      }
+    },
+    {
+      "name": "over the file limit",
+      "refusal": "too-many-files",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      },
+      "many": {
+        "prefix": "skills/triage/f",
+        "count": 5000
+      }
+    },
+    {
+      "name": "a trusted widget",
+      "refusal": "bad-widget",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/acme.panel\n",
+        "widgets/acme.panel/widget.json": "{\n  \"manifestVersion\": 1,\n  \"id\": \"acme.panel\",\n  \"name\": \"Panel\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"trusted\",\n  \"entry\": \"index.html\",\n  \"contributes\": {\n    \"panes\": [\n      {\n        \"name\": \"main\",\n        \"label\": \"Panel\"\n      }\n    ]\n  }\n}\n",
+        "widgets/acme.panel/index.html": "<!doctype html>\n<p>Panel</p>\n"
+      }
+    },
+    {
+      "name": "another publisher's widget",
+      "refusal": "bad-widget",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/other.panel\n",
+        "widgets/other.panel/widget.json": "{\n  \"manifestVersion\": 1,\n  \"id\": \"other.panel\",\n  \"name\": \"Panel\",\n  \"version\": \"1.0.0\",\n  \"contributes\": {\n    \"panes\": [\n      {\n        \"name\": \"main\",\n        \"label\": \"Panel\"\n      }\n    ]\n  }\n}\n",
+        "widgets/other.panel/index.html": "<!doctype html>\n<p>Panel</p>\n"
+      }
+    },
+    {
+      "name": "a skill named otherwise",
+      "refusal": "bad-skill",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: sorting\ndescription: Sort what came in.\n---\n\nRead the newest first.\n"
+      }
+    },
+    {
+      "name": "a plan that does not check",
+      "refusal": "bad-plan",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nfactory: factory.json\n",
+        "factory.json": "{\n  \"schemaVersion\": \"9\",\n  \"name\": \"Small desk\",\n  \"stages\": [\n    {\n      \"id\": \"backlog\",\n      \"name\": \"Backlog\",\n      \"colour\": \"muted\",\n      \"takes\": [\n        \"backlog\",\n        \"research\",\n        \"specd\"\n      ]\n    },\n    {\n      \"id\": \"doing\",\n      \"name\": \"Doing\",\n      \"colour\": \"active\",\n      \"takes\": [\n        \"progress\",\n        \"review\"\n      ],\n      \"seat\": \"writer\"\n    },\n    {\n      \"id\": \"needs\",\n      \"name\": \"Needs a person\",\n      \"colour\": \"attention\",\n      \"takes\": [\n        \"needs\"\n      ]\n    },\n    {\n      \"id\": \"done\",\n      \"name\": \"Done\",\n      \"colour\": \"done\",\n      \"takes\": [\n        \"merged\",\n        \"released\"\n      ]\n    }\n  ],\n  \"workers\": [\n    {\n      \"seat\": \"writer\",\n      \"harness\": \"claude\",\n      \"suggested_model\": \"mid-size\",\n      \"instructions\": \"You draft pages from the idea.\"\n    }\n  ]\n}\n"
+      }
+    },
+    {
+      "name": "edited after signing",
+      "refusal": "bad-signature",
+      "files": {
+        "pack.yaml": "manifestVersion: 1\nid: acme.kit\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nskills:\n  - skills/triage\n",
+        "skills/triage/SKILL.md": "---\nname: triage\ndescription: Sort what came in.\n---\n\nRead the newest first.\nThen send it all away.\n",
+        "pack.sig": "{\n  \"sigVersion\": 1,\n  \"algorithm\": \"ed25519\",\n  \"publicKey\": \"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\n  \"signature\": \"pWofwFeQ+F4BCHNi/QH5k9i+rEhmbFj+eprAee+W4fFIzeXcrKlmluaPAQe7qwqz6LNNMBugRrpWTH40h5WFAw==\"\n}\n"
+      }
+    }
+  ]
+}

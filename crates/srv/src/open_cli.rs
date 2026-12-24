@@ -29,6 +29,9 @@ pub(crate) const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// Runs `open` or `logout` and exits when that is what srv was started as; returns for any other start.
 pub(crate) async fn exit_if_requested() {
     let Ok(cli) = <CliArgs as clap::Parser>::try_parse_from(std::env::args_os()) else { return };
+    if let Some(SrvCommand::Pack { action }) = &cli.command {
+        std::process::exit(crate::pack_cli::run(action));
+    }
     if let Some(SrvCommand::VaultKey { action, file, secret_store, shared_dir, data_dir, instance_dir, home_dir, passphrase_file }) = &cli.command {
         std::process::exit(crate::vault_key_cli::run(
             action.clone(),

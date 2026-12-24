@@ -89,6 +89,20 @@ pub enum SecretStoreKind {
     File,
 }
 
+/// `agentmux-srv pack`: see `pack_cli`.
+#[derive(Subcommand, Debug)]
+pub enum PackAction {
+    /// Say what a pack folder holds, or what is wrong with it.
+    Check { folder: PathBuf },
+    /// Check a pack folder and write its pack.sig.
+    Sign {
+        folder: PathBuf,
+        /// A key file as `agentmux-widget keygen` writes it.
+        #[arg(long, value_name = "FILE")]
+        key: PathBuf,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum SrvCommand {
     /// Run pending data migrations and exit. Invoked by the launcher before
@@ -221,6 +235,11 @@ pub enum SrvCommand {
     /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then
     /// optionally `: why`. Run by `agentmux setup` on Linux to choose between the keychain and owner-only files.
     ProbeKeychain,
+    /// Check or sign a pack folder, for the person who makes one. No server is started and nothing is installed.
+    Pack {
+        #[command(subcommand)]
+        action: PackAction,
+    },
     /// Back up the Vault key to a `.vaultkey` file, or restore it from one. Run by `agentmux vault-key`; it
     /// runs as this program so the OS keychain item (macOS) is the one it is trusted for. No server is started.
     VaultKey {
