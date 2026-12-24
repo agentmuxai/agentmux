@@ -70,6 +70,14 @@ async fn a_tab_with_two_panes(state: &AppState, view: &str) -> (String, String, 
     (tab_id, ws_id, blocks[0].clone(), blocks[1].clone())
 }
 
+/// Whether each layout action that put `block` into `tab` took the layout's focus.
+fn took_focus(state: &AppState, tab: &str, block: &str) -> Vec<bool> {
+    let tab = state.mstore.must_get::<crate::backend::obj::Tab>(tab).unwrap();
+    let layout = state.mstore.must_get::<crate::backend::obj::LayoutState>(&tab.layoutstate).unwrap();
+    let queued = layout.pendingbackendactions.unwrap_or_default();
+    queued.iter().filter(|a| a.blockid == block && a.actiontype != "delete").map(|a| a.focused).collect()
+}
+
 /// Every `openfloatingpane` the broker publishes; the window answers with `answer`.
 fn watch(state: &AppState, answer: Placed) -> Arc<Mutex<Vec<serde_json::Value>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -201,6 +209,18 @@ async fn a_docked_pane_floats_into_a_window_of_its_own_and_docks_back_beside_the
     assert!(!pane_openers::is_floating(&pane), "docked again");
     assert!(pane_openers::opened_by(&pane, &agent), "the record keeps who opened it");
     assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "back in the caller's tab");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.is_empty() && !took.contains(&true), "an agent's dock leaves the person's focus alone: {took:?}");
+
+    // Beside the caller's pane, on a side it names.
+    let (status, body) = said(float(&state, &agent, &asked).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut beside = request("dock", &pane, Some(&own));
+    beside.split = Some("right".into());
+    let (status, body) = said(dock(&state, &agent, &beside).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.contains(&true), "nor beside a pane: {took:?}");
     pane_openers::forget(&pane);
 }
 
@@ -262,6 +282,8 @@ async fn a_stop_docks_the_floaters_its_agent_opened_and_no_one_elses() {
 
     assert!(!pane_openers::is_floating(&pane), "the stopped agent's floater is docked");
     assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "into the tab its agent is in");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.is_empty() && !took.contains(&true), "a Stop's docking leaves the person's focus alone: {took:?}");
     assert!(pane_openers::is_floating(&others_pane), "another agent's floater stays where it is");
     assert_eq!(dock_all(&state, &agent, &own).await, 0, "nothing left to dock");
     assert_eq!(dock_all(&state, &agent, "no-such-pane").await, 0, "no home tab, nothing moves");

@@ -191,6 +191,9 @@ struct RedockArgs {
     /// found; the target above is then only the fallback. A drag redock names its own target and leaves this off.
     /// SPEC_FLOATING_PANE_REDOCK_TO_ORIGIN_2026_11_03.md.
     to_origin: bool,
+    /// An agent's own move (its `dock`, a Stop's docking): the pane lands without taking the layout's focus from
+    /// where the person is, and goes back to a pane it was a tab of without covering the tab shown there.
+    quiet: bool,
 }
 
 impl RedockArgs {
@@ -207,6 +210,7 @@ impl RedockArgs {
             members: service::get_optional_arg(args, 8).unwrap_or(None).unwrap_or_default(),
             active_block_id: service::get_optional_arg(args, 9).unwrap_or(None).unwrap_or_else(|| block_id.clone()),
             to_origin: service::get_optional_arg(args, 10).unwrap_or(None).unwrap_or(false),
+            quiet: service::get_optional_arg(args, 11).unwrap_or(None).unwrap_or(false),
             block_id,
         })
     }
@@ -316,13 +320,13 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
 /// present, queue SplitHorizontal/SplitVertical so the block lands in the exact slot the ghost previewed. Otherwise
 /// fall back to the generic InsertNode (Phase 4a behavior).
 async fn place_in_target(state: &AppState, a: &RedockArgs, origin: &Resolution) -> Result<(), String> {
-    let (tab, block) = (&a.target_tab_id, &a.block_id);
+    let (tab, block, focus) = (&a.target_tab_id, &a.block_id, !a.quiet);
     match (origin, a.target_block_id.as_deref(), a.direction) {
-        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, tab, block, mate, true).await,
-        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, tab, block, anchor).await,
-        (_, Some(target), _) if a.as_tab => redock_as_tab(state, tab, block, target, true).await,
-        (_, Some(target), Some(dir)) => queue_target_layout_split(state, tab, block, target, dir).await,
-        _ => queue_target_layout_insert(state, tab, block).await,
+        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, tab, block, mate, focus).await,
+        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, tab, block, anchor, focus).await,
+        (_, Some(target), _) if a.as_tab => redock_as_tab(state, tab, block, target, focus).await,
+        (_, Some(target), Some(dir)) => queue_target_layout_split(state, tab, block, target, dir, focus).await,
+        _ => queue_target_layout_insert(state, tab, block, focus).await,
     }
 }
 
@@ -418,7 +422,7 @@ async fn put_redocked_block_back(state: &AppState, block_id: &str, target_tab_id
         .and_then(|t| t.rootnode.as_ref())
         .is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, block_id).is_some());
     if !placed {
-        if let Err(e) = queue_target_layout_insert(state, source_tab_id, block_id).await {
+        if let Err(e) = queue_target_layout_insert(state, source_tab_id, block_id, true).await {
             tracing::error!(source_tab = %source_tab_id, "RedockFloatingPane: putting the block back in the source layout failed: {}", e);
         }
     }
