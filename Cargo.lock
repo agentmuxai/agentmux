@@ -157,6 +157,7 @@ dependencies = [
  "parking_lot",
  "portable-pty",
  "proptest",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "ring",

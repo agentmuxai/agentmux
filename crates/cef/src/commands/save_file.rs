@@ -37,8 +37,8 @@ const ROUTE: &str = "/save_file";
 /// The most one save may hold: the widget bridge's own limit (`FILES_LIMIT_BYTES` in `widget-bridge.ts`).
 const MAX_BYTES: usize = 25 * 1024 * 1024;
 
-/// A Save As dialog of this route is open. One at a time: it belongs to no window, so a second one could sit
-/// unseen behind the first.
+/// A Save As dialog of this route is open. One at a time: two would each ask about a file the person cannot tell
+/// from the other's.
 static ASKING: AtomicBool = AtomicBool::new(false);
 
 struct OneDialog;
@@ -64,6 +64,21 @@ struct SaveQuery {
     /// The name the dialog suggests. A widget's text: only its file-name part is used.
     #[serde(default)]
     name: String,
+    /// The label of the window the page is in, which the dialog belongs to.
+    #[serde(default)]
+    window: String,
+}
+
+/// The window the dialog belongs to. Only Windows needs one: there a dialog with no owner went behind the app's
+/// window at the next click in it, and Save looked broken.
+#[cfg(target_os = "windows")]
+fn owner_of(state: &AppState, label: &str) -> Option<isize> {
+    state.window_hwnd(label)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn owner_of(_state: &AppState, _label: &str) -> Option<isize> {
+    None
 }
 
 pub fn register_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
@@ -86,9 +101,10 @@ async fn handle(
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a saved file is limited to 25 MB");
     };
     let data_dir = state.version_data_dir.lock().clone();
+    let owner = owner_of(&state, &query.window);
     let done = tokio::task::spawn_blocking(move || {
         let Some(_one) = OneDialog::open() else { return Err("a Save dialog is already open".to_string()) };
-        ask_and_write(&query.name, &data, data_dir.as_deref())
+        ask_and_write(&query.name, &data, data_dir.as_deref(), owner)
     })
     .await
     .unwrap_or_else(|_| Err("the save stopped before it ended".to_string()));
@@ -99,10 +115,10 @@ async fn handle(
 }
 
 /// Ask with the dialog, starting in the folder the last download was saved to, and write what was chosen.
-fn ask_and_write(name: &str, data: &[u8], data_dir: Option<&str>) -> Result<bool, String> {
+fn ask_and_write(name: &str, data: &[u8], data_dir: Option<&str>, owner: Option<isize>) -> Result<bool, String> {
     download_place::load_last_dir_once(data_dir);
     let offered = downloads::default_save_path(name);
-    let mut spec = DialogSpec::new(Kind::Save, "Save as");
+    let mut spec = DialogSpec::new(Kind::Save, "Save as").owner(owner);
     if let Some(name) = offered.file_name() {
         spec = spec.file_name(name.to_string_lossy());
     }

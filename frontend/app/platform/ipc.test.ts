@@ -71,20 +71,20 @@ describe("invokeSaveFile", () => {
 
     it("sends the bytes as the body and the name in the address", async () => {
         fetchMock.mockResolvedValue(answer({ ok: true, saved: true }));
-        expect(await invokeSaveFile("a & b?.json", data)).toBe(true);
+        expect(await invokeSaveFile("a & b?.json", data, "main")).toBe(true);
         const [url, init] = fetchMock.mock.calls[0];
-        expect(url).toBe("http://127.0.0.1:4321/save_file?name=a%20%26%20b%3F.json");
+        expect(url).toBe("http://127.0.0.1:4321/save_file?name=a%20%26%20b%3F.json&window=main");
         expect(init.body).toBe(data);
         expect(init.headers.Authorization).toBe("Bearer token");
     });
 
     it("tells a cancel from a failure, and asks only once", async () => {
         fetchMock.mockResolvedValueOnce(answer({ ok: true, saved: false }));
-        expect(await invokeSaveFile("a.txt", data)).toBe(false);
+        expect(await invokeSaveFile("a.txt", data, "main")).toBe(false);
         fetchMock.mockResolvedValueOnce(answer({ ok: false, error: "the file could not be written: disk full" }));
-        await expect(invokeSaveFile("a.txt", data)).rejects.toThrow("the file could not be written: disk full");
+        await expect(invokeSaveFile("a.txt", data, "main")).rejects.toThrow("the file could not be written: disk full");
         fetchMock.mockResolvedValueOnce({ ...answer(null, 502), json: async () => Promise.reject(new Error("not json")) });
-        await expect(invokeSaveFile("a.txt", data)).rejects.toThrow("save HTTP error: 502");
+        await expect(invokeSaveFile("a.txt", data, "main")).rejects.toThrow("save HTTP error: 502");
         expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 });

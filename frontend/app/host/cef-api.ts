@@ -225,7 +225,9 @@ function fileApi() {
         showImportWorkspaceDialog: () => {
             return invokeCommand<string | null>("show_open_layout_dialog", { kind: "workspace" });
         },
-        saveFile: invokeSaveFile,
+        saveFile: (name: string, data: Uint8Array) => {
+            return invokeSaveFile(name, data, new URLSearchParams(window.location.search).get("windowLabel") ?? "main");
+        },
         onQuicklook: (filePath: string) => {
             invokeCommand("quicklook", { filePath }).catch(console.error);
         },

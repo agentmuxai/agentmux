@@ -93,7 +93,7 @@ async fn status_of(state: Arc<AppState>, bearer: Option<&str>, len: usize) -> St
         request = request.header("authorization", format!("Bearer {bearer}"));
     }
     let request = request.body(axum::body::Body::from(vec![b'x'; len])).unwrap();
-    handle(State(state), Query(SaveQuery { name: "a.txt".into() }), request).await.0
+    handle(State(state), Query(SaveQuery { name: "a.txt".into(), window: "main".into() }), request).await.0
 }
 
 #[tokio::test]
