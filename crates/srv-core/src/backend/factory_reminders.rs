@@ -40,9 +40,19 @@ pub fn on_filing(mstore: &Store, filer: &str, target: &str) -> Option<String> {
     filing_line(&seated_defs(mstore)?, filer, target)
 }
 
-/// `sender` sent `recipient` a message.
-pub fn on_message(mstore: &Store, sender: &str, recipient: &str) -> Option<String> {
-    message_line(&seated_defs(mstore)?, sender, recipient)
+/// A message one agent has just sent another.
+pub struct Sent<'a> {
+    /// The sender's and the recipient's UID or name.
+    pub from: &'a str,
+    pub to: &'a str,
+    /// Whether it says which message it answers.
+    pub answers: bool,
+    /// Who has written to whom lately, as `(from, to)`.
+    pub heard: &'a [(String, String)],
+}
+
+pub fn on_message(mstore: &Store, sent: &Sent<'_>) -> Option<String> {
+    message_line(&seated_defs(mstore)?, sent)
 }
 
 /// The definition `who` names: by UID, else by slug or name.
@@ -104,7 +114,8 @@ fn claim_line(defs: &[AgentDefinition], claim: &Claim<'_>) -> Option<String> {
         "leader" => {
             let free: Vec<_> = reports(defs, me).into_iter().filter(|d| !claim.busy.contains(&d.id)).collect();
             if !free.is_empty() {
-                lines.push(format!("{} answer to you and hold no task: hand this on, unless that costs more than doing it.", names(&free)));
+                let (answer, hold) = if free.len() == 1 { ("answers", "holds") } else { ("answer", "hold") };
+                lines.push(format!("{} {answer} to you and {hold} no task: hand this on, unless that costs more than doing it.", names(&free)));
             }
         }
         _ => {}
@@ -135,14 +146,19 @@ fn filing_line(defs: &[AgentDefinition], filer: &str, target: &str) -> Option<St
     })
 }
 
-fn message_line(defs: &[AgentDefinition], sender: &str, recipient: &str) -> Option<String> {
-    let me = find(defs, sender)?;
-    if !matches!(role(me), "worker" | "specialist") {
+/// Nothing for an answer: whoever wrote first is answered where they are, and an agent told off for it stops answering.
+fn message_line(defs: &[AgentDefinition], sent: &Sent<'_>) -> Option<String> {
+    let me = find(defs, sent.from)?;
+    if sent.answers || !matches!(role(me), "worker" | "specialist") {
         return None;
     }
     let seat = me.seat.as_ref()?;
     let lead = find(defs, primary_lead(seat)?)?;
-    let to = find(defs, recipient)?;
+    let to = find(defs, sent.to)?;
+    let is = |who: &str, def: &AgentDefinition| find(defs, who).is_some_and(|d| d.id == def.id);
+    if sent.heard.iter().any(|(from, at)| is(from, to) && is(at, me)) {
+        return None;
+    }
     // Past the lead: to someone who leads, and isn't one of this agent's leads.
     let past = matches!(role(to), "foreman" | "leader") && to.id != me.id && !all_leads(seat).any(|l| l == to.id);
     past.then(|| format!("Reminder: your lead is {}. Work and questions go through them.", quote_in_system_note(&lead.name)))

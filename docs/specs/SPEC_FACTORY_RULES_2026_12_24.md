@@ -160,7 +160,7 @@ line for the agent. **Told:** only the text above; AgentMux cannot see it.
 | The foreman doesn't build | Reminded (new) | Claiming a build task while another agent can take it: names who. Nothing when the foreman is alone |
 | A leader hands work on | Reminded (new) | Claiming a build task while someone under them is free: names who |
 | Spec first | Reminded (new) | Claiming a build task with no spec behind it |
-| Go through your lead | Reminded (new) | A worker or specialist messaging past a lead who is an agent: "Your lead is Ada." |
+| Go through your lead | Reminded (new) | A worker or specialist messaging past a lead who is an agent: "Your lead is Ada." An answer is never one: not a reply, nor a message to someone who wrote to it in the last day |
 | Hand back what isn't yours; don't file work sideways | Reminded (new) | A worker filing a task for another agent |
 | Don't go quiet; don't collide | Reminded (today) | Quiet watch, overlap notes |
 | Start without a second go; ask the person only what is theirs; report once; check what you did; keep to your area | Told | AgentMux cannot see intent |

@@ -39,7 +39,9 @@ fn a_foreman_claiming_a_build_is_sent_to_the_agents_there_are() {
 #[test]
 fn a_leader_is_reminded_only_while_someone_under_it_is_free() {
     let got = claim(&crew(), "l", "build", true, &["w"]).unwrap();
-    assert!(got.starts_with("Reminder: Sol answer to you"), "{got}");
+    assert!(got.starts_with("Reminder: Sol answers to you and holds no task"), "{got}");
+    let both = claim(&crew(), "l", "build", true, &[]).unwrap();
+    assert!(both.starts_with("Reminder: Ren, Sol answer to you and hold no task"), "{both}");
     assert_eq!(claim(&crew(), "l", "build", true, &["w", "s"]), None);
 }
 
@@ -62,13 +64,25 @@ fn a_worker_filing_for_someone_else_is_told_who_its_lead_is() {
     assert_eq!(filing_line(&crew(), "s", "Ren"), None, "a specialist passes work to its owner");
 }
 
+fn message(defs: &[AgentDefinition], from: &str, to: &str, answers: bool, heard: &[(&str, &str)]) -> Option<String> {
+    let heard: Vec<(String, String)> = heard.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    message_line(defs, &Sent { from, to, answers, heard: &heard })
+}
+
+#[test]
+fn an_answer_past_the_lead_says_nothing_and_a_first_message_does() {
+    assert_eq!(message(&crew(), "w", "Fay", true, &[]), None, "it names the message it answers");
+    assert_eq!(message(&crew(), "w", "Fay", false, &[("Fay", "Ren")]), None, "Fay wrote to it lately");
+    assert!(message(&crew(), "w", "Fay", false, &[("Ren", "Fay"), ("Fay", "Ada"), ("Ada", "Ren")]).is_some(), "Fay did not");
+}
+
 #[test]
 fn a_message_past_the_lead_is_answered_with_who_the_lead_is() {
-    let got = message_line(&crew(), "w", "Fay").unwrap();
+    let got = message(&crew(), "w", "Fay", false, &[]).unwrap();
     assert!(got.contains("your lead is Ada"), "{got}");
-    assert_eq!(message_line(&crew(), "w", "Ada"), None, "its lead");
-    assert_eq!(message_line(&crew(), "w", "Sol"), None, "a peer");
-    assert_eq!(message_line(&crew(), "l", "Fay"), None, "a leader answers to the foreman");
+    assert_eq!(message(&crew(), "w", "Ada", false, &[]), None, "its lead");
+    assert_eq!(message(&crew(), "w", "Sol", false, &[]), None, "a peer");
+    assert_eq!(message(&crew(), "l", "Fay", false, &[]), None, "a leader answers to the foreman");
 }
 
 #[test]
@@ -76,5 +90,5 @@ fn a_further_lead_is_not_past_the_lead() {
     let mut defs = crew();
     defs.push(agent("b", "Bo", "leader", None));
     defs[2].seat.as_mut().unwrap().also_leads = vec!["b".to_string()];
-    assert_eq!(message_line(&defs, "w", "Bo"), None);
+    assert_eq!(message(&defs, "w", "Bo", false, &[]), None);
 }

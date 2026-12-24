@@ -23,13 +23,26 @@ const SEAT_KEY: &str = "factory-seat-changed";
 /// Who has been reminded about writing to whom: once is enough.
 static REMINDED: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Default::default);
 
+/// How long after a message writing back to its sender counts as answering it.
+const HEARD_FOR_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Who has written to whom lately, from the deliveries srv has on record.
+fn heard(state: &AppState) -> Vec<(String, String)> {
+    let since = (agentmux_common::time::now_ms() as u64).saturating_sub(HEARD_FOR_MS);
+    let log = state.reactive_handler.get_audit_log(usize::MAX);
+    log.into_iter().filter(|e| e.success && e.timestamp >= since).filter_map(|e| Some((e.source_agent?, e.target_agent))).collect()
+}
+
 /// Adds `reminder` to `answer` when the message an agent just sent, and srv took, went past the agent's lead.
-pub(super) fn on_send(state: &AppState, sender_uid: &str, recipient: &str, answer: &mut serde_json::Value) {
+/// `answers` is whether the message names the one it answers.
+pub(super) fn on_send(state: &AppState, sender_uid: &str, recipient: &str, answers: bool, answer: &mut serde_json::Value) {
     let took = ["success", "held"].iter().any(|key| answer.get(key).and_then(serde_json::Value::as_bool) == Some(true));
     if sender_uid.is_empty() || !took {
         return;
     }
-    let Some(line) = crate::backend::factory_reminders::on_message(&state.mstore, sender_uid, recipient) else { return };
+    let heard = heard(state);
+    let sent = crate::backend::factory_reminders::Sent { from: sender_uid, to: recipient, answers, heard: &heard };
+    let Some(line) = crate::backend::factory_reminders::on_message(&state.mstore, &sent) else { return };
     let pair = (sender_uid.to_string(), recipient.to_ascii_lowercase());
     if REMINDED.lock().unwrap_or_else(|e| e.into_inner()).insert(pair) {
         answer["reminder"] = serde_json::json!(line);
