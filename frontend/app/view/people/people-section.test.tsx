@@ -244,6 +244,16 @@ describe("a page whose entry has changed", () => {
         expect(screen.queryByText("Release")).toBeNull();
     });
 
+    it("reads the person again when they come back under the same id", async () => {
+        render(() => <PersonPageView person="acct:sam" host={makeHost()} />);
+        await screen.findByText("Release");
+        await fake.merge("acct:sam", "acct:kit");
+        await screen.findByText("This person is no longer in your people.");
+        await fake.split("acct:sam", "acct:kit");
+        expect(await screen.findByText("Release")).toBeTruthy();
+        expect(screen.getByText("Rafe · Clamk")).toBeTruthy();
+    });
+
     it("says that Remove removed nothing, and goes to the list", async () => {
         await open();
         vi.spyOn(fake, "remove").mockResolvedValueOnce(false);

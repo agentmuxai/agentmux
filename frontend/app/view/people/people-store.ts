@@ -36,6 +36,8 @@ export const peopleStale = stale;
 export const lastMerge = merged;
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** The people whose page was asked for: read again on a change, also while there is nothing to show of one. */
+const asked = new Set<string>();
 let holders = 0;
 let unsubscribe: (() => void) | null = null;
 let offClient: (() => void) | null = null;
@@ -84,6 +86,7 @@ function failed(e: unknown): void {
 export async function loadDetail(id: string): Promise<void> {
     const client = getPeopleClient();
     if (!client) return;
+    asked.add(id);
     try {
         const detail = await client.get(id);
         batch(() => {
@@ -125,8 +128,8 @@ export function reloadPeople(): Promise<void> {
 
 function onChanged(personId?: string): void {
     void refresh();
-    const loaded = Object.keys(details());
-    for (const id of personId ? loaded.filter((l) => l === personId) : loaded) void loadDetail(id);
+    const pages = [...asked];
+    for (const id of personId ? pages.filter((l) => l === personId) : pages) void loadDetail(id);
 }
 
 function connect(): void {
@@ -261,6 +264,7 @@ export async function undoMerge(): Promise<void> {
 export function resetPeopleStore(): void {
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();
+    asked.clear();
     unsubscribe?.();
     offClient?.();
     unsubscribe = null;
