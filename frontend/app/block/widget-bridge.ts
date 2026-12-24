@@ -209,7 +209,7 @@ export async function handleBridgeRequest(host: BridgeHost, state: BridgeState, 
     }
 }
 
-const b64 = {
+export const b64 = {
     encode(bytes: Uint8Array): string {
         let s = "";
         for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
