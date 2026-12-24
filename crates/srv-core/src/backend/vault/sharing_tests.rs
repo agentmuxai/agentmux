@@ -1064,3 +1064,20 @@ fn a_delete_made_after_an_edit_is_taken_wins_on_every_machine() {
     b.pass(NOW + 13);
     assert!(held(&b, &on_b, "Invoice provider key").is_none());
 }
+
+#[test]
+fn nothing_is_written_while_a_removal_of_the_collection_is_contested() {
+    use crate::backend::user_sync::members::{Change, Policy};
+
+    let (a, b, c, collection, _, _) = three_in_work();
+    // a changes the policy while b removes c: a's entry stands, and b's removal stays beside it.
+    a.step(true, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve })).unwrap();
+    let removal = b.step(true, |ctx| ops::change(ctx, &collection, Change::Remove { id: c.id.clone(), ended: BTreeMap::new() })).unwrap();
+    let offer = MembersReq { collection: collection.clone(), have_n: 3, offered: vec![removal] };
+    a.step(true, |ctx| ops::members(ctx, &b.id, &offer)).unwrap();
+    a.add_entry("entry-new", "Made here", WORK);
+    assert_eq!(a.pass(NOW + 2).captured.written, 0);
+    // Once the chain goes on past them, the contest is over and the entry is written.
+    a.step(true, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::AutoProven })).unwrap();
+    assert_eq!(a.pass(NOW + 3).captured.written, 1);
+}

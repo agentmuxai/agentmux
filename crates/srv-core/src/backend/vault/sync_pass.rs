@@ -53,7 +53,8 @@ impl Pass {
 struct Member {
     sharing: Sharing,
     ring: KeyRing,
-    /// This machine holds its own writes to the collection (a peer holds more of them than it does).
+    /// Nothing is written to the collection now: this machine holds its own writes to it (a peer holds more of them
+    /// than it does), or a removal is contested, so the key epoch is not settled (`ops::may_seal`).
     held: bool,
 }
 
@@ -85,7 +86,7 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
                     st.members.values().filter(|m| m.kind == Kind::Machine && m.id != ctx.me.id).map(|m| (m.id.clone(), sharing::clean_label(&m.sealed_label))).collect();
                 sharing::note_members(ctx.conn, &s.collection, &others, now_ms).map_err(|e| e.to_string())?;
                 let ring = ctx.keys.ring(&s.collection);
-                let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())?;
+                let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())? || !crate::backend::user_sync::ops::may_seal(ctx, &s.collection);
                 out.push(Member { sharing: s, ring, held });
             }
         }
