@@ -109,7 +109,15 @@ fn cases() -> Vec<Case> {
             json!({}),
             "/api/v1/agent/globalmemory/reach",
             json!({ "id": "e1", "reach": "fleet", "agent_id": "tester" }),
-            &["now goes to every proven machine on the LAN"],
+            &["now goes to every proven host on the network"],
+        ),
+        c(
+            "GlobalMemoryReach",
+            json!({ "id": "e1", "reach": "network" }),
+            json!({}),
+            "/api/v1/agent/globalmemory/reach",
+            json!({ "id": "e1", "reach": "fleet", "agent_id": "tester" }),
+            &["now goes to every proven host on the network"],
         ),
         c(
             "GlobalMemoryReach",
