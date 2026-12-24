@@ -4315,4 +4315,12 @@ export const GeneratedApi = {
   ): Promise<NoticeSetResult> {
     return client.rpcCall("notifications.notice_set", data, opts);
   },
+  // command "vault.deepseek_key"
+  VaultDeepSeekKeyCommand(
+    client: RpcClient,
+    data: { op: "save" | "decline" | "request"; key?: string; request_id?: string },
+    opts?: RpcOpts
+  ): Promise<import("@/app/view/vault/vault-store").DeepSeekKeyAnswer> {
+    return client.rpcCall("vault.deepseek_key", data, opts);
+  },
 };

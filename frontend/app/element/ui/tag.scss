@@ -144,6 +144,8 @@
 // The detail is also in the page as hidden text, so a screen reader finds it by `aria-describedby`.
 .ui-tag-sr {
     @include mixins.sr-only;
+    // Read aloud, never seen: a drag across a selectable card must not copy it.
+    user-select: none;
 }
 
 .ui-tag-detail {

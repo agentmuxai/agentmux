@@ -16,7 +16,7 @@ import { AgentHistoryView } from "./AgentHistoryView";
 import { makeHistoryAt } from "./history-start-at";
 
 const ARCHIVE = "agent:a1:archive:1000";
-const user = (message: string) => JSON.stringify({ type: "user_message", message });
+const user = (message: string) => JSON.stringify({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 const { disk, archiveRows } = vi.hoisted(() => ({
     disk: { lines: [] as string[], archived: [] as string[] },

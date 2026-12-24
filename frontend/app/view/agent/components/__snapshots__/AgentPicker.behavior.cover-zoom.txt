@@ -65,6 +65,30 @@ createPickerLaunch blk-1
               <strong>
                 "model"
               ": the brain that drives it."
+        <div data-testid="agent-templates-roles">
+          <p>
+            "You are the"
+            <strong>
+              "operator"
+            ": you decide what gets done."
+          <ul>
+            <li>
+              "A"
+              <strong>
+                "leader"
+              "runs a group of agents and gives out the work."
+            <li>
+              "A"
+              <strong>
+                "specialist"
+              "looks after one area, such as releases or design."
+            <li>
+              "A"
+              <strong>
+                "worker"
+              "takes one task at a time."
+          <p>
+            "You don't have to set these up: the leader assigns specialists and workers."
         <div data-testid="agent-templates-managed-note">
           <p>
             <strong>
@@ -106,7 +130,7 @@ createPickerLaunch blk-1
                 "service that guards the Vault key"
           <p>
             <strong>
-              "Agents are the one thing to know about:"
+              "What an agent can touch depends on its kind:"
           <ul>
             <li>
               "A"
@@ -117,7 +141,7 @@ createPickerLaunch blk-1
               "A"
               <strong>
                 "container agent"
-              "stays inside its fence and cannot leave it."
+              "runs in its own container and can't touch files outside the folders shared with it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"0\"}">
         <span data-cb="onChange">
           "onChange"

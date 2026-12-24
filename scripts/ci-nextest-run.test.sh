@@ -45,6 +45,16 @@ echo "the stall message names where the trace is"
 run "a second stall says so" 124 2 "$COUNT; sleep 20" 1
 grep -q "stalled twice" <<< "$out" && ok "second stall is named" || bad "second stall is named" "$out"
 
+echo "a starved sampler ends the attempt"
+# A beat as old as the epoch is what a sampler that has stopped looks like. The attempt is ended long before its limit,
+# and retried.
+SECONDS=0
+CI_STARVED_CHECK_SECONDS=1 run "a sampler that stopped ends the attempt, which is retried" 0 2 "$COUNT; if [ \$n -eq 0 ]; then echo 1 > \"\$CI_TRACE_FILE.beat\"; sleep 60; fi" 90
+[ "$SECONDS" -lt 45 ] && ok "it did not wait for the limit" || bad "it did not wait for the limit" "${SECONDS}s"
+grep -q "the machine has starved" <<< "$out" && ok "the reason is said" || bad "the reason is said" "$out"
+CI_STARVED_CHECK_SECONDS=1 run "a recent sample leaves the attempt alone" 0 1 "$COUNT; printf '%(%s)T\\n' -1 > \"\$CI_TRACE_FILE.beat\"; sleep 3"
+CI_STARVED_CHECK_SECONDS=1 run "no sample at all leaves the attempt alone" 0 1 "$COUNT; sleep 3"
+
 echo "another step under the same guard"
 # CI_STEP_NAME puts the step's name in the messages, which say "nextest" when it is not set (the server package build uses it).
 out=$(STUB="$TMP/named" CI_STEP_NAME="server package build" CI_MONITOR=0 CI_CEILING=0 CI_TRACE_FILE="$TMP/named.trace" CI_BUILD_LOG="$TMP/named.build" \

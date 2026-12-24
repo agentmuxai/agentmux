@@ -81,7 +81,9 @@ export function computerChoices(peers: readonly LanInstance[], localName: string
 /** What a finished move says to the person: where the agent is now. */
 export function movedLine(answer: Record<string, unknown>, computer: string): string {
     const note = typeof answer.note === "string" ? answer.note : "";
-    return `${t("agentMove.moved", { computer })}${note ? ` ${note}` : ""}`;
+    const warnings = Array.isArray(answer.warnings) ? answer.warnings.filter((w): w is string => typeof w === "string") : [];
+    const left = warnings.length > 0 ? ` ${t("agentMove.movedWarnings", { list: warnings.join("; ") })}` : "";
+    return `${t("agentMove.moved", { computer })}${note ? ` ${note}` : ""}${left}`;
 }
 
 /** What a bring-back says: the agent starts here again, or there was nothing to bring back. */

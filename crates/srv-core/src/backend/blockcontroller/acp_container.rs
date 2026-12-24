@@ -23,6 +23,7 @@ impl AcpController {
             broker: self.broker.clone(),
             event_bus: self.event_bus.clone(),
             mstore: self.mstore.clone(),
+            id_store: self.id_store.clone(),
             identity_store: self.identity_store.clone(),
             filestore: self.filestore.clone(),
             health_monitor: Arc::clone(&self.health_monitor),
