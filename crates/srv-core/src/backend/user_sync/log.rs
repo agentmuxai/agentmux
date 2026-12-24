@@ -867,17 +867,28 @@ pub fn counted_version(conn: &Connection, collection: &str, record: &str) -> rus
     Ok(best)
 }
 
-/// One record of the collection written at `epoch` that is not a delete, if this machine holds one: what a key delivered for that
-/// epoch has to open before it is kept.
-pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Result<Option<Record>> {
-    conn.query_row(
+/// The records of the collection written at `epoch` that are not deletes: what a key delivered for that epoch is tried
+/// against before it is kept.
+pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Result<Vec<Record>> {
+    let mut stmt = conn.prepare(
         "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
                 l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
-         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
-        params![collection, epoch],
-        record_of,
-    )
-    .optional()
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq",
+    )?;
+    let rows = stmt.query_map(params![collection, epoch], record_of)?;
+    rows.collect()
+}
+
+/// What this machine wrote that is still a record's current state, deletes apart (they have no body to open).
+pub fn own_current(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<Vec<Record>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
+                l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
+         FROM db_sync_state s JOIN db_sync_log l ON l.collection = s.collection AND l.origin = s.origin AND l.seq = s.seq
+         WHERE s.collection = ?1 AND l.origin = ?2 AND l.tombstone = 0 ORDER BY l.seq",
+    )?;
+    let rows = stmt.query_map(params![collection, origin], record_of)?;
+    rows.collect()
 }
 
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still

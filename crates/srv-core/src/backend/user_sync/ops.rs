@@ -605,20 +605,23 @@ pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> 
     Ok(KeysAns { keys, signer: ctx.me.id.to_string(), sigs })
 }
 
-/// Whether a delivered key opens what this machine holds at its epoch: a record written at that epoch is opened with it, and a key that
-/// does not is not the epoch's key. With nothing held at the epoch there is nothing to prove it with, and the signature stands alone.
+/// A record opened with one key, taken as the key of the record's own epoch.
+fn open_with(key: &Key, rec: &Record) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    let mut ring = KeyRing::new();
+    ring.insert(rec.header.epoch, key.clone());
+    seal::open(&ring, &rec.header, &rec.body).ok()
+}
+
+/// Whether a delivered key opens what this machine holds at its epoch: a key that opens none of it is not the epoch's key.
+/// What a key set aside opens was written under a removal that lost, and says nothing of this one. With nothing else held at
+/// the epoch there is nothing to prove it with, and the signature stands alone.
 fn opens_what_is_held(ctx: &Ctx, collection: &str, epoch: u32, sealed: &str) -> bool {
     let public = ed25519_dalek::SigningKey::from_bytes(ctx.me.private).verifying_key().to_bytes();
     let Some(key) = super::keys::open_sealed(sealed, &public, ctx.me.private, collection, epoch) else { return false };
-    match log::held_at(ctx.conn, collection, epoch) {
-        Ok(None) => true,
-        Ok(Some(rec)) => {
-            let mut ring = KeyRing::new();
-            ring.insert(epoch, key);
-            seal::open(&ring, &rec.header, &rec.body).is_ok()
-        }
-        Err(_) => false,
-    }
+    let Ok(held) = log::held_at(ctx.conn, collection, epoch) else { return false };
+    let lost: Vec<Key> = ctx.keys.aside(collection).into_iter().filter_map(|(at, key)| (at == epoch).then_some(key)).collect();
+    let mut proof = held.iter().filter(|rec| !lost.iter().any(|old| open_with(old, rec).is_some())).peekable();
+    proof.peek().is_none() || proof.any(|rec| open_with(&key, rec).is_some())
 }
 
 /// Takes the keys a member delivered in answer to a `sync.keys` ask, and keeps the ones that stand: signed for this machine by a machine
@@ -871,6 +874,13 @@ pub fn adopt(conn: &Connection, chains: &mut BTreeMap<String, Chain>, collection
 /// removal-of-another entry named (those writes are refused by the others): each record whose current state is one of
 /// them is opened with the key of its epoch and sealed with the current one. Returns how many were re-issued.
 pub fn reissue(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collection: &str, now_ms: i64) -> Result<usize, SyncError> {
+    reissue_with(conn, signer, ring, &[], collection, now_ms)
+}
+
+/// [`reissue`], and also what this machine sealed with a key since set aside (`lost`, each with its epoch), its removal
+/// having lost a fork: the others do not have that key, so each such record is opened with it and sealed with the current one.
+pub fn reissue_with(conn: &Connection, signer: &mut Signer, ring: &KeyRing, lost: &[(u32, Key)], collection: &str, now_ms: i64) -> Result<usize, SyncError> {
+    let under_lost_key = |rec: &Record| lost.iter().filter(|(at, _)| *at == rec.header.epoch).find_map(|(_, key)| open_with(key, rec));
     let cut = log::cut_off(conn, collection, signer.machine)?;
     for rec in &cut {
         // On top of the newest version of the record the others hold, which is not the one that was cut off: they never had it.
@@ -878,9 +888,22 @@ pub fn reissue(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collectio
         if rec.header.tombstone {
             log::append_local_after(conn, signer, collection, &rec.header.record, true, now_ms, base, |_| Ok(Vec::new()))?;
         } else {
-            let plain = seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?;
+            let plain = match under_lost_key(rec) {
+                Some(plain) => plain,
+                None => seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?,
+            };
             log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
         }
     }
-    Ok(cut.len())
+    let mut written = cut.len();
+    if !lost.is_empty() {
+        // The others may hold these as they stand, so the new write goes on top of them.
+        for rec in log::own_current(conn, collection, signer.machine)? {
+            let Some(plain) = under_lost_key(&rec) else { continue };
+            let base = Some(rec.header.version.clone());
+            log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
+            written += 1;
+        }
+    }
+    Ok(written)
 }

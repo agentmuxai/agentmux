@@ -294,7 +294,7 @@ fn settle_voids<S: Session>(s: &mut S, collection: &str, source: &dyn AdapterSou
 }
 
 /// Writes again, at the collection's current key epoch, what this machine wrote after the others had stopped at an
-/// older one (a removal cut it off): the peer would refuse it as it stands. Not while the removal is still contested, and
+/// older one (a removal cut it off), or with the key of a removal that lost a fork: the peer could not use it as it stands. Not while the removal is still contested, and
 /// not before the key of the new epoch has arrived: the next round does it. Only what is still the record's state, so a
 /// later write of another machine is not written over.
 fn reissue<S: Session>(s: &mut S, collection: &str, out: &mut Round) -> Result<(), Ended> {
@@ -303,8 +303,9 @@ fn reissue<S: Session>(s: &mut S, collection: &str, out: &mut Round) -> Result<(
             return Ok(0);
         }
         let ring = ctx.keys.ring(collection);
+        let lost = ctx.keys.aside(collection);
         let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: &mut *ctx.clock };
-        ops::reissue(ctx.conn, &mut signer, &ring, collection, ctx.now_ms)
+        ops::reissue_with(ctx.conn, &mut signer, &ring, &lost, collection, ctx.now_ms)
     })?;
     match done {
         Ok(n) => out.reissued += n,

@@ -407,3 +407,37 @@ fn a_lost_removals_key_comes_back_when_that_removal_wins_again() {
     assert_eq!(b.epochs(), vec![0, 1]);
     assert_eq!(b.open(&written).as_deref(), Some(&b"under b's removal"[..]));
 }
+
+#[test]
+fn what_was_written_under_a_removal_that_lost_is_written_again_and_the_others_open_it() {
+    let (mut a, mut b, mut c) = (n(1), n(2), n(3));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    join(&mut a, &mut c, "kanban");
+    catch_up(&mut b, &mut a);
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    let (aid, bid, cid) = (a.id.clone(), b.id.clone(), c.id.clone());
+    // a and b remove c at the same time, each making its own key; b writes under its own.
+    let by_a = a.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid.clone(), ended: gone.clone() })).unwrap();
+    b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid.clone(), ended: gone.clone() })).unwrap();
+    let written = b.write("card", "under the removal that lost");
+    b.with(|ctx| ops::members(ctx, &aid, &MembersReq { collection: C.into(), have_n: 3, offered: vec![by_a] })).unwrap();
+    assert_eq!(b.epochs(), vec![0]);
+    // a's key is taken although b holds a record at that epoch which it does not open.
+    let given = a.with(|ctx| ops::keys(ctx, &bid, &KeysReq { collection: C.into(), have: vec![0] })).unwrap();
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &given)), 1);
+    let again = b.with(|ctx| {
+        let (ring, lost) = (ctx.keys.ring(C), ctx.keys.aside(C));
+        let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: &mut *ctx.clock };
+        ops::reissue_with(ctx.conn, &mut signer, &ring, &lost, C, NOW).unwrap()
+    });
+    assert_eq!(again, 1);
+    let new = log::current(&b.conn, C, "card").unwrap().unwrap();
+    take_record(&mut a, &written);
+    take_record(&mut a, &new);
+    assert_eq!(a.open(&written), None, "a never had that key");
+    assert_eq!(a.open(&new).as_deref(), Some(&b"under the removal that lost"[..]));
+    // The key stays set aside, and nothing is left to write with it.
+    assert_eq!(b.with(|ctx| ctx.keys.aside(C).len()), 1);
+    assert_eq!(log::own_current(&b.conn, C, &b.id).unwrap(), vec![new]);
+}
