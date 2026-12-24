@@ -1342,8 +1342,9 @@ impl Controller for PersistentSubprocessController {
         let health = Arc::clone(&self.health_monitor);
         let block_id = self.block_id.clone();
         Box::pin(async move {
-            let (running, stranded) = {
+            let (running, stranded, cleared) = {
                 let mut g = inner.lock().unwrap();
+                let mut cleared = VecDeque::new();
                 // Drained BEFORE the no-process return: a message deferred
                 // behind a spawn that then failed sits here with no process,
                 // and the watchdog holds only a weak ref, so it dies with this
@@ -1363,23 +1364,22 @@ impl Controller for PersistentSubprocessController {
                     // flight is killed by the caller's tracker drop.
                     None
                 } else {
-                    // Gate writes now, in the same section as the drain, not
-                    // later in `request_stop_on`: a sender that already holds
-                    // this controller can still enqueue, and the interrupt's
-                    // own `result` would flush that into the process being
-                    // shut down (codex P2 on #3562). The interrupt itself
-                    // goes out on `stdin_tx` directly, not through the gate.
+                    // Gate writes now, in the same section as the drain, not later in `request_stop_on`: a sender that
+                    // already holds this controller can still enqueue, and the interrupt's own `result` would flush
+                    // that into the process being shut down (#3562). The interrupt itself goes out on
+                    // `stdin_tx` directly, not through the gate.
                     g.stop_pending = true;
                     // Nothing queued may start a new turn after the interrupt.
-                    g.pending_send_messages.clear();
+                    cleared = std::mem::take(&mut g.pending_send_messages);
                     // Before the interrupt: its `is_error` result is our stop,
                     // not a failure (§9.4).
                     g.shutdown_generation = Some(g.spawn_generation);
                     g.stop_exit = None;
                     Some((g.spawn_generation, g.stdin_tx.clone()))
                 };
-                (running, stranded)
+                (running, stranded, cleared)
             };
+            drop(cleared); // after the lock: each may write its saved copy to the store
             Self::log_stranded_deferred(&block_id, "pane shutdown", &stranded);
             let Some((generation, stdin_tx)) = running else {
                 return StopOutcome::NotRunning;

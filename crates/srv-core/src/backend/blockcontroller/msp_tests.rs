@@ -367,6 +367,67 @@ fn a_refused_session_fails_the_waiting_message_and_later_ones() {
     assert!(s.prompt("again").is_err());
 }
 
+/// A store keeping a saved copy of `id`, and that copy, as a send of it holds it.
+fn saved(id: &str) -> (std::sync::Arc<crate::backend::storage::store::Store>, crate::backend::blockcontroller::saved_copy::SavedCopy) {
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'muse')", []).unwrap();
+    let kept = crate::backend::storage::agent_held_messages::HeldMessage {
+        message_id: id.into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false,
+    };
+    store.held_message_add("a", &kept, 1).unwrap();
+    let copy = crate::backend::blockcontroller::saved_copy::SavedCopy::of(Some(&store), None, "b", Some(id)).unwrap();
+    (store, copy)
+}
+
+fn settle(s: &mut MspSession) {
+    crate::backend::blockcontroller::saved_copy::settle(s.take_settled());
+}
+
+#[test]
+fn a_session_that_fails_to_open_leaves_the_waiting_messages_copy_unsent() {
+    let (store, copy) = saved("m-muse-refused");
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    s.prompt("hi").unwrap();
+    s.carry(None, Some(copy));
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    s.on_message(&json!({"jsonrpc": "2.0", "id": start, "error": {"code": -32030, "message": "refused", "data": {"kind": "commandRejected"}}}));
+    settle(&mut s);
+    assert!(store.held_messages("a").unwrap()[0].unsent);
+}
+
+#[test]
+fn a_waiting_messages_copy_goes_when_the_host_takes_its_turn() {
+    let (store, copy) = saved("m-muse-taken");
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    s.prompt("hi").unwrap();
+    s.carry(None, Some(copy));
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}, "viewCursor": ""}}));
+    let turn = fx.send.iter().map(|line| parse(line)).find(|v| v["method"] == "turn/start").unwrap();
+    settle(&mut s);
+    assert!(!store.held_messages("a").unwrap()[0].unsent, "sent, not yet taken");
+
+    ack(&mut s, turn["id"].as_u64().unwrap(), "t1", "started");
+    settle(&mut s);
+
+    assert!(store.held_messages("a").unwrap().is_empty());
+}
+
+#[test]
+fn a_process_that_ends_before_answering_a_turn_leaves_its_copy_unsent() {
+    let (store, copy) = saved("m-muse-died");
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "hi");
+    s.carry(Some(id), Some(copy));
+    s.process_ended();
+    settle(&mut s);
+    assert!(store.held_messages("a").unwrap()[0].unsent);
+}
+
 #[test]
 fn a_refused_initialize_fails_the_session() {
     let mut s = MspSession::new();

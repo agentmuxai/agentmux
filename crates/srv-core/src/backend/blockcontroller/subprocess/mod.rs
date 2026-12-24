@@ -736,14 +736,21 @@ pub(super) struct UserRecordSink {
 
 impl UserRecordSink {
     pub(super) fn write(&self, message: &str) {
-        if let Some(saved) = &self.saved {
-            saved.delivered();
+        // The copy goes last: gone first, the text is lost if srv dies here or the pane can't be read.
+        if self.record_prompt(message) {
+            if let Some(saved) = &self.saved {
+                saved.delivered();
+            }
         }
+    }
+
+    /// Put the prompt in the transcript, or leave it to the CLI's echo; `false` when the pane can't be read.
+    fn record_prompt(&self, message: &str) -> bool {
         let Some(store) = self.mstore.as_ref() else {
-            return;
+            return false;
         };
         let Ok(block) = store.must_get::<crate::backend::obj::Block>(&self.block_id) else {
-            return;
+            return false;
         };
         let format = crate::backend::obj::meta_get_string(&block.meta, "agentOutputFormat", "");
         if !persists_user_record(&format) {
@@ -751,9 +758,10 @@ impl UserRecordSink {
             if let (true, Some(record)) = (echoes_prompt(&format), self.record.as_ref()) {
                 crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.clone());
             }
-            return;
+            return true;
         }
         super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() }
             .write(&self.block_id, message, self.shown_by_pane, self.record.as_ref());
+        true
     }
 }

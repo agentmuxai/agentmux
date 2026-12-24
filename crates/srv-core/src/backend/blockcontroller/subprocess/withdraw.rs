@@ -237,6 +237,7 @@ mod tests {
             let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
             store.held_message_add("a", &message, 1).unwrap();
         }
+        store.insert(&mut crate::backend::obj::Block { oid: "block".into(), ..Default::default() }).unwrap();
         let ctrl = SubprocessController::new("tab".into(), "block".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
         ctrl.inner.lock().unwrap().pending_messages.extend([typed("m-1"), typed("m-2")]);
 

@@ -45,11 +45,25 @@ impl SavedCopy {
         })
     }
 
-    /// The message is in the conversation: its copy goes.
+    /// The message is in the conversation: its copy goes, and the pane is told.
     pub(crate) fn delivered(&self) {
         self.delivered.store(true, Ordering::SeqCst);
         if let Err(e) = self.store.held_message_remove(&self.message_id) {
             tracing::warn!(block_id = %self.block_id, error = %e, "couldn't forget a delivered message");
+        }
+        // Said again here: a page reloaded since the start of the delivery shows the message as waiting until told.
+        if let Some(broker) = &self.broker {
+            super::publish_message_accepted(broker, &self.block_id, &self.message_id);
+        }
+    }
+}
+
+/// Act on what became of messages: the copies of those the agent took go, the others stay unsent. Writes to the store,
+/// so a controller calls it once it has let go of its lock.
+pub(crate) fn settle(copies: Vec<(SavedCopy, bool)>) {
+    for (copy, taken) in copies {
+        if taken {
+            copy.delivered();
         }
     }
 }
@@ -86,5 +100,40 @@ pub(crate) fn give_up(store: &Store, broker: Option<&Broker>, block_id: &str, me
         }
         Ok(false) => {}
         Err(e) => tracing::warn!(block_id = %block_id, error = %e, "couldn't mark a kept message unsent"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::mps;
+    use crate::backend::storage::agent_held_messages::HeldMessage;
+
+    struct Seen(Arc<Mutex<Vec<String>>>);
+
+    impl mps::WpsClient for Seen {
+        fn send_event(&self, _route_id: &str, event: mps::MuxEvent) {
+            self.0.lock().unwrap().push(event.event);
+        }
+    }
+
+    #[test]
+    fn a_delivery_tells_the_pane_the_message_was_taken() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", []).unwrap();
+        let kept = HeldMessage { message_id: "m-told".into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
+        store.held_message_add("a", &kept, 1).unwrap();
+        let broker = Arc::new(mps::Broker::new());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        broker.set_client(Box::new(Seen(seen.clone())));
+        broker.subscribe("route", mps::SubscriptionRequest { event: mps::EVENT_AGENT_MESSAGE_ACCEPTED.to_string(), scopes: vec!["block:b".to_string()], allscopes: false });
+        // A container that takes minutes to be ready: a page reloaded meanwhile missed the first "accepted".
+        let copy = SavedCopy::of(Some(&store), Some(&broker), "b", Some("m-told")).unwrap();
+        assert!(seen.lock().unwrap().is_empty());
+
+        copy.delivered();
+
+        assert_eq!(*seen.lock().unwrap(), [mps::EVENT_AGENT_MESSAGE_ACCEPTED]);
+        assert!(store.held_messages("a").unwrap().is_empty());
     }
 }

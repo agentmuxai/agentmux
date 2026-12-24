@@ -195,21 +195,22 @@ impl PersistentSubprocessController {
         // behind it must not start the agent again on a controller that was just stopped or replaced.
         let stopped_while_starting = err == STOPPED_WHILE_STARTING;
         let no_fallback = ownership_refusal || restart_cancelled || stopped_while_starting;
+        // Discarded entries are dropped after the lock: each may write its saved copy to the store.
         let (stranded, discarded) = {
             let mut inner = self.inner.lock().unwrap();
             let n = inner.pending_send_messages.len();
-            let mut discarded = 0;
+            let mut cleared = std::collections::VecDeque::new();
             if n == 0 || no_fallback {
                 inner.spawning_in_progress = false;
                 // In the same acquisition, so a message that spawns next is not judged by this attempt's stop.
                 inner.stop_watch.release();
             }
             if no_fallback {
-                discarded = inner.pending_send_messages.len();
-                inner.pending_send_messages.clear();
+                cleared = std::mem::take(&mut inner.pending_send_messages);
             }
-            (n, discarded)
+            (n, cleared)
         };
+        let discarded = discarded.len();
         if stranded == 0 {
             return;
         }

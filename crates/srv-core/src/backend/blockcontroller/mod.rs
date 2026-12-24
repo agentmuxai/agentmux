@@ -1221,7 +1221,9 @@ pub use saved_copy::in_hand as delivery_in_hand;
 pub fn deletes_on_return(block_id: &str) -> bool {
     get_controller(block_id).is_some_and(|ctrl| {
         let any = ctrl.as_any();
-        !any.is::<subprocess::SubprocessController>() && !any.is::<persistent::PersistentSubprocessController>()
+        !any.is::<subprocess::SubprocessController>()
+            && !any.is::<persistent::PersistentSubprocessController>()
+            && !any.is::<msp::MspController>()
     })
 }
 

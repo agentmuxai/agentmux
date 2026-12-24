@@ -737,8 +737,10 @@ impl ProcessWaiter {
                 // resolves), only this graceful one, since it
                 // specifically needs stdin_tx gone early to
                 // trigger EOF.
-                inner.pending_send_messages.clear();
+                let cleared = std::mem::take(&mut inner.pending_send_messages);
                 inner.spawning_in_progress = false;
+                drop(inner);
+                drop(cleared); // after the lock: each may write its saved copy to the store
             }
             // Wait until the caller's deadline (a close shares
             // one deadline across every agent it stops — spec
@@ -817,8 +819,9 @@ impl ProcessWaiter {
         // fallback respawn triggered. Gated the same way as
         // the process state — a NEWER generation's own claim/queue must
         // never be cleared by this stale one's cleanup.
+        let mut cleared = Default::default();
         if is_current_generation {
-            inner.pending_send_messages.clear();
+            cleared = std::mem::take(&mut inner.pending_send_messages);
             inner.spawning_in_progress = false;
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
@@ -830,6 +833,7 @@ impl ProcessWaiter {
         // before then still wins.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
+        drop(cleared);
         ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off: false }
     }
 

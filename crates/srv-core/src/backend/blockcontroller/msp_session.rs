@@ -11,11 +11,12 @@
 //! one). A turn is a `turn/start` command whose ack names its turn; the turn
 //! ends with the `turn/completed` notification.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
 use super::msp_protocol as proto;
+use super::saved_copy::SavedCopy;
 
 /// What one line from the host asks of the controller.
 #[derive(Debug, Default, PartialEq)]
@@ -75,6 +76,11 @@ pub(super) struct MspSession {
     failed: bool,
     /// Messages sent before the session opened, joined.
     pending: Option<String>,
+    /// srv's saved copies of the messages in `pending`, and of each `turn/start` the host hasn't answered.
+    pending_copies: Vec<SavedCopy>,
+    sent_copies: HashMap<u64, Vec<SavedCopy>>,
+    /// Copies whose fate is known, with whether the host took the message ([`Self::take_settled`]).
+    settled: Vec<(SavedCopy, bool)>,
     /// `turn/start`s sent and not answered yet.
     turn_requests: HashSet<u64>,
     /// Turns the host started (or queued) that haven't completed.
@@ -116,6 +122,9 @@ impl MspSession {
             session_id: None,
             failed: false,
             pending: None,
+            pending_copies: Vec::new(),
+            sent_copies: HashMap::new(),
+            settled: Vec::new(),
             turn_requests: HashSet::new(),
             open_turns: HashSet::new(),
             ended_turns: HashSet::new(),
@@ -141,8 +150,11 @@ impl MspSession {
     /// session waits for the new one. Returns the `initialize` request.
     pub(super) fn begin(&mut self, cwd: String, mcp_servers: Map<String, Value>, resume: Option<String>) -> String {
         let pending = self.pending.take();
+        let copies = std::mem::take(&mut self.pending_copies);
+        self.give_up_sent();
+        let settled = std::mem::take(&mut self.settled);
         *self = Self { next_id: self.next_id, ..Self::new() };
-        self.pending = pending;
+        (self.pending, self.pending_copies, self.settled) = (pending, copies, settled);
         self.cwd = cwd;
         self.mcp_servers = mcp_servers;
         self.resume = resume;
@@ -171,13 +183,39 @@ impl MspSession {
     /// waiting for a session. Forgets it; the caller tells the pane.
     pub(super) fn process_ended(&mut self) -> bool {
         let had_work = self.turn_active();
-        self.pending = None;
+        self.give_up_pending();
+        self.give_up_sent();
         self.turn_requests.clear();
         self.open_turns.clear();
         self.ended_turns.clear();
         self.compact_requests.clear();
         self.session_id = None;
         had_work
+    }
+
+    /// Keep srv's copy of the message `prompt` just took, until the host takes the message: `id` of its `turn/start`,
+    /// or `None` while it waits for the session.
+    pub(super) fn carry(&mut self, id: Option<u64>, copy: Option<SavedCopy>) {
+        match id {
+            Some(id) => self.sent_copies.entry(id).or_default().extend(copy),
+            None => self.pending_copies.extend(copy),
+        }
+    }
+
+    /// The copies to settle (`saved_copy::settle`) once the controller has let go of its lock.
+    pub(super) fn take_settled(&mut self) -> Vec<(SavedCopy, bool)> {
+        std::mem::take(&mut self.settled)
+    }
+
+    /// The waiting message will not be sent: true when there was one.
+    fn give_up_pending(&mut self) -> bool {
+        self.settled.extend(self.pending_copies.drain(..).map(|copy| (copy, false)));
+        self.pending.take().is_some()
+    }
+
+    /// No answer will come for the `turn/start`s in flight.
+    fn give_up_sent(&mut self) {
+        self.settled.extend(self.sent_copies.drain().flat_map(|(_, copies)| copies).map(|copy| (copy, false)));
     }
 
     fn session_request(&mut self, resume: bool) -> String {
@@ -353,7 +391,9 @@ impl MspSession {
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some(text) = self.pending.take() {
                         let sid = sid.to_string();
-                        let (_, line) = self.turn_start(&sid, &text);
+                        let (turn, line) = self.turn_start(&sid, &text);
+                        let copies = std::mem::take(&mut self.pending_copies);
+                        self.sent_copies.insert(turn, copies);
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
@@ -389,6 +429,9 @@ impl MspSession {
                 _ => self.fail(fx),
             }
         } else if self.turn_requests.remove(&id) {
+            // An accepted turn's message is the host's to show; a refused one stays the person's.
+            let copies = self.sent_copies.remove(&id).unwrap_or_default();
+            self.settled.extend(copies.into_iter().map(|copy| (copy, result.is_some())));
             if let Some(r) = result {
                 let disposition = r.get("disposition").and_then(Value::as_str).unwrap_or("started");
                 let turn = r.get("turnId").and_then(Value::as_str).filter(|t| !t.is_empty());
@@ -504,7 +547,7 @@ impl MspSession {
     /// that was waiting for it ends its turn.
     fn fail(&mut self, fx: &mut Effects) {
         self.failed = true;
-        if self.pending.take().is_some() {
+        if self.give_up_pending() {
             fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
         }
         self.settle(fx);
