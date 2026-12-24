@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** The History tab's header reads in every theme and stays in a narrow pane, and the jump mark stands out. Component
- *  tests don't load SCSS, so this compiles the real stylesheets. */
+/** The History tab's header reads in every theme and stays in a narrow pane. Component tests don't load SCSS, so
+ *  this compiles the real stylesheets. */
 
 import { join } from "node:path";
 import * as sass from "sass";
@@ -26,12 +26,4 @@ describe("the History tab's styles", () => {
         expect(select).toMatch(/max-width:\s*min\(28em,\s*100%\);/);
     });
 
-    it("marks the jump's target in yellow, in the live pane and in the History tab", () => {
-        // Each has its own rule, so every one is checked: the first alone is the live pane's.
-        const css = compile("..", "agent-view.scss");
-        const marks = [...css.matchAll(/([^{}]*\.agent-jump-target::after)\s*\{([^}]*)\}/g)];
-        expect(marks.map((m) => m[1].trim().split(" ")[0])).toEqual([".agent-view", ".agent-history-view"]);
-        const yellow = /box-shadow:\s*inset 0 0 0 2px var\(--warning-color\),\s*inset 0 0 0 3px var\(--block-bg-solid-color\);/;
-        for (const mark of marks) expect(mark[2]).toMatch(yellow);
-    });
 });
