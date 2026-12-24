@@ -128,6 +128,9 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     state.host_dispatch(crate::reducer::HostCommand::BeginDrain {
         reason: crate::state::QuitReason::LauncherRequested,
     });
+    // A quit is not background mode's rest: the launcher hears so before any window closes, and the last close arms
+    // its teardown backstop as any quit's does.
+    crate::launcher_ipc::report_background_service_enabled(false);
 
     // 2. Snapshot AFTER the flip — see above for why the order matters.
     let labels: Vec<String> = {

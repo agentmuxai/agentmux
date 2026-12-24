@@ -183,6 +183,12 @@ fn browse_says_what_is_installed_and_whether_the_catalog_is_ahead() {
     assert_eq!(items(vec![older], &here)[0].state, "newer_here");
     let changed = CatalogEntry { hash: "f".repeat(64), ..entry.clone() };
     assert_eq!(items(vec![changed], &here)[0].state, "changed");
+    // A newer version over a skill that is not as the catalog listed it would replace the person's text: not a plain update.
+    let mut edited = c.skill_get("x").unwrap().unwrap();
+    edited.content.push_str("\nMy own note.");
+    c.skill_upsert_unique_global(&edited).unwrap();
+    let newer = CatalogEntry { version: "1.1.0".into(), hash: "f".repeat(64), ..entry.clone() };
+    assert_eq!(items(vec![newer], &c.skill_app_map().unwrap())[0].state, "update_edited");
     // "1.10.0" is ahead of "1.9.0": versions compare by number, not as text.
     assert_eq!(version_cmp("1.10.0", "1.9.0"), std::cmp::Ordering::Greater);
     // A missing number is 0, a pre-release is before its release, and a build tag changes nothing.
@@ -194,13 +200,13 @@ fn browse_says_what_is_installed_and_whether_the_catalog_is_ahead() {
     assert_eq!(version_cmp("1.0.0-1", "1.0.0-alpha"), Less);
     assert_eq!(version_cmp("1.0.0-rc", "1.0.0-rc.1"), Less);
     assert_eq!(version_cmp("1.0.0+a", "1.0.0+b"), Equal);
-    // So a catalog 1.0.0 is an update over an installed 1.0.0-rc1 that has other files.
+    // So a catalog 1.0.0 is ahead of an installed 1.0.0-rc1 that has other files (added by hand: it says it replaces).
     let rc = signed_with_script(1, "1.0.0-rc1");
     let c2 = catalog();
     c2.skill_upsert_unique_global(&skill_row(&rc)).unwrap();
     install_checked(&c2, "x", &rc, 1).unwrap();
     let release = CatalogEntry { version: "1.0.0".into(), hash: "f".repeat(64), ..entry_for(&rc, &zip, 1) };
-    assert_eq!(items(vec![release], &c2.skill_app_map().unwrap())[0].state, "update");
+    assert_eq!(items(vec![release], &c2.skill_app_map().unwrap())[0].state, "update_edited");
 
     let agentmux = CatalogEntry { publisher_key: PACK_CATALOG_KEYS[0].to_string(), ..entry };
     assert_eq!(items(vec![agentmux], &none)[0].badge, "agentmux");

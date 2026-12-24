@@ -75,7 +75,7 @@ export function SettingRow(p: {
     stacked?: boolean;
     /** The setting the control writes: the row then shows "Saved" after a write, or that it was not saved. */
     settingKey?: string;
-    /** An inline validation error from the control; shown instead of the save failure. */
+    /** Why the control's last change was refused (a value it checks, or a row srv keeps); shown instead of the save failure. */
     error?: string;
 }): JSX.Element {
     const failed = () => (p.settingKey ? saveResult(p.settingKey)?.kind === "error" : false);

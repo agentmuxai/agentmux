@@ -103,6 +103,8 @@ export class BundleSkillModel {
             await RpcApi.SkillCatalogUpsertForBundleCommand(TabRpcClient, {
                 bundle_id: this.bundleId,
                 name,
+                // It has no trigger, so it is a skill the agent picks up by itself, not a slash command.
+                skill_type: "agent-skill",
                 content,
             });
             await this.refresh();

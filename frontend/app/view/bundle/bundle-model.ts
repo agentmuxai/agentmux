@@ -27,7 +27,9 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import type { Bundle, BundleUpsertInput, BundleValidationReport } from "@/app/store/rpc-api";
+import { sha256Hex } from "@/util/sha256";
+import { t } from "@/app/i18n/i18n";
+import type { Bundle, BundleUpsertInput, BundleUpsertRequest, BundleValidationReport } from "@/app/store/rpc-api";
 
 import { WpsEvent } from "@/app/store/mps-events";
 /** What the form fields look like in flight. Maps 1:1 to the Memory
@@ -161,6 +163,9 @@ export function draftToWire(d: BundleDraft): BundleUpsertInput {
     };
 }
 
+/** What the form shows of a row. Global Memory membership is set elsewhere, so it is left out. */
+const formText = (draft: BundleDraft): string => JSON.stringify({ ...draft, is_global: false });
+
 /** The bundle editor's state: the list, the selection and the in-flight
  *  draft, for the context-free `BundleManager`. */
 export class BundleViewModel {
@@ -259,6 +264,7 @@ export class BundleViewModel {
         this.setError(null);
         this.setValidation(null);
         this.setDraft(draftFromBundle(memory));
+        this.opened = formText(draftFromBundle(memory));
         this.setSelectedId(memory.id);
     }
 
@@ -272,6 +278,9 @@ export class BundleViewModel {
         this.setValidation(null);
     }
 
+    /** The row the edit started on, as the form shows it: a save over a different one is refused once. */
+    private opened: string | null = null;
+
     /** Persist the current draft (creates if id is empty, else updates). */
     async saveDraft(): Promise<void> {
         const draft = this.draftAtom();
@@ -283,7 +292,22 @@ export class BundleViewModel {
         this.setSaving(true);
         this.setError(null);
         try {
-            const saved = await RpcApi.UpsertBundleCommand(TabRpcClient, draftToWire(draft));
+            let request: BundleUpsertRequest = draftToWire(draft);
+            if (draft.id) {
+                const current = (await RpcApi.ListBundlesCommand(TabRpcClient, {})).find((b) => b.id === draft.id);
+                const now = current ? formText(draftFromBundle(current)) : null;
+                if (now !== this.opened) {
+                    this.opened = now;
+                    this.setError(t("form.changedElsewhere"));
+                    return;
+                }
+                // Global Memory is not this form's to change, and srv checks the text has not moved since.
+                if (current) {
+                    const base_sha256 = await sha256Hex(`${current.name}\0${current.instructions}`);
+                    request = { ...request, is_global: current.is_global, base_sha256 };
+                }
+            }
+            const saved = await RpcApi.UpsertBundleCommand(TabRpcClient, request);
             // Refresh the list either way — the saved row should appear.
             await this.refresh();
             // Race-condition guard (reagent P1, PR #749 round 6): use
@@ -307,7 +331,8 @@ export class BundleViewModel {
                 this.setSelectedId(saved.id);
             }
         } catch (e) {
-            this.setError(`Save failed: ${(e as Error).message ?? e}`);
+            const message = String((e as Error).message ?? e);
+            this.setError(message.includes("conflict:") ? t("form.changedElsewhere") : `Save failed: ${message}`);
         } finally {
             this.setSaving(false);
         }

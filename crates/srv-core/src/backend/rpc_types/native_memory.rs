@@ -141,6 +141,12 @@ pub struct CommandNativeMemoryWriteFileData {
     #[serde(default)]
     #[ts(optional)]
     pub base_sha256: Option<String>,
+    /// True for "make a new file": the write is REFUSED when a file of this
+    /// name already exists, on this channel or in the mirror. The file system
+    /// decides what the same name is, so capitals count only where it says so.
+    #[serde(default)]
+    #[ts(optional)]
+    pub create_only: Option<bool>,
 }
 
 // ---- Native memory version history — agent:memory:history / diff / revert ----

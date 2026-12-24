@@ -153,7 +153,7 @@ describe("BundleSkillModel", () => {
         expect(ok).toBe(true);
         expect(RpcApi.SkillCatalogUpsertForBundleCommand).toHaveBeenCalledWith(
             {},
-            { bundle_id: "bundle-1", name: "My Skill", content: "Do the thing" },
+            { bundle_id: "bundle-1", name: "My Skill", skill_type: "agent-skill", content: "Do the thing" },
         );
         expect(model.addingAtom()).toBe(false);
         expect(model.skillsAtom()).toHaveLength(1);
