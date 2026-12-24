@@ -280,6 +280,7 @@ fn definition() -> PortableDefinition {
         conversation_visibility: "private".into(),
         route: Some(RouteChoice { route: "anthropic".into(), model: "sonnet".into() }),
         seat: None,
+        steward: None,
         cli_source: None,
         soul: None,
         agentmd: None,

@@ -32,7 +32,7 @@ vi.mock("@floating-ui/dom", () => ({
 
 import { AgentSeatPanel, noSharedDefinitionNote } from "./AgentSeatPanel";
 
-const def = (id: string, name: string, seat?: AgentSeat, is_seeded = 0) => ({ id, name, is_seeded, seat });
+const def = (id: string, name: string, seat?: AgentSeat, is_seeded = 0, steward?: boolean) => ({ id, name, is_seeded, seat, steward });
 
 const AGENTS = (seat?: AgentSeat) => [
     def("uid-x", "AgentX", seat),
@@ -42,6 +42,7 @@ const AGENTS = (seat?: AgentSeat) => [
 ];
 
 const roleSelect = () => screen.getByLabelText("Role") as HTMLSelectElement;
+const stewardSwitch = () => screen.getByRole("switch", { name: "Steward of this computer" });
 const leadSelect = () => screen.getByLabelText("Reports to") as HTMLSelectElement;
 
 describe("AgentSeatPanel", () => {
@@ -76,6 +77,40 @@ describe("AgentSeatPanel", () => {
             )
         );
         expect(await screen.findByText("Seat saved.")).toBeInTheDocument();
+    });
+
+    it("gives the steward duty, and says what that ends", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "specialist", set_at_ms: 5 }));
+        setSeat.mockResolvedValue({ seat: null });
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(roleSelect().value).toBe("specialist"));
+        expect(stewardSwitch()).toHaveAttribute("aria-checked", "false");
+        expect(screen.queryByText(/even if another agent's area says steward/)).toBeNull();
+        fireEvent.click(stewardSwitch());
+        expect(screen.getByText(/even if another agent's area says steward/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() =>
+            expect(setSeat).toHaveBeenCalledWith(
+                {},
+                { agent_id: "uid-x", seat: { role: "specialist", qualifier: "", lead: "", area: "", steward: true } }
+            )
+        );
+    });
+
+    it("shows the duty the agent holds, sends it only when it changes, and can take it away", async () => {
+        listAgents.mockResolvedValue([def("uid-x", "AgentX", { role: "specialist", set_at_ms: 5 }, 0, true)]);
+        setSeat.mockResolvedValue({ seat: null });
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(stewardSwitch()).toHaveAttribute("aria-checked", "true"));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(setSeat).toHaveBeenCalledTimes(1));
+        expect(setSeat.mock.calls[0][1].seat).not.toHaveProperty("steward");
+        // The buttons are busy until the save is answered.
+        expect(await screen.findByText("Seat saved.")).toBeInTheDocument();
+        fireEvent.click(stewardSwitch());
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(setSeat).toHaveBeenCalledTimes(2));
+        expect(setSeat.mock.calls[1][1].seat.steward).toBe(false);
     });
 
     it("clears a seat", async () => {

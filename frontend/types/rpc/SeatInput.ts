@@ -30,4 +30,9 @@ area?: string,
 /**
  * Reserved for the organization's lanes; at most 40 characters.
  */
-lane?: string, };
+lane?: string,
+/**
+ * The steward duty (this computer's disk space, updates and agents; one agent on a computer): `true` gives it, `false`
+ * takes it away. Absent leaves it as it is. Clearing the seat ends it.
+ */
+steward?: boolean, };

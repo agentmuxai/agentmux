@@ -547,6 +547,7 @@ fn copied_row(
         // over, even though other config like container image
         // and model vendor IS inherited).
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     }
 }

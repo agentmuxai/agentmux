@@ -14,4 +14,8 @@ lead: SeatLead | null,
 /**
  * The further leads, in the order they were set; left out when there are none.
  */
-also_leads?: Array<SeatLead>, area: string | null, };
+also_leads?: Array<SeatLead>, area: string | null,
+/**
+ * `true`: the agent holds its computer's steward duty; left out otherwise.
+ */
+steward?: boolean, };

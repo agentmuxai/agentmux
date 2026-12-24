@@ -391,6 +391,7 @@ async fn create_agent(
         model_vendor_base_url: String::new(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     };
     if !from_window {
@@ -451,6 +452,7 @@ async fn update_agent(
     crate::backend::mcp_folder_rule::mark_when_moved_to_the_host(old, &agent);
     // The seat `listagents` would show.
     agent.seat = crate::backend::agent_seat::effective_seat(&mstore, &agent);
+    agent.steward = mstore.agent_steward_get(&agent.id).then_some(true);
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     Ok(agent)
 }
@@ -524,6 +526,7 @@ fn updated_definition(
             // Not this RPC's: a seat is set only by `agent.setSeat`, and
             // the mirror write keeps the stored one whatever this says.
             seat: old.seat.clone(),
+            steward: old.steward,
             // Not yet exposed by this RPC's own command schema
             // (CommandUpdateAgentData has no conversation_visibility
             // field) — preserve the existing value, same as
@@ -593,6 +596,7 @@ async fn import_agent_from_claw(
         model_vendor_base_url: String::new(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     };
     mstore.agent_def_insert(&mut agent).map_err(|e| format!("importagentfromclaw: {e}"))?;
@@ -706,6 +710,7 @@ fn agent_from_import(agent_import: &crate::backend::rpc_types::AgentDefinitionIm
                 model_vendor_base_url: String::new(),
                 memory_id: String::new(),
                 seat: None,
+                steward: None,
                 conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             }
 }

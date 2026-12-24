@@ -85,6 +85,8 @@ pub(crate) struct PlannedSeat {
     pub name: String,
     pub slug: String,
     pub seat: Option<AgentSeat>,
+    /// What happens to the steward duty: `Some(true)` gives it, `Some(false)` takes it, `None` leaves it.
+    pub steward: Option<bool>,
     /// The further leads the agent had before the change, for the audit line.
     pub also_leads_before: Vec<String>,
 }
@@ -150,7 +152,12 @@ pub(crate) fn plan_seats(
         };
         pending.insert(agent_id.clone(), lead_after);
         let also_leads_before = mstore.agent_seat_get(&agent_id).map(|s| s.also_leads).unwrap_or_default();
-        planned.push(PlannedSeat { agent_id, name: def.name.clone(), slug: def.slug.clone(), seat, also_leads_before });
+        // A cleared seat ends the duty: there is no duty without a seat.
+        let steward = match &change.seat {
+            Some(input) => input.steward,
+            None => mstore.agent_steward_flag(&agent_id).then_some(false),
+        };
+        planned.push(PlannedSeat { agent_id, name: def.name.clone(), slug: def.slug.clone(), seat, steward, also_leads_before });
     }
     // The graph as it will stand: a changed agent has the lead of its change,
     // any other the lead it has now.
@@ -169,6 +176,7 @@ pub(crate) fn plan_seats(
     }
     one_foreman(mstore, defs, &planned, refuse)?;
     one_super_agent(mstore, defs, &mut planned, refuse)?;
+    one_steward(mstore, defs, &mut planned, refuse)?;
     Ok(planned)
 }
 
@@ -240,26 +248,63 @@ fn one_super_agent(mstore: &Store, defs: &[AgentDefinition], planned: &mut Vec<P
     seat.role = seat.prior_role.take().filter(|r| crate::backend::agent_seat::is_role(r) && r != SUPER_ROLE).unwrap_or_else(|| "worker".to_string());
     seat.set_at_ms = agentmux_common::time::now_ms();
     let also_leads_before = seat.also_leads.clone();
-    planned.push(PlannedSeat { agent_id: holder, name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat), also_leads_before });
+    planned.push(PlannedSeat { agent_id: holder, name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat), steward: None, also_leads_before });
+    Ok(())
+}
+
+/// At most one agent of a computer holds the steward duty. A second is refused, naming the holder, unless the same call takes
+/// it from the holder, and then the caller must be allowed to change the holder's seat too. A flag left on an agent that was
+/// handed over or moved away holds nothing, and is taken away so it can't come back beside the new steward.
+fn one_steward(mstore: &Store, defs: &[AgentDefinition], planned: &mut Vec<PlannedSeat>, refuse: &str) -> Result<(), String> {
+    let mut given = planned.iter().filter(|p| p.steward == Some(true));
+    let Some(new) = given.next().map(|p| p.agent_id.clone()) else {
+        return Ok(());
+    };
+    if given.next().is_some() {
+        return Err(format!("{refuse}a computer has one steward: give the duty to one agent"));
+    }
+    for def in defs.iter().filter(|d| d.id != new && mstore.agent_steward_flag(&d.id)) {
+        let change = planned.iter().position(|p| p.agent_id == def.id);
+        if change.is_some_and(|i| planned[i].steward == Some(false)) {
+            continue;
+        }
+        if mstore.agent_steward_get(&def.id) {
+            let name = &def.name;
+            return Err(format!("{refuse}{name} is already this computer's steward: take the duty from them first (their Seat), then give it to another"));
+        }
+        if let Some(i) = change {
+            planned[i].steward = Some(false);
+        } else if let Some(seat) = mstore.agent_seat_get(&def.id) {
+            let also_leads_before = seat.also_leads.clone();
+            planned.push(PlannedSeat { agent_id: def.id.clone(), name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat), steward: Some(false), also_leads_before });
+        }
+    }
     Ok(())
 }
 
 /// Write planned seats and log each as an identity change by `actor`. The
 /// caller holds the seat lock from the check to here.
 pub(crate) fn write_seats(mstore: &Store, planned: &[PlannedSeat], actor: &SeatActor<'_>) -> Result<(), String> {
-    // Each seat as it was, so a store error part-way puts the earlier ones back.
-    let mut before: Vec<(&str, Option<crate::registry::AgentSeat>)> = Vec::new();
+    // Each seat and duty as it was, so a store error part-way puts the earlier ones back.
+    let mut before: Vec<(&str, Option<crate::registry::AgentSeat>, bool)> = Vec::new();
     for p in planned {
-        let was = mstore.agent_seat_get(&p.agent_id);
-        if let Err(e) = mstore.agent_seat_set(&p.agent_id, p.seat.as_ref()) {
-            for (id, seat) in before.iter().rev() {
-                if let Err(undo) = mstore.agent_seat_set(id, seat.as_ref()) {
+        let (was, had) = (mstore.agent_seat_get(&p.agent_id), mstore.agent_steward_flag(&p.agent_id));
+        let mut written = mstore.agent_seat_set(&p.agent_id, p.seat.as_ref());
+        if written.is_ok() {
+            // Listed before the duty is written: a seat can be written and its duty not.
+            before.push((&p.agent_id, was, had));
+            if let Some(steward) = p.steward {
+                written = mstore.agent_steward_set(&p.agent_id, steward);
+            }
+        }
+        if let Err(e) = written {
+            for (id, seat, had) in before.iter().rev() {
+                if let Err(undo) = mstore.agent_seat_set(id, seat.as_ref()).and_then(|()| mstore.agent_steward_set(id, *had)) {
                     tracing::warn!(target: "identity", agent_id = %id, "agent.setSeat: could not put the seat back: {undo}");
                 }
             }
             return Err(format!("agent.setSeat: {e}"));
         }
-        before.push((&p.agent_id, was));
         let (by, by_uid) = match actor {
             SeatActor::Operator => ("the operator", ""),
             SeatActor::Agent { uid, name } => (*name, *uid),
@@ -273,6 +318,7 @@ pub(crate) fn write_seats(mstore: &Store, planned: &[PlannedSeat], actor: &SeatA
                 lead = %s.lead.as_deref().unwrap_or("the operator"),
                 also_leads = %s.also_leads.join(", "),
                 also_leads_before = %p.also_leads_before.join(", "),
+                steward = ?p.steward,
                 by_agent_id = %by_uid,
                 "agent.setSeat: {by} set the seat"
             ),

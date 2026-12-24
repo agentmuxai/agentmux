@@ -304,6 +304,7 @@ fn cloned_definition(
         // (opt-in settings reset on a fresh clone, not carried
         // over).
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     })
 }
