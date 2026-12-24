@@ -348,3 +348,54 @@ async fn a_callee_stopped_in_the_middle_of_a_wait_ends_the_wait_on_the_callers_s
     let kinds: Vec<&str> = ran.events.iter().filter_map(|e| match e { RunEvent::Waiting { .. } => Some("waiting"), RunEvent::WaitEnded { .. } => Some("ended"), _ => None }).collect();
     assert_eq!(kinds, vec!["waiting", "ended"], "the run is not left showing a wait the callee no longer holds");
 }
+
+/// Run `graph` as "main" with these drones saved and a stand-in CLI that says $2 (nothing, for a task that ends
+/// "(unsaid)"): what the run spent, then the cost its ledger row gets and whether that is all of it.
+async fn cost_of_calling(graph: DroneGraph, drones: Vec<(&'static str, DroneGraph)>) -> (f64, f64, bool) {
+    const LINE: &str = include_str!("../../../../../srv-core/src/agents/translator/claude_result_line.json");
+    const COST: &str = "\"total_cost_usd\":0.0006554000000000001,";
+    assert!(LINE.contains(COST), "the fixture names its cost");
+    let (done, answer) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            let _ = done.send(runtime.block_on(async move {
+                let (tx, _rx) = mpsc::unbounded_channel();
+                let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+                let limits = Limits { lookup: saved(drones), ..Limits::default() };
+                let run = super::super::execute_costed("run-1", (&graph, Value::Null, limits, "main"), &tx, &states);
+                let line = LINE.replace(COST, "\"total_cost_usd\":2.0,");
+                let (_, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(line, run).await;
+                let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
+                (spent, cost.cost_usd, cost.cost_known)
+            }));
+        })
+        .expect("a test thread");
+    answer.await.expect("the run's thread ended without an answer")
+}
+
+/// A drone that asks an agent, which says what it cost, then runs `then`.
+fn asks_then(then: FlowNode) -> DroneGraph {
+    let next = then.id.clone();
+    DroneGraph { nodes: vec![node("ask", json!({ "kind": "agent", "task": "hi" })), then], edges: vec![edge("e1", "ask", &next, None)] }
+}
+
+#[tokio::test]
+async fn a_callee_step_that_did_not_say_its_cost_leaves_the_callers_cost_unknown() {
+    let hush = node("hush", json!({ "kind": "agent", "task": "hi (unsaid)" }));
+    assert_eq!(cost_of_calling(caller_of("asks"), vec![("asks", asks_then(hush.clone()))]).await, (2.0, 2.0, false));
+
+    // The callee fails after it, and the caller's error edge takes the run on.
+    let bad = node("bad", json!({ "kind": "variables", "entries": [{ "name": "x", "value": "1", "reducer": "bogus" }] }));
+    let mut breaks = asks_then(hush);
+    breaks.nodes.push(bad);
+    breaks.edges.push(edge("e2", "hush", "bad", None));
+    let caught = DroneGraph { nodes: vec![call("call", "breaks", json!({})), response("handler", "caught")], edges: vec![edge("e1", "call", "handler", Some("error"))] };
+    assert_eq!(cost_of_calling(caught, vec![("breaks", breaks)]).await, (2.0, 2.0, false));
+
+    // The call runs out of its own time while a step of the callee's has not answered.
+    let slow = node("slow", json!({ "kind": "agent", "task": "never answers" }));
+    let hurried = DroneGraph { nodes: vec![node("call", json!({ "kind": "drone", "drone": "waits", "timeout_seconds": 1 }))], edges: vec![] };
+    assert_eq!(cost_of_calling(hurried, vec![("waits", asks_then(slow))]).await, (2.0, 2.0, false));
+}

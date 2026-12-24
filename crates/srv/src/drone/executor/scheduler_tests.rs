@@ -677,3 +677,53 @@ async fn a_step_stopped_by_its_time_limit_leaves_the_runs_cost_unknown() {
     let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
     assert_eq!((spent, cost.cost_usd, cost.cost_known), (2.0, 2.0, false));
 }
+
+#[tokio::test]
+async fn a_step_with_a_try_that_did_not_say_its_cost_leaves_the_runs_cost_unknown() {
+    // The first try is turned away by a rate limit and says no cost; the second answers and says $2.
+    let agent = json!({ "kind": "agent", "task": "hi", "retry": { "max": 1, "backoff_seconds": 1 } });
+    let graph = DroneGraph { nodes: vec![node("ask", agent)], edges: vec![] };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states: States = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let run = execute_costed("r", (&graph, Value::Null, Limits::default(), "d"), &tx, &states);
+    let errors = std::cell::RefCell::new(vec!["agent block: rate limit".to_string()]);
+    let answering = crate::drone::executor::blocks::agent::FAKE_CLI.scope(two_dollars(), run);
+    let (ended, spent) = crate::drone::executor::blocks::agent::FAKE_ERRORS.scope(errors, answering).await;
+    assert!(ended.is_ok());
+    let states = states.lock().await;
+    let cost = crate::backend::jobs::drone_cost(&states);
+    assert_eq!((spent, cost.cost_usd, cost.cost_known), (2.0, 2.0, false));
+    assert_eq!(cost_of(&states), Some(Value::Null), "a later step does not read part of the cost as all of it");
+}
+
+#[tokio::test]
+async fn a_looped_steps_unsaid_pass_stays_unsaid_when_a_later_pass_says_its_cost() {
+    // `ask` runs twice, and only the second pass says what it cost.
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("mark", "mark", "(unsaid)"),
+            vars("start", "n", "x"),
+            node("ask", json!({ "kind": "agent", "task": "hi {{var.mark}}" })),
+            vars("said", "mark", "said"),
+            vars("step", "n", "{{var.n}}x"),
+            node("guard", json!({ "kind": "condition", "expr": "{{var.n}} == xxx" })),
+            response("done", "over"),
+        ],
+        edges: vec![
+            edge("e0", "mark", "start", None),
+            edge("e1", "start", "ask", None),
+            edge("e2", "ask", "said", None),
+            edge("e3", "said", "step", None),
+            edge("e4", "step", "guard", None),
+            edge("e5", "guard", "done", Some("true")),
+            edge("e6", "guard", "ask", Some("false")),
+        ],
+    };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states: States = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let run = execute_costed("r", (&graph, Value::Null, Limits::default(), "d"), &tx, &states);
+    let (ended, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(two_dollars(), run).await;
+    assert!(ended.is_ok());
+    let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
+    assert_eq!((spent, cost.cost_usd, cost.cost_known), (2.0, 2.0, false));
+}

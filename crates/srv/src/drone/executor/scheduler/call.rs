@@ -101,7 +101,7 @@ impl<'a> Scheduler<'a> {
         let (drone, callee_run) = (spec.drone.clone(), child_id.clone());
         let late = Arc::clone(&self.late_spend);
         late.start(&child_id, id);
-        let task = tokio::spawn(async move {
+        let task = tokio::spawn(crate::drone::executor::blocks::agent::with_this_cli(async move {
             let (tx, rx) = mpsc::unbounded_channel();
             // Only its waits are said, as the call block's own: the key of a wait on an event is what ends it.
             let said = tokio::spawn(say_waits(rx, parent_tx.clone(), run_id.clone(), block_id.clone()));
@@ -119,7 +119,7 @@ impl<'a> Scheduler<'a> {
             let _ = parent_tx.send(RunEvent::ChildEnded { run_id, block_id, child_run_id: callee_run.clone(), status: status.to_string(), cost_usd: spent });
             late.finish(&callee_run, spent);
             (ended, spent)
-        });
+        }));
         let (ended, spent) = task.await.map_err(|e| format!("{id}: the called drone stopped unexpectedly: {e}"))?;
         // Counted here, so it is not counted again from the late list.
         self.late_spend.forget(&child_id);
