@@ -221,8 +221,10 @@ async fn a_delivered_message_carries_its_verified_origin_in_the_announced_line_a
 
     let announced = seen.0.lock().unwrap().clone();
     for (what, mut lines) in [("announced", announced), ("stored", stored_lines(&fs, block_id))] {
-        // As a reader shows them: an `amx` that doesn't verify is gone.
-        crate::backend::transcript::origin_sig::vet_lines(block_id, &mut lines);
+        // The announced lines are what a pane reads. The stored ones are checked by their reader: an `amx` that doesn't verify is gone.
+        if what == "stored" {
+            crate::backend::transcript::origin_sig::vet_lines(block_id, &mut lines);
+        }
         let records = user_records(&lines);
         assert_eq!(records.len(), 3, "{what}: {lines:?}");
         for record in &records {
@@ -254,11 +256,20 @@ fn an_origin_in_the_agents_own_output_is_in_neither_the_announced_line_nor_the_s
     }
 
     let announced = seen.0.lock().unwrap().clone();
-    for (what, lines) in [("announced", announced), ("stored", stored_lines(&fs, block_id))] {
-        let records = user_records(&lines);
+    let stored = stored_lines(&fs, block_id);
+    for (what, lines) in [("announced", &announced), ("stored", &stored)] {
+        let records = user_records(lines);
         assert_eq!(records.len(), 2, "{what}: {lines:?}");
         for record in &records {
-            assert!(record["amx"]["origin"].is_null() && record["amx"]["verified"].is_null(), "{what}: {record}");
+            assert!(record["amx"]["origin"].is_null(), "{what}: {record}");
         }
+        assert!(records[1]["amx"].is_null(), "{what}: the line srv didn't stamp has no `amx`: {}", records[1]);
     }
+    // The agent's own `verified` isn't stored. The announced one is srv's, beside its writer stamp and nothing else.
+    assert!(user_records(&stored)[0]["amx"]["verified"].is_null(), "{stored:?}");
+    let stamp = serde_json::json!({ "v": 1, "verified": true, "writer": { "agent": block_id, "runtime": "host" } });
+    assert_eq!(user_records(&announced)[0]["amx"], stamp);
+    let mut read = stored;
+    crate::backend::transcript::origin_sig::vet_lines(block_id, &mut read);
+    assert_eq!(announced, read, "a pane is told what a reader of the stored lines gets");
 }
