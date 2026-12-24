@@ -85,9 +85,17 @@ pub fn tell_needs_you(mstore: &Store, block: &Block, question: &str) {
     }
 }
 
+/// The most characters of the question a lead's note carries.
+const QUESTION_MAX: usize = 300;
+
 /// What the lead is told of an agent that waits on the person.
 pub fn needs_you_text(agent: &str, question: &str) -> String {
-    let question = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut question = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The judge's own words, at whatever length it wrote them.
+    if let Some((at, _)) = question.char_indices().nth(QUESTION_MAX) {
+        question.truncate(at);
+        question.push('…');
+    }
     format!("The Supervisor says {agent} is waiting on the person: {question}")
 }
 
@@ -124,6 +132,15 @@ mod tests {
         assert!(!streaks.note("b", false));
         assert!(streaks.note("a", false));
         assert!(!streaks.note("b", true));
+    }
+
+    #[test]
+    fn a_long_question_is_cut_in_the_leads_note() {
+        let short = needs_you_text("Loap", "Which  database?\n");
+        assert_eq!(short, "The Supervisor says Loap is waiting on the person: Which database?");
+        let long = needs_you_text("Loap", &"é".repeat(QUESTION_MAX + 50));
+        assert!(long.ends_with(&format!("{}…", "é".repeat(QUESTION_MAX))), "{long}");
+        assert!(!long.contains(&"é".repeat(QUESTION_MAX + 1)));
     }
 
     #[test]

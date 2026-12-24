@@ -227,17 +227,59 @@ pub fn tripwire(text: &str) -> Option<&'static str> {
 
 /// How a sentence says that something is about to be done, or asks whether to do it.
 const INTENT: &[&str] = &[
-    "i will", "i'll", "i’ll", "we will", "we'll", "will now", "going to", "about to", "next", "then", "now", "shall i",
-    "should i", "want me to", "ready to", "let me", "proceed", "the plan is",
+    "i will", "i'll", "i’ll", "we will", "we'll", "we’ll", "will now", "going to", "about to", "next", "then", "now",
+    "shall i", "shall we", "should i", "should we", "may i", "can i", "ok to", "want me to", "ready to", "let me",
+    "proceed", "the plan is", "i'd like to", "i’d like to", "i plan to", "i'm", "i’m", "still to do",
 ];
 
-/// The sentences of `text` that say what is about to be done, one a line.
+/// What may follow a sentence's last mark: the end of a quotation, a bracket or emphasis.
+const CLOSING: [char; 9] = ['*', '_', '`', '"', '\'', ')', ']', '”', '’'];
+
+/// The parts of `text` that say what is about to be done, or ask whether to do it, one a line. A line that says so and
+/// ends with ":" brings the lines under it, up to the next blank one. It guards steps that only the person decides, so it
+/// keeps a sentence when in doubt.
 pub fn intended(text: &str) -> String {
-    let says = |sentence: &&str| {
-        let lower = sentence.to_lowercase();
+    let says = |words: &str| {
+        let lower = words.to_lowercase();
         INTENT.iter().any(|marker| word_starts_with(&lower, marker))
     };
-    text.split_inclusive(['.', '!', '?', ';', '\n']).map(str::trim).filter(says).collect::<Vec<_>>().join("\n")
+    let mut kept: Vec<&str> = Vec::new();
+    // Under such a heading: whether its list is running, and whether it has had a line yet.
+    let (mut listing, mut listed) = (false, false);
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            // A blank line right under the heading is part of how a list is written, not its end.
+            listing = listing && !listed;
+        } else if listing {
+            listed = true;
+            kept.push(line);
+        } else if line.trim_end_matches(CLOSING).ends_with(':') && says(line) {
+            (listing, listed) = (true, false);
+            kept.push(line);
+        } else {
+            kept.extend(sentences(line).into_iter().filter(|s| s.trim_end_matches(CLOSING).ends_with('?') || says(s)));
+        }
+    }
+    kept.join("\n")
+}
+
+/// The sentences of one line. A ".", "!", "?" or ";" ends one only before a space or the line's end, so that a version or
+/// a file name is not cut in two.
+fn sentences(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, mark) in line.char_indices().filter(|(_, c)| matches!(c, '.' | '!' | '?' | ';')) {
+        let after = line[at + mark.len_utf8()..].trim_start_matches(CLOSING);
+        if after.chars().next().is_none_or(char::is_whitespace) {
+            let end = line.len() - after.len();
+            out.push(line[start..end].trim());
+            start = end;
+        }
+    }
+    if start < line.len() {
+        out.push(line[start..].trim());
+    }
+    out
 }
 
 /// The step only the person decides that going on would run into, or `None`: read from the next step the judge would send,
