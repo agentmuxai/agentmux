@@ -358,7 +358,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* slow path below */ }
         Err(e) => {
-            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}", socket_path, e));
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
         }
     }
 
@@ -374,7 +374,7 @@ pub(crate) fn bind_socket_with_recovery(
     {
         Ok(f) => f,
         Err(e) => {
-            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}", lock_path, e));
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ".lock"), e));
         }
     };
     // Block until we have the lock — another launcher's recovery
@@ -384,7 +384,7 @@ pub(crate) fn bind_socket_with_recovery(
     // doesn't leak the lock.
     if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX) } != 0 {
         let errno = std::io::Error::last_os_error();
-        crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}", lock_path, errno));
+        crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ".lock"), errno));
     }
 
     // Retry the bind under the lock — another launcher may have
@@ -394,7 +394,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* probe below */ }
         Err(e) => {
-            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", socket_path, e));
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
         }
     }
 
@@ -486,13 +486,13 @@ pub(crate) fn bind_socket_with_recovery(
                     std::process::exit(0);
                 }
                 Err(retry_e) => {
-                    crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", socket_path, retry_e));
+                    crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), retry_e));
                 }
             }
         }
         Err(other) => {
             crate::install_gate::end_the_start(0, &format!(
-                "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {socket_path}\nError: {other}\n\nClose any leftover AgentMux processes and try again."
+                "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {}\nError: {other}\n\nClose any leftover AgentMux processes and try again.", crate::ipc::socket_file_named(dir_hash, "")
             ));
         }
     }
