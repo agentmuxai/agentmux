@@ -110,34 +110,38 @@ impl RunLedger {
     }
 
     /// Unattended agent slots occupied now, given the Drone runs' held reservations:
-    /// a Drone run's row counts as its reservations (at least one), every other
-    /// unattended job run (or pending fire) counts one, and reservations not tied to
-    /// an occupying row (a manual run, or one whose row is not written yet) count too.
+    /// a Drone run's row counts as its reservations, every other unattended job run
+    /// (or pending fire) counts one, and reservations not tied to an occupying row (a
+    /// run started by hand, or one whose row is not written yet) count too. A Drone
+    /// run with no agent at work (none reserved, no turn followed) counts one as well,
+    /// but at most `idle_limit` of those do.
     fn slots_occupied(
         &self,
         held: &std::collections::HashMap<String, usize>,
         rows: &[JobRun],
         pending: &[(String, String)],
         known: &mut std::collections::HashMap<String, Option<CronJob>>,
+        idle_limit: usize,
     ) -> usize {
         let mut total = 0;
+        let mut idle = 0;
         let mut matched: std::collections::HashSet<String> = std::collections::HashSet::new();
         for r in rows {
             let other = known.entry(r.job_id.clone()).or_insert_with(|| self.job(&r.job_id)).clone();
             if other.as_ref().is_none_or(policy::starts_an_agent) {
-                let slots = r.links["drone_run_id"]
-                    .as_str()
-                    .map(|id| {
-                        let count = held.get(id).copied().unwrap_or(0);
-                        if count > 0 {
-                            matched.insert(id.to_string());
-                        }
-                        count
-                    })
-                    .unwrap_or(0);
-                total += slots.max(1);
+                let drone_run = r.links["drone_run_id"].as_str();
+                let reserved = drone_run.and_then(|id| held.get(id).map(|count| (id, *count)));
+                match reserved {
+                    Some((id, count)) if count > 0 => {
+                        matched.insert(id.to_string());
+                        total += count;
+                    }
+                    _ if drone_run.is_some() && r.block_id.is_empty() => idle += 1,
+                    _ => total += 1,
+                }
             }
         }
+        total += idle.min(idle_limit);
         for (_, job_id) in pending {
             let other = known.entry(job_id.clone()).or_insert_with(|| self.job(job_id)).clone();
             if other.as_ref().is_none_or(policy::starts_an_agent) {
@@ -153,12 +157,14 @@ impl RunLedger {
     }
 
     /// Slots occupied by other jobs and the held reservations, for the capacity check.
+    /// Runs with no agent at work leave one slot free, so they can't keep every run
+    /// that is ready to start its agent waiting (itself among them).
     pub(super) fn agents_running_given(&self, held: &std::collections::HashMap<String, usize>) -> usize {
         let rows = self.store.job_runs_occupying().unwrap_or_default();
         let occupying: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
         let pending = self.pending_claims_snapshot(&occupying);
         let mut known = std::collections::HashMap::new();
-        self.slots_occupied(held, &rows, &pending, &mut known)
+        self.slots_occupied(held, &rows, &pending, &mut known, policy::GLOBAL_LIMIT - 1)
     }
 
     /// Who is running, for the next run of `job`.
@@ -193,7 +199,7 @@ impl RunLedger {
             }
         }
         let held = self.agent_capacity.held();
-        occ.agents_running = self.slots_occupied(&held, &rows, &pending, &mut known);
+        occ.agents_running = self.slots_occupied(&held, &rows, &pending, &mut known, usize::MAX);
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         let own = || waiting.iter().filter(|r| r.job_id == job.id);
         occ.job_buffered = own().filter(|r| r.reason == reason::OVERLAP).count();

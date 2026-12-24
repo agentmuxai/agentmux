@@ -286,7 +286,7 @@ fn a_confirm_lifts_a_mark_only_when_this_message_set_it() {
     env.gate_mark_of = Some("another-message".into());
     arrive(&s, &env, &waiting("m-1", "drone"));
     let answer = confirm_as(&s, &env, "uid-agenty", "m-1").unwrap();
-    assert!(answer.contains("had no mark from this message"), "{answer}");
+    assert!(answer.contains("No mark was lifted"), "{answer}");
 }
 
 #[test]
@@ -363,13 +363,43 @@ fn the_words_of_a_message_that_ask_for_what_the_person_keeps_are_read_wide() {
 }
 
 #[test]
-fn a_confirm_lifts_only_the_mark_the_message_set_itself() {
-    use crate::backend::turn_gate::Mark;
-    let mark = |msg: &str, root: &str| Mark { from: "drone".into(), trust: "self-declared".into(), msg_id: msg.into(), at_ms: 1, root: root.into() };
-    assert!(mark_is_of(Some(&mark("m-1", "")), "m-1"));
-    assert!(!mark_is_of(Some(&mark("m-2", "")), "m-1"), "another message's mark stays");
-    assert!(!mark_is_of(Some(&mark("m-1", "block-root")), "m-1"), "a mark carried from another agent stays");
-    assert!(!mark_is_of(None, "m-1"));
+fn a_confirm_of_one_message_leaves_the_mark_another_message_holds() {
+    use crate::backend::turn_gate::{clear, mark, mark_carried, mark_of};
+    let s = store();
+    let live = Live(&s);
+    let now = agentmux_common::time::now_ms_u64();
+    // One message, then a second: confirming the second leaves the first waiting.
+    mark("lw-two", "someone", "network-claimed", "m-a", now);
+    mark("lw-two", "drone", "self-declared", "m-b", now + 1);
+    assert!(!live.clear_gate("lw-two", "m-b"), "the first message still waits");
+    let left = mark_of("lw-two").expect("still marked");
+    assert_eq!((left.msg_id.as_str(), left.from.as_str()), ("m-a", "someone"), "the mark names the one still waiting");
+    assert!(live.clear_gate("lw-two", "m-a"));
+    assert!(mark_of("lw-two").is_none());
+    // The earlier one confirmed first.
+    mark("lw-order", "someone", "network-claimed", "m-a", now);
+    mark("lw-order", "drone", "self-declared", "m-b", now + 1);
+    assert!(!live.clear_gate("lw-order", "m-a"));
+    assert!(live.clear_gate("lw-order", "m-b"));
+    // Work carried to an agent that is already marked holds its mark too.
+    mark("lw-held", "drone", "self-declared", "m-c", now);
+    mark_carried("lw-held", "beeb", "self-declared", "task-1", now + 1, "lw-held-root");
+    assert!(!live.clear_gate("lw-held", "m-c"));
+    assert!(mark_of("lw-held").is_some());
+    // A message that lands on a carried mark does not make it one a confirm can lift.
+    mark_carried("lw-onto", "beeb", "self-declared", "task-2", now, "lw-onto-root");
+    mark("lw-onto", "drone", "self-declared", "m-d", now + 1);
+    assert!(!live.clear_gate("lw-onto", "m-d"));
+    // More messages than the mark keeps by id: only the person lifts it.
+    let ids: Vec<String> = (0..40).map(|i| format!("m-many-{i}")).collect();
+    for (i, id) in ids.iter().enumerate() {
+        mark("lw-many", "drone", "self-declared", id, now + i as u64);
+    }
+    assert!(ids.iter().all(|id| !live.clear_gate("lw-many", id)));
+    assert!(mark_of("lw-many").is_some());
+    for block in ["lw-held", "lw-onto", "lw-many"] {
+        assert!(clear(block), "{block}");
+    }
 }
 
 #[test]

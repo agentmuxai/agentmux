@@ -177,7 +177,7 @@ impl Store {
         // anchor identically. `None` in shallow test/pre-re-root layouts → the
         // mirror falls back to the per-channel base.
         let global_agents_root = reg.root().ancestors().nth(3).map(|h| h.join("agents"));
-        let rec = match agent_instance_to_record(inst, global_agents_root.as_deref(), &agents_root) {
+        let mut rec = match agent_instance_to_record(inst, global_agents_root.as_deref(), &agents_root) {
             Ok(rec) => rec,
             Err(e) => {
                 tracing::warn!(
@@ -188,6 +188,13 @@ impl Store {
                 return;
             }
         };
+
+        // A session this write cleared on purpose is stored as "", not as no id:
+        // the startup backfill fills only records that never had one.
+        if wrote_session && inst.session_id.is_empty() {
+            rec.data.session_id = Some(String::new());
+            rec.schema_version = rec.data.min_schema_version();
+        }
 
         // If the row was previously hidden, the file lives in
         // `retired/`. Move it back to active before upserting so
@@ -261,7 +268,8 @@ impl Store {
     /// serving a session_id already proven dead, reagent P1 round 2). Only
     /// the caller knows which case it's in (create vs. an explicit
     /// `InstanceUpdate.session_id` write), so this function itself never
-    /// special-cases emptiness — it always mirrors whatever it's given.
+    /// special-cases emptiness — it always mirrors whatever it's given
+    /// ("" stays "", which the backfill reads as cleared on purpose).
     pub(super) fn registry_propagate_continuation_session_id(&self, inst: &AgentInstance) {
         if inst.parent_instance_id.is_empty() {
             return; // chain head — already covered by registry_upsert_if_named.
@@ -286,7 +294,8 @@ impl Store {
                 return;
             }
         };
-        let fresh_session_id = empty_to_none(&inst.session_id);
+        // Every call here is a real write, so "" is a deliberate clear (see above).
+        let fresh_session_id = Some(inst.session_id.clone());
         if rec.data.session_id == fresh_session_id {
             return; // already current — skip the write.
         }

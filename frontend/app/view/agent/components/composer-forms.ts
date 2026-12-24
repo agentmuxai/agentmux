@@ -7,8 +7,12 @@
  * this picks. The same idea as the top band's priority layout (`top-band/layout.ts`): everything full when it fits;
  * otherwise the slots collapse one at a time in a fixed order until the row fits.
  *
+ * Two words are worth a second line: the NATIVE / CONTAINER tag, and an account name long enough to tell two
+ * accounts apart (`keptWords`). Every other word goes to keep one line.
+ *
  * The order is what collapses first. Never hidden, in any form: the runtime trigger (mode, model, effort), the
- * context reading, the CPU and memory readout, and Shell (the strip's one action).
+ * context reading, the CPU and memory readout, the jump to the last message, the NATIVE / CONTAINER tag and Shell
+ * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
  *
  * Once the account is collapsed, `chooseForms` gives it the widest middle form that collapsing the later slots makes room
  * for, so it is never shorter in a wider strip.
@@ -23,26 +27,39 @@ import { API_MARK } from "../failure/key-accounts";
 export const SEAT_KEY = "seat";
 
 
-/**
- * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
- * "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
- * width counts with Shell, `foldJumpWidth`), the view chip (to an eye), then the CPU readout, last, because
- * its compact form is almost as wide as its full one.
- */
-export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
+/** The NATIVE / CONTAINER tag's key: drawn inside Shell, with a short form of its own. */
+export const LABEL_KEY = "label";
 
 /**
- * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
- * Its measured width, and the row's flex `gap` (`gap`, in the same zoomed pixels) that spaces it from the
- * other Shell children, are added to Shell while it is showing, and the jump key is set to 0 so it takes no
- * row of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump
- * measurement are returned as they are.
+ * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
+ * "392k/1m", Compact to an icon), Shell (to an icon), then the CPU readout, whose compact form is almost as wide
+ * as its full one. The tag (to its initial) is last, and only when the others do not bring the rows down.
  */
-export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number, gap = 0): Record<string, number> {
+export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "stats", LABEL_KEY] as const;
+
+/**
+ * The tag is drawn inside Shell, so the row layout must not also give it a slot. Its width, and the row's flex
+ * `gap` (in the same zoomed pixels) that spaces it from the other Shell children, are added to Shell, and its key
+ * is set to 0 so it takes no row of its own. A Shell the strip is not drawing (0) does not gain it. Widths with no
+ * measurement of the tag are returned as they are.
+ */
+export function foldLabelWidth(widths: Record<string, number>, labelWidth: number, gap = 0): Record<string, number> {
     const host = widths.hostShell ?? 0;
-    const add = jumpWidth > 0 && host > 0 ? jumpWidth + gap : 0;
-    if (add === 0 && widths.jump === undefined) return widths;
-    return { ...widths, jump: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
+    const add = labelWidth > 0 && host > 0 ? labelWidth + gap : 0;
+    if (add === 0 && widths[LABEL_KEY] === undefined) return widths;
+    return { ...widths, [LABEL_KEY]: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
+}
+
+/** The slots whose text ticks while a turn runs: the context reading, and the CPU and memory figures. */
+const TICKING = new Set(["ctx", "stats"]);
+
+/**
+ * A slot's measured width as the layout takes it, in whole pixels, never less than measured. A ticking slot goes up
+ * to the next 8 px, so a figure gaining a few pixels can't flip the forms or the rows. The others change only when
+ * what they say does, and rounding them too cost a pane room it had (#52347).
+ */
+export function slotWidthBucket(key: string, px: number): number {
+    return TICKING.has(key) ? Math.ceil(px / 8) * 8 : Math.ceil(px);
 }
 
 /**
@@ -60,7 +77,12 @@ export function chooseCompactKeys(
 ): Set<string> {
     const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
     const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
-    return searchKeys(order, full, compact, rowCount, target);
+    // The tag is the last word to go: it keeps its word while the others reach the target without it, and where
+    // they can't, every one of them has given its up too.
+    const spared = order.filter((k) => k !== LABEL_KEY);
+    const keys = searchKeys(spared, full, compact, rowCount, target);
+    const reached = rowCount({ ...full, ...Object.fromEntries([...keys].map((k) => [k, compact[k]])) }) <= target + 1e-9;
+    return reached ? keys : new Set(candidates);
 }
 
 /** The fewest slots, earliest in `order` among equal numbers, whose compact forms bring the layout down to `target` rows. */
@@ -93,14 +115,53 @@ export interface RankedSlot {
     middle: Readonly<Record<number, number | undefined>>;
 }
 
+/** The shortest account name that still tells two accounts apart: nine characters reach into the domain. */
+export const ACCOUNT_NAME_BUDGET = 9;
+
+/** How many lines the strip takes with every given compact form on. A row wider than the strip wraps onto another. */
+function lines(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number
+): number {
+    const on = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
+    return Math.ceil(rowCount({ ...full, ...Object.fromEntries(on.map((k) => [k, compact[k]])) }) - 1e-9);
+}
+
+/** The compact widths with `keep`'s words held: the tag has no short form, the account stops at its shortest name. */
+function holding(keep: ReadonlySet<string>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
+    const held = { ...compact };
+    if (keep.has(LABEL_KEY)) delete held[LABEL_KEY];
+    if (ranked && keep.has(ranked.key)) held[ranked.key] = ranked.middle[ACCOUNT_NAME_BUDGET]!;
+    return held;
+}
+
+/**
+ * The words the strip keeps at this width: the tag's and the account's name where two lines can hold them, and
+ * where no form of anything does better than the lines they take. Else they are given up one at a time.
+ */
+function keptWords(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): ReadonlySet<string> {
+    const name = ranked?.middle[ACCOUNT_NAME_BUDGET] === undefined ? [] : [ranked.key];
+    const allowed = Math.max(2, lines(order, full, compact, rowCount));
+    const choices = [[LABEL_KEY, ...name], [LABEL_KEY], name, []].map((words) => new Set(words));
+    return choices.find((keep) => lines(order, full, holding(keep, compact, ranked), rowCount) <= allowed) ?? new Set();
+}
+
 /**
  * The slots that show their compact form, and the budget of the ranked slot's middle form (none: its one letter).
- * Whether the ranked slot is compact at all is `chooseCompactKeys`' answer, so the order above holds and the rows are
- * the same. With it compact, its form comes before the later collapses: it gets the widest middle form that any
- * collapse of the other slots makes room for, and those collapse only as far as that takes (the fewest, then the
- * earliest in `order`). So at the same rows the slot never shows a shorter form in a wider strip, as it did when a
- * narrower strip had to collapse the view chip, which freed room for a form that the wider one, collapsing only the
- * slot, did not have.
+ * First the words worth a line are held (`keptWords`). Whether the ranked slot is compact at all is then
+ * `chooseCompactKeys`' answer, so the order above holds and the rows are the same. With it compact, its form comes
+ * before the later collapses: it gets the widest middle form that any collapse of the other slots makes room for,
+ * and those collapse only as far as that takes (the fewest, then the earliest in `order`). So at the same rows the
+ * slot never shows a shorter form in a wider strip, as it did when a narrower strip had to collapse the view chip,
+ * which freed room for a form that the wider one, collapsing only the slot, did not have.
  */
 export function chooseForms(
     order: readonly string[],
@@ -129,24 +190,28 @@ function chooseRest(
     rowCount: (widths: Record<string, number>) => number,
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
-    const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
-    const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
-    // Once one row cannot hold the strip the jump arrow stays out, so a narrower pane never brings it back.
-    const settle = (picked: Set<string>) => (target > 1 && (full.jump ?? 0) > 0 ? picked.add("jump") : picked);
-    const keys = settle(chooseCompactKeys(order, full, compact, rowCount));
+    const keep = keptWords(order, full, compact, rowCount, ranked);
+    const held = holding(keep, compact, ranked);
+    const candidates = order.filter((k) => (full[k] ?? 0) > 0 && held[k] !== undefined && held[k] < full[k]);
+    const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, held[k]])) });
+    const keys = chooseCompactKeys(order, full, held, rowCount);
     if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
-    const others = order.filter((k) => k !== ranked.key);
-    const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, compact[k]]));
+    const floor = keep.has(ranked.key) ? ACCOUNT_NAME_BUDGET : undefined;
+    // With the tag short every word has gone: the account keeps to its floor.
+    if (keys.has(LABEL_KEY)) return { keys, budget: floor };
+    const others = order.filter((k) => k !== ranked.key && k !== LABEL_KEY);
+    const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, held[k]]));
     for (const budget of ranked.budgets) {
+        if (floor !== undefined && budget < floor) break;
         const width = ranked.middle[budget];
         // A form that was not measured, or is no narrower than the full one, is no step down.
         if (width === undefined || width >= (full[ranked.key] ?? 0)) continue;
         const widths = { ...full, [ranked.key]: width };
         if (rowCount({ ...widths, ...everyOther }) > target + 1e-9) continue;
-        const rest = searchKeys(others, widths, compact, rowCount, target);
-        return { keys: settle(new Set([ranked.key, ...rest])), budget };
+        const rest = searchKeys(others, widths, held, rowCount, target);
+        return { keys: new Set([ranked.key, ...rest]), budget };
     }
-    return { keys, budget: undefined };
+    return { keys, budget: floor };
 }
 
 /** The context reading short: "392k / 1.0m" is "392k/1m". Anything else is left as it is. */
@@ -164,11 +229,15 @@ export function accountInitial(label: string): string {
  * How many characters (the ellipsis counted) a tight account may show between its full label and its one letter,
  * widest first. The strip measures the account at each and gives it the widest that keeps the rows it has.
  */
-export const ACCOUNT_BUDGETS = [15, 12, 9, 7] as const;
+export const ACCOUNT_BUDGETS = [18, 15, 12, 9, 7] as const;
+
+/** How much of the name a cut address shows before its domain is worth keeping. */
+const MIN_NAME_CHARS = 4;
 
 /**
  * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
- * whole domain when the domain fits ("taylo…@mail.dev"), else the start of the address ("taylor.m…"). A label that
+ * whole domain when the domain fits beside at least four characters of the name ("taylo…@mail.dev"), else the start
+ * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that
  * already fits is left as it is.
  */
 export function middleTruncate(label: string, budget: number): string {
@@ -184,7 +253,7 @@ export function middleTruncate(label: string, budget: number): string {
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
     const keep = budget - domain.length - 1;
-    if (domain && keep >= 1) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
+    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
     return `${label.slice(0, Math.max(1, budget - 1))}…`;
 }
 

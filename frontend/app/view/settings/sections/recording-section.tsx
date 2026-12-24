@@ -213,7 +213,12 @@ function createMicTest(engine: () => string, deviceId: () => string | undefined,
         recorder: null,
         generation: 0,
     };
-    onCleanup(() => stopMicTest(t));
+    // The section going away ends the test: bumping the generation stops a getUserMedia still waiting on the
+    // permission prompt from keeping its stream, recording a clip and sending it once it resolves.
+    onCleanup(() => {
+        t.generation++;
+        stopMicTest(t);
+    });
     return t;
 }
 
@@ -226,6 +231,11 @@ function stopMicTest(t: MicTest): void {
         }
     }
     t.recorder = null;
+    releaseMic(t);
+}
+
+/** Stop the test's microphone stream, if it holds one, so the system's microphone indicator goes off. */
+function releaseMic(t: MicTest): void {
     if (t.stream) {
         t.stream.getTracks().forEach((track) => track.stop());
         t.stream = null;
@@ -300,6 +310,8 @@ function recordClip(t: MicTest, gen: number, isLocal: boolean): void {
     recorder.onstop = () => {
         if (gen !== t.generation) return; // stopMicTest() cleared onstop before calling stop(); belt-and-suspenders
         t.meter.stop();
+        // The clip is taken: the microphone is not needed while it is transcribed, or after.
+        releaseMic(t);
         t.setState("transcribing");
         void transcribeMicClip(t, gen, new Blob(chunks, { type: mime }), mime);
     };

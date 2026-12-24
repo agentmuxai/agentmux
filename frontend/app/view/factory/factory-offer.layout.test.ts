@@ -34,7 +34,7 @@ const TOKENS = `:root{
 .ui-button--link{min-height:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;
   line-height:var(--leading-tight);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;white-space:nowrap}
 .ui-button{display:inline-flex;align-items:center}
-.factory-template-option{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);
+.factory-template-option{display:flex;flex-direction:row;align-items:center;gap:var(--space-2);
   width:100%;height:auto;padding:var(--space-2);border:1px solid var(--border-color);border-radius:var(--radius-sm);
   background:var(--main-bg-color);color:inherit;font:inherit;text-align:start;white-space:normal;cursor:pointer}
 .factory-template-option__name{display:flex;align-self:stretch;flex-wrap:wrap;align-items:center;gap:var(--space-2);
@@ -45,20 +45,15 @@ const TOKENS = `:root{
 function typesMarkup(): string {
     return Array.from({ length: 6 }, (_, i) => {
         const name = i === 0 ? "Research-and-Documentation-Workflow" : ["Software", "Research", "Docs", "Support", "Personal", "Blank"][i];
-        return `<button class="factory-template-option" aria-label="${name}"><span class="factory-template-option__name">${name}</span><span class="factory-template-option__purpose">A purpose that wraps cleanly in a narrow card and stays readable.</span><span class="factory-template-option__meta">Idea → Done · 2 gates</span></button>`;
+        return `<button class="factory-template-option" aria-label="${name}"><span class="template-art"><svg viewBox="0 0 200 180" width="200" height="180"></svg></span><span class="factory-template-option__text"><span class="factory-template-option__name">${name}</span><span class="factory-template-option__purpose">A purpose that wraps cleanly in a narrow card and stays readable.</span><span class="factory-template-option__meta">Idea → Done · 2 gates</span></span></button>`;
     }).join("");
 }
 
-function cardMarkup(agent: "ready" | "stopped" = "ready"): string {
-    const stopped = agent === "stopped"
-        ? `<p class="factory-offer__stopped">No agent is running. Start one, then pick a type.</p>
-  <button class="ui-button ui-button--link">Start an agent</button>`
-        : "";
-    return `<section class="factory-offer" data-agent="${agent}" data-mode="card" aria-label="Set up a factory">
+function cardMarkup(): string {
+    return `<section class="factory-offer" data-mode="card" aria-label="Set up a factory">
   <h3 class="factory-offer__title">Set up a factory</h3>
   <p class="factory-offer__line">A factory is a board where agents hand work from idea to done, with checks along the way</p>
   <div class="factory-offer__types"><div class="factory-template-options" role="group">${typesMarkup()}</div></div>
-  ${stopped}
   <div class="factory-offer__links">
     <a class="factory-offer__docs" href="#docs">What's a factory?</a>
     <button class="ui-button ui-button--link">Not now</button>
@@ -66,36 +61,59 @@ function cardMarkup(agent: "ready" | "stopped" = "ready"): string {
 </section>`;
 }
 
-function kanbanCase(id: string, width: number, height: number, zoom = 1, agent: "ready" | "stopped" = "ready"): string {
+/** The card while one template is looked at: a long flow above the question and its two buttons. */
+function lookMarkup(): string {
+    const steps = Array.from({ length: 12 }, (_, i) => `<li class="factory-flow__step factory-flow__step--${i % 3 ? "stage" : "person"}">Stops for you: step ${i}</li>`).join("");
+    return `<section class="factory-offer" data-mode="card" data-looking="true" aria-label="Set up a factory">
+  <h3 class="factory-offer__title">Set up a factory</h3>
+  <p class="factory-offer__line">A factory is a board where agents hand work from idea to done, with checks along the way</p>
+  <div class="factory-offer__types"><section class="factory-look">
+    <h4 class="factory-look__name">Research-and-Documentation-Workflow</h4>
+    <ol class="factory-flow__line">${steps}</ol>
+    <p class="factory-look__makes">Create also makes a Kanban board for this factory, with 8 stages. It starts no agent and charges nothing.</p>
+    <div class="factory-look__ask">
+      <p class="factory-look__question">Create the “Software” factory?</p>
+      <input value="Software" style="min-width:0;max-width:100%">
+      <div class="factory-look__actions"><button class="ui-button" data-create>Create this factory</button><button class="ui-button" data-back>Back</button></div>
+    </div>
+  </section></div>
+</section>`;
+}
+
+const LOOKS = {
+    lookNormal: { w: 900, h: 640 },
+    lookShort: { w: 347, h: 387 },
+    lookNarrow: { w: 168, h: 640 },
+} as const;
+
+const lookCase = (id: string, width: number, height: number) => `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
+  <div class="kanban-pane">${lookMarkup()}<div class="kanban-container" data-board></div></div>
+</div>`;
+
+function kanbanCase(id: string, width: number, height: number, zoom = 1): string {
     return `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
-  <div class="kanban-pane" style="zoom:${zoom}">${cardMarkup(agent)}<div class="kanban-container" data-board></div></div>
+  <div class="kanban-pane" style="zoom:${zoom}">${cardMarkup()}<div class="kanban-container" data-board></div></div>
 </div>`;
 }
 
-function shortcutsCase(id: string, width: number, height: number, zoom = 1, agent: "ready" | "stopped" = "ready"): string {
+function shortcutsCase(id: string, width: number, height: number, zoom = 1): string {
     return `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
-  <div class="shortcuts-view" style="zoom:${zoom}"><div class="shortcuts-body">${cardMarkup(agent)}<div class="shortcuts-top"></div><div class="shortcuts-scroll" data-board></div></div></div>
+  <div class="shortcuts-view" style="zoom:${zoom}"><div class="shortcuts-body">${cardMarkup()}<div class="shortcuts-top"></div><div class="shortcuts-scroll" data-board></div></div></div>
 </div>`;
 }
 
 const CASES = {
-    normal: { w: 900, h: 640, kind: "kanban", zoom: 1, agent: "ready" },
-    short: { w: 347, h: 387, kind: "kanban", zoom: 1, agent: "ready" },
-    narrow: { w: 168, h: 640, kind: "kanban", zoom: 1, agent: "ready" },
-    tiny: { w: 173, h: 193, kind: "kanban", zoom: 1, agent: "ready" },
-    zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2, agent: "ready" },
-    stoppedTiny: { w: 173, h: 193, kind: "kanban", zoom: 1, agent: "stopped" },
-    stoppedShort: { w: 347, h: 387, kind: "kanban", zoom: 1, agent: "stopped" },
-    narrowTall: { w: 168, h: 619, kind: "kanban", zoom: 1, agent: "ready" },
-    narrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2, agent: "ready" },
-    narrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1, agent: "ready" },
-    narrowShortZoom2: { w: 168, h: 387, kind: "kanban", zoom: 2, agent: "ready" },
-    stoppedNarrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1, agent: "stopped" },
-    stoppedNarrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2, agent: "stopped" },
-    stoppedMedium: { w: 347, h: 300, kind: "kanban", zoom: 1, agent: "stopped" },
-    stoppedShortZoom2: { w: 347, h: 387, kind: "kanban", zoom: 2, agent: "stopped" },
-    shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1, agent: "ready" },
-    shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1, agent: "ready" },
+    normal: { w: 900, h: 640, kind: "kanban", zoom: 1 },
+    short: { w: 347, h: 387, kind: "kanban", zoom: 1 },
+    narrow: { w: 168, h: 640, kind: "kanban", zoom: 1 },
+    tiny: { w: 173, h: 193, kind: "kanban", zoom: 1 },
+    zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2 },
+    narrowTall: { w: 168, h: 619, kind: "kanban", zoom: 1 },
+    narrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2 },
+    narrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1 },
+    narrowShortZoom2: { w: 168, h: 387, kind: "kanban", zoom: 2 },
+    shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1 },
+    shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1 },
 } as const;
 
 type CaseName = keyof typeof CASES;
@@ -105,7 +123,6 @@ type Measured = {
     titleIn: boolean;
     docsIn: boolean;
     notNowIn: boolean;
-    startIn: boolean;
     typesHeight: number;
     typesScrolls: boolean;
     cardScrolls: boolean;
@@ -141,7 +158,6 @@ const measure = (id) => {
   const types = card.querySelector(".factory-offer__types");
   const docs = card.querySelector(".factory-offer__docs");
   const notNow = card.querySelector(".factory-offer__links .ui-button--link");
-  const start = card.querySelector(":scope > .ui-button--link");
   const board = pane.querySelector("[data-board]");
   const tr = types.getBoundingClientRect();
   const lr = card.querySelector(".factory-offer__links").getBoundingClientRect();
@@ -151,7 +167,6 @@ const measure = (id) => {
     titleIn: within(title.getBoundingClientRect(), cr),
     docsIn: within(docs.getBoundingClientRect(), cr),
     notNowIn: within(notNow.getBoundingClientRect(), cr),
-    startIn: start ? within(start.getBoundingClientRect(), cr) : true,
     typesHeight: tr.height,
     typesScrolls: types.scrollHeight > types.clientHeight + 1,
     cardScrolls: card.scrollHeight > card.clientHeight + 1,
@@ -165,6 +180,17 @@ const measure = (id) => {
 };
 const results = {};
 for (const id of ${JSON.stringify(Object.keys(CASES))}) results[id] = measure("case-" + id);
+for (const id of ${JSON.stringify(Object.keys(LOOKS))}) {
+  const pane = document.getElementById("case-" + id);
+  const card = pane.querySelector(".factory-offer");
+  const cr = card.getBoundingClientRect();
+  results[id] = {
+    createIn: within(card.querySelector("[data-create]").getBoundingClientRect(), cr),
+    backIn: within(card.querySelector("[data-back]").getBoundingClientRect(), cr),
+    cardOverflowX: card.scrollWidth - card.clientWidth,
+    boardRatio: pane.querySelector("[data-board]").getBoundingClientRect().height / pane.getBoundingClientRect().height,
+  };
+}
 const out = document.createElement("pre");
 out.id = "result";
 out.textContent = JSON.stringify(results);
@@ -176,7 +202,8 @@ let measured: Record<CaseName, Measured>;
 beforeAll(async () => {
     if (!BROWSER) return;
     const panes = Object.entries(CASES)
-        .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom, c.agent) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom, c.agent)))
+        .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom)))
+        .concat(Object.entries(LOOKS).map(([name, c]) => lookCase(`case-${name}`, c.w, c.h)))
         .join("\n");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${offerCss}\n${optionsCss}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1100, height: 900 });
@@ -199,7 +226,6 @@ describe("the factory offer inside its pane", () => {
             expect(m.titleIn, `${name} title`).toBe(true);
             expect(m.docsIn, `${name} docs`).toBe(true);
             expect(m.notNowIn, `${name} Not now`).toBe(true);
-            expect(m.startIn, `${name} Start an agent`).toBe(true);
             expect(m.cardScrolls, `${name} card scrolls`).toBe(false);
             expect(m.overlap, `${name} overlap`).toBe(false);
             expect(m.typesHeight, `${name} list height`).toBeGreaterThan(0);
@@ -211,16 +237,23 @@ describe("the factory offer inside its pane", () => {
         if (!BROWSER) return;
         expect(measured.tiny.compact).toBe(true);
         expect(measured.tiny.lineShown).toBe(false);
-        expect(measured.stoppedTiny.compact).toBe(true);
-        expect(measured.stoppedShort.lineShown).toBe(true);
         expect(measured.narrowTallZoom2.compact).toBe(true);
         expect(measured.narrowTallZoom2.lineShown).toBe(false);
         expect(measured.narrowTall.lineShown).toBe(true);
-        expect(measured.stoppedNarrowShort.compact).toBe(true);
-        expect(measured.stoppedShortZoom2.compact).toBe(true);
         expect(measured.shortcutsTiny.compact).toBe(true);
         expect(measured.shortcutsTiny.lineShown).toBe(false);
         expect(measured.short.lineShown).toBe(true);
+    });
+
+    it("keeps Create and Back in view over a long flow, while a template is looked at", () => {
+        if (!BROWSER) return;
+        for (const name of Object.keys(LOOKS)) {
+            const m = (measured as unknown as Record<string, { createIn: boolean; backIn: boolean; cardOverflowX: number; boardRatio: number }>)[name];
+            expect(m.createIn, `${name} Create`).toBe(true);
+            expect(m.backIn, `${name} Back`).toBe(true);
+            expect(m.cardOverflowX, `${name} overflow`).toBeLessThanOrEqual(1);
+            expect(m.boardRatio, `${name} board ratio`).toBeGreaterThanOrEqual(0.14);
+        }
     });
 
     it("has no sideways overflow, including a long word at 168px width", () => {

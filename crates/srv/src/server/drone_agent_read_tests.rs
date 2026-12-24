@@ -120,6 +120,10 @@ async fn versions_list_what_was_saved_and_give_back_one_graph() {
     let one = call(&state, "versions", json!({ "drone_id": d.id, "version": 1 })).await.unwrap();
     assert_eq!(one["graph"]["nodes"].as_array().unwrap().len(), 1);
     assert_eq!(one["saved_by"], "operator");
+    // A version with no triggers recorded does not offer `[]` to send back, which would remove the current ones.
+    assert!(one.get("triggers").is_none(), "{one:#}");
+    assert!(one["note"].as_str().unwrap().contains("leave `triggers` out"), "{one:#}");
+    assert!(rows[0].get("triggers").is_none(), "{list:#}");
     assert!(call(&state, "versions", json!({ "drone_id": d.id, "version": 9 })).await.unwrap_err().starts_with("NOT_FOUND"));
     assert!(call(&state, "versions", json!({ "drone_id": d.id, "version": 0 })).await.unwrap_err().starts_with("INVALID_ARG"));
 }
