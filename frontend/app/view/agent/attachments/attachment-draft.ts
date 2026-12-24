@@ -421,7 +421,6 @@ export class AttachmentDraft {
         if (refs.length === 0) return;
         const asked = this.handOvers;
         this.restoring = [...this.restoring, ...refs];
-        this.store();
         const res = await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) }).catch(() => null);
         // Another agent took the pane meanwhile: `handOver` has set these aside for the one they belong to.
         if (asked !== this.handOvers) return;
@@ -439,12 +438,11 @@ export class AttachmentDraft {
     }
 
     /**
-     * Keep the ready attachments (id and name) for a reload of this window, and those
-     * still on their way back to the tray: they are in no tile until the store answers.
-     * An upload or ingest still in progress can't continue after a reload.
+     * Keep the ready attachments (id and name) for a reload of this window. An
+     * upload or ingest still in progress can't continue after one.
      */
     private store(): boolean {
-        const refs = [...this.refs(), ...this.restoring];
+        const refs: AttachmentRef[] = this.readyItems().map((i) => ({ id: i.info!.id, name: i.name }));
         return writeSession(STORED_KEY + this.blockId, refs.length > 0 ? refs : undefined);
     }
 
