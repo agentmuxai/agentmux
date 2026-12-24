@@ -596,7 +596,7 @@ async fn server_output_ended(
         // Tell clients while the entry is still removed under the lock: a start that runs after the lock is
         // dropped makes a new server with the same id, and a later notice would mark that new one as crashed.
         let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
-        let event = crate::backend::mps_events::LspMessageEvent { server_id, message: notice };
+        let event = crate::backend::mps_events::LspMessageEvent { server_id: server_id.clone(), message: notice };
         event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
         let mut connections = holds.lock().await;
         for by_key in connections.values_mut() {
