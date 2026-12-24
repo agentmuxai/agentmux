@@ -90,6 +90,12 @@
     display: contents;
 }
 
+// A slot that only keeps its room (composer-first-draw.ts): laid out, not seen or clicked. `visibility` is
+// inherited, so it reaches the children of this box-less wrapper.
+.agent-composer-strip-slot-measure--unseen {
+    visibility: hidden;
+}
+
 // Hidden copies of each slot that has a compact form, in both forms, measured to pick the forms
 // (composer-forms-probes.tsx). Inert, out of the accessibility tree and out of layout.
 .agent-composer-strip-probes {

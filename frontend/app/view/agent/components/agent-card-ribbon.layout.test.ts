@@ -195,8 +195,7 @@ let measured: {
     selected: string;
 };
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const html = [
         card("wide", 420, false, false),
         card("pane250", 250, true, false),
@@ -219,9 +218,8 @@ beforeAll(async () => {
     );
 }, 90_000);
 
-describe("the install ribbon on a New Agent card", () => {
+describe.skipIf(!BROWSER)("the install ribbon on a New Agent card", () => {
     it("stays one line on a wide card, inside the card and clear of the caption", () => {
-        if (!BROWSER) return;
         expect(measured.wide.whiteSpace).toBe("nowrap");
         expect(measured.wide.lineCount).toBe(1);
         expect(measured.wide.pastRight).toBeLessThanOrEqual(1);
@@ -230,7 +228,6 @@ describe("the install ribbon on a New Agent card", () => {
     });
 
     it("wraps inside a narrow card, clear of the caption, with the words whole", () => {
-        if (!BROWSER) return;
         for (const box of [measured.pane250, measured.wrap, measured.zoom250]) {
             expect(box.hasText).toBe(true);
             expect(box.whiteSpace).toBe("normal");
@@ -251,7 +248,6 @@ describe("the install ribbon on a New Agent card", () => {
     });
 
     it("shows the icon alone on a card the words do not fit, inside the card", () => {
-        if (!BROWSER) return;
         for (const box of [measured.tight, measured.zoomed]) {
             expect(box.hasText).toBe(false);
             expect(box.label).toBe("Click to install");
@@ -263,7 +259,6 @@ describe("the install ribbon on a New Agent card", () => {
     });
 
     it("sits in the bottom corner of a narrow card without chips that is taller than it needs", () => {
-        if (!BROWSER) return;
         expect(Math.abs(measured.stretched.gapBottom - measured.wide.gapBottom)).toBeLessThanOrEqual(1);
         expect(Math.abs(measured.stretched.gapRight - measured.wide.gapRight)).toBeLessThanOrEqual(1);
         // At its own height the ribbon keeps its distance from the caption.
@@ -271,13 +266,11 @@ describe("the install ribbon on a New Agent card", () => {
     });
 
     it("gives a selection across the chips only the words that are seen", () => {
-        if (!BROWSER) return;
         for (const word of ["Antigravity CLI", "Free", "Local"]) expect(measured.selected).toContain(word);
         expect(measured.selected).not.toContain("Unseen words");
     });
 
     it("stays clear of the chips on a narrow card", () => {
-        if (!BROWSER) return;
         expect(measured.chips.pastRight).toBeLessThanOrEqual(1);
         expect(measured.chips.pastRibbon).toBeLessThanOrEqual(1);
         expect(measured.chips.pastLeft).toBeLessThanOrEqual(1);

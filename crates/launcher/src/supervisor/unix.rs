@@ -4,7 +4,6 @@
 use crate::host_spawn::{spawn_host_unix, terminate_child_gracefully};
 use crate::logging::log;
 use crate::second_instance::bind_socket_with_recovery;
-use crate::show_fatal_dialog;
 use crate::supervisor::srv_exit::{respawn_srv, signal_name, srv_exit_action, Srv, SrvAction};
 use crate::supervisor::{HOST_RESTART_BUDGET, HOST_RESTART_WINDOW};
 use crate::{
@@ -275,7 +274,7 @@ pub(crate) async fn run_unix(
     // This launcher owns the data dir now (it won the single-instance socket
     // above), so an srv still holding the dir's lock was left behind by an
     // earlier launcher; stop it rather than fail to start.
-    crate::stale_srv::reclaim_or_say_headless_running(&paths.data_dir);
+    crate::stale_srv::reclaim_or_say_headless_running(&paths.data_dir, &socket_path);
     let (setup_result, srv_spawn_result) = tokio::join!(
         launcher_setup,
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, &startup_sink, None)
@@ -287,13 +286,12 @@ pub(crate) async fn run_unix(
         Err(e) => {
             log(&format!("FATAL: srv spawn failed: {}", e));
             eprintln!("Failed to start backend: {}", e);
-            // On Unix `show_fatal_dialog` is itself an eprintln (no native dialog yet — see
-            // main.rs), so today this repeats the line above. Kept so both supervisors call the same
-            // helper with the same words: when a native macOS/Linux dialog lands in
-            // show_fatal_dialog, this path gets it for free.
-            srv_spawner::show_spawn_failure(&e, &paths.data_dir);
+            // Let go of the single-instance socket first: a launch made while the box is up must not be handed to this one.
+            let _ = std::fs::remove_file(&socket_path);
             // A new version from a package upgrade that can't start: offer the one before it.
-            offer_go_back(version, launcher_exe_dir, &paths.data_dir, "couldn't start its backend");
+            srv_spawner::report_spawn_failure(&e, &paths.data_dir, crate::install_gate::show_start_failure, || {
+                offer_go_back(version, launcher_exe_dir, &paths.data_dir, "couldn't start its backend")
+            });
             std::process::exit(1);
         }
     };
@@ -338,10 +336,9 @@ pub(crate) async fn run_unix(
         ));
     }
     // "host" stage currently covers process-spawn latency only (begin →
-    // spawn_host_unix returning a live Child), not full first-paint — the
-    // signal for "host painted its first frame" (AGENTMUX_SPLASH_READY_FILE)
-    // is written by the host process itself and consumed exclusively by the
-    // splash's own poll loop (splash_mac.rs / splash_linux); having the
+    // spawn_host_unix returning a live Child), not full first-paint — the signal for "host painted its first
+    // frame" (AGENTMUX_SPLASH_READY_FILE) is written by the host process itself and consumed exclusively by
+    // the splash's own poll loop (splash_mac.rs / splash_linux); having the
     // supervisor also poll/remove that file risks a race with the splash's
     // consumer. Extending this stage to span to first-paint is a follow-up
     // once a race-safe signal exists (see SPEC_MACOS_LAUNCH_SPEED_AND_
@@ -358,6 +355,7 @@ pub(crate) async fn run_unix(
                 startup_events::StartupStatus::Ok,
                 None,
             );
+            crate::portable_command::follow_once_up();
             c
         }
         None => {
@@ -368,9 +366,10 @@ pub(crate) async fn run_unix(
                 Some("spawn failed".to_string()),
             );
             log("FATAL: could not start CEF host — terminating");
-            eprintln!("Failed to launch AgentMux.");
+            let _ = std::fs::remove_file(&socket_path);
             terminate_child_gracefully(&srv.child);
             let _ = srv.child.start_kill();
+            crate::install_gate::host_start_failed();
             std::process::exit(1);
         }
     };
@@ -611,10 +610,7 @@ pub(crate) async fn run_unix(
                                 mem_supervisor::OOM_RESTART_WINDOW.as_secs()
                             ));
                             crate::incidents::record(&crate::incidents::memory_give_up());
-                            show_fatal_dialog(
-                                mem_supervisor::OOM_GIVEUP_TITLE,
-                                mem_supervisor::OOM_GIVEUP_BODY,
-                            );
+                            crate::last_words::out_of_memory();
                             break code;
                         }
                         log(&format!(
@@ -667,10 +663,7 @@ pub(crate) async fn run_unix(
                         };
                         if !recovered {
                             crate::incidents::record(&crate::incidents::memory_give_up());
-                            show_fatal_dialog(
-                                mem_supervisor::OOM_GIVEUP_TITLE,
-                                mem_supervisor::OOM_GIVEUP_BODY,
-                            );
+                            crate::last_words::out_of_memory();
                             break code;
                         }
                         if let Some(why) = srv_stopped_during_wait {
@@ -777,7 +770,7 @@ pub(crate) async fn run_unix(
                     };
                     if !recovered {
                         crate::incidents::record(&crate::incidents::memory_give_up());
-                        show_fatal_dialog(mem_supervisor::OOM_GIVEUP_TITLE, mem_supervisor::OOM_GIVEUP_BODY);
+                        crate::last_words::out_of_memory();
                         break 1;
                     }
                 }
@@ -848,17 +841,28 @@ pub(crate) async fn run_unix(
     };
     end_agents_left_by_srv(&paths.data_dir, srv.pid.filter(|_| srv_gone));
     // Nothing of this install runs now but this launcher: the helper can replace it once it exits.
+    let mut asked = false;
     if let Some(why) = gave_up {
-        if offer_go_back(version, launcher_exe_dir, &paths.data_dir, why) {
+        let answer = offer_go_back(version, launcher_exe_dir, &paths.data_dir, why);
+        asked = answer != srv_spawner::GoBack::NotOffered;
+        if answer == srv_spawner::GoBack::Accepted {
             log("upgrade: going back to the version before the last upgrade; exiting for the helper");
         }
+    }
+    // Said once everything has stopped, with the single-instance socket let go first. One box: not after a question.
+    if let Some((title, body)) = crate::last_words::at_the_end(exit_code).filter(|_| !asked) {
+        let _ = std::fs::remove_file(&socket_path);
+        crate::install_gate::show_start_failure(title, &body);
     }
     // srv has stopped, so the new version copies complete data on its first
     // start. Only after a clean quit the user confirmed recently.
     if let Some((staged, at)) = relaunch.filter(|(_, at)| exit_code == 0 && crate::upgrade_restart::still_confirmed(*at)) {
         match crate::upgrade_restart::relaunch(&staged) {
             Ok(()) => log(&format!("upgrade: started {staged} (confirmed {}s ago)", at.elapsed().as_secs())),
-            Err(e) => log(&format!("upgrade: couldn't start {staged}: {e}")),
+            Err(e) => {
+                log(&format!("upgrade: couldn't start {staged}: {e}"));
+                crate::install_gate::show_start_failure("AgentMux upgrade", &format!("AgentMux couldn't start the new version:\n{staged}\n\n{e}"));
+            }
         }
     }
     log(&format!("launcher exiting with code {}", exit_code));
@@ -872,16 +876,15 @@ fn relaunched(child: tokio::process::Child, degraded: bool) -> tokio::process::C
 }
 
 /// A `.deb`/`.rpm` upgrade the app did that now can't be kept running: offer the version
-/// before it (`upgrade_package::offer_go_back`). `true` when the user said yes and the
-/// helper is waiting for this launcher to exit.
+/// before it (`upgrade_package::offer_go_back`).
 #[cfg(target_os = "linux")]
-fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &std::path::Path, why: &str) -> bool {
+fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &std::path::Path, why: &str) -> srv_spawner::GoBack {
     crate::upgrade_package::offer_go_back(version, launcher_exe_dir, data_dir, why)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> bool {
-    false
+fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> srv_spawner::GoBack {
+    srv_spawner::GoBack::NotOffered
 }
 
 /// srv is gone. An agent CLI it didn't close (srv was killed, crashed, or ran
