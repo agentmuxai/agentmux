@@ -614,9 +614,25 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
     if matched_drone {
         return drone_runs_answer(jobs, ledger, &ids, f, &triggers, &aliases);
     }
-    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
+    let schedules = jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))?;
+    for job in &schedules {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
-            ids.push(job.id);
+            ids.push(job.id.clone());
+        }
+    }
+    if ids.len() > 1 {
+        // The ledger keeps a deleted schedule's runs under its name. Where one that exists has the name, a deleted one
+        // is not a second candidate; a Drone or cloud job has no schedule to look for and stays.
+        let mut kept = Vec::new();
+        for id in &ids {
+            let newest = ledger.job_runs_for_job(id, 1, None).map_err(read)?;
+            let deleted = newest.first().is_some_and(|r| r.job_source == crate::backend::jobs::SOURCE_CRON) && !schedules.iter().any(|j| &j.id == id);
+            if !deleted {
+                kept.push(id.clone());
+            }
+        }
+        if !kept.is_empty() {
+            ids = kept;
         }
     }
     match ids.as_slice() {
@@ -1052,6 +1068,20 @@ mod tests {
         assert_eq!(blank, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: DEFAULT_MEMORY_CHARS }));
         let err = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "lots" })), &s).unwrap_err();
         assert!(err.contains("max_chars"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_schedule_added_again_under_the_same_name_is_read_as_itself() {
+        use crate::backend::storage::job_runs::JobRun;
+        let state = ledger_with(&[("j2", "Nightly")], &[("r2", "j2", 300)]);
+        // The deleted schedule's runs stay in the ledger under its old id.
+        state.mstore.job_run_insert(&JobRun::new("r1", "j1", "cron", "Nightly", "schedule", "finished", 100)).unwrap();
+        let a = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: "Nightly".to_string(), limit: 20 }).unwrap();
+        let ids: Vec<&str> = a["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!((a.get("ambiguous"), ids), (None, vec!["r2"]), "{a:#}");
+        let twins = ledger_with(&[("k1", "Twin"), ("k2", "Twin")], &[("t1", "k1", 100), ("t2", "k2", 200)]);
+        let a = jobs_answer(&twins.mstore, &twins.mstore, &JobsFilter { job: "Twin".to_string(), limit: 20 }).unwrap();
+        assert_eq!(a["ambiguous"], json!(true), "two that exist are still not guessed between");
     }
 
     #[test]
