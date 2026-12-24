@@ -193,10 +193,43 @@ describe("a menu opened over the page that has the keyboard", () => {
         const close = menuAtOpening()!;
         expect(host.reclaimWindowFocus).toHaveBeenCalledWith("main");
         report({ keys: "app" });
-        close();
+        close(false);
         vi.advanceTimersByTime(50);
         expect(released).toHaveBeenCalledTimes(1);
         stop();
+    });
+
+    // As focusManager.ts does: the selection gets the keyboard when nothing has the caret.
+    const handedBack = (): { count: () => number; stop: () => void } => {
+        let count = 0;
+        const stop = onPaneOverlayReleased(() => {
+            if (document.activeElement === document.body) count++;
+        });
+        return { count: () => count, stop };
+    };
+
+    it("a picked row that opens something a frame later keeps the keyboard, the menu over the page too", () => {
+        const back = handedBack();
+        const field = document.body.appendChild(document.createElement("input"));
+        const menu = show(over, { keys: true });
+        const close = menuAtOpening()!;
+        menu.handle.release();
+        close(true);
+        requestAnimationFrame(() => field.focus());
+        vi.advanceTimersByTime(2000);
+        expect(document.activeElement).toBe(field);
+        expect(back.count()).toBe(0);
+        back.stop();
+    });
+
+    it("a picked row that opens nothing gives the keyboard back a moment later", () => {
+        const back = handedBack();
+        menuAtOpening()!(true);
+        vi.advanceTimersByTime(100);
+        expect(back.count()).toBe(0);
+        vi.advanceTimersByTime(600);
+        expect(back.count()).toBe(1);
+        back.stop();
     });
 
     it("a menu opened in another's place takes the keyboard over, though the app is said to have it by then", () => {
@@ -204,8 +237,8 @@ describe("a menu opened over the page that has the keyboard", () => {
         report({ keys: "app" });
         const second = menuAtOpening();
         expect(second).not.toBeNull();
-        first();
-        second!();
+        first(false);
+        second!(false);
         expect(menuAtOpening()).toBeNull();
     });
 

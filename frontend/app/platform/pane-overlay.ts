@@ -193,13 +193,22 @@ export function onPaneOverlayReleased(cb: () => void): () => void {
     return () => releaseListeners.delete(cb);
 }
 
+let releaseFrame = 0;
+
 function scheduleRelease(): void {
     if (releaseScheduled) return;
     releaseScheduled = true;
-    requestAnimationFrame(() => {
+    releaseFrame = requestAnimationFrame(() => {
         releaseScheduled = false;
         for (const cb of [...releaseListeners]) cb();
     });
+}
+
+/** Takes back a release not yet sent: what closed the overlay says itself when the keyboard moves on. */
+export function cancelRelease(): void {
+    if (!releaseScheduled) return;
+    cancelAnimationFrame(releaseFrame);
+    releaseScheduled = false;
 }
 
 /** Something that took the keyboard from a browser pane closed, over one or not: tell the release listeners. */

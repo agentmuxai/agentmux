@@ -90,7 +90,8 @@ export interface MenuProps {
     containWithin?: () => HTMLElement | null | undefined;
     alignToAnchorSide?: boolean;
     /** A pick, an outside press or Esc. The owner unmounts the menu. */
-    onClose: () => void;
+    /** The menu is to close; `picked` when a row's pick closes it, not Escape or a press outside. */
+    onClose: (picked?: boolean) => void;
     "aria-label"?: string;
     class?: string;
     testId?: string;
@@ -560,7 +561,7 @@ export const Menu = (props: MenuProps): JSX.Element => (
         alignIcons={props.alignIcons}
         containWithin={props.containWithin}
         alignToAnchorSide={props.alignToAnchorSide}
-        onPick={props.onClose}
+        onPick={() => props.onClose(true)}
         onDismiss={() => props.onClose()}
         aria-label={props["aria-label"]}
         class={props.class}

@@ -87,7 +87,7 @@ export function openMenuAt(
     const host = document.createElement("div");
     let dispose: (() => void) | null = null;
     let closed = false;
-    const close = () => {
+    const close = (picked = false) => {
         // Twice is harmless, and a menu already replaced must not clear the one that replaced it.
         if (closed) return;
         closed = true;
@@ -96,7 +96,7 @@ export function openMenuAt(
         dispose = null;
         host.remove();
         // The keyboard came from a web page: it goes to the selection, not to what this document had focused behind the page.
-        if (giveKeysBack) return giveKeysBack();
+        if (giveKeysBack) return giveKeysBack(picked);
         // After the chosen row has run: focus that fell to <body> goes back to where it was. A row that moved focus on purpose keeps it.
         queueMicrotask(() => {
             const active = document.activeElement;

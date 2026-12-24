@@ -126,6 +126,7 @@ describe("openMenuAt", () => {
     });
     afterEach(() => {
         closeMenuAt();
+        onMenuAtOpening(null);
         cleanup();
         vi.unstubAllGlobals();
         document.body.innerHTML = "";
@@ -150,9 +151,18 @@ describe("openMenuAt", () => {
         const refocus = vi.spyOn(behind, "focus");
         closeMenuAt();
         await Promise.resolve();
-        expect(giveBack).toHaveBeenCalledTimes(1);
+        expect(giveBack.mock.calls).toEqual([[false]]);
         expect(refocus).not.toHaveBeenCalled();
-        onMenuAtOpening(null);
+    });
+
+    it("says whether a row's pick closed it, or Escape", () => {
+        const giveBack = vi.fn();
+        onMenuAtOpening(() => giveBack);
+        openMenuAt([{ label: "Paste" }], event());
+        fireEvent.click(rows()[0]);
+        openMenuAt([{ label: "Paste" }], event());
+        fireEvent.keyDown(document.querySelector('[role="menu"]')!, { key: "Escape" });
+        expect(giveBack.mock.calls).toEqual([[true], [false]]);
     });
 
     it("stops the event, shows the rows, and hangs the menu downward from the pointer", () => {

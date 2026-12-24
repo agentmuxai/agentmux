@@ -35,6 +35,19 @@ export async function takeKeysForRename(): Promise<void> {
     }
 }
 
+/**
+ * Puts the caret in a name just opened for editing: at once, before the keys are asked for, since the tab's menu closing
+ * over a web page would otherwise find nothing with the caret and hand the page the keyboard; and again once they are
+ * here. False when the name was closed meanwhile.
+ */
+export async function focusForRename(name: HTMLElement | undefined, stillOpen: () => boolean): Promise<boolean> {
+    name?.focus();
+    await takeKeysForRename();
+    if (!stillOpen()) return false;
+    name?.focus();
+    return true;
+}
+
 interface RenameDeps {
     save: (tabId: string, name: string) => Promise<unknown>;
 }

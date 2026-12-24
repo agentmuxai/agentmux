@@ -26,7 +26,7 @@ import { measureTabWidth } from "./tab-measure";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import "./tab.scss";
 import { TmuxChip } from "./tmux-tab-parts";
-import { cleanTabName, commitTabRename, TAB_NAME_MAX, takeKeysForRename } from "./tab-rename";
+import { cleanTabName, commitTabRename, TAB_NAME_MAX, focusForRename } from "./tab-rename";
 import { renameRequest, requestTabRename } from "./tab-rename-request";
 
 // The stored hex only names a slot of the shared palette, a hue or Black or White
@@ -154,12 +154,10 @@ function Tab(props: TabProps): JSX.Element {
         }
     };
 
-    // The one place a rename begins (every way asks with `requestTabRename`); the keys come back first (tab-rename.ts).
+    // The one place a rename begins (every way asks with `requestTabRename`).
     const beginRename = async () => {
-        await takeKeysForRename();
         setIsEditable(true);
-        editableRef?.focus();
-        editableTimeoutId = setTimeout(selectEditableText, 0);
+        if (await focusForRename(editableRef, isEditable)) editableTimeoutId = setTimeout(selectEditableText, 0);
     };
 
     createEffect(
