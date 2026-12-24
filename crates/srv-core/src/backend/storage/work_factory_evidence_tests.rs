@@ -121,7 +121,7 @@ fn held(s: &Store, id: &str) -> i64 {
     })
     .unwrap();
     let filter = ClaimFilter { agent_id: "agent-a".into(), ..ClaimFilter::default() };
-    s.work_claim_one(id, &filter, NOW, 120_000).unwrap().unwrap().attempts
+    s.work_claim_one(id, &filter, NOW, 120_000).unwrap().unwrap().0.attempts
 }
 
 #[test]
