@@ -103,10 +103,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
-      # srv-core's test binary takes rustc near the runner's 16 GB (ci-pr.yml's `rust` job).
-      - name: Use the mold linker (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        uses: rui314/setup-mold@v1
+      # The build peaks near 20 GB on a 16 GB runner (#52051), so these jobs need the extra swap. No mold: the pinned
+      # Rust links with its own rust-lld on x86_64 Linux.
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: bash scripts/ci-linux-swap.sh
@@ -205,9 +203,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
-      # srv-core's test binary takes rustc near the runner's 16 GB (ci-pr.yml's `rust` job).
-      - name: Use the mold linker (Linux)
-        uses: rui314/setup-mold@v1
+      # The build peaks near 20 GB on a 16 GB runner (#52051), so these jobs need the extra swap. No mold: the pinned
+      # Rust links with its own rust-lld on x86_64 Linux.
       - name: Free disk and add swap (Linux)
         run: bash scripts/ci-linux-swap.sh
       - uses: Swatinem/rust-cache@v2
