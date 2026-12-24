@@ -413,7 +413,7 @@ fn pass(s: &Store, gate: &str, hash: &str) -> Result<MarkOutcome, String> {
 }
 
 fn evidence(s: &Store, who: (&str, &str), hash: &str) -> Result<Value, String> {
-    set_evidence(s, who, &json!({ "task": "t1", "hash": hash }), NOW)
+    set_evidence(s, &hashed, who, &json!({ "task": "t1", "hash": hash }), NOW)
 }
 
 #[test]
@@ -431,13 +431,34 @@ fn a_gate_that_wants_a_hash_takes_only_the_one_the_marker_checked() {
     assert!(refused.starts_with("REFUSED:") && refused.contains(&sha('a')), "{refused}");
     assert_eq!(pass(&s, "parity", &sha('a')).unwrap().answer["counted"], true);
 
-    // The other gate takes the card's hash, and lapses with it too.
+    // A gate that does not reset on evidence keeps its pass.
     assert_eq!(pass(&s, "look", "").unwrap().answer["counted"], true);
     let answer = evidence(&s, me(), &sha('b')).unwrap();
-    let mut lapsed: Vec<&str> = answer["lapsed"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    lapsed.sort_unstable();
-    assert_eq!(lapsed, ["look", "parity"]);
-    assert!(s.factory_gate_marks(None, None).unwrap().is_empty());
+    assert_eq!(answer["lapsed"], json!(["parity"]));
+    let left = s.factory_gate_marks(None, None).unwrap();
+    assert_eq!(left.iter().map(|m| m.gate.as_str()).collect::<Vec<_>>(), ["look"]);
+    assert!(s.work_events("t1", 10).unwrap().iter().all(|e| e.kind != "gate_asks_again"), "an agent's pass, not the person's");
+}
+
+fn signed(_: &Board) -> Value {
+    json!({ "gates": [{ "id": "signoff", "after": "review", "who": "person", "needs": "marks", "resets_on": "new_evidence" }] })
+}
+
+#[test]
+fn a_new_hash_that_ends_the_persons_approval_says_so_on_the_card() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let set = |c: char| set_evidence(&s, &signed, me(), &json!({ "task": "t1", "hash": sha(c) }), NOW).unwrap();
+    set('a');
+    let at = NOW / 1000;
+    jekt_quotes::record("agent-a", "the-person", "signed off", at);
+    let body = json!({ "task": "t1", "gate": "signoff", "state": "passed", "hash": sha('a'), "quote_of": at.to_string() });
+    assert_eq!(gate_mark(&s, &signed, me(), &body, NOW).unwrap().answer["counted"], true);
+
+    assert_eq!(set('b')["lapsed"], json!(["signoff"]));
+    let said: Vec<(String, String)> =
+        s.work_events("t1", 10).unwrap().into_iter().filter(|e| e.kind == "gate_asks_again").map(|e| (e.actor, e.body)).collect();
+    assert_eq!(said, [("agent-a".to_string(), "signoff".to_string())]);
 }
 
 #[test]

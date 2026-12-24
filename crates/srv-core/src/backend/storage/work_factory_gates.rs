@@ -11,8 +11,8 @@
 //!
 //! What a mark is worth is derived on read, never stored: [`effective`] says whether it counts as passed now.
 //! A mark that went stale (a new pull request head, a quote older than the gate's window) stays in the table,
-//! shown as what it is, and does not count. A passed mark given for an evidence hash the card no longer has is
-//! undone when the hash changes (`work_factory_evidence.rs`).
+//! shown as what it is, and does not count. On a gate that resets on new evidence, a passed mark is undone when the
+//! card's evidence hash changes (`work_factory_evidence.rs`).
 //!
 //! Kept in `db_factory_gate_marks`, `db_factory_gate_history` and `db_factory_watches`, beside the board's
 //! other tables (so an older build on the same computer never sees them). The tables are created and migrated
@@ -153,8 +153,7 @@ pub fn effective(mark: &GateMark, rule: &GateRule, head_key: &str) -> Effect {
     if rule.resets_on == GateResets::NewHead && !same_heads(&mark.head_key, head_key) {
         return Effect::Reset;
     }
-    let still_for_it = if mark.hash.is_empty() { rule.resets_on != GateResets::NewEvidence } else { mark.hash == mark.card_hash };
-    if !still_for_it {
+    if rule.resets_on == GateResets::NewEvidence && (mark.hash.is_empty() || mark.hash != mark.card_hash) {
         return Effect::Reset;
     }
     if rule.who == GateWho::Person {

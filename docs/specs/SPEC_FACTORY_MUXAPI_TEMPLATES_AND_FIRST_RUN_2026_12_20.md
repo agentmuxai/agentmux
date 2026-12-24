@@ -172,8 +172,10 @@ changes.
 - `gate_mark` records the hash the card has. `hash` on the call must equal it, or the mark is refused.
 - A gate with `resets_on: new_evidence` takes a mark **only with `hash`**, the one the marker checked. There is no
   falling back to the card's own: the evidence may have changed between the check and the mark.
-- A new hash undoes, in the same transaction, every passed mark given for another one. Going back to an earlier
-  hash does not bring a mark back. A failed mark stays.
+- A new hash undoes, in the same transaction, the passed marks of `new_evidence` gates that were given for another
+  one. Other gates don't look at the hash and keep theirs. Going back to an earlier hash does not bring a mark back.
+  A failed mark stays. Where the pass undone carried the person's own words, the card's history says that the gate
+  asks again.
 - A person's words typed before the card's evidence took its present hash do not count for it.
 - The hand-in, the completion and the accept (by an agent, or by a merge) compare again **in the statement that
   changes the task's state**: if the evidence moved since the gates were judged, nothing moves. Starting a task

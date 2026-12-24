@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! A card's evidence hash, and the hash each gate mark was given for (the Factory MuxAPI spec §2.5). Whoever works the
-//! card names what is to be judged; a mark records the hash it was checked against and counts only while the card still
-//! has it. A new hash undoes the passes given for another one. AgentMux compares hashes it is told; it computes none.
+//! card names what is to be judged; a mark records the hash it was checked against. On a gate that resets on new
+//! evidence it counts only while the card still has that hash, and a new hash undoes it; other gates don't look.
+//! AgentMux compares hashes it is told; it computes none.
 //!
 //! The two tables are made on open with no schema version step: a version step would make an older AgentMux sharing this
 //! store refuse it. An older build reads neither, and takes a mark with no hash on a gate that requires one.
@@ -41,6 +42,15 @@ pub struct Evidence {
     pub rev: i64,
     pub by: String,
     pub at: i64,
+}
+
+/// A pass a new hash undid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lapsed {
+    pub board: String,
+    pub gate: String,
+    /// The pass carried the person's own words.
+    pub by_person: bool,
 }
 
 /// `sha256:` and 64 hex digits, lowercased; `None` for anything else.
@@ -98,8 +108,9 @@ impl Store {
     }
 
     /// Set the card's evidence hash (`hash` came through [`evidence_hash`]). The same hash changes nothing. Any other
-    /// undoes, in one transaction, the passed marks given for another hash. Returns those marks as (board, gate).
-    pub fn factory_evidence_set(&self, work_id: &str, hash: &str, by: &str, now_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
+    /// undoes, in one transaction, the passed marks given for another hash at the gates in `tied` (those that reset on
+    /// new evidence). Returns what was undone.
+    pub fn factory_evidence_set(&self, work_id: &str, hash: &str, tied: &[String], by: &str, now_ms: i64) -> Result<Vec<Lapsed>, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         if current_hash(&tx, work_id)? == hash {
@@ -110,16 +121,19 @@ impl Store {
              ON CONFLICT(work_id) DO UPDATE SET hash = excluded.hash, rev = rev + 1, by_agent = excluded.by_agent, at = excluded.at",
             params![work_id, hash, by, now_ms],
         )?;
-        let lapsed: Vec<(String, String)> = {
+        let mut lapsed: Vec<Lapsed> = {
             let mut stmt = tx.prepare(
-                "SELECT m.board, m.gate FROM db_factory_gate_marks m
+                "SELECT m.board, m.gate, m.quote_text <> '' FROM db_factory_gate_marks m
                    JOIN db_factory_mark_hashes h ON h.board = m.board AND h.gate = m.gate AND h.work_id = m.work_id AND h.mark_at = m.at
                   WHERE m.work_id = ?1 AND m.state = ?2 AND h.hash <> ?3",
             )?;
-            let rows = stmt.query_map(params![work_id, mark_state::PASSED, hash], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map(params![work_id, mark_state::PASSED, hash], |r| {
+                Ok(Lapsed { board: r.get(0)?, gate: r.get(1)?, by_person: r.get(2)? })
+            })?;
             rows.collect::<Result<_, _>>()?
         };
-        for (board, gate) in &lapsed {
+        lapsed.retain(|l| tied.contains(&l.gate));
+        for Lapsed { board, gate, .. } in &lapsed {
             tx.execute("DELETE FROM db_factory_gate_marks WHERE board = ?1 AND gate = ?2 AND work_id = ?3", params![board, gate, work_id])?;
             drop_mark_hash(&tx, board, gate, work_id)?;
             tx.execute(

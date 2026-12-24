@@ -25,6 +25,10 @@ fn rule(resets_on: GateResets) -> GateRule {
     GateRule { id: "g".into(), after: "review".into(), who: GateWho::Agent, resets_on, needs_marks: true, window_secs: DEFAULT_QUOTE_WINDOW_SECS, by: Vec::new() }
 }
 
+fn tied() -> Vec<String> {
+    vec!["g".to_string()]
+}
+
 fn stored(s: &Store) -> Option<GateMark> {
     s.factory_gate_mark_get("b1", "g", "t1").unwrap()
 }
@@ -40,25 +44,43 @@ fn only_sha256_and_64_hex_digits_is_a_hash() {
 #[test]
 fn a_new_hash_undoes_a_pass_and_going_back_to_the_old_one_does_not_restore_it() {
     let (s, _d) = store();
-    assert!(s.factory_evidence_set("t1", &h('a'), "agent-a", 1).unwrap().is_empty());
+    assert!(s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap().is_empty());
     s.factory_gate_mark(&mark(&h('a')), 2).unwrap();
     assert_eq!(effective(&stored(&s).unwrap(), &rule(GateResets::NewEvidence), ""), Effect::Passed);
 
-    assert_eq!(s.factory_evidence_set("t1", &h('b'), "agent-a", 3).unwrap(), vec![("b1".to_string(), "g".to_string())]);
+    assert_eq!(s.factory_evidence_set("t1", &h('b'), &tied(), "agent-a", 3).unwrap(), vec![Lapsed { board: "b1".into(), gate: "g".into(), by_person: false }]);
     assert_eq!(stored(&s), None);
     let last = &s.factory_gate_history("b1", "g", 1).unwrap()[0];
     assert_eq!((last.event.as_str(), last.note.as_str()), ("reset", "the evidence changed"));
 
-    assert!(s.factory_evidence_set("t1", &h('a'), "agent-a", 4).unwrap().is_empty());
+    assert!(s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 4).unwrap().is_empty());
     assert_eq!(stored(&s), None, "the old hash brings no pass back");
+}
+
+#[test]
+fn a_new_hash_leaves_the_pass_of_a_gate_that_does_not_reset_on_evidence() {
+    let (s, _d) = store();
+    s.factory_evidence_set("t1", &h('a'), &[], "agent-a", 1).unwrap();
+    s.factory_gate_mark(&mark(&h('a')), 2).unwrap();
+    assert!(s.factory_evidence_set("t1", &h('b'), &[], "agent-a", 3).unwrap().is_empty());
+    assert_eq!(effective(&stored(&s).unwrap(), &rule(GateResets::Never), ""), Effect::Passed);
+}
+
+#[test]
+fn a_lapsed_pass_says_when_it_carried_the_persons_words() {
+    let (s, _d) = store();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap();
+    s.factory_gate_mark(&NewMark { quote_person: "the-person".into(), quote_text: "yes".into(), quote_at: Some(1), ..mark(&h('a')) }, 2).unwrap();
+    let lapsed = s.factory_evidence_set("t1", &h('b'), &tied(), "agent-a", 3).unwrap();
+    assert_eq!(lapsed, vec![Lapsed { board: "b1".into(), gate: "g".into(), by_person: true }]);
 }
 
 #[test]
 fn the_same_hash_again_changes_nothing() {
     let (s, _d) = store();
-    s.factory_evidence_set("t1", &h('a'), "agent-a", 1).unwrap();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap();
     s.factory_gate_mark(&mark(&h('a')), 2).unwrap();
-    assert!(s.factory_evidence_set("t1", &h('a'), "agent-b", 3).unwrap().is_empty());
+    assert!(s.factory_evidence_set("t1", &h('a'), &tied(), "agent-b", 3).unwrap().is_empty());
     let e = s.factory_evidence("t1").unwrap().unwrap();
     assert_eq!((e.rev, e.at, e.by.as_str()), (1, 1, "agent-a"));
     assert!(stored(&s).is_some());
@@ -67,9 +89,9 @@ fn the_same_hash_again_changes_nothing() {
 #[test]
 fn a_failed_mark_stays_when_the_hash_changes() {
     let (s, _d) = store();
-    s.factory_evidence_set("t1", &h('a'), "agent-a", 1).unwrap();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap();
     s.factory_gate_mark(&NewMark { state: mark_state::FAILED.into(), ..mark(&h('a')) }, 2).unwrap();
-    assert!(s.factory_evidence_set("t1", &h('b'), "agent-a", 3).unwrap().is_empty());
+    assert!(s.factory_evidence_set("t1", &h('b'), &tied(), "agent-a", 3).unwrap().is_empty());
     assert_eq!(effective(&stored(&s).unwrap(), &rule(GateResets::NewEvidence), ""), Effect::Failed);
 }
 
@@ -77,7 +99,7 @@ fn a_failed_mark_stays_when_the_hash_changes() {
 fn a_mark_checked_against_another_hash_is_not_written() {
     let (s, _d) = store();
     assert!(s.factory_gate_mark(&mark(&h('a')), 1).is_err(), "the card has no hash");
-    s.factory_evidence_set("t1", &h('a'), "agent-a", 2).unwrap();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 2).unwrap();
     assert!(s.factory_gate_mark(&mark(&h('b')), 3).is_err());
     assert_eq!(stored(&s), None);
 }
@@ -85,7 +107,7 @@ fn a_mark_checked_against_another_hash_is_not_written() {
 #[test]
 fn a_mark_written_again_without_its_hash_has_none() {
     let (s, _d) = store();
-    s.factory_evidence_set("t1", &h('a'), "agent-a", 1).unwrap();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap();
     s.factory_gate_mark(&mark(&h('a')), 2).unwrap();
     // As an older build's mark does: it replaces the row and knows nothing of the hash kept beside it.
     s.conn().lock().unwrap().execute("UPDATE db_factory_gate_marks SET at = at + 1", []).unwrap();
@@ -128,15 +150,15 @@ fn held(s: &Store, id: &str) -> i64 {
 fn a_task_is_not_finished_once_its_evidence_moved_past_what_was_judged() {
     let (s, _d) = store();
     let attempt = held(&s, "t1");
-    s.factory_evidence_set("t1", &h('a'), "agent-a", 1).unwrap();
+    s.factory_evidence_set("t1", &h('a'), &tied(), "agent-a", 1).unwrap();
     let judged = s.factory_evidence_rev("t1").unwrap();
-    s.factory_evidence_set("t1", &h('b'), "agent-a", 2).unwrap();
+    s.factory_evidence_set("t1", &h('b'), &tied(), "agent-a", 2).unwrap();
     assert!(s.work_submit_unmoved("t1", "agent-a", "", attempt, "done", NOW, Some(judged)).unwrap().is_none());
     assert!(s.work_queue_complete_unmoved("t1", "agent-a", "", attempt, "done", NOW, Some(judged)).unwrap().is_none());
 
     let now_at = s.factory_evidence_rev("t1").unwrap();
     assert!(s.work_submit_unmoved("t1", "agent-a", "", attempt, "done", NOW, Some(now_at)).unwrap().is_some());
-    s.factory_evidence_set("t1", &h('c'), "agent-a", 3).unwrap();
+    s.factory_evidence_set("t1", &h('c'), &tied(), "agent-a", 3).unwrap();
     assert!(s.work_accept_unmoved("t1", NOW, Some(now_at)).unwrap().is_none());
     assert!(s.work_accept_unmoved("t1", NOW, Some(s.factory_evidence_rev("t1").unwrap())).unwrap().is_some());
 }

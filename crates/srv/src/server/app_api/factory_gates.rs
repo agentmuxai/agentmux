@@ -29,7 +29,7 @@ use crate::backend::jekt_quotes;
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_queue::work_state;
-use crate::backend::storage::work_board::{BoardTask, Moved};
+use crate::backend::storage::work_board::{BoardTask, Moved, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_evidence::evidence_hash;
 use crate::backend::storage::work_factory_gates::{
@@ -448,8 +448,9 @@ pub(crate) async fn mark_from_run(state: &AppState, run: &DroneRunMarker<'_>, bo
 // ---- the card's evidence hash ----
 
 /// `evidence`: whoever works a card says which hash its gates are judged against (§2.5). On a card someone holds, only
-/// that agent; on one nobody holds, any agent that can see the board.
-pub(crate) fn set_evidence(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+/// that agent; on one nobody holds, any agent that can see the board. Where the new hash ends the person's own approval,
+/// the card's history says that the gate asks again.
+pub(crate) fn set_evidence(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
     let board_arg = text(body, "board");
     let (task, board) = resolve_task(store, who, &text(body, "task"), Some(board_arg.as_str()), now)?;
     if board.archived {
@@ -461,8 +462,23 @@ pub(crate) fn set_evidence(store: &Store, who: (&str, &str), body: &Value, now: 
         return Err(format!("FORBIDDEN: {} is {holder}'s; its holder sets its evidence hash", task.card.task_ref));
     }
     let hash = evidence_hash(&text(body, "hash")).ok_or("INVALID_ARG: hash is `sha256:` and 64 hex digits")?;
-    let lapsed = store.factory_evidence_set(&task.item.id, &hash, who.1, now).map_err(|e| format!("factory: {e}"))?;
-    let gates: Vec<&str> = lapsed.iter().map(|(_, gate)| gate.as_str()).collect();
+    let graph = graph_of(&board);
+    let tied: Vec<String> = rules_of(&graph).into_iter().filter(|r| r.resets_on == GateResets::NewEvidence).map(|r| r.id).collect();
+    let lapsed = store.factory_evidence_set(&task.item.id, &hash, &tied, who.1, now).map_err(|e| format!("factory: {e}"))?;
+    for gate in lapsed.iter().filter(|l| l.by_person) {
+        let event = WorkEvent {
+            work_id: task.item.id.clone(),
+            at: now,
+            actor: who.1.to_string(),
+            actor_kind: "agent".to_string(),
+            kind: "gate_asks_again".to_string(),
+            from_state: task.item.state.clone(),
+            to_state: task.item.state.clone(),
+            body: gate_label(&graph, &gate.gate),
+        };
+        store.work_event_add(&event).map_err(|e| format!("factory: {e}"))?;
+    }
+    let gates: Vec<&str> = lapsed.iter().map(|l| l.gate.as_str()).collect();
     Ok(json!({ "ok": true, "board": board.slug, "task": task.card.task_ref, "hash": hash, "lapsed": gates }))
 }
 
@@ -724,7 +740,7 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
             "gate_mark" => gate_mark(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "gate_clear" => gate_clear(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "watch" => watch(&store, who, &body, now).map(|v| (v, None)),
-            "evidence" => set_evidence(&store, who, &body, now).map(|v| (v, None)),
+            "evidence" => set_evidence(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|v| (v, None)),
             _ => unwatch(&store, who, &body, now).map(|v| (v, None)),
         }
     })
