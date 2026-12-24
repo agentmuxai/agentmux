@@ -295,9 +295,11 @@ found more ways to answer confidently and wrongly.
 | `until` dropped a session by its first *dated* record, though an undated record before it may be in the window (Codex P2) | the index notes `starts_undated`; such a session isn't ruled out by its start |
 | A transcript record that couldn't be parsed was skipped in silence, so the session counted as fully read (Codex P1) | the parser counts it (`skipped_records`); the session is searched but listed in `sessions_partly_read`, and the answer is incomplete (`unreadable_records`). An unterminated last line is an append in progress, not counted |
 | The MCP parsed the body before the status (a non-JSON error lost its status) and reported every non-timeout transport failure as "error sending request" (#3473) | one helper, `srv_get_json`: status first, srv's own message kept, refused connection / timeout / 401 / 503 told apart |
+| Only the first argument of a tool call was searched, cut to 100 characters; the keys come sorted, so for `Message` that was `action`, and a search for who it went to found nothing and said `complete: true` | every argument is searched, whole, as text; the snippet is cut around the match, and a value AgentMux holds secret is not shown in it |
+| Only Claude Code's conversations are read, yet an agent on another harness got `complete: true` too | the harnesses the agent runs or ran on in the window (its own row and the segment log) that aren't read are listed in `harnesses_not_read`, and the answer is incomplete (`harness_not_read`). The first message of a fresh session names `search_history` only on a harness it reads |
 
 Still open after §8: attribution by the agent's UID-keyed record rather than
-account links + working directory (§9), tool arguments beyond the first key,
+account links + working directory (§9), adapters for the other harnesses,
 tool results and subagent transcripts, and a content index.
 
 ## 9. Whose sessions: the agent's own record (2026-09-24)

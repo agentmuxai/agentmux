@@ -158,7 +158,7 @@ fn fresh_message(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest,
     }
     let handoff = req.handoff.as_deref().map(str::trim).unwrap_or_default();
     super::agent_model::check_fresh(state, &agent.id, handoff).map_err(bad)?;
-    Ok(Some(super::agent_context::switch_message(&super::agent_model::place_label(harness, route, model), handoff)))
+    Ok(Some(super::agent_context::switch_message(harness, &super::agent_model::place_label(harness, route, model), handoff)))
 }
 
 /// The choice is read at every launch, so the agent's panes are restarted, with their conversation, at the end of

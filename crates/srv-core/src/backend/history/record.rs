@@ -221,6 +221,20 @@ impl AgentRecords {
         (sessions, problems)
     }
 
+    /// The harnesses (provider ids) the segment log names for `uid` within a time window, each once.
+    pub(crate) fn harnesses_of(&self, uid: &str, since_ms: Option<i64>, until_ms: Option<i64>) -> std::collections::BTreeSet<String> {
+        let Some(store) = self.store() else {
+            return Default::default();
+        };
+        crate::backend::continuity_segments::segments(&store, uid)
+            .into_iter()
+            // One with no end recorded may have run on.
+            .filter(|s| since_ms.is_none_or(|since| s.ended_at_ms.is_none_or(|ended| ended >= since)))
+            .filter(|s| until_ms.is_none_or(|until| s.start.started_at_ms <= until))
+            .map(|s| s.start.provider)
+            .collect()
+    }
+
     /// A session's messages, from the record, with the receive time of each
     /// line; and how many of its records couldn't be read.
     pub(crate) fn read(&self, session: &RecordSession) -> Result<(Vec<HistoryMessage>, u32), HistoryError> {
