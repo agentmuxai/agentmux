@@ -398,7 +398,7 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
     let resume_session_id: Option<String> = if agent_live_elsewhere {
         None
     } else {
-        mstore.shared_agent_registry()
+        let shared = mstore.shared_agent_registry()
             .and_then(|reg| reg.list_active().ok())
             .and_then(|records| {
                 records.into_iter()
@@ -408,7 +408,11 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
                     .filter(|r| r.data.session_id.is_some())
                     .max_by_key(|r| r.data.last_launched_at_ms)
             })
-            .and_then(|r| r.data.session_id)
+            .and_then(|r| r.data.session_id);
+        // The registry holds only agents with a name of their own there. The session of any other (one that was moved,
+        // imported or spawned) is in the agent's row alone. A session ended on purpose is "" in both, and is not brought back.
+        shared
+            .or_else(|| mstore.instance_get(&agent.id).ok().flatten().map(|row| row.session_id))
             .filter(|s| !s.is_empty())
     };
     resume_session_id

@@ -196,9 +196,28 @@ async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_ses
     // A newer launch with no session yet says nothing: the older conversation is still the one.
     registry.upsert(&record("newer", None, 2)).unwrap();
     assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
-    // Ended on purpose: nothing to resume, not the one before it.
+    // Ended on purpose: nothing to resume, not the one before it, and not what the agent's own row still says.
     registry.upsert(&record("newer", Some(""), 2)).unwrap();
+    let row = crate::backend::storage::InstanceUpdate { session_id: Some("s-row".to_string()), ..Default::default() };
+    store.instance_update_partial("agent-resume-2", &row).unwrap().expect("the agent's row");
     assert_eq!(resume_session_for(&store, &def).await, None);
+}
+
+/// A moved, imported or spawned agent has no name in the shared registry, so no record there: its row holds the session.
+#[tokio::test]
+async fn an_agent_with_no_record_in_the_registry_resumes_the_session_in_its_own_row() {
+    use crate::backend::storage::InstanceUpdate;
+    use crate::registry::Registry;
+    let mut def = test_agent_def("agent-resume-3", "Resume Three", "codex", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    store.set_registry(std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap()));
+    let save = |sid: &str| store.instance_update_partial("agent-resume-3", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    assert_eq!(resume_session_for(&store, &def).await, None, "no session yet");
+    assert!(save("s-row").instance_name.is_empty(), "it has no name row");
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-row"));
+    save("");
+    assert_eq!(resume_session_for(&store, &def).await, None, "ended on purpose");
 }
 
 #[tokio::test]
