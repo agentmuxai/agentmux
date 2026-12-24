@@ -53,7 +53,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::cwd_state::{append_cwd_capture, CwdState, CWD_STATE_ENV};
-use crate::model_text::{buffer_lines, publisher_timed_out};
+use crate::model_text::{keep_text, Publisher, PANE_DRAIN};
 use crate::mps_client::WpsClient;
 
 pub use crate::exec_args::Args;
@@ -877,7 +877,7 @@ pub(crate) async fn run_via_pty(
     });
     drop(tx);
 
-    let publisher_handle = spawn_publisher_loop(args, mps.cloned(), buffered.clone(), rx);
+    let publisher = spawn_publisher_loop(args, mps.cloned(), buffered.clone(), rx);
 
     // Move pair AND writer into the wait task — both must outlive
     // child.wait() to satisfy the ConPTY lifetime contract on Windows.
@@ -967,7 +967,7 @@ pub(crate) async fn run_via_pty(
     };
 
     // `buffered` (read by the caller for the model blob) is populated
-    // by `buffer_lines`, ahead of the publisher, so drain it BEFORE appending the
+    // ahead of the publisher (model_text.rs), so finish with it BEFORE appending the
     // idle-kill diagnostic (reagent P2, PR #2156) — otherwise genuine
     // pre-kill output still queued in the channel could flush into
     // `buffered` after the diagnostic note, interleaving it ahead of
@@ -975,12 +975,7 @@ pub(crate) async fn run_via_pty(
     // same reason as the wait task above: if a surviving grandchild still
     // holds the PTY slave open after the kill, the reader thread's
     // blocking read may never see EOF.
-    if tokio::time::timeout(Duration::from_secs(5), publisher_handle)
-        .await
-        .is_err()
-    {
-        publisher_timed_out(&args.tool_id, &buffered).await;
-    }
+    publisher.finish(&args.tool_id, &buffered, PANE_DRAIN).await;
 
     if idle_killed {
         buffered.lock().await.extend_from_slice(
@@ -1065,7 +1060,7 @@ pub(crate) async fn run_via_pipes(
     let stderr_reader = tokio::spawn(stream_reader(stderr, ToolChunkKind::Stderr, tx.clone(), last_activity.clone()));
     drop(tx);
 
-    let publisher_handle = spawn_publisher_loop(args, mps.cloned(), buffered.clone(), rx);
+    let publisher = spawn_publisher_loop(args, mps.cloned(), buffered.clone(), rx);
 
     let (idle_tx, idle_rx) = oneshot::channel::<()>();
     let idle_timeout = effective_idle_timeout(args);
@@ -1142,12 +1137,7 @@ pub(crate) async fn run_via_pipes(
 
     // Bounded for the same reason as run_via_pty: proceed rather than block
     // forever if a hung descendant somehow keeps a pipe end open.
-    if tokio::time::timeout(Duration::from_secs(5), publisher_handle)
-        .await
-        .is_err()
-    {
-        publisher_timed_out(&args.tool_id, &buffered).await;
-    }
+    publisher.finish(&args.tool_id, &buffered, PANE_DRAIN).await;
 
     if idle_killed {
         buffered.lock().await.extend_from_slice(
@@ -1743,7 +1733,7 @@ fn collapse_cr(pending: &mut Vec<u8>) {
     *pending = out;
 }
 
-/// Shared publisher loop — drains the LineEvent channel, has `buffer_lines` aggregate it
+/// Shared publisher loop — drains the LineEvent channel, has model_text.rs aggregate it
 /// into the model-visible buffer, and publishes each line via MPS.
 ///
 /// **Leading-`\r` spinner handling:** throttled spinner frames (npm, cargo,
@@ -1765,14 +1755,12 @@ fn spawn_publisher_loop(
     mps: Option<WpsClient>,
     buffered: Arc<Mutex<Vec<u8>>>,
     rx: mpsc::Receiver<LineEvent>,
-) -> tokio::task::JoinHandle<()> {
+) -> Publisher {
     let tool_id = args.tool_id.clone();
     let block_id = args.block_id.clone();
-    // The model's text is kept apart from the publishing: a server that is slow or doesn't answer must not leave the
-    // end of the output out of what the agent reads.
-    let (forward, mut to_publish) = mpsc::unbounded_channel();
-    tokio::spawn(buffer_lines(rx, buffered, forward));
-    tokio::spawn(async move {
+    let (mut to_publish, stage) = keep_text(rx, buffered);
+    let pane = stage.pane.clone();
+    stage.publishing(tokio::spawn(async move {
         let mut chunks_published = 0u64;
         let mut chunks_failed = 0u64;
 
@@ -1864,6 +1852,7 @@ fn spawn_publisher_loop(
                     }
                 }
             }
+            pane.published();
         }
 
         // EOF: flush any remaining pending spinner frame.
@@ -1892,7 +1881,7 @@ fn spawn_publisher_loop(
             chunks_failed,
             "publisher done"
         );
-    })
+    }))
 }
 
 /// Snap `idx` down to the nearest UTF-8 character boundary (or 0).

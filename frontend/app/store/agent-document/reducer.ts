@@ -1202,6 +1202,10 @@ function isDuplicate(
     );
 }
 
+function hasNoParams(node: ToolNode): boolean {
+    return Object.keys(node.params ?? {}).length === 0;
+}
+
 /**
  * When a tool's `tool_result` arrives via StreamFlush, the replacement
  * node is built from scratch by the parser and doesn't carry the
@@ -1218,10 +1222,6 @@ function isDuplicate(
  * declined) would otherwise wholesale-clobber them since the tool has no
  * log buffer.
  */
-function hasNoParams(node: ToolNode): boolean {
-    return Object.keys(node.params ?? {}).length === 0;
-}
-
 function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;

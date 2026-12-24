@@ -258,7 +258,8 @@ fn known_shared_or_vetoed(
     deadline: std::time::Instant,
 ) -> Option<SharedReason> {
     let own = mstore.agent_def_get(uid).ok().flatten();
-    if own.as_ref().is_none_or(|a| a.working_directory.trim().is_empty()) {
+    // No folder of its own: none stored, or the name's fallback written out, as a rename does.
+    if own.as_ref().is_none_or(|a| crate::backend::storage::agents::is_default_agent_working_dir(a.working_directory.trim())) {
         return Some(SharedReason::KnownSharedLocation);
     }
     let cwd = crate::backend::base::expand_home_dir_safe(cwd);
@@ -365,6 +366,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let shared = Exclusivity::Shared(SharedReason::KnownSharedLocation);
         assert_eq!(check_and_claim_now(&fs, &store, "blank", tmp.path(), "~/.agentmux/agents/blank").unwrap(), shared);
+        // The same folder, stored by a rename.
+        agent(&store, "renamed", "~/.agentmux/agents/winny");
+        let its_own = tempfile::tempdir().unwrap();
+        assert_eq!(check_and_claim_now(&fs, &store, "renamed", its_own.path(), "~/.agentmux/agents/winny").unwrap(), shared);
         assert_eq!(check_and_claim_now(&fs, &store, "parent", tmp.path(), "/work/repo").unwrap(), shared);
         let home = dirs::home_dir().unwrap();
         agent(&store, "homey", &home.to_string_lossy());
