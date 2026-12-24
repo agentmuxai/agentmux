@@ -15,6 +15,12 @@
 //! never from an agent. The banner, toast and chime that tell the person arrive
 //! with the next steps of the spec's §9; the events here carry what they show.
 //!
+//! When the countdown began and when it ends are part of the request's record,
+//! sealed with the rest of it. What is kept here can only say no: an operation
+//! runs if this process is still counting for it and its record says it was
+//! approved. So a veto holds from the moment it is given, also when it can't be
+//! written yet.
+//!
 //! The `Sensitive` routes start a countdown when the super agent approves. The
 //! runners, the code that does each operation, arrive with the later steps of
 //! that spec's §9; an operation with none is not approved.
@@ -32,11 +38,14 @@ pub use crate::backend::prompt_events::{SensitiveClearedEvent, SensitiveView, EV
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::sensitive_ops;
 use crate::backend::sensitive_requests::{self as requests, End, Request, Status};
+use crate::server::app_api::desktop_group::Settled;
 use crate::server::AppState;
 use agentmux_common::time::now_ms;
 
 /// The person's veto or approve-now of a countdown.
 pub const COMMAND_SENSITIVE_DECIDE: &str = "sensitive.decide";
+/// The person saw that AgentMux can't say whether a request happened.
+pub const COMMAND_SENSITIVE_SEEN: &str = "sensitive.seen";
 /// A settled window stays answerable this long, then is dropped.
 const KEEP_FINISHED_MS: i64 = 10 * 60 * 1000;
 /// How many of each event are kept for a window that opens mid-countdown: more than the
@@ -60,7 +69,15 @@ pub struct SensitiveDecideResult {
     pub outcome: String,
 }
 
+/// Data for `sensitive.seen`: the note's `request_id` (from `sensitive:unknown`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSensitiveSeenData {
+    pub request_id: String,
+}
+
 struct Entry {
+    /// From the request's record as the countdown began. Only its status and error change.
     view: SensitiveView,
     wake: Arc<tokio::sync::Notify>,
     /// The person approved it now: run without waiting out the window.
@@ -110,9 +127,14 @@ pub fn status(request_id: &str) -> Option<SensitiveView> {
     entries().get(request_id).map(|e| e.view.clone())
 }
 
-/// `sensitive.decide`: only the AgentMux window, proven, may veto or approve a
-/// countdown now. An agent's connection is refused whatever it holds.
+/// `sensitive.decide` and `sensitive.seen`: only the AgentMux window, proven, may veto a countdown, approve it now, or answer
+/// for the person that they saw a note. An agent's connection is refused whatever it holds.
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    engine.register_typed(COMMAND_SENSITIVE_SEEN, move |cmd: CommandSensitiveSeenData, ctx| async move {
+        ctx.operator_only("only the person can say that they saw this")?;
+        crate::backend::sensitive_restart::seen(&cmd.request_id);
+        Ok(())
+    });
     let state = state.clone();
     engine.register_typed(COMMAND_SENSITIVE_DECIDE, move |cmd: CommandSensitiveDecideData, ctx| {
         let state = state.clone();
@@ -140,10 +162,18 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
     if request.status != Status::Pending {
         return Err(format!("request {request_id} has not been approved"));
     }
+    if let Some(existing) = status(request_id) {
+        return Ok(existing);
+    }
+    let (now, window_ms) = (now_ms(), window.as_millis() as i64);
+    let request = match requests::registry().count_down(request_id, now, now + window_ms) {
+        Ok(counting) => counting,
+        Err(e) => return Err(could_not_count(request, e)),
+    };
     let view = {
         let mut map = entries();
-        let now = now_ms();
         map.retain(|_, e| e.finished_at_ms.is_none_or(|t| now - t < KEEP_FINISHED_MS));
+        // Opened by somebody else just now: the clock is that one's.
         if let Some(existing) = map.get(request_id) {
             return Ok(existing.view.clone());
         }
@@ -155,8 +185,8 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
             now_label: sensitive_ops::spec(&request.op).map_or("Approve now", |o| o.now).to_string(),
             requester: request.requester_slug.clone(),
             approver: request.decided_by.clone(),
-            deadline_ms: now + window.as_millis() as i64,
-            opened_ms: now,
+            deadline_ms: request.deadline_ms.unwrap_or(now + window_ms),
+            opened_ms: request.opened_ms.unwrap_or(now),
             status: "pending",
             error: None,
         };
@@ -194,17 +224,15 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         cleared(&state, &v.request_id, "proceeding");
         let outcome = run(&state, request.clone()).await;
         let settled = match &outcome {
-            Ok(()) => crate::server::app_api::desktop_group::Settled::Allowed,
-            Err(e) => crate::server::app_api::desktop_group::Settled::Failed(e.clone()),
+            Ok(()) => Settled::Allowed,
+            Err(e) => Settled::Failed(e.clone()),
         };
-        if !crate::server::app_api::desktop::settled(&request, settled) {
-            tell_askers(&request, &ran_note(&request, &outcome));
-        }
+        report(&request, settled, &ran_note(&request, &outcome));
         let (status, error, end) = match outcome {
             Ok(()) => ("done", None, Status::Done),
             Err(e) => ("failed", Some(e), Status::Failed),
         };
-        end_request(&v.request_id, end);
+        end_request(&v.request_id, end, |_| {});
         set_status(&v.request_id, status, error.clone());
         audit(&state, &v, "sensitive.run", error.is_none(), error.as_deref(), status, Some(&request.facts));
     });
@@ -221,6 +249,17 @@ fn begin(request_id: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The request was approved, and its countdown could not be recorded: it ends, and nothing is counted down or run.
+fn could_not_count(request: Request, error: String) -> String {
+    let ended = end_request(&request.id, Status::Failed, |_| {});
+    // Withdrawn or stopped just now: whoever did that said so.
+    if !ended.is_some_and(|r| matches!(r.status, Status::Cancelled | Status::Vetoed)) {
+        let note = ran_note(&request, &Err(error.clone()));
+        report(&request, Settled::Failed(error.clone()), &note);
+    }
+    error
 }
 
 /// The countdown ended, and the request did not start: it was withdrawn in the last moment, or its start could not be
@@ -240,22 +279,21 @@ fn could_not_start(state: &AppState, v: &SensitiveView, opened: Request, error: 
         Err(_) => opened,
     };
     tracing::warn!(request_id = %v.request_id, error = %error, "sensitive request: not run, because its start could not be recorded");
-    end_request(&v.request_id, Status::Failed);
+    end_request(&v.request_id, Status::Failed, |_| {});
     set_status(&v.request_id, "failed", Some(error.clone()));
     cleared(state, &v.request_id, "cancelled");
     audit(state, v, "sensitive.run", false, Some(&error), "failed", Some(&request.facts));
     let note = ran_note(&request, &Err(error.clone()));
-    if !crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Failed(error)) {
-        tell_askers(&request, &note);
-    }
+    report(&request, Settled::Failed(error), &note);
 }
 
 /// How often an end that could not be written is tried again.
 const END_RETRY: Duration = Duration::from_secs(30);
 
 /// End the request, and return it as it ended, its facts included. What ends it here has already happened, so an end that
-/// can't be written now is tried again: a request left open would be joined by the next one like it.
-fn end_request(request_id: &str, outcome: Status) -> Option<Request> {
+/// can't be written now is tried again: a request left open would be joined by the next one like it. `None` when it can't be
+/// read now either; then `late` gets it once it has ended as `outcome`, for what could not be said without it.
+fn end_request(request_id: &str, outcome: Status, late: impl FnOnce(&Request) + Send + 'static) -> Option<Request> {
     let (error, request) = match requests::registry().end(request_id, outcome, now_ms()) {
         End::Ended(request) => return Some(request),
         End::Gone => return None,
@@ -264,12 +302,18 @@ fn end_request(request_id: &str, outcome: Status) -> Option<Request> {
     tracing::warn!(request_id, error = %error, "sensitive request: its end could not be recorded; trying again");
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let id = request_id.to_string();
+        let late = request.is_none().then_some(late);
         runtime.spawn(async move {
-            loop {
+            let ended = loop {
                 tokio::time::sleep(END_RETRY).await;
-                if !matches!(requests::registry().end(&id, outcome, now_ms()), End::NotYet(..)) {
-                    return;
+                match requests::registry().end(&id, outcome, now_ms()) {
+                    End::NotYet(..) => {}
+                    End::Gone => return,
+                    End::Ended(request) => break request,
                 }
+            };
+            if let Some(late) = late.filter(|_| ended.status == outcome) {
+                late(&ended);
             }
         });
     }
@@ -294,10 +338,15 @@ pub fn answered_by_another(state: &AppState, op: &str, key: &str, value: &str, h
         }
         if requests::registry().finish(&request.id, Status::Done, now_ms()).is_ok() {
             let what = crate::backend::reactive::sanitize::quote_in_system_note(&request.summary);
-            if !crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Ended) {
-                tell_askers(&request, &format!("[AgentMux] {how}, so your request to {what} is no longer needed."));
-            }
+            report(&request, Settled::Ended, &format!("[AgentMux] {how}, so your request to {what} is no longer needed."));
         }
+    }
+}
+
+/// Tell the agents that asked how it ended, unless it is one of a call for several apps, which says it once at its end.
+fn report(request: &Request, how: Settled, note: &str) {
+    if !crate::server::app_api::desktop::settled(request, how) {
+        tell_askers(request, note);
     }
 }
 
@@ -344,22 +393,23 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
             _ => return "too_late",
         }
     };
-    let request = end_request(request_id, Status::Vetoed);
-    if let Some(r) = request.as_ref().filter(|r| r.op == "drone_fire") {
-        crate::server::drone_fire::note_stopped(r);
-    }
+    let request = end_request(request_id, Status::Vetoed, say_vetoed);
     if let Some(r) = &request {
-        crate::server::app_api::pin_review::note_vetoed(r);
-    }
-    if let Some(r) = &request {
-        if !crate::server::app_api::desktop::settled(r, crate::server::app_api::desktop_group::Settled::Vetoed) {
-            tell_askers(r, &vetoed_note(r));
-        }
+        say_vetoed(r);
     }
     cleared(state, request_id, "vetoed");
     audit(state, &view, "sensitive.veto", true, None, "vetoed", request.as_ref().map(|r| &r.facts));
     tracing::info!(request_id, "sensitive request: vetoed by the person");
     "vetoed"
+}
+
+/// Whoever has to know hears that the person vetoed `r`.
+fn say_vetoed(r: &Request) {
+    if r.op == "drone_fire" {
+        crate::server::drone_fire::note_stopped(r);
+    }
+    crate::server::app_api::pin_review::note_vetoed(r);
+    report(r, Settled::Vetoed, &vetoed_note(r));
 }
 
 /// The person said no, in the app, to what `request_id` asks for: it ends as their veto of it does, whether it is counting

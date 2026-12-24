@@ -20,6 +20,9 @@
 //! Of two answers at the same instant one wins: a change names the state and the
 //! revision it was made from (`approvals::replace`).
 //!
+//! While AgentMux runs it also remembers how far each request had come. An open row that says less than that is an
+//! earlier copy: its request ends, and one that had ended stays ended as it was.
+//!
 //! This holds the state and its rules only. The `Sensitive` routes
 //! (`server/sensitive_handlers.rs`) decide who may file, approve or deny, and the
 //! countdown is `sagas/sensitive_window.rs`. Not every way a request ends has a
@@ -27,7 +30,7 @@
 //! spec's §9).
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 
 use rusqlite::Connection;
@@ -55,6 +58,10 @@ const SUBJECT_MAX: usize = 64 * 1024;
 const OP_VERSION: i64 = 1;
 /// How often a change is tried again when somebody else changed the request first.
 const TRIES: usize = 8;
+/// How many requests are remembered until AgentMux stops: far more than a run files. The oldest that ended go first.
+const REMEMBERED: usize = 10_000;
+/// Stands for the person in the list of who still has to be told how a request ended. No agent has this id.
+pub const PERSON: &str = "@person";
 
 /// Why a request ended without an answer, as `deny_reason` says it: AgentMux's own words.
 pub const RESTARTED: &str = "AgentMux restarted before it was decided";
@@ -124,12 +131,15 @@ pub struct Request {
     pub created_ms: i64,
     /// When it was approved, or ended.
     pub decided_ms: Option<i64>,
+    /// When its countdown began, and when it ends.
+    pub opened_ms: Option<i64>,
+    pub deadline_ms: Option<i64>,
     pub ended_ms: Option<i64>,
     /// It is in the database. False: it lives in memory only.
     pub on_disk: bool,
 }
 
-/// An ended request whose agents still have to be told.
+/// An ended request that somebody still has to be told about: its agents, or the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Untold {
     pub id: String,
@@ -168,6 +178,56 @@ enum Place {
     Memory,
 }
 
+/// How far a request had come, as this process last wrote or read it. No row can take it back.
+#[derive(Debug, Clone, Default)]
+struct Known {
+    rev: i64,
+    /// It was started in this run. A row that doesn't open can't be asked: its state may be what was changed.
+    started: bool,
+    ended: Option<Ended>,
+}
+
+#[derive(Debug, Clone)]
+struct Ended {
+    status: Status,
+    why: String,
+    /// Who still had to be told, as the row says it.
+    to_tell: String,
+}
+
+#[derive(Default)]
+struct Memory {
+    of: HashMap<String, Known>,
+    order: VecDeque<String>,
+}
+
+impl Memory {
+    fn note(&mut self, id: &str, rev: i64, edit: impl FnOnce(&mut Known)) {
+        if !self.of.contains_key(id) {
+            self.order.push_back(id.to_string());
+        }
+        let known = self.of.entry(id.to_string()).or_default();
+        known.rev = known.rev.max(rev);
+        edit(known);
+        self.keep_at_most(REMEMBERED);
+    }
+
+    /// Forget the oldest that ended. An open one is never forgotten: there are at most `MAX_OPEN` of them.
+    fn keep_at_most(&mut self, most: usize) {
+        for _ in 0..self.order.len() {
+            if self.of.len() <= most {
+                return;
+            }
+            let Some(oldest) = self.order.pop_front() else { return };
+            if self.of.get(&oldest).is_some_and(|k| k.ended.is_none()) {
+                self.order.push_back(oldest);
+            } else {
+                self.of.remove(&oldest);
+            }
+        }
+    }
+}
+
 pub struct Registry {
     memory: Mutex<Connection>,
     disk: OnceLock<Arc<Store>>,
@@ -180,9 +240,7 @@ pub struct Registry {
     unsettled: Mutex<Option<String>>,
     /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
     filing: Mutex<()>,
-    /// The requests this process started and has not ended. A row that doesn't open can't be asked whether it was started:
-    /// its state may be what was changed.
-    started: Mutex<HashSet<String>>,
+    known: Mutex<Memory>,
 }
 
 impl Default for Registry {
@@ -220,7 +278,7 @@ impl Registry {
     fn with_keys(key: fn() -> Option<seal::Key>, key_at_start: fn() -> Option<seal::Key>) -> Self {
         let memory = Connection::open_in_memory().expect("an in-memory database");
         memory.execute_batch(approvals::SCHEMA).expect("the approvals table");
-        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()), started: Mutex::default() }
+        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()), known: Mutex::default() }
     }
 
     /// Keep requests in `store`, with nothing settled first: another AgentMux that has the file open.
@@ -229,8 +287,23 @@ impl Registry {
         let _ = self.disk.set(store);
     }
 
-    fn started(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.started.lock().unwrap_or_else(|e| e.into_inner())
+    fn memory_of_requests(&self) -> MutexGuard<'_, Memory> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn known(&self, id: &str) -> Known {
+        self.memory_of_requests().of.get(id).cloned().unwrap_or_default()
+    }
+
+    /// `row` is what the database says now, or was just told: remember it.
+    fn remember(&self, row: &ApprovalRow) {
+        let status = status_of(&row.state);
+        self.memory_of_requests().note(&row.id, row.rev, |known| {
+            known.started |= status == Some(Status::Running);
+            if let Some(status) = status.filter(|s| !s.is_open()) {
+                known.ended = Some(Ended { status, why: row.deny_reason.clone(), to_tell: row.to_tell.clone() });
+            }
+        });
     }
 
     /// Where requests are kept now: the database once there is one, and nothing the last run left open is still in it.
@@ -282,23 +355,58 @@ impl Registry {
         unread.map_or(Ok(None), Err)
     }
 
-    /// The request a row stands for. An open one whose row can't be opened, or is not what AgentMux wrote, ends here. One that was
-    /// started may be happening or done, so its agents are told to check, never to ask again.
+    /// The request a row stands for. An open one whose row can't be opened, is not what AgentMux wrote, or is an earlier copy of
+    /// it, ends here. One that was started may be happening or done, so its agents are told to check, never to ask again.
     fn read(&self, place: Place, row: &ApprovalRow) -> Request {
-        let status = status_of(&row.state);
-        if status.is_some_and(|s| !s.is_open()) {
+        if !is_open(row) {
             return request_of(place, row, BTreeMap::new());
         }
+        // The row was read before what is known of it. If it falls behind that, somebody may have changed it in between: only a
+        // row that still falls behind when it is read once more is an earlier copy.
+        let known = self.known(&row.id);
+        let behind = known.ended.is_some() || row.rev < known.rev;
+        let again = if behind { self.with(place, |c| approvals::get(c, &row.id)).ok().flatten() } else { None };
+        let earlier_copy = again.as_ref().is_some_and(|r| r.rev < known.rev);
+        let row = again.as_ref().unwrap_or(row);
+        if !is_open(row) {
+            return request_of(place, row, BTreeMap::new());
+        }
+        let now_ms = agentmux_common::time::now_ms();
+        if let Some(before) = &known.ended {
+            return self.end_again(place, row, known.rev, before, now_ms);
+        }
+        let status = status_of(&row.state);
         let unread = match self.facts_of(place, row) {
-            Ok(facts) if status.is_some() => return request_of(place, row, facts),
+            Ok(facts) if status.is_some() && !earlier_copy => {
+                self.remember(row);
+                return request_of(place, row, facts);
+            }
             Ok(_) => UNREADABLE,
             Err(why) => why,
         };
-        let started = status == Some(Status::Running) || self.started().contains(&row.id);
+        let started = status == Some(Status::Running) || known.started;
         let (outcome, why) = if started { (Status::Unknown, LOST_UNDER_WAY) } else { (Status::Expired, unread) };
-        let ended = self.end_unreadable(place, row, outcome, why, agentmux_common::time::now_ms());
+        let ended = self.end_unreadable(place, row, outcome, why, now_ms);
         crate::backend::sensitive_restart::ended_late(&ended);
         ended
+    }
+
+    /// The row is open, and its request had ended: end it again as it had ended. Nobody is told a second time.
+    fn end_again(&self, place: Place, row: &ApprovalRow, known_rev: i64, before: &Ended, now_ms: i64) -> Request {
+        let mut ended = ended_row(row, before.status, &before.why, now_ms);
+        ended.rev = known_rev.max(row.rev).wrapping_add(1);
+        ended.to_tell = before.to_tell.clone();
+        tracing::warn!(id = %row.id, op = %row.op, "sensitive request: it had ended, and its stored record was open again; ended as before");
+        let request = request_of(place, &ended, BTreeMap::new());
+        match self.with(place, |c| approvals::replace(c, row, &ended)) {
+            Ok(true) => {
+                self.remember(&ended);
+                crate::backend::sensitive_restart::ended_late(&request);
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: that it had ended could not be written again"),
+        }
+        request
     }
 
     /// What an open row asks for, if the row is exactly what was written, or else why that can't be said.
@@ -313,15 +421,20 @@ impl Registry {
     /// End a request whose row doesn't open. The agents told are the ones the row names: all they hear is that it ended.
     fn end_unreadable(&self, place: Place, row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> Request {
         let mut ended = ended_row(row, outcome, why, now_ms);
-        ended.to_tell = to_json(&local_askers(&request_of(place, row, BTreeMap::new())));
+        let request = request_of(place, &ended, BTreeMap::new());
+        ended.to_tell = to_json(&to_be_told(&request));
         tracing::warn!(id = %row.id, op = %row.op, why, "sensitive request: ended, because its stored record can't be opened or is not what AgentMux wrote");
-        if let Err(e) = self.with(place, |c| approvals::replace(c, row, &ended)) {
-            tracing::warn!(id = %row.id, error = %e, "sensitive request: that it ended could not be written");
+        match self.with(place, |c| approvals::replace(c, row, &ended)) {
+            Ok(true) => self.remember(&ended),
+            // Somebody else changed it first: how it stands is read again by whoever asks next.
+            Ok(false) => {}
+            Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: that it ended could not be written"),
         }
-        request_of(place, &ended, BTreeMap::new())
+        request
     }
 
-    /// The row for `next`, one revision after `was`: sealed again while it is open, without its subject once it ended.
+    /// The row for `next`, one revision after `was`: sealed again while it is open, without its subject once it ended. Whoever
+    /// changes a request tells its agents, so the row owes nobody anything.
     fn row_after(&self, place: Place, was: &ApprovalRow, next: &Request) -> Result<ApprovalRow, String> {
         let mut row = ApprovalRow {
             subject: None,
@@ -333,7 +446,10 @@ impl Registry {
             decided_by: next.decided_by.clone(),
             deny_reason: next.deny_reason.clone(),
             decided: next.decided_ms,
+            opened: next.opened_ms,
+            deadline: next.deadline_ms,
             ended: next.ended_ms,
+            to_tell: "[]".to_string(),
             ..was.clone()
         };
         if next.status.is_open() {
@@ -364,12 +480,17 @@ impl Registry {
                 Err(e) => Err(e),
             };
             match written {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    self.remember(&row);
+                    return Ok(());
+                }
                 Err(e) => tracing::warn!(id = %row.id, op = %row.op, error = %e, "sensitive request: kept in memory only, so it is gone if AgentMux restarts"),
             }
         }
         row.subject = Some(plain.as_bytes().to_vec());
-        self.with(Place::Memory, |c| approvals::insert(c, &row)).map_err(|e| format!("the request could not be recorded: {e}"))
+        self.with(Place::Memory, |c| approvals::insert(c, &row)).map_err(|e| format!("the request could not be recorded: {e}"))?;
+        self.remember(&row);
+        Ok(())
     }
 
     /// File a request for `op` from the agent `requester_uid`/`requester_slug`.
@@ -440,6 +561,8 @@ impl Registry {
             deny_reason: String::new(),
             created: now_ms,
             decided: None,
+            opened: None,
+            deadline: None,
             ended: None,
             restarts: 0,
             to_tell: "[]".to_string(),
@@ -472,6 +595,20 @@ impl Registry {
             r.status = Status::Pending;
             r.decided_by = None;
             r.decided_ms = Some(now_ms);
+            Ok(())
+        })
+    }
+
+    /// Its countdown begins: when it began and when it ends become part of the record. One that has a countdown keeps it: the
+    /// clock never starts again.
+    pub fn count_down(&self, id: &str, opened_ms: i64, deadline_ms: i64) -> Result<Request, String> {
+        self.change(id, |r| {
+            if r.status != Status::Pending {
+                return Err(format!("request {id} has not been approved"));
+            }
+            if r.deadline_ms.is_none() {
+                (r.opened_ms, r.deadline_ms) = (Some(opened_ms), Some(deadline_ms));
+            }
             Ok(())
         })
     }
@@ -523,26 +660,32 @@ impl Registry {
     /// this returns, so a crash can't lead to a second start; an error means it was
     /// not started.
     pub fn start(&self, id: &str) -> Result<Request, String> {
-        let started = self.change(id, |r| {
+        self.change(id, |r| {
             if r.status != Status::Pending {
                 return Err(format!("request {} is {}, not approved", r.id, status_word(r.status)));
             }
             r.status = Status::Running;
             Ok(())
-        })?;
-        self.started().insert(started.id.clone());
-        Ok(started)
+        })
     }
 
     /// End an open request as `outcome` (vetoed, done, failed or expired). One under
     /// way can no longer be vetoed or expire. The answer still has the facts, which
     /// the row loses here.
+    ///
+    /// One whose record was lost while it ran is `unknown` until the run ends: how it came out is known then after all, and
+    /// is written over it. Its facts are gone by then.
     pub fn finish(&self, id: &str, outcome: Status, now_ms: i64) -> Result<Request, String> {
         if !matches!(outcome, Status::Vetoed | Status::Done | Status::Failed | Status::Expired) {
             return Err(format!("{} is not a way a request ends", status_word(outcome)));
         }
+        let ran_here = matches!(outcome, Status::Done | Status::Failed) && self.known(id).started;
+        let was_lost = std::cell::Cell::new(false);
         let ended = self.change(id, |r| {
-            if !r.status.is_open() {
+            was_lost.set(ran_here && r.status == Status::Unknown);
+            if was_lost.get() {
+                r.deny_reason = String::new();
+            } else if !r.status.is_open() {
                 return Err(has_ended(r));
             }
             if r.status == Status::Running && matches!(outcome, Status::Vetoed | Status::Expired) {
@@ -552,7 +695,9 @@ impl Registry {
             r.ended_ms = Some(now_ms);
             Ok(())
         })?;
-        self.started().remove(id);
+        if was_lost.get() {
+            crate::backend::sensitive_restart::known_after_all();
+        }
         Ok(ended)
     }
 
@@ -623,6 +768,7 @@ impl Registry {
                 }
             });
             if written.map_err(|e| not_recorded(e.to_string()))? {
+                self.remember(&after);
                 return Ok(next);
             }
         }
@@ -709,10 +855,13 @@ impl Registry {
             if outcome == Status::Done {
                 ended.listed = false;
             } else {
-                ended.to_tell = to_json(&local_askers(&request));
+                ended.to_tell = to_json(&to_be_told(&request));
             }
             match self.with(Place::Disk, |c| approvals::replace(c, &row, &ended)) {
-                Ok(true) => settled.push(request),
+                Ok(true) => {
+                    self.remember(&ended);
+                    settled.push(request);
+                }
                 Ok(false) => {}
                 Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: the end of one left open could not be written"),
             }
@@ -724,24 +873,44 @@ impl Registry {
 
     /// The ended requests whose agents still have to be told.
     pub fn untold(&self) -> Vec<Untold> {
+        let mut found = self.owed();
+        found.iter_mut().for_each(|u| u.uids.retain(|uid| uid != PERSON));
+        found.retain(|u| !u.uids.is_empty());
+        found
+    }
+
+    /// The requests of which AgentMux can't say whether they happened, and the person hasn't answered that they saw it.
+    pub fn untold_to_person(&self) -> Vec<Untold> {
+        let mut found = self.owed();
+        found.retain(|u| u.status == Status::Unknown && u.uids.iter().any(|uid| uid == PERSON));
+        found
+    }
+
+    fn owed(&self) -> Vec<Untold> {
         let mut found = Vec::new();
         for (_, row) in self.rows(approvals::untold) {
             let uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
-            if let (Some(status), false) = (status_of(&row.state), uids.is_empty()) {
+            if let Some(status) = status_of(&row.state) {
                 found.push(Untold { id: row.id, op: row.op, status, why: row.deny_reason, uids });
             }
         }
         found
     }
 
-    /// The agent `uid` was told how the request `id` ended.
+    /// The agent `uid` was told how the request `id` ended, or the person was ([`PERSON`]).
     pub fn told(&self, id: &str, uid: &str) {
         for _ in 0..TRIES {
             let Some((place, row)) = self.rows(approvals::untold).into_iter().find(|(_, r)| r.id == id) else { return };
             let mut uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
             uids.retain(|u| u != uid);
-            match self.with(place, |c| approvals::set_to_tell(c, id, &row.to_tell, &to_json(&uids))) {
-                Ok(true) => return,
+            let left = to_json(&uids);
+            match self.with(place, |c| approvals::set_to_tell(c, id, &row.to_tell, &left)) {
+                Ok(true) => {
+                    if let Some(ended) = self.memory_of_requests().of.get_mut(id).and_then(|known| known.ended.as_mut()) {
+                        ended.to_tell = left;
+                    }
+                    return;
+                }
                 // Another agent of the same request was told just now: read who is left again.
                 Ok(false) => {}
                 Err(e) => {
@@ -822,6 +991,8 @@ fn request_of(place: Place, row: &ApprovalRow, facts: BTreeMap<String, String>) 
         also_asked_by: serde_json::from_str(&row.also_asked).unwrap_or_default(),
         created_ms: row.created,
         decided_ms: row.decided,
+        opened_ms: row.opened,
+        deadline_ms: row.deadline,
         ended_ms: row.ended,
         on_disk: place == Place::Disk,
     }
@@ -832,9 +1003,19 @@ fn ended_row(row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> Appr
     ApprovalRow { subject: None, state: status_word(outcome), rev: row.rev.wrapping_add(1), deny_reason: why.to_string(), ended: Some(now_ms), ..row.clone() }
 }
 
-/// The agents of this AgentMux that asked. One of another machine reads how it ended itself (`sensitive_window::tell_one`).
-fn local_askers(r: &Request) -> Vec<String> {
-    r.askers().into_iter().filter(|uid| !uid.starts_with(REMOTE_OWNER_PREFIX)).map(str::to_string).collect()
+/// Whether a row says that its request has not ended. A state that is no word of AgentMux's counts as open.
+fn is_open(row: &ApprovalRow) -> bool {
+    status_of(&row.state).is_none_or(Status::is_open)
+}
+
+/// Who has to be told that AgentMux itself ended a request: the agents of this AgentMux that asked (one of another machine reads
+/// how it ended itself, `sensitive_window::tell_one`), and the person when nobody can say whether it happened.
+fn to_be_told(r: &Request) -> Vec<String> {
+    let mut who: Vec<String> = r.askers().into_iter().filter(|uid| !uid.starts_with(REMOTE_OWNER_PREFIX) && *uid != PERSON).map(str::to_string).collect();
+    if r.status == Status::Unknown {
+        who.push(PERSON.to_string());
+    }
+    who
 }
 
 /// The install and the version that file a request.
@@ -859,7 +1040,7 @@ fn digest(op: &str, subject: &[u8], card: &str) -> String {
 /// are whether it is listed and who has to be told, which only matter once it ended.
 fn context(r: &ApprovalRow) -> String {
     let filed = serde_json::json!([r.id, r.op, r.op_version, r.digest, r.card, r.reason, r.made_by, r.created]);
-    let now = serde_json::json!([r.requester_uid, r.requester, r.also_asked, r.state, r.rev, r.decided_by, r.deny_reason, r.decided, r.ended, r.restarts]);
+    let now = serde_json::json!([r.requester_uid, r.requester, r.also_asked, r.state, r.rev, r.decided_by, r.deny_reason, r.decided, r.opened, r.deadline, r.ended, r.restarts]);
     format!("sensitive-request:{filed}{now}")
 }
 

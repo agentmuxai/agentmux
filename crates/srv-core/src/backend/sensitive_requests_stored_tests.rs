@@ -298,6 +298,8 @@ fn an_edited_row_ends_the_request() {
         "made_by='elsewhere'",
         "decided_by='another-super'",
         "decided=5",
+        "opened=5",
+        "deadline=9000000000000",
         "created=5",
         "rev=rev+1",
         "restarts=1",
@@ -331,15 +333,222 @@ fn a_request_under_way_whose_row_is_spoiled_may_have_happened() {
             if read_first {
                 assert_eq!(reg.get(&id).unwrap().status, Status::Unknown, "{edit}");
             }
-            assert!(reg.finish(&id, Status::Done, 300).is_err(), "{edit}");
-            assert!(matches!(reg.end(&id, Status::Done, 300), End::Ended(_)), "{edit}: there is nothing left to try again");
+            assert!(reg.start(&id).is_err(), "{edit}: and it never starts again");
             let r = reg.get(&id).unwrap();
             assert_eq!((r.status, r.deny_reason.as_str()), (Status::Unknown, LOST_UNDER_WAY), "{edit}");
             let told = reg.untold();
-            assert_eq!((told.len(), told[0].status, told[0].why.as_str()), (1, Status::Unknown, LOST_UNDER_WAY), "{edit}");
-            assert!(reg.start(&id).is_err(), "{edit}: and it never starts again");
+            assert_eq!((told.len(), told[0].uids.clone(), told[0].why.as_str()), (1, vec!["u1".to_string()], LOST_UNDER_WAY), "{edit}");
+            assert_eq!(reg.untold_to_person().len(), 1, "{edit}: the person is told too");
         }
     }
+}
+
+/// The run that lost its record ends: how it came out is known then, and nobody is told any more that it isn't.
+#[test]
+fn how_a_run_came_out_is_written_over_not_known() {
+    for (outcome, word) in [(Status::Done, "done"), (Status::Failed, "failed")] {
+        for read_first in [true, false] {
+            let disk = Disk::new();
+            let reg = disk.srv();
+            let id = ask(&reg, "u1", "phone");
+            reg.begun(&id);
+            disk.sql("UPDATE db_approvals SET reason='x'");
+            if read_first {
+                assert_eq!(reg.get(&id).unwrap().status, Status::Unknown);
+            }
+            assert!(reg.finish(&id, Status::Vetoed, 300).is_err(), "it is not vetoed after the fact");
+            assert!(matches!(reg.end(&id, outcome, 300), End::Ended(r) if r.status == outcome));
+            let r = reg.get(&id).unwrap();
+            assert_eq!((r.status, r.deny_reason.as_str()), (outcome, ""));
+            assert!(reg.untold().is_empty() && reg.untold_to_person().is_empty());
+            assert_eq!(disk.count(&format!("state='{word}'")), 1);
+            assert!(reg.finish(&id, Status::Done, 400).is_err(), "once");
+        }
+    }
+}
+
+/// Only the run that started it knows. After a restart nobody does, whatever is said later.
+#[test]
+fn not_known_after_a_restart_stays_not_known() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let id = ask(&before, "u1", "phone");
+    before.begun(&id);
+    drop(before);
+    let after = disk.srv();
+    after.settle(VERSION, 1_000);
+    assert!(after.finish(&id, Status::Done, 1_100).is_err());
+    assert_eq!(after.get(&id).unwrap().status, Status::Unknown);
+}
+
+/// The person hears of one that may have happened until they answer, over any number of restarts, and of no other.
+#[test]
+fn the_person_is_told_of_what_may_have_happened_until_they_have_seen_it() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let running = ask(&before, "u1", "a");
+    before.begun(&running);
+    ask(&before, "u2", "b");
+    drop(before);
+    disk.srv().settle(VERSION, 1_000);
+    let after = disk.srv();
+    after.settle(VERSION, 2_000);
+    let owed: Vec<String> = after.untold_to_person().into_iter().map(|u| u.id).collect();
+    assert_eq!(owed, [running.clone()]);
+    after.told(&running, "u1");
+    assert_eq!(after.untold_to_person().len(), 1, "telling the agent is not telling the person");
+    after.told(&running, PERSON);
+    assert!(after.untold_to_person().is_empty());
+    assert_eq!(after.untold().len(), 1, "and the other's agent is still owed its note");
+    let later = disk.srv();
+    later.settle(VERSION, 3_000);
+    assert!(later.untold_to_person().is_empty());
+}
+
+/// Its row leaves the list ten minutes later, but not what the person has to be told.
+#[test]
+fn the_persons_note_outlives_the_list() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let id = ask(&before, "u1", "a");
+    before.begun(&id);
+    drop(before);
+    let after = disk.srv();
+    after.settle(VERSION, 1_000);
+    after.request("u1", "s", "tower_pair", &facts(&[("device", "x")]), "", 1_000 + KEEP_FINISHED_MS).unwrap();
+    assert!(after.get(&id).is_none());
+    let owed = after.untold_to_person();
+    assert_eq!((owed.len(), owed[0].op.as_str()), (1, "tower_pair"));
+}
+
+/// The countdown is part of the record: written once, sealed, and there for whoever opens the file.
+#[test]
+fn a_countdown_is_in_the_record_and_never_starts_again() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    assert!(reg.count_down(&id, 200, 30_200).unwrap_err().contains("has not been approved"));
+    reg.approve(&id, "super", 200).unwrap();
+    reg.count_down(&id, 200, 30_200).unwrap();
+    let again = reg.count_down(&id, 9_000, 39_000).unwrap();
+    assert_eq!((again.opened_ms, again.deadline_ms), (Some(200), Some(30_200)));
+    let read = disk.srv().get(&id).unwrap();
+    assert_eq!((read.status, read.opened_ms, read.deadline_ms), (Status::Pending, Some(200), Some(30_200)));
+    assert_eq!(reg.start(&id).unwrap().deadline_ms, Some(30_200));
+}
+
+/// The rows as they were at some moment, put back over what they are now.
+fn put_back(disk: &Disk, table: &str) {
+    disk.sql(&format!("DELETE FROM db_approvals; INSERT INTO db_approvals SELECT * FROM {table}"));
+}
+
+/// An earlier copy of an open row, put back while AgentMux runs, after the request ended. It stays ended as it was, however often.
+#[test]
+fn a_pending_row_put_back_after_a_veto_stays_vetoed() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    reg.count_down(&id, 200, 30_200).unwrap();
+    disk.sql("CREATE TABLE pending AS SELECT * FROM db_approvals");
+    reg.finish(&id, Status::Vetoed, 300).unwrap();
+    for round in 0..3 {
+        put_back(&disk, "pending");
+        assert!(reg.start(&id).is_err(), "round {round}");
+        assert_eq!(reg.get(&id).unwrap().status, Status::Vetoed, "round {round}");
+        assert_eq!(disk.count("state='vetoed'"), 1, "round {round}: and the database says so again");
+        assert!(reg.untold().is_empty(), "round {round}: nobody is told a second time");
+    }
+    put_back(&disk, "pending");
+    assert_ne!(ask(&reg, "u2", "phone"), id, "nor is it joined");
+}
+
+/// The same for one that ran: it does not run a second time.
+#[test]
+fn a_pending_row_put_back_after_the_run_does_not_run_again() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    disk.sql("CREATE TABLE pending AS SELECT * FROM db_approvals");
+    reg.start(&id).unwrap();
+    put_back(&disk, "pending");
+    assert!(reg.start(&id).is_err(), "while it runs");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Unknown);
+    reg.finish(&id, Status::Done, 300).unwrap();
+    put_back(&disk, "pending");
+    assert!(reg.start(&id).is_err(), "after it ran");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Done);
+}
+
+/// An earlier copy of a request that is still open says less than is known of it: it ends, and nothing runs.
+#[test]
+fn an_earlier_copy_of_an_open_request_ends_it() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    disk.sql("CREATE TABLE asked AS SELECT * FROM db_approvals");
+    reg.approve(&id, "super", 200).unwrap();
+    put_back(&disk, "asked");
+    assert!(reg.approve(&id, "super", 250).is_err());
+    let r = reg.get(&id).unwrap();
+    assert_eq!((r.status, r.deny_reason.as_str()), (Status::Expired, UNREADABLE));
+    assert_eq!(reg.untold().len(), 1);
+}
+
+/// What one of its agents still had to be told is not forgotten when the row is put back, and not said twice.
+#[test]
+fn who_is_owed_a_note_is_known_when_a_row_is_put_back() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    ask(&reg, "u2", "phone");
+    disk.sql("CREATE TABLE joined AS SELECT * FROM db_approvals; UPDATE db_approvals SET reason='x'");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Expired);
+    reg.told(&id, "u1");
+    put_back(&disk, "joined");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Expired);
+    assert_eq!(reg.untold()[0].uids, ["u2"]);
+}
+
+/// Two parts of one AgentMux answer and read at the same time: nobody takes the other's newer row for a wrong one.
+#[test]
+fn reading_while_others_answer_ends_nothing() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    for round in 0..40 {
+        let id = ask(&reg, "u1", &format!("d{round}"));
+        let gate = Barrier::new(2);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                gate.wait();
+                reg.approve(&id, "super", 200).unwrap();
+                reg.count_down(&id, 200, 30_200).unwrap();
+                reg.start(&id).unwrap();
+                reg.finish(&id, Status::Done, 300).unwrap();
+            });
+            gate.wait();
+            while reg.get(&id).unwrap().status != Status::Done {}
+        });
+        assert!(reg.untold().is_empty(), "round {round}");
+    }
+}
+
+#[test]
+fn the_oldest_that_ended_are_forgotten_first_and_an_open_one_never() {
+    let mut memory = Memory::default();
+    let end = |known: &mut Known| known.ended = Some(Ended { status: Status::Done, why: String::new(), to_tell: "[]".to_string() });
+    memory.note("open", 1, |_| {});
+    for id in ["a", "b", "c"] {
+        memory.note(id, 1, end);
+    }
+    memory.keep_at_most(2);
+    let mut left: Vec<&str> = memory.of.keys().map(String::as_str).collect();
+    left.sort_unstable();
+    assert_eq!(left, ["c", "open"]);
+    assert_eq!(memory.order.len(), 2);
+    memory.note("open", 0, |_| {});
+    assert_eq!(memory.of["open"].rev, 1, "it never goes back");
 }
 
 /// The key goes away while AgentMux runs. The rows are what AgentMux wrote, and that is not put in doubt.
@@ -625,10 +834,13 @@ fn an_ended_request_leaves_the_list_after_a_while_and_the_database_after_a_month
     let reg = disk.srv();
     let id = ask(&reg, "u1", "phone");
     reg.finish(&id, Status::Vetoed, 1_000).unwrap();
+    // `ask` gives a reason, so there is something to clear.
     let file = |now: i64, v: &str| reg.request("u1", "s", "tower_pair", &facts(&[("device", v)]), "", now).unwrap();
+    assert_eq!(disk.count(&format!("id='{id}' AND card <> '' AND reason <> '' AND digest <> ''")), 1);
     file(1_000 + KEEP_FINISHED_MS, "x");
     assert!(reg.get(&id).is_none());
-    assert_eq!(disk.count(&format!("id='{id}'")), 1);
+    assert_eq!(disk.count(&format!("id='{id}' AND card='' AND reason='' AND digest='' AND subject IS NULL")), 1, "what was asked goes with the list");
+    assert_eq!(disk.count("listed=1 AND card <> ''"), 1, "and only that one's");
     file(1_000 + KEEP_ROW_MS, "y");
     assert_eq!(disk.count(&format!("id='{id}'")), 0);
 }

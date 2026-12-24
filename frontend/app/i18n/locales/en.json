@@ -2584,6 +2584,8 @@
     "agentFind.tooltip": "Find in conversation ({{modifier}}+F)",
     "sensitiveBanner.stopTitle": "Stop this from happening",
     "sensitiveBanner.nowTitle": "Let it happen now, without waiting",
+    "sensitiveBanner.seenLabel": "Got it",
+    "sensitiveBanner.seenTitle": "Don't show this again",
     "closeWithLog.failed": "Couldn't close the pane",
     "keepsRunning.alreadyStopped": "{{name}} is already stopped.",
     "keepsRunning.openedAgain": "{{name}} was opened again; shut it down from its pane.",

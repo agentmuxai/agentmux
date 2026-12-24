@@ -16,10 +16,12 @@ vi.mock("@/app/store/mps", () => ({
 }));
 let resolveHistory: Array<(events: MuxEvent[]) => void> = [];
 const decide = vi.fn();
+const seen = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         EventReadHistoryCommand: () => new Promise<MuxEvent[]>((r) => resolveHistory.push(r)),
         SensitiveDecideCommand: (...a: unknown[]) => decide(...a),
+        SensitiveSeenCommand: (...a: unknown[]) => seen(...a),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -51,6 +53,8 @@ const pending = (id: string, over: Record<string, unknown> = {}) =>
         },
     }) as unknown as MuxEvent;
 const cleared = (id: string) => ({ event: "sensitive:cleared", data: { request_id: id, outcome: "vetoed" } }) as unknown as MuxEvent;
+const unknown = (id: string, open = true, text = `An agent asked to ${id}. AgentMux can't say whether it happened.`) =>
+    ({ event: "sensitive:unknown", data: { request_id: id, text, open } }) as unknown as MuxEvent;
 
 describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
     beforeEach(() => {
@@ -185,6 +189,35 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         expect(decide.mock.calls[0][1]).toEqual({ request_id: "r1", decision: "approve_now" });
         await flush();
         expect(screen.queryByText(/Parlo asked/)).toBeTruthy();
+    });
+
+    it("an operation that may have happened is said until the person has seen it, and only the person can answer", async () => {
+        seen.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(null);
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { container } = render(() => <SensitiveBanner />);
+        handlers.get("sensitive:unknown")!(unknown("upgrade"));
+        expect(container.querySelectorAll(".pane-row[data-operator-only]").length).toBe(1);
+        const button = () => screen.getByRole("button", { name: "Don't show this again" });
+        expect(button().textContent).toContain("Got it");
+        fireEvent.click(button());
+        await flush();
+        expect(screen.getByText(/can't say whether it happened/), "it stays while srv doesn't know").toBeTruthy();
+        fireEvent.click(button());
+        await flush();
+        expect(seen).toHaveBeenLastCalledWith({}, { request_id: "upgrade" });
+        handlers.get("sensitive:unknown")!(unknown("upgrade", false));
+        expect(container.querySelectorAll(".pane-row").length).toBe(0);
+        expect(tone).not.toHaveBeenCalled();
+        quiet.mockRestore();
+    });
+
+    it("a pane opened later shows the notes still open, and what came live meanwhile stands", async () => {
+        const { container } = render(() => <SensitiveBanner />);
+        handlers.get("sensitive:unknown")!(unknown("b", false));
+        // The countdowns' two histories are read first, then the notes'.
+        resolveHistory[2]([unknown("a"), unknown("b"), unknown("c"), unknown("c", false)]);
+        await flush();
+        expect([...container.querySelectorAll(".pane-row-title")].map((e) => e.textContent)).toEqual([expect.stringContaining("asked to a.")]);
     });
 
     it("the subscription ends when the last banner goes", () => {

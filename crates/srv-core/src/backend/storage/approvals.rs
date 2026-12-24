@@ -35,6 +35,8 @@ pub(crate) const SCHEMA: &str = "
         deny_reason   TEXT NOT NULL DEFAULT '',
         created       INTEGER NOT NULL,
         decided       INTEGER,
+        opened        INTEGER,
+        deadline      INTEGER,
         ended         INTEGER,
         restarts      INTEGER NOT NULL DEFAULT 0,
         to_tell       TEXT NOT NULL DEFAULT '[]',
@@ -43,7 +45,7 @@ pub(crate) const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS idx_approvals_listed ON db_approvals(listed, created);";
 
 const COLS: &str = "id, op, op_version, subject, digest, card, requester_uid, requester, also_asked, reason, state, rev, made_by, \
-                    decided_by, deny_reason, created, decided, ended, restarts, to_tell, listed";
+                    decided_by, deny_reason, created, decided, opened, deadline, ended, restarts, to_tell, listed";
 
 /// One row. `also_asked` and `to_tell` are JSON lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,9 @@ pub struct ApprovalRow {
     pub deny_reason: String,
     pub created: i64,
     pub decided: Option<i64>,
+    /// When its countdown began, and when it ends.
+    pub opened: Option<i64>,
+    pub deadline: Option<i64>,
     pub ended: Option<i64>,
     pub restarts: i64,
     /// The agents that still have to be told how it ended.
@@ -97,6 +102,8 @@ fn row(r: &Row) -> rusqlite::Result<ApprovalRow> {
         deny_reason: r.get("deny_reason")?,
         created: r.get("created")?,
         decided: r.get("decided")?,
+        opened: r.get("opened")?,
+        deadline: r.get("deadline")?,
         ended: r.get("ended")?,
         restarts: r.get("restarts")?,
         to_tell: r.get("to_tell")?,
@@ -106,7 +113,7 @@ fn row(r: &Row) -> rusqlite::Result<ApprovalRow> {
 
 pub fn insert(conn: &Connection, r: &ApprovalRow) -> Result<(), StoreError> {
     conn.execute(
-        &format!("INSERT INTO db_approvals ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"),
+        &format!("INSERT INTO db_approvals ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)"),
         params![
             r.id,
             r.op,
@@ -125,6 +132,8 @@ pub fn insert(conn: &Connection, r: &ApprovalRow) -> Result<(), StoreError> {
             r.deny_reason,
             r.created,
             r.decided,
+            r.opened,
+            r.deadline,
             r.ended,
             r.restarts,
             r.to_tell,
@@ -169,8 +178,8 @@ pub fn replace(conn: &Connection, was: &ApprovalRow, next: &ApprovalRow) -> Resu
     let changed = conn.execute(
         "UPDATE db_approvals
             SET subject = ?1, requester_uid = ?2, requester = ?3, also_asked = ?4, state = ?5, rev = ?6, decided_by = ?7,
-                deny_reason = ?8, decided = ?9, ended = ?10, restarts = ?11, to_tell = ?12, listed = ?13
-          WHERE id = ?14 AND state = ?15 AND rev = ?16",
+                deny_reason = ?8, decided = ?9, opened = ?10, deadline = ?11, ended = ?12, restarts = ?13, to_tell = ?14, listed = ?15
+          WHERE id = ?16 AND state = ?17 AND rev = ?18",
         params![
             next.subject,
             next.requester_uid,
@@ -181,6 +190,8 @@ pub fn replace(conn: &Connection, was: &ApprovalRow, next: &ApprovalRow) -> Resu
             next.decided_by,
             next.deny_reason,
             next.decided,
+            next.opened,
+            next.deadline,
             next.ended,
             next.restarts,
             next.to_tell,
@@ -199,10 +210,17 @@ pub fn set_to_tell(conn: &Connection, id: &str, was: &str, next: &str) -> Result
 }
 
 /// Take the requests that ended at or before `unlist_before` off the list, and delete those that ended at or
-/// before `delete_before`.
+/// before `delete_before`. What was asked, and why, leaves the row with the list: nothing reads it after that, and the
+/// audit log is the record.
 pub fn prune(conn: &Connection, unlist_before: i64, delete_before: i64) -> Result<(), StoreError> {
     conn.execute(&format!("DELETE FROM db_approvals WHERE ended <= ?1 AND NOT {OPEN}"), params![delete_before])?;
-    conn.execute(&format!("UPDATE db_approvals SET listed = 0 WHERE listed = 1 AND ended <= ?1 AND NOT {OPEN}"), params![unlist_before])?;
+    conn.execute(
+        &format!(
+            "UPDATE db_approvals SET listed = 0, subject = NULL, card = '', reason = '', digest = ''
+              WHERE (listed = 1 OR card <> '' OR reason <> '' OR digest <> '') AND ended <= ?1 AND NOT {OPEN}"
+        ),
+        params![unlist_before],
+    )?;
     Ok(())
 }
 

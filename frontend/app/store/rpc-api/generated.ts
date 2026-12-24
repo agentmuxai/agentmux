@@ -353,6 +353,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandSensitiveSeenData } from "@/types/rpc/CommandSensitiveSeenData";
 import type { CommandSentFilesCleanUpData } from "@/types/rpc/CommandSentFilesCleanUpData";
 import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
@@ -1093,6 +1094,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SensitiveDecideResult> {
     return client.rpcCall("sensitive.decide", data, opts);
+  },
+  // command "sensitive.seen"
+  SensitiveSeenCommand(client: RpcClient, data: CommandSensitiveSeenData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("sensitive.seen", data, opts);
   },
   // command "agent.notice.decide"
   AgentNoticeDecideCommand(

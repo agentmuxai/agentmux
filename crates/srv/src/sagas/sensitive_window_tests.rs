@@ -203,6 +203,30 @@ async fn only_an_approved_request_gets_a_countdown_and_the_clock_never_restarts(
     assert!(!pending().iter().any(|v| v.request_id == id), "a vetoed one is no longer counting down");
 }
 
+/// What the person sees counting down is what the request's record says.
+#[tokio::test]
+async fn the_countdown_shown_is_the_one_in_the_record() {
+    let state = test_state();
+    let id = approved("job_template_install", &[("template", "t"), ("publisher", "p")]);
+    let view = open(&state, &id, Duration::from_secs(600)).unwrap();
+    let r = requests::registry().get(&id).unwrap();
+    assert_eq!((r.opened_ms, r.deadline_ms), (Some(view.opened_ms), Some(view.deadline_ms)));
+    assert_eq!(view.deadline_ms - view.opened_ms, 600_000);
+    veto(&state, &id);
+}
+
+/// A countdown that can't be recorded is not begun: the request ends, and nothing runs.
+#[tokio::test]
+async fn a_request_whose_countdown_can_not_be_recorded_ends() {
+    let state = test_state();
+    let id = approved("tower_pair", &[("device", "phone")]);
+    let request = requests::registry().get(&id).unwrap();
+    assert_eq!(could_not_count(request, "the disk is full".to_string()), "the disk is full");
+    assert_eq!(requests::registry().get(&id).unwrap().status, Status::Failed);
+    assert!(open(&state, &id, Duration::from_secs(1)).unwrap_err().contains("has not been approved"));
+    assert!(status(&id).is_none());
+}
+
 #[tokio::test]
 async fn a_request_withdrawn_during_the_countdown_does_not_run() {
     let state = test_state();
@@ -283,12 +307,11 @@ mod decide {
 
     impl Harness {
         async fn decide(&mut self, id: &str, decision: &str) -> Result<serde_json::Value, String> {
-            self.engine.handle_message(RpcMessage {
-                command: COMMAND_SENSITIVE_DECIDE.to_string(),
-                reqid: "req-1".to_string(),
-                data: Some(serde_json::json!({ "request_id": id, "decision": decision })),
-                ..Default::default()
-            });
+            self.send(COMMAND_SENSITIVE_DECIDE, serde_json::json!({ "request_id": id, "decision": decision })).await
+        }
+
+        async fn send(&mut self, command: &str, data: serde_json::Value) -> Result<serde_json::Value, String> {
+            self.engine.handle_message(RpcMessage { command: command.to_string(), reqid: "req-1".to_string(), data: Some(data), ..Default::default() });
             let resp = tokio::time::timeout(Duration::from_secs(10), self.rx.recv()).await.unwrap().unwrap();
             if resp.error.is_empty() {
                 Ok(resp.data.unwrap_or_default())
@@ -314,6 +337,18 @@ mod decide {
         open(&h.state, &id, Duration::from_secs(600)).unwrap();
         assert_eq!(h.decide(&id, "approve_now").await.unwrap()["outcome"], "approved_now");
         assert!(matches!(settled(&id).await.status, "done" | "failed"), "it ran without waiting 10 minutes");
+    }
+
+    /// The note about a request nobody can say happened goes only when the person says so.
+    #[tokio::test]
+    async fn only_the_proven_window_says_that_the_person_saw_a_note() {
+        let note = serde_json::json!({ "request_id": "none" });
+        let mut person = harness(RpcContext::operator_for_tests());
+        person.send(COMMAND_SENSITIVE_SEEN, note.clone()).await.unwrap();
+        for ctx in [RpcContext { agent_id: "super".to_string(), ..Default::default() }, RpcContext::default()] {
+            let err = harness(ctx).send(COMMAND_SENSITIVE_SEEN, note.clone()).await.unwrap_err();
+            assert!(err.contains("FORBIDDEN"), "{err}");
+        }
     }
 
     #[tokio::test]

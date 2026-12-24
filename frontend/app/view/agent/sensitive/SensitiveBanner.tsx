@@ -6,6 +6,9 @@
  * approved (docs/specs/SPEC_SUPER_AGENT_2026_10_25.md §5). No click is needed to let it
  * proceed; the first button stops it and the second skips the wait, each worded for the
  * operation ("Don't upgrade" / "Upgrade now": `OpSpec`). The words are srv's, shown as text.
+ *
+ * Under them, the operations of which nobody can say whether they happened, until the person has
+ * seen it.
  */
 
 import { createSignal, For, onCleanup, type JSX } from "solid-js";
@@ -13,7 +16,30 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { PaneRow } from "../components/PaneRow";
 import { countdownText, dropCountdown, secondsLeft, useSensitiveCountdowns } from "./sensitive-pending";
+import { useSensitiveNotes } from "./sensitive-unknown";
 import { t } from "@/app/i18n/i18n";
+
+/** One row per operation that may have happened or not. It goes when srv says so, so it stays if the answer didn't arrive. */
+const SensitiveNotes = (): JSX.Element => {
+    const { notes, release } = useSensitiveNotes();
+    onCleanup(release);
+    const seen = (requestId: string) => {
+        RpcApi.SensitiveSeenCommand(TabRpcClient, { request_id: requestId }).catch((e) => console.error("[sensitive] that the note was seen was not recorded:", e));
+    };
+    return (
+        <For each={notes()}>
+            {(n) => (
+                <PaneRow
+                    operatorOnly
+                    sigil="?"
+                    accent="error"
+                    title={n.text}
+                    actions={[{ label: t("sensitiveBanner.seenLabel"), title: t("sensitiveBanner.seenTitle"), onClick: () => seen(n.request_id) }]}
+                />
+            )}
+        </For>
+    );
+};
 
 export const SensitiveBanner = (): JSX.Element => {
     const { open, release } = useSensitiveCountdowns();
@@ -36,31 +62,34 @@ export const SensitiveBanner = (): JSX.Element => {
     };
 
     return (
-        <For each={open()}>
-            {(c) => (
-                <PaneRow
-                    operatorOnly
-                    sigil="⏻"
-                    accent="error"
-                    title={countdownText(c, secondsLeft(c, now()))}
-                    actions={[
-                        {
-                            label: c.cancel_label,
-                            title: t("sensitiveBanner.stopTitle"),
-                            primary: true,
-                            disabled: deciding() !== null,
-                            onClick: () => decide(c.request_id, "veto"),
-                        },
-                        {
-                            label: c.now_label,
-                            title: t("sensitiveBanner.nowTitle"),
-                            disabled: deciding() !== null,
-                            onClick: () => decide(c.request_id, "approve_now"),
-                        },
-                    ]}
-                />
-            )}
-        </For>
+        <>
+            <For each={open()}>
+                {(c) => (
+                    <PaneRow
+                        operatorOnly
+                        sigil="⏻"
+                        accent="error"
+                        title={countdownText(c, secondsLeft(c, now()))}
+                        actions={[
+                            {
+                                label: c.cancel_label,
+                                title: t("sensitiveBanner.stopTitle"),
+                                primary: true,
+                                disabled: deciding() !== null,
+                                onClick: () => decide(c.request_id, "veto"),
+                            },
+                            {
+                                label: c.now_label,
+                                title: t("sensitiveBanner.nowTitle"),
+                                disabled: deciding() !== null,
+                                onClick: () => decide(c.request_id, "approve_now"),
+                            },
+                        ]}
+                    />
+                )}
+            </For>
+            <SensitiveNotes />
+        </>
     );
 };
 

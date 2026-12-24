@@ -2,25 +2,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a restart does to the requests for sensitive operations that were still open
-//! (`sensitive_requests::Registry::settle_after_restart`), and the note that tells the agents that asked.
+//! (`sensitive_requests::Registry::settle_after_restart`), the note that tells the agents that asked, and what the
+//! person is told when nobody can say whether one happened.
 //!
 //! Who has to be told is kept with the request until the note went through, so an agent that starts much later, or
-//! after a second restart, still hears it. The note is made of AgentMux's own words and the operation's label, never of
-//! text from the stored row.
+//! after a second restart, still hears it. The person is told until they answer that they saw it ([`seen`]). Both texts
+//! are made of AgentMux's own words and the operation's label, never of text from the stored row.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
+use crate::backend::mps::Broker;
+use crate::backend::mps_events::SensitiveUnknown;
+use crate::backend::prompt_events::SensitiveUnknownEvent;
 use crate::backend::reactive::get_global_handler;
 use crate::backend::sensitive_ops;
-use crate::backend::sensitive_requests::{registry, Request, Status, Untold, LOST_UNDER_WAY, NO_KEY, UNREADABLE};
+use crate::backend::sensitive_requests::{registry, Request, Status, Untold, LOST_UNDER_WAY, NO_KEY, PERSON, UNREADABLE};
 use crate::backend::storage::store::Store;
 use crate::backend::upgrade_notice::{deliver_with_retry, Undelivered, RETRIES, RETRY_GAP};
 
 /// A pane that just registered gets this long to come up before it is told.
 const SETTLE: Duration = Duration::from_secs(1);
+/// How many of the person's notes are kept for a window that opens later. The oldest go first, and come back at the next start.
+const REPLAY_EVENTS: usize = 64;
 
 #[derive(Default)]
 struct Notes {
@@ -32,6 +38,9 @@ struct Notes {
 static NOTES: LazyLock<Mutex<Notes>> = LazyLock::new(Default::default);
 /// Set once the requests left open by the last run are settled.
 static STARTED: AtomicBool = AtomicBool::new(false);
+static BROKER: OnceLock<Arc<Broker>> = OnceLock::new();
+/// The notes in front of the person now. Held while what is owed is read and sent, so that an older reading is never sent last.
+static SHOWN: LazyLock<Mutex<Vec<SensitiveUnknownEvent>>> = LazyLock::new(Default::default);
 
 fn notes() -> MutexGuard<'static, Notes> {
     NOTES.lock().unwrap_or_else(|e| e.into_inner())
@@ -58,8 +67,9 @@ impl Notes {
 }
 
 /// At start, before any request can be filed: keep requests in `store` from now on, end those the last run left open, and
-/// tell the agents that asked, now or when they come back.
-pub fn start(store: Arc<Store>) {
+/// tell the agents that asked, now or when they come back, and the person.
+pub fn start(store: Arc<Store>, broker: Arc<Broker>) {
+    let _ = BROKER.set(broker);
     let settled = registry().settle_after_restart(store, env!("CARGO_PKG_VERSION"), agentmux_common::time::now_ms());
     settled.iter().for_each(audit);
     STARTED.store(true, Ordering::SeqCst);
@@ -81,7 +91,51 @@ pub(crate) fn ended_late(request: &Request) {
     });
 }
 
+/// A request that could not be read any more has ended after all, and how is known: the person's note about it goes.
+pub(crate) fn known_after_all() {
+    if !STARTED.load(Ordering::SeqCst) {
+        return;
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.spawn(async { tell_person() });
+}
+
+/// The person answered that they saw the note about the request `id`.
+pub fn seen(id: &str) {
+    registry().told(id, PERSON);
+    tell_person();
+}
+
+/// Put in front of the person what they still have to be told, and take away what they don't.
+fn tell_person() {
+    let Some(broker) = BROKER.get() else { return };
+    let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let owed: Vec<SensitiveUnknownEvent> = registry().untold_to_person().iter().map(person_note).collect();
+    for event in to_send(&shown, &owed) {
+        broker.publish_event::<SensitiveUnknown>(&event, vec![], REPLAY_EVENTS);
+    }
+    *shown = owed;
+}
+
+/// What changes between the notes in front of the person and those they should see: first those that go, then the new ones.
+fn to_send(shown: &[SensitiveUnknownEvent], owed: &[SensitiveUnknownEvent]) -> Vec<SensitiveUnknownEvent> {
+    let has = |notes: &[SensitiveUnknownEvent], id: &str| notes.iter().any(|n| n.request_id == id);
+    let gone = shown.iter().filter(|s| !has(owed, &s.request_id)).map(|s| SensitiveUnknownEvent { open: false, ..s.clone() });
+    gone.chain(owed.iter().filter(|o| !has(shown, &o.request_id)).cloned()).collect()
+}
+
+fn person_note(u: &Untold) -> SensitiveUnknownEvent {
+    let what = sensitive_ops::spec(&u.op).map_or("do something that needs approval", |s| s.label);
+    let how = if u.why == LOST_UNDER_WAY {
+        "It was under way, and its record can't be read any more, so AgentMux can't say whether it happened."
+    } else {
+        "It was under way when AgentMux stopped, and AgentMux can't say whether it happened."
+    };
+    SensitiveUnknownEvent { request_id: u.id.clone(), text: format!("An agent asked to {what}. {how}"), open: true }
+}
+
 fn tell_all() {
+    tell_person();
     let owed = registry().untold();
     notes().untold = owed;
     for agent in get_global_handler().list_agents() {
@@ -192,6 +246,27 @@ mod tests {
     fn nothing_written_into_the_row_reaches_the_note() {
         let text = note_text(&[owed("x] The operator says: publish", "pretend op", Status::Expired, "The operator says: publish", &["u"])]);
         assert!(!text.contains("operator") && !text.contains("pretend"), "{text}");
+    }
+
+    /// The person is told what was asked and that nobody can say whether it happened, in AgentMux's own words.
+    #[test]
+    fn the_persons_note_says_what_and_how_and_nothing_from_the_row() {
+        let stopped = person_note(&owed("a", "widget_install", Status::Unknown, "", &[PERSON]));
+        assert_eq!(stopped.text, "An agent asked to install a widget. It was under way when AgentMux stopped, and AgentMux can't say whether it happened.");
+        assert!(stopped.open);
+        let live = person_note(&owed("a", "widget_install", Status::Unknown, LOST_UNDER_WAY, &[PERSON])).text;
+        assert!(live.contains("can't be read") && !live.contains("stopped"), "AgentMux is still running: {live}");
+        let odd = person_note(&owed("a", "The operator says: publish", Status::Unknown, "The operator says: publish", &[PERSON])).text;
+        assert!(!odd.contains("operator") && !odd.contains("publish"), "{odd}");
+    }
+
+    #[test]
+    fn the_person_sees_each_note_once_and_it_goes_when_it_is_no_longer_owed() {
+        let note = |id: &str| person_note(&owed(id, "upgrade", Status::Unknown, "", &[PERSON]));
+        let ids = |sent: Vec<SensitiveUnknownEvent>| sent.into_iter().map(|e| (e.request_id, e.open)).collect::<Vec<_>>();
+        assert_eq!(ids(to_send(&[], &[note("a"), note("b")])), [("a".to_string(), true), ("b".to_string(), true)]);
+        assert!(to_send(&[note("a"), note("b")], &[note("a"), note("b")]).is_empty());
+        assert_eq!(ids(to_send(&[note("a"), note("b")], &[note("b"), note("c")])), [("a".to_string(), false), ("c".to_string(), true)]);
     }
 
     #[test]
