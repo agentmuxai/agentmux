@@ -14,7 +14,6 @@ import {
     failedTurnSnapshot,
     type FailedTurnRecovery,
     GO_ON_WITH_THE_FAILED_TURN,
-    lastUserMessage,
     type RetryMark,
     retryMessage,
     type TurnStarted,
@@ -53,19 +52,18 @@ const PNG: AttachmentRef = { id: "a".repeat(64), name: "shot.png" };
 
 describe("pure rules", () => {
     it("re-sends a message with the attachments that can still be sent", () => {
-        expect(lastUserMessage([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
+        expect(retryOf([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
             text: "look",
             attachments: [PNG],
         });
-        expect(lastUserMessage([user("only text")])).toEqual({ text: "only text" });
-        expect(lastUserMessage([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
-        expect(lastUserMessage([user("")])).toBeNull();
-        expect(lastUserMessage([])).toBeNull();
+        expect(retryOf([user("only text")])).toEqual({ text: "only text" });
+        expect(retryOf([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
+        expect(retryOf([])).toBeNull();
     });
 
     it("re-sends AgentMux's own message as AgentMux's, and says nothing for the person's", () => {
-        expect(lastUserMessage([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
-        expect(lastUserMessage([user("fix the build")])).toEqual({ text: "fix the build" });
+        expect(retryOf([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        expect(retryOf([user("fix the build")])).toEqual({ text: "fix the build" });
     });
 
     it("never re-sends an older message for a turn something else started", () => {

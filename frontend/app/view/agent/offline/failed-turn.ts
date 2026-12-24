@@ -65,15 +65,6 @@ function sentHere(node: UserMessageNode, own: OwnSend | undefined): TurnMessage 
     return turnMessage(own.text, own);
 }
 
-/** The last message sent in the pane, as the failure row's Retry re-sends it. */
-export function lastUserMessage(doc: readonly DocumentNode[]): TurnMessage | null {
-    for (let i = doc.length - 1; i >= 0; i--) {
-        const node = doc[i];
-        if (node.type === "user_message") return turnMessage(node.message, node);
-    }
-    return null;
-}
-
 /** What a retry sends when the failed turn was not started by a message this pane sent: a request to go on with it,
  *  as AgentMux's own. */
 export const GO_ON_WITH_THE_FAILED_TURN =

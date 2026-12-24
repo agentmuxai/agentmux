@@ -4,7 +4,8 @@
 /**
  * The last message this window itself sent in each pane, as it sent it, with the row it became. A retry sends
  * these words again as the person's and no others: the conversation's rows only say whether that message is
- * still what started the last turn. Kept while the window runs, across remounts of the pane.
+ * still what started the last turn. Kept while the window runs. After the pane is mounted again its row can
+ * carry another id, and a retry then asks the agent to go on.
  */
 
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
