@@ -1018,11 +1018,33 @@ fn one_that_could_not_be_written_at_the_start_is_asked_again_later() {
     assert!(after.open_for("widget_install", |_| true).is_err(), "nobody can say yet which are open");
     writes("OFF");
     assert_eq!(after.settle(THIS, 2_000).len(), 2);
+    assert_eq!(after.get(&ends).unwrap().status, Status::Expired);
     for _ in 0..2 {
         assert_eq!((after.get(&again).unwrap().status, after.get(&again).unwrap().restarts), (Status::Asked, 1));
-        assert_eq!(after.get(&ends).unwrap().status, Status::Expired);
         assert!(after.settle(THIS, 3_000).is_empty(), "one that is asked again is not settled a second time");
     }
+}
+
+/// The start could settle one of two. The other is settled when the registry is next used, and the first is still found then.
+#[test]
+fn what_a_start_ended_is_still_found_when_the_rest_is_settled_later() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let (first, late) = (ask(&before, "u1", "a"), ask(&before, "u2", "b"));
+    drop(before);
+    let other = disk.other_program();
+    other
+        .execute_batch(&format!("CREATE TRIGGER held BEFORE UPDATE ON db_approvals WHEN OLD.id = '{late}' BEGIN SELECT RAISE(ABORT, 'held'); END"))
+        .unwrap();
+    // A real time: the later try reads the clock, and what ended a month before that is deleted.
+    let started = agentmux_common::time::now_ms() - 60_000;
+    let after = disk.srv();
+    assert_eq!(after.settle(THIS, started).iter().map(|r| &r.id).collect::<Vec<_>>(), [&first]);
+    other.execute_batch("DROP TRIGGER held").unwrap();
+    let (first, late) = (after.get(&first).unwrap(), after.get(&late).unwrap());
+    assert_eq!((first.status, first.ended_ms), (Status::Expired, Some(started)));
+    assert_eq!(late.status, Status::Expired);
+    assert!(late.ended_ms.unwrap() > started, "it ended when it was settled");
 }
 
 /// The card shows only the start of a widget's hash. What was asked for is told apart by all of it.

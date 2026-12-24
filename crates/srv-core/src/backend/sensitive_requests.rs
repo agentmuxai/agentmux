@@ -261,9 +261,9 @@ pub struct Registry {
     key: fn() -> Option<seal::Key>,
     /// The same at a start, when there are requests to end: read from where it is stored, if that can't wait on a person.
     key_at_start: fn() -> Option<seal::Key>,
-    /// The version to settle by, while requests the last run left open could not all be ended. Until they are, the database
-    /// is left alone, so none of them can be answered or joined.
-    unsettled: Mutex<Option<String>>,
+    /// The version to settle by and when this start was, while requests the last run left open could not all be settled. Until
+    /// they are, the database is left alone, so none of them can be answered or joined.
+    unsettled: Mutex<Option<(String, i64)>>,
     /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
     filing: Mutex<()>,
     known: Mutex<Memory>,
@@ -880,9 +880,9 @@ impl Registry {
     pub fn settle_after_restart(&self, store: Arc<Store>, running_version: &str, now_ms: i64) -> Vec<Request> {
         // Held from before the database is there until its open requests are settled: `places` waits for it.
         let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
-        *unsettled = Some(running_version.to_string());
+        *unsettled = Some((running_version.to_string(), now_ms));
         let _ = self.disk.set(store);
-        let (settled, all) = self.settle_left_open(running_version, now_ms);
+        let (settled, all) = self.settle_left_open(running_version, now_ms, now_ms);
         if all {
             *unsettled = None;
         }
@@ -892,8 +892,8 @@ impl Registry {
     /// Whether everything the last run left open is settled. What could not be settled at the start is tried again here.
     fn settled(&self) -> bool {
         let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(version) = unsettled.clone() else { return true };
-        let (settled, all) = self.settle_left_open(&version, agentmux_common::time::now_ms());
+        let Some((version, started_ms)) = unsettled.clone() else { return true };
+        let (settled, all) = self.settle_left_open(&version, started_ms, agentmux_common::time::now_ms());
         if all {
             *unsettled = None;
         }
@@ -963,8 +963,11 @@ impl Registry {
 
     /// Settle what the last run left open in the database: the requests that ended or are asked again, and whether that is all of
     /// them. It uses the database directly, never through `places`, which waits for this.
-    fn settle_left_open(&self, running_version: &str, now_ms: i64) -> (Vec<Request>, bool) {
-        if let Err(e) = self.with(Place::Disk, |c| approvals::prune(c, now_ms, now_ms - KEEP_ROW_MS)) {
+    ///
+    /// What had ended before this start (`started_ms`) leaves the list. What this start itself ended stays on it, also when the
+    /// rest is tried again later.
+    fn settle_left_open(&self, running_version: &str, started_ms: i64, now_ms: i64) -> (Vec<Request>, bool) {
+        if let Err(e) = self.with(Place::Disk, |c| approvals::prune(c, started_ms - 1, now_ms - KEEP_ROW_MS)) {
             tracing::warn!(error = %e, "sensitive requests: old ones could not be cleared at start");
         }
         let left_open = || {
