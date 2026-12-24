@@ -212,7 +212,8 @@ describe("AgentComposerStrip — measured row layout", () => {
         expect(narrowestOneRow(container)).toBe(514);
         widths.ctxReading = 91;
         expect(narrowestOneRow(container)).toBe(522);
-    });
+        // Three width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
+    }, 20_000);
 
     it("rounds a slot that doesn't tick up to a whole pixel only", () => {
         const { container } = renderStrip();
