@@ -172,33 +172,47 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                     Vec::new(),
                 )))
             });
-            match started {
-                Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
-                Ok(()) => Ok(reactive::SenderDelivery::Delivered),
-                Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
-                    // AgentMux's own note: most of its senders do not send it again. A message already held for
-                    // the agent was there first, so the note goes behind it rather than starting ahead of it.
-                    if message_held_for(&deps, &block_id_owned) {
-                        reactive::held_notes::hold(&block_id_owned, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &message);
-                    } else {
-                        start_after_sign_in(&handle, deps, block_id_owned, message, from);
-                    }
-                    Ok(reactive::SenderDelivery::Deferred)
-                }
-                Err(e) if reactive::is_sign_in_renewing(&e) => {
-                    tracing::info!(block_id = %block_id_owned, "reactive delivery: not started yet: {e}");
-                    Err(e)
-                }
-                Err(e) => {
-                    tracing::error!(
-                        block_id = %block_id_owned,
-                        error = %e,
-                        "reactive delivery: agent turn failed to start"
-                    );
-                    Err(e)
-                }
-            }
+            answer_for_start(started, queued_behind_turn, &handle, deps, block_id_owned, message, from)
         }));
+}
+
+/// What a delivery answers for the turn it started, or could not start. AgentMux's own note refused for a sign-in
+/// renewal is kept here, as most of its senders do not send it again.
+fn answer_for_start(
+    started: Result<(), String>,
+    queued_behind_turn: bool,
+    handle: &tokio::runtime::Handle,
+    deps: crate::server::agent_handlers::AgentTurnDeps,
+    block_id: String,
+    message: String,
+    from: backend::message_origin::MessageOrigin,
+) -> Result<reactive::SenderDelivery, String> {
+    match started {
+        Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
+        Ok(()) => Ok(reactive::SenderDelivery::Delivered),
+        Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
+            // A message already held for the agent was there first, so the note goes behind it rather than starting
+            // ahead of it.
+            if message_held_for(&deps, &block_id) {
+                reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &message);
+            } else {
+                start_after_sign_in(handle, deps, block_id, message, from);
+            }
+            Ok(reactive::SenderDelivery::Deferred)
+        }
+        Err(e) if reactive::is_sign_in_renewing(&e) => {
+            tracing::info!(block_id = %block_id, "reactive delivery: not started yet: {e}");
+            Err(e)
+        }
+        Err(e) => {
+            tracing::error!(
+                block_id = %block_id,
+                error = %e,
+                "reactive delivery: agent turn failed to start"
+            );
+            Err(e)
+        }
+    }
 }
 
 /// Whether a message waits, held, for the agent of `block_id`, that the replay will send by itself. One held for a cold
