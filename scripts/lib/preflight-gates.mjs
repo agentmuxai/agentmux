@@ -40,6 +40,7 @@ export const GATES = [
     { id: "file-sizes", name: "file size ratchet", cmd: ["node", "scripts/check-file-sizes.mjs"] },
     { id: "reactive-coverage", name: "reactive coverage ratchet", cmd: ["node", "scripts/check-reactive-coverage.mjs"] },
     { id: "shared-paths", name: "shared paths are declared", cmd: ["node", "scripts/check-shared-paths.mjs"] },
+    { id: "data-dir", name: "data folder names are answered for", cmd: ["node", "scripts/check-data-dir.mjs"] },
     { id: "import-ratchets", name: "import ratchets", cmd: ["node", "scripts/check-import-ratchets.mjs"] },
     { id: "function-sizes", name: "function size ratchet", cmd: ["node", "scripts/check-function-sizes.mjs"] },
     { id: "srv-http-clients", name: "srv HTTP clients", cmd: ["node", "scripts/check-srv-http-clients.mjs"] },
