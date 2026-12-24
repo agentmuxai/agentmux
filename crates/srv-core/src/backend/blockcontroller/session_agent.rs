@@ -41,9 +41,10 @@ impl SessionAgent for MspController {
     fn ensure_started(&self, block_meta: crate::backend::obj::MetaMapType) -> Result<(), String> {
         MspController::ensure_started(self, block_meta)
     }
-    // Muse Code's own frames carry the user's message (`msp-translator.ts`), so there is no record to add.
-    fn send_message(&self, message: String, message_id: Option<&str>, _record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
-        MspController::send_message(self, message, message_id)?;
+    // Muse Code's own frames carry the user's message (`msp-translator.ts`): there is no record to add, and `record` is
+    // signed onto that frame when it comes.
+    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
+        MspController::send_message(self, message, message_id, record)?;
         Ok(SendOutcome::Sent)
     }
 }

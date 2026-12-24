@@ -360,6 +360,15 @@ impl RecordOrigin {
 /// `record`'s message without a leading user mark, in a text content or in its first text block.
 fn strip_user_mark_in_record(record: &mut serde_json::Value) {
     use crate::backend::reactive::sanitize::strip_user_mark;
+    // Muse Code's `userMessage` item holds the words as sent and, sometimes, as it shows them.
+    if let Some(item) = record.pointer_mut("/params/item") {
+        for key in ["text", "displayText"] {
+            if let Some(serde_json::Value::String(s)) = item.get_mut(key) {
+                *s = strip_user_mark(s).to_string();
+            }
+        }
+        return;
+    }
     let content = &mut record["message"]["content"];
     let text = match content {
         serde_json::Value::String(s) => Some(s),

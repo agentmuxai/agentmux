@@ -25,12 +25,10 @@ use super::{
     STATUS_DONE, STATUS_INIT, STATUS_RUNNING,
 };
 use crate::backend::eventbus::EventBus;
+use crate::backend::message_origin::RecordOrigin;
 use crate::backend::mps;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
-
-/// MPS file subject the transcript is written to (the ACP controller's too).
-const MSP_OUTPUT_SUBJECT: &str = "output";
 
 /// How many of the host's last stderr lines are kept, for the error shown
 /// when it exits mid-turn.
@@ -218,17 +216,11 @@ struct Outlet {
 }
 
 impl Outlet {
+    /// One line of the transcript. Muse's `userMessage` item for words srv delivered is stored with where they came from
+    /// (`origin_ledger`), signed.
     fn write(&self, line: &str) {
         if let Some(ref broker) = self.broker {
-            let data = format!("{line}\n");
-            super::shell::handle_append_block_file(
-                broker,
-                &self.block_id,
-                MSP_OUTPUT_SUBJECT,
-                data.as_bytes(),
-                self.filestore.as_ref(),
-                self.zone.as_deref(),
-            );
+            crate::backend::transcript::append::append_output_line(broker, &self.block_id, line, self.filestore.as_ref(), self.zone.as_deref());
         }
     }
 
@@ -450,9 +442,10 @@ impl MspController {
     }
 
     /// A user message from `agentinput` / `agent.send`, acknowledged as the
-    /// other controllers acknowledge theirs.
-    pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<(), String> {
-        Controller::send_input(self, BlockInputUnion::data(message.into_bytes()), None)?;
+    /// other controllers acknowledge theirs. `record` says where it came from,
+    /// for Muse's own record of it.
+    pub fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<(), String> {
+        self.submit(message, record)?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }
@@ -538,11 +531,7 @@ impl MspController {
                     let mut inner = outlet.inner.lock().unwrap();
                     let fx = inner.session.on_message(&json);
                     if let Some(ref tx) = inner.stdin_tx {
-                        for msg in &fx.send {
-                            if tx.try_send(msg.clone()).is_err() {
-                                tracing::warn!(block_id = %outlet.block_id, "[msp] a message to muse serve was dropped — channel full or closed");
-                            }
-                        }
+                        write_to_host(&outlet.block_id, tx, &fx);
                     }
                     if let Some(active) = fx.turn_active {
                         outlet.set_turn(&inner, active);
@@ -603,6 +592,64 @@ impl MspController {
             tracing::error!(block_id = %self.block_id, "[msp] initialize dropped; the agent will not start");
         }
         Ok(())
+    }
+}
+
+impl MspController {
+    /// Send `message` as a prompt, or keep it for the session that is opening.
+    fn submit(&self, message: String, record: Option<&RecordOrigin>) -> Result<(), String> {
+        use crate::backend::transcript::origin_ledger;
+        if message.trim().is_empty() {
+            return Ok(());
+        }
+        if super::acp::is_compact_command(&message) {
+            return self.send_compact();
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let Some(tx) = inner.stdin_tx.clone() else {
+            // Not running: not kept. The caller starts a turn, which
+            // sends the message once the process is up (delivery.rs).
+            return Err("Muse Code is not running".to_string());
+        };
+        match inner.session.prompt(&message, record)? {
+            PromptOutcome::Send { id, line } => {
+                // Marked before the send: the lock is held until it is
+                // queued, so the reader can't report the turn's end first.
+                self.set_turn(&inner, true);
+                if let Some(record) = record {
+                    origin_ledger::expect(&self.block_id, &message, record.clone());
+                }
+                if let Err(e) = tx.try_send(line) {
+                    if record.is_some() {
+                        origin_ledger::take(&self.block_id, &message);
+                    }
+                    if inner.session.prompt_unsent(id) {
+                        self.set_turn(&inner, false);
+                    }
+                    return Err(format!("Muse Code stdin send failed: {e}"));
+                }
+            }
+            PromptOutcome::Queued { reopen } => {
+                self.set_turn(&inner, true);
+                if let Some(line) = reopen {
+                    let _ = tx.try_send(line);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Queue what a line from the host asked to be written to it. Waiting words with a known source are noted first, so
+/// their echo cannot come before.
+fn write_to_host(block_id: &str, tx: &mpsc::Sender<String>, fx: &Effects) {
+    if let Some((text, source)) = &fx.expect {
+        crate::backend::transcript::origin_ledger::expect(block_id, text, source.clone());
+    }
+    for msg in &fx.send {
+        if tx.try_send(msg.clone()).is_err() {
+            tracing::warn!(block_id = %block_id, "[msp] a message to muse serve was dropped — channel full or closed");
+        }
     }
 }
 
@@ -702,38 +749,8 @@ impl Controller for MspController {
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         if let Some(data) = input.input_data {
-            let message = String::from_utf8_lossy(&data).to_string();
-            if message.trim().is_empty() {
-                return Ok(());
-            }
-            if super::acp::is_compact_command(&message) {
-                return self.send_compact();
-            }
-            let mut inner = self.inner.lock().unwrap();
-            let Some(tx) = inner.stdin_tx.clone() else {
-                // Not running: not kept. The caller starts a turn, which
-                // sends the message once the process is up (delivery.rs).
-                return Err("Muse Code is not running".to_string());
-            };
-            match inner.session.prompt(&message)? {
-                PromptOutcome::Send { id, line } => {
-                    // Marked before the send: the lock is held until it is
-                    // queued, so the reader can't report the turn's end first.
-                    self.set_turn(&inner, true);
-                    if let Err(e) = tx.try_send(line) {
-                        if inner.session.prompt_unsent(id) {
-                            self.set_turn(&inner, false);
-                        }
-                        return Err(format!("Muse Code stdin send failed: {e}"));
-                    }
-                }
-                PromptOutcome::Queued { reopen } => {
-                    self.set_turn(&inner, true);
-                    if let Some(line) = reopen {
-                        let _ = tx.try_send(line);
-                    }
-                }
-            }
+            // Keys with no sender named: the message gets no origin.
+            self.submit(String::from_utf8_lossy(&data).to_string(), None)?;
         }
         if let Some(sig) = input.sig_name {
             // Stop the running turn when there is one; otherwise, as for an
