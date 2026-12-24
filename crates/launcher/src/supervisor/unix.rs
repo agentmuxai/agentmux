@@ -289,9 +289,10 @@ pub(crate) async fn run_unix(
             eprintln!("Failed to start backend: {}", e);
             // Let go of the single-instance socket first: a launch made while the box is up must not be handed to this one.
             let _ = std::fs::remove_file(&socket_path);
-            srv_spawner::show_spawn_failure(&e, &paths.data_dir);
             // A new version from a package upgrade that can't start: offer the one before it.
-            offer_go_back(version, launcher_exe_dir, &paths.data_dir, "couldn't start its backend");
+            srv_spawner::report_spawn_failure(&e, &paths.data_dir, crate::install_gate::show_start_failure, || {
+                offer_go_back(version, launcher_exe_dir, &paths.data_dir, "couldn't start its backend")
+            });
             std::process::exit(1);
         }
     };
@@ -848,7 +849,7 @@ pub(crate) async fn run_unix(
     end_agents_left_by_srv(&paths.data_dir, srv.pid.filter(|_| srv_gone));
     // Nothing of this install runs now but this launcher: the helper can replace it once it exits.
     if let Some(why) = gave_up {
-        if offer_go_back(version, launcher_exe_dir, &paths.data_dir, why) {
+        if offer_go_back(version, launcher_exe_dir, &paths.data_dir, why) == srv_spawner::GoBack::Accepted {
             log("upgrade: going back to the version before the last upgrade; exiting for the helper");
         }
     }
@@ -871,16 +872,15 @@ fn relaunched(child: tokio::process::Child, degraded: bool) -> tokio::process::C
 }
 
 /// A `.deb`/`.rpm` upgrade the app did that now can't be kept running: offer the version
-/// before it (`upgrade_package::offer_go_back`). `true` when the user said yes and the
-/// helper is waiting for this launcher to exit.
+/// before it (`upgrade_package::offer_go_back`).
 #[cfg(target_os = "linux")]
-fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &std::path::Path, why: &str) -> bool {
+fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &std::path::Path, why: &str) -> srv_spawner::GoBack {
     crate::upgrade_package::offer_go_back(version, launcher_exe_dir, data_dir, why)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> bool {
-    false
+fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> srv_spawner::GoBack {
+    srv_spawner::GoBack::NotOffered
 }
 
 /// srv is gone. An agent CLI it didn't close (srv was killed, crashed, or ran

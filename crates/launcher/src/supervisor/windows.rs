@@ -127,8 +127,7 @@ async fn clean_exit_ends_windows_run(
 }
 
 /// Ends a launch whose srv did not start. The launcher has the `windows` subsystem in release, so what was printed
-/// to stderr goes nowhere there: a failure it can explain gets a dialog (migration failure, another server holding
-/// the data folder); anything else is only in the log.
+/// to stderr goes nowhere there: the person gets a dialog that says what happened.
 #[cfg(target_os = "windows")]
 fn end_on_spawn_failure(error: &srv_spawner::SrvSpawnError, data_dir: &std::path::Path, job: Option<JobHandle>) -> ! {
     srv_spawner::show_spawn_failure(error, data_dir);

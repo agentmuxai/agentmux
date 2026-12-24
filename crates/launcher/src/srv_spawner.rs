@@ -808,20 +808,82 @@ async fn closed_before_ready(
     error
 }
 
-/// Show the person why an srv spawn failed, in plain words, for the failures the launcher can explain:
-/// a migration that could not run, or another server already holding this channel's data folder. Other
-/// errors are the caller's to log, as before. Kept here so Windows and Unix say the same words.
+/// What [`report_spawn_failure`]'s offer of the version before did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Only a Linux package install has a version to go back to.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum GoBack {
+    /// There was nothing to offer, or the question could not be put on screen.
+    NotOffered,
+    /// The person was asked and nothing was installed.
+    Declined,
+    /// The helper is waiting for this launcher to exit.
+    Accepted,
+}
+
+/// Show the person why an srv spawn failed, in plain words. Kept here so Windows and Unix say the same words.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
-    // Whatever the failure, words for it or not, the start window must not stay up over what is asked next.
+    report_spawn_failure(e, data_dir, crate::install_gate::show_start_failure, || GoBack::NotOffered);
+}
+
+/// [`show_spawn_failure`] where the version before can be offered (`offer`). A failure with a reason of its own is said
+/// before the question; a bare one only when nothing was offered, since the question already says the start failed.
+pub fn report_spawn_failure(
+    e: &SrvSpawnError,
+    data_dir: &std::path::Path,
+    show: impl FnOnce(&str, &str),
+    offer: impl FnOnce() -> GoBack,
+) {
+    // Whatever the failure, the start window must not stay up over what is asked or said next.
     crate::install_gate::dismiss_start_window();
-    if let Some((title, body)) = spawn_failure_words(e, data_dir) {
-        crate::install_gate::show_start_failure(title, &body);
+    let words = spawn_failure_words(e, data_dir);
+    if is_bare(e) {
+        if offer() == GoBack::NotOffered {
+            if let Some((title, body)) = words {
+                show(title, &body);
+            }
+        }
+        return;
+    }
+    if let Some((title, body)) = words {
+        show(title, &body);
+    }
+    offer();
+}
+
+/// Whether `e` tells the person no more than that the server did not start.
+fn is_bare(e: &SrvSpawnError) -> bool {
+    match e {
+        SrvSpawnError::BinaryNotFound(_) | SrvSpawnError::SpawnFailed(_) | SrvSpawnError::EstartTimeout | SrvSpawnError::EstartChannelClosed => true,
+        #[cfg(target_os = "windows")]
+        SrvSpawnError::JobAssignFailed(_) | SrvSpawnError::ResumeFailed(_) => true,
+        _ => false,
     }
 }
 
-/// What to say about a server that did not start, for the failures there are words for.
+/// What to say about a server that did not start. No catch-all: a new way to fail has to be given words here, or a
+/// reason in the tests for having none.
 fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<(&'static str, String)> {
     Some(match e {
+        SrvSpawnError::BinaryNotFound(_) => (
+            START_FAILED_DIALOG_TITLE,
+            start_failed_body("A program AgentMux needs is missing from its install, so AgentMux did not start. Install AgentMux again."),
+        ),
+        SrvSpawnError::SpawnFailed(_) => (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY)),
+        #[cfg(target_os = "windows")]
+        SrvSpawnError::JobAssignFailed(_) | SrvSpawnError::ResumeFailed(_) => {
+            (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY))
+        }
+        SrvSpawnError::EstartChannelClosed => (
+            START_FAILED_DIALOG_TITLE,
+            start_failed_body(
+                "AgentMux's background service stopped before it was ready, so AgentMux did not start. \
+                 Start AgentMux again; if this keeps happening, install it again.",
+            ),
+        ),
+        // `spawn_srv` prepares the data and starts again; an srv that still asks comes back as `MigrationFailed`.
+        SrvSpawnError::NeedsPrepare(_) => return None,
         SrvSpawnError::MigrationFailed(reason) => (MIGRATION_FAILED_DIALOG_TITLE, migration_failed_dialog_body(reason)),
         // Another server (a headless one, or another launch) holds this channel's data folder: say so plainly rather
         // than let the splash end on a failed start.
@@ -831,8 +893,16 @@ fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<
         // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
         SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
         SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, SLOW_START_DIALOG_BODY.to_string()),
-        _ => return None,
     })
+}
+
+const START_FAILED_DIALOG_TITLE: &str = "AgentMux couldn't start";
+const NOT_STARTED_BODY: &str = "AgentMux's background service could not be started, so AgentMux did not start. \
+Antivirus software may be blocking it. Start AgentMux again; if this keeps happening, install it again.";
+
+/// `what` happened, and where the log that has the reason is.
+fn start_failed_body(what: &str) -> String {
+    format!("{what}\n\nThe log is at:\n{}", crate::logging::log_path().display())
 }
 
 const SLOW_START_DIALOG_TITLE: &str = "AgentMux took too long to start";
@@ -945,6 +1015,70 @@ mod migration_failed_tests {
     fn display_names_the_migration_and_carries_srv_reason() {
         let e = SrvSpawnError::MigrationFailed("migration 0007 failed: disk I/O error".into());
         assert_eq!(e.to_string(), "database migration failed: migration 0007 failed: disk I/O error");
+    }
+
+    /// The ways a start can fail that have no words of their own, and why.
+    const WITHOUT_WORDS: [(&str, &str); 1] = [("NeedsPrepare", "spawn_srv handles it, and turns a repeat into MigrationFailed")];
+
+    fn every_failure() -> Vec<SrvSpawnError> {
+        vec![
+            SrvSpawnError::BinaryNotFound("x".into()),
+            SrvSpawnError::SpawnFailed("x".into()),
+            #[cfg(target_os = "windows")]
+            SrvSpawnError::JobAssignFailed("x".into()),
+            #[cfg(target_os = "windows")]
+            SrvSpawnError::ResumeFailed("x".into()),
+            SrvSpawnError::EstartTimeout,
+            SrvSpawnError::EstartChannelClosed,
+            SrvSpawnError::MigrationFailed("x".into()),
+            SrvSpawnError::NeedsPrepare("x".into()),
+            SrvSpawnError::DataDirHeld,
+            SrvSpawnError::SharedFolderHeld(String::new()),
+            SrvSpawnError::HeadlessRunning { owner: String::new(), url: String::new() },
+        ]
+    }
+
+    #[test]
+    fn every_way_a_start_can_fail_has_words_or_a_reason_not_to() {
+        for e in every_failure() {
+            let debug = format!("{e:?}");
+            let name = debug.split(['(', ' ']).next().unwrap();
+            let listed = WITHOUT_WORDS.iter().any(|(n, _)| *n == name);
+            assert_eq!(spawn_failure_words(&e, std::path::Path::new("data")).is_none(), listed, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_stops_at_once_is_said_with_the_log_and_what_to_do() {
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data")).expect("a box");
+        assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
+    }
+
+    /// What is said and asked, in order.
+    fn said_and_asked(e: SrvSpawnError, answer: GoBack) -> Vec<&'static str> {
+        let order = std::cell::RefCell::new(Vec::new());
+        report_spawn_failure(&e, std::path::Path::new("data"), |_, _| order.borrow_mut().push("box"), || {
+            order.borrow_mut().push("offer");
+            answer
+        });
+        order.into_inner()
+    }
+
+    #[test]
+    fn a_bare_failure_gets_a_box_only_when_no_way_back_was_offered() {
+        let bare: [fn() -> SrvSpawnError; 3] =
+            [|| SrvSpawnError::EstartChannelClosed, || SrvSpawnError::EstartTimeout, || SrvSpawnError::SpawnFailed("x".into())];
+        for e in bare {
+            assert_eq!(said_and_asked(e(), GoBack::NotOffered), ["offer", "box"]);
+            assert_eq!(said_and_asked(e(), GoBack::Declined), ["offer"]);
+            assert_eq!(said_and_asked(e(), GoBack::Accepted), ["offer"]);
+        }
+    }
+
+    #[test]
+    fn a_failure_with_a_reason_says_it_before_offering_the_way_back() {
+        let e = SrvSpawnError::MigrationFailed("disk full".into());
+        assert_eq!(said_and_asked(e, GoBack::Declined), ["box", "offer"]);
     }
 
     #[test]

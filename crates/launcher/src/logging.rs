@@ -10,12 +10,18 @@
 const MAX_LOG_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ROTATED_FILES: u32 = 3;
 
+/// Where [`log`] writes, and where a person is pointed when a start fails.
+pub(crate) fn log_path() -> std::path::PathBuf {
+    dirs_fallback_home().join(".agentmux").join("logs").join("agentmux-launcher.log")
+}
+
 /// Append a timestamped line to ~/.agentmux/logs/agentmux-launcher.log.
 /// Best-effort — silently no-ops if the log dir doesn't exist yet.
 pub(crate) fn log(msg: &str) {
-    let log_dir = dirs_fallback_home().join(".agentmux").join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let path = log_dir.join("agentmux-launcher.log");
+    let path = log_path();
+    if let Some(log_dir) = path.parent() {
+        let _ = std::fs::create_dir_all(log_dir);
+    }
     rotate_if_oversized(&path);
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)

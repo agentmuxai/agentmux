@@ -168,9 +168,13 @@ fn show_repair_notice(title: &str, body: &str) {
         ];
         for (program, args) in dialogs {
             let mut cmd = std::process::Command::new(program);
-            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-            match cmd.status() {
-                Ok(_) => return,
+            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+            match cmd.output() {
+                // A program that could not draw the box (no display) exits with an error too: try the next way.
+                Ok(out) => match crate::quit_ask::linux_answer(out.status.code(), &String::from_utf8_lossy(&out.stderr)) {
+                    Some(_) => return,
+                    None => crate::logging::log(&format!("{program} did not show \"{title}\" ({})", out.status)),
+                },
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(_) => break,
             }
@@ -219,6 +223,49 @@ pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str)
 
 #[cfg(test)]
 mod tests {
+    /// Shows a box in a process of its own, with programs that stand in for `zenity`, `kdialog` and `notify-send`, and
+    /// says whether the notification was sent. `dialog` is what each of the two dialog programs runs.
+    #[cfg(target_os = "linux")]
+    fn notified_when_the_dialogs(test: &str, dialog: &str) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, script) in [("zenity", dialog), ("kdialog", dialog), ("notify-send", "touch \"$(dirname \"$0\")/notified\"")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let tests = module_path!().split_once("::").unwrap().1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([format!("{tests}::{test}").as_str(), "--exact"])
+            .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        dir.path().join("notified").exists()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dialog_that_cannot_open_the_display_leaves_the_notification_to_say_it() {
+        if std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some() {
+            show_repair_notice("title", "body");
+            return;
+        }
+        let name = "a_dialog_that_cannot_open_the_display_leaves_the_notification_to_say_it";
+        assert!(notified_when_the_dialogs(name, "echo 'cannot open display: ' >&2; exit 1"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_box_the_person_closed_is_not_said_again() {
+        if std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some() {
+            show_repair_notice("title", "body");
+            return;
+        }
+        assert!(!notified_when_the_dialogs("a_box_the_person_closed_is_not_said_again", "exit 1"));
+    }
+
     use super::*;
 
     fn fake_install(root: &Path, with_frontend: bool) -> PathBuf {
