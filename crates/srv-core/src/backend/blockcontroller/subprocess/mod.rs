@@ -71,6 +71,7 @@ pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
 pub mod session;
 mod session_missing;
+mod unsent;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -196,6 +197,10 @@ struct SubprocessControllerInner {
     /// a queued message or a stale `agent:sessionid` that still names one must
     /// not resume it.
     retired_sessions: Vec<String>,
+    /// The front of the queue is a message whose turn did not start: it runs before the next one accepted (unsent.rs).
+    unsent_first: bool,
+    /// The container is being asked whether it is signed in yet (unsent.rs).
+    sign_in_watch: bool,
     /// A fresh container agent waiting for its Session Context block before its first turn (first_turn_hold.rs).
     session_context_gate: first_turn_hold::SessionContextGate,
     /// Whether the container turn's pass is over while its exec lives on (yield_to_queue.rs).
@@ -250,10 +255,27 @@ pub struct SubprocessController {
     container_context: Mutex<Option<replace::ContainerContext>>,
 }
 
-/// A container turn's first step: ready the container. `Err` carries the text
-/// the pane has already been shown; the turn ends without running.
+/// A container turn's first step: ready the container. `Err` says why it could not; the turn ends without running,
+/// and its message is kept (unsent.rs).
 pub type StartupStep =
-    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartupFailure>> + Send>> + Send + Sync>;
+
+/// Whether a container is signed in now. Asks without saying anything to the pane.
+pub type SignInCheck = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync>;
+
+/// Why a container turn's first step refused.
+pub struct StartupFailure {
+    /// The text the pane has already been shown.
+    pub message: String,
+    /// Set when only the sign-in is missing.
+    pub signed_in: Option<SignInCheck>,
+}
+
+impl From<String> for StartupFailure {
+    fn from(message: String) -> Self {
+        Self { message, signed_in: None }
+    }
+}
 
 impl SubprocessController {
     /// Create a new SubprocessController.
@@ -312,6 +334,8 @@ impl SubprocessController {
                 queued_for_replacement: VecDeque::new(),
                 retired_sessions: Vec::new(),
                 session_context_gate: Default::default(),
+                unsent_first: false,
+                sign_in_watch: false,
                 pass: Default::default(),
             })),
             broker,

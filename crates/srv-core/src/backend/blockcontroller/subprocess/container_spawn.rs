@@ -177,7 +177,7 @@ impl SubprocessController {
     /// Record what a container turn does before its exec (start the container,
     /// install the CLI). Call before [`spawn_container_turn`](Self::spawn_container_turn):
     /// the step runs at the start of that turn's own task, and again for each
-    /// message queued behind it, so a failed start-up is retried by the next one.
+    /// message queued behind it. A turn whose step fails keeps its message (unsent.rs).
     pub fn set_container_startup(&self, step: super::StartupStep) {
         *self.container_startup.lock().unwrap() = Some(step);
     }
@@ -245,6 +245,8 @@ impl SubprocessController {
             self.queue_behind_running_process(config, "container exec busy");
             return Ok(());
         }
+
+        let config = self.kept_goes_first(config);
 
         // Shared for the whole turn: an update of this container waits for none, and refuses
         // while one holds it.

@@ -570,7 +570,7 @@ async fn a_slow_container_startup_does_not_hold_up_the_caller_and_a_failed_one_e
         Box::pin(async move {
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Err("the image could not be downloaded".to_string())
+            Err("the image could not be downloaded".to_string().into())
         })
     }));
 
@@ -613,7 +613,7 @@ async fn a_turn_and_an_update_of_its_container_exclude_each_other() {
     assert!(err.contains("being updated"), "{err}");
     drop(updating);
 
-    ctrl.set_container_startup(std::sync::Arc::new(|| Box::pin(async { tokio::time::sleep(std::time::Duration::from_millis(300)).await; Err("stop here".to_string()) })));
+    ctrl.set_container_startup(std::sync::Arc::new(|| Box::pin(async { tokio::time::sleep(std::time::Duration::from_millis(300)).await; Err("stop here".to_string().into()) })));
     ctrl.spawn_container_turn(cm, name.to_string(), vec!["claude".to_string()], container_config()).expect("accepted once the update is over");
     assert!(gate.clone().try_write_owned().is_err(), "an update waits for the turn");
     for _ in 0..100 {

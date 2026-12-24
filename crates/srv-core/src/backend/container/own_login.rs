@@ -129,7 +129,8 @@ fn remove_old_staging_under(root: &Path) {
 /// What the pane says when a container agent has no Claude sign-in: what to do, in plain words.
 pub fn sign_in_message() -> String {
     "This agent's container is not signed in to Claude. Open this agent's Shell drawer (it runs inside the container), run \
-     `claude auth login`, finish the sign-in in your browser, then send your message again. One sign-in serves every \
+     `claude auth login` and finish the sign-in in your browser. Your message is kept and is sent once you are signed in. \
+     One sign-in serves every \
      container agent on this Claude account on this computer, including ones made later; the host's own sign-in is separate."
         .to_string()
 }
