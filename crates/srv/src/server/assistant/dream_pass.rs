@@ -215,6 +215,7 @@ mod tests {
             last_used_at: None,
             paused_for: None,
             paused_until: None,
+            expires_at: None,
             home: None,
         }
     }
