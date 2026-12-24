@@ -59,7 +59,7 @@ import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwi
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, LABEL_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
+import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
@@ -68,6 +68,8 @@ import { useStatsZone } from "./composer-stats-zone";
 import { isContainerAgentMode, runtimeKindOfAgentMode } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
+import { SeatTag } from "@/app/agent-model/seat-tag";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { fitChipLabel, unknownAccount } from "./account-unknown";
 
@@ -311,6 +313,34 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
         return ctxText() != null;
     };
     return { showControls, ctxClass, hasSessionToManage, ctxText, ctxCountdownText, offersCompact, canCompact };
+}
+
+/** The seat the pane's meta carries (`agent:seat`, srv), the one the Swarm row and My Agents show. */
+const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?.()?.meta);
+
+/**
+ * The agent's role, as the tag every other surface draws (seat-tag.tsx): "Leader · product", and the role alone
+ * when the row is tight. An agent with no seat has no slot.
+ */
+function seatSlot(props: AgentComposerStripProps): Slot {
+    return {
+        key: SEAT_KEY,
+        side: "left",
+        interactive: false,
+        compact: true,
+        render: (_rowSide, compact) => (
+            <Show when={seatOf(props)}>
+                {(seat) => (
+                    <SeatTag
+                        class="agent-composer-strip-seat"
+                        size="xs"
+                        seat={compact() ? { role: seat().role, qualifier: null } : seat()}
+                        title={seatTooltipLine(seat())}
+                    />
+                )}
+            </Show>
+        ),
+    };
 }
 
 function runtimeSlot(props: AgentComposerStripProps): Slot {
@@ -799,6 +829,11 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
                 const gapPx = (parseFloat(getComputedStyle(el.parentElement).columnGap) || 0) * zoomRatio(refs);
                 total += gapPx * (children.length - 1);
             }
+            // Beside a seat tag the model button can be measured while a row it shares has cut its label short (a pane
+            // as it first lays out, or as the tag arrives). Kept, that width pairs it with whatever only fits because it
+            // is cut, and the account gives up its words to join it. So it counts at its whole label, up to the strip.
+            const cut = key === "runtime" && keys.includes(SEAT_KEY) ? labelCutOff(el) * zoomRatio(refs) : 0;
+            if (cut > 0) total = Math.min(total + cut, stripWidth() || Infinity);
             // Rounded up, never to the nearest: a width reported short makes the fit check optimistic, and the row's
             // own CSS wrap then breaks a few px before the JS split does (composer-forms.ts `slotWidthBucket`).
             widths[key] = slotWidthBucket(key, total);
@@ -807,6 +842,12 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
     });
     return slotWidths;
 }
+
+/** How much of the model button's label a squeezed row is cutting off, in the label's own px. */
+const labelCutOff = (slot: HTMLElement): number => {
+    const label = slot.querySelector<HTMLElement>(".agent-runtime-dropup-trigger-label");
+    return label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0;
+};
 
 // reagent P1 on PR #2808: `<For>` (below) reconciles by referential
 // identity of each item in its `each` array — passing `slots()`
@@ -1071,10 +1112,14 @@ function createSlots(
     // Whether the readout has figures yet: the memo changes once, so the slots are not rebuilt by its ticks.
     const stats = props.blockId ? useBlockStats(props.blockId) : () => null;
     const hasStats = createMemo(() => stats() != null);
+    // The same for the seat: a change of role redraws the tag, not the strip.
+    const hasSeat = createMemo(() => seatOf(props) != null);
     const slots = createMemo((): Slot[] => {
         const out: Slot[] = [];
 
         if (d.showControls()) out.push(runtimeSlot(props));
+
+        if (hasSeat()) out.push(seatSlot(props));
 
         // `account.props` are the pane's own, but for the moment after a reload (composer-first-draw.ts).
         if (account.props.authStatus === "authenticated" || account.props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(account.props));
