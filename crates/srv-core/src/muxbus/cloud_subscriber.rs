@@ -1255,9 +1255,15 @@ async fn shared_token_now(mstore: &Arc<Store>, connection_token: &str) -> String
 /// (PKCE) token, not an agent-bound M2M one.
 pub async fn load_valid_token(
     mstore: &Arc<Store>,
-    scheduler: &crate::broker::RefreshScheduler,
+    scheduler: &Arc<crate::broker::RefreshScheduler>,
 ) -> Option<String> {
-    note_refresh(scheduler.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await);
+    // In a task of its own: a caller that stops waiting (a request's time limit, a client that left) must not cancel a
+    // refresh part-way, when the request may already be with the server.
+    let refreshing = scheduler.clone();
+    let outcome = tokio::spawn(async move { refreshing.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await })
+        .await
+        .unwrap_or_else(|e| Err(format!("the refresh task failed: {e}")));
+    note_refresh(outcome);
     // Preserve-on-failure means a failed refresh leaves the last-known-good
     // credential in place — re-read regardless of ensure_fresh's outcome and
     // fall back to it if it's still within its validity window, matching the

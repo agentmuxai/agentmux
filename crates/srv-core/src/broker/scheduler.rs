@@ -84,7 +84,7 @@ impl Default for Limits {
 }
 
 /// The caller that owns a credential's in-flight state. Dropped before it has
-/// reported (its future was cancelled), it reports a failure itself, so the
+/// reported (its future was cancelled), it reports that itself, so the
 /// state does not stay `Refreshing` and park every later caller.
 struct Flight<'a> {
     scheduler: &'a RefreshScheduler,
@@ -125,11 +125,8 @@ impl Flight<'_> {
 impl Drop for Flight<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.report(Command::RefreshFailed {
-                id: self.id.to_string(),
-                error: RefreshErrorKind::Unreachable("the refresh was cancelled before it finished".to_string()),
-                generation: self.generation,
-            });
+            tracing::debug!(target: "identity", credential_id = %self.id, "auth.broker.cancelled: the refresh was cancelled before it finished");
+            self.report(Command::RefreshCancelled { id: self.id.to_string(), generation: self.generation });
         }
     }
 }
@@ -304,7 +301,7 @@ impl RefreshScheduler {
     async fn lead(&self, id: &str, generation: u64) -> Result<(), String> {
         // From here this caller owns the in-flight state. If its future is
         // dropped before it reports (an HTTP handler whose client left, a
-        // caller's own timeout), the guard reports a failure so the state does
+        // caller's own timeout), the guard puts the state back so it does
         // not stay `Refreshing` for good.
         let mut flight = Flight { scheduler: self, id, generation, armed: true };
         let Some(closures) = self.closures.lock().await.get(id).cloned() else {

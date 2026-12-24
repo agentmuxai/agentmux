@@ -17,7 +17,7 @@ use crate::backend::storage::store::Store;
 /// [`super::load_valid_token`] for the subscriber's own loop, which stamps its progress once the
 /// call returns. Only code that runs in the loop may stamp: the helper is shared with callers
 /// elsewhere, and a stamp from them would hide a stalled loop.
-pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &crate::broker::RefreshScheduler) -> Option<String> {
+pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &Arc<crate::broker::RefreshScheduler>) -> Option<String> {
     let token = super::load_valid_token(mstore, scheduler).await;
     beat();
     token

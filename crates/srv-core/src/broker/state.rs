@@ -130,6 +130,8 @@ pub enum Command {
         error: RefreshErrorKind,
         generation: u64,
     },
+    /// The caller that owned the attempt was dropped before it ended. It says nothing of the credential or the network.
+    RefreshCancelled { id: String, generation: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -269,6 +271,25 @@ pub fn update(
             }
             states.insert(id.clone(), CredentialState::Fresh);
             vec![Event::BecameFresh { id }]
+        }
+        Command::RefreshCancelled { id, generation } => {
+            if generations.get(&id).copied() != Some(generation) {
+                return Vec::new();
+            }
+            // Back to what the attempt started from, and nothing said of it.
+            if let Some(CredentialState::Refreshing { prior_failures, prior_reauth, offline }) = states.get(&id).cloned() {
+                let prior = match prior_reauth {
+                    Some(prior) => *prior,
+                    None if prior_failures > 0 || offline => CredentialState::Failed {
+                        consecutive_failures: prior_failures,
+                        last_error: "the refresh was cancelled before it finished".to_string(),
+                        offline,
+                    },
+                    None => CredentialState::Fresh,
+                };
+                states.insert(id, prior);
+            }
+            Vec::new()
         }
         Command::RefreshFailed {
             id,

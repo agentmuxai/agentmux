@@ -272,7 +272,7 @@ async fn a_caller_that_stops_waiting_for_a_token_does_not_cancel_the_refresh() {
 
 #[tokio::test]
 async fn the_loops_token_call_stamps_its_progress() {
-    let scheduler = crate::broker::RefreshScheduler::new();
+    let scheduler = Arc::new(crate::broker::RefreshScheduler::new());
     scheduler.register(crate::muxbus::CREDENTIAL_ID, || Box::pin(async { true }), || Box::pin(async { Ok(()) })).await;
     let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
     supervisor::LOOP_BEAT.store(0, Ordering::Relaxed);
