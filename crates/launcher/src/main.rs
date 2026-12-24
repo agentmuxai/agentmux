@@ -234,9 +234,7 @@ fn main() {
             // Splash disabled and no menu-bar item → no AppKit at all; run the
             // supervisor directly on the main thread (there's no runloop to
             // pump without a window or a tray).
-            tokio::runtime::Runtime::new()
-                .expect("failed to build Tokio runtime")
-                .block_on(launcher_main(None));
+            run_launcher(None);
             return;
         }
         // Create the startup-event sink/receiver here (before the splash
@@ -274,10 +272,18 @@ fn main() {
         #[cfg(not(target_os = "linux"))]
         let linux_startup_sink: Option<startup_events::StartupEventSink> = None;
 
+        run_launcher(linux_startup_sink);
+    }
+}
+
+/// Run the supervisor on its own runtime, on the calling thread. A panic is said and ends the process, rather than
+/// vanishing (or, on macOS, leaving the main thread's runloop spinning as an invisible orphan).
+fn run_launcher(startup_sink: Option<startup_events::StartupEventSink>) {
+    last_words::run_or_say(move || {
         tokio::runtime::Runtime::new()
             .expect("failed to build Tokio runtime")
-            .block_on(launcher_main(linux_startup_sink));
-    }
+            .block_on(launcher_main(startup_sink))
+    });
 }
 
 /// macOS: run the srv+host supervisor (`launcher_main`) on a worker thread with
@@ -289,18 +295,7 @@ fn spawn_supervisor_thread(startup_sink: Option<startup_events::StartupEventSink
     std::thread::Builder::new()
         .name("launcher-supervisor".into())
         .spawn(move || {
-            // Catch panics so a supervisor crash always exits the process
-            // rather than leaving the main-thread AppKit runloop spinning
-            // as an invisible orphan.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                tokio::runtime::Runtime::new()
-                    .expect("failed to build Tokio runtime")
-                    .block_on(launcher_main(startup_sink));
-            }));
-            if result.is_err() {
-                eprintln!("AgentMux launcher supervisor panicked — exiting");
-                std::process::exit(1);
-            }
+            run_launcher(startup_sink);
             // Supervisor finished cleanly (host exited / fatal).
             std::process::exit(0);
         })

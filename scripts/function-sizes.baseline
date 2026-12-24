@@ -107,8 +107,8 @@
 161 crates/launcher/src/splash_mac.rs::build_window_with
 109 crates/launcher/src/splash_mac.rs::flatten_rows
 230 crates/launcher/src/srv_spawner.rs::spawn_srv_once
-795 crates/launcher/src/supervisor/unix.rs::run_unix
-1201 crates/launcher/src/supervisor/windows.rs::run_windows
+792 crates/launcher/src/supervisor/unix.rs::run_unix
+1198 crates/launcher/src/supervisor/windows.rs::run_windows
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
 153 crates/launcher/src/wrr/mod.rs::apply_hwnd_position_changed
