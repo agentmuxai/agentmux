@@ -225,8 +225,10 @@ use std::sync::Arc;
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mut meta = make_cmd_meta("echo install");
         meta.insert(META_KEY_CMD_RUN_ONCE.to_string(), serde_json::Value::Bool(true));
+        // A UUID, as real blocks have: saving meta to any other id fails without a word.
+        let block_id = uuid::Uuid::new_v4().to_string();
         let mut block = obj::Block {
-            oid: "run-once-block".to_string(),
+            oid: block_id.clone(),
             meta: meta.clone(),
             ..Default::default()
         };
@@ -235,7 +237,7 @@ use std::sync::Arc;
             let ctrl = ShellController::new(
                 "cmd".to_string(),
                 "tab-1".to_string(),
-                "run-once-block".to_string(),
+                block_id.clone(),
                 None,
                 None,
                 Some(Arc::clone(&store)),
@@ -252,7 +254,7 @@ use std::sync::Arc;
         first.start(meta, None, false).unwrap();
         assert_eq!(first.get_runtime_status().shellprocstatus, STATUS_DONE, "the click runs it");
 
-        let saved = store.must_get::<obj::Block>("run-once-block").unwrap().meta;
+        let saved = store.must_get::<obj::Block>(&block_id).unwrap().meta;
         let after_restart = new_controller();
         after_restart.start(saved.clone(), None, false).unwrap();
         assert_eq!(after_restart.get_runtime_status().shellprocstatus, STATUS_INIT);
