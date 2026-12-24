@@ -177,8 +177,38 @@ fn folders_used(spec: &HostSpec) -> Vec<PathBuf> {
     used
 }
 
+/// Every graph a step can run from, each with the name of a saved drone that reaches it: the saved drones, and each
+/// version one of those calls, however far down.
+fn graphs_that_can_run(state: &AppState) -> Result<Vec<(String, DroneGraph)>, String> {
+    let unreadable = |e| format!("the drones can't be read: {e}");
+    let drones = state.id_store.drone_list().map_err(unreadable)?;
+    let mut graphs: Vec<(String, DroneGraph)> = drones.into_iter().map(|d| (d.name, d.graph)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut next = 0;
+    while next < graphs.len() {
+        let (name, graph) = &graphs[next];
+        let name = name.clone();
+        let pinned: Vec<(String, i64)> = graph
+            .nodes
+            .iter()
+            .filter_map(|n| Some((n.data.get("drone")?.as_str()?.trim().to_string(), n.data.get("version")?.as_i64()?)))
+            .collect();
+        next += 1;
+        for (id, version) in pinned {
+            if !seen.insert((id.clone(), version)) {
+                continue;
+            }
+            // A version that isn't there runs nothing.
+            if let Some(v) = state.id_store.version_get(&id, version).map_err(unreadable)? {
+                graphs.push((name.clone(), v.graph));
+            }
+        }
+    }
+    Ok(graphs)
+}
+
 /// The folders written from inside a container, each with who writes it: a container agent's workspace and writable
-/// volumes, and what a container Run step of a saved drone (or of a version one calls) mounts with `write: true`.
+/// volumes, and what a container Run step of a graph in [`graphs_that_can_run`] mounts with `write: true`.
 fn written_in_containers(state: &AppState) -> Result<Vec<(PathBuf, String)>, String> {
     let mut writable = Vec::new();
     let agents = state.mstore.agent_def_list().map_err(|e| format!("the agents can't be read: {e}"))?;
@@ -187,16 +217,11 @@ fn written_in_containers(state: &AppState) -> Result<Vec<(PathBuf, String)>, Str
         let folders = agent_folders(&workspace.to_string_lossy(), &def.container_volumes);
         writable.extend(folders.into_iter().filter(|f| f.writable).map(|f| (f.host, format!("the container agent {}", def.name))));
     }
-    for drone in state.id_store.drone_list().map_err(|e| format!("the drones can't be read: {e}"))? {
-        let called = drone.graph.nodes.iter().filter_map(|n| {
-            let id = n.data.get("drone").and_then(Value::as_str)?;
-            state.id_store.version_get(id.trim(), n.data.get("version")?.as_i64()?).ok().flatten()
-        });
-        let graphs: Vec<DroneGraph> = std::iter::once(drone.graph.clone()).chain(called.map(|v| v.graph)).collect();
-        for node in graphs.iter().flat_map(|g| &g.nodes).filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("run") && !is_host(n)) {
+    for (name, graph) in graphs_that_can_run(state)? {
+        for node in graph.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("run") && !is_host(n)) {
             // A step that is not set rightly runs nothing.
             let mounts = super::run_mounts::parse(node.data.get("mounts")).unwrap_or_default();
-            writable.extend(mounts.into_iter().filter(|m| m.write).map(|m| (PathBuf::from(m.path), format!("a container step of the drone {:?}", drone.name))));
+            writable.extend(mounts.into_iter().filter(|m| m.write).map(|m| (PathBuf::from(m.path), format!("a container step of the drone {name:?}"))));
         }
     }
     Ok(writable)
