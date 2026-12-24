@@ -43,6 +43,9 @@ export function resetPinnedCard(): void {
     setPinnedId(null);
 }
 
+/** The row's card whose panel is showing: another row's takes its place, focus in it or not. A tooltip does not. */
+let showing: { entryId: string; close: () => void } | null = null;
+
 /** Focus goes through the link focus claim (focusOnOpen), as any field a person's own action opens. */
 const focusFirst = (el: HTMLElement): void => {
     const first = el.querySelector<HTMLElement>("button, [href], input, select, textarea");
@@ -94,19 +97,27 @@ export function createDetailsCard(entryId: string) {
     const focus = createPanelFocus();
 
     const open = () => pinned() || ((hover() || focused()) && !dismissed());
+    const shut = () => {
+        setPinned(false);
+        setHover(false);
+        setFocused(false);
+    };
+    const card = { entryId, close: shut };
     const handle: OpenTip = {
         close: () => {
-            // A tooltip on a control inside the panel (a Stop button, a Check button) claims the one open slot: that must not
-            // close the panel under the pointer that is using it. Another row's panel still replaces this one.
-            if (pointerInPanel) return;
-            setPinned(false);
-            setHover(false);
-            setFocused(false);
+            // A tooltip claims the one open slot, on a control inside the panel (a Stop button, a Check button) or anywhere
+            // else: that must not close the panel under the pointer or the focus that is using it.
+            if (pointerInPanel || focus.inside()) return;
+            shut();
         },
     };
     createEffect(() => {
-        if (open()) claimOpen(handle);
-        else {
+        if (open()) {
+            if (showing && showing.entryId !== entryId) showing.close();
+            showing = card;
+            claimOpen(handle);
+        } else {
+            if (showing === card) showing = null;
             releaseOpen(handle);
             // A pin that was asked for but never mounted a panel must not move focus into a later one.
             focus.forgetPin();
@@ -114,6 +125,7 @@ export function createDetailsCard(entryId: string) {
     });
     onCleanup(() => {
         clearTimeout(hideTimer);
+        if (showing === card) showing = null;
         forgetOpen(handle);
     });
 
