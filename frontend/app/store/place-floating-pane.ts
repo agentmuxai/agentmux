@@ -10,7 +10,7 @@
  * where it is now (`pane.floatplaced`).
  */
 import { offScreen, workAreaOf, type FloaterWindow } from "@/app/store/open-floating-pane";
-import { resolveFloaterRect, type Rect } from "@/app/store/floater-placement";
+import { MIN_HEIGHT, MIN_WIDTH, resolveFloaterRect, type Rect } from "@/app/store/floater-placement";
 import type { FloaterPlace } from "@/types/rpc/FloaterPlace";
 import type { Placed } from "@/types/rpc/Placed";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
@@ -88,6 +88,8 @@ export async function placeFloatingPane(data: PlaceFloatingPaneEvent, w: Floater
         area,
         fallback: { width: current.width, height: current.height },
         anchor: current,
+        // The person can drag a floater below the least size an open gives it: keeping its size keeps that.
+        min: data.keep === "size" ? { width: Math.min(current.width, MIN_WIDTH), height: Math.min(current.height, MIN_HEIGHT) } : undefined,
     });
     // A pane put back in the background keeps its size and goes above every display, as a session opens.
     const r = data.place.background ? offScreen(placed, area) : placed;

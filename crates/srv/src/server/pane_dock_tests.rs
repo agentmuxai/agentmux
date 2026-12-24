@@ -205,6 +205,42 @@ async fn a_docked_pane_floats_into_a_window_of_its_own_and_docks_back_beside_the
 }
 
 #[tokio::test]
+async fn dock_names_the_tab_the_pane_landed_in() {
+    let state = test_state();
+    let (_, _, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let (_, _, elsewhere, _) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    watch(&state, rect());
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The agent has moved to another tab since: with no side named, the pane goes where it was torn from.
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&elsewhere))).await).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tab_id"], json!(home_of(&state, &pane).await.unwrap().0), "{body}");
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
+async fn a_pane_with_no_window_to_open_it_from_stays_where_it_is() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    dispatch_apply(&state, Command::CloseWindowInternal { window_id: format!("win-{ws}") }).await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("NO_WINDOW"), "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "nothing moved");
+    assert!(!pane_openers::is_floating(&pane));
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
 async fn a_floating_browser_with_no_size_is_the_browsers_default() {
     let state = test_state();
     let (_, _, own, pane) = a_tab_with_two_panes(&state, "browser").await;

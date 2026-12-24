@@ -44,6 +44,14 @@ describe("a pane put back in the background", () => {
     });
 });
 
+describe("a move of a floater the person made small", () => {
+    it("keeps its size", async () => {
+        const d = deps({ x: 300, y: 200, width: 260, height: 160 });
+        await placeFloatingPane(event({ keep: "size", place: place({ spot: "right" }) }), win(), d);
+        expect(d.setRect.mock.calls[0][0]).toMatchObject({ width: 260, height: 160 });
+    });
+});
+
 describe("where a floating window is, with nothing to change", () => {
     it("answers its rect from the work area's top-left and sets nothing", async () => {
         const d = deps();
