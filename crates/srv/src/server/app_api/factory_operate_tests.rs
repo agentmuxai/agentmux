@@ -782,3 +782,16 @@ fn a_note_reaches_a_running_agent_or_one_ready_for_its_next_turn() {
     assert!(!reaches(false, Some("error")));
     assert!(!reaches(false, None));
 }
+
+#[test]
+fn a_triage_line_moves_its_card_on_where_a_gate_is_about_approving_specs() {
+    use crate::backend::storage::work_factory::FactoryRecord;
+    let (s, _d) = store();
+    let b = factory(&s, Some(UPGRADES));
+    let record = json!({ "graph": { "gates": [{ "id": "spec-approval", "after": "review", "tracked": true }] } });
+    s.factory_record_put(&FactoryRecord { board_id: b.id, template: "custom".into(), template_version: 1, record, rev: 2, created_by: "tester".into(), created_at: 1, updated_at: 2 })
+        .unwrap();
+    add(&s, "up", "spec");
+    assert_eq!(advance(&s, "up").unwrap()["to"], "research");
+    assert_eq!(advance(&s, "up").unwrap()["to"], "progress");
+}

@@ -100,7 +100,7 @@ impl Act<'_> {
         let id = &t.item.id;
         // First: a refused list, or a refused kind, changes nothing.
         if let Some(kind) = req.kind.as_deref().filter(|_| !actor.is_operator) {
-            crate::server::app_api::factory_gates::refuse_unapproving(store, &t, kind)?;
+            crate::server::app_api::factory_gates::refuse_kind_change(store, &t, kind)?;
         }
         let payload = req.payload.as_deref().map(crate::server::work_tasks::payload_text).transpose()?;
         let after = req.after.as_ref().map(|given| resolve_after(state, given)).transpose()?;
@@ -152,13 +152,23 @@ impl Act<'_> {
                 return Err("no such task".into());
             }
         }
-        if !actor.is_operator {
-            crate::server::app_api::factory_gates::refuse_move(&state.work_store, &t, crate::server::app_api::factory_gates::Move::Leave)?;
+        // An agent takes a card off a board with gates with a reason, and the card says which gates had not passed.
+        let leads = |uid: &str| !actor.uid.is_empty() && crate::backend::quiet_watch::leads(&state.mstore, &actor.uid, uid);
+        let leaving = match actor.is_operator {
+            true => None,
+            false => crate::server::app_api::factory_gates::leaving(&state.work_store, &t, &leads)?,
+        };
+        let reason = req.text.as_deref().map(clean).unwrap_or_default();
+        if let Some(left) = leaving.as_ref().filter(|_| reason.is_empty()) {
+            return Err(left.refusal());
         }
         let moved = state
             .work_store
             .work_task_move(&t.item.id, to, &actor.name, req.drop_deps == Some(true), now)
             .map_err(|e| e.to_string())?;
+        if let Some(left) = leaving {
+            record(state, &moved.id, &actor.name, actor.kind(), left.event(), &t.item.state, &t.item.state, &left.line(&reason));
+        }
         Ok(json!({
             "ok": true, "id": moved.id, "ref": moved.to_ref, "from": moved.from_ref, "board": moved.board, "num": moved.num,
             "dropped_dependencies": moved.dropped_deps, "target_cleared": moved.target_cleared,

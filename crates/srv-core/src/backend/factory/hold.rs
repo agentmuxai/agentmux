@@ -122,8 +122,6 @@ pub enum Move {
     HandIn,
     /// Finished: completed, accepted or closed by a merge.
     Finish,
-    /// Taken to another board.
-    Leave,
 }
 
 /// Where a stage comes on a card's way; `needs` is a wait inside the work.
@@ -149,26 +147,36 @@ fn lands(task: &BoardTask, mv: Move) -> usize {
         Move::Start => place("progress"),
         Move::HandIn => place("review"),
         Move::Finish => place("merged"),
-        Move::Leave => place("released"),
     }
 }
 
-/// The first gate on the way to where `mv` takes `task` that has not passed. A finished card leaves a board freely.
+/// The first gate on the way to where `mv` takes `task` that has not passed.
 pub fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark], mv: Move) -> Option<GateBlock> {
-    if mv == Move::Leave && matches!(task.item.state.as_str(), work_state::DONE | work_state::CANCELLED) {
-        return None;
-    }
     let to = lands(task, mv);
     rules.iter().filter(|r| place(&r.after) < to).find_map(|rule| {
         if rule.needs_marks {
             return one_gate(task, rule, marks);
         }
         // A computed gate reads the pull request as it is now, and holds what finishes the card: a hand-in is how a
-        // card gets to where its checks and its review happen. A spec is approved by accepting it from Review.
-        let ends = matches!(mv, Move::Finish | Move::Leave);
-        let held = if rule.id == "spec-approval" { ends && is_research(task) && task.item.state != work_state::REVIEW } else { ends && computed_blocks(task, &rule.id) };
+        // card gets to where its checks and its review happen.
+        let held = mv == Move::Finish && computed_holds(task, rule);
         held.then(|| GateBlock { id: rule.id.clone(), how: "waiting", who: who_marks(rule), by: rule.by.clone() })
     })
+}
+
+/// Whether a computed gate has not passed. A spec is approved by accepting it from Review.
+fn computed_holds(task: &BoardTask, rule: &GateRule) -> bool {
+    if rule.id == "spec-approval" {
+        is_research(task) && task.item.state != work_state::REVIEW
+    } else {
+        computed_blocks(task, &rule.id)
+    }
+}
+
+/// The gates of the card's factory it has not passed, by id: what its history says when it is taken off the board.
+pub fn unpassed(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Vec<String> {
+    let waits = |rule: &GateRule| if rule.needs_marks { one_gate(task, rule, marks).is_some() } else { computed_holds(task, rule) };
+    rules.iter().filter(|rule| waits(rule)).map(|rule| rule.id.clone()).collect()
 }
 
 /// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
@@ -196,21 +204,35 @@ pub fn holding(store: &Store, task: &BoardTask, mv: Move) -> Result<Option<GateB
     Ok(blocking(task, &rules_of(&graph), &marks, mv))
 }
 
-/// The waiting cards no agent may take now: what the claim that picks the next task leaves out.
-pub fn unstartable(store: &Store, now_ms: i64) -> Result<Vec<String>, StoreError> {
-    let mut held = Vec::new();
+/// What the claim that picks the next task may take on factory boards.
+#[derive(Debug, Default)]
+pub struct Claimable {
+    /// The factory boards.
+    pub boards: Vec<String>,
+    /// Their cards, but the waiting ones a gate holds. No other card of those boards is claimed: not one added since,
+    /// and none of a board that could not be read.
+    pub cards: Vec<String>,
+}
+
+pub fn claimable(store: &Store, now_ms: i64) -> Result<Claimable, StoreError> {
+    let mut found = Claimable::default();
     for record in store.factory_records_list()? {
         let Some(graph) = super::graph_for_board(store, &record.board_id) else { continue };
-        let rules = rules_of(&graph);
-        let marks = store.factory_gate_marks(Some(record.board_id.as_str()), None)?;
-        // Only the unfinished: nothing finished since the end of time.
-        for t in store.work_board_list_in(Some(record.board_id.as_str()), i64::MAX, 100_000, now_ms)? {
-            if t.item.state == work_state::OPEN && blocking(&t, &rules, &marks, Move::Start).is_some() {
-                held.push(t.item.id);
-            }
+        match not_held(store, &record.board_id, &rules_of(&graph), now_ms) {
+            Ok(cards) => found.cards.extend(cards),
+            Err(e) => tracing::warn!(board = %record.board_id, "factory: a board's gates could not be read, so none of its cards is claimed: {e}"),
         }
+        found.boards.push(record.board_id);
     }
-    Ok(held)
+    Ok(found)
+}
+
+fn not_held(store: &Store, board: &str, rules: &[GateRule], now_ms: i64) -> Result<Vec<String>, StoreError> {
+    let marks = store.factory_gate_marks(Some(board), None)?;
+    // Only the unfinished: nothing finished since the end of time.
+    let cards = store.work_board_list_in(Some(board), i64::MAX, 100_000, now_ms)?;
+    let held = |t: &BoardTask| t.item.state == work_state::OPEN && blocking(t, rules, &marks, Move::Start).is_some();
+    Ok(cards.into_iter().filter(|t| !held(t)).map(|t| t.item.id).collect())
 }
 
 /// [`holding`] for a task its holder is finishing, to Review (`to_review`) or to done. The holder is at work although

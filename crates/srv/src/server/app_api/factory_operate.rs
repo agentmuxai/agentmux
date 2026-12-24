@@ -301,7 +301,6 @@ fn refuse_route(store: &Store, task: &BoardTask, graph: &Value, route: &Route) -
     };
     let mut moved = task.clone();
     if let Some(kind) = route.kind {
-        super::factory_gates::refuse_unapproving(store, task, kind)?;
         moved.item.kind = kind.to_string();
     }
     refuse_gate(store, &moved, graph, mv)

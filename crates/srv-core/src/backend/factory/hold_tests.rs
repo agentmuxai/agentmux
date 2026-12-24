@@ -114,7 +114,10 @@ fn a_move_asks_every_gate_it_passes() {
     pass(&s, "a", "built");
     assert_eq!(holding_a_finish(&s, &t, true).unwrap(), None, "the hand-in stops before the gate after review");
     assert_eq!(holding_a_finish(&s, &t, false).unwrap().map(|g| g.id), Some("parity".into()), "done without review passes it");
-    assert_eq!(asked(&t, Move::Leave), Some("parity".into()));
+    // What the card's history says when it is taken off the board.
+    let graph = super::super::graph_for_board(&s, &t.card.board_id).unwrap();
+    let marks = s.factory_gate_marks(None, None).unwrap();
+    assert_eq!(unpassed(&t, &rules_of(&graph), &marks), ["parity"]);
 }
 
 /// The claim that picks the next task leaves out one a gate holds.

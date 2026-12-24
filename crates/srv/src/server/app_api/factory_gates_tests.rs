@@ -530,7 +530,7 @@ fn started(s: &Store, gate: &str) {
     let board = s.work_board_resolve(Some(card.board_id.as_str()), NOW).unwrap().id;
     let drone = crate::backend::factory::plan::drone_name("d1", &graph_hash());
     let run = GateRun { run_id: "run-1".into(), board, gate: gate.into(), work_id: "t1".into(), drone, hash: String::new(), head_key: String::new(), at: NOW };
-    s.factory_gate_run_add(&run, "agent-a").unwrap();
+    s.factory_gate_run_add(&run, "agent-a", None).unwrap();
 }
 
 #[test]
@@ -571,6 +571,8 @@ fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
     started(&s, "parity");
     let out = run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
     assert_eq!(out.answer["counted"], true);
+    let said: Vec<String> = s.work_events("t1", 10).unwrap().into_iter().filter(|e| e.kind == "gate_check").map(|e| e.body).collect();
+    assert_eq!(said, ["parity: passed on run 1 of 1"]);
     assert_eq!(out.answer["by"], "drone:Parity, run run-1");
 }
 

@@ -102,17 +102,90 @@ pub(crate) fn held_from_start(store: &Store, id: &str) -> Option<String> {
     refuse_move(store, &task, Move::Start).err()
 }
 
-/// A spec is approved by accepting it: on a factory that has that gate, its kind doesn't change to one that skips it.
-pub(crate) fn refuse_unapproving(store: &Store, t: &BoardTask, new_kind: &str) -> Result<(), String> {
+/// A factory's gates read a card's kind: whether it is research says which gates a claim asks, and a spec is approved by
+/// accepting it. Where a change of kind would ask fewer, an agent doesn't make it.
+pub(crate) fn refuse_kind_change(store: &Store, t: &BoardTask, new_kind: &str) -> Result<(), String> {
     let research = |k: &str| matches!(k.trim().to_ascii_lowercase().as_str(), "spec" | "research");
-    if !research(&t.item.kind) || research(new_kind) || t.item.state == work_state::DONE {
+    let (was, will) = (research(&t.item.kind), research(new_kind));
+    if was == will || t.item.state == work_state::DONE {
         return Ok(());
     }
     let Some(graph) = crate::backend::factory::graph_for_board(store, &t.card.board_id) else { return Ok(()) };
-    if rules_of(&graph).iter().any(|r| r.id == "spec-approval") {
+    let rules = rules_of(&graph);
+    // A claim of a research card stops at research, so it asks nothing that comes after research or specd.
+    if will && rules.iter().any(|r| r.needs_marks && matches!(r.after.as_str(), "research" | "specd")) {
+        return Err("REFUSED: a claim of a research card would not ask every gate this card's claim asks, so its kind stays".into());
+    }
+    if was && rules.iter().any(|r| r.id == "spec-approval") {
         return Err("REFUSED: gate spec-approval: a spec is approved by accepting it, not by changing its kind".into());
     }
     Ok(())
+}
+
+/// What an agent's move of a card off a board with gates leaves on its history.
+pub(crate) struct Leaving {
+    not_passed: Vec<String>,
+    /// The agent leads the one whose card it is.
+    as_lead: bool,
+}
+
+impl Leaving {
+    fn gates(&self) -> String {
+        if self.not_passed.is_empty() {
+            "every gate had passed".to_string()
+        } else {
+            format!("gates not passed: {}", self.not_passed.join(", "))
+        }
+    }
+
+    pub(crate) fn refusal(&self) -> String {
+        format!("REFUSED: taking a card off a board with gates needs a `reason`, which the card records with your name; {}", self.gates())
+    }
+
+    pub(crate) fn event(&self) -> &'static str {
+        if self.as_lead {
+            "left_gates_lead"
+        } else {
+            "left_gates"
+        }
+    }
+
+    pub(crate) fn line(&self, reason: &str) -> String {
+        format!("{}. Reason: {reason}", self.gates())
+    }
+}
+
+/// What taking `t` off its board leaves behind, `None` for a finished card or a board with no gates. `leads` says
+/// whether the caller leads the agent with that uid.
+pub(crate) fn leaving(store: &Store, t: &BoardTask, leads: &dyn Fn(&str) -> bool) -> Result<Option<Leaving>, String> {
+    if matches!(t.item.state.as_str(), work_state::DONE | work_state::CANCELLED) {
+        return Ok(None);
+    }
+    let Some(graph) = crate::backend::factory::graph_for_board(store, &t.card.board_id) else { return Ok(None) };
+    let rules = rules_of(&graph);
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    let marks = store.factory_gate_marks(Some(t.card.board_id.as_str()), None).map_err(|e| format!("factory: {e}"))?;
+    let theirs = if t.item.claimed_by_uid.is_empty() { &t.item.target_agent_uid } else { &t.item.claimed_by_uid };
+    let not_passed = crate::backend::factory::hold::unpassed(t, &rules, &marks);
+    Ok(Some(Leaving { not_passed, as_lead: !theirs.is_empty() && leads(theirs) }))
+}
+
+/// One line on the card's history, under an agent's name.
+fn card_event(store: &Store, task: &BoardTask, actor: &str, kind: &str, body: String, now: i64) -> Result<(), String> {
+    let event = WorkEvent {
+        work_id: task.item.id.clone(),
+        at: now,
+        actor: actor.to_string(),
+        actor_kind: "agent".to_string(),
+        kind: kind.to_string(),
+        from_state: task.item.state.clone(),
+        to_state: task.item.state.clone(),
+        body,
+        ..WorkEvent::default()
+    };
+    store.work_event_add(&event).map_err(|e| format!("factory: {e}"))
 }
 
 // ---- what the counts take from the marks ----
@@ -456,7 +529,13 @@ pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run:
         drone: name,
         ..NewMark::default()
     };
-    record_mark(store, &new, &task, &board, &graph, &rule, now)
+    let out = record_mark(store, &new, &task, &board, &graph, &rule, now)?;
+    let answered = store.factory_gate_run_answered(run.run_id, &new.state).map_err(|e| format!("factory: {e}"))?;
+    if let Some((number, of, by)) = answered {
+        let line = format!("{}: {} on run {number} of {of}", out.gate_label, new.state);
+        card_event(store, &task, &by, "gate_check", line, now)?;
+    }
+    Ok(out)
 }
 
 /// [`drone_mark`] on the server's store, with the event and the watchers' notes of any mark.
@@ -476,6 +555,8 @@ pub(crate) struct GateCheck {
     pub input: Value,
     /// What lets this run, and no other, mark the gate for the card.
     pub run: GateRun,
+    pub task: BoardTask,
+    pub gate_label: String,
 }
 
 /// The run `check` (task, gate) would start. `drone_of` reads a drone by id. Nothing of the input is the caller's.
@@ -524,8 +605,13 @@ pub(crate) fn plan_check(
         head_key: head_key(&task),
         at: now,
     };
-    Ok(GateCheck { drone, input, run })
+    let gate_label = gate_label(&graph, &rule.id);
+    Ok(GateCheck { drone, input, run, task, gate_label })
 }
+
+/// How many runs on the same evidence may fail to pass before a drone that starts an agent needs new evidence, or the
+/// holder's lead, to run again.
+const MAX_UNPASSED_RUNS: usize = 3;
 
 /// `check`: start the run of the drone a gate names, for one card (§2.6). The agent must be able to start that drone
 /// without the person being asked.
@@ -539,7 +625,18 @@ async fn check(state: &AppState, who: (&str, &str), body: &Value) -> Result<Valu
             plan.drone.name
         ));
     }
-    store.factory_gate_run_add(&plan.run, who.1).map_err(|e| format!("factory: {e}"))?;
+    let item = &plan.task.item;
+    let theirs = if item.claimed_by_uid.is_empty() { &item.target_agent_uid } else { &item.claimed_by_uid };
+    let lead = !who.0.is_empty() && !theirs.is_empty() && crate::backend::quiet_watch::leads(&state.mstore, who.0, theirs);
+    // A drone whose steps are all fixed answers the same every time; one that starts an agent may not.
+    let limit = (!lead && crate::server::drone_agent::why_spends(state, &plan.drone).is_some()).then_some(MAX_UNPASSED_RUNS);
+    let added = store.factory_gate_run_add(&plan.run, who.1, limit).map_err(|e| format!("factory: {e}"))?;
+    let Some(number) = added else {
+        return Err(format!(
+            "REFUSED: gate `{}` has {MAX_UNPASSED_RUNS} runs that did not pass on this evidence: run it again after a new commit or a changed result, or have the holder's lead run it",
+            plan.run.gate
+        ));
+    };
     let run_id = plan.run.run_id.clone();
     let started = crate::server::drone_handlers::start_gate_drone_run(state, &plan.drone, plan.input.clone(), who.0, run_id.clone()).await;
     if let Err(e) = started {
@@ -548,6 +645,7 @@ async fn check(state: &AppState, who: (&str, &str), body: &Value) -> Result<Valu
         }
         return Err(format!("factory: the drone did not start: {e}"));
     }
+    card_event(&store, &plan.task, who.1, "gate_check", format!("{}: run {number} started", plan.gate_label), now_ms())?;
     Ok(json!({ "ok": true, "gate": plan.run.gate, "task": plan.input["task"], "run_id": run_id }))
 }
 
@@ -596,17 +694,7 @@ pub(crate) fn set_evidence(
     let tied: Vec<String> = rules_of(&graph).into_iter().filter(|r| r.resets_on == GateResets::NewEvidence).map(|r| r.id).collect();
     let lapsed = store.factory_evidence_set(&task.item.id, &hash, &tied, who.1, now).map_err(|e| format!("factory: {e}"))?;
     for gate in lapsed.iter().filter(|l| l.by_person) {
-        let event = WorkEvent {
-            work_id: task.item.id.clone(),
-            at: now,
-            actor: who.1.to_string(),
-            actor_kind: "agent".to_string(),
-            kind: "gate_asks_again".to_string(),
-            from_state: task.item.state.clone(),
-            to_state: task.item.state.clone(),
-            body: gate_label(&graph, &gate.gate),
-        };
-        store.work_event_add(&event).map_err(|e| format!("factory: {e}"))?;
+        card_event(store, &task, who.1, "gate_asks_again", gate_label(&graph, &gate.gate), now)?;
     }
     let gates: Vec<&str> = lapsed.iter().map(|l| l.gate.as_str()).collect();
     Ok(json!({ "ok": true, "board": board.slug, "task": task.card.task_ref, "hash": hash, "lapsed": gates }))

@@ -362,8 +362,8 @@ impl Store {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         tx.execute("UPDATE db_factory_quote_uses SET spent = 1 WHERE work_id = ?1", params![work_id])?;
-        // A run started before the send-back judged what was sent back.
-        tx.execute("DELETE FROM db_factory_gate_runs WHERE work_id = ?1", params![work_id])?;
+        // A run started before the send-back judged what was sent back: it marks nothing more, and stays counted.
+        tx.execute("UPDATE db_factory_gate_runs SET spent = 1 WHERE work_id = ?1", params![work_id])?;
         let gone: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT board, gate FROM db_factory_gate_marks WHERE work_id = ?1")?;
             let rows = stmt.query_map(params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))?;

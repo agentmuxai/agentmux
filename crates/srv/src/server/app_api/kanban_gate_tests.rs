@@ -42,22 +42,54 @@ async fn a_factorys_open_gate_holds_an_agents_accept_and_finish_and_not_the_pers
     assert!(events.iter().any(|e| e.kind == "accepted" && e.body.contains("accepted while gate built is waiting")), "{events:?}");
 }
 
-/// Released back to the backlog, a card still owes its gates: an agent doesn't take it to another board, the person does.
+/// An agent may take a card off a board with gates, with a reason. The card says who did it and which gates had not
+/// passed, and a gate that had passed starts again on the other board.
 #[tokio::test]
-async fn an_agent_does_not_take_a_card_off_a_board_while_a_gate_holds_it() {
+async fn an_agent_takes_a_card_off_a_board_with_gates_only_with_a_reason_that_is_recorded() {
     use crate::backend::storage::work_boards::BoardEdit;
+    use crate::backend::storage::work_factory_gates::NewMark;
     let state = test_state();
     let id = held_task(&state, "Loap-3").await;
     make_factory(&state);
     let attempts = state.identity_store.work_queue_get(&id).unwrap().unwrap().attempts;
     state.identity_store.work_queue_release(&id, "Loap-3", "", attempts, "back", now_ms()).unwrap().unwrap();
+    let board = get_task(&state, &id).card.board_id;
+    let passed = NewMark { board, gate: "built".into(), work_id: id.clone(), state: "passed".into(), by: "Loap-3".into(), ..NewMark::default() };
+    state.identity_store.factory_gate_mark(&passed, now_ms()).unwrap();
     let elsewhere = BoardEdit { name: Some("Elsewhere".into()), ..Default::default() };
     state.identity_store.work_board_create(&elsewhere, "tess", now_ms()).unwrap();
 
     let away = json!({ "action": "move", "id": id, "board": "elsewhere" });
-    let err = act_as(&state, away.clone(), &Actor::agent("AgentY")).await.unwrap_err();
-    assert!(err.starts_with("REFUSED: gate built is waiting"), "{err}");
-    act_as(&state, away, &Actor::operator()).await.unwrap();
+    let err = act_as(&state, away, &Actor::agent("AgentY")).await.unwrap_err();
+    assert!(err.starts_with("REFUSED:") && err.contains("reason") && err.contains("parity"), "{err}");
+
+    let why = json!({ "action": "move", "id": id, "board": "elsewhere", "text": "filed on the wrong board" });
+    let moved = act_as(&state, why, &Actor::agent("AgentY")).await.unwrap();
+    let new_id = moved["id"].as_str().unwrap();
+    let events = state.identity_store.work_events(new_id, 10).unwrap();
+    let said = events.iter().find(|e| e.kind == "left_gates").unwrap_or_else(|| panic!("{events:?}"));
+    assert_eq!((said.actor.as_str(), said.actor_kind.as_str()), ("AgentY", "agent"));
+    assert_eq!(said.body, "gates not passed: parity. Reason: filed on the wrong board");
+    assert!(state.identity_store.factory_gate_marks(None, None).unwrap().iter().all(|m| m.work_id != new_id));
+}
+
+/// A card's kind says which gates a claim asks: where changing it would ask fewer, an agent doesn't.
+#[tokio::test]
+async fn an_agent_does_not_change_a_card_into_research_where_a_claim_would_ask_fewer_gates() {
+    use crate::backend::storage::work_factory::FactoryRecord;
+    let state = test_state();
+    let id = held_task(&state, "Loap-3").await;
+    act(&state, json!({ "action": "edit", "id": id, "kind": "build" })).await.unwrap();
+    let board = state.identity_store.work_board_resolve(None, now_ms()).unwrap();
+    let record = json!({ "graph": { "gates": [{ "id": "outline", "after": "specd", "who": "agent", "needs": "marks" }] } });
+    let rec = FactoryRecord { board_id: board.id, template: "custom".into(), template_version: 1, record, rev: 1, created_by: "tess".into(), created_at: 1, updated_at: 1 };
+    state.identity_store.factory_record_put(&rec).unwrap();
+
+    let change = json!({ "action": "edit", "id": id, "kind": "research" });
+    let err = act_as(&state, change.clone(), &Actor::agent("AgentY")).await.unwrap_err();
+    assert!(err.starts_with("REFUSED:") && err.contains("kind"), "{err}");
+    assert_eq!(get_task(&state, &id).item.kind, "build");
+    act_as(&state, change, &Actor::operator()).await.unwrap();
 }
 
 /// Where a spec is approved by accepting it, an agent doesn't turn a spec card into a kind that skips that.

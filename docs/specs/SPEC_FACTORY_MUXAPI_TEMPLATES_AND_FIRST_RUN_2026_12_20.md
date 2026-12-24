@@ -184,6 +184,13 @@ changes.
   `new_evidence` gate, and finish a task without comparing. Do not rely on a hash gate until every AgentMux that
   opens the store has this change.
 
+- Saving a plan refuses a gate that could never pass where it stands: `new_evidence` before the work starts, and
+  `spec-approval` on a line whose one stage for research and specd takes every card on to the build.
+- A gate holds a move, not the card to its board. An agent that takes a card off a board with gates gives a reason; the
+  card records the agent's name, whether it was the lead at that time, and the gates not passed. No mark goes with the
+  card: on a board with gates they start again. An agent does not change a card's kind where the new kind would ask
+  fewer gates.
+
 ### 2.6 A drone run marks a gate
 
 A Drone step, **Mark a gate**, records `passed` or `failed` for a task, as the run.
@@ -193,6 +200,9 @@ A Drone step, **Mark a gate**, records `passed` or `failed` for a task, as the r
   caller chooses none of it, and must be able to start that drone without the person being asked. A run started any
   other way (by hand, a schedule, a job, a webhook) marks no gate. A send-back, and on a gate that resets on a new
   head or new evidence a change of either, ends what the run may mark.
+- Every run a gate started is kept, and the card's history says each one and how it answered ("passed on run 4 of 4").
+  Where the drone starts an agent, three runs on the same evidence that did not pass are the limit: it runs again after a
+  new commit or a changed result, or when the holder's lead starts it. A drone of fixed steps runs as often as wanted.
 - It counts only when the gate's `by` names the drone at one version: `drone:<id>@<graph hash>`, which `Drone get`
   gives as `gate_name`. A gate that names no one takes no drone's mark.
 - A pass belongs to the version that gave it: once the gate's `by` no longer names that version, it stops counting.

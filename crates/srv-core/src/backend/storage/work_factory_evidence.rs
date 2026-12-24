@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS db_factory_gate_runs (
     hash     TEXT NOT NULL,
     head_key TEXT NOT NULL,
     by_agent TEXT NOT NULL,
-    at       INTEGER NOT NULL
+    at       INTEGER NOT NULL,
+    verdict  TEXT NOT NULL DEFAULT '',
+    spent    INTEGER NOT NULL DEFAULT 0
 );
 ";
 
@@ -122,23 +124,61 @@ pub(super) fn unmoved_sql(seen: Option<i64>) -> String {
 }
 
 impl Store {
-    /// Remember that a gate started this run, for `by`. Written before the run starts.
-    pub fn factory_gate_run_add(&self, run: &GateRun, by: &str) -> Result<(), StoreError> {
-        let conn = self.conn().lock().unwrap();
-        conn.execute(
+    /// Remember that a gate started this run, for `by`, before it starts. Returns which run of the gate on this card it
+    /// is. With `limit`, `None` and nothing written once that many runs on the same evidence have not passed.
+    pub fn factory_gate_run_add(&self, run: &GateRun, by: &str, limit: Option<usize>) -> Result<Option<usize>, StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        if let Some(limit) = limit {
+            let unpassed: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM db_factory_gate_runs
+                  WHERE board = ?1 AND gate = ?2 AND work_id = ?3 AND hash = ?4 AND head_key = ?5 AND verdict <> ?6",
+                params![run.board, run.gate, run.work_id, run.hash, run.head_key, mark_state::PASSED],
+                |r| r.get(0),
+            )?;
+            if unpassed >= limit as i64 {
+                return Ok(None);
+            }
+        }
+        tx.execute(
             "INSERT INTO db_factory_gate_runs (run_id, board, gate, work_id, drone, hash, head_key, by_agent, at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![run.run_id, run.board, run.gate, run.work_id, run.drone, run.hash, run.head_key, by, run.at],
         )?;
-        Ok(())
+        let number: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM db_factory_gate_runs WHERE board = ?1 AND gate = ?2 AND work_id = ?3",
+            params![run.board, run.gate, run.work_id],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(Some(number as usize))
     }
 
-    /// What a gate started the run `run_id` for, if one did.
+    /// What the run `run_id` marked. Returns which run of the gate on the card it was, how many there have been, and who
+    /// it was started for.
+    pub fn factory_gate_run_answered(&self, run_id: &str, verdict: &str) -> Result<Option<(usize, usize, String)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_factory_gate_runs SET verdict = ?2 WHERE run_id = ?1", params![run_id, verdict])?;
+        Ok(conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM db_factory_gate_runs a
+                          WHERE a.board = r.board AND a.gate = r.gate AND a.work_id = r.work_id AND a.rowid <= r.rowid),
+                        (SELECT COUNT(*) FROM db_factory_gate_runs a
+                          WHERE a.board = r.board AND a.gate = r.gate AND a.work_id = r.work_id),
+                        r.by_agent
+                   FROM db_factory_gate_runs r WHERE r.run_id = ?1",
+                params![run_id],
+                |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize, r.get(2)?)),
+            )
+            .optional()?)
+    }
+
+    /// What a gate started the run `run_id` for, if one did and the card has not been sent back since.
     pub fn factory_gate_run(&self, run_id: &str) -> Result<Option<GateRun>, StoreError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn
             .query_row(
-                "SELECT run_id, board, gate, work_id, drone, hash, head_key, at FROM db_factory_gate_runs WHERE run_id = ?1",
+                "SELECT run_id, board, gate, work_id, drone, hash, head_key, at FROM db_factory_gate_runs WHERE run_id = ?1 AND spent = 0",
                 params![run_id],
                 |r| {
                     Ok(GateRun {

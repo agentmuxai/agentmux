@@ -529,6 +529,9 @@ fn check_gates(plan: &Plan, why: &mut Vec<String>) {
         if g.resets_on == "new_evidence" && g.needs != "marks" {
             why.push(at("new_evidence is for a gate that waits on a mark (needs \"marks\")".to_string()));
         }
+        if let Some(never) = could_never_pass(plan, &g.id, &g.after, &g.resets_on) {
+            why.push(at(never));
+        }
         if !raw.by.is_empty() && g.who != "agent" {
             why.push(at("by names the agents that may mark it, for a gate an \"agent\" attests".to_string()));
         }
@@ -536,6 +539,26 @@ fn check_gates(plan: &Plan, why: &mut Vec<String>) {
             why.push(at("by is at most 16 names, each an agent (1 to 80 characters, no control character) or a drone as drone:<id>@<graph hash>".to_string()));
         }
     }
+}
+
+/// Why a gate could never pass where it stands, if it could not.
+fn could_never_pass(plan: &Plan, id: &str, after: &str, resets_on: &str) -> Option<String> {
+    if resets_on == "new_evidence" && matches!(after, "backlog" | "research" | "specd") {
+        return Some(
+            "new_evidence there could never pass: a card's evidence is set once somebody works it, so put the gate after progress or a later stage"
+                .to_string(),
+        );
+    }
+    // A stage for research and specd alone takes every card on to the build (`Factory advance`), so no spec is accepted.
+    let straight_to_the_build = |s: &&PlanStage| {
+        let takes = |source: &str| s.takes.iter().any(|t| t == source);
+        takes("research") && takes("specd") && !takes("backlog") && !takes("progress")
+    };
+    let stage = plan.stages.iter().find(straight_to_the_build).filter(|_| id == "spec-approval")?;
+    Some(format!(
+        "the stage \"{}\" takes every card through research straight to the build, where no spec is accepted: leave spec-approval out, or give research and specd their own stages",
+        stage.id
+    ))
 }
 
 #[cfg(test)]

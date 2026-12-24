@@ -184,8 +184,37 @@ fn a_run_a_gate_started_is_forgotten_when_its_card_is_sent_back() {
         head_key: String::new(),
         at: 1,
     };
-    s.factory_gate_run_add(&run, "agent-a").unwrap();
+    s.factory_gate_run_add(&run, "agent-a", None).unwrap();
     assert_eq!(s.factory_gate_run("r1").unwrap(), Some(run));
     s.factory_gate_reset_task("t1", 2).unwrap();
     assert_eq!(s.factory_gate_run("r1").unwrap(), None);
+}
+
+#[test]
+fn three_runs_that_did_not_pass_on_the_same_evidence_reach_the_limit_and_every_run_is_counted() {
+    let (s, _d) = store();
+    let add = |id: &str, hash: &str, limit: Option<usize>| {
+        let run = GateRun {
+            run_id: id.into(),
+            board: "b1".into(),
+            gate: "g".into(),
+            work_id: "t1".into(),
+            drone: "drone:d1@x".into(),
+            hash: hash.into(),
+            head_key: String::new(),
+            at: 1,
+        };
+        s.factory_gate_run_add(&run, "agent-a", limit).unwrap()
+    };
+    assert_eq!(add("r1", "h", Some(3)), Some(1));
+    assert_eq!(add("r2", "h", Some(3)), Some(2));
+    assert_eq!(add("r3", "h", Some(3)), Some(3));
+    assert_eq!(add("r4", "h", Some(3)), None);
+    assert_eq!(add("r4", "h", None), Some(4));
+    assert_eq!(s.factory_gate_run_answered("r4", "passed").unwrap(), Some((4, 4, "agent-a".to_string())));
+    assert_eq!(add("r5", "other", Some(3)), Some(5), "new evidence");
+    // A send-back ends what a run may mark, and the run stays counted.
+    s.factory_gate_reset_task("t1", 2).unwrap();
+    assert_eq!(s.factory_gate_run("r5").unwrap(), None);
+    assert_eq!(add("r6", "h", None), Some(6));
 }

@@ -257,3 +257,25 @@ fn a_gate_may_name_a_drone_at_one_version_and_nothing_longer_than_that_as_an_age
         assert!(!by_ok(&bad), "{bad}");
     }
 }
+
+#[test]
+fn a_gate_that_wants_evidence_before_the_work_starts_is_refused() {
+    for after in ["backlog", "research", "specd"] {
+        let mut p = software();
+        let g = p.gates.iter_mut().find(|g| g.id == "look-check").unwrap();
+        (g.after, g.resets_on) = (after.to_string(), "new_evidence".to_string());
+        assert!(reasons(&p).contains("could never pass"), "{after}: {}", reasons(&p));
+    }
+    let mut p = software();
+    let g = p.gates.iter_mut().find(|g| g.id == "look-check").unwrap();
+    (g.after, g.resets_on) = ("progress".to_string(), "new_evidence".to_string());
+    assert!(validate(&p).is_empty(), "{:?}", validate(&p));
+}
+
+#[test]
+fn a_spec_approval_gate_is_refused_on_a_line_that_takes_research_straight_to_the_build() {
+    let mut p = software();
+    p.stages.retain(|s| s.id != "specd");
+    p.stages.iter_mut().find(|s| s.id == "research").unwrap().takes.push("specd".to_string());
+    assert!(reasons(&p).contains("leave spec-approval out"), "{}", reasons(&p));
+}
