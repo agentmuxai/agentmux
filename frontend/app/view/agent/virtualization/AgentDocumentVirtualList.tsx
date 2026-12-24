@@ -332,6 +332,9 @@ function useFollowController(props: AgentDocumentVirtualListProps, s: ListState)
         props.loadingOlder?.();
         untrack(() => s.follow?.checkFill());
     });
+    // The "Load earlier messages" box takes room above the rows, and no size observation says so: a following pane
+    // looks at the bottom again when it comes or goes.
+    createEffect(on(s.fillStalled, () => s.oneWayFlow?.recheckSoon(), { defer: true }));
 }
 
 function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): void {
@@ -1355,7 +1358,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     const rows = useRowRendering(props, s);
 
     // Nothing renders above the rows, so a loading banner cannot push them down when a scroll-up
-    // page loads. The "Load earlier messages" button is a zero-height sticky box and takes no room.
+    // page loads. Only the "Load earlier messages" box does, while it is offered (useFollowController looks again).
     return (
         <div
             class="agent-document"

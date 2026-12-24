@@ -532,6 +532,17 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(s.scrollRef.querySelector(".agent-load-earlier button")?.textContent).toBe("Load earlier messages");
     });
 
+    it("stays at the bottom when the offer takes its room", async () => {
+        const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        // The box's height joins the content's, with no size observation to say so.
+        s.g.set({ scrollHeight: 342 });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        flushRaf();
+        expectAt(s.g.top, 42);
+    });
+
     it("the button starts another pass; a taller viewport or enough content ends the offer", async () => {
         const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
         await settle(60);
