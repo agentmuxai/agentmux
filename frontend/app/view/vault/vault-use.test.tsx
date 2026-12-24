@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+import type { VaultRequest } from "@/types/rpc/VaultRequest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
@@ -48,16 +49,18 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
 });
 
 let uses: UseRequest[] = [];
+let requests: VaultRequest[] = [];
 let entries: VaultEntryInfo[] = [];
 let shareList: unknown = {};
 const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise<unknown> => {
-    if (op === "list") return { entries, problem: null, requests: [], uses, backend: "keychain" };
+    if (op === "list") return { entries, problem: null, requests, uses, backend: "keychain" };
+    if (op === "requests") return { requests, uses };
     if (op === "share_list") return shareList;
     return {};
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
-import { VaultUseItem as UsePrompt } from "./vault-requests-list";
+import { VaultUseItem as UsePrompt, VaultRequestsList } from "./vault-requests-list";
 import { clipMiddle, clock, siteOf } from "./vault-clip";
 import { cardAnswerText } from "./vault-use-card";
 import { VaultEntries } from "./vault-entries";
@@ -737,5 +740,25 @@ describe("srv's deadline in the prompt", () => {
             render(() => <UsePrompt use={uses[0]} close={vi.fn()} />);
             expect(within(await screen.findByRole("group")).queryByRole("combobox")).toBeNull();
         });
+    });
+});
+
+describe("the Requests list's answers", () => {
+    afterEach(() => {
+        requests = [];
+        cleanup();
+    });
+
+    it("are each the person's own, card by card, and hold nothing else in the pane", async () => {
+        uses = [use()];
+        requests = [{ id: "req-1", agent: "Agent1", kind: "api-key", label: "Mail key", why: "to send the report" } as VaultRequest];
+        await refreshVault();
+        render(() => <VaultRequestsList onFill={() => {}} />);
+        for (const name of ["Allow once", "Deny", /Fill in/, /Deny all from/]) {
+            const card = (await screen.findByRole("button", { name })).closest("[data-operator-only]");
+            expect(card, String(name)).not.toBeNull();
+            expect(card!.hasAttribute("data-operator-item")).toBe(true);
+        }
+        expect(document.querySelector(".vault-requests")!.hasAttribute("data-operator-only")).toBe(false);
     });
 });
