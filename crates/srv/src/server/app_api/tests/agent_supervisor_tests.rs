@@ -232,7 +232,7 @@ async fn an_initiative_is_written_at_the_callers_rank_and_a_lower_rank_cannot_ch
 
     let (status, body) = call(&state, Some(&worker), add("Own aim")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["initiative"]["set_by"], "own", "{body}");
+    assert_eq!(body["initiative"]["set_by"], "self", "{body}");
     let id = body["initiative"]["id"].as_str().unwrap().to_string();
 
     let change = |to: &str| json!({ "action": "initiative_set", "agent": worker, "id": id, "state": to });
