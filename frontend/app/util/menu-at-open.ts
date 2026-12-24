@@ -17,3 +17,17 @@ export const isMenuAtOpen = (): boolean => close !== null;
 
 /** Close the open `openMenuAt` menu, if any. */
 export const closeMenuAt = (): void => close?.();
+
+/** What happens to the keyboard as a menu opens (input-owner.ts). What it returns runs when that menu closes; null when
+ *  the keyboard was the app's already. */
+type Opening = () => (() => void) | null;
+let opening: Opening | null = null;
+
+export const onMenuAtOpening = (next: Opening | null): void => {
+    opening = next;
+};
+
+export const menuAtOpening = (): (() => void) | null => opening?.() ?? null;
+
+/** Whether an open menu keeps `el` from showing a tooltip: only what is inside a menu shows one then, so none covers it. */
+export const tipHeldByMenu = (el: Element): boolean => close !== null && el.closest('[role="menu"]') === null;

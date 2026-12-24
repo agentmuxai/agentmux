@@ -33,7 +33,8 @@ import {
     registerInputOwnerTracking,
     userInThisWindow,
 } from "./input-owner";
-import { registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { onPaneOverlayReleased, registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { menuAtOpening } from "@/app/util/menu-at-open";
 import { __resetPaneRectRegistry, registerPaneRect } from "@/app/platform/pane-rect-registry";
 
 let n = 0;
@@ -184,6 +185,28 @@ describe("a menu opened over the page that has the keyboard", () => {
         show(beside, { keys: true });
         vi.advanceTimersByTime(1);
         expect(asked()).toBe(false);
+    });
+
+    it("a pane's menu takes the keyboard from a page it is not over, and the selection gets it when it closes", () => {
+        const released = vi.fn();
+        const stop = onPaneOverlayReleased(released);
+        const close = menuAtOpening()!;
+        expect(host.reclaimWindowFocus).toHaveBeenCalledWith("main");
+        report({ keys: "app" });
+        close();
+        vi.advanceTimersByTime(50);
+        expect(released).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it("a menu opened in another's place takes the keyboard over, though the app is said to have it by then", () => {
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        const second = menuAtOpening();
+        expect(second).not.toBeNull();
+        first();
+        second!();
+        expect(menuAtOpening()).toBeNull();
     });
 
     it("a tooltip or a toast over the page leaves the page its keyboard", () => {

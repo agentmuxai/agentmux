@@ -13,8 +13,9 @@
  * doesn't track it (macOS and Linux until Phase 4) it is `document.hasFocus()`.
  */
 
-import { onKeyOverlayPlaced, overlayCoversPane } from "@/app/platform/pane-overlay";
+import { onKeyOverlayPlaced, overlayCoversPane, releaseKeys } from "@/app/platform/pane-overlay";
 import { getApi } from "@/app/store/global";
+import { onMenuAtOpening } from "@/app/util/menu-at-open";
 import { createSignal } from "solid-js";
 
 const [report, setReport] = createSignal<InputOwnerReport | null>(null);
@@ -90,10 +91,31 @@ function giveKeysToMenusOverPages(windowLabel: string): void {
     });
 }
 
+/**
+ * A pane's right-click menu (`openMenuAt`) takes the keyboard from a page wherever it is drawn: opened from another
+ * pane's title bar it covers no page, and the arrows and Escape would stay with the page. When it closes, the selection
+ * gets the keyboard (`onPaneOverlayReleased`, focusManager.ts).
+ */
+function giveKeysToPaneMenus(windowLabel: string): void {
+    // Open menus that took the keyboard. One opened in another's place takes over, though the host may say by then that
+    // the app has it.
+    let holding = 0;
+    onMenuAtOpening(() => {
+        if (!paneHasTheKeys() && holding === 0) return null;
+        holding++;
+        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+        return () => {
+            holding--;
+            releaseKeys();
+        };
+    });
+}
+
 /** Follow the host's reports for this window, starting from its current state. */
 export function registerInputOwnerTracking(): void {
     const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
     giveKeysToMenusOverPages(label);
+    giveKeysToPaneMenus(label);
     void getApi().listen<InputOwnerReport>("input-owner-changed", (payload) => apply(payload ?? null));
     getApi()
         .inputOwnerState(label)

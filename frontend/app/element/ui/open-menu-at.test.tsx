@@ -25,7 +25,8 @@ const computeMenuPosition = vi.hoisted(() => vi.fn(async () => ({ style: { posit
 vi.mock("@/app/util/menu-position", () => ({ computeMenuPosition }));
 
 import { createSignal } from "solid-js";
-import { closeMenuAt, isMenuAtOpen } from "@/app/util/menu-at-open";
+import { claimOpen } from "@/app/element/tooltip-timing";
+import { closeMenuAt, isMenuAtOpen, onMenuAtOpening } from "@/app/util/menu-at-open";
 import { menuEntriesFrom, openMenuAt } from "./open-menu-at";
 
 let frames: FrameRequestCallback[] = [];
@@ -131,6 +132,28 @@ describe("openMenuAt", () => {
     });
 
     const event = (x = 40, y = 90) => ({ stopPropagation: vi.fn(), clientX: x, clientY: y });
+
+    it("closes the tooltip that is open, so it does not cover the menu", () => {
+        const tip = { close: vi.fn() };
+        claimOpen(tip);
+        openMenuAt([{ label: "Paste" }], event());
+        expect(tip.close).toHaveBeenCalled();
+    });
+
+    it("leaves the focus to whoever took the keyboard from a web page for it", async () => {
+        const giveBack = vi.fn();
+        onMenuAtOpening(() => giveBack);
+        const behind = document.body.appendChild(document.createElement("input"));
+        behind.focus();
+        openMenuAt([{ label: "Paste" }], event());
+        behind.blur();
+        const refocus = vi.spyOn(behind, "focus");
+        closeMenuAt();
+        await Promise.resolve();
+        expect(giveBack).toHaveBeenCalledTimes(1);
+        expect(refocus).not.toHaveBeenCalled();
+        onMenuAtOpening(null);
+    });
 
     it("stops the event, shows the rows, and hangs the menu downward from the pointer", () => {
         const ev = event();
