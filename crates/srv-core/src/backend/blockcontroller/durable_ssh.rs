@@ -246,13 +246,6 @@ pub struct DurableSshController {
     inner: Mutex<Inner>,
 }
 
-/// Why the helper was not installed: `refused` by the person or a setting (asking again changes nothing), or the
-/// install itself failed.
-struct InstallFailed {
-    refused: bool,
-    why: String,
-}
-
 /// Restarts a pane through `resync_controller`, which then picks the plain
 /// shell controller because [`wants`] has turned false. Built by
 /// `resync_controller` itself, which holds everything a restart needs.
@@ -780,32 +773,11 @@ impl Run {
                     if !attached && code == Some(EXIT_COMMAND_NOT_FOUND) {
                         // No helper on the host (yet): install it once, then attach again. One
                         // that still isn't there after installing it failed the same way.
-                        let failed = if installed_once {
-                            InstallFailed { refused: false, why: format!("it still isn't runnable after installing it ({})", helper_path()) }
-                        } else {
-                            installed_once = true;
-                            match self.install_helper().await {
-                                Ok(()) => continue,
-                                Err(failed) => failed,
-                            }
-                        };
-                        // A pane that had a session keeps it: the upgrade left the helper out, not the session.
-                        if !ever_attached && self.read_offset() == 0 {
-                            return self.finish_missing(failed.why, input_rx, leave_rx, stopped).await;
-                        }
-                        let why = failed.why;
-                        if failed.refused {
-                            let line = format!("The session on {} is kept, but AgentMux's helper isn't installed there: {why}. Press to try again.", self.conn);
-                            return self.wait_for_user(&line, &mut leave_rx, stopped).await;
-                        }
-                        installed_once = false;
-                        if !noted_drop {
-                            self.note(&format!(
-                                "AgentMux's helper couldn't be installed on {}: {why}. The session there is kept; trying again…",
-                                self.conn
-                            ))
-                            .await;
-                            noted_drop = true;
+                        match self.helper_missing(&mut installed_once, ever_attached, &mut noted_drop).await {
+                            None => continue,
+                            Some(Missing::Plain(why)) => return self.finish_missing(why, input_rx, leave_rx, stopped).await,
+                            Some(Missing::WaitForUser(line)) => return self.wait_for_user(&line, &mut leave_rx, stopped).await,
+                            Some(Missing::Retry) => {}
                         }
                     }
                     // A refused login (the user cancelled a password, a key
@@ -1053,9 +1025,7 @@ impl Run {
         let mut buf = vec![0u8; 64 * 1024];
         let mut attached = false;
         let mut ended_here = false;
-        // The first line of what was not the helper's protocol, to show as the reason.
-        let mut unreadable: Option<String> = None;
-        let mut output_ended = false;
+        let (mut output_ended, mut unreadable) = (false, None::<String>);
         let mut last_heard = tokio::time::Instant::now();
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1070,16 +1040,7 @@ impl Run {
                         Ok(n) => n,
                     };
                     last_heard = tokio::time::Instant::now();
-                    let Ok(frames) = decoder.push(&buf[..n]) else {
-                        if !attached {
-                            unreadable = String::from_utf8_lossy(&buf[..n])
-                                .lines()
-                                .map(str::trim)
-                                .find(|l| !l.is_empty())
-                                .map(|l| l.chars().take(200).collect());
-                        }
-                        break None;
-                    };
+                    let Some(frames) = frames_of(&mut decoder, &buf[..n], attached, &mut unreadable) else { break None };
                     let mut exited: Option<i32> = None;
                     let mut store_failed = false;
                     for frame in frames {
@@ -1227,10 +1188,7 @@ impl Run {
             }
         };
         let code = status.and_then(|s| s.code());
-        let mut stderr = stderr_task.await.unwrap_or_default();
-        if let Some(line) = unreadable {
-            stderr = format!("{}\nthe host printed {line:?} instead of the helper answering", stderr.trim_end());
-        }
+        let stderr = with_host_line(stderr_task.await.unwrap_or_default(), unreadable);
         Ended::Dropped {
             code,
             attached,
@@ -1472,6 +1430,10 @@ pub(super) fn save_block_meta(
         );
     }
 }
+
+#[path = "durable_ssh_install.rs"]
+mod install;
+use install::{frames_of, with_host_line, InstallFailed, Missing};
 
 #[cfg(test)]
 #[path = "durable_ssh_tests.rs"]

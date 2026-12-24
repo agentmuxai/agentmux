@@ -102,6 +102,8 @@ export class TermWrap {
     private catchingUp = false;
     /** Set from a parser recovery until the stored output has been read back: the saved screen is not overwritten. */
     private cacheStale = false;
+    /** After a reconnect or dropped events, what was written meanwhile is fetched: a quiet terminal gets no later chunk to show the gap. */
+    private readonly stopFollowingResync = onResync(() => void this.catchUp());
     hasResized: boolean;
     // Live-resize state (handleResizeLive, term-resize-policy.ts): the column
     // refit throttle for a long buffer, the pending PTY size message, and the
@@ -411,10 +413,6 @@ export class TermWrap {
             this.loaded = true;
         }
 
-        // After a reconnect or dropped events, what was written meanwhile is fetched: a quiet terminal gets no later
-        // chunk to show the gap.
-        this.toDispose.push({ dispose: onResync(() => void this.catchUp()) });
-
         // NOW tell the backend to start/resync the shell controller.
         // At this point we are fully subscribed, sized, and ready to receive data.
         this.sendTermSize();
@@ -544,6 +542,7 @@ export class TermWrap {
     // ── Phase 3: RUNNING ───────────────────────────────────────────────
 
     dispose() {
+        this.stopFollowingResync();
         if (this.ptySizeTimer != null) this.flushPtySize();
         this.refitColsThrottled?.cancel?.();
         liveRefits.cancel(this);
