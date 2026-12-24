@@ -796,6 +796,10 @@ impl RunLedger {
         for run in stale {
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
+                // It had started and said no cost: with a retry to follow, its cap counts toward the day.
+                if run.state == state::RUNNING {
+                    let _ = self.store.job_run_add_links(&run.id, &json!({ "cut_by_restart": true }));
+                }
                 // A crash is the infrastructure's failure, which is what a job's retries are for.
                 self.maybe_retry(&run.id);
                 jobs.insert(run.job_id);

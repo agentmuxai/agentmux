@@ -88,18 +88,21 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// The runs started at or after `since_ms` that a timeout or the job's next run stopped and that have not said what
-    /// they cost: each may have spent up to its per-run cap. A turn a run only joined is not its to count, and a run on
-    /// another machine spends there.
+    /// The runs started at or after `since_ms` that were cut off before saying what they cost, so each may have spent up
+    /// to its per-run cap: stopped by a timeout or the job's next run, or cut by a restart and retried. A turn a run only
+    /// joined is not its to count, and a run on another machine spends there.
     pub fn job_runs_stopped_unpriced_since(&self, since_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id FROM db_job_runs
-              WHERE started_at_ms >= ?1 AND collapsed_into = '' AND state = 'finished' AND reason IN (?2, ?3)
+              WHERE started_at_ms >= ?1 AND collapsed_into = '' AND state = 'finished'
                 AND cost_known = 0 AND cost_usd = 0 AND cost_partial = 0
-                AND json_extract(links, '$.run_on') IS NULL",
+                AND json_extract(links, '$.run_on') IS NULL
+                AND (reason IN (?2, ?3) OR (infra = ?4 AND json_extract(links, '$.cut_by_restart') IS NOT NULL
+                     AND json_extract(links, '$.retried_by') IS NOT NULL))",
         )?;
-        let rows = stmt.query_map(params![since_ms, reason::TIMEOUT, reason::OVERLAP], |r| r.get(0))?;
+        let cut = params![since_ms, reason::TIMEOUT, reason::OVERLAP, infra::INTERRUPTED];
+        let rows = stmt.query_map(cut, |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
 

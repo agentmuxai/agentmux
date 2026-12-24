@@ -105,6 +105,16 @@ async fn a_stopped_run_on_another_machine_holds_no_cap_here() {
     assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "nothing was spent here");
 }
 
+/// A run a restart cut said no cost. With a retry to follow it counts its cap, or each attempt would get a fresh one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cut_by_a_restart_counts_its_cap_when_it_is_retried() {
+    let rig = rig();
+    let job = make(&rig, "j-cut", 4.0, 6.0, |j| j.policy.retries = 1);
+    rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert_eq!(rig.ledger.recover_after_restart(), 1);
+    assert_eq!(rig.ledger.over_cap_today(&job), Some("job_cap"), "$4 may have gone: the retry's $4 passes $6");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_the_days_room_cannot_hold_is_a_collapsed_job_cap_skip_with_one_alert() {
     let rig = rig();
