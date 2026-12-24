@@ -3,6 +3,7 @@ import type { ForkLine } from "./ForkLine";
 import type { HeldLine } from "./HeldLine";
 import type { HistoryLine } from "./HistoryLine";
 import type { JoinAsk } from "./JoinAsk";
+import type { LetBackLine } from "./LetBackLine";
 import type { MachineLine } from "./MachineLine";
 import type { OnlyHereLine } from "./OnlyHereLine";
 import type { RestoredLine } from "./RestoredLine";
@@ -11,4 +12,4 @@ import type { SyncLine } from "./SyncLine";
 /**
  * How a Vault is shared with the person's other machines on the network.
  */
-export type VaultSharing = { tier: string, role: string, from: string, held?: HeldLine, restored?: RestoredLine, forks?: Array<ForkLine>, history?: Array<HistoryLine>, joins: Array<JoinAsk>, machines: Array<MachineLine>, removed: boolean, rejoining: boolean, sync?: SyncLine, only_here?: Array<OnlyHereLine>, };
+export type VaultSharing = { tier: string, role: string, from: string, held?: HeldLine, restored?: RestoredLine, forks?: Array<ForkLine>, let_back?: Array<LetBackLine>, history?: Array<HistoryLine>, joins: Array<JoinAsk>, machines: Array<MachineLine>, removed: boolean, rejoining: boolean, sync?: SyncLine, only_here?: Array<OnlyHereLine>, };

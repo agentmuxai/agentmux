@@ -67,6 +67,7 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
         ("db_vault_rejoin", "collection"),
         ("db_vault_rejoin_short", "collection"),
         ("db_vault_sync_kept", "collection"),
+        ("db_vault_sync_let_back", "collection"),
     ] {
         conn.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![collection])?;
     }

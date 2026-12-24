@@ -3623,6 +3623,8 @@
     "vault.sharing.historyClockHere": "A change from this computer was refused, dated in the future, {{when}}. Check its date and time.",
     "vault.sharing.historyKept": "{{machine}} was kept after its removal didn't go through, {{when}}",
     "vault.sharing.historyLeftOut": "{{machine}} is not in this Vault: the change that let it in didn't go through",
+    "vault.sharing.historyLetBack": "{{machine}} was let back in on {{by}}, after you removed it here, {{when}}",
+    "vault.sharing.letBack": "{{machine}} was let back in on {{by}}, after you removed it here.",
     "vault.sharing.removedHere": "This computer was removed from {{name}}. It keeps what it had and receives nothing new.",
     "vault.sharing.rejoinButton": "Ask to join again",
     "vault.sharing.rejoinAsked": "Asked to join {{name}} again. Someone has to allow it on one of your other computers that is in it.",
