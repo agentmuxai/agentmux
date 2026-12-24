@@ -1310,13 +1310,18 @@ function inOrder(v: unknown): unknown {
 export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
-    // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
-    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    // Triggers are edited like the graph, so a trigger-only edit is a change. Operational state and authorship metadata
+    // are left out, the same trigger fields srv's revision leaves out; a not-yet-saved trigger carries a client-only id
+    // the stored copy cannot match.
     const triggers = (d.triggers ?? []).map((trigger) => ({
         ...trigger,
         id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
         enabled: undefined,
         paused_reason: undefined,
+        owner: undefined,
+        created_by: undefined,
+        created_by_uid: undefined,
+        last_written_by: undefined,
     }));
     return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }

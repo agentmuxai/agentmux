@@ -158,6 +158,43 @@ describe("a drone saved by someone else while it is open", () => {
         expect(model.draftAtom().name).toBe("Mine, renamed");
         expect(model.changedAtom()).toMatchObject({ by: "opaz", reloaded: false });
     });
+
+    it("saves again, unasked, when an agent re-saved the same trigger", async () => {
+        model.dispose();
+        const trigger = {
+            id: "t1",
+            kind: "cron",
+            owner: "operator",
+            created_by: "operator",
+            created_by_uid: "",
+            last_written_by: "operator",
+        } as never;
+        stored = { def: { ...drone("Mine"), triggers: [trigger] }, revision: "r1", by: "operator" };
+        rpc.state.mockImplementation(async () => ({ revision: stored.revision, saved_by: stored.by, saved_at: 1 }));
+        rpc.get.mockImplementation(async () => stored.def);
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-changed: saved since it was read"));
+        rpc.upsert.mockImplementation(async (d: DroneDefinition) => {
+            stored = { def: d, revision: "r-mine", by: "operator" };
+            return d;
+        });
+        model = new DroneViewModel({ blockId: "drone-changed-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+        await model.openDrone("d1");
+        await flush();
+        model.setName("Mine, renamed");
+        // An agent sent the same trigger again: new updated_at and last_written_by, same author-written definition.
+        stored = {
+            def: {
+                ...stored.def,
+                updated_at: 2,
+                triggers: [{ ...(stored.def.triggers![0] as unknown as Record<string, unknown>), last_written_by: "agent:opaz" }] as never,
+            },
+            revision: "r2",
+            by: "agent:opaz",
+        };
+        expect(await model.save()).toBe("d1");
+        expect(rpc.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine, renamed", updated_at: 2 }));
+        expect(model.changedAtom()).toBeNull();
+    });
 });
 
 describe("what counts as an edit", () => {
@@ -168,6 +205,12 @@ describe("what counts as an edit", () => {
         b.graph.nodes = b.graph.nodes.map((n) => ({ type: "", selected: true, measured: { width: 10 }, position: n.position, id: n.id, data: n.data })) as never;
         b.viewport = { x: 50, y: 50, zoom: 2 };
         expect(droneContent(b)).toBe(droneContent(a));
+    });
+
+    it("is the same whoever owns or last wrote a trigger, as srv's revision has it", () => {
+        const withTrigger = (who: string) =>
+            ({ ...drone("Mine"), triggers: [{ id: "t1", kind: "cron", owner: who, created_by: who, created_by_uid: who, last_written_by: who }] }) as unknown as DroneDefinition;
+        expect(droneContent(withTrigger("agent:opaz"))).toBe(droneContent(withTrigger("operator")));
     });
 
     it("moves with a name, a node's place or its fields, and with a node added", () => {
