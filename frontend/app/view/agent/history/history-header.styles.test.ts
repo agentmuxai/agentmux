@@ -24,4 +24,19 @@ describe("the history header", () => {
         expect(meta).toContain("color: var(--secondary-text-color);");
         expect(meta).not.toContain("rgba(");
     });
+
+    it("lets the session select shrink to a narrow or zoomed pane", () => {
+        const select = rule(read("./history-navigator.scss"), "select");
+        expect(select).toContain("max-width: min(28em, 100%);");
+        expect(select).toContain("min-width: 0;");
+    });
+});
+
+describe("the jump mark on a human's message", () => {
+    it("lines the warning ring with the message box's own text colour, which contrasts with its fill in every theme", () => {
+        const mark = rule(read("../styles/_human-turn.scss"), ".agent-document-row.agent-jump-target:has(.agent-user-message)::after");
+        expect(mark).toContain("box-shadow:");
+        expect(mark).toContain("inset 0 0 0 2px var(--warning-color)");
+        expect(mark).toContain("inset 0 0 0 4px var(--human-turn-fg)");
+    });
 });
