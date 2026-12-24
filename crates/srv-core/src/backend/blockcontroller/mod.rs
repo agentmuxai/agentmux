@@ -42,6 +42,8 @@ pub mod persistent;
 pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
+mod queued_from;
+pub use queued_from::drop_queued_from;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;

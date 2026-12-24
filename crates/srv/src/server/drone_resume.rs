@@ -58,14 +58,14 @@ pub(crate) async fn resume_runs(state: &AppState, ledger: Option<&Arc<RunLedger>
                     }
                 };
                 // What the graph this run goes on with reads, before it is moved (the saved drone may no longer read it).
-                let graph_reads_vault = !crate::server::drone_agent::tree_entries(state, &graph).is_empty();
+                let mut facts = crate::server::drone_handlers::GraphFacts::of(state, &graph);
                 let capacity = ledger.map(|l| l.agent_capacity());
                 match resume_drone_with_capacity(graph, checkpoint, persist, replay, capacity).await {
                     Ok(handle) => {
                         let ledger_run = ledger.and_then(|l| l.open_run_of_drone(&run.id).map(|id| (l.clone(), id)));
                         tracing::info!(run_id = %run.id, drone_id = %run.drone_id, step, "drone: taking a run up again after the restart");
-                        let reads_vault = graph_reads_vault || crate::server::chat_drones::saved_reads_vault(state, &run.drone_id);
-                        crate::server::drone_handlers::spawn_run_drain(state, handle, run.drone_id.clone(), run.started_at, ledger_run, reads_vault, None);
+                        facts.reads_vault |= crate::server::chat_drones::saved_reads_vault(state, &run.drone_id);
+                        crate::server::drone_handlers::spawn_run_drain(state, handle, run.drone_id.clone(), run.started_at, ledger_run, facts, None);
                         resumed.insert(run.id);
                     }
                     Err(e) => tracing::warn!(run_id = %run.id, error = %e, "drone: a run could not be taken up again"),

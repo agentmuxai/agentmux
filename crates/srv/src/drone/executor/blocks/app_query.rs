@@ -563,12 +563,15 @@ fn run_row(
     aliases: &HashMap<String, String>,
 ) -> Value {
     let source = crate::server::app_api::runs::source_of(r);
-    let result = match r.state.as_str() {
-        "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
-        "scheduled" | "running" => "running",
-        "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
-        "finished" => "done",
-        _ => r.state.as_str(),
+    let result = match crate::server::app_api::runs::ended_pending(r) {
+        Some(ended) => ended,
+        None => match r.state.as_str() {
+            "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
+            "scheduled" | "running" => "running",
+            "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
+            "finished" => "done",
+            _ => r.state.as_str(),
+        },
     };
     let (drone_id, drone) = run_drone(r, jobs, triggers, aliases);
     let drone_run_id = r.links.get("drone_run_id").and_then(Value::as_str).filter(|s| !s.is_empty());
