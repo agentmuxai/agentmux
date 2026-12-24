@@ -264,6 +264,9 @@ fn lookup_first(state: &AppState, space: &Space) -> WebReturnType {
                 answer["shared"] = serde_json::json!(true);
                 answer["agent"] = serde_json::json!(agent);
             }
+            if found.extra_site {
+                answer["extra_site"] = serde_json::json!(true);
+            }
             WebReturnType::success(answer)
         }
         Ok(None) => WebReturnType::success(serde_json::json!({ "found": false })),

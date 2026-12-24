@@ -603,9 +603,16 @@ pub fn refused_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<
 /// [`refused`] for the login `id` that was just given as a first use, which names no realm yet.
 pub fn refused_by_id(store: &Store, id: &str, origin: &str) -> Result<(), String> {
     match store.vault_get(id).map_err(|e| e.to_string())? {
-        Some(row) if row.kind == "login" => refused_row(store, &row, origin),
+        // One of its other sites turning it down says nothing about its own, so it stays offered.
+        Some(row) if row.kind == "login" && !other_site(&row, origin) => refused_row(store, &row, origin),
         _ => Ok(()),
     }
+}
+
+/// Whether `origin` is one of the login's other sites ([`ALSO`]) and not its own.
+fn other_site(row: &VaultRow, origin: &str) -> bool {
+    let f = fields_of(row);
+    !same_site(f.get(SITE).map(String::as_str).unwrap_or(""), origin) && also_of(&f).iter().any(|o| same_site(o, origin))
 }
 
 fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String> {

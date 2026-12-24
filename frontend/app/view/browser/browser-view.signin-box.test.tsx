@@ -67,6 +67,7 @@ const ASK = {
     is_proxy: false,
     masked_username: "us***",
     first_use: false,
+    extra_site: false,
 };
 
 const challenge = (request_id: string) => ({

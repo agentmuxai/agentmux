@@ -129,6 +129,8 @@ pub(crate) struct First {
     pub username: String,
     /// The agent it is shared with, as the person reads it, when it reaches the pane by a share.
     pub agent: Option<String>,
+    /// The prompt's site is one of the login's other sites.
+    pub extra_site: bool,
 }
 
 /// The fallback login for `space`, if the first-use rules (see [`prompt_match`]) leave exactly one.
@@ -139,7 +141,7 @@ pub(crate) fn lookup_first(state: &AppState, space: &Space) -> Result<Option<Fir
         Ok(m) if m.first && !turned_off(state, space, &m.row.id) => {
             // The question is asked: the `Fill` that follows may take this login, once, and nothing else.
             super::prompt_realm::offer(space, &m.row.id);
-            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() })
+            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten(), extra_site: m.extra_site })
         }
         _ => None,
     })

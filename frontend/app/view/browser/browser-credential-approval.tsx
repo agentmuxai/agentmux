@@ -18,6 +18,7 @@ type Ask = {
     is_proxy: boolean;
     masked_username: string;
     first_use: boolean;
+    extra_site: boolean;
 };
 
 function readAsk(value: unknown): Ask | null {
@@ -32,6 +33,7 @@ function readAsk(value: unknown): Ask | null {
         is_proxy: v.is_proxy === true,
         masked_username: typeof v.masked_username === "string" ? v.masked_username : "",
         first_use: v.first_use === true,
+        extra_site: v.extra_site === true,
     };
 }
 
@@ -90,6 +92,7 @@ export function BrowserCredentialApproval(props: { blockId: string }): JSX.Eleme
                             isProxy: ask.is_proxy,
                             maskedUsername: ask.masked_username,
                             firstUse: ask.first_use,
+                            extraSite: ask.extra_site,
                         });
                         return (
                             <ConfirmPanel

@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => {
         is_proxy: false,
         masked_username: "al***",
         first_use: false,
+        extra_site: false,
     };
     const listeners = new Map<string, (payload: unknown) => void>();
     return { decide, row, listeners, pending: vi.fn(() => Promise.resolve([row])) };
