@@ -359,6 +359,14 @@ impl Store {
         Ok(conn.execute("UPDATE db_work_done_cards SET waiting = 0 WHERE work_id = ?1 AND waiting = 1", params![work_id])? > 0)
     }
 
+    /// A task accepted or reopened (`moved`) waits for no check: a check turning true must not close what a person reopened.
+    pub(crate) fn work_done_wait_over<T>(&self, work_id: &str, moved: Option<T>) -> Result<Option<T>, StoreError> {
+        if moved.is_some() {
+            self.work_done_end_wait(work_id)?;
+        }
+        Ok(moved)
+    }
+
     /// The ids of the points somebody marked `failed`, and of checked points whose check fails.
     pub fn work_done_failed(&self, work_id: &str) -> Result<Vec<i64>, StoreError> {
         let points = self.work_done_points(work_id)?;

@@ -1230,7 +1230,8 @@ impl Store {
 
     /// The operator accepts a handed-in task.
     pub fn work_accept(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(work_id, &[work_state::REVIEW], work_state::DONE, "claim_expires = NULL", &[], now_ms)
+        let moved = self.work_move(work_id, &[work_state::REVIEW], work_state::DONE, "claim_expires = NULL", &[], now_ms)?;
+        self.work_done_wait_over(work_id, moved)
     }
 
     /// The operator sends a handed-in task back to its holder, who still
@@ -1335,7 +1336,8 @@ impl Store {
 
     /// Take back an agent's acceptance: Done to Review again.
     pub fn work_reopen(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(work_id, &[work_state::DONE], work_state::REVIEW, "", &[], now_ms)
+        let moved = self.work_move(work_id, &[work_state::DONE], work_state::REVIEW, "", &[], now_ms)?;
+        self.work_done_wait_over(work_id, moved)
     }
 
     /// The operator tries a failed task again: it waits, with its attempts

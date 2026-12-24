@@ -4,6 +4,7 @@
 //! The server side of a card's "done means" points (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5, §6): filing them, what a
 //! hand-in comes to, the rounds of going back, and the wait in Review for a check to turn true.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_done::{Answer, Judged, MAX_ROUNDS};
-use crate::backend::storage::work_done_rules::{parse_points, points_named, PointKind};
+use crate::backend::storage::work_done_rules::{parse_points, points_named, words, PointKind};
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 
 use super::work_tasks::{clean, record};
@@ -124,14 +125,34 @@ pub(crate) fn count_round(state: &AppState, t: &BoardTask, (actor, actor_kind): 
     Ok(Some(json!({ "ok": true, "held": true, "why": why })))
 }
 
-/// Send a task in Review back to its holder because AgentMux itself found a point not met.
-fn send_back_for_checks(state: &AppState, t: &BoardTask, reason: &str, now: i64) -> Result<(), String> {
+/// Whether the agent holding `item` runs in another AgentMux on this computer.
+fn held_elsewhere(item: &WorkItem, shared: Option<&Path>) -> bool {
+    let Some(shared) = shared else { return false };
+    let own = crate::backend::reactive::registry::local_channel_id();
+    crate::backend::reactive::registry::list_all_shared(shared).iter().any(|e| {
+        let theirs = if item.claimed_by_uid.is_empty() {
+            !item.claimed_by.is_empty() && e.agent_id == item.claimed_by
+        } else {
+            e.uid == item.claimed_by_uid
+        };
+        theirs && e.channel != own && e.srv_alive()
+    })
+}
+
+/// The points among `ids` as "point N (words)".
+fn named(store: &Store, work_id: &str, ids: &[i64]) -> Result<String, String> {
+    let points = store.work_done_points(work_id).map_err(|e| e.to_string())?;
+    let named = points.iter().enumerate().filter(|(_, p)| ids.contains(&p.id)).map(|(i, p)| format!("point {} ({})", i + 1, words(p)));
+    Ok(named.collect::<Vec<_>>().join(", "))
+}
+
+/// Send a task in Review back to its holder because AgentMux itself found a point not met. `here`: the holder runs in
+/// this AgentMux.
+fn send_back_for_checks(state: &AppState, t: &BoardTask, reason: &str, here: bool, now: i64) -> Result<(), String> {
     if count_round(state, t, (AGENTMUX, "system"), reason, now)?.is_some() {
         return Ok(());
     }
     let store = &state.work_store;
-    let regs = state.reactive_handler.list_agents();
-    let here = super::app_api::kanban::holder_of(&regs, &t.item).is_some();
     let moved = if here {
         store.work_send_back(&t.item.id, now, super::app_api::kanban::LEASE_MS)
     } else {
@@ -154,13 +175,23 @@ fn send_back_for_checks(state: &AppState, t: &BoardTask, reason: &str, now: i64)
 
 /// Look at one card waiting on a check: close it when the check turns true, send it back when its checks fail, and tell the
 /// holder once when its pull request closed unmerged.
-fn settle(state: &AppState, work_id: &str, now: i64) -> Result<bool, String> {
+///
+/// Every AgentMux sharing this store looks. A send-back is for the one that has the holder, or for any of them when the
+/// holder runs in none.
+fn settle(state: &AppState, work_id: &str, shared: Option<&Path>, now: i64) -> Result<bool, String> {
     let store = &state.work_store;
     let Some(t) = store.work_board_get(work_id).map_err(|e| e.to_string())? else { return Ok(false) };
     let failed = store.work_done_failed(work_id).map_err(|e| e.to_string())?;
     let unmet = store.work_done_unmet(work_id).map_err(|e| e.to_string())?;
+    let regs = state.reactive_handler.list_agents();
+    let here = super::app_api::kanban::holder_of(&regs, &t.item).is_some_and(super::app_api::kanban::alive);
     if !failed.is_empty() {
-        send_back_for_checks(state, &t, &format!("{} not met: the checks fail or a reviewer failed it", unmet.join(", ")), now)?;
+        // Whoever ends the wait is the one that sends it back, so a round is counted once.
+        if (!here && held_elsewhere(&t.item, shared)) || !store.work_done_end_wait(work_id).map_err(|e| e.to_string())? {
+            return Ok(false);
+        }
+        let reason = format!("{} not met: the checks fail or a reviewer failed it", named(store, work_id, &failed)?);
+        send_back_for_checks(state, &t, &reason, here, now)?;
         return Ok(true);
     }
     if unmet.is_empty() {
@@ -178,7 +209,7 @@ fn settle(state: &AppState, work_id: &str, now: i64) -> Result<bool, String> {
     }
     let closed = t.card.prs.iter().filter(|p| p.may_close() && p.state == "closed").map(|p| format!("{}#{}", p.repo, p.number)).collect::<Vec<_>>();
     let open = t.card.prs.iter().any(|p| p.may_close() && p.state == "open");
-    if !open && !closed.is_empty() && store.work_done_tell_closed(work_id, &closed.join(",")).map_err(|e| e.to_string())? {
+    if here && !open && !closed.is_empty() && store.work_done_tell_closed(work_id, &closed.join(",")).map_err(|e| e.to_string())? {
         let note = format!(
             "Task {} waits on a pull request that closed without merging ({}). If the work landed in another one, link it (Tasks update, links.pr); else release the task.",
             t.card.name(),
@@ -191,10 +222,15 @@ fn settle(state: &AppState, work_id: &str, now: i64) -> Result<bool, String> {
 
 /// Every card waiting on a check. True when one moved.
 pub(crate) fn settle_all(state: &AppState, now: i64) -> bool {
+    settle_all_beside(state, crate::registry::resolve_shared_reactive_dir().as_deref(), now)
+}
+
+/// [`settle_all`], reading `shared` for the agents of the other AgentMux on this computer.
+fn settle_all_beside(state: &AppState, shared: Option<&Path>, now: i64) -> bool {
     let ids = state.work_store.work_done_waiting().unwrap_or_default();
     let mut changed = false;
     for id in ids {
-        match settle(state, &id, now) {
+        match settle(state, &id, shared, now) {
             Ok(moved) => changed |= moved,
             Err(e) => tracing::warn!(task = %id, error = %e, "kanban: a task waiting on a check was not settled"),
         }

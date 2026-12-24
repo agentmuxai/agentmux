@@ -184,3 +184,122 @@ async fn an_agent_says_why_it_accepts_past_an_unmet_point() {
     let said = app.1.work_store.work_events(&t.item.id, 50).unwrap();
     assert!(said.iter().any(|e| e.kind == "accepted" && e.body.contains("point 1 (a) not met. checked by hand")), "{said:?}");
 }
+
+fn mark_failed(state: &AppState, num: i64) -> Result<(), String> {
+    let body = json!({"task": num.to_string(), "gate": "done-1", "state": "failed", "note": "no"});
+    let graph = |_: &crate::backend::storage::work_boards::Board| json!({});
+    crate::server::app_api::factory_gates::gate_mark(&state.work_store, &graph, ("", "rev"), &body, 9000).map(|_| ())
+}
+
+#[tokio::test]
+async fn a_point_is_not_marked_failed_on_a_task_nobody_has() {
+    let app = app();
+    let (s, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "done_when": ["a"]})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = task(&app.1, 1).item.id;
+    for state in ["open", "held"] {
+        assert_eq!(task(&app.1, 1).item.state, state);
+        let refused = mark_failed(&app.1, 1).unwrap_err();
+        assert!(refused.contains("claimed or in Review"), "{refused}");
+        assert!(app.1.work_store.work_done_failed(&id).unwrap().is_empty(), "no mark is left to block whoever claims it");
+        app.1.work_store.work_hold(&id, 9000).unwrap();
+    }
+}
+
+/// A task waiting in Review for its pull request, whose first point has a failed mark.
+async fn waiting_with_a_failed_point(app: &(axum::Router, AppState)) -> (i64, String) {
+    let (num, attempt) = claimed(app, json!(["a", {"check": "merged"}])).await;
+    pull_request(&app.1, num, CardPrState::Open);
+    let (s, v) = complete(app, num, attempt, json!([{"point": 1, "evidence": "x"}])).await;
+    assert_eq!((s, v["waiting_for_check"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+    let t = task(&app.1, num);
+    let mark = crate::backend::storage::work_factory_gates::NewMark {
+        board: t.card.board_id.clone(),
+        gate: "done-1".into(),
+        work_id: t.item.id.clone(),
+        state: "failed".into(),
+        by: "rev".into(),
+        ..Default::default()
+    };
+    app.1.work_store.factory_gate_mark(&mark, 8500).unwrap();
+    (num, t.item.id)
+}
+
+/// The holder, registered and running in another AgentMux on this computer.
+fn holder_in_another_agentmux(shared: &std::path::Path, item: &WorkItem) {
+    use crate::backend::reactive::registry::{write_shared_entry_for_test, AgentEntry};
+    write_shared_entry_for_test(
+        shared,
+        &AgentEntry {
+            agent_id: item.claimed_by.clone(),
+            local_url: "http://127.0.0.1:9001".to_string(),
+            block_id: "block-1".to_string(),
+            pid: std::process::id(),
+            updated_at: agentmux_common::time::now_ms() as u64,
+            auth_key: String::new(),
+            channel: "another-channel".to_string(),
+            registration_nonce: 0,
+            jekt_public_key: String::new(),
+            uid: item.claimed_by_uid.clone(),
+            uid_public_key: String::new(),
+            jekt_features: Vec::new(),
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_failed_check_is_left_to_the_agentmux_that_has_the_holder_and_names_only_what_failed() {
+    let app = app();
+    let (num, _) = waiting_with_a_failed_point(&app).await;
+    let (theirs, nobody) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    holder_in_another_agentmux(theirs.path(), &task(&app.1, num).item);
+
+    assert!(!settle_all_beside(&app.1, Some(theirs.path()), 9000), "theirs to send back");
+    let t = task(&app.1, num);
+    let done = t.card.done.unwrap();
+    assert_eq!((t.item.state.as_str(), done.waiting, done.rounds), ("review", true, 0));
+
+    assert!(settle_all_beside(&app.1, Some(nobody.path()), 9100), "it runs nowhere");
+    let t = task(&app.1, num);
+    let done = t.card.done.unwrap();
+    assert_eq!((t.item.state.as_str(), done.rounds), ("open", 1));
+    // The merge point is only waiting: it gets no round and is not called "not met".
+    assert!(done.sent_back.starts_with("point 1: "), "{}", done.sent_back);
+    assert!(!done.sent_back.contains("Pull request"), "{}", done.sent_back);
+}
+
+#[tokio::test]
+async fn whoever_ends_the_wait_is_the_only_one_to_count_the_round() {
+    let app = app();
+    let (num, id) = waiting_with_a_failed_point(&app).await;
+    assert!(app.1.work_store.work_done_end_wait(&id).unwrap(), "the other AgentMux got there first");
+    assert!(!settle(&app.1, &id, None, 9000).unwrap());
+    let t = task(&app.1, num);
+    assert_eq!((t.item.state.as_str(), t.card.done.unwrap().rounds), ("review", 0));
+}
+
+#[tokio::test]
+async fn a_reviewers_failed_mark_takes_a_waiting_card_out_of_the_loop() {
+    let app = app();
+    let (num, attempt) = claimed(&app, json!(["a", {"check": "merged"}])).await;
+    pull_request(&app.1, num, CardPrState::Open);
+    complete(&app, num, attempt, json!([{"point": 1, "evidence": "x"}])).await;
+    assert_eq!(app.1.work_store.work_done_waiting().unwrap().len(), 1);
+    mark_failed(&app.1, num).unwrap();
+    assert!(app.1.work_store.work_done_waiting().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reopened_task_is_not_closed_again_by_its_check() {
+    let app = app();
+    let (num, attempt) = claimed(&app, json!([{"check": "merged"}])).await;
+    pull_request(&app.1, num, CardPrState::Open);
+    complete(&app, num, attempt, json!([])).await;
+    let t = task(&app.1, num);
+    let by = crate::server::app_api::kanban::Decider::operator();
+    crate::server::app_api::kanban::accept_task(&app.1, &t, &by, "", 9000).unwrap();
+    app.1.work_store.work_reopen(&t.item.id, 9100).unwrap().unwrap();
+    pull_request(&app.1, num, CardPrState::Merged);
+    assert!(!settle_all(&app.1, 9200));
+    assert_eq!(task(&app.1, num).item.state, "review");
+}

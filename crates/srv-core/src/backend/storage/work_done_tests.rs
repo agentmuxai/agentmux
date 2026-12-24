@@ -245,3 +245,45 @@ fn points_of_a_task_that_is_gone_are_pruned() {
     assert_eq!(s.work_done_prune().unwrap(), 1);
     assert_eq!(s.work_done_points("t1").unwrap().len(), 1);
 }
+
+#[test]
+fn accepting_and_reopening_each_end_the_wait() {
+    let (s, _d) = store();
+    claimed(&s, "t1");
+    s.work_done_set("t1", &[merged_point()], false).unwrap();
+    pr(&s, "t1", CardPrState::Open);
+    let wait_again = |state: &str| {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_done_cards SET waiting = 1 WHERE work_id = 't1'", []).unwrap();
+        conn.execute("UPDATE db_work_queue SET state = ?1 WHERE id = 't1'", [state]).unwrap();
+    };
+    hand_in_and_review(&s, "t1", &[]);
+    s.work_accept("t1", 9000).unwrap().unwrap();
+    wait_again("review");
+    assert_eq!(s.work_done_waiting().unwrap(), vec!["t1".to_string()]);
+    s.work_accept("t1", 9100).unwrap().unwrap();
+    assert!(!s.work_done_end_wait("t1").unwrap(), "accept ended it");
+    wait_again("done");
+    s.work_reopen("t1", 9200).unwrap().unwrap();
+    assert!(s.work_done_waiting().unwrap().is_empty(), "reopen ended it");
+}
+
+#[test]
+fn a_task_moved_to_another_board_keeps_its_points_and_their_rounds() {
+    let (s, _d) = store();
+    let edit = crate::backend::storage::work_boards::BoardEdit { name: Some("Work".into()), ..Default::default() };
+    s.work_board_create(&edit, "t", 1).unwrap();
+    claimed(&s, "t1");
+    s.work_done_set("t1", &[evidence("a"), evidence("b")], false).unwrap();
+    let ids: Vec<i64> = s.work_done_points("t1").unwrap().iter().map(|p| p.id).collect();
+    s.work_done_round("t1", &ids[1..], "not yet").unwrap();
+    s.work_done_hold("t1", 9000).unwrap().unwrap();
+
+    let moved = s.work_task_move("t1", "work", "x", false, 9100).unwrap();
+    assert_eq!(s.work_done_lines(&moved.id).unwrap(), vec!["1. a".to_string(), "2. b".to_string()]);
+    let done = card_done(&s, &moved.id).unwrap();
+    assert_eq!((done.rounds, done.sent_back.as_str()), (1, "point 2: not yet"));
+    // A new point takes a number no earlier point on this task has had.
+    let points = s.work_done_set(&moved.id, &[evidence("c")], false).unwrap();
+    assert!(!ids.contains(&points[0].id), "{points:?}");
+}
