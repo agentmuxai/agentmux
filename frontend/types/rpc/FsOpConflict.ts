@@ -16,4 +16,8 @@ source_size?: number, dest_size?: number,
 /**
  * Unix millis.
  */
-source_mtime?: number, dest_mtime?: number, };
+source_mtime?: number, dest_mtime?: number, 
+/**
+ * Which of the op's questions this is; `fs.op.resolve` answers it by this number.
+ */
+question: number, };

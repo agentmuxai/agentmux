@@ -32,6 +32,21 @@ async function fetchAutostart(): Promise<AutostartStatus> {
     }
 }
 
+/** Whether the browser lets AgentMux Web notify, and how to ask; null on a host whose launcher does the notifying. */
+export function createHostNotifications() {
+    const host = getApi().systemNotifications;
+    if (typeof host?.state !== "function") return null;
+    const [state, setState] = createSignal(host.state());
+    const request = async () => {
+        const answer = await host.request();
+        setState(answer);
+        return answer;
+    };
+    return { state, request };
+}
+
+export type HostNotifications = ReturnType<typeof createHostNotifications>;
+
 /** The start-at-login switch and the registration read back from the launcher. */
 export function createAutostart() {
     // One property, two switches: this toggle and the tray menu's check item

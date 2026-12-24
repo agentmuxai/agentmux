@@ -353,6 +353,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandSentFilesCleanUpData } from "@/types/rpc/CommandSentFilesCleanUpData";
 import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
 import type { CommandSessionExportData } from "@/types/rpc/CommandSessionExportData";
@@ -497,6 +498,8 @@ import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
 import type { HistoryAgents } from "@/types/rpc/HistoryAgents";
 import type { HistoryAgentsReq } from "@/types/rpc/HistoryAgentsReq";
+import type { HistoryEntryLocation } from "@/types/rpc/HistoryEntryLocation";
+import type { HistoryEntryLocationReq } from "@/types/rpc/HistoryEntryLocationReq";
 import type { HistoryLocateReq } from "@/types/rpc/HistoryLocateReq";
 import type { HistoryLocation } from "@/types/rpc/HistoryLocation";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
@@ -694,6 +697,8 @@ import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
 import type { RunsListRequest } from "@/types/rpc/RunsListRequest";
 import type { RunsListResult } from "@/types/rpc/RunsListResult";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
+import type { SentFilesCleanUpResult } from "@/types/rpc/SentFilesCleanUpResult";
+import type { SentFilesUsage } from "@/types/rpc/SentFilesUsage";
 import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
 import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
 import type { SessionArchiveResult } from "@/types/rpc/SessionArchiveResult";
@@ -1283,6 +1288,14 @@ export const GeneratedApi = {
   AttachmentsCancelCommand(client: RpcClient, data: CommandAttachmentsCancelData, opts?: RpcOpts): Promise<any> {
     return client.rpcCall("attachments.cancel", data, opts);
   },
+  // command "attachments.clean-up-sent-files"
+  AttachmentsCleanUpSentFilesCommand(
+    client: RpcClient,
+    data: CommandSentFilesCleanUpData,
+    opts?: RpcOpts
+  ): Promise<SentFilesCleanUpResult> {
+    return client.rpcCall("attachments.clean-up-sent-files", data, opts);
+  },
   // command "attachments.copy-to-workdir"
   AttachmentsCopyToWorkdirCommand(
     client: RpcClient,
@@ -1306,6 +1319,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AttachmentsIngestResult> {
     return client.rpcCall("attachments.ingest", data, opts);
+  },
+  // command "attachments.sent-files"
+  AttachmentsSentFilesCommand(client: RpcClient, opts?: RpcOpts): Promise<SentFilesUsage> {
+    return client.rpcCall("attachments.sent-files", {}, opts);
   },
   // command "auth.cancel"
   AuthCancelCommand(client: RpcClient, data: CancelProviderAuthReq, opts?: RpcOpts): Promise<AckResp> {
@@ -3627,6 +3644,14 @@ export const GeneratedApi = {
   ): Promise<HistoryAgentSessions> {
     return client.rpcCall("history.agent_sessions", data, opts);
   },
+  // command "history.entry_location"
+  HistoryEntryLocationCommand(
+    client: RpcClient,
+    data: HistoryEntryLocationReq,
+    opts?: RpcOpts
+  ): Promise<HistoryEntryLocation> {
+    return client.rpcCall("history.entry_location", data, opts);
+  },
   // command "audit.query"
   AuditQueryCommand(client: RpcClient, data: AuditQueryReq, opts?: RpcOpts): Promise<AuditQueryResult> {
     return client.rpcCall("audit.query", data, opts);
@@ -4299,5 +4324,13 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<NoticeSetResult> {
     return client.rpcCall("notifications.notice_set", data, opts);
+  },
+  // command "vault.deepseek_key"
+  VaultDeepSeekKeyCommand(
+    client: RpcClient,
+    data: { op: "save" | "decline" | "request"; key?: string; request_id?: string },
+    opts?: RpcOpts
+  ): Promise<import("@/app/view/vault/vault-store").DeepSeekKeyAnswer> {
+    return client.rpcCall("vault.deepseek_key", data, opts);
   },
 };

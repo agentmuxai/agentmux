@@ -255,6 +255,10 @@ fn shared_reads() -> &'static SharedReads {
 /// The stores name an entry the way keyring 2 did (service and user; on Windows
 /// the target `user.service`), so what it stored is found.
 fn credential_store() -> Result<(), String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if stand_in::install() {
+        return Ok(());
+    }
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     if INSTALLED.load(Ordering::Acquire) && !cfg!(target_os = "linux") {
         return Ok(());
@@ -601,17 +605,7 @@ pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::put(dir, &account_key(account_id), secret);
     }
-    let e = entry(account_id)?;
-    // An entry saved by a build macOS doesn't trust for it can't be written
-    // over without consent: replace it, so the new one trusts this build.
-    let written = replace_untrusted(
-        || e.set_password(secret),
-        || delete_untrusted(account_id),
-        untrusted_item,
-        |err| matches!(err, keyring_core::Error::NoEntry),
-    )
-    .map_err(|err| keychain_error("write", &err));
-    shared_reads().after_write(account_id, written)
+    shared_reads().after_write(account_id, writes::put(account_id, secret))
 }
 
 /// Read the secret for `account_id`. Returned wrapped in `Zeroizing` so it
@@ -684,14 +678,7 @@ pub fn delete(account_id: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::delete(dir, &account_key(account_id));
     }
-    let deleted = match entry(account_id)?.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring_core::Error::NoEntry) => Ok(()),
-        // It can't be read, which keyring-core's delete needs; it can be deleted.
-        Err(e) if untrusted_item(&e) => delete_untrusted(account_id).map_err(|e| keychain_error("delete", &e)),
-        Err(e) => Err(keychain_error("delete", &e)),
-    };
-    shared_reads().after_write(account_id, deleted)
+    shared_reads().after_write(account_id, writes::delete(account_id))
 }
 
 fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
@@ -972,10 +959,15 @@ pub mod file {
 }
 
 mod other_channel;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod stand_in;
 pub(crate) use other_channel::read_in_channel;
+mod writes;
 
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod runtime_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1052,11 +1044,12 @@ mod tests {
     /// Against the real login keychain: an `agentmux` entry that trusts no
     /// app (as one saved by an older srv looks to this build) is reported as
     /// NEEDS_CONSENT at once, with no dialog, and a write replaces it with one
-    /// this build can read. `cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
+    /// this build can read. `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "uses the real login keychain"]
     fn needs_consent_live_against_the_login_keychain() {
+        stand_in::only_with_the_real_keychain();
         let id = format!("test-needs-consent-{}", uuid::Uuid::new_v4().simple());
         let account = crate::identity::keychain_names::keychain_account(&id);
         let added = std::process::Command::new("/usr/bin/security")

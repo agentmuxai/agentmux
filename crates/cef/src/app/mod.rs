@@ -272,6 +272,7 @@ wrap_window_delegate! {
         #[cfg(target_os = "macos")]
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&Rect>) {
             let Some((state, label)) = &self.window_registration else { return };
+            let label = &crate::commands::pane_pool::current_label(label);
             crate::browser_panes::bounds::follow_window_resize(state, label);
             // A full-screen window fills the display: that isn't a place to reopen at.
             let (Some(window), Some(b)) = (window, new_bounds) else { return };
@@ -296,6 +297,7 @@ wrap_window_delegate! {
         #[cfg(target_os = "linux")]
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&Rect>) {
             if let (Some((state, label)), Some(window)) = (&self.window_registration, window) {
+                let label = &crate::commands::pane_pool::current_label(label);
                 crate::browser_panes::bounds::window_resized(state, label, window);
                 // The main window's own record, for the next start (`main_window_state`). A
                 // full-screen window fills the display: that isn't a place to reopen at.
@@ -317,7 +319,7 @@ wrap_window_delegate! {
         // WM_ACTIVATE itself (`input_owner::windows`).
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: ::std::os::raw::c_int) {
             if let Some((state, label)) = self.window_registration.as_ref().filter(|_| crate::pane_backend::views()) {
-                crate::input_owner::views::window_activation(state, label, active != 0);
+                crate::input_owner::views::window_activation(state, &crate::commands::pane_pool::current_label(label), active != 0);
             }
         }
 
@@ -339,11 +341,13 @@ wrap_window_delegate! {
             // Linux/macOS — un-register this Window from state.windows.
             // Stale entries would cause subsequent pane creates targeting
             // a destroyed window to silently no-op or worse.
-            if let Some((state, label)) = self.window_registration.as_ref() {
-                state.windows.lock().remove(label);
+            if let Some((state, made_with)) = self.window_registration.as_ref() {
+                let label = &crate::commands::pane_pool::forget_window(&mut state.windows.lock(), made_with);
                 crate::commands::window::close_ask::forget(label);
                 #[cfg(target_os = "linux")]
                 crate::browser_panes::bounds::forget_window(label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
@@ -354,7 +358,9 @@ wrap_window_delegate! {
                 // hit-test resolve a merge onto a window that no longer
                 // exists.
                 #[cfg(target_os = "macos")]
-                crate::commands::tear_off_hook::macos_unregister_window_label(label);
+                for label in [made_with, label] {
+                    crate::commands::tear_off_hook::macos_unregister_window_label(label);
+                }
             }
         }
 
@@ -486,25 +492,14 @@ wrap_browser_view_delegate! {
             } else {
                 RuntimeStyle::ALLOY
             };
-            // OAuth sign-in popup (non-DevTools): a tall, centered, portrait-ish
-            // window suits a sign-in form. NOTE: this Views-delegate path only
-            // sizes an **Alloy/Views-hosted** popup. Under the shipping **Chrome
-            // runtime**, CEF creates and owns the popup window itself and this
-            // `on_popup_browser_view_created` callback does not fire for it, so
-            // the sizing below is currently inert on the shipping build (the
-            // popup comes up at CEF's default size). Sizing the Chrome-runtime
-            // popup needs a different hook (the CEF `on_before_popup`
-            // window_info out-param, not exposed by the current cef-rs wrapper)
-            // — tracked as a follow-up ("circle back on login-window sizing").
-            // The bounds are still computed/passed so the Alloy path (and a
-            // future Chrome-sizing hook) get correct geometry. Linux returns
-            // None from get_monitor_work_area (stub) → default sizing.
+            // A popup of a page (non-DevTools): the place `on_before_popup` found for a sign-in
+            // popup, at the size its page asked for, else a tall, centered window
+            // (`client/popup_size.rs`). This Views-delegate path runs for a pane that is a view
+            // (macOS). For a pane that is a window of its own (Windows) CEF creates the popup's
+            // window itself, at the place given in `on_before_popup`, and this doesn't fire.
+            // Linux returns None from get_monitor_work_area (stub) → default sizing.
             let initial_bounds = if is_devtools == 0 {
-                get_monitor_work_area(0, 0).map(|(wx, wy, ww, wh)| {
-                    let w = (ww as f64 * 0.55).round() as i32;
-                    let h = (wh as f64 * 0.95).round() as i32;
-                    (wx + (ww - w) / 2, wy + (wh - h) / 2, w, h)
-                })
+                crate::client::popup_size::for_views_window(get_monitor_work_area(0, 0))
             } else {
                 None
             };
@@ -512,7 +507,7 @@ wrap_browser_view_delegate! {
                 tracing::info!(
                     target: "oauth-popup",
                     ?initial_bounds,
-                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating tall frameless popup window",
+                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating frameless popup window",
                 );
             }
             let mut window_delegate = AgentMuxWindowDelegate::new(
@@ -1219,7 +1214,7 @@ wrap_browser_process_handler! {
             // Create the client (browser-level callbacks) with state for IPC port injection.
             {
                 let mut client = self.client.borrow_mut();
-                *client = Some(AgentMuxClient::new(
+                *client = Some(AgentMuxClient::for_handler(
                     AgentMuxHandler::new(self.state.clone()),
                     false, // is_browser_pane = false — main browser takes focus normally
                     true,  // drag_capture — OS file drops into panes

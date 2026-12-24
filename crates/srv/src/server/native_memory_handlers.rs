@@ -547,6 +547,16 @@ pub(crate) fn native_memory_write_file(state: &AppState, cmd: CommandNativeMemor
             .map_err(|e| format!("agent:memory:write_file: {e}"))?;
     }
 
+    // "New file": the caller's file list may be out of date, so the disk is
+    // asked here. Also before the version row, and as narrow a window.
+    if cmd.create_only == Some(true) {
+        let current = current_memory_content(id_store, &agent.id, &dir.join(&cmd.filename), &cmd.filename)
+            .map_err(|e| format!("agent:memory:write_file: {e}"))?;
+        if current.is_some() {
+            return Err(format!("agent:memory:write_file: {} already exists; not written", cmd.filename));
+        }
+    }
+
     record_write_history(id_store, &agent.id, &dir, &cmd);
 
     write_memory_file_atomically(&dir, &cmd.filename, &cmd.content, "agent:memory:write_file")?;

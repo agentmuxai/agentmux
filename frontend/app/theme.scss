@@ -36,6 +36,9 @@
     // For window:transparent=false, AppSettingsUpdater overrides this to 1.
     --window-opacity: 0.45;
     --secondary-text-color: rgb(195, 200, 194);
+    // Placeholder text: the muted ink pulled toward the surface as far as AA allows, so a hint is quieter than typed
+    // text. The Omarchy palettes generate their own value near the floor; this default keeps the base theme's muted ink.
+    --placeholder-text-color: var(--secondary-text-color);
     --grey-text-color: #666;
     // Alpha-aware so panes that use `background: var(--main-bg-color)`
     // (and there are 30+ of them across agent / swarm / browser / identity /

@@ -174,7 +174,7 @@ describe("escapeOnEmptyComposer", () => {
     it("does nothing on an idle pane", async () => {
         const model = ready();
         await withCommands(model, async (c) => {
-            c.escapeOnEmptyComposer();
+            expect(c.escapeOnEmptyComposer()).toBe(false);
             expect(hub.controllerInput).not.toHaveBeenCalled();
         });
     });

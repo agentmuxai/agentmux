@@ -13,10 +13,10 @@
 import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
-import { WorkspaceService } from "@/app/store/services";
 import { isSelfRelease } from "./pane-self-release";
-import { paneTearOffOf } from "./pane-tearoff";
+import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
+import { tearOffTabToWindow } from "./tear-off-tab";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd, type Platform } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
@@ -166,10 +166,10 @@ async function handleCrossWindowDragEnd(
 
     if (payload.kind === "tile") {
         // The whole pane goes: every tab of its stack, not only the visible
-        // one (the host's drag session still only needs the visible block).
+        // one, both when it tears off and when another window takes it.
         const tearOff = paneTearOffOf(payload.node);
         if (!tearOff) return;
-        dragPayloadForApi = { blockId: tearOff.blockId };
+        dragPayloadForApi = paneDragPayload(tearOff);
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
@@ -201,7 +201,7 @@ async function handleCrossWindowDragEnd(
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
         } else if (!targetWindow) {
-            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace.oid, activeTabId, cursorPoint.x, cursorPoint.y, sourceWindow, platform);
+            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, sourceWindow, platform);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
         } else {
             await api.cancelCrossDrag(dragId);
@@ -225,7 +225,7 @@ async function performTearOff(
     dragType: "pane" | "tab",
     payload: { blockId?: string; tabId?: string },
     members: string[],
-    sourceWsId: string,
+    source: Workspace,
     sourceTabId: string,
     screenX: number,
     screenY: number,
@@ -233,6 +233,7 @@ async function performTearOff(
     platform: CrossWindowDragPlatform,
 ) {
     const api = getApi();
+    const sourceWsId = source.oid;
     if (dragType === "pane" && payload.blockId) {
         // PANE → chromeless floating window (just the pane: no tab bar, no widget bar): tear-off-pane.ts.
         await tearOffPane({
@@ -246,8 +247,9 @@ async function performTearOff(
     } else if (dragType === "tab" && payload.tabId) {
         if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
         // TAB → full workspace window (unchanged): tab bar + widgets.
-        const newWsId = await WorkspaceService.TearOffTab(payload.tabId, sourceWsId);
-        if (newWsId) await platform.openTabTearOffWindow(api, newWsId, screenX, screenY);
+        await tearOffTabToWindow(payload.tabId, source, (newWsId) =>
+            platform.openTabTearOffWindow(api, newWsId, screenX, screenY)
+        );
     }
 }
 

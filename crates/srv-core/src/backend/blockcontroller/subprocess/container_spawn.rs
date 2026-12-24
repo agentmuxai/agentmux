@@ -214,6 +214,7 @@ impl SubprocessController {
         base_cmd: Vec<String>,
         config: SubprocessSpawnConfig,
     ) -> Result<(), String> {
+        let config = super::one_turn(config);
         // The container path keeps the prompt out of argv on purpose (module
         // doc: a pasted secret must not show in `ps`), so a provider that
         // can only take its prompt as an argument doesn't run here.
@@ -269,7 +270,8 @@ impl SubprocessController {
 
         self.emit_message_accepted(&config);
 
-        let turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);
+        let mut turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);
+        turn.resumed = session_id_hint.filter(|_| config.resume_strategy != "codex-exec" && !config.resume_flag.is_empty());
 
         // Spawn all async work (exec + I/O) into a background task so this
         // function returns synchronously. This is required so the queue-drain

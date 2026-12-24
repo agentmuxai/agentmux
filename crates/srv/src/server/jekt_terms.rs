@@ -158,7 +158,7 @@ pub(super) fn attach_attested(
 
 /// Whether `req` is a message with the person's words behind a sensitive action: on the sender's machine its own terms say so, and
 /// on the receiver's the envelope it opened does (a received message carries no terms).
-fn asks_for_action(req: &InjectionRequest) -> bool {
+pub(super) fn asks_for_action(req: &InjectionRequest) -> bool {
     let Some(delivery) = req.v2.as_ref() else { return false };
     Terms::of(req).action.is_some() || delivery.chain.as_ref().is_some_and(|chain| chain.action.is_some())
 }

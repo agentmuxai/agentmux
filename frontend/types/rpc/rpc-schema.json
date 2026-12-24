@@ -2057,6 +2057,25 @@
     }
   },
   {
+    "command": "attachments.clean-up-sent-files",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandSentFilesCleanUpData",
+    "requestName": "CommandSentFilesCleanUpData",
+    "requestTs": {
+      "imports": [
+        "CommandSentFilesCleanUpData"
+      ],
+      "name": "CommandSentFilesCleanUpData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::attachments::SentFilesCleanUpResult",
+    "responseName": "SentFilesCleanUpResult",
+    "responseTs": {
+      "imports": [
+        "SentFilesCleanUpResult"
+      ],
+      "name": "SentFilesCleanUpResult"
+    }
+  },
+  {
     "command": "attachments.copy-to-workdir",
     "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsCopyToWorkdirData",
     "requestName": "CommandAttachmentsCopyToWorkdirData",
@@ -2111,6 +2130,25 @@
         "AttachmentsIngestResult"
       ],
       "name": "AttachmentsIngestResult"
+    }
+  },
+  {
+    "command": "attachments.sent-files",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::attachments::SentFilesUsage",
+    "responseName": "SentFilesUsage",
+    "responseTs": {
+      "imports": [
+        "SentFilesUsage"
+      ],
+      "name": "SentFilesUsage"
     }
   },
   {
@@ -5718,6 +5756,25 @@
         "HistoryAgents"
       ],
       "name": "HistoryAgents"
+    }
+  },
+  {
+    "command": "history.entry_location",
+    "request": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocationReq",
+    "requestName": "HistoryEntryLocationReq",
+    "requestTs": {
+      "imports": [
+        "HistoryEntryLocationReq"
+      ],
+      "name": "HistoryEntryLocationReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocation",
+    "responseName": "HistoryEntryLocation",
+    "responseTs": {
+      "imports": [
+        "HistoryEntryLocation"
+      ],
+      "name": "HistoryEntryLocation"
     }
   },
   {
@@ -10498,6 +10555,25 @@
         "Bundle"
       ],
       "name": "Bundle"
+    }
+  },
+  {
+    "command": "vault.deepseek_key",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {

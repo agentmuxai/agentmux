@@ -14,10 +14,16 @@ use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
 pub fn parse(path: &Path) -> Result<Parsed, String> {
-    let mut session = blank(Tool::ClaudeCode, path, session_id_of(Tool::ClaudeCode, path));
+    let file = session_id_of(Tool::ClaudeCode, path);
+    let mut session = blank(Tool::ClaudeCode, path, file.clone());
     let stats = for_each_record(path, &mut |record| read(&mut session, &record))?;
     if session.messages.is_empty() {
         return Err(stats.error.unwrap_or_else(|| "no messages in this session file".to_string()));
+    }
+    // A subagent's side talk (`agent-*.jsonl`, kept beside the sessions by older versions) names its parent's
+    // session: under that id it would take the parent conversation's place.
+    if file.starts_with("agent-") && session.session_id != file {
+        session.session_id = format!("{}-{file}", session.session_id);
     }
     Ok(Parsed { sessions: vec![session], warnings: stats.report(path).into_iter().collect() })
 }
@@ -205,6 +211,19 @@ mod tests {
             );
             assert_eq!(trusted_text_of(&line), vec!["my own words".to_string()], "{tag} is the tool's note");
         }
+    }
+
+    #[test]
+    fn a_subagents_file_does_not_take_its_parents_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |text: &str, side: bool| {
+            format!(r#"{{"type":"user","sessionId":"s1","isSidechain":{side},"message":{{"role":"user","content":"{text}"}}}}"#)
+        };
+        std::fs::write(dir.path().join("s1.jsonl"), line("my own words", false)).unwrap();
+        std::fs::write(dir.path().join("agent-9f.jsonl"), line("look for the file", true)).unwrap();
+        let id = |name: &str| parse(&dir.path().join(name)).unwrap().sessions[0].session_id.clone();
+        assert_eq!(id("s1.jsonl"), "s1");
+        assert_eq!(id("agent-9f.jsonl"), "s1-agent-9f");
     }
 
     #[test]

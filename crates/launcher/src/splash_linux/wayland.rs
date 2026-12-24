@@ -41,7 +41,6 @@ use smithay_client_toolkit::reexports::client::{
 
 use super::{
     fade_alpha, min_hold, mark_time, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
-    DISMISS_TIMEOUT,
 };
 
 pub(super) fn run(
@@ -116,7 +115,7 @@ struct SplashState {
 impl SplashState {
     fn should_dismiss(&self) -> bool {
         let elapsed = self.start.elapsed();
-        (self.ready_file.exists() && elapsed >= self.min_hold) || elapsed >= DISMISS_TIMEOUT
+        (self.ready_file.exists() && elapsed >= self.min_hold) || self.stage_list.gave_up(self.start)
     }
 
     /// Paint one frame and request the next frame callback, or set `exit` once

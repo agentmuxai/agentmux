@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { NodeStatusBadge } from "./drone-node-status";
@@ -35,7 +35,7 @@ import {
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { DroneChangedNotice } from "./drone-changed-notice";
+import { DroneChangedNotice, DroneLeaveNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { WhenToRunCard } from "./drone-trigger-card";
@@ -92,6 +92,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                         <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                             <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
                             <DroneChangedNotice model={m} />
+                            <DroneLeaveNotice model={m} />
                             <div class="drone-stage">
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
@@ -147,8 +148,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 <Button
                     class="drone-btn"
                     onClick={() => {
-                        m.newDrone();
-                        focusWhenRendered(() => nameEl, { select: true });
+                        m.newDrone(() => focusWhenRendered(() => nameEl, { select: true }));
                     }}
                 >
                     {t("drone.view.new")}
@@ -1270,20 +1270,21 @@ const VariablesEditor = (p: {
     };
     return (
         <div class="drone-vars">
-            <For each={p.entries}>
+            {/* By index: an edit replaces the row's object, and a row keyed on it would be rebuilt under the caret. */}
+            <Index each={p.entries}>
                 {(entry, i) => (
                     <div class="drone-vars-row">
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.name}
-                            onInput={(e) => update(i(), { name: e.currentTarget.value })}
+                            value={entry().name}
+                            onInput={(e) => update(i, { name: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varName")}
                         />
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.value}
-                            onInput={(e) => update(i(), { value: e.currentTarget.value })}
+                            value={entry().value}
+                            onInput={(e) => update(i, { value: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varValue")}
                         />
@@ -1291,11 +1292,11 @@ const VariablesEditor = (p: {
                             size="sm"
                             label={t("drone.view.removeVar")}
                             class="drone-btn drone-btn--small nodrag"
-                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i()))}
+                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i))}
                         />
                     </div>
                 )}
-            </For>
+            </Index>
             <Button
                 density="compact"
                 class="drone-btn drone-btn--small nodrag"

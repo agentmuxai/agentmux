@@ -9,7 +9,7 @@
  * The calls are the window's own (`agent.move-to-computer`, `agent.bring-back`): the person names the agent, srv acts through its leader.
  */
 
-import { createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -19,6 +19,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
 import { bringBackKind, broughtBackLine, computerChoices, MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "./my-agents-move";
+import { watchMove } from "./my-agents-move-watch";
 import "./AgentPrimitiveModal.scss";
 
 const BRING_BACK_TIMEOUT_MS = 2 * 60 * 1000;
@@ -45,6 +46,13 @@ function createMove(props: AgentMovePanelProps) {
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [done, setDone] = createSignal<string | null>(null);
+    // Where a move that is out stands.
+    const [stands, setStands] = createSignal("");
+    // Only a plain Bring back that srv refused, saying force would do it, offers to force it: not a timeout or a
+    // lost connection, and not the error of the move that stopped.
+    const [backRefused, setBackRefused] = createSignal(false);
+    let unwatch = (): void => {};
+    onCleanup(() => unwatch());
 
     const choices = (): ComputerChoice[] => computerChoices(lanInstancesAtom(), getHostName());
     const choice = (): ComputerChoice | undefined => choices().find((c) => c.host === chosen());
@@ -64,20 +72,32 @@ function createMove(props: AgentMovePanelProps) {
             setBusy(false);
         }
     };
-    const move = (): Promise<void> => {
-        const to = choice();
-        if (!to) return Promise.resolve();
+    const carry = (host: string, label: string, resume: boolean): Promise<void> => {
+        unwatch = watchMove(props.agentId, props.agentName, label, setStands);
         return run(async () => {
-            const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: props.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS });
-            return movedLine(r.answer, to.label);
+            const asked = { agent: props.agentId, host, ...(resume ? { resume: true } : {}) };
+            const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, asked, { timeout: MOVE_TIMEOUT_MS }).finally(unwatch);
+            return movedLine(r.answer, label);
         }, t("agentMove.failed", { name: props.agentName }));
     };
-    const bringBack = (force: boolean): Promise<void> =>
-        run(async () => {
-            const r = await RpcApi.AgentBringBackCommand(TabRpcClient, { agent: props.agentId, force }, { timeout: BRING_BACK_TIMEOUT_MS });
-            return broughtBackLine(r.answer);
+    const move = (): Promise<void> => {
+        const to = choice();
+        return to ? carry(to.host, to.label, false) : Promise.resolve();
+    };
+    const resume = (computer: string): Promise<void> => carry(computer, computer, true);
+    const bringBack = (force: boolean): Promise<void> => {
+        setStands("");
+        return run(async () => {
+            try {
+                const r = await RpcApi.AgentBringBackCommand(TabRpcClient, { agent: props.agentId, force }, { timeout: BRING_BACK_TIMEOUT_MS });
+                return broughtBackLine(r.answer);
+            } catch (e) {
+                if (!force && errorText(e).includes("force: true")) setBackRefused(true);
+                throw e;
+            }
         }, t("agentMove.bringBackFailed", { name: props.agentName }));
-    return { chosen, setChosen, choices, choice, busy, error, done, move, bringBack };
+    };
+    return { chosen, setChosen, choices, choice, busy, error, done, stands, move, resume, bringBack, backRefused };
 }
 type Move = ReturnType<typeof createMove>;
 
@@ -124,6 +144,13 @@ function ChooseComputer(props: { m: Move; agentName: string }): JSX.Element {
     );
 }
 
+/** The computer a stopped move can be resumed to: a hand-over to a computer, not to a file, and not one that arrived. */
+function resumeTo(handover: HandoverSummary | null | undefined): string {
+    if (!handover || bringBackKind(handover.state) !== "handed_over") return "";
+    const to = handover.to.trim();
+    return to === "a file" ? "" : to;
+}
+
 /** What a handed-over or moved agent is, and the way back. */
 function BringBack(props: { m: Move; agentName: string; handover: HandoverSummary }): JSX.Element {
     const { m } = props;
@@ -139,12 +166,86 @@ function BringBack(props: { m: Move; agentName: string; handover: HandoverSummar
             <Show when={kind() === "moved"}>
                 <p class="agent-primitive-modal-global-note">{t("agentMove.forceNote", { computer: computer() })}</p>
             </Show>
-            <Show when={kind() === "handed_over" && m.error()}>
+            <Show when={resumeTo(props.handover)}>
+                {(to) => <p class="agent-primitive-modal-global-note">{t("agentMove.resumeNote", { computer: to() })}</p>}
+            </Show>
+            <Show when={kind() === "handed_over" && m.backRefused()}>
                 <p class="agent-primitive-modal-global-note" data-testid="agent-move-force-note">
                     {t("agentMove.forceNoteHandedOver")}
                 </p>
             </Show>
         </>
+    );
+}
+
+/** The button that moves the agent, or the ones that finish or undo a move. */
+function MoveActions(props: { m: Move; handover?: HandoverSummary | null }): JSX.Element {
+    const { m } = props;
+    return (
+        <Switch>
+            <Match when={props.handover?.state === "moved"}>
+                <Button
+                    tone="danger"
+                    icon="rotate-left"
+                    busy={m.busy()}
+                    disabled={m.busy()}
+                    data-testid="agent-move-bring-back-force"
+                    onClick={() => m.bringBack(true)}
+                >
+                    {t("agentMove.bringBackAnyway")}
+                </Button>
+            </Match>
+            <Match when={props.handover}>
+                <Show when={m.backRefused()}>
+                    <Button
+                        tone="danger"
+                        icon="rotate-left"
+                        busy={m.busy()}
+                        disabled={m.busy()}
+                        data-testid="agent-move-bring-back-force"
+                        onClick={() => m.bringBack(true)}
+                    >
+                        {t("agentMove.bringBackAnyway")}
+                    </Button>
+                </Show>
+                <Button
+                    tone={resumeTo(props.handover) ? undefined : "accent"}
+                    icon="rotate-left"
+                    busy={m.busy()}
+                    disabled={m.busy()}
+                    data-testid="agent-move-bring-back"
+                    onClick={() => m.bringBack(false)}
+                >
+                    {t("agentMove.bringBack")}
+                </Button>
+                <Show when={resumeTo(props.handover)}>
+                    {(to) => (
+                        <Button
+                            tone="accent"
+                            icon="arrow-right-arrow-left"
+                            busy={m.busy()}
+                            disabled={m.busy()}
+                            data-testid="agent-move-resume"
+                            onClick={() => m.resume(to())}
+                        >
+                            {t("agentMove.resume")}
+                        </Button>
+                    )}
+                </Show>
+            </Match>
+            <Match when={true}>
+                <Button
+                    tone="accent"
+                    icon="arrow-right-arrow-left"
+                    busy={m.busy()}
+                    disabled={m.busy() || !m.choice()}
+                    data-testid="agent-move-ask"
+                    onClick={() => m.move()}
+                >
+                    {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
+                </Button>
+            </Match>
+        </Switch>
     );
 }
 
@@ -172,7 +273,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                 </Show>
                 <Show when={m.busy()}>
                     <p class="agent-primitive-modal-global-note" role="status" data-testid="agent-move-busy">
-                        {props.handover ? t("agentMove.bringingBack") : t("agentMove.waiting", { computer: m.choice()?.label ?? "" })}
+                        {m.stands() || t("agentMove.bringingBack")}
                     </p>
                 </Show>
                 <Show when={m.error()}>
@@ -194,56 +295,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                         )}
                     </Show>
                     <Show when={!m.done()}>
-                        <Switch>
-                            <Match when={props.handover?.state === "moved"}>
-                                <Button
-                                    tone="danger"
-                                    icon="rotate-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy()}
-                                    data-testid="agent-move-bring-back-force"
-                                    onClick={() => m.bringBack(true)}
-                                >
-                                    {t("agentMove.bringBackAnyway")}
-                                </Button>
-                            </Match>
-                            <Match when={props.handover}>
-                                <Show when={m.error()}>
-                                    <Button
-                                        tone="danger"
-                                        icon="rotate-left"
-                                        busy={m.busy()}
-                                        disabled={m.busy()}
-                                        data-testid="agent-move-bring-back-force"
-                                        onClick={() => m.bringBack(true)}
-                                    >
-                                        {t("agentMove.bringBackAnyway")}
-                                    </Button>
-                                </Show>
-                                <Button
-                                    tone="accent"
-                                    icon="rotate-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy()}
-                                    data-testid="agent-move-bring-back"
-                                    onClick={() => m.bringBack(false)}
-                                >
-                                    {t("agentMove.bringBack")}
-                                </Button>
-                            </Match>
-                            <Match when={true}>
-                                <Button
-                                    tone="accent"
-                                    icon="arrow-right-arrow-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy() || !m.choice()}
-                                    data-testid="agent-move-ask"
-                                    onClick={() => m.move()}
-                                >
-                                    {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
-                                </Button>
-                            </Match>
-                        </Switch>
+                        <MoveActions m={m} handover={props.handover} />
                     </Show>
                 </div>
             </div>

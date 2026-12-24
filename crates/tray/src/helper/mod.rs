@@ -9,6 +9,8 @@
 pub mod args;
 pub mod auth;
 pub mod browser;
+#[cfg(target_os = "linux")]
+mod desktop_wait;
 pub mod flow;
 pub mod host;
 pub mod menu;
@@ -26,8 +28,12 @@ use self::auth::Auth;
 /// Run the helper. Exits 0 quietly when there is no desktop session, no container, etc.; any tray
 /// failure is a log line, never a fatal error for the server.
 pub fn run(args: HelperArgs) -> i32 {
-    if !crate::session::should_show_tray(true, crate::session::in_container(), crate::session::desktop_session()) {
-        return 0;
+    use crate::session::{desktop_session, in_container, on_start, OnStart};
+    match on_start(in_container(), desktop_session(), args.login_start, cfg!(target_os = "linux")) {
+        OnStart::Show => {}
+        #[cfg(target_os = "linux")]
+        OnStart::WaitForDesktop => return desktop_wait::wait(),
+        _ => return 0,
     }
     #[cfg(target_os = "windows")]
     {

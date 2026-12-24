@@ -110,6 +110,7 @@ function fakeModel(initial: Record<string, any> = {}) {
         bypassPaused,
         bypassMinutesLeft: minutesLeft,
         bypassOriginsPreview: preview,
+        driverAgentAtom: () => "naki",
         setBypass: (on: boolean, minutes?: number) => {
             log(`model.setBypass ${on}${minutes === undefined ? "" : " " + minutes}`);
             return calls.setBypass(on, minutes);
@@ -157,11 +158,12 @@ describe("Driven-by strip: the plain strip", () => {
         return snapshot("plain");
     });
 
-    it("Take over ends the agent's control, and a refusal is swallowed", async () => {
+    it("Take over ends the agent's control, and a refusal says so in the strip", async () => {
         const m = fakeModel();
         m.calls.takeOver = () => Promise.reject(new Error("no"));
         mount(m);
         await press("Take over");
+        expect(document.querySelector(".browser-bypass-strip-error")?.textContent).toBe("Couldn't take over: no");
         look("after a refused take over");
         return snapshot("take-over");
     });

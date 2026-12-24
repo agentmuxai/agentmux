@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NumberControl } from "./settings-controls";
+import { KeyValueEditor, NumberControl } from "./settings-controls";
 
 afterEach(() => cleanup());
 
@@ -160,5 +160,238 @@ describe("NumberControl", () => {
 
         setValue(9);
         expect(input.value).toBe("9");
+    });
+});
+
+describe("KeyValueEditor", () => {
+    const deferred = <T,>() => {
+        let resolve!: (value: T) => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return { promise, resolve, reject };
+    };
+    const flushPromises = async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+    };
+
+    it("builds a removal from the working copy so an unsaved edit is not undone", () => {
+        const onChange = vi.fn();
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "new" } });
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new", BAR: "x" });
+
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new" });
+    });
+
+    it("does not let srv's update wipe what the person is typing, and keeps the new server keys", () => {
+        const onChange = vi.fn();
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "typed" } });
+
+        setValue({ FOO: "server-value", BAR: "x", BAZ: "new" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typed");
+        expect((getByLabelText("Value of BAZ") as HTMLInputElement).value).toBe("new");
+
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "typed", BAR: "x", BAZ: "new" });
+    });
+
+    it("keeps a new variable being typed through srv's update and adds from the working copy", () => {
+        const onChange = vi.fn();
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old" });
+        const { getByLabelText, getByRole } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const name = getByLabelText("New variable name") as HTMLInputElement;
+        const val = getByLabelText("New variable value") as HTMLInputElement;
+        fireEvent.input(name, { target: { value: "NEW" } });
+        fireEvent.input(val, { target: { value: "1" } });
+        fireEvent.input(getByLabelText("Value of FOO"), { target: { value: "typed" } });
+
+        setValue({ FOO: "server", BAR: "x" });
+        expect(name.value).toBe("NEW");
+        expect(val.value).toBe("1");
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typed");
+
+        fireEvent.blur(getByLabelText("Value of FOO"));
+        fireEvent.click(getByRole("button", { name: "Add environment variable" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "typed", BAR: "x", NEW: "1" });
+    });
+
+    it("drops a failed write and shows srv's value on the next update", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "new" } });
+        fireEvent.blur(foo);
+        expect(foo.value).toBe("new");
+
+        write.resolve(false);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
+        setValue({ FOO: "server", BAR: "x" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("server");
+    });
+
+    it("brings a variable back when its removal fails", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const { getByLabelText, getByRole, queryByLabelText } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+
+        write.resolve(false);
+        await flushPromises();
+        expect((getByLabelText("Value of BAR") as HTMLInputElement).value).toBe("x");
+    });
+
+    it("shows another value for the same key after our write succeeded", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old" });
+        const { getByLabelText } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "ours" } });
+        fireEvent.blur(foo);
+
+        write.resolve(true);
+        await flushPromises();
+        setValue({ FOO: "theirs" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("theirs");
+    });
+
+    it("keeps a field being typed when a write for another variable fails", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const { getByLabelText } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const bar = getByLabelText("Value of BAR") as HTMLInputElement;
+        fireEvent.input(bar, { target: { value: "changed" } });
+        fireEvent.blur(bar);
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "typing" } });
+
+        write.resolve(false);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typing");
+        expect((getByLabelText("Value of BAR") as HTMLInputElement).value).toBe("x");
+    });
+
+    it("keeps a newer edit while an older write settles", async () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const { getByLabelText } = render(() => (
+            <KeyValueEditor value={{ FOO: "old" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.input(foo, { target: { value: "two" } });
+        fireEvent.blur(foo);
+
+        first.resolve(true);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("two");
+        second.resolve(true);
+        await flushPromises();
+    });
+
+    it("keeps a succeeded edit when Remove is clicked before the broadcast arrives", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "new" } });
+        fireEvent.blur(foo);
+
+        write.resolve(true);
+        await flushPromises();
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("new");
+    });
+
+    it("ends as the person left it when a value is changed back while the first write is open", async () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const { getByLabelText } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.input(foo, { target: { value: "old" } });
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "old", BAR: "x" });
+
+        first.resolve(true);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
+        second.resolve(true);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
+    });
+
+    it("keeps a newer edit when an older write's broadcast arrives, and ignores the second echo", () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText, getByRole, queryByLabelText } = render(() => (
+            <KeyValueEditor value={value()} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+
+        setValue({ FOO: "one", BAR: "x" });
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("one");
+
+        const fooAgain = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(fooAgain, { target: { value: "three" } });
+        fireEvent.blur(fooAgain);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "three" });
+        setValue({ FOO: "one" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("three");
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+    });
+
+    it("shows a value from elsewhere that matches neither pending write", () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={value()} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+
+        setValue({ FOO: "elsewhere", BAR: "y" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("elsewhere");
+        expect((getByLabelText("Value of BAR") as HTMLInputElement).value).toBe("y");
     });
 });

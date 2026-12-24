@@ -115,8 +115,7 @@ export function removeMovedBlock(model: LayoutModel, blockId: string): boolean {
  * @param model The LayoutModel instance.
  * @param nodeId The id of the node that is being closed.
  * @param opts.confirmed The caller already asked `model.beforeNodeDelete` for
- * this pane and the user said yes — skip asking again. Used by
- * close-agent-tab.ts, which has to ask before it changes the pane.
+ * this pane and the user said yes — skip asking again.
  */
 export async function closeNode(model: LayoutModel, nodeId: string, opts?: { confirmed?: boolean; paintFirst?: boolean }) {
     // A pane is closed once at a time: a second click while the first is still asking (the

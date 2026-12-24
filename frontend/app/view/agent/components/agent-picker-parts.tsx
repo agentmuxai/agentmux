@@ -14,8 +14,9 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { onMount, Show, type JSX } from "solid-js";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
 import { AgentCard } from "./AgentCard";
@@ -47,6 +48,25 @@ const TemplatesIntro = (): JSX.Element => (
                     <Rich k="agentPicker.templates.intro.model" />
                 </li>
             </ul>
+        </div>
+        <div data-testid="agent-templates-roles">
+            <p>
+                <Rich k="agentPicker.templates.intro.operator" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.leader" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.specialist" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.worker" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.assign" />
+            </p>
         </div>
         <div data-testid="agent-templates-managed-note">
             <p>
@@ -208,7 +228,7 @@ function TemplateGrid(part: {
     const museSetupNeeded = (agent: AgentDefinition) =>
         agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
     onMount(() => {
-        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+        if (srvOnWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
     });
     return (
         <CardGrid
@@ -392,6 +412,9 @@ function TemplateMenu(part: { s: AgentPickerState }): JSX.Element {
                     anchor={{ x: m.x, y: m.y }}
                     aria-label={t("agentPicker.menu.label")}
                     items={[
+                        ...(m.selected.trim()
+                            ? [{ label: t("blockFrame.copy"), icon: MENU_ICON.copy, onSelect: () => void clipboardWriteText(m.selected) }]
+                            : []),
                         {
                             label: t("agentPicker.menu.hide", { name: m.agent.name || m.agent.slug || m.agent.id }),
                             icon: MENU_ICON.hide,

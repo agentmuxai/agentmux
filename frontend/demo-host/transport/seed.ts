@@ -35,6 +35,8 @@ export type DemoStoryState = {
     moves?: Record<string, { agent: string; rank?: number }>;
     /** Cards the visitor started on an agent, by card id. */
     started?: Record<string, string>;
+    /** The agents the visitor shut down, by slug. */
+    stopped?: string[];
 };
 
 function row(otype: string, oid: string, extra: Obj): Obj {
@@ -122,7 +124,7 @@ function agentMeta(agent: (typeof AGENTS)[number]): Obj {
     };
 }
 
-/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Swarm, Kanban. */
+/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Fleet, Kanban. */
 export function seedObjects(): Map<string, Obj> {
     const layout = row("layout", DEMO.layout, {
         focusednodeid: "demo-n-agent",
@@ -275,7 +277,7 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
         const done = agent.slug === "endpoint-tests" && (story?.phase ?? 0) >= STORY_DONE;
         return {
             agent_id: `demo-uid-${agent.slug}`,
-            state: asking ? "waiting_on_user" : done ? "idle" : agent.state,
+            state: story?.stopped?.includes(agent.slug) ? "stopped" : asking ? "waiting_on_user" : done ? "idle" : agent.state,
             block_id: agent.blockId,
             desired: "running",
             name: agent.name,
@@ -696,7 +698,7 @@ export function spikeWidgets(): Record<string, Obj> {
     const one = { singleton: true };
     return {
         "defwidget@agent": entry("agent", "Agent", "robot", 1, { controller: "cmd" }),
-        "defwidget@swarm": entry("swarm", "Swarm", "people-group", 2, {}, one),
+        "defwidget@swarm": entry("swarm", "Fleet", "people-group", 2, {}, one),
         "defwidget@kanban": entry("kanban", "Kanban", "table-columns", 3, {}, one),
         "defwidget@atlas": entry("atlas", "Atlas", "map", 4, {}, one),
         "defwidget@drone": entry("drone", "Drone", "diagram-project", 5, {}, one),

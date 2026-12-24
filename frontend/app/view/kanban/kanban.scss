@@ -21,6 +21,8 @@ $kanban-narrow: 760px;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    // Text that sets no colour of its own follows the pane's backdrop ink, like the board inside it.
+    color: var(--main-text-color);
 }
 
 // The section is its own named container, so it measures itself and not the pane it sits in (`.kanban-pane`
@@ -127,6 +129,23 @@ $kanban-narrow: 760px;
     gap: var(--space-1);
     font-size: var(--text-sm);
     color: var(--secondary-text-color);
+}
+
+.kanban-pending-delete {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--accent-color);
+    border-radius: var(--radius-sm);
+
+    // The words keep room to read in; a narrower pane puts the button under them.
+    > span {
+        flex: 1 1 12em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
 }
 
 .kanban-error {

@@ -210,10 +210,17 @@ impl Act<'_> {
         }
         let uid = reg.uid.clone().unwrap_or_default();
         self.receiver_sees_board(&t.item.id, &reg.agent_id, &uid)?;
-        let started = store
-            .work_start_for(&t.item.id, &reg.agent_id, &uid, now, LEASE_MS)
-            .map_err(|e| e.to_string())?
-            .ok_or("only a waiting task can be started")?;
+        let started = match store.work_start_for(&t.item.id, &reg.agent_id, &uid, now, LEASE_MS).map_err(|e| e.to_string())? {
+            Some(started) => started,
+            None => {
+                if matches!(t.item.state.as_str(), work_state::OPEN | work_state::HELD) {
+                    if let Ok(Some((stage, reason))) = store.work_hold_of(&t.item.id) {
+                        return Err(format!("stage {stage} is held: {reason}"));
+                    }
+                }
+                return Err("only a waiting task can be started".into());
+            }
+        };
         let fresh = store.work_board_get(&t.item.id).map_err(|e| e.to_string())?.ok_or("no such task")?;
         if let Err(e) = tell(state, &reg, actor, start_text(&fresh, started.attempts, actor)).await {
             // Not delivered: put it back as it was, its attempt not used,

@@ -43,7 +43,7 @@ fn cases() -> Vec<Case> {
             json!({ "kind": "review", "lease_ms": 5000 }),
             json!({ "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" } }),
             "/agentmux/work/claim",
-            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000, "groups": [] }),
+            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000 }),
             &["Claimed", "(attempt 1)", "id=12 and attempt=1", "Title: TT", "PP"],
         ),
         c(
@@ -63,6 +63,27 @@ fn cases() -> Vec<Case> {
             "/agentmux/work/claim",
             json!({ "id": "12" }),
             &["Not claimed: it is on hold."],
+        ),
+        // srv marks the bulletins it adds to a claim's answer as seen, so the answer has to show them.
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({
+                "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" },
+                "bulletins": [{ "id": "b1", "text": "[BULLETIN:FROM=AgentY]\nCI is slow today\n[/BULLETIN]" }, { "id": "b2", "text": "second one" }],
+                "bulletins_note": "Another agent's words.",
+            }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["Title: TT\n\nPP\n\nBulletins you had not seen", "Another agent's words.", "CI is slow today\n[/BULLETIN]\n\nsecond one"],
+        ),
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({ "claimed": false, "bulletins": [{ "id": "b1", "text": "CI is slow today" }], "bulletins_note": "Another agent's words." }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["No work available on the queue right now.\n\nBulletins you had not seen", "CI is slow today"],
         ),
         c(
             "WorkUpdate",
