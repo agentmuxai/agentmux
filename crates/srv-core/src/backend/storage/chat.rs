@@ -68,6 +68,7 @@ pub(crate) const SCHEMA: &str = "
         mentions     TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_chat_message_conversation ON chat_message(conversation, seq);
+    CREATE INDEX IF NOT EXISTS idx_chat_message_written ON chat_message(conversation, id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_message_client ON chat_message(conversation, author_kind, author_id, client_id) WHERE client_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS chat_reaction (
         message TEXT NOT NULL REFERENCES chat_message(id) ON DELETE CASCADE,
@@ -447,31 +448,32 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
         let joined = join_seq_of(&conn, conversation, me)?;
-        let seq_of = |id: &str| -> Result<i64, ChatError> {
-            conn.query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0))
+        // A page is in the order the messages were written (their ids), not the order they arrived (`seq`): a computer that
+        // was away gets older messages after newer ones. `seq` still says what arrived after `me` joined.
+        let known = |id: &str| -> Result<(), ChatError> {
+            conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |_| Ok(()))
                 .optional()?
                 .ok_or_else(|| ChatError::NotFound("that message".to_string()))
         };
         let seqs: Vec<i64> = if let Some(a) = after {
-            let from = seq_of(a)?;
-            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND seq > ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4")?;
-            let rows = stmt.query_map(params![conversation, from, joined, limit], |r| r.get(0))?;
+            known(a)?;
+            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND id > ?2 AND seq > ?3 ORDER BY id ASC LIMIT ?4")?;
+            let rows = stmt.query_map(params![conversation, a, joined, limit], |r| r.get(0))?;
             rows.collect::<Result<_, _>>()?
         } else {
-            let upto = match before {
-                Some(b) => seq_of(b)?,
-                None => i64::MAX,
-            };
-            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND seq < ?2 AND seq > ?3 ORDER BY seq DESC LIMIT ?4")?;
-            let rows = stmt.query_map(params![conversation, upto, joined, limit], |r| r.get(0))?;
+            if let Some(b) = before {
+                known(b)?;
+            }
+            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND (?2 IS NULL OR id < ?2) AND seq > ?3 ORDER BY id DESC LIMIT ?4")?;
+            let rows = stmt.query_map(params![conversation, before, joined, limit], |r| r.get(0))?;
             let mut newest_first: Vec<i64> = rows.collect::<Result<_, _>>()?;
             newest_first.reverse();
             newest_first
         };
         let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
         super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
-        let has_older = seqs.first().is_some_and(|first| exists_before(&conn, conversation, *first, joined));
-        let has_newer = seqs.last().is_some_and(|last| exists_after(&conn, conversation, *last));
+        let has_older = messages.first().is_some_and(|first| exists_before(&conn, conversation, &first.id, joined));
+        let has_newer = messages.last().is_some_and(|last| exists_after(&conn, conversation, &last.id, joined));
         Ok(MessagePage { messages, has_older, has_newer })
     }
 
@@ -487,20 +489,18 @@ impl Store {
             return Ok(SearchPage { messages: vec![], has_more: false });
         };
         let joined = join_seq_of(&conn, conversation, me)?;
-        let upto = match before {
-            Some(id) => conn
-                .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0))
+        if let Some(id) = before {
+            conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |_| Ok(()))
                 .optional()?
-                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?,
-            None => i64::MAX,
-        };
+                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+        }
         // One more than a page, to know whether there is another. The expression is a bound parameter, never part of the SQL.
         let mut stmt = conn.prepare(
             "SELECT m.seq FROM chat_search JOIN chat_message m ON m.seq = chat_search.rowid
-              WHERE chat_search MATCH ?1 AND m.conversation = ?2 AND m.seq > ?3 AND m.seq < ?4 AND m.deleted = 0
-              ORDER BY m.seq DESC LIMIT ?5",
+              WHERE chat_search MATCH ?1 AND m.conversation = ?2 AND m.seq > ?3 AND (?4 IS NULL OR m.id < ?4) AND m.deleted = 0
+              ORDER BY m.id DESC LIMIT ?5",
         )?;
-        let rows = stmt.query_map(params![expression, conversation, joined, upto, limit + 1], |r| r.get::<_, i64>(0))?;
+        let rows = stmt.query_map(params![expression, conversation, joined, before, limit + 1], |r| r.get::<_, i64>(0))?;
         let mut seqs: Vec<i64> = rows.collect::<Result<_, _>>()?;
         let has_more = seqs.len() as i64 > limit;
         seqs.truncate(limit as usize);
@@ -844,10 +844,10 @@ fn join_seq_of(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Res
         .unwrap_or(0))
 }
 
-fn exists_before(conn: &Connection, conversation: &str, seq: i64, join_seq: i64) -> bool {
+fn exists_before(conn: &Connection, conversation: &str, id: &str, join_seq: i64) -> bool {
     conn.query_row(
-        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND seq < ?2 AND seq > ?3 LIMIT 1",
-        params![conversation, seq, join_seq],
+        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND id < ?2 AND seq > ?3 LIMIT 1",
+        params![conversation, id, join_seq],
         |_| Ok(true),
     )
     .optional()
@@ -856,12 +856,16 @@ fn exists_before(conn: &Connection, conversation: &str, seq: i64, join_seq: i64)
     .unwrap_or(false)
 }
 
-fn exists_after(conn: &Connection, conversation: &str, seq: i64) -> bool {
-    conn.query_row("SELECT 1 FROM chat_message WHERE conversation = ?1 AND seq > ?2 LIMIT 1", params![conversation, seq], |_| Ok(true))
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+fn exists_after(conn: &Connection, conversation: &str, id: &str, join_seq: i64) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND id > ?2 AND seq > ?3 LIMIT 1",
+        params![conversation, id, join_seq],
+        |_| Ok(true),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or(false)
 }
 
 /// (unread, mentions) for `me`: messages after their read mark, not theirs, not deleted.
