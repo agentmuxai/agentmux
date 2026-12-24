@@ -551,6 +551,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "upsertidentityaccount",
     "upsertmemory",
     "upsertsystemmemory",
+    "vault.deepseek_key",
     "viewer.agent-hidden",
     "viewer.can-send",
     "viewer.devices",

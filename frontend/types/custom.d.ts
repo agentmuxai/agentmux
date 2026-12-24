@@ -236,8 +236,8 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
-        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
-         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+        /** The DeepSeek key from a page with no host: sent as `vault.deepseek_key` over the page's own connection, which
+         *  srv takes only from the person's window. It creates that one entry (the DeepSeek API key's, and no
          *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
          *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
         vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
