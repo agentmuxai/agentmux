@@ -80,6 +80,8 @@ pub struct PackInfo {
     pub name: String,
     pub version: String,
     pub summary: String,
+    /// A Font Awesome name the pack gave; null when it gave none.
+    pub icon: Option<String>,
     pub hash: String,
     pub state: PackState,
     pub error: Option<String>,
@@ -137,6 +139,7 @@ pub struct PackAsk {
     pub name: String,
     pub version: String,
     pub summary: String,
+    pub icon: Option<String>,
     pub hash: String,
     pub signature: WidgetSignatureInfo,
     pub unknown_maker: bool,

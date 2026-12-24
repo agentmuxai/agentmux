@@ -182,3 +182,19 @@ fn a_refusal_says_what_to_change() {
     assert!(message("an anchor").contains("anchor"));
     assert!(message("two documents").contains("more than one document"));
 }
+
+#[test]
+fn an_icon_is_a_name_and_never_a_file() {
+    let (_tmp, mut files) = good_copy();
+    let manifest = String::from_utf8(files.remove(MANIFEST_FILE).unwrap()).unwrap();
+    files.remove(signature::PACK.sig_file);
+    let with = |icon: &str| {
+        let mut files = files.clone();
+        files.insert(MANIFEST_FILE.to_string(), format!("{manifest}\nicon: {icon}\n").into_bytes());
+        check(&files, &Pins::new(), "0.60.94")
+    };
+    assert_eq!(with("rocket").unwrap().icon.as_deref(), Some("rocket"));
+    for file in ["icon.svg", "widgets/acme.hq/icon.png", "../x", "https://example.com/i.png"] {
+        assert_eq!(with(&format!("\"{file}\"")).unwrap_err().code, "bad-field", "{file}");
+    }
+}

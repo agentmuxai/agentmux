@@ -583,6 +583,7 @@ impl PackStore {
             name: report.name.clone(),
             version: report.version.clone(),
             summary: report.summary.clone(),
+            icon: report.icon.clone(),
             hash: report.hash.clone(),
             change,
             from_version: installed.as_ref().map(|r| r.version.clone()),
@@ -834,6 +835,7 @@ impl PackStore {
         let pins = self.widgets.pins();
         let checked = check_folder(&self.pack_dir(&id).join("current"), &pins, &self.running);
         let current: Vec<&String> = record.widgets.iter().filter(|(_, hash)| !hash.is_empty()).map(|(w, _)| w).collect();
+        let icon = checked.as_ref().ok().and_then(|(report, _)| report.icon.clone());
         let (name, summary, widgets, mut error) = match &checked {
             Ok((report, _)) => (
                 report.name.clone(),
@@ -873,6 +875,7 @@ impl PackStore {
             error,
             name,
             summary,
+            icon,
             version: record.version,
             hash: record.hash,
             widgets,

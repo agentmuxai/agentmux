@@ -7,14 +7,14 @@ use agentmux_common::update_manifest::version_core;
 
 use super::yaml::{self, Node};
 use super::{refuse, Refusal};
-use crate::backend::widget::packages::{valid_id, valid_semver};
+use crate::backend::widget::packages::{valid_id, valid_icon, valid_semver};
 
 /// The only manifest version this build reads.
 pub const MANIFEST_VERSION: u64 = 1;
 /// The plan file a pack may carry.
 pub const PLAN_FILE: &str = "factory.json";
 
-const FIELDS: [&str; 9] = ["manifestVersion", "id", "version", "name", "summary", "minAgentMux", "widgets", "skills", "factory"];
+const FIELDS: [&str; 10] = ["manifestVersion", "id", "version", "name", "summary", "icon", "minAgentMux", "widgets", "skills", "factory"];
 /// Room for a later version's additions; read and ignored.
 const IGNORED_FIELD: &str = "x-agentmux";
 
@@ -24,6 +24,8 @@ pub struct Manifest {
     pub version: String,
     pub name: String,
     pub summary: String,
+    /// A Font Awesome name, never a file: nothing is loaded from a pack to show it.
+    pub icon: Option<String>,
     pub min_agentmux: Option<String>,
     /// The widgets it lists, by folder name (`widgets/<name>`).
     pub widgets: Vec<String>,
@@ -83,7 +85,15 @@ pub fn read(text: &str, running: &str) -> Result<Manifest, Refusal> {
             true
         }
     };
+    let icon = match get(&entries, "icon") {
+        None => None,
+        Some(_) => Some(text_of(&entries, "icon", 60)?),
+    };
+    if !valid_icon(&icon) {
+        return Err(refuse("bad-field", "icon is the name of an icon (lowercase letters, digits and -), not a file"));
+    }
     Ok(Manifest {
+        icon,
         id,
         version,
         name: shown(&entries, "name", 60)?,

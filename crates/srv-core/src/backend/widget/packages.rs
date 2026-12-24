@@ -164,7 +164,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// A Font Awesome name: lowercase letters, digits and `-`.
-fn valid_icon(icon: &Option<String>) -> bool {
+pub(crate) fn valid_icon(icon: &Option<String>) -> bool {
     icon.as_deref().is_none_or(|i| i.len() <= 60 && is_slug(i))
 }
 

@@ -24,6 +24,7 @@ id: acme.starter             # publisher.name, the rule widget ids follow
 version: 1.0.0
 name: Starter                # up to 60 characters
 summary: One line.           # up to 300 characters
+icon: rocket                 # optional: a Font Awesome name, never a file
 minAgentMux: "0.61.0"        # optional
 widgets:                     # optional
   - widgets/acme.panel

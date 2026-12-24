@@ -76,6 +76,7 @@ pub struct Report {
     pub version: String,
     pub name: String,
     pub summary: String,
+    pub icon: Option<String>,
     /// The content hash: what is signed and, later, approved.
     pub hash: String,
     pub files: usize,
@@ -141,6 +142,7 @@ pub fn check(files: &Files, pins: &Pins, running: &str) -> Result<Report, Refusa
         version: manifest.version,
         name: manifest.name,
         summary: manifest.summary,
+        icon: manifest.icon,
         hash,
         files: files.len(),
         bytes: files.values().map(|b| b.len() as u64).sum(),
