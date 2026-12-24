@@ -8,16 +8,17 @@ use axum::http::StatusCode;
 use super::HostIpc;
 
 /// `ui_handlers::proxy_to_host_timeout` for a caller that holds the HTTP client rather
-/// than the whole `AppState` (Tower's sampler, `app_api/tower_pane.rs`).
+/// than the whole `AppState` (Tower's sampler, `app_api/tower_pane.rs`). `local_client` is `AppState::local_http_client`:
+/// the host is on this computer and is never asked through a proxy.
 pub(crate) async fn post_to_host(
-    http_client: &reqwest::Client,
+    local_client: &reqwest::Client,
     host: &HostIpc,
     route: &str,
     body: serde_json::Value,
     timeout: Option<std::time::Duration>,
 ) -> Result<serde_json::Value, String> {
     let url = format!("http://127.0.0.1:{}/agentmux/browser/{route}", host.port);
-    let mut request = http_client
+    let mut request = local_client
         .post(&url)
         .header("Authorization", format!("Bearer {}", host.token))
         .json(&body);

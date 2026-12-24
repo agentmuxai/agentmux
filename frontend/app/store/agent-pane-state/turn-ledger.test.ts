@@ -199,6 +199,30 @@ describe("isNewerLedger", () => {
     });
 });
 
+describe("reducer: a turn srv starts after one that failed or was stopped", () => {
+    const ended = (outcome: "errored" | "stopped" | "interrupted") => ({
+        ...initialState("a"),
+        turnLedger: ledger({ turnId: 10, seq: 3, active: true }),
+        turnPhase: { kind: "Done" as const, outcome, finishedAt: 2_000 },
+    });
+
+    it.each(["errored", "stopped", "interrupted"] as const)("is shown running after a turn that ended as %s", (outcome) => {
+        const r = update(ended(outcome), { type: "TurnObserved", ledger: ledger({ turnId: 11, seq: 4 }) }, 5_000);
+        expect(r.state.turnPhase).toMatchObject({ kind: "Streaming", lastEventMs: 5_000 });
+        expect(r.events).toEqual([{ type: "turn-active-reconciled" }]);
+    });
+
+    it("does not bring the failed turn itself back", () => {
+        const later = update(ended("errored"), { type: "TurnObserved", ledger: ledger({ turnId: 10, seq: 4 }) }, 5_000).state;
+        expect(later.turnPhase).toMatchObject({ kind: "Done", outcome: "errored" });
+    });
+
+    it("does not show a newer turn that is over already as running", () => {
+        const l = ledger({ turnId: 11, seq: 4, active: false, endedAtMs: 4_000, end: "completed" });
+        expect(update(ended("errored"), { type: "TurnObserved", ledger: l }, 5_000).state.turnPhase.kind).toBe("Done");
+    });
+});
+
 describe("reducer: the pane's own carry of each pass's figures", () => {
     const end = (s: ReturnType<typeof initialState>, output: number) =>
         update(s, { type: "TurnEnd", stats: { output_tokens: output, cost_usd: 0.1, num_turns: 2 } }).state;

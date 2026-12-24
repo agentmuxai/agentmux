@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { parseEnvText } from "./agent-env";
+import { isSealedEnvPlaceholder, parseEnvText, SEALED_ENV_PLACEHOLDER } from "./agent-env";
 
 describe("parseEnvText", () => {
     it("reads trimmed NAME=VALUE lines, skipping blanks and comments", () => {
@@ -39,5 +39,21 @@ describe("parseEnvText", () => {
     it("treats nothing as empty and tolerates CRLF", () => {
         expect(parseEnvText(undefined)).toEqual({ vars: {}, ignored: [], reserved: [] });
         expect(parseEnvText("A=1\r\nB=2\r\n").vars).toEqual({ A: "1", B: "2" });
+    });
+});
+
+describe("isSealedEnvPlaceholder", () => {
+    it("is the text srv gives back for a sealed environment it can't open, however it is padded", () => {
+        expect(isSealedEnvPlaceholder(SEALED_ENV_PLACEHOLDER)).toBe(true);
+        expect(isSealedEnvPlaceholder(`\n${SEALED_ENV_PLACEHOLDER}  `)).toBe(true);
+        // Parsed it has no variables, which is why a launch from it must be refused rather than started plain.
+        expect(parseEnvText(SEALED_ENV_PLACEHOLDER).vars).toEqual({});
+    });
+
+    it("is not an environment the person wrote, comments included", () => {
+        expect(isSealedEnvPlaceholder(undefined)).toBe(false);
+        expect(isSealedEnvPlaceholder("")).toBe(false);
+        expect(isSealedEnvPlaceholder("# This environment is sealed with the Vault key\nA=1\n")).toBe(false);
+        expect(isSealedEnvPlaceholder("# my notes\n")).toBe(false);
     });
 });

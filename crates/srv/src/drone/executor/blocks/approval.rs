@@ -9,8 +9,8 @@
 //! own words: it may not read outside text, so a crafted pull request cannot dress itself up as the proposed action.
 //! `timeout_seconds` says how long the person has (a day when it is left out); silence rejects.
 //!
-//! The run waits as a Wait block does (`scheduler/wait.rs`), on a key that stays inside AgentMux. Only the person's own
-//! client can answer (`server::drone_approval_handlers`). A yes ends the block with `approved: true` and who answered;
+//! The run waits as a Wait block does (`scheduler/wait.rs`), on a wait that is the person's to end. Only the person's own
+//! client can answer (`server::drone_approval_handlers`), so who answered is what that route says. A yes ends the block with `approved: true` and who answered;
 //! a no, and silence, fail it as `approval_rejected` and `approval_timeout`, so an error edge takes them.
 
 use serde_json::{json, Value};

@@ -39,6 +39,14 @@ Claude Code, Codex, Gemini, Copilot and more work in it as agents, each with its
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Website](https://img.shields.io/badge/Website-agentmux.ai-blue)](https://agentmux.ai)
 
+<p align="center">
+  <a href="https://agentmux.ai/#demo">
+    <img src="./assets/demo.gif" alt="AgentMux with invented data: an agent asks which payment provider to use, the answer is given, the agent runs the tests, and its card moves to Review on the Kanban" width="860">
+  </a>
+</p>
+
+<p align="center"><a href="https://agentmux.ai/#demo"><b>Try the demo in your browser</b></a> (made-up agents and tasks)</p>
+
 ## The Problem
 
 A factory needs a line and a person who can see it. Today's agents work in a pile instead: many agents, each in a terminal wrapper with raw stdout, no real identity, no shared context, no queue, no review and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and nothing records who did what.
@@ -55,10 +63,10 @@ AgentMux is an open-source software factory. Agents take work from shared Kanban
 Cross-platform (Windows, macOS, Linux). Rust backend (Tokio + Axum). CEF host (bundled Chromium). Apache 2.0.
 
 - **Multi-provider agent panes** — Claude Code, Codex, Gemini, GitHub Copilot, Pi, OpenCode, Grok Build, DeepSeek Harness and Muse Code as providers, alongside terminal, editor, browser, file and media panes ([all widgets](#widgets)). Structured views of tool calls, reasoning, and diffs — not a terminal wrapper.
-- **Universal pane tabs** — every pane is a generic container that can hold any mix of widgets as tabs, not just more of its own type. A pane's own tab strip *is* its header (one row, not a header-plus-strip stack), and its "+" opens a picker of every widget type — agent, terminal, browser, editor, sysinfo, swarm, drone, and the rest — so you build up an agent-plus-terminal-plus-browser workspace inside a single pane instead of endlessly splitting. Inspired by [cmux](https://github.com/manaflow-ai/cmux)'s `Workspace → Pane → Surface → Panel` model. See [Panes and tabs](#panes-and-tabs) below.
+- **Universal pane tabs** — every pane is a generic container that can hold any mix of widgets as tabs, not just more of its own type. A pane's own tab strip *is* its header (one row, not a header-plus-strip stack), and its "+" opens a picker of every widget type — agent, terminal, browser, editor, sysinfo, fleet, drone, and the rest — so you build up an agent-plus-terminal-plus-browser workspace inside a single pane instead of endlessly splitting. Inspired by [cmux](https://github.com/manaflow-ai/cmux)'s `Workspace → Pane → Surface → Panel` model. See [Panes and tabs](#panes-and-tabs) below.
 - **Agents drive the workspace** — Through MuxAPI, a running agent can open panes, rename tabs, navigate the layout, and message peer agents, using the tools of its built-in MCP server. Agents are operators, not passengers.
 - **Interagent comms** — the `Message` tool sends one agent's message into another agent's conversation, on this machine or another, so you can build hand-offs and broadcasts; its repository channel lets agents tell each other what they are changing.
-- **Swarm** — A live view of every agent and its subagents, background tasks and todos, including agents on other machines you're connected to. Follow one agent, or broadcast a message to several at once.
+- **Fleet** — A live view of every agent and its subagents, background tasks and todos, including agents on other machines you're connected to. Follow one agent, or broadcast a message to several at once.
 - **Accounts** — Sign-ins and keys for providers and services (Claude, Codex, GitHub, AWS, API keys and more), kept in Connectors → Accounts and bound to each agent, at most one per provider. They survive renames; switching an agent's account restarts that agent.
 - **Bundles** — A collection of instructions, context files and skills, captured once and reused across agents. MCP servers aren't part of a bundle; they're bound to agents in Connectors. Backend: `db_bundles`; managed in the Mind pane (the widget bar's Mind, then Bundles).
 - **Mind** — The Mind pane holds **Global Memory** (instructions every agent gets at launch), each agent's **Personal Memory** (its own memory files, with history, `agent:memory:*`), Skills and Bundles. Right-click an Agent pane and choose **Personal memory** to open that agent's memory there.
@@ -68,7 +76,7 @@ Cross-platform (Windows, macOS, Linux). Rust backend (Tokio + Axum). CEF host (b
 - **MuxAPI** (formerly the App API) — Local WebSocket RPC with an intent-based layer (`agent.open`, `agent.send`, `pane.open`) and about 450 lower-level commands (panes, files, memory, skills, bundles, fleet, and more). Agents reach it through the built-in `agentmux` MCP server; external tools can call it directly. See [MuxAPI](#muxapi).
 - **Build your own widgets** — A widget is a folder with a `widget.json` and web files. It runs sandboxed, and installing it asks you to approve each permission it wants; an agent can build one and install it the same way. Manage them in Settings → Widgets. See [Build a widget](https://docs.agentmux.ai/build-a-widget/) and [`sdk/widget-sdk/`](sdk/widget-sdk).
 - **Kanban, Vault and Audit** — Three panes for overseeing agents. The **Kanban** shows what every agent is working on, what waits for them, and what needs you; agents keep their cards current through the `Tasks` tool. The **Factory pane** draws the board's stages as one graph with the gates between them, under the Kanban's counted strip. The **Vault** holds your secrets (ID numbers, cards and bank accounts, API keys, logins, notes), which agents use by name without ever seeing a value. The **Audit** has four sections: **Events** (what agents did: every jekt, fleet and pane action, and what they did with your secrets), **Conversations** (every agent's recorded conversation), **Typed** (what you typed) and **Storage** (where it is all kept). Jobs (what runs by itself) live in the **Drone** pane's Jobs section. See [Kanban](https://docs.agentmux.ai/kanban/), [Factory pane](https://docs.agentmux.ai/factory/), [Vault](https://docs.agentmux.ai/vault/), [Audit](https://docs.agentmux.ai/audit/) and [Drone](https://docs.agentmux.ai/drone/).
-- **Pin any section** — Panes with sections (Connectors, Memory, Settings, the Vault, Audit, Swarm) can be opened on one from the widget bar. Right-click the pane's header and choose **Pin “Remotes” to bar**, or add an entry with `"section"` to your `widgets.json`. See [Sections](#sections).
+- **Pin any section** — Panes with sections (Connectors, Memory, Settings, the Vault, Audit) can be opened on one from the widget bar. Right-click the pane's header and choose **Pin “Remotes” to bar**, or add an entry with `"section"` to your `widgets.json`. See [Sections](#sections).
 - **Across machines** — Find other AgentMux instances on your network (opt-in), message agents across machines over MuxBus, run terminals on SSH and WSL hosts (Connectors → Remotes), and watch a live agent feed from a paired phone. See [LAN discovery](https://docs.agentmux.ai/lan-discovery/) and [Connectors](https://docs.agentmux.ai/connectors/).
 - **Work queue and schedules** — Agents can enqueue, claim and finish shared tasks, and run prompts on a schedule with cron; a run missed while the app was closed is recorded as missed, and a schedule can ask for the latest one to be delivered when the agent returns.
 - **Bundle import and export** — Move an agent's setup between machines as a single file ([ABF](https://docs.agentmux.ai/abf/)).
@@ -145,7 +153,7 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 | Widget | Icon | View | What it is |
 |--------|------|------|-------------|
 | **Agent** | robot | `agent` | An AI agent with streaming output and tool execution |
-| **Swarm** | people-group | `swarm` | Every agent, its subagents and background work, across machines |
+| **Fleet** | people-group | `swarm` | Every agent, its subagents and background work, across machines |
 | **Memory** | brain | `memory` | Global and Personal Memory, Skills and Bundles |
 | **Connectors** | plug | `connectors` | Accounts, MCP servers, and SSH/WSL remotes |
 | **Files** | folder-open | `files` | File browser |
@@ -177,7 +185,7 @@ Right-click a widget to pin it to the bar or unpin it, or to hide it. Opening on
 
 ### Sections
 
-Some panes are a row of sections: **Connectors** (Accounts, MCP servers, Remotes), **Memory** (Global, Personal, Skills, Bundles), **Settings** (Appearance, Animations, Window & Panes, Browser, Terminal, Keyboard shortcuts, Sounds, Notifications & Tray, Recording, Paired devices, Widgets, Agents, Advanced), **Swarm** (Supervise, Broadcast) and the **Vault** (Personal data, Cards and banks, API keys, Logins, Notes, Kept by AgentMux, Activity). A widget-bar entry can open one of them on a given section. To add your own, right-click the pane's header and choose **Pin “Remotes” to bar**, or add an entry to your `widgets.json`, next to `settings.json`:
+Some panes are a row of sections: **Connectors** (Accounts, MCP servers, Remotes), **Memory** (Global, Personal, Skills, Bundles), **Settings** (Appearance, Animations, Window & Panes, Browser, Terminal, Keyboard shortcuts, Sounds, Notifications & Tray, Recording, Paired devices, Widgets, Agents, Advanced) and the **Vault** (Personal data, Cards and banks, API keys, Logins, Notes, Kept by AgentMux, Activity). A widget-bar entry can open one of them on a given section. To add your own, right-click the pane's header and choose **Pin “Remotes” to bar**, or add an entry to your `widgets.json`, next to `settings.json`:
 
 ```json
 {
@@ -218,7 +226,7 @@ rationale, terminology, and the full rollout plan: [`docs/specs/SPEC_PANE_TABS_U
 
 | Surface | How to reach it |
 |---|---|
-| **Agent setup** | Right-click an Agent pane for **Seat…**, **Bundles…** (in order, the bundles the agent starts with) and **Personal memory**; **My Agents** has **Seat…**, **Bundles…** and **Environment…**, plus Rename, Duplicate and View History. The accounts an agent signs in with are in **Connectors → Accounts**, its MCP servers in **Connectors → MCP servers**, its skills in **Memory → Skills**, its registration for messages between machines in the **Swarm** (the row's badge), and the agents hidden from paired devices in **Settings → Paired devices**. |
+| **Agent setup** | Right-click an Agent pane for **Seat…**, **Bundles…** (in order, the bundles the agent starts with) and **Personal memory**; **My Agents** has **Seat…**, **Bundles…** and **Environment…**, plus Rename, Duplicate and View History. The accounts an agent signs in with are in **Connectors → Accounts**, its MCP servers in **Connectors → MCP servers**, its skills in **Memory → Skills**, its registration for messages between machines in **Fleet** (the row's badge), and the agents hidden from paired devices in **Settings → Paired devices**. |
 | **The AgentMux menu** | The logo button in the top tab bar: New Tab, New Window, Theme, Opacity, Workspaces, Command Palette, DevTools, Online Docs, Reload Window, Exit. Settings, Connectors, Memory and Toolchain open from the widget bar or the command palette. Settings' footer has **Open raw settings.json** and **Open raw widgets.json**, which open in AgentMux's Editor. |
 | **Command Palette** | **Ctrl+Shift+P** (also **Ctrl+P** outside a terminal; **⌘P** on macOS), or the AgentMux menu. Every keyboard shortcut is listed in Help and in [docs/keybindings.md](docs/keybindings.md). |
 | **DevTools** | AgentMux menu → DevTools, or **Toggle DevTools** in the command palette, when developer mode is on (the default in dev builds). Toggles Chromium DevTools. |
@@ -276,14 +284,11 @@ This is enforced in code ([`agentmux-srv-core`'s reactive handler](crates/srv-co
 
 ## MuxAPI
 
-AgentMux exposes a local WebSocket RPC surface so external tools and agents can drive the host — open agent panes, send messages, read output, and more. It binds to loopback and is auth-gated per instance; turning on LAN access adds a listener per network interface, gated by its own key. Agents use it through the `agentmux` MCP server.
+AgentMux exposes a local HTTP API so external tools and agents can drive the host — open agent panes, send messages, read output, and more. It binds to loopback and is auth-gated per instance; turning on LAN access adds a listener per network interface, gated by its own key. Agents use it through the `agentmux` MCP server. The WebSocket (`/ws`) and the service route are the app window's own channels: the instance key does not open them on a desktop AgentMux.
 
-```javascript
-// ws://127.0.0.1:{WS_PORT}/ws?authkey={AUTH_KEY}
-ws.send(JSON.stringify({
-  wscommand: "rpc",
-  message: { command: "agent.list", reqid: "demo-1", data: {} },
-}));
+```bash
+# $AGENTMUX_LOCAL_URL and $AGENTMUX_AUTH_KEY are in the environment of every pane AgentMux starts
+curl -s -H "X-AuthKey: $AGENTMUX_AUTH_KEY" "$AGENTMUX_LOCAL_URL/agentmux/discovery"
 ```
 
 - **Getting started:** [`docs/api/getting-started.md`](./docs/api/getting-started.md) — connect, discover credentials, make your first call.

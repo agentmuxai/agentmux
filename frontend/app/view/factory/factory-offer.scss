@@ -6,6 +6,9 @@
 // absorbs the remaining height and scrolls on its own. In a short pane the line goes first.
 
 .factory-offer {
+    // Above the faded logo an empty pane draws behind its content.
+    position: relative;
+    z-index: var(--z-over-content);
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;
@@ -17,6 +20,8 @@
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
+    // The card draws its own surface, so it carries its own ink (a white pane backdrop in a dark app theme).
+    color: var(--main-text-color);
     overflow: hidden;
 }
 
@@ -25,8 +30,17 @@
     padding: var(--space-1) var(--space-2);
 }
 
-.factory-offer[data-compact] .factory-offer__line,
-.factory-offer[data-compact] .factory-offer__stopped {
+.factory-offer[data-compact] .factory-offer__line {
+    display: none;
+}
+
+// A template being looked at needs more of the pane than the list does, and carries its own name and question.
+.factory-offer[data-looking] {
+    max-height: 85%;
+}
+
+.factory-offer[data-looking] .factory-offer__title,
+.factory-offer[data-looking] .factory-offer__line {
     display: none;
 }
 
@@ -47,7 +61,6 @@
 }
 
 .factory-offer__line,
-.factory-offer__stopped,
 .factory-offer__error {
     margin: 0;
     min-width: 0;
@@ -56,6 +69,11 @@
 }
 
 .factory-offer > .factory-offer__types {
+    // The list clips at its sides and a focus ring is drawn outside its control, so the list reaches that far into the
+    // card's padding: Create's ring stays whole.
+    margin-inline: calc(-1 * var(--space-1));
+    padding-inline: var(--space-1);
+    max-width: calc(100% + 2 * var(--space-1));
     flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;
@@ -79,12 +97,12 @@
 }
 
 .factory-offer__docs {
-    color: var(--accent-color);
+    // The accent as text, held to 4.5:1 in every theme (--accent-color itself is 4.3:1 on a light theme's surface).
+    color: var(--accent-fg-color);
     min-width: 0;
 }
 
-// At a very narrow pane the link labels may wrap rather than widen the card; this also lets the
-// Start an agent button wrap in compact mode.
+// At a very narrow pane the link labels may wrap rather than widen the card.
 .factory-offer .ui-button.ui-button--link,
 .factory-offer__links .factory-offer__docs {
     max-width: 100%;

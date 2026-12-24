@@ -41,6 +41,7 @@ export interface AgentBottomPanelsProps {
     pendingDecisions: DecisionProps["pending"];
     onDecide: DecisionProps["onDecide"];
     pendingQuestions: QuestionProps["pending"];
+    mayAutoAnswer: QuestionProps["mayAutoAnswer"];
     onAnswer: QuestionProps["onAnswer"];
     onCancel: QuestionProps["onCancel"];
     pendingMessages: ComponentProps<typeof PendingMessagesPanel>["pendingMessages"];

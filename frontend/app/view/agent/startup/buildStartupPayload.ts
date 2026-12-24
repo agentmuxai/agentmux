@@ -141,7 +141,7 @@ export function buildStartupPayload(opts: StartupPayloadOpts): string | null {
  * Resolve a AgentDefinition's account assignments into hydrated ResolvedAccount
  * objects. Reads from the Identity localStorage store.
  *
- * Never includes secrets — only metadata and access method descriptors.
+ * Never includes secrets, or where they are kept: only metadata and the kind of access.
  */
 export function resolveAccounts(
     agentAccounts: Partial<Record<AccountProvider, string | null>>,
@@ -168,13 +168,14 @@ export function resolveAccounts(
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/** The kind of access only. Where the secret is kept (a store path, a variable name) never goes into the message the model gets. */
 function describeAccessMethod(ref: any): string {
     if (!ref) return "unknown";
     switch (ref.backend) {
         case "env":
-            return ref.env_var ? `env:${ref.env_var}` : "env (unspecified)";
+            return "env";
         case "secrets_manager":
-            return ref.sm_path ? `secrets_manager:${ref.sm_path}` : "secrets_manager";
+            return "secrets_manager";
         case "plaintext_dev":
             return "plaintext (dev-only)";
         default:

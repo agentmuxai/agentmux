@@ -1,4 +1,4 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 host.discard is_discarded
 host.hibernationCheck skip
@@ -10,7 +10,7 @@ diag [hibernate] thaw why=show
 host.setFrozen false
 tryHibernate -> "visible"
 unregister pane
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 host.hibernationCheck skip
 host.setFrozen true

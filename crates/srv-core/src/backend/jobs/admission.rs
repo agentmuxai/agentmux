@@ -28,6 +28,15 @@ use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_runs::{infra, reason, state, JobRun};
 use crate::backend::storage::store::Store;
 
+/// The summary of a stopped run: a joined turn is said to be left running.
+pub(super) fn stop_words(run: &JobRun, summary: &str) -> String {
+    if run.cost_partial {
+        format!("{summary}; its turn also held other work, so it was left running")
+    } else {
+        summary.to_string()
+    }
+}
+
 /// Whether a disabled job is done rather than paused: a one-time job after its
 /// time, or one that reached its fire count or age. Its last run may still be
 /// waiting for a place, and must get one.
@@ -99,45 +108,107 @@ impl RunLedger {
         }
     }
 
+    fn pending_claims_snapshot(&self, occupying: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+        self.pending_claims
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(run_id, _)| !occupying.contains(*run_id))
+            .map(|(run_id, job_id)| (run_id.clone(), job_id.clone()))
+            .collect()
+    }
+
+    /// Unattended agent slots occupied now, given the Drone runs' held reservations:
+    /// a Drone run's row counts as its reservations, every other unattended job run
+    /// (or pending fire) counts one, and reservations not tied to an occupying row (a
+    /// run started by hand, or one whose row is not written yet) count too. A Drone
+    /// run with no agent at work (none reserved, no turn followed) counts one as well,
+    /// but at most `idle_limit` of those do.
+    fn slots_occupied(
+        &self,
+        held: &std::collections::HashMap<String, usize>,
+        rows: &[JobRun],
+        pending: &[(String, String)],
+        known: &mut std::collections::HashMap<String, Option<CronJob>>,
+        idle_limit: usize,
+    ) -> usize {
+        let mut total = 0;
+        let mut idle = 0;
+        let mut matched: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for r in rows {
+            let other = known.entry(r.job_id.clone()).or_insert_with(|| self.job(&r.job_id)).clone();
+            if other.as_ref().is_none_or(policy::starts_an_agent) {
+                let drone_run = r.links["drone_run_id"].as_str();
+                let reserved = drone_run.and_then(|id| held.get(id).map(|count| (id, *count)));
+                match reserved {
+                    Some((id, count)) if count > 0 => {
+                        matched.insert(id.to_string());
+                        total += count;
+                    }
+                    _ if drone_run.is_some() && r.block_id.is_empty() => idle += 1,
+                    _ => total += 1,
+                }
+            }
+        }
+        total += idle.min(idle_limit);
+        for (_, job_id) in pending {
+            let other = known.entry(job_id.clone()).or_insert_with(|| self.job(job_id)).clone();
+            if other.as_ref().is_none_or(policy::starts_an_agent) {
+                total += 1;
+            }
+        }
+        for (owner, count) in held {
+            if !matched.contains(owner) {
+                total += *count;
+            }
+        }
+        total
+    }
+
+    /// Slots occupied by other jobs and the held reservations, for the capacity check.
+    /// Runs with no agent at work leave one slot free, so they can't keep every run
+    /// that is ready to start its agent waiting (itself among them).
+    pub(super) fn agents_running_given(&self, held: &std::collections::HashMap<String, usize>) -> usize {
+        let rows = self.store.job_runs_occupying().unwrap_or_default();
+        let occupying: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let pending = self.pending_claims_snapshot(&occupying);
+        let mut known = std::collections::HashMap::new();
+        self.slots_occupied(held, &rows, &pending, &mut known, policy::GLOBAL_LIMIT - 1)
+    }
+
     /// Who is running, for the next run of `job`.
     fn occupancy(&self, job: &CronJob) -> Occupancy {
         let mut occ = Occupancy::default();
         let group = policy::group_of(job);
         let mut known: std::collections::HashMap<String, Option<CronJob>> = std::collections::HashMap::new();
-        for r in self.store.job_runs_occupying().unwrap_or_default() {
+        let rows = self.store.job_runs_occupying().unwrap_or_default();
+        let occupying: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        for r in &rows {
             let other = known.entry(r.job_id.clone()).or_insert_with(|| self.job(&r.job_id)).clone();
             if r.job_id == job.id {
                 occ.job_running += 1;
-                let elsewhere = r.state == state::RUNNING && self.run_followed_elsewhere(&r);
+                let elsewhere = r.state == state::RUNNING && self.run_followed_elsewhere(r);
                 occ.job_started += usize::from(r.state == state::RUNNING && !elsewhere);
                 occ.job_remote += usize::from(elsewhere);
             }
             if group.is_some() && other.as_ref().and_then(policy::group_of) == group {
                 occ.group_running += 1;
             }
-            if other.as_ref().is_none_or(policy::starts_an_agent) {
-                occ.agents_running += 1;
-            }
         }
         // A pending fire being delivered holds its place until the delivery's
         // row says so.
-        let occupying: std::collections::HashSet<String> =
-            self.store.job_runs_occupying().unwrap_or_default().into_iter().map(|r| r.id).collect();
-        for (run_id, job_id) in self.pending_claims.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            if occupying.contains(run_id) {
-                continue;
-            }
+        let pending = self.pending_claims_snapshot(&occupying);
+        for (_, job_id) in &pending {
             let other = known.entry(job_id.clone()).or_insert_with(|| self.job(job_id)).clone();
-            if *job_id == job.id {
+            if job_id == &job.id {
                 occ.job_running += 1;
             }
             if group.is_some() && other.as_ref().and_then(policy::group_of) == group {
                 occ.group_running += 1;
             }
-            if other.as_ref().is_none_or(policy::starts_an_agent) {
-                occ.agents_running += 1;
-            }
         }
+        let held = self.agent_capacity.held();
+        occ.agents_running = self.slots_occupied(&held, &rows, &pending, &mut known, usize::MAX);
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         let own = || waiting.iter().filter(|r| r.job_id == job.id);
         occ.job_buffered = own().filter(|r| r.reason == reason::OVERLAP).count();
@@ -149,7 +220,7 @@ impl RunLedger {
     /// module doc). A scheduled slot that policy skips is a collapsed
     /// `skipped (overlap)` row; Run now is refused.
     pub fn admit_cron(&self, job: &CronJob, trigger: &str, scheduled_for_ms: Option<i64>, triggered_by: &str) -> Admission {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let decision = self.decide(job, false);
         if decision == Decision::SkipOverlap {
             return match scheduled_for_ms {
@@ -219,9 +290,9 @@ impl RunLedger {
             self.request_remote_stop(run, infra_status, why, summary);
             return false;
         }
-        match self.store.job_run_stop(&run.id, infra_status, why, summary, now_ms()) {
+        match self.store.job_run_stop(&run.id, infra_status, why, &stop_words(run, summary), now_ms()) {
             Ok(true) => {
-                self.interrupt_block(&run.block_id);
+                self.interrupt_run(run);
                 if let Some(drone_run) = run.links["drone_run_id"].as_str() {
                     crate::backend::drone_cancel::cancel_run(drone_run, summary);
                 }
@@ -238,8 +309,17 @@ impl RunLedger {
         }
     }
 
-    /// Stop this channel's runs that ran past their job's `timeout_minutes`
-    /// (infra `timeout`). Returns how many.
+    /// Interrupt `run`'s turn, unless the run only joined it: the turn also holds other work (a person's, say), which a
+    /// job's limit must not stop.
+    pub(super) fn interrupt_run(&self, run: &JobRun) {
+        if !run.cost_partial {
+            self.interrupt_block(&run.block_id);
+        }
+    }
+
+    /// Stop this channel's runs that ran past their job's `timeout_minutes`, and
+    /// the ones that waited a day for an answer nobody gave (`answer.rs`), both
+    /// as infra `timeout`. Returns how many.
     pub fn enforce_timeouts(&self) -> usize {
         let now = now_ms();
         let mut stopped = 0;
@@ -247,12 +327,14 @@ impl RunLedger {
             if r.state != state::RUNNING || !self.recorded_here(&r) {
                 continue;
             }
-            let Some(minutes) = self.job(&r.job_id).and_then(|j| j.policy.timeout_minutes) else { continue };
-            if now - r.started_at_ms >= i64::from(minutes) * 60_000
-                && self.stop_run(&r, infra::TIMEOUT, reason::TIMEOUT, &format!("stopped after {minutes} minutes (timeout_minutes)"))
-            {
-                stopped += 1;
-            }
+            let timed_out = self
+                .job(&r.job_id)
+                .and_then(|j| j.policy.timeout_minutes)
+                .filter(|minutes| now - r.started_at_ms >= i64::from(*minutes) * 60_000)
+                .map(|minutes| format!("stopped after {minutes} minutes (timeout_minutes)"));
+            let unanswered = || super::answer::unanswered_too_long(&r, now).then(|| super::answer::UNANSWERED.to_string());
+            let Some(summary) = timed_out.or_else(unanswered) else { continue };
+            stopped += usize::from(self.stop_run(&r, infra::TIMEOUT, reason::TIMEOUT, &summary));
         }
         stopped
     }
@@ -313,12 +395,14 @@ impl RunLedger {
     /// is gone or paused end; a retry waits out its backoff first. The
     /// caller starts the returned runs.
     pub fn start_waiting(&self) -> Vec<Started> {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         if self.paused_all().is_some() {
             return Vec::new();
         }
         let now = now_ms();
         let mut out = Vec::new();
+        // How many of each job's fires this pass has started: none is counted on the job until it has.
+        let mut picked: std::collections::HashMap<String, i64> = Default::default();
         for run in self.store.job_runs_waiting().unwrap_or_default() {
             // The ledger is shared by every instance, the jobs store is not: a
             // run another instance recorded is its to start or end.
@@ -330,6 +414,20 @@ impl RunLedger {
                 self.run_changed(&run.id);
                 continue;
             };
+            // Events that came in before the first of them ran all wait: only as many start as the maximum allows. A
+            // Run now and a retry aren't fires. Reaching the maximum also switches the job off, so this is asked first.
+            let is_fire = run.trigger != super::TRIGGER_MANUAL && run.trigger != TRIGGER_RETRY;
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count >= max) {
+                let _ = self.store.job_run_skip(&run.id, reason::MAX_FIRES, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
+            // A one-time job given another time: this run was for the old one.
+            if is_fire && policy::once_retimed(&job, run.scheduled_for_ms) {
+                let _ = self.store.job_run_skip(&run.id, reason::EXPIRED, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
             // A paused job's scheduled runs end; a Run now, asked for by a person, and
             // the last run of a job whose schedule is done still get their place.
             if !job.enabled && run.trigger != super::TRIGGER_MANUAL && !schedule_finished(&job, now) {
@@ -344,6 +442,11 @@ impl RunLedger {
             if run.reason == reason::DELAY_WAIT && run.links["due_at_ms"].as_i64().unwrap_or(0) > now {
                 continue;
             }
+            // The runs this pass started aren't counted on the job until they have: one more waits to see whether they do.
+            let started = picked.get(&job.id).copied().unwrap_or(0);
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count + started >= max) {
+                continue;
+            }
             let decision = self.decide(&job, true);
             self.ask_remote_stops(&job, decision);
             match decision {
@@ -354,6 +457,9 @@ impl RunLedger {
                     } else if self.store.job_run_admit(&run.id, &run.reason, now).unwrap_or(false) {
                         self.note_account(&run.id, &gate.account);
                         self.cancel_started(&job);
+                        if is_fire {
+                            *picked.entry(job.id.clone()).or_default() += 1;
+                        }
                         out.push((run, job));
                     }
                 }
@@ -366,11 +472,31 @@ impl RunLedger {
         out
     }
 
+    /// Somebody paused `job`. A one-time job that has fired is switched off already, so the sweeps can't tell its pause
+    /// from that: the pause itself ends the run waiting for its agent and one waiting for its place. A Run now stays.
+    pub fn end_waiting_on_pause(&self, job: &CronJob) {
+        if job.trigger_kind != "once" {
+            return;
+        }
+        let now = now_ms();
+        // Whichever instance recorded them: a job two of them share is paused for both.
+        if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
+        }
+        let waiting = self.store.job_runs_waiting().unwrap_or_default();
+        for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {
+            if let Err(e) = self.store.job_run_skip_waiting(&run.id, reason::PAUSED, now) {
+                tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's waiting run");
+            }
+        }
+        self.changed(&job.id);
+    }
+
     /// Whether a pending catch-up delivery of `job` may start now: the same
     /// answer a waiting run gets (overlap, group, the global limit). A job that
     /// would cancel its own running run does so here, as a new slot would.
     pub fn pending_may_start(&self, job: &CronJob, run_id: &str) -> bool {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let decision = self.decide(job, true);
         self.ask_remote_stops(job, decision);
         let start = match decision {
@@ -399,6 +525,7 @@ impl RunLedger {
     /// be retried): its place is the ledger's again.
     pub fn pending_delivery_done(&self, run_id: &str) {
         self.pending_claims.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
+        self.agent_capacity.wake();
     }
 
     /// A run ended: if it failed in the infrastructure and its job has

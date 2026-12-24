@@ -19,6 +19,7 @@ use super::AppState;
 
 mod agent_config;
 mod file_io;
+mod save_whole;
 mod scratch;
 #[cfg(test)]
 mod direct_tests;

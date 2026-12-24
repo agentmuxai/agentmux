@@ -79,6 +79,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: Event) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: Event) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;
@@ -193,6 +194,7 @@ describe("the usual open", () => {
         const model = {
             blockId: "blk-1",
             disposed: false,
+            document: () => [],
             dispatchPane: (cmd: Event) => (events.push(cmd.type), []),
             dispatchDoc: () => [],
         } as unknown as AgentPaneModel;
@@ -545,27 +547,16 @@ describe("a snapshot read for the agent", () => {
         expect(m.paneEvents.filter((e) => e.type === "InitReady")).toHaveLength(1);
     });
 
-    it("restores a v1 snapshot's own nodes", async () => {
-        const nodes = [{ id: "n1" }, { id: "n2" }];
+    it("replays the transcript for a v1 snapshot, showing none of the rows it embeds", async () => {
+        const nodes = [{ id: "n1", type: "user_message", message: "deploy X" }];
         snapshot({ schemaVersion: 1, nodes, historyOffset: 7, highWaterMark: 99, savedAt: "2026-11-03" });
+        count(10);
+        range();
         const m = open();
         await flush();
-        expect(m.docEvents[0]).toEqual({ type: "HistoryRestored", fromSnapshot: true, nodes });
-        expect(m.settled).toEqual([null]);
-        expect(m.hook.historyOffset()).toBe(7);
-        expect(m.hook.historyTotal()).toBe(99);
-        expect(logged(m, "v1 restore: 2 nodes from snapshot (savedAt=2026-11-03, loadOlder offset=7)")).toBe(true);
-        expect(m.paneEvents.at(-1)).toEqual({ type: "InitReady", at: expect.any(Number) });
-        expect(m.onHistoryReady).toHaveBeenCalledOnce();
-    });
-
-    it("reads a v1 snapshot without a usable offset or mark from the start, totalled by its nodes", async () => {
-        snapshot({ schemaVersion: 1, nodes: [{ id: "n1" }], historyOffset: -4 });
-        const m = open();
-        await flush();
-        expect(m.hook.historyOffset()).toBe(0);
-        expect(m.hook.historyTotal()).toBe(1);
-        expect(logged(m, "v1 restore: 1 nodes from snapshot (savedAt=unknown, loadOlder offset=0)")).toBe(true);
+        expect(logged(m, "snapshot schema mismatch (got v1); falling back to NDJSON replay")).toBe(true);
+        expect(m.docEvents[0]).toMatchObject({ type: "HistoryLoaded" });
+        expect(JSON.stringify(m.docEvents)).not.toContain("deploy X");
     });
 
     it("gives parse the agent's name, the stamps and where the restored window starts", async () => {
@@ -1098,13 +1089,36 @@ describe("loadOlder", () => {
         const m = await opened();
         await m.hook.loadOlder();
         expect(rangeCalls()).toHaveLength(1);
-        expect(rangeCalls()[0][1]).toEqual({ block_id: "blk-1", filename: "output", offset: 2_800, limit: 2_000 });
+        expect(rangeCalls()[0][1]).toEqual({ block_id: "blk-1", filename: "output", offset: 2_800, limit: 2_000, expect_gen: "g1" });
         expect(rangeCalls()[0][2]).toEqual({ timeout: 15000 });
         expect(m.docEvents).toEqual([{ type: "HistoryLoaded", nodes: expect.any(Array), unloadResults: false }]);
         expect(m.hook.historyOffset()).toBe(2_800);
         expect(hub.noteOlder).toHaveBeenCalledWith("blk-1");
         expect(logged(m, /^loaded \d+ older messages \(offset 2800\)$/)).toBe(true);
         expect(m.hook.loadingOlder()).toBe(false);
+    });
+
+    it("reads below where the first line on screen is now after the transcript was rewritten", async () => {
+        const m = await opened();
+        range({ gen: "g2" });
+        vi.mocked(RpcApi.BlockfileReadRangeCommand).mockResolvedValueOnce({ lines: [], gen_mismatch: true, gen: "g2", offset: 3_100 } as never);
+        await m.hook.loadOlder();
+        expect(rangeCalls().map((c) => c[1])).toEqual([
+            { block_id: "blk-1", filename: "output", offset: 2_800, limit: 2_000, expect_gen: "g1" },
+            { block_id: "blk-1", filename: "output", offset: 1_100, limit: 2_000, expect_gen: "g2" },
+        ]);
+        expect(m.hook.historyOffset()).toBe(1_100);
+        expect(m.docEvents).toHaveLength(1);
+    });
+
+    it("adds nothing when srv cannot say where the rewritten transcript continues", async () => {
+        const m = await opened();
+        vi.mocked(RpcApi.BlockfileReadRangeCommand).mockResolvedValueOnce({ lines: [], gen_mismatch: true, gen: "g2" } as never);
+        await m.hook.loadOlder();
+        expect(rangeCalls()).toHaveLength(1);
+        expect(m.docEvents).toEqual([]);
+        expect(m.hook.historyOffset()).toBe(4_800);
+        expect(logged(m, /reopen the pane/)).toBe(true);
     });
 
     it("never seeds the context meter from an older page after the usual open", async () => {

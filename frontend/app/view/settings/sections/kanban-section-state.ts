@@ -61,26 +61,56 @@ function useStagedBoard(requested: () => string | null, asked: () => number) {
     return { model, boards, selected, select: setChosen, info, stored, supported };
 }
 
+/** Unapplied changes to one board's stages, and the revision they were started from: sent with Apply, so a change
+ *  made meanwhile is told, not overwritten. */
+interface Draft {
+    stages: KanbanStage[];
+    baseRev: number;
+}
+
+/** Each board's unapplied changes, by board id. Kept outside the section, so picking another board or leaving the
+ *  section loses nothing. */
+const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
+
+function keepDraft(board: string, draft: Draft | null): void {
+    setDrafts((all) => {
+        const next = new Map(all);
+        if (draft) next.set(board, draft);
+        else next.delete(board);
+        return next;
+    });
+}
+
+/** Forget every board's unapplied changes, for a test. */
+export function resetStageDrafts(): void {
+    setDrafts(new Map());
+}
+
 /** The draft the person edits, kept apart from what is stored until it is applied. */
 function useDraft(b: ReturnType<typeof useStagedBoard>, onSwitch: () => void) {
-    const [draft, setDraft] = createSignal<KanbanStage[] | null>(null);
-    // The revision the draft was started from: sent with Apply, so a change made meanwhile is told, not overwritten.
-    const [baseRev, setBaseRev] = createSignal(0);
-    createEffect(
-        on(b.selected, () => {
-            setDraft(null);
-            onSwitch();
-        }, { defer: true })
-    );
+    const key = () => b.info()?.id ?? b.selected();
+    const kept = () => drafts().get(key());
+    const draft = () => kept()?.stages ?? null;
+    const baseRev = () => kept()?.baseRev ?? 0;
+    createEffect(on(b.selected, () => onSwitch(), { defer: true }));
     const stages = () => draft() ?? b.stored();
     // A board whose stored stages can't be used shows the default: applying the default is what repairs it.
     const dirty = () => draft() !== null && (!sameStages(draft() as KanbanStage[], b.stored()) || !!b.info()?.stages_error);
     const problems = createMemo(() => validateStages(stages()));
     const changedMeanwhile = () => dirty() && (b.info()?.stages_rev ?? 0) !== baseRev();
-    const start = () => {
-        if (draft() === null) setBaseRev(b.info()?.stages_rev ?? 0);
+    /** Put `next` in the draft, starting one from the stored revision. */
+    const change = (next: KanbanStage[]) => keepDraft(key(), { stages: next, baseRev: kept()?.baseRev ?? b.info()?.stages_rev ?? 0 });
+    /** Apply on top of the revision there is now. */
+    const rebase = () => {
+        const mine = kept();
+        if (mine) keepDraft(key(), { ...mine, baseRev: b.info()?.stages_rev ?? 0 });
     };
-    return { draft, setDraft, baseRev, setBaseRev, stages, dirty, problems, changedMeanwhile, start };
+    /** Forget the shown board's draft. Given to a call in flight before it waits: another board may be shown after. */
+    const forget = () => {
+        const board = key();
+        return () => keepDraft(board, null);
+    };
+    return { baseRev, stages, dirty, problems, changedMeanwhile, change, rebase, forget };
 }
 
 /** Send `set` to one board; true when srv took it. A set that is the default is a reset. */
@@ -131,8 +161,7 @@ export function createKanbanStagesState(requested: () => string | null, asked: (
 
     const edit = (f: (s: readonly KanbanStage[]) => KanbanStage[]) => {
         if (!editable()) return;
-        d.start();
-        d.setDraft(f(stages()));
+        d.change(f(stages()));
         setCopy(null);
     };
 
@@ -142,10 +171,11 @@ export function createKanbanStagesState(requested: () => string | null, asked: (
         if (!editable() || !dirty() || problems().length > 0) return;
         setBusy(true);
         setRefused(null);
+        const applied = d.forget();
         const ok = await send(b.selected(), stages(), d.baseRev());
         const why = ok ? null : model.error();
         setBusy(false);
-        if (ok) return d.setDraft(null);
+        if (ok) return applied();
         // A refusal (a stale revision, a rule srv checks, a network failure) is shown until dismissed; read the board
         // again now, so a change made meanwhile shows as "Load theirs" or "Apply mine" at once.
         setRefused(forPerson(why));
@@ -154,7 +184,7 @@ export function createKanbanStagesState(requested: () => string | null, asked: (
 
     /** Apply after a change made meanwhile, on top of it. */
     const applyMine = async () => {
-        d.setBaseRev(b.info()?.stages_rev ?? 0);
+        d.rebase();
         await apply();
     };
 
@@ -169,7 +199,8 @@ export function createKanbanStagesState(requested: () => string | null, asked: (
             else result.skipped.push(other.name);
         }
         // The board being edited too: what is on screen is what every board now has.
-        if (dirty() && (await send(b.selected(), stages(), d.baseRev()))) d.setDraft(null);
+        const applied = d.forget();
+        if (dirty() && (await send(b.selected(), stages(), d.baseRev()))) applied();
         setBusy(false);
         setCopy(result);
         await model.refresh();
@@ -202,7 +233,7 @@ export function createKanbanStagesState(requested: () => string | null, asked: (
             model.dismissError();
         },
         discard: () => {
-            d.setDraft(null);
+            d.forget()();
             setRefused(null);
         },
         apply,

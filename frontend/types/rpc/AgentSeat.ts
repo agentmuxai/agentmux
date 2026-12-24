@@ -7,7 +7,7 @@
  * `role` is optional, and `role` is kept as text, so a seat written by a
  * newer build with a role this one doesn't know still loads.
  */
-export type AgentSeat = { role: "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
+export type AgentSeat = { role: "foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
 /**
  * Shown after the role, e.g. "product".
  */

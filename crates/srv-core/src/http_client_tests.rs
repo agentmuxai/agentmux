@@ -194,6 +194,67 @@ async fn child_with_a_certificate() {
     assert_eq!(ok.text().await.unwrap(), "ok", "the machine's certificate was not trusted");
 }
 
+/// Set by [`a_proxy_in_the_environment_is_used_for_other_machines_and_never_for_this_computer`] in its child's environment: the
+/// address of the server on this computer.
+const PROXY_CHILD: &str = "AGENTMUX_HTTP_CLIENT_PROXY_TEST";
+
+/// An http server on the loopback that answers every request with `answer`, on a thread of its own. Any platform.
+fn answering(answer: &'static str) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for sock in listener.incoming() {
+            let Ok(mut sock) = sock else { return };
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len()).as_bytes());
+        }
+    });
+    addr
+}
+
+/// The environment is read when a client is built, so the child process has the proxy set from its start.
+#[test]
+fn a_proxy_in_the_environment_is_used_for_other_machines_and_never_for_this_computer() {
+    let name = format!("{}::child_behind_a_proxy", module_path!().split_once("::").map_or("", |(_, rest)| rest));
+    let (here, proxy) = (answering("here"), answering("proxy"));
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args([name.as_str(), "--exact", "--test-threads=1"]).env(PROXY_CHILD, here.to_string());
+    for var in ["HTTPS_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"] {
+        child.env_remove(var);
+    }
+    let out = child.env("HTTP_PROXY", format!("http://{proxy}")).output().unwrap();
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "the child test {name} failed:\n{text}");
+    assert!(text.contains("1 passed"), "the child test {name} did not run:\n{text}");
+}
+
+/// The child of the test above; passes at once when run on its own.
+#[tokio::test]
+async fn child_behind_a_proxy() {
+    let Ok(here) = std::env::var(PROXY_CHILD) else { return };
+    let get = |client: reqwest::Client, url: String| async move { client.get(url).send().await.unwrap().text().await.unwrap() };
+
+    let local = local_client_with(|b| b.timeout(std::time::Duration::from_secs(5)));
+    assert_eq!(get(local, format!("http://{here}/")).await, "here", "a request to this computer went to the proxy");
+    let last = distrusting_client(|b| b.no_proxy());
+    assert_eq!(get(last, format!("http://{here}/")).await, "here", "the last step of a local client went to the proxy");
+    // The shared client keeps the proxy: this name is never looked up here, only the proxy can answer.
+    let shared = client_with(|b| b.timeout(std::time::Duration::from_secs(5)));
+    assert_eq!(get(shared, "http://elsewhere.example/".to_string()).await, "proxy", "a request to another machine did not go to the proxy");
+}
+
+#[test]
+fn this_computer_is_known_by_its_loopback_addresses_and_localhost_names() {
+    for url in ["http://127.0.0.1:1700/x", "http://127.8.9.1/", "http://[::1]:80/", "http://[::ffff:127.0.0.1]/", "http://localhost:3000", "http://LOCALHOST./", "http://pulse.localhost:8090/"] {
+        assert!(is_this_computer(url), "{url}");
+    }
+    for url in ["http://192.0.2.20:8080/", "http://198.51.100.1/", "http://[fe80::1]/", "https://agentmux.ai/", "http://localhost.example.com/", "http://127.0.0.1.example.com/", "http://user@example.com/127.0.0.1", "not a url", ""] {
+        assert!(!is_this_computer(url), "{url}");
+    }
+}
+
 #[tokio::test]
 async fn an_error_that_is_not_a_certificate_failure_is_left_as_it_is() {
     // Nothing listens on port 1: the connection is refused before any certificate is looked at.

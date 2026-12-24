@@ -61,7 +61,7 @@ fn world_with(description: &str) -> World {
 }
 
 fn opts(history: bool, scrub_shape: bool) -> Options {
-    Options { memory: true, history, scrub_shape, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
+    Options { memory: true, history, scrub_shape, hand_over_to: None, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
 }
 
 fn read_all(bytes: Vec<u8>) -> (ArchiveReader<Cursor<Vec<u8>>>, Vec<String>) {
@@ -127,6 +127,25 @@ fn a_value_srv_holds_secret_and_a_key_shape_are_withheld_from_every_part() {
     let (mut r, _) = read_all(out.into_inner());
     let text = String::from_utf8_lossy(&r.read_part_bytes("history/current.jsonl", 1 << 20).unwrap()).to_string();
     assert!(text.contains(KEY) && !text.contains(held), "{text}");
+}
+
+#[test]
+fn a_move_carries_paths_times_branches_and_links_byte_for_byte_and_still_withholds_a_held_value() {
+    let w = world();
+    let id = w.def.id.clone();
+    let held = "archive-canary-9931-ZxCvBn";
+    crate::backend::transcript::withhold::register(held);
+    let text = "see C:/Users/someone/work/agentmux/crates/srv/src/server/app_api/agent_export.rs at 2026-12-21T10:00:00.000Z on mirin/dreams-groups-panel-2-with-a-long-name and [the spec](https://docs.agentmux.ai/internals/jekt-protocol/) id 3f2504e0-4f89-41d3-9a0c-0305e82c3301 tool_use_id toolu_01A2b3C4d5E6f7G8h9J0k1L2";
+    w.id_store.agent_native_memory_upsert(&id, "notes.md", &format!("{text} {held}"), None, "", 40, 1).unwrap();
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &format!("{}\n", line("user", &format!("{text} {held}"))));
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, false), Limits::default(), None).unwrap();
+    let (mut r, _) = read_all(out.into_inner());
+    let memory = String::from_utf8(r.read_part_bytes("memory/notes.md", 1 << 20).unwrap()).unwrap();
+    let history = String::from_utf8(r.read_part_bytes("history/current.jsonl", 1 << 20).unwrap()).unwrap();
+    assert!(memory.contains(text) && history.contains(text), "a move carries the text as it is: {memory} / {history}");
+    assert!(!memory.contains(held) && !history.contains(held), "a value AgentMux holds is still withheld");
+    assert!(!memory.contains("[hidden text withheld"), "{memory}");
 }
 
 #[test]
@@ -217,4 +236,49 @@ fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it(
     assert_eq!(String::from_utf8(joined).unwrap(), body, "the parts together are the whole conversation");
     let md = String::from_utf8(r.read_part_bytes("history/transcript.md", 1 << 20).unwrap()).unwrap();
     assert!(md.contains("message number 39"), "{md}");
+}
+
+#[test]
+fn only_a_hand_over_writes_the_mark_and_the_signature_covers_it() {
+    let w = world();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let build_with = |hand_over_to: Option<&str>| {
+        let o = Options { hand_over_to: hand_over_to.map(str::to_string), ..opts(false, false) };
+        let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &o, Limits::default(), Some(&signer)).unwrap();
+        out.into_inner()
+    };
+    let (plain, plain_paths) = read_all(build_with(None));
+    assert!(!plain.manifest().was_handed_over() && !plain_paths.iter().any(|p| p == "handover.json"), "{plain_paths:?}");
+    assert!(matches!(plain.signature(), SignatureState::Valid { .. }));
+
+    let (mut handed, paths) = read_all(build_with(Some("narko")));
+    assert!(handed.manifest().was_handed_over() && paths.iter().any(|p| p == "handover.json"), "{paths:?}");
+    assert!(matches!(handed.signature(), SignatureState::Valid { .. }));
+    let mark: serde_json::Value = serde_json::from_slice(&handed.read_part_bytes("handover.json", 1 << 16).unwrap()).unwrap();
+    assert_eq!(mark["to"], "narko");
+    // The mark is in what the signature covers: taking it out of the manifest changes the signed bytes.
+    let mut without = handed.manifest().clone();
+    without.parts.retain(|p| p.path != "handover.json");
+    assert_ne!(without.signed_bytes(), handed.manifest().signed_bytes());
+}
+
+#[test]
+fn an_agents_own_instructions_travel_and_what_does_not_is_named() {
+    let w = world();
+    let id = w.def.id.clone();
+    w.mstore
+        .agent_content_set(&crate::backend::storage::store::AgentContent { agent_id: id.clone(), content_type: "agentmd".into(), content: "always use pnpm".into(), updated_at: 1 })
+        .unwrap();
+    w.mstore.agent_bundles_set(&id, &["b1".to_string()]).unwrap();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+
+    let (report, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, false), Limits::default(), None).unwrap();
+
+    let (mut r, _) = read_all(out.into_inner());
+    let parsed = PortableDefinition::parse(&r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+    assert_eq!(parsed.definition.agentmd.as_deref(), Some("always use pnpm"));
+    assert!(parsed.dropped.is_empty(), "{:?}", parsed.dropped);
+    assert!(report.warnings.iter().any(|w| w.contains("1 picked instruction set")), "{:?}", report.warnings);
+    // The file says so too, for the computer it arrives on.
+    assert_eq!(parsed.definition.left_out.and_then(|left| left.words()).as_deref(), Some("1 picked instruction set"));
 }

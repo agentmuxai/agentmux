@@ -23,8 +23,6 @@ import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/
 import { pushNotification } from "@/app/store/flash-notifications";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { getHostName } from "@/app/store/misc-utils";
 import { UI_VERSION } from "@/app/store/srv-info";
@@ -33,9 +31,10 @@ import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { writeText } from "@/util/clipboard";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
-import { BridgeError, bridgeErrorOf, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
 import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
+import { widgetSession } from "./widget-session";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -161,16 +160,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         for (const c of pendingCommands.splice(0)) notify("command", c);
     };
 
-    // The pane's session with srv, for the calls srv answers. Opened on the
-    // first such call; srv checks every call against the package again.
-    let session: Promise<string> | null = null;
-    const sessionToken = (): Promise<string> =>
-        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: ctx.blockId })
-            .then((r) => r.token)
-            .catch((e) => {
-                session = null;
-                throw bridgeErrorOf(e);
-            }));
+    const session = widgetSession(pkg, ctx.blockId);
 
     const host: BridgeHost = {
         pkg,
@@ -207,14 +197,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         agentmuxVersion: () => UI_VERSION,
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
-        srv: async (method, params) => {
-            const token = await sessionToken();
-            try {
-                return (await RpcApi.WidgetsCallCommand(TabRpcClient, { token, method, params })).result;
-            } catch (e) {
-                throw bridgeErrorOf(e);
-            }
-        },
+        srv: session.srv,
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
         saveFile: (name, type, data) => saveFile(name, type, data),
         writeClipboard: (text) => writeText(text),
@@ -357,7 +340,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         dispose: () => {
             disposed = true;
             unsubscribeStorage();
-            void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
+            session.end();
             stopTheme();
             notify("dispose", {});
             const p = port;

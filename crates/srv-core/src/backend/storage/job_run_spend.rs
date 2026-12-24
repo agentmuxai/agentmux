@@ -88,6 +88,48 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// The runs started at or after `since_ms` that were cut off before saying what they cost, so each may have spent up
+    /// to its per-run cap: stopped by a timeout or the job's next run, or cut by a restart and retried. A turn a run only
+    /// joined is not its to count, and a run on another machine spends there.
+    pub fn job_runs_stopped_unpriced_since(&self, since_ms: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM db_job_runs
+              WHERE started_at_ms >= ?1 AND collapsed_into = '' AND state = 'finished'
+                AND cost_known = 0 AND cost_usd = 0 AND cost_partial = 0
+                AND json_extract(links, '$.run_on') IS NULL
+                AND (reason IN (?2, ?3) OR (infra = ?4 AND json_extract(links, '$.cut_by_restart') IS NOT NULL
+                     AND json_extract(links, '$.retried_by') IS NOT NULL))",
+        )?;
+        let cut = params![since_ms, reason::TIMEOUT, reason::OVERLAP, infra::INTERRUPTED];
+        let rows = stmt.query_map(cut, |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// Record that a closed run which said no cost cannot have had one: it then stops counting its cap toward the day.
+    pub fn job_run_cost_is_nothing(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs SET cost_known = 1 WHERE id = ?1 AND ended_at_ms IS NOT NULL AND cost_known = 0 AND cost_usd = 0",
+            params![id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Write what a closed run turned out to cost. A run stopped on purpose (its timeout, `cancel_other`) is closed
+    /// before its turn ends and says what it spent. Only where no cost is known, and it raises the figure or says the
+    /// stored one is the cost (a known nothing); `false` when nothing was written.
+    pub fn job_run_late_cost(&self, id: &str, cost: RunCost) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs
+                SET cost_usd = ?2, cost_known = ?3, output_tokens = ?4, steps = ?5
+              WHERE id = ?1 AND ended_at_ms IS NOT NULL AND cost_known = 0 AND (cost_usd < ?2 OR (?3 AND cost_usd = ?2))",
+            params![id, cost.cost_usd, cost.cost_known as i64, cost.output_tokens, cost.steps],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Note the account an admitted run will use, before it is delivered, so
     /// the account's reservation counts it. `mark_running` writes the
     /// pane's account over it.
