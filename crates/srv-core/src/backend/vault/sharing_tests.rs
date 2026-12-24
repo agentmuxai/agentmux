@@ -175,7 +175,17 @@ impl Session for Mine<'_> {
 
 /// `asker` runs one round of `collection` with `host`.
 fn round(asker: &Machine, host: &Machine, collection: &str) -> Round {
+    // As the loop asks: a round only with a computer the asker lists. One it has removed is only told that it was.
+    let listed = sharing_remove::machines(&asker.store.conn().lock().unwrap(), collection).iter().any(|m| m.id == host.id);
+    if !listed {
+        return tell(asker, host, collection);
+    }
     sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource)
+}
+
+/// The call the loop makes to a computer that `asker` has removed.
+fn tell(asker: &Machine, host: &Machine, collection: &str) -> Round {
+    tell_removed(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection)
 }
 
 /// `b` joins a Vault `a` offers, as the loop does: asks what is offered, joins, and takes the chain and the keys.
@@ -1762,4 +1772,22 @@ fn a_vault_with_no_key_for_its_change_waits_alone() {
     let state = |collection: &str| crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), collection, false, NOW + 1).map(|l| l.state);
     assert_eq!(state(&work).as_deref(), Some("stalled"));
     assert_ne!(state(&home).as_deref(), Some("stalled"));
+}
+
+#[test]
+fn two_computers_alone_that_removed_each_other_apart_are_both_asked() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+
+    // Neither lists the other, so the call that tells a removed computer is the only one the loop makes between them.
+    let _ = tell(&a, &b, &collection);
+    let _ = tell(&b, &a, &collection);
+    assert!(shown(&a, WORK).question.is_some(), "a is asked");
+    assert!(shown(&b, &on_b).question.is_some(), "b is asked");
 }
