@@ -60,8 +60,14 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --nightly-red-reason)
-            NIGHTLY_RED_REASON="${2:-}"   # empty counts as no reason: the check stops
-            shift 2 2>/dev/null || shift
+            # Without a value the next option would become the reason: `--nightly-red-reason --dry-run` would
+            # then do the real bump. A reason that starts with a dash can be given with `=`.
+            if [[ $# -lt 2 || "$2" == -* ]]; then
+                echo "ERROR: --nightly-red-reason needs the reason after it, in quotes${2:+ (got the option '$2')}." >&2
+                exit 1
+            fi
+            NIGHTLY_RED_REASON="$2"   # empty counts as no reason: the check stops
+            shift 2
             ;;
         --nightly-red-reason=*)
             NIGHTLY_RED_REASON="${1#*=}"
