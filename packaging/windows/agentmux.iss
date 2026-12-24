@@ -65,12 +65,19 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 
 [Files]
+; The list of this version's program files with their hashes, read by installed-whole.iss and never installed. It is first
+; because of solid compression: a file taken out early costs nothing to reach.
+#ifdef FileList
+Source: "{#FileList}"; DestName: "install-files.txt"; Flags: dontcopy
+#endif
 ; agentmux.exe (root launcher) + this version's own folder, runtime\<version>\ (the host, the server, the CEF files, tools\ and
 ; frontend\). One folder per version: a running version's files are never replaced, so another channel or window on an older
 ; version no longer makes this setup fail (SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md). Deliberately NOT shipping the seed
 ; data\ / README.txt (-> installed-mode data dir).
-Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ProgramFilesNeeded
+; The launcher comes after its folder is whole, and the old one is moved aside only now: a setup killed or cut off by power
+; loss before this line leaves the old launcher and the old version's folder, which start.
+Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: ProgramFilesNeeded; BeforeInstall: MoveLauncherAside
 ; Ship the icon so shortcuts reference a stable file (independent of exe icon embedding).
 Source: "{#IconFile}"; DestDir: "{app}"; DestName: "agentmux.ico"; Flags: ignoreversion
 
@@ -114,7 +121,14 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidd
 var
   { The old root launcher, moved aside so the new one can be copied while it runs; '' when none was. }
   LauncherAside: String;
+  { This very version is already installed whole (installed-whole.iss): its program files are left as they are. }
+  AlreadyWhole: Boolean;
+  { True when the launcher cannot be moved aside, so a running one is in this setup's way. }
+  LauncherStays: Boolean;
+  { runtime\<this version>\ was there before this setup: it is a repair or an install over one. }
+  HadVersionFolder: Boolean;
 
+#include "installed-whole.iss"
 #include "running-instances.iss"
 #include "prune-old-versions.iss"
 
@@ -129,12 +143,18 @@ begin
       Result := True;
 end;
 
+// The Check of the program files in [Files].
+function ProgramFilesNeeded: Boolean;
+begin
+  Result := not AlreadyWhole;
+end;
+
 // The root launcher is the one file every version shares, and a running executable cannot be overwritten but can be renamed:
 // move it aside (agentmux.exe.old-<its version>) so the new one is copied beside it, and the old launcher goes on running from
 // its own file. A launcher moved aside that is not running is deleted at the end of setup, a running one by the launcher's next
 // start or the next setup. Returns False when the rename is refused, which (with a running launcher) is what
 // running-instances.iss then names.
-function MoveLauncherAside: Boolean;
+function TryMoveLauncherAside: Boolean;
 var
   Launcher, Version, Aside: String;
   N: Integer;
@@ -162,6 +182,25 @@ begin
     Log('launcher: could not move ' + Launcher + ' aside (a running launcher holds it?)');
     Result := False;
   end;
+end;
+
+// Asked before anything is copied: it is moved aside and put straight back, so the install keeps its launcher while the
+// version folder is copied.
+function LauncherCanBeMoved: Boolean;
+begin
+  Result := TryMoveLauncherAside;
+  if LauncherAside <> '' then
+    if RenameFile(LauncherAside, ExpandConstant('{app}\{#AppExe}')) then
+    begin
+      LauncherAside := '';
+      Log('launcher: put back until the new one is copied');
+    end;
+end;
+
+// Just before the new launcher is copied. A rename refused here leaves setup's own error on the copy.
+procedure MoveLauncherAside;
+begin
+  TryMoveLauncherAside;
 end;
 
 // An install that comes from the flat layout is upgraded by the OLD launcher's hand-off script (the running launcher's own, which
@@ -240,16 +279,34 @@ begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
-    // Before any file is copied: move the running launcher aside (it cannot be overwritten, only renamed). Then, if a program still
-    // holds the launcher (the rename was refused) or runs from this version's own folder (the same version installed again while it
-    // runs), say which one and stop with nothing changed (running-instances.iss).
-    MoveLauncherAside;
-    StopIfAgentMuxRuns;
+    // Before any file is copied: can the running launcher be moved aside (it cannot be overwritten, only renamed)? If a program
+    // holds it (the rename is refused) or runs from this version's own folder (the same version installed again while it runs),
+    // say which one and stop with nothing changed (running-instances.iss). The launcher is moved and put straight back, so
+    // shortcuts go on working while setup waits and after it refuses. None of that when this very version is already here
+    // whole: nothing is replaced, so a running AgentMux is in nobody's way (installed-whole.iss).
+    HadVersionFolder := DirExists(RuntimeDir + '\{#AppVersion}');
+    AlreadyWhole := InstalledWhole;
+    if not AlreadyWhole then
+    begin
+      LauncherStays := not LauncherCanBeMoved;
+      StopIfAgentMuxRuns;
+    end;
   end
   else if CurStep = ssPostInstall then
   begin
     PlaceTransitionLink;
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
     RemoveOldLaunchers;
+    // The mark of a complete install: the server reads its time to end the notice of an update that was refused before this
+    // (crates/srv-core/src/backend/update/desktop_notice.rs). A setup that stops halfway never gets here. Where the version's
+    // folder was already there (a repair), the files are checked first, so one finished with a file skipped writes nothing; a
+    // new folder is not read again: that is seconds of downtime on every upgrade.
+    if AlreadyWhole or (not HadVersionFolder) or ListedFilesMatch then
+    begin
+      if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
+        Log('could not write setup-done.txt');
+    end
+    else
+      Log('setup-done.txt not written: the installed files do not match the list');
   end;
 end;

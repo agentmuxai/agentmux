@@ -270,8 +270,14 @@ fn is_external_text(part: &Value) -> bool {
         && !s(part, "/body/attachmentId").is_empty()
 }
 
-/// The `(message id, attachment id)` of every readable text part of `thread` whose text must be
-/// fetched separately, at most [`EXTERNAL_PARTS`].
+/// The messages of a thread its answer shows: the newest [`MESSAGES`], in Google's order (oldest first).
+fn shown_messages(thread: &Value) -> &[Value] {
+    let all = thread.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    &all[all.len().saturating_sub(MESSAGES)..]
+}
+
+/// The `(message id, attachment id)` of every readable text part of the shown messages of `thread` whose text
+/// must be fetched separately: the newest messages' first, at most [`EXTERNAL_PARTS`].
 pub fn external_text_parts(thread: &Value) -> Vec<(String, String)> {
     fn walk(part: &Value, mid: &str, out: &mut Vec<(String, String)>) {
         if out.len() < EXTERNAL_PARTS && is_external_text(part) {
@@ -282,7 +288,7 @@ pub fn external_text_parts(thread: &Value) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    for m in thread.get("messages").and_then(Value::as_array).into_iter().flatten() {
+    for m in shown_messages(thread).iter().rev() {
         walk(m.get("payload").unwrap_or(&Value::Null), s(m, "/id"), &mut out);
     }
     out
@@ -498,12 +504,15 @@ fn shape_message(m: &Value, budget: &mut usize, raw: Option<&mut usize>) -> Valu
 }
 
 /// A thread's answer: each message with its text and sender check, and with its raw header lines when
-/// `raw` (`headers: "raw"`).
+/// `raw` (`headers: "raw"`). What a long thread has no room for is its oldest messages and their text: the
+/// newest are what a reply or a summary is about.
 pub fn shape_thread(body: &Value, raw: bool) -> Value {
     let mut out = Map::new();
-    let all = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let all = body.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let (mut budget, mut raw_budget) = (THREAD_CHARS, RAW_THREAD_CHARS);
-    let shown: Vec<Value> = all.iter().take(MESSAGES).map(|m| shape_message(m, &mut budget, raw.then_some(&mut raw_budget))).collect();
+    let mut shown: Vec<Value> =
+        shown_messages(body).iter().rev().map(|m| shape_message(m, &mut budget, raw.then_some(&mut raw_budget))).collect();
+    shown.reverse();
     out.insert("id".into(), json!(s(body, "/id")));
     out.insert("messages".into(), json!(shown));
     // A draft sitting in the thread (saved, not sent) is said first, so a summary of the thread can't skip it.
@@ -513,6 +522,7 @@ pub fn shape_thread(body: &Value, raw: bool) -> Value {
     }
     if all.len() > MESSAGES {
         out.insert("messages_not_shown".into(), json!(all.len() - MESSAGES));
+        out.insert("messages_note".into(), json!("the messages not shown are the oldest of the thread; the newest are all here"));
     }
     Value::Object(out)
 }

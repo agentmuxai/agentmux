@@ -25,6 +25,7 @@ import {
 import { browserStartPageAtom } from "@/store/config-signals";
 import { refocusNode } from "@/app/store/block-component-registry";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createAddressSaver } from "./address-saver";
 import { originCovered, pageOrigin } from "./bypass";
 import { titleMetaFor } from "./given-title";
 import {
@@ -55,6 +56,7 @@ import {
 } from "./hibernation";
 import { recordLoad } from "./load-history";
 import { t } from "@/app/i18n/i18n";
+import { logAddress, logText } from "@/util/log-address";
 
 /** Close `blockId` the way its × would: just its tab when the pane holds
  *  others, else the pane. Looks in the window tab on screen, then in the
@@ -151,6 +153,12 @@ interface NavStatePayload {
 }
 
 /** The browser's state behind its native pane tab (`browserPaneTab`, browser.tsx). */
+/** The agent and the sites an Auto-approve confirmation showed the person. */
+export interface BypassShown {
+    agent: string | undefined;
+    origins: string[];
+}
+
 export class BrowserViewModel {
     viewType = "browser";
     blockId: string;
@@ -162,6 +170,10 @@ export class BrowserViewModel {
      *  Called from `dispose()` to release the memos cleanly. */
     private _memoRootDispose: (() => void) | null = null;
 
+
+    private readonly addressSaver = createAddressSaver((url) => {
+        return this.ctx.setMeta({ url, ...titleMetaFor(this.meta(), url) });
+    });
 
     private _url = createSignal<string>("");
     urlAtom: Accessor<string> = this._url[0];
@@ -422,7 +434,7 @@ export class BrowserViewModel {
         this.meta = ctx.meta;
 
         const ctorMetaUrl = (this.meta()?.["url"] as string | undefined) ?? "";
-        console.log(`[browser-pane:diag][${blockId.slice(0, 7)}] ctor meta.url=${JSON.stringify(ctorMetaUrl)}`);
+        console.log(`[browser-pane:diag][${blockId.slice(0, 7)}] ctor meta.url=${logAddress(ctorMetaUrl, this.meta()?.["browser:identity"])}`);
 
         // Register the pane in the slice's slot store SYNCHRONOUSLY before any IPC
         // subscription can dispatch: the store throws on an unregistered dispatch
@@ -453,7 +465,7 @@ export class BrowserViewModel {
                 this.setLoading(next);
             },
             error: (next) => {
-                this.diag(`state-write key=error value=${JSON.stringify(next)}`);
+                this.diag(`state-write key=error value=${logText(next, this.identityAtom?.())}`);
                 this.setError(next);
             },
             tabs: (next) => {
@@ -479,15 +491,15 @@ export class BrowserViewModel {
                 this._titleIsReal[1](next);
             },
             title: (next) => {
-                this.diag(`state-write key=title value=${JSON.stringify(next)}`);
+                this.diag(`state-write key=title len=${next?.length ?? 0}`);
                 this.setTitle(next);
             },
             url: (next) => {
-                this.diag(`state-write key=url value=${JSON.stringify(next)}`);
+                this.diag(`state-write key=url value=${logAddress(next, this.identityAtom?.())}`);
                 this.setUrl(next);
             },
             faviconUrl: (next) => {
-                this.diag(`state-write key=faviconUrl value=${JSON.stringify(next)}`);
+                this.diag(`state-write key=faviconUrl set=${!!next}`);
                 this.setFavicon(next);
             },
         };
@@ -505,7 +517,7 @@ export class BrowserViewModel {
             this.viewNameIsPlaceholder = createMemo(() => !this._titleIsReal[0]());
             this.viewFaviconUrl = createMemo(() => {
                 const v = this.faviconUrlAtom();
-                this.diag(`vm-favicon-memo-eval value=${JSON.stringify(v)}`);
+                this.diag(`vm-favicon-memo-eval set=${!!v}`);
                 return v;
             });
             this.showControlsAtom = createMemo(() => (this.meta()?.["browser:show_controls"] as boolean | undefined) ?? true);
@@ -591,7 +603,7 @@ export class BrowserViewModel {
             (payload) => {
                 // Only the pane the event is for logs it (see the favicon listener below).
                 if (payload.block_id !== this.blockId) return;
-                this.diag(`title-change arrive title=${JSON.stringify(payload.title)}`);
+                this.diag(`title-change arrive len=${payload.title?.length ?? 0}`);
                 if (this.closed) {
                     this.diag(`post-close-event-dropped name=browser-pane-title-change`);
                     return;
@@ -611,7 +623,7 @@ export class BrowserViewModel {
                 // Every pane in the window hears every pane's event: only the
                 // pane it is for logs it, or N panes log N lines per event.
                 if (payload.block_id !== this.blockId) return;
-                this.diag(`favicon-urls arrive count=${payload.urls?.length ?? 0} first=${JSON.stringify(payload.urls?.[0])}`);
+                this.diag(`favicon-urls arrive count=${payload.urls?.length ?? 0}`);
                 if (this.closed) {
                     this.diag(`post-close-event-dropped name=browser-pane-favicon-urls`);
                     return;
@@ -641,21 +653,20 @@ export class BrowserViewModel {
 
     private onNavState(payload: NavStatePayload): void {
         if (this.closed) {
-            this.diag(`post-close-event-dropped name=browser-pane-nav-state url=${payload.url}`);
+            this.diag(`post-close-event-dropped name=browser-pane-nav-state url=${logAddress(payload.url, this.identityAtom?.())}`);
             return;
         }
         if (payload.block_id !== this.blockId) return;
         this.diag(
-            `nav-state recv url=${JSON.stringify(payload.url)} url_only=${!!payload.url_only} is_loading=${payload.is_loading} can_back=${payload.can_go_back} can_forward=${payload.can_go_forward}`,
+            `nav-state recv url=${logAddress(payload.url, this.identityAtom?.())} url_only=${!!payload.url_only} is_loading=${payload.is_loading} can_back=${payload.can_go_back} can_forward=${payload.can_go_forward}`,
         );
         // A page that has not committed anything yet has no address: the host reports "" for it,
         // right after the pane is created. That is not the page settling on an empty address, so it
         // must not clear the tab's address and title or be saved as the pane's.
         const hasUrl = payload.url !== "";
         if (hasUrl) this._dispatch({ type: "UrlConfirmed", url: payload.url }, "nav-state");
-        // `url_only` events come from `on_load_end_browser_pane`, before the navigation
-        // controller has committed, so their can_go_back / can_go_forward are stale: the
-        // authoritative values come from `on_loading_state_change_browser_pane`.
+        // `url_only` events carry the address alone (as a page is shown, and at load end): the authoritative
+        // can_go_back / can_go_forward come from `on_loading_state_change_browser_pane`.
         if (
             !payload.url_only &&
             (payload.can_go_back !== undefined ||
@@ -691,7 +702,7 @@ export class BrowserViewModel {
         // here would bypass dispatchLoadingChanged's debounce hold (layer 3).
         // Persist the real URL to block meta so pane restore lands
         // on the last page, not whatever was passed at create time.
-        if (hasUrl) this.ctx.setMeta({ url: payload.url, ...titleMetaFor(this.meta(), payload.url) }).catch(() => {});
+        if (hasUrl) this.addressSaver.save(payload.url);
     }
 
     /** Clicks, close requests, notices and downloads of this pane's page. */
@@ -742,7 +753,7 @@ export class BrowserViewModel {
             "browser-pane-notice",
             (payload) => {
                 if (this.closed || payload.block_id !== this.blockId) return;
-                this.diag(`notice recv url=${JSON.stringify(payload.url)}`);
+                this.diag(`notice recv url=${logAddress(payload.url, this.identityAtom?.())}`);
                 this._localNotice[1]({
                     id: `local-${Date.now()}`,
                     kind: "notice",
@@ -821,7 +832,7 @@ export class BrowserViewModel {
     }
 
     navigate(url: string): void {
-        this.diag(`navigate(url=${JSON.stringify(url)}) closed=${this.closed}`);
+        this.diag(`navigate(url=${logAddress(url, this.identityAtom?.())}) closed=${this.closed}`);
         if (this.closed) return;
         // Normalize URL. A host error page's data: URI (saved by a pane that
         // was showing one) means the address that failed (error-page-url.ts).
@@ -846,7 +857,7 @@ export class BrowserViewModel {
         // Persist the requested URL to block meta immediately so a quick
         // pane restore before load_end still has something. The nav-state
         // event will overwrite this with the post-redirect final URL.
-        this.ctx.setMeta({ url: normalized, ...titleMetaFor(this.meta(), normalized) }).catch(() => {});
+        this.addressSaver.saveNow(normalized);
     }
 
     goBack(): void {
@@ -990,7 +1001,7 @@ export class BrowserViewModel {
     }
 
     onError(msg: string): void {
-        this.diag(`onError msg=${JSON.stringify(msg)}`);
+        this.diag(`onError msg=${logText(msg, this.identityAtom?.())}`);
         this._dispatch({ type: "LoadFailed", reason: msg }, "onError");
     }
 
@@ -1043,13 +1054,18 @@ export class BrowserViewModel {
      *  question or a notice). Back is a notice's: the pane goes back, and the
      *  notice comes down as dismissed. `handoff` is how a hand-off's Done was
      *  given (seconds since the card appeared, whether the page had changed):
-     *  relayed so the agent is told, not just the log. */
+     *  relayed so the agent is told, not just the log. `asked` is the id of
+     *  the request the person answered: when another request has taken the
+     *  banner's place since, nothing is sent, so an answer never goes to a
+     *  request the person did not see. */
     resolveAttention(
         decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back",
         handoff?: HandoffAnswer,
+        asked?: string,
     ): Promise<void> {
         const a = this.attentionAtom();
         if (!a) return Promise.resolve();
+        if (asked !== undefined && a.id !== asked) return Promise.resolve();
         if (decision === "back") {
             this.goBack();
             decision = "cancel";
@@ -1105,16 +1121,16 @@ export class BrowserViewModel {
     /** The person's Bypass (on, for `minutes`) or End bypass. Through the
      *  host, never srv directly: srv grants a bypass only from the host, so
      *  no agent can grant itself one (bypass spec §5). Rejects with srv's
-     *  reason, for the confirmation to show. */
-    setBypass(on: boolean, minutes?: number): Promise<void> {
+     *  reason, for the confirmation to show. `shown` is the agent and the
+     *  sites the confirmation showed the person: those are what is granted,
+     *  never what the pane holds by the time of the click. */
+    setBypass(on: boolean, minutes?: number, shown?: BypassShown): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserBypass !== "function") {
             return Promise.reject(new Error(t("browserMenu.cantAutoApprove")));
         }
-        return approvals.setBrowserBypass(
-            this.blockId,
-            on ? { on, minutes, agent: this.driverAgentAtom(), origins: this.bypassOriginsPreview() } : { on: false },
-        );
+        const grant = shown ?? { agent: this.driverAgentAtom(), origins: this.bypassOriginsPreview() };
+        return approvals.setBrowserBypass(this.blockId, on ? { on, minutes, agent: grant.agent, origins: grant.origins } : { on: false });
     }
 
     /** The human takes the pane back from the agent driving it: clearing
@@ -1145,7 +1161,8 @@ export class BrowserViewModel {
             loadMs: this.loadMsAtom(),
             ...(memoryBytes != null && memoryBytes > 0 ? { memoryBytes: Math.round(memoryBytes) } : {}),
         };
-        this.diag(`hibernate reason=${reason} url=${JSON.stringify(sleep.url)}`);
+        this.diag(`hibernate reason=${reason} url=${logAddress(sleep.url, this.identityAtom?.())}`);
+        this.addressSaver.flush();
         return this.ctx.setMeta({ [SLEEP_META_KEY]: sleep });
     }
 
@@ -1166,7 +1183,7 @@ export class BrowserViewModel {
 
     /** The page has loaded again after a wake: the pane is awake. */
     endSleep(loadMs: number | undefined): Promise<void> {
-        if (loadMs != null && loadMs > 0) recordLoad(this.sleepAtom()?.url || this.urlAtom(), loadMs);
+        if (loadMs != null && loadMs > 0) recordLoad(this.sleepAtom()?.url || this.urlAtom(), loadMs, this.identityAtom?.());
         return this.ctx.setMeta({
             [SLEEP_META_KEY]: null,
             [WAKE_META_KEY]: null,
@@ -1176,7 +1193,7 @@ export class BrowserViewModel {
 
     /** How long the page took to load, for the next wake's estimate. */
     recordLoadMs(loadMs: number): Promise<void> {
-        recordLoad(this.urlAtom(), loadMs);
+        recordLoad(this.urlAtom(), loadMs, this.identityAtom?.());
         return this.ctx.setMeta({ [LOADMS_META_KEY]: Math.round(loadMs) });
     }
 
@@ -1256,6 +1273,8 @@ export class BrowserViewModel {
         // A model that lost the slot to a newer one (its tab's view was rebuilt and this one is disposed after the
         // new one registered) leaves the slot alone: marking it closed or dropping it would end the new model's pane.
         const ownsSlot = bpOwnsPane(this.blockId, this._projections);
+        if (ownsSlot) this.addressSaver.flush();
+        else this.addressSaver.drop();
         if (ownsSlot) this._dispatch({ type: "Disposed" }, "dispose");
         if (this._navUnsub) {
             this._navUnsub();

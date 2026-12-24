@@ -9,6 +9,9 @@ export const DEMO_EXTERNAL_LINK_NOTE = "External links aren't available in the d
 
 const BANNER_ID = "agentmux-demo-banner";
 const NOTICE_ID = "agentmux-demo-notice";
+/** Height kept free under the app for the bar, so it never covers the status bar or a composer. */
+const BANNER_RESERVE = "32px";
+const APP_HEIGHT = `calc(100vh - ${BANNER_RESERVE})`;
 
 function baseStyle(el: HTMLElement): void {
     el.style.position = "fixed";
@@ -30,6 +33,11 @@ function baseStyle(el: HTMLElement): void {
 /** Add the fixed, non-dismissable DEMO DATA bar and restore it if it is removed. */
 export function installDemoBanner(doc: Document = document): () => void {
     const ensure = (): void => {
+        // The app sizes itself from <body>, so a shorter body leaves the bar its own strip.
+        if (doc.body && doc.body.style.height !== APP_HEIGHT) {
+            doc.body.style.height = APP_HEIGHT;
+            doc.documentElement.style.background = "#111318"; // colour: fixed
+        }
         if (doc.getElementById(BANNER_ID)) return;
         const bar = doc.createElement("div");
         bar.id = BANNER_ID;
@@ -38,23 +46,27 @@ export function installDemoBanner(doc: Document = document): () => void {
         bar.setAttribute("aria-label", DEMO_BANNER_TEXT);
         bar.textContent = DEMO_BANNER_TEXT;
         baseStyle(bar);
-        bar.style.bottom = "8px";
-        bar.style.padding = "5px 14px";
+        bar.style.bottom = "5px";
+        bar.style.padding = "2px 14px";
         bar.style.borderRadius = "999px";
         bar.style.background = "#f5b942"; // colour: fixed
         bar.style.color = "#1b1b1b"; // colour: fixed
         bar.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.35)";
-        (doc.body ?? doc.documentElement).appendChild(bar);
+        // Outside <body>: the app's body is transformed, so a fixed child would sit inside it.
+        doc.documentElement.appendChild(bar);
+    };
+    const remove = (): void => {
+        doc.getElementById(BANNER_ID)?.remove();
+        if (doc.body) doc.body.style.height = "";
+        doc.documentElement.style.background = "";
     };
     ensure();
-    if (typeof MutationObserver === "undefined") return () => doc.getElementById(BANNER_ID)?.remove();
-    const observer = new MutationObserver(() => {
-        if (!doc.getElementById(BANNER_ID)) ensure();
-    });
+    if (typeof MutationObserver === "undefined") return remove;
+    const observer = new MutationObserver(ensure);
     observer.observe(doc.documentElement, { childList: true, subtree: true });
     return () => {
         observer.disconnect();
-        doc.getElementById(BANNER_ID)?.remove();
+        remove();
     };
 }
 

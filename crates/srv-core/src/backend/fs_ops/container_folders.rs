@@ -87,7 +87,7 @@ struct State {
     /// From the last read that worked.
     folders: Option<Vec<Folder>>,
     read_at: Option<Instant>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     for_tests: Vec<Folder>,
 }
 
@@ -213,7 +213,7 @@ pub fn place(dir: &str) -> Place {
         static READING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     let asked = spellings(Path::new(dir));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(inside) = inside_of(&asked, &state().lock().for_tests) {
         return Place::Inside(inside);
     }
@@ -262,10 +262,10 @@ pub fn open_asks_first(place: &Place) -> Option<String> {
     }
 }
 
-/// Count `folder` as bound writable into `container` at `target`, for the tests of this crate (each test
-/// names its own temp folder and container).
-#[cfg(test)]
-pub(crate) fn add_for_test(folder: &Path, container: &str, target: &str) {
+/// Count `folder` as bound writable into `container` at `target`, for the tests of this crate and of srv
+/// (each test names its own temp folder and container).
+#[cfg(any(test, feature = "test-support"))]
+pub fn add_for_test(folder: &Path, container: &str, target: &str) {
     state().lock().for_tests.push(Folder { hosts: spellings(folder), container: container.to_string(), target: target.to_string() });
 }
 
@@ -289,7 +289,7 @@ pub fn holds_a_container_agents_folder(dir: &str) -> bool {
     }
     let asked = spellings(Path::new(dir));
     let s = state().lock();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if holds_one_of(&asked, &s.for_tests) {
         return true;
     }

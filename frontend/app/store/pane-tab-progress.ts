@@ -24,6 +24,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { BlockService } from "@/app/store/services";
 import { META_AWAITING_CONFIRM, rankAgentStatus } from "@/app/store/agent-status";
+import { signInStateOf } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
 
@@ -60,7 +61,9 @@ export function progressOf(facts: ProgressFacts): PaneTabProgress | null {
     });
     if (status.kind === "needs-you") return { state: "waiting", text: "Waiting for you" };
     if (status.kind === "working") return { state: "working", text: "Working" };
-    if (status.kind === "unavailable" && unavailable?.reason === "signed_out") return { state: "signed_out", text: "Signed out" };
+    // "Signed out" is the pane's one sign-in answer (agent-sign-in.ts), so the pill and the footer tag agree.
+    const signIn = signInStateOf({ live, liveAuthFailure: false, meta: facts.meta, launch: "unknown", now: facts.now });
+    if (status.kind === "unavailable" && signIn === "unauthenticated") return { state: "signed_out", text: "Signed out" };
     return null;
 }
 

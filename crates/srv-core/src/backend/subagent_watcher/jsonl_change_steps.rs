@@ -11,6 +11,8 @@ pub(super) struct Change<'a> {
     parent_agent: &'a str,
     parent_block_id: &'a str,
     live: bool,
+    /// The parent's process is known to have ended: what is read now is its last lines, read late.
+    parent_ended: bool,
     agent_id: String,
     session_id: String,
     workflow_id: Option<String>,
@@ -35,7 +37,11 @@ impl<'a> Change<'a> {
         // Every SubAgent has a real dispatch_id now — a solo Task-tool call
         // gets a synthesized one (SPEC §5), not just workflow members.
         let dispatch_id = workflow_id.clone().unwrap_or_else(|| solo_dispatch_id(&agent_id));
-        Some(Change { parent_agent, parent_block_id, live, agent_id, session_id, workflow_id, dispatch_id })
+        // Read here, not while the sessions are locked. No controller at all says nothing either way.
+        let parent_ended = live
+            && crate::backend::blockcontroller::get_block_controller_status(parent_block_id)
+                .is_some_and(|s| s.shellprocstatus != crate::backend::blockcontroller::STATUS_RUNNING);
+        Some(Change { parent_agent, parent_block_id, live, parent_ended, agent_id, session_id, workflow_id, dispatch_id })
     }
 }
 
@@ -405,7 +411,10 @@ fn observe(state: &mut SubagentState, change: &Change, new_offset: u64, meta: Op
     // in fact finished, its own `result` event sets `Completed` (`take_events`);
     // if the parent turn really is idle, the next reconcile pass
     // re-abandons it.
-    if change.live && state.info.status == SubAgentStatus::Abandoned {
+    //
+    // Not after the parent's process has ended: no pass follows that one, and the
+    // subagent ended with the process.
+    if change.live && !change.parent_ended && state.info.status == SubAgentStatus::Abandoned {
         state.info.status = SubAgentStatus::Active;
     }
 

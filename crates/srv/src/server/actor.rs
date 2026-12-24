@@ -75,6 +75,7 @@ actor_sites! {
     MemoryRead => "memory_read",
     MemoryWrite => "memory_write",
     MemoryHistory => "memory_history",
+    MemoryHistorySearch => "memory_history_search",
     MemoryDiff => "memory_diff",
     MemoryRevert => "memory_revert",
     GlobalMemoryWrite => "globalmemory_write",

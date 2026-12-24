@@ -443,7 +443,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
         Ok(super::kanban_audit::logged(json!({
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "names": names, "stamp": stamp, "now": now,
-            "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
+            "boards": boards.iter().map(|b| crate::server::work_boards::board_listed(&work, &mstore, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
             "default_board": default_board,
             "partial": partial, "page": if page { Some("finished") } else { None },
             "finished_more": finished_more, "task_total": task_total,
@@ -609,7 +609,7 @@ fn changed(state: &AppState) {
 }
 
 /// The agent of this instance with this name (or UID), if exactly one.
-fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
+pub(crate) fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
     let name = name.trim();
     if let Some(r) = regs.iter().find(|r| r.uid.as_deref() == Some(name)) {
         return Some(r.clone());

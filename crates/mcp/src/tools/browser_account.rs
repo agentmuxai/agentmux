@@ -44,10 +44,34 @@ pub(super) async fn run(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 /// The agent's answer: which entry holds the password and for which site, never the value.
 fn generate_password_text(body: &Value) -> String {
     let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("");
+    let tried = "Fill the other fields yourself and click the form's button, then take a snapshot to see whether the site accepted it; if it rejected the password, call generate_password again.";
+    if body.pointer("/data/change").and_then(Value::as_bool) == Some(true) {
+        return format!(
+            "Browser generate_password: the Vault made a new password for the saved sign-in {} on {} and typed it into the change form's new-password field, and its confirmation field if it has one (hidden: not shown to you, in snapshots or in read-backs). Note that {}. {tried}",
+            d("entry"),
+            d("site"),
+            d("kept")
+        );
+    }
     format!(
-        "Browser generate_password: the Vault made a password for a new account on {} and typed it into the new-password field and its confirmation field (hidden: not shown to you, in snapshots or in read-backs). It is kept as the Vault entry {} until the form is sent. Fill the other fields yourself and click the form's button, then take a snapshot to see whether the site accepted it; if it rejected the password, call generate_password again.{}",
+        "Browser generate_password: the Vault made a password for a new account on {} and typed it into the new-password field, and its confirmation field if it has one (hidden: not shown to you, in snapshots or in read-backs). It is kept as the Vault entry {} until the form is sent. {tried}{}",
         d("site"),
         d("entry"),
         super::browser::approval_text(body.pointer("/data/approval"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_form_is_answered_as_a_change_and_not_as_a_new_account() {
+        let change = json!({ "data": { "change": true, "entry": "login-shop", "site": "https://shop.example", "kept": "the saved password stays the one that works" } });
+        let text = generate_password_text(&change);
+        assert!(text.contains("saved sign-in login-shop") && text.contains("the saved password stays"), "a change form is answered as a change to the saved sign-in");
+        assert!(!text.contains("new account"), "a change is not called a new account");
+        let new = generate_password_text(&json!({ "data": { "entry": "login-new", "site": "https://shop.example" } }));
+        assert!(new.contains("new account") && new.contains("login-new"), "a sign-up is answered as a new account and names its entry");
+    }
 }

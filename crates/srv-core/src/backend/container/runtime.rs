@@ -680,6 +680,15 @@ impl ContainerRuntimeHandle {
         }
     }
 
+    /// [`get_or_explain`](Self::get_or_explain) for a start that is about to be promised: the connected runtime must
+    /// answer a live ping now. A cached connection to a daemon that stopped since would otherwise pass, and the
+    /// agent be accepted and only fail at its first message.
+    pub async fn get_live_or_explain(&self) -> Result<crate::backend::container::ContainerManager, String> {
+        // A connection that stopped answering is forgotten here, so `get_or_explain` looks again and says why.
+        let _ = self.is_available().await;
+        self.get_or_explain().await
+    }
+
     /// The runtime in use (`Podman at unix:///…`), if one is connected.
     pub async fn runtime_label(&self) -> Option<String> {
         match &*self.slot.read().await {
@@ -1048,6 +1057,30 @@ mod tests {
         assert!(handle.runtime_label().await.is_none(), "forgotten");
         let said = handle.missing_message().expect("says why");
         assert!(said.contains("rootless Docker at") && said.contains("stopped answering"), "{said}");
+    }
+
+    /// A start that is promised (a spawn asking for a container) checks the daemon live: the cached connection to one
+    /// that stopped since is not an answer.
+    #[tokio::test]
+    async fn a_start_is_not_promised_on_a_cached_connection_to_a_stopped_daemon() {
+        let t = tempfile::TempDir::new().unwrap();
+        let path = at(t.path(), "run-user/docker.sock");
+        let server = serve(path.clone(), "200 OK");
+        let docker = Docker::connect_with_unix(&path.to_string_lossy(), 5, bollard::API_DEFAULT_VERSION).unwrap();
+        let mgr = ContainerManager::with_docker(docker, Some(format!("rootless Docker at unix://{}", path.display())));
+        let handle = ContainerRuntimeHandle::connected_for_test(mgr);
+        assert!(handle.get_live_or_explain().await.is_ok(), "answers while the service is up");
+
+        server.abort();
+        let _ = server.await;
+        // The cached connection still looks fine to the plain lookup: that is the gap.
+        assert!(handle.get_or_explain().await.is_ok(), "the cache does not know the daemon stopped");
+        // The live lookup forgets it. It may find another runtime on this machine, but never the stopped one.
+        match handle.get_live_or_explain().await {
+            Ok(found) => assert!(found.check_available().await.is_ok(), "a runtime that answers"),
+            Err(said) => assert!(!said.is_empty(), "says why"),
+        }
+        assert!(!handle.runtime_label().await.unwrap_or_default().contains(&path.display().to_string()), "the stopped one is forgotten");
     }
 
     #[test]

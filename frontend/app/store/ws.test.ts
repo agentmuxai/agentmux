@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectOperatorProof, proveOperatorConnection, resetOperatorProofForTests } from "./operator-proof";
+import { MessageTooLargeError } from "./message-too-large";
 import { WSControl, addWSReconnectHandler, addWSSubscriptionHandler } from "./ws";
 
 class FakeSocket {
@@ -418,11 +419,34 @@ describe("WSControl connecting with a ticket", () => {
         expect(ticket).toHaveBeenCalledTimes(2);
     });
 
-    it("opens with the key, as before, when no ticket is given or asking for one fails", async () => {
-        for (const ticket of [async () => null, async () => Promise.reject(new Error("no"))]) {
-            const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket as () => Promise<string | null>));
-            await ws.connectWithTicket("test");
-            expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab", headers: { "X-AuthKey": "the-key" } });
+    it("never opens with the key when no ticket is given or asking for one fails: it asks again later", async () => {
+        vi.useFakeTimers();
+        try {
+            for (const ticket of [async () => null, async () => Promise.reject(new Error("no"))]) {
+                const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket as () => Promise<string | null>));
+                socketsMade = 0;
+                await ws.connectWithTicket("test");
+                expect(socketsMade, "no socket without a ticket").toBe(0);
+                expect(ws.reconnectTimes, "a retry is scheduled").toBe(1);
+                ws.noReconnect = true; // the test ends this control's retries
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("opens a socket with a ticket on the retry once the credential is there", async () => {
+        vi.useFakeTimers();
+        try {
+            const ticket = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("t-late");
+            const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket));
+            socketsMade = 0;
+            await ws.connectWithTicket("first");
+            expect(socketsMade).toBe(0);
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab&ticket=t-late", headers: null });
+        } finally {
+            vi.useRealTimers();
         }
     });
 
@@ -454,5 +478,21 @@ describe("WSControl connecting with a ticket", () => {
         ws.connectNow("test");
         expect(lastCall.url).toContain("ticket=left-over");
         expect(ws.pendingTicket).toBeNull();
+    });
+});
+
+describe("a message too large to send", () => {
+    it("ends its call with an error at once, and sends nothing", async () => {
+        const got: unknown[] = [];
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", (e) => void got.push(e));
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const sent = lastSocket.sent.length;
+        const message = { command: "writeeditorfile", reqid: "r1", data: "x".repeat(6 * 1024 * 1024) };
+        ws.pushMessage(cmd({ wscommand: "rpc", message }));
+        expect(got).toEqual([]);
+        await Promise.resolve();
+        expect(lastSocket.sent).toHaveLength(sent);
+        expect(got).toEqual([{ eventtype: "rpc", data: { resid: "r1", error: MessageTooLargeError } }]);
     });
 });

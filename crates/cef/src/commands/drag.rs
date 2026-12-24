@@ -33,7 +33,7 @@ pub fn start_cross_drag(state: &Arc<AppState>, args: &serde_json::Value) -> Resu
     let source_tab_id = args.get("sourceTabId").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let payload: DragPayload = serde_json::from_value(
         args.get("payload").cloned().unwrap_or_default()
-    ).unwrap_or(DragPayload { block_id: None, tab_id: None });
+    ).unwrap_or(DragPayload { block_id: None, tab_id: None, members: None });
 
     let drag_id = uuid::Uuid::new_v4().to_string();
     let now = agentmux_common::time::now_ms_u64();

@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::backend::storage::agent_credentials::AgentCredential;
 use crate::backend::storage::store::Store;
 use crate::muxbus::cloud_subscriber::load_valid_token;
 
@@ -58,6 +59,14 @@ const CREDENTIAL_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const CREDENTIAL_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 
 static CREDENTIAL_COOLDOWN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+/// One provisioning at a time for an agent: the lease renewal and a pull can both find it without a client.
+static PROVISIONING: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+
+/// `key`'s turn to provision. Each agent has its own: one whose request hangs holds up no other.
+fn provisioning_turn(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    PROVISIONING.get_or_init(Default::default).lock().unwrap().entry(key.to_string()).or_default().clone()
+}
 
 fn credential_cooldown() -> &'static Mutex<HashMap<String, Instant>> {
     CREDENTIAL_COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()))
@@ -185,20 +194,7 @@ async fn ensure_agent_credential_at(
 
     let creds = match creds {
         Some(c) if !c.client_id.is_empty() => c,
-        _ => {
-            // Not provisioned yet — do it now, once.
-            if let Err(e) = provision_agent_client(&key, mstore, http, base, user_token).await {
-                tracing::warn!(
-                    agent_id = %key, error = %e,
-                    "muxbus: agent credential provisioning failed, backing off {}s",
-                    CREDENTIAL_RETRY_COOLDOWN.as_secs(),
-                );
-                drop_unrecognized_credential(&key, "", &e, mstore);
-                record_credential_failure(&key);
-                return None;
-            }
-            mstore.agent_credential_load(&key).ok().flatten()?
-        }
+        _ => provisioned_once(&key, mstore, http, base, user_token).await?,
     };
 
     if creds.is_valid() {
@@ -218,6 +214,35 @@ async fn ensure_agent_credential_at(
             None
         }
     }
+}
+
+/// Provision `key`'s client unless another caller did while this one waited its turn.
+async fn provisioned_once(
+    key: &str,
+    mstore: &Arc<Store>,
+    http: &reqwest::Client,
+    base: &str,
+    user_token: impl std::future::Future<Output = Result<String, String>>,
+) -> Option<AgentCredential> {
+    let turn = provisioning_turn(key);
+    let _turn = turn.lock().await;
+    if let Some(there) = mstore.agent_credential_load(key).ok().flatten().filter(|c| !c.client_id.is_empty()) {
+        return Some(there);
+    }
+    if credential_recently_failed(key) {
+        return None;
+    }
+    if let Err(e) = provision_agent_client(key, mstore, http, base, user_token).await {
+        tracing::warn!(
+            agent_id = %key, error = %e,
+            "muxbus: agent credential provisioning failed, backing off {}s",
+            CREDENTIAL_RETRY_COOLDOWN.as_secs(),
+        );
+        drop_unrecognized_credential(key, "", &e, mstore);
+        record_credential_failure(key);
+        return None;
+    }
+    mstore.agent_credential_load(key).ok().flatten()
 }
 
 /// Clear the account client's cached access token — called by
@@ -508,6 +533,25 @@ mod tests {
             "one token request for both agents of the account"
         );
         assert_eq!(mstore.agent_credential_load(&b).unwrap().unwrap().client_id, "account-client");
+    }
+
+    #[tokio::test]
+    async fn two_agents_whose_provisioning_hangs_do_not_wait_for_each_other() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let http = crate::http_client::client();
+        let reached = std::sync::atomic::AtomicUsize::new(0);
+        let count = &reached;
+        let hangs = move || async move {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<Result<String, String>>().await
+        };
+        let (a, b) = (unique_agent(), unique_agent());
+        let both = futures_util::future::join(
+            ensure_agent_credential_at(&a, &mstore, &http, "http://127.0.0.1:9", hangs()),
+            ensure_agent_credential_at(&b, &mstore, &http, "http://127.0.0.1:9", hangs()),
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(300), both).await.is_err(), "both hang");
+        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 2, "each had its own turn");
     }
 }
 

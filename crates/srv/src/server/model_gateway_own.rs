@@ -38,16 +38,22 @@ async fn public_addresses(host: String) -> Result<reqwest::dns::Addrs, Box<dyn s
 
 /// The client for a model server of an agent's own: a redirect is not followed, so the key it is sent with goes only where
 /// the agent said, and a name is resolved by [`PublicOnly`].
-fn client() -> &'static reqwest::Client {
+///
+/// A server on this computer is asked directly, never through a proxy.
+fn client_for(url: &str) -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::http_client::client_with(|b| {
-            b.redirect(reqwest::redirect::Policy::none())
-                .dns_resolver(Arc::new(PublicOnly))
-                .connect_timeout(Duration::from_secs(15))
-                .read_timeout(Duration::from_secs(300))
-        })
-    })
+    static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
+    let settings = |b: reqwest::ClientBuilder| {
+        b.redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(PublicOnly))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(300))
+    };
+    if crate::http_client::is_this_computer(url) {
+        LOCAL.get_or_init(|| crate::http_client::local_client_with(settings))
+    } else {
+        CLIENT.get_or_init(|| crate::http_client::client_with(settings))
+    }
 }
 
 /// Why the name in `base_url` (if its host is a name) may not be called: one of the addresses it resolves to is a link-local
@@ -117,7 +123,7 @@ pub(super) async fn forward(state: &AppState, grant: &token::Grant, route_id: &s
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "request_too_large", "the request is too large");
     };
     let url = own_endpoint::upstream_url(&endpoint.base_url, tail, parts.uri.query());
-    let mut request = client().request(parts.method.clone(), url).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), tail));
+    let mut request = client_for(&url).request(parts.method.clone(), url).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), tail));
     if let Some(bearer) = &resolved.bearer {
         request = request.bearer_auth(bearer.as_str());
     }

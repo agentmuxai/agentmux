@@ -42,8 +42,8 @@ pub(super) struct Turn<'a> {
 
 /// Re-read the spawn config from block metadata.
 pub(super) fn spawn_base(block: &Block) -> SpawnBase {
-    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
-    let cli_command = crate::backend::cli_saved_path::refresh_saved_cli(&crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude"));
+    // The path the pane saved when it was opened; the controller starts the CLI this AgentMux pins in its place.
+    let cli_command = crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude");
     let cli_args: Vec<String> = match block.meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
@@ -491,12 +491,24 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// A continuation of the Supervisor is looked at once more after the awaits that prepare a turn (the spawn environment, a
+/// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, it is dropped
+/// with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.
+pub(super) fn refuse_dropped_continuation(from: &crate::backend::message_origin::MessageOrigin, block_id: &str) -> Result<(), String> {
+    let supervisor = from.kind == crate::backend::blockcontroller::health::TriggerKind::Supervisor;
+    if supervisor && !crate::backend::supervisor::watcher::continuation_wanted(block_id) {
+        return Err(crate::backend::supervisor::send_gate::NO_LONGER_WANTED.to_string());
+    }
+    Ok(())
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,
     subprocess_ctrl: &blockcontroller::subprocess::SubprocessController,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
+    let from = turn.from.clone();
     let Turn { deps, block, block_id, base, mut env_vars, session_id_field, message, message_id, joins_turn, record, .. } = turn;
     let SpawnBase { cli_command, cli_args, working_dir } = base;
     let AgentTurnDeps { mstore, container_manager, broker, filestore_gate, .. } = deps.clone();
@@ -530,6 +542,8 @@ pub(super) async fn dispatch_subprocess(
         RuntimeKind::Host => RuntimeKind::Host.adapter(),
         RuntimeKind::Container => {
             let cm = runtime_for_turn(deps, block_id).await?;
+            // Acquiring the runtime can take minutes: the person may have turned the Supervisor off meanwhile.
+            refuse_dropped_continuation(&from, block_id)?;
             // Starting the container takes minutes the first time, so it runs in the turn's own task: this
             // handler is dropped after five seconds. The pre-start builds the same one.
             let adapter = super::container_turn::container_adapter_for_block(

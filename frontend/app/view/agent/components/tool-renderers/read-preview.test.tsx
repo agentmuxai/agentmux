@@ -123,7 +123,7 @@ describe("a Read of a PDF", () => {
 
     it("shows one line with the size and the pages asked for, with Open and Show in folder", () => {
         const open = vi.fn();
-        (window as unknown as { api: unknown }).api = { revealInFileExplorer: open };
+        (window as unknown as { api: unknown }).api = { revealInFileExplorer: open, getHostCaps: () => ({ nativeDialogs: true }) };
         const { container } = show(node({ params: { file_path: "C:/docs/a.pdf", pages: "1-5" }, result: result() }));
         expect(container.querySelector(".agent-tool-read-facts span")?.textContent).toBe("PDF · pages 1-5 · 708 KB");
         expect(container.querySelector(".agent-highlighted-code")).toBeNull();
@@ -136,7 +136,15 @@ describe("a Read of a PDF", () => {
         delete (window as unknown as { api?: unknown }).api;
     });
 
+    it("has no Open or Show in folder in AgentMux Web, where they would act on srv's machine", () => {
+        (window as unknown as { api: unknown }).api = { getHostCaps: () => ({ nativeDialogs: false }) };
+        const { container } = show(node({ params: { file_path: "C:/docs/a.pdf" }, result: result() }));
+        expect(container.querySelectorAll(".agent-tool-read-open")).toHaveLength(0);
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
     it("says why nothing opened, without the marker, instead of doing nothing", async () => {
+        (window as unknown as { api: unknown }).api = { getHostCaps: () => ({ nativeDialogs: true }) };
         h.fsOpen.mockRejectedValueOnce(new Error("[asks-first:aria] This file is in the folder of aria, a container agent that can change it."));
         const { container } = show(node({ params: { file_path: "C:/docs/a.pdf" }, result: result() }));
         fireEvent.click(container.querySelectorAll(".agent-tool-read-open")[0]);

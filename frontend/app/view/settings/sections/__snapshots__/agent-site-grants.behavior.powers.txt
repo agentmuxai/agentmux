@@ -228,7 +228,7 @@ BrowserGrantsPowersCommand {"id":"r9","powers":[]}
             "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
-            <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=false>
+            <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
             <span>
               "Terminal: type and run commands"
           <label class="agent-site-grant-power">
@@ -323,7 +323,7 @@ BrowserGrantsRevokeCommand {"id":"r9"}
             "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
-            <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=false>
+            <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
             <span>
               "Terminal: type and run commands"
           <label class="agent-site-grant-power">

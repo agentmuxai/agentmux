@@ -16,6 +16,7 @@
 //! manifest format or the path-traversal defense (reagent P1, PR #2322 —
 //! `writeagentconfig` initially had no cleanup at all).
 
+use crate::backend::skill_command;
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
@@ -68,7 +69,7 @@ pub fn skills_index_text(skills: &[AgentSkill], provider_id: &str) -> String {
     };
     let mut out = format!("\n# Available Skills\n\n{usage}\n\n");
     for (skill, slug) in indexed {
-        let trigger_part = if skill.trigger.is_empty() { String::new() } else { format!(" (trigger: /{})", skill.trigger) };
+        let trigger_part = skill_command::file_stem(&skill.trigger).map(|name| format!(" (trigger: /{name})")).unwrap_or_default();
         let desc_part = if skill.description.is_empty() { String::new() } else { format!(" \u{2014} {}", skill.description) };
         let file_part = match slug {
             Some(slug) if !is_claude => format!(" (file: `.claude/skills/{slug}/SKILL.md`)"),
@@ -152,9 +153,8 @@ pub fn build_config_files(
 
     // ----------------------------------------------------------------
     // Write each skill as either a slash command
-    // (.claude/commands/{trigger}.md, default) or an Agent Skills-format
-    // SKILL.md (.claude/skills/{slug}/SKILL.md, skill_type ==
-    // SKILL_TYPE_AGENT_SKILL) for native Claude Code consumption.
+    // (.claude/commands/{trigger}.md) or an Agent Skills-format SKILL.md
+    // (.claude/skills/{slug}/SKILL.md, `is_written_as_skill_md`).
     // ----------------------------------------------------------------
     let slugs = crate::backend::skill_slugs::agent_skill_slugs(skills);
     for (skill, slug) in skills.iter().zip(slugs) {
@@ -167,10 +167,10 @@ pub fn build_config_files(
                 filename: format!(".claude/skills/{slug}/SKILL.md"),
                 content: render_skill_md(&slug, &skill.description, &content),
             });
-        } else if let Some(safe_trigger) = sanitize_trigger(&skill.trigger) {
+        } else if let Some(name) = skill_command::file_stem(&skill.trigger) {
             let content = expand_template(&skill.content, &template_vars);
             files.push(AgentConfigFile {
-                filename: format!(".claude/commands/{safe_trigger}.md"),
+                filename: format!(".claude/commands/{name}.md"),
                 content,
             });
         }
@@ -715,7 +715,7 @@ fn truncate_utf16_units(s: &str, max_units: usize) -> String {
 /// requires `name` be lowercase/hyphenated and match its parent directory;
 /// callers must pass the same value used to build the `.claude/skills/<slug>/`
 /// path (reagent P1, PR #2322). `description` is validated: the spec requires
-/// a non-empty value (falls back to a placeholder) capped at 1024 **UTF-16
+/// a non-empty value (falls back to the body's first line, then a placeholder) capped at 1024 **UTF-16
 /// code units** — matching the TS mirror's `.slice(0, 1024)` (JS string
 /// indexing is UTF-16-code-unit based), since the UI permits arbitrary-length
 /// free text with no spec-awareness and non-ASCII descriptions previously
@@ -729,7 +729,8 @@ fn truncate_utf16_units(s: &str, max_units: usize) -> String {
 /// for two scalar fields.
 pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
     let owned_description;
-    let description = if description.trim().is_empty() {
+    let description = if description.trim().is_empty() { skill_command::first_words(body).unwrap_or_default() } else { description };
+    let description = if description.is_empty() {
         "No description provided."
     } else {
         owned_description = truncate_utf16_units(description, SKILL_DESCRIPTION_MAX_LEN);
@@ -743,8 +744,7 @@ pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
 }
 
 /// For each skill, whether `build_config_files` leaves it a file of its own
-/// that Claude Code lists natively: an Agent Skill's `SKILL.md` (slugs are
-/// made unique), or a command with a usable trigger that no later skill's
+/// that Claude Code lists natively: a `SKILL.md` (slugs are made unique), or a command with a usable trigger that no later skill's
 /// command overwrites. Triggers are compared case-insensitively, as a
 /// case-insensitive filesystem would. Trigger uniqueness isn't enforced by
 /// the skill store (Codex on #4131). A non-ASCII trigger never counts as
@@ -754,7 +754,7 @@ pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
 fn skills_with_their_own_file(skills: &[AgentSkill]) -> Vec<bool> {
     let command_key = |s: &AgentSkill| {
         (!s.content.is_empty() && s.skill_type != SKILL_TYPE_AGENT_SKILL)
-            .then(|| sanitize_trigger(&s.trigger).filter(|t| t.is_ascii()).map(str::to_lowercase))
+            .then(|| skill_command::file_stem(&s.trigger).filter(|t| t.is_ascii()).map(str::to_lowercase))
             .flatten()
     };
     let mut last_writer: HashMap<String, usize> = HashMap::new();
@@ -770,30 +770,9 @@ fn skills_with_their_own_file(skills: &[AgentSkill]) -> Vec<bool> {
             // A non-ASCII trigger maps to no key: it never owns a file here,
             // and doesn't count as overwriting anyone (it may, harmlessly).
             !s.content.is_empty()
-                && (s.skill_type == SKILL_TYPE_AGENT_SKILL || command_key(s).is_some_and(|k| last_writer.get(&k) == Some(&i)))
+                && (crate::backend::skill_slugs::is_written_as_skill_md(s) || command_key(s).is_some_and(|k| last_writer.get(&k) == Some(&i)))
         })
         .collect()
-}
-
-/// Validate a skill's `trigger` is safe to use as a single path segment in
-/// `.claude/commands/<trigger>.md`. `trigger` is free-form user input with
-/// no format validation anywhere upstream (the skill create/update RPCs and
-/// the frontend form all accept it as-is), so a trigger containing a path
-/// separator or a `..` segment previously let the resulting filename
-/// resolve OUTSIDE the agent's working directory -- both for this write and,
-/// once stale-file cleanup existed, for the corresponding delete (reagent
-/// P1, PR #2322). Rejects (returns `None`) anything containing `/` or `\`,
-/// or that is exactly `.`/`..`; callers skip writing that skill's command
-/// file entirely rather than silently rewriting the trigger into something
-/// the user didn't ask for.
-fn sanitize_trigger(trigger: &str) -> Option<&str> {
-    if trigger.is_empty() || trigger == "." || trigger == ".." {
-        return None;
-    }
-    if trigger.contains('/') || trigger.contains('\\') {
-        return None;
-    }
-    Some(trigger)
 }
 
 /// Derive a slug for an Agent Skill name that is valid per the Agent Skills
@@ -852,114 +831,14 @@ pub(crate) fn unique_skill_slug(name: &str, used: &mut HashSet<String>) -> Strin
     }
 }
 
-// ============================================================
-// Managed skill files manifest (I/O — see module doc comment)
-// ============================================================
-
-/// Hidden manifest (relative to the agent working directory) tracking which
-/// skill-derived paths (`.claude/commands/*.md`, `.claude/skills/*/SKILL.md`)
-/// AgentMux itself wrote on the last materialization, so a subsequent one
-/// can delete ones that are no longer current without touching any
-/// user-authored `.claude/commands`/`.claude/skills` content.
-pub const MANAGED_SKILL_FILES_MANIFEST: &str = ".claude/.agentmux-managed-skill-files.json";
-
-/// Compute the subset of `filenames` that are skill-derived managed paths
-/// (the ones tracked in [`MANAGED_SKILL_FILES_MANIFEST`]) — everything else
-/// (`CLAUDE.md`, `.mcp.json`, `.claude/settings.json`, ...) is always fully
-/// regenerated at a fixed path every launch, so it has no staleness problem
-/// to track.
-pub fn managed_skill_file_paths<'a>(
-    filenames: impl Iterator<Item = &'a str>,
-) -> std::collections::BTreeSet<String> {
-    filenames
-        .filter(|f| f.starts_with(".claude/commands/") || f.starts_with(".claude/skills/"))
-        .map(|f| f.to_string())
-        .collect()
-}
-
-/// Delete skill-derived files a PREVIOUS materialization wrote (per the
-/// on-disk manifest) but that are no longer part of `new_managed_paths` --
-/// e.g. a skill's format switched between `"prompt"`/`"agent-skill"`, or it
-/// was renamed/removed. Without this, the stale file stays on disk and
-/// Claude keeps treating it as active alongside the newly selected format
-/// (reagent P1 + Codex P1/P2, PR #2322).
-///
-/// MUST be called before writing the new files (so a deletion never races a
-/// write to the same path); callers must call
-/// [`write_managed_skill_file_manifest`] after writing to record the new
-/// set for the next materialization. Best-effort: any individual read/parse
-/// failure is treated as "no prior manifest" (nothing to clean up yet)
-/// rather than propagated, since a missing/corrupt manifest must never
-/// block the write that follows.
-///
-/// Every path is resolved through [`crate::backend::base::safe_join_within_base`]
-/// before deletion — defense in depth against a manifest path that somehow
-/// escapes the working directory (e.g. a future bypass of trigger
-/// sanitization upstream, or manual tampering with the manifest file
-/// itself); such a path is skipped with a warning, never followed.
-pub fn cleanup_stale_managed_skill_files(
-    base_path: &std::path::Path,
-    new_managed_paths: &std::collections::BTreeSet<String>,
-) {
-    let manifest_path = base_path.join(MANAGED_SKILL_FILES_MANIFEST);
-    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
-        return;
-    };
-    let Ok(old_paths) = serde_json::from_str::<Vec<String>>(&raw) else {
-        return;
-    };
-    let Ok(wd) = crate::backend::workdir_fs::Workdir::open(base_path) else {
-        return;
-    };
-    for old in &old_paths {
-        if new_managed_paths.contains(old) {
-            continue;
-        }
-        // Through the workdir: a manifest path outside it, or under a
-        // `.claude` that links out of it, is refused, never deleted.
-        match wd.remove_file(old) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                tracing::warn!(
-                    work_dir = %base_path.display(),
-                    path = %old,
-                    error = %e,
-                    "cleanup_stale_managed_skill_files: refusing to delete a manifest path outside the working directory"
-                );
-                continue;
-            }
-            _ => {}
-        }
-        // Agent Skills format nests under .claude/skills/<slug>/ -- clean up
-        // the now-empty slug directory too (no-op/fails silently if
-        // anything else still lives there, e.g. a future scripts/ dir).
-        if let Some(parent) = std::path::Path::new(old).parent().and_then(|p| p.to_str()).filter(|p| !p.is_empty()) {
-            let _ = wd.remove_dir(parent);
-        }
-    }
-}
-
-/// Record `new_managed_paths` as the manifest for the NEXT call to
-/// [`cleanup_stale_managed_skill_files`]. Best-effort: a write failure is
-/// logged, not propagated — losing this write only means the next
-/// materialization's stale-file cleanup is skipped once, not a correctness
-/// issue for the current one.
-pub fn write_managed_skill_file_manifest(
-    base_path: &std::path::Path,
-    new_managed_paths: &std::collections::BTreeSet<String>,
-) {
-    if let Ok(manifest_json) = serde_json::to_string(new_managed_paths) {
-        let written = crate::backend::workdir_fs::Workdir::open(base_path)
-            .and_then(|wd| wd.write(MANAGED_SKILL_FILES_MANIFEST, manifest_json.as_bytes(), false));
-        if let Err(e) = written {
-            tracing::warn!(
-                work_dir = %base_path.display(),
-                error = %e,
-                "write_managed_skill_file_manifest: failed to write manifest; \
-                 stale file cleanup may be skipped on the next materialization"
-            );
-        }
-    }
-}
+mod edited_startup_file;
+pub use edited_startup_file::managed_file;
+use edited_startup_file::{find_edit, hand_over_claude_md, keep_copy, offer_side_file, write_ours, written_text_whole, Found};
+mod managed_skill_files;
+pub use managed_skill_files::{
+    cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
+    MANAGED_SKILL_FILES_MANIFEST,
+};
 
 // ============================================================
 // CLAUDE.md ownership protection (I/O — see module doc comment)
@@ -1144,8 +1023,9 @@ const STARTUP_INSTRUCTIONS_MANAGED_MARKER: &str = "<!-- agentmux:managed-startup
 /// `write_startup_instructions_respecting_existing`'s to rewrite. This helper
 /// answers the broader question, which is the one a read-only tracker asks.
 pub fn is_agentmux_managed_instructions(content: &str) -> bool {
-    content.starts_with(CLAUDE_MD_MANAGED_MARKER)
-        || content.starts_with(STARTUP_INSTRUCTIONS_MANAGED_MARKER)
+    [CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER]
+        .iter()
+        .any(|marker| content.starts_with(marker) && written_text_whole(marker, content))
 }
 
 /// Write a NON-`CLAUDE.md` startup-instructions file (`AGENTS.md`,
@@ -1198,13 +1078,8 @@ pub fn write_startup_instructions_respecting_existing(
         matches!(&existing, Some(Ok(content)) if content.starts_with(STARTUP_INSTRUCTIONS_MANAGED_MARKER));
 
     if agentmux_owns_it || existing.is_none() {
-        let marked_content = format!("{STARTUP_INSTRUCTIONS_MANAGED_MARKER}\n\n{content}");
-        crate::backend::git_exclude::keep_out_of_git(base_path, &[filename]);
-        // Through the workdir: never written through a symlink (dangling or
-        // not), nor under a folder that links out of it (`.pi/` for pi).
-        // A refusal leaves the file alone, like a foreign one.
-        let written = crate::backend::workdir_fs::Workdir::open(base_path)
-            .and_then(|wd| wd.write(filename, marked_content.as_bytes(), false));
+        let old = existing.as_ref().and_then(|read| read.as_deref().ok());
+        let written = write_ours(base_path, STARTUP_INSTRUCTIONS_MANAGED_MARKER, filename, old, content);
         return match written {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 tracing::warn!(path = %path.display(), error = %e, "write_startup_instructions_respecting_existing: not writing");
@@ -1484,71 +1359,29 @@ pub fn write_claude_md_respecting_ownership(
     // PR #2747): a foreign CLAUDE.md created between the read above and this
     // write would be replaced once. Closing it needs file locking across the
     // read-decide-write, which no sibling write here has either.
-    if agentmux_owns_it || existing.is_none() {
-        let content = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{generated_content}");
-        crate::backend::git_exclude::keep_out_of_git(base_path, &["CLAUDE.md"]);
-        return wd.write("CLAUDE.md", content.as_bytes(), false);
-    }
-
-    // Foreign (or unreadable) file — CLAUDE.md's own content is never
-    // written to from here on. Everything from here down is best-effort
-    // (see doc comment): a failure must not fail the whole agent launch.
-    crate::backend::git_exclude::keep_out_of_git(base_path, &[AGENTMUX_MEMORY_FILENAME]);
-    if let Err(e) = wd.write(AGENTMUX_MEMORY_FILENAME, generated_content.as_bytes(), false) {
-        tracing::warn!(work_dir = %base_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to write AGENTMUX_MEMORY.md this launch");
-        return Ok(());
-    }
-
-    // Unreadable (not just "no marker") — nothing safe to check
-    // idempotency against or append to. Skip the @import offer this
-    // launch; the side file above is still fresh and ready whenever the
-    // file becomes readable again.
-    let Some(Ok(existing_content)) = existing else {
-        tracing::warn!(path = %claude_md_path.display(), "write_claude_md_respecting_ownership: existing CLAUDE.md unreadable; treating as foreign, skipping @import offer this launch");
-        return Ok(());
-    };
-
-    // Atomic "am I the first to offer this" gate, not a read-then-write
-    // check: `create_new` reports an existing marker if another concurrent
-    // call already won this race. Two agents sharing a working directory
-    // (agent_open.rs's shared-workdir fallback, `~/.agentmux/agents/<slug>`,
-    // launching concurrently) previously could both read "not yet offered"
-    // and both append the import line, duplicating it (reagent P2, second
-    // review round on PR #2747). Only the caller that creates the marker
-    // proceeds to append; every other caller skips straight past.
-    let marker_json = serde_json::to_string(&ClaudeMdOwnershipMarker { import_line_offered: true })
-        .unwrap_or_default();
-    match wd.create_new(CLAUDE_MD_OWNERSHIP_MARKER_PATH, marker_json.as_bytes()) {
-        Ok(true) => {
-            let import_needle = format!("@{AGENTMUX_MEMORY_FILENAME}");
-            // Idempotent even having won the race: don't duplicate if
-            // the import somehow already appears (e.g. a user copied it
-            // in by hand before AgentMux ever ran here).
-            if !existing_content.contains(&import_needle) {
-                let import_block = format!("\n\n{CLAUDE_MD_IMPORT_MARKER_COMMENT}\n{import_needle}\n");
-                // True append (never a read-modify-write of the whole
-                // file) — an edit racing this function's earlier read is
-                // preserved (codex P2 on PR #2747).
-                if let Err(e) = wd.append("CLAUDE.md", import_block.as_bytes()) {
-                    tracing::warn!(path = %claude_md_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to append the @import line this launch");
-                    // Roll back the marker we just created — winning the
-                    // race doesn't mean the offer completed; a marker left
-                    // behind would record "offered" forever with no retry
-                    // (reagent P1 + codex, third review round on PR #2747).
-                    let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
-                }
+    // What a person put into the file AgentMux wrote makes it theirs from now on.
+    if let (true, Some(Ok(content))) = (agentmux_owns_it, &existing) {
+        match find_edit(base_path, &wd, CLAUDE_MD_MANAGED_MARKER, "CLAUDE.md", content) {
+            Found::Lines(theirs) | Found::Whole(theirs) => {
+                return hand_over_claude_md(base_path, &wd, &theirs, generated_content)
             }
-        }
-        Ok(false) => {
-            // Already offered — by us on a prior launch, or a concurrent
-            // racer that won just now. Nothing to do.
-        }
-        Err(e) => {
-            tracing::warn!(work_dir = %base_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to create ownership marker");
+            Found::Leave => return Ok(()),
+            Found::Ours => {}
         }
     }
+    if agentmux_owns_it || existing.is_none() {
+        let content = managed_file(CLAUDE_MD_MANAGED_MARKER, generated_content);
+        if existing.is_none() {
+            // A file made anew: if the person takes it over, the import line is offered again.
+            let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
+        }
+        crate::backend::git_exclude::keep_out_of_git(base_path, &["CLAUDE.md"]);
+        wd.write("CLAUDE.md", content.as_bytes(), false)?;
+        keep_copy(base_path, &wd, "CLAUDE.md", generated_content);
+        return Ok(());
+    }
 
-    Ok(())
+    offer_side_file(base_path, &wd, existing, generated_content)
 }
 
 /// Copy a legacy `CLAUDE.md` to [`CLAUDE_MD_PRE_ADOPT_BACKUP`] before it is
@@ -1676,19 +1509,16 @@ mod tests {
         }
     }
 
+    /// "/review" is the command `review`, and a trigger that is a sentence is no command: the skill gets a SKILL.md instead.
     #[test]
-    fn test_sanitize_trigger_rejects_path_traversal() {
-        // reagent P1, PR #2322: a trigger with a path separator or ".."
-        // must never be allowed to steer .claude/commands/<trigger>.md
-        // outside the working directory.
-        assert_eq!(sanitize_trigger("../../../../.ssh/authorized_keys"), None);
-        assert_eq!(sanitize_trigger("../evil"), None);
-        assert_eq!(sanitize_trigger("sub/evil"), None);
-        assert_eq!(sanitize_trigger("sub\\evil"), None);
-        assert_eq!(sanitize_trigger(".."), None);
-        assert_eq!(sanitize_trigger("."), None);
-        assert_eq!(sanitize_trigger(""), None);
-        assert_eq!(sanitize_trigger("deploy"), Some("deploy"));
+    fn a_trigger_with_its_slash_makes_the_command_and_a_sentence_makes_a_skill_md() {
+        let skills = vec![make_skill("Review", "/review", "Review it", "Steps"), make_skill("Ask", "When reviewing a PR?", "Ask", "Steps"), make_skill("Go", "go", "Go", "Steps")];
+        let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
+        let commands: Vec<&str> = files.iter().map(|f| f.filename.as_str()).filter(|f| f.starts_with(".claude/commands/")).collect();
+        assert_eq!(commands, [".claude/commands/review.md", ".claude/commands/go.md"]);
+        assert!(files.iter().any(|f| f.filename == ".claude/skills/ask/SKILL.md"));
+        assert_eq!(skills_index_text(&skills, "claude"), "", "each has a file of its own");
+        assert!(skills_index_text(&skills, "codex").contains("- **Review** (trigger: /review)"));
     }
 
     #[test]
@@ -1871,13 +1701,13 @@ mod tests {
         }
     }
 
-    /// A skill with no file of its own (no usable trigger) is still indexed
-    /// for Claude: dropping it from the index would hide it entirely.
+    /// A skill with no file of its own (no text) is still indexed for
+    /// Claude: dropping it from the index would hide it entirely.
     #[test]
     fn claude_still_indexes_a_skill_that_has_no_file() {
         let skills = vec![
             make_skill("Deploy", "deploy", "Deploy the app", "Run: deploy all"),
-            make_skill("Notes", "", "Read the notes", "Look in NOTES.md"),
+            make_skill("Notes", "", "Read NOTES.md", ""),
         ];
         let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         let claude_md = files.iter().find(|f| f.filename == "CLAUDE.md").unwrap();
@@ -2229,7 +2059,7 @@ mod tests {
         // reagent P1 (PR #2322): the Agent Skills spec requires a non-empty
         // description; the UI permits creating a skill with none.
         let content_map = HashMap::new();
-        let skills = vec![make_agent_skill("Deploy Checklist", "", "body")];
+        let skills = vec![make_agent_skill("Deploy Checklist", "", "---")];
         let files = build_config_files(&content_map, &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         let skill_file = files.iter().find(|f| f.filename.ends_with("SKILL.md")).unwrap();
         assert!(!skill_file.content.contains("description: \"\""), "empty description must not reach the spec-invalid empty string: {}", skill_file.content);

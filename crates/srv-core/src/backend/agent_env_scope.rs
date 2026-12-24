@@ -55,6 +55,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("CLAUDE_CODE_HARBOR_KITE", Everywhere, "cli_messaging's gate for the CLI"),
     spec("ENABLE_CLAUDEAI_MCP_SERVERS", Everywhere, "claudeai_connectors' switch for the CLI"),
     spec("CLAUDE_CODE_SUBAGENT_MODEL", Everywhere, "the model the CLI's subagents use"),
+    spec("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", Everywhere, "the CLI continues a session another account started"),
     // An agent on a model route (backend::model_gateway): its harness is pointed at srv, never at a key.
     spec("ANTHROPIC_BASE_URL", Rewrite, "the gateway on srv; a container is given the address it can reach, as for AGENTMUX_LOCAL_URL"),
     spec("ANTHROPIC_AUTH_TOKEN", Everywhere, "the agent's gateway token, the harness's only credential on a model route"),

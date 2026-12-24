@@ -13,18 +13,14 @@ import { WorkspaceService } from "@/app/store/services";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
+import { EarlierPlans, ReadyUndo, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
+import { choicesFromConsent, type RunConsent } from "./move-in-choices";
 import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
-import {
-    MoveInSummaryFromSource,
-    type SummaryAgent,
-    type SummaryOngoing,
-    type SummaryOngoingStore,
-    type SummaryProps,
-} from "./move-in-environment";
+import { MoveInSummaryFromSource, type SummaryAgent, type SummaryOngoing, type SummaryOngoingStore, type SummaryProps } from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
-import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import "./move-in.scss";
 
@@ -65,6 +61,8 @@ type Inventory = {
     tools: ToolLine[];
     problems: Problem[];
     summary: { sessions: number; parsed: number; duplicates: number; failed: number; bytes: number; projects: number };
+    /** What the run was given: the stores left ticked, the folders added, whether a model may be used. */
+    consent?: RunConsent;
 };
 
 type PlanPaths = { dir: string; plan: string; inventory: string };
@@ -274,12 +272,12 @@ async function editDomains(planId: string, edit: DomainEdit): Promise<DomainStat
 }
 
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
-/** A dry run over the chosen stores and folders, with whether a later step may use a model. */
-async function startDryRun(tools: string[], folders: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
+/** A dry run over the chosen stores and folders, never reading the excluded paths, with whether a later step may use a model. */
+async function startDryRun(tools: string[], folders: string[], exclusions: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
     const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
         tools,
         extraFolders: folders,
-        exclusions: [],
+        exclusions,
         model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
@@ -346,6 +344,7 @@ async function restoreLast(
     setEnvironment: (value: MoveInEnvironment | null) => void,
     setVaultRequests: (value: VaultRequestRecord[]) => void,
     setOngoing: (value: SummaryOngoing | null) => void,
+    setEarlier: (value: EarlierPlan[]) => void,
     planId = "",
 ): Promise<void> {
     try {
@@ -360,6 +359,7 @@ async function restoreLast(
             environment?: MoveInEnvironment | null;
             vaultRequests?: VaultRequestRecord[];
             ongoing?: SummaryOngoing | null;
+            earlier?: EarlierPlan[];
         }>("/api/v1/move-in/status", planId ? { planId } : {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
@@ -370,6 +370,7 @@ async function restoreLast(
         if (last.environment !== undefined) setEnvironment(last.environment);
         if (last.vaultRequests) setVaultRequests(last.vaultRequests);
         if (last.ongoing !== undefined) setOngoing(last.ongoing);
+        if (last.earlier) setEarlier(last.earlier);
     } catch {
         // No last run is not an error.
     }
@@ -468,9 +469,10 @@ function InventoryPanel(props: {
                 <DreamingPanel dreaming={props.dreaming} />
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
-            <div class="move-in-actions">
-                <Button onClick={props.onAgain} data-testid="move-in-again">{t("moveIn.again")}</Button>
-            </div>
+            <RunAgain
+                asks={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}
+                onAgain={props.onAgain}
+            />
         </section>
     );
 }
@@ -599,7 +601,8 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
     const [confirming, setConfirming] = createSignal(false);
-    const [undoResult, setUndoResult] = createSignal<UndoResult | null>(null);
+    // `planGone`: the undo was clean and kept no record, so there is no plan to show any more.
+    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean }) | null>(null);
     const make = async () => {
         const answer = await settling(setBusy, setError, () => createAgents(planId(), workspace()?.oid));
         if (!answer) return;
@@ -613,13 +616,13 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents, keepRecord));
         if (!answer) return;
         setState(answer.ready);
-        setUndoResult(answer);
+        setUndoResult({ ...answer, planGone: answer.undone && !keepRecord });
     };
     const open = async (agent: CreatedAgent) => {
         const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
         if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
     };
-    return { state, setState, busy, failed, confirming, setConfirming, undoResult, make, undo, open };
+    return { state, setState, busy, failed, confirming, setConfirming, undoResult, setUndoResult, make, undo, open };
 }
 
 /** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
@@ -720,6 +723,7 @@ function usePanelState() {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
     const [chosen, setChosen] = createSignal<Set<string>>(new Set());
     const [folders, setFolders] = createSignal<string[]>([]);
+    const [exclusions, setExclusions] = createSignal<string[]>([]);
     const [folderDraft, setFolderDraft] = createSignal("");
     const [model, setModel] = createSignal(false);
     const [inventory, setInventory] = createSignal<Inventory | null>(null);
@@ -729,22 +733,34 @@ function usePanelState() {
     const [loaded, setLoaded] = createSignal(false);
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
+    const [earlier, setEarlier] = createSignal<EarlierPlan[]>([]);
     const summary = useSummaryState(() => inventory()?.planId ?? "", setError);
     const domains = useDomains(() => inventory()?.planId ?? "");
     const team = useTeam(() => inventory()?.planId ?? "");
     const ready = useReady(() => inventory()?.planId ?? "", setError, summary.applyCreate);
     const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
-    return { stores, setStores, chosen, setChosen, folders, setFolders, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
+    return { stores, setStores, chosen, setChosen, folders, setFolders, exclusions, setExclusions, earlier, setEarlier, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
 }
 
 /** The panel's mount effect and its actions. */
 function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelState>) {
-    const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, summary, domains, team, ready, dreaming } = s;
+    const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, setEarlier, summary, domains, team, ready, dreaming } = s;
+    const restore = (planId?: string) =>
+        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, planId);
     const loadPanel = async () => {
         await loadStores(setStores, setChosen, setError);
         // A panel opened after a dry run shows that run rather than an empty form.
-        await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing);
+        await restore();
         await summary.refreshOngoing();
+        // A run started again from a reopened pane starts from what that run was given, not from every store found.
+        const last = s.inventory()?.consent;
+        if (last) {
+            const choices = choicesFromConsent(last, s.stores());
+            if (choices.chosen) s.setChosen(choices.chosen);
+            s.setFolders(choices.folders);
+            s.setExclusions(choices.exclusions);
+            s.setModel(choices.model);
+        }
         setLoaded(true);
     };
     onMount(() => {
@@ -763,7 +779,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         s.setFolderDraft("");
     };
     const run = async () => {
-        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.model()));
+        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.exclusions(), s.model()));
         if (!answer) return;
         setInventory(answer.inventory);
         s.setPlan(answer.plan);
@@ -771,8 +787,15 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         domains.reset();
         team.reset();
         ready.setState(null);
+        ready.setUndoResult(null);
         dreaming.reset();
         summary.clear();
+        // The plan just left may have made agents: it is offered again under the new one.
+        void restoreEarlier(answer.inventory.planId);
+    };
+    const restoreEarlier = async (planId: string) => {
+        const last = await post<{ earlier?: EarlierPlan[] }>("/api/v1/move-in/status", { planId }).catch(() => null);
+        if (last?.earlier) setEarlier(last.earlier);
     };
     const importAll = async () => {
         const report = await settling(setIngesting, setError, () => importPlan(s.inventory()?.planId ?? ""));
@@ -782,7 +805,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         // so the panel picks the newly imported sessions up without a reload.
         if (ready.state() && !ready.state()?.undoneMs) void dreaming.ensure();
     };
-    const reset = () => {
+    const leavePlan = () => {
         setInventory(null);
         s.setPlan(null);
         setReport(null);
@@ -792,7 +815,26 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         dreaming.reset();
         summary.clear();
     };
-    return { toggle, addFolder, run, importAll, reset };
+    const reset = () => {
+        ready.setUndoResult(null);
+        leavePlan();
+    };
+    const openEarlier = (planId: string) => {
+        reset();
+        void restore(planId);
+    };
+    // An Undo changes more than the agents: read the plan again, or leave it when Undo took it away.
+    createEffect(
+        on(
+            ready.undoResult,
+            (result) => {
+                if (result?.planGone) leavePlan();
+                else if (result) void restore(s.inventory()?.planId);
+            },
+            { defer: true },
+        ),
+    );
+    return { toggle, addFolder, run, importAll, reset, openEarlier };
 }
 
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
@@ -805,6 +847,8 @@ function usePanel(ctx: PaneTabHostContext) {
         chosen: s.chosen,
         folders: s.folders,
         setFolders: s.setFolders,
+        exclusions: s.exclusions,
+        setExclusions: s.setExclusions,
         folderDraft: s.folderDraft,
         setFolderDraft: s.setFolderDraft,
         model: s.model,
@@ -825,6 +869,8 @@ function usePanel(ctx: PaneTabHostContext) {
         vaultRequests: summary.vaultRequests,
         ongoing: summary.ongoing,
         ongoingStores: summary.ongoingStores,
+        earlier: s.earlier,
+        openEarlier: a.openEarlier,
         toggle: a.toggle,
         addFolder: a.addFolder,
         run: a.run,
@@ -1015,39 +1061,6 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
 }
 
 /** The undo confirmation: remove the agents or keep them stopped, and whether to keep the record as a report. */
-function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
-    const [keepRecord, setKeepRecord] = createSignal(false);
-    return (
-        <Show
-            when={props.ready.confirming()}
-            fallback={
-                <div class="move-in-actions">
-                    <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)} data-testid="move-in-undo">
-                        {t("moveIn.ready.undo")}
-                    </Button>
-                </div>
-            }
-        >
-            <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
-            <label class="move-in-summary__confirm">
-                <input type="checkbox" checked={keepRecord()} onChange={(e) => setKeepRecord(e.currentTarget.checked)} />
-                <span>{t("moveIn.ready.undoKeepRecord")}</span>
-            </label>
-            <div class="move-in-actions">
-                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())} data-testid="move-in-undo-confirm-remove">
-                    {t("moveIn.ready.undoRemove")}
-                </Button>
-                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
-                    {t("moveIn.ready.undoKeep")}
-                </Button>
-                <Button tone="quiet" onClick={() => props.ready.setConfirming(false)} data-testid="move-in-undo-cancel">
-                    {t("moveIn.ready.cancel")}
-                </Button>
-            </div>
-        </Show>
-    );
-}
-
 /** One made agent in the ready list: its name, provider, Show/Open action and folder path. */
 function CreatedAgentRow(props: {
     agent: CreatedAgent;
@@ -1090,6 +1103,8 @@ function ReadyPanel(props: {
 }): JSX.Element {
     const approved = () => props.team.state()?.agents.filter((agent) => agent.included).length ?? 0;
     const made = () => props.ready.state()?.agents ?? [];
+    // An undo that could not finish still lists what it did remove: there is nothing to show or start there.
+    const shown = () => made().filter((agent) => !props.ready.undoResult()?.removed.includes(agent.name));
     // Approved agents not yet made: a failed agent is not in the ready record, so it stays counted here and
     // the button stays enabled for a retry; once everything approved is made the count (and button) rests.
     const remaining = () => Math.max(0, approved() - made().length);
@@ -1097,16 +1112,7 @@ function ReadyPanel(props: {
     return (
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
             <h2>{t("moveIn.ready.title")}</h2>
-            <Show when={props.ready.undoResult()}>
-                {(result) => (
-                    <p class="move-in-muted">
-                        {result().undone
-                            ? t("moveIn.ready.removed", { agents: String(result().removed.length), folders: String(result().workspaces.length) })
-                            : t("moveIn.ready.notUndone")}
-                        <For each={result().notes}>{(note) => <span class="move-in-muted"> · {note}</span>}</For>
-                    </p>
-                )}
-            </Show>
+            <Show when={props.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
                 <div class="move-in-actions">
@@ -1122,9 +1128,11 @@ function ReadyPanel(props: {
                     </ul>
                 </Show>
                 <Show when={made().length > 0}>
-                    <p class="move-in-total">{t("moveIn.ready.count", { count: made().length })}</p>
+                    <Show when={shown().length > 0}>
+                        <p class="move-in-total">{t("moveIn.ready.count", { count: shown().length })}</p>
+                    </Show>
                     <ul class="move-in-created">
-                        <For each={made()}>
+                        <For each={shown()}>
                             {(agent) => (
                                 <CreatedAgentRow
                                     agent={agent}
@@ -1138,7 +1146,7 @@ function ReadyPanel(props: {
                     <ReadyUndo ready={props.ready} />
                     <MoveInSummaryFromSource
                         domains={props.domains}
-                        agents={made()}
+                        agents={shown()}
                         environment={props.environment}
                         dreaming={props.dreaming}
                         vaultRequests={props.vaultRequests.map((r) => ({
@@ -1204,9 +1212,15 @@ function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX
     );
 }
 
+/** A pass whose apply stopped part way: memory has changed, so it is finished or undone (as `dreams-model.ts` decides). */
+function stoppedPartWay(job: DreamJob): boolean {
+    return job.holdReason === "applying" || (job.canApply && job.canRevert);
+}
+
 /** What a pass proposed, its check counts, and why it is held or failed. */
 function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
     const detail = () => {
+        if (stoppedPartWay(props.job)) return t("moveIn.dream.stopped");
         if (props.job.holdReason) return props.job.holdReason;
         if (props.job.error) return props.job.error;
         if (props.job.reason && props.job.state === "idle") return props.job.reason;
@@ -1304,13 +1318,15 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
                     >
                         {t("moveIn.dream.apply")}
                     </Button>
-                    <Button
-                        tone="quiet"
-                        disabled={props.dreaming.busy()}
-                        onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
-                    >
-                        {t("moveIn.dream.reject")}
-                    </Button>
+                    <Show when={!stoppedPartWay(props.job)}>
+                        <Button
+                            tone="quiet"
+                            disabled={props.dreaming.busy()}
+                            onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
+                        >
+                            {t("moveIn.dream.reject")}
+                        </Button>
+                    </Show>
                 </Show>
                 <Show when={props.job.canRevert}>
                     <Button
@@ -1413,10 +1429,12 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
             </Show>
 
             <Show when={!panel.inventory()}>
+                <Show when={panel.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
                 <ConsentPanel
                     stores={panel.stores()}
                     chosen={panel.chosen()}
                     folders={panel.folders()}
+                    exclusions={panel.exclusions()}
                     folderDraft={panel.folderDraft()}
                     busy={panel.busy()}
                     loaded={panel.loaded()}
@@ -1427,6 +1445,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}
                     onRemoveFolder={(folder) => panel.setFolders(panel.folders().filter((f) => f !== folder))}
+                    onRemoveExclusion={(path) => panel.setExclusions(panel.exclusions().filter((x) => x !== path))}
                     onRun={panel.run}
                 />
             </Show>
@@ -1456,6 +1475,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     />
                 )}
             </Show>
+            <EarlierPlans plans={panel.earlier()} day={formatDay} onOpen={panel.openEarlier} />
         </div>
     );
 }

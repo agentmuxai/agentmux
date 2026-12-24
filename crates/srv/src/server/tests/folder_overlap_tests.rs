@@ -182,7 +182,7 @@ async fn a_save_that_leaves_the_folders_alone_goes_on_even_where_the_pair_overla
 // An agent that was refused asks the person to go ahead; the person answers from the window.
 
 fn lead() -> Asker {
-    Asker { slug: "lead".into(), name: "Lead".into(), block_id: "pane-of-lead".into() }
+    Asker { uid: "uid-lead".into(), slug: "lead".into(), name: "Lead".into(), block_id: "pane-of-lead".into() }
 }
 
 fn pair_of(f: &Fleet) -> AskRequest {

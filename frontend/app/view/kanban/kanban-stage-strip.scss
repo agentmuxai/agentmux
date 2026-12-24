@@ -52,17 +52,19 @@
 }
 
 .kanban-stage-strip__name {
-    // Shrink so a phrase wraps between words ("Ready to merge" at 168 px / 200%), and stop at the
-    // longest word so "Backlog" stays whole. `anywhere` is not used. `--break` is a word longer
-    // than a normal stage word, and that word may split inside the cell.
+    // Shrink so a phrase wraps between words ("Ready to merge" at 168 px / 200%), and clip at the
+    // cell rather than stick out of it. A built-in-length word never splits mid-word here:
+    // "Backlog" in a 168 px pane at 200% (about 54 CSS px per cell) clips instead of splitting.
+    // `--break` is a word longer than any built-in stage word (`stageStripNameBreaks`); that word
+    // may split inside the cell ("Development" at 168 px / 200%), still only where it does not fit.
     flex: 0 1 auto;
+    min-width: 0;
     white-space: normal;
-    overflow: visible;
+    overflow: hidden;
     overflow-wrap: normal;
     word-break: normal;
 
     &--break {
-        min-width: 0;
         overflow-wrap: break-word;
     }
 }

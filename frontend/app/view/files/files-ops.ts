@@ -174,8 +174,8 @@ export class FilesOps {
         );
     }
 
-    async resolve(opId: string, choice: "replace" | "skip" | "keep_both", applyToAll: boolean): Promise<void> {
-        await RpcApi.FsOpResolveCommand(TabRpcClient, { op_id: opId, choice, apply_to_all: applyToAll });
+    async resolve(opId: string, question: number, choice: "replace" | "skip" | "keep_both", applyToAll: boolean): Promise<void> {
+        await RpcApi.FsOpResolveCommand(TabRpcClient, { op_id: opId, question, choice, apply_to_all: applyToAll });
     }
 
     async cancel(opId: string): Promise<void> {

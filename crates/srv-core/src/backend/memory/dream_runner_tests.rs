@@ -281,6 +281,22 @@ async fn an_add_onto_a_file_the_cap_left_out_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_change_to_a_note_whose_name_cannot_be_written_is_dropped_and_the_others_are_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "api.v2.md".into(), hash: "h9".into(), text: "The second version.\n".into() });
+    let mut ops = remove_conflict_copy();
+    ops.as_array_mut().unwrap().push(json!({ "op": "remove", "file": "api.v2.md", "reason": "old",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }));
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("file omitted: api.v2.md"), "{}", d.caps_hit);
+}
+
+#[tokio::test]
 async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
@@ -361,7 +377,7 @@ fn said(text: String) -> ModelAnswer {
 }
 
 fn second<G>(autonomous: bool, call: G) -> Checker<G> {
-    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, call }
+    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, price: None, call }
 }
 
 fn two_ops() -> serde_json::Value {
@@ -416,6 +432,34 @@ async fn a_pass_that_spent_its_budget_on_the_proposer_is_held_and_the_checker_is
     assert!(d.hold_reason.contains("budget"), "{}", d.hold_reason);
     assert!(d.cost_known && (d.cost_usd - 0.25).abs() < 1e-9, "what the proposer cost is kept");
     assert!(s.dream_ops("d1").unwrap().is_empty(), "no operation was recorded for apply");
+}
+
+#[tokio::test]
+async fn a_check_that_could_take_the_pass_past_its_cap_is_not_made() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // The proposer spent 24 cents of 25. A check that could cost over 1 cent is held back; a cheaper one is made.
+    for (output_per_million, held) in [(1.0, true), (0.6, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = files();
+        let calls = AtomicUsize::new(0);
+        let checker = Checker {
+            price: Some(CheckerPrice { input_per_million: 0.15, output_per_million, max_output_tokens: 12_000 }),
+            ..second(true, |_p| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) }
+            })
+        };
+        let costly = || async {
+            let mut a = answer(remove_conflict_copy());
+            a.cost_usd = Some(0.24);
+            Ok::<_, CallFailed>(a)
+        };
+        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| costly(), Some(checker)).await.unwrap();
+        assert_eq!(matches!(&end, End::Held(why) if why.contains("budget")), held, "{end:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), usize::from(!held));
+    }
 }
 
 #[tokio::test]

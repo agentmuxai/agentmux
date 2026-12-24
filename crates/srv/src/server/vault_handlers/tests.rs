@@ -88,6 +88,26 @@ async fn vault_key_backup_and_restore_are_host_only_and_the_kept_row_names_the_k
 }
 
 #[tokio::test]
+async fn a_vault_key_reset_is_host_only_needs_a_yes_and_is_refused_while_the_key_is_held() {
+    let app = app().await;
+    for op in [json!({ "op": "key_reset_status" }), json!({ "op": "key_reset", "confirmed": true })] {
+        let (s, body) = send(&app, post("/api/v1/host/vault", &[], op.clone())).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{op}: {body}");
+        let (s, body) = send(&app, post("/api/v1/vault", &[], op)).await;
+        assert_ne!(s, StatusCode::OK, "the agent route does not reach the key: {body}");
+    }
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset_status" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["offer"].is_null(), "nothing is offered while the key is held: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("yes"), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset", "confirmed": true }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("still holds"), "{body}");
+}
+
+#[tokio::test]
 async fn the_pane_saves_and_lists_and_agents_see_only_names() {
     let app = app().await;
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], new_ssn())).await;

@@ -143,6 +143,11 @@ async fn relay(script: Vec<Route>) -> (String, Asked) {
                         (entry.1, entry.2)
                     }
                 };
+                drop(left);
+                // Status 0: the connection is dropped with no answer.
+                if answer.0 == 0 {
+                    panic!("fake relay: the answer to {line} is lost");
+                }
                 (axum::http::StatusCode::from_u16(answer.0).unwrap(), axum::Json(answer.1))
             }
         }
@@ -228,11 +233,51 @@ async fn every_pulled_id_is_claimed_once_before_any_is_delivered_and_each_won_on
     assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
 
     assert_eq!(lines(&asked), ["POST /reactive/ack"], "one claim for the whole pull, nothing released");
-    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-1", "inj-2"] })]);
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims[0]["injection_ids"], serde_json::json!(["inj-1", "inj-2"]));
+    assert!(claims[0]["attempt"].as_str().is_some_and(|a| a.len() == 36), "the claim names itself: {claims:?}");
     let typed = typed.lock().unwrap().join("\n");
     let (first, second) = (typed.find("first words"), typed.find("second words"));
     assert!(first.is_some() && second.is_some_and(|s| s > first.unwrap()), "delivered once each, in pull order: {typed}");
     assert_eq!(typed.matches("first words").count(), 1, "{typed}");
+}
+
+/// The first claim's answer is lost in the way `lost` says; the repeat is answered.
+async fn claim_after_a_lost_answer(lost: Route) {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![lost, won(&["inj-1"])]).await;
+
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": "once only" }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims.len(), 2, "asked once more");
+    assert_eq!(claims[0], claims[1], "as the same claim");
+    assert_eq!(typed.lock().unwrap().join("\n").matches("once only").count(), 1);
+}
+
+#[tokio::test]
+async fn a_claim_whose_connection_drops_is_asked_again_as_the_same_claim() {
+    claim_after_a_lost_answer(("POST /reactive/ack".into(), 0, serde_json::Value::Null)).await;
+}
+
+#[tokio::test]
+async fn a_claim_whose_answer_cannot_be_read_is_asked_again_as_the_same_claim() {
+    claim_after_a_lost_answer(("POST /reactive/ack".into(), 200, serde_json::json!("cut off"))).await;
+}
+
+#[tokio::test]
+async fn a_claim_that_gets_no_answer_twice_is_left_for_the_next_pull() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![("POST /reactive/ack".into(), 0, serde_json::Value::Null)]).await;
+
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "message": "not yet" }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/ack"], "twice and no more");
+    assert!(typed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -404,15 +449,18 @@ async fn a_claim_that_did_not_succeed_delivers_and_releases_nothing() {
     let (handler, typed) = live_pane(&agent);
     let one = || rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]));
     let not_json = ("POST /reactive/ack".to_string(), 200, serde_json::json!("not an ack"));
-    for answer in [
-        ("POST /reactive/ack".to_string(), 500, serde_json::json!({})),
-        ("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })),
-        not_json,
+    // A 200 nobody can read may be a claim whose answer was lost, so it is asked once more; a refusal is not.
+    for (answer, asks) in [
+        (("POST /reactive/ack".to_string(), 500, serde_json::json!({})), 1),
+        (("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })), 1),
+        (not_json, 2),
     ] {
         let status = answer.1;
         let (base, asked) = relay(vec![answer, released()]).await;
         assert!(matches!(claim(&base, &agent, handler, one(), true).await, AgentSyncOutcome::Ok), "{status}");
-        assert_eq!(lines(&asked), ["POST /reactive/ack"], "{status}: nothing to give back, nothing claimed");
+        assert_eq!(lines(&asked), vec!["POST /reactive/ack"; asks], "{status}: nothing to give back, nothing claimed");
+        let names: std::collections::HashSet<_> = body_of(&asked, "POST /reactive/ack").iter().map(|b| b["attempt"].to_string()).collect();
+        assert_eq!(names.len(), 1, "{status}: asked again as the same claim");
     }
     assert!(typed.lock().unwrap().is_empty());
 }
@@ -664,7 +712,8 @@ async fn a_sealed_body_that_does_not_open_is_not_claimed_and_a_plain_one_beside_
     let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent), self::pulled(serde_json::json!({ "id": "inj-2", "source_agent": "camper", "message": "plain words" }))], expired: Vec::new() };
     claim(&base, &agent, handler, pulled, true).await;
 
-    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-2"] })], "only the plain one is claimed");
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims.iter().map(|c| c["injection_ids"].clone()).collect::<Vec<_>>(), [serde_json::json!(["inj-2"])], "only the plain one is claimed");
     let typed = typed.lock().unwrap().join("\n");
     assert!(typed.contains("plain words") && !typed.contains("sealed words") && !typed.contains(crate::muxbus::body_seal::PREFIX), "{typed}");
 }

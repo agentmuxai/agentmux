@@ -22,6 +22,7 @@ import {
 import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
+import { SentFiles } from "./sent-files";
 
 const s = () => settingsAtom() ?? ({} as any);
 
@@ -86,7 +87,7 @@ function LimitInput(props: { settingKey: "agent:container_memory" | "agent:conta
 }
 
 /** Conversation history: where it is kept and for how long is the Audit pane's Storage section, and
- *  bringing another tool's history in is the Move in pane; these rows open them. */
+ *  bringing another tool's history in is the Move in pane; two rows open them. Between them, the files sent to agents. */
 export function HistoryGroup(): JSX.Element {
     return (
         <>
@@ -97,6 +98,7 @@ export function HistoryGroup(): JSX.Element {
                 description={ADVANCED_SETTINGS.historyStorage.description}
                 control={<Button onClick={openHistoryStorage}>{t("settings.advanced.historyStorage.open")}</Button>}
             />
+            <SentFiles />
             <SettingRow
                 id={ADVANCED_SETTINGS.moveIn.id}
                 label={ADVANCED_SETTINGS.moveIn.label}

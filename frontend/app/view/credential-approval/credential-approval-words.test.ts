@@ -47,6 +47,25 @@ describe("the credential approval window's words", () => {
         expect(approvalWords({ ...asked, firstUse: true }).body).toContain("realm “Staging realm” on https://staging.example.com");
     });
 
+    it("shortens a long site name in the middle and keeps the host's last labels and port", () => {
+        const origin = `https://sign-in.${"very-long-name.".repeat(8)}example.co.uk:8443`;
+        for (const firstUse of [true, false]) {
+            const w = approvalWords({ ...asked, origin, firstUse });
+            expect(w.origin.startsWith("https://sign-in.")).toBe(true);
+            expect(w.origin.endsWith(".example.co.uk:8443")).toBe(true);
+            expect(w.origin).toContain("…");
+            expect(Array.from(w.origin).length).toBeLessThanOrEqual(80);
+            expect(w.siteLine).toContain(w.origin);
+        }
+        expect(approvalWords({ ...asked, origin, firstUse: true }).body).toContain(".example.co.uk:8443");
+    });
+
+    it("shows the last three labels whole even when they are longer than the usual bound", () => {
+        const ending = `${"a".repeat(60)}.${"b".repeat(40)}.example`;
+        const w = approvalWords({ ...asked, origin: `https://${"sub.".repeat(20)}${ending}` });
+        expect(w.origin.endsWith(`…${ending}`)).toBe(true);
+    });
+
     it("takes control and format characters out and counts characters, not code units", () => {
         expect(plainText("a\u0007b\nc\u202Ed\u200Be\uFEFFf\u00ADg")).toBe("abcdefg");
         expect(plainText("😀".repeat(200), 80)).toBe("😀".repeat(80));

@@ -650,9 +650,7 @@ pub(crate) fn limited_for() -> Option<std::time::Duration> {
 
 /// What the person is told while GitHub limits the check.
 fn limited_message(until_ms: i64) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(until_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_else(|| "later".to_string());
+    let at = crate::backend::person_zone::format(until_ms, "%H:%M").unwrap_or_else(|| "later".to_string());
     format!("GitHub is limiting update checks from this computer; try again after {at}")
 }
 

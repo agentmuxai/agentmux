@@ -28,14 +28,34 @@ export interface ShareState {
     dismissUndo: () => void;
 }
 
+const keyOf = (target: ShareTarget): string => `${target.kind}|${target.ref}`;
+
+/** The revoke that can still be taken back: for SHARE_UNDO_MS, and on the thing it was made on. */
+function createRevokeUndo(target: Accessor<ShareTarget>) {
+    const [offered, setOffered] = createSignal<{ person: Person; target: ShareTarget } | null>(null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function dismiss(): void {
+        clearTimeout(timer);
+        setOffered(null);
+    }
+    function offer(person: Person, revokedOn: ShareTarget): void {
+        // The control may have moved to another thing meanwhile; its panel does not offer this Undo.
+        if (keyOf(target()) !== keyOf(revokedOn)) return;
+        clearTimeout(timer);
+        setOffered({ person, target: revokedOn });
+        timer = setTimeout(() => setOffered(null), SHARE_UNDO_MS);
+    }
+    onCleanup(() => clearTimeout(timer));
+    return { offered, offer, dismiss };
+}
+
 /** Reads and changes who `target()` is shared with. Create it inside a component: it listens for changes until that unmounts. */
 export function createShareState(target: Accessor<ShareTarget>): ShareState {
     const [people, setPeople] = createSignal<Person[]>([]);
     const [ids, setIds] = createSignal<readonly string[]>([]);
     const [loaded, setLoaded] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
-    const [undo, setUndo] = createSignal<Person | null>(null);
-    let undoTimer: ReturnType<typeof setTimeout> | undefined;
+    const undo = createRevokeUndo(target);
     let stale = 0;
 
     const fail = () => setError(t("people.share.error"));
@@ -58,23 +78,16 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
         }
     }
 
-    function dismissUndo(): void {
-        clearTimeout(undoTimer);
-        setUndo(null);
-    }
-
     async function toggle(person: Person): Promise<void> {
         const api = getShareApi();
         const asked = target();
         try {
             if (ids().includes(person.person_id)) {
                 await api.revoke(person.person_id, asked);
-                clearTimeout(undoTimer);
-                setUndo(person);
-                undoTimer = setTimeout(() => setUndo(null), SHARE_UNDO_MS);
+                undo.offer(person, asked);
             } else {
                 await api.grant(person.person_id, asked);
-                if (undo()?.person_id === person.person_id) dismissUndo();
+                if (undo.offered()?.person.person_id === person.person_id) undo.dismiss();
             }
             await reload();
         } catch {
@@ -85,11 +98,11 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
     }
 
     async function restore(): Promise<void> {
-        const who = undo();
-        if (!who) return;
-        dismissUndo();
+        const revoked = undo.offered();
+        if (!revoked) return;
+        undo.dismiss();
         try {
-            await getShareApi().restore(who.person_id, target());
+            await getShareApi().restore(revoked.person.person_id, revoked.target);
             await reload();
         } catch {
             fail();
@@ -100,9 +113,9 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
     // The control stays mounted when its pane moves to another board, so it reads again for the new one (and drops the old one's Undo).
     createEffect(
         on(
-            () => `${target().kind}|${target().ref}`,
+            () => keyOf(target()),
             () => {
-                dismissUndo();
+                undo.dismiss();
                 void reload();
             },
             { defer: true },
@@ -111,7 +124,6 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
     const stop = getShareApi().subscribe(() => void reload());
     onCleanup(() => {
         stop();
-        clearTimeout(undoTimer);
         stale++;
     });
 
@@ -121,10 +133,10 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
         sharedPeople: () => ids().map((id) => people().find((p) => p.person_id === id)).filter((p): p is Person => !!p),
         loaded,
         error,
-        undo,
+        undo: () => undo.offered()?.person ?? null,
         toggle,
         restore,
-        dismissUndo,
+        dismissUndo: undo.dismiss,
     };
 }
 

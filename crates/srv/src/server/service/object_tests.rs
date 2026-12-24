@@ -56,6 +56,46 @@ fn updated_ids(res: &WebReturnType) -> Vec<(String, String)> {
     res.updates.iter().flatten().map(|u| (u.otype.clone(), u.oid.clone())).collect()
 }
 
+// ---- UpdateOutputMeta ----
+
+/// The write the window makes for what a terminal's output asked for takes the title, the folder and the reported name,
+/// whatever it is handed.
+#[tokio::test]
+async fn update_output_meta_takes_only_what_output_may_set() {
+    let state = test_state();
+    let (_, tab_id) = seed_tab(&state).await;
+    let block_id = create_block(&state, &tab_id, json!({ "view": "term", "cmd:env": { "KEEP": "1" } })).await;
+    let oref = format!("block:{block_id}");
+
+    let res = call(&state, "UpdateOutputMeta", None, vec![json!(oref), json!({
+        "frame:title": "Build", "cmd:cwd": "/x", "term:osc_title": "t", "term:reported_agent": "Scratch",
+        "cmd:env": { "X": "1" }, "cmd": "y", "controller": "cmd", "connection": "h", "view": "agent", "agentId": "a",
+    })]).await;
+    assert!(res.success, "{res:?}");
+    let block = block_of(&state, &block_id);
+    for (key, value) in [("frame:title", "Build"), ("cmd:cwd", "/x"), ("term:osc_title", "t"), ("term:reported_agent", "Scratch")] {
+        assert_eq!(block.meta.get(key), Some(&json!(value)), "{key}");
+    }
+    assert_eq!(block.meta.get("view"), Some(&json!("term")));
+    assert_eq!(block.meta.get("cmd:env"), Some(&json!({ "KEEP": "1" })));
+    for key in ["cmd", "controller", "connection", "agentId"] {
+        assert!(!block.meta.contains_key(key), "{key}");
+    }
+
+    // A value that is not text is dropped; a null still clears.
+    let res = call(&state, "UpdateOutputMeta", None, vec![json!(oref), json!({ "frame:title": { "a": 1 }, "cmd:cwd": null })]).await;
+    assert!(res.success, "{res:?}");
+    let block = block_of(&state, &block_id);
+    assert_eq!(block.meta.get("frame:title"), Some(&json!("Build")));
+    assert!(!block.meta.contains_key("cmd:cwd"));
+
+    // Nothing left to write is not an error; anything but a pane is.
+    let res = call(&state, "UpdateOutputMeta", None, vec![json!(oref), json!({ "cmd": "y" })]).await;
+    assert!(res.success, "{res:?}");
+    let tab = call(&state, "UpdateOutputMeta", None, vec![json!(format!("tab:{tab_id}")), json!({ "frame:title": "x" })]).await;
+    assert!(!error_of(&tab).is_empty());
+}
+
 // ---- GetObject / GetObjects ----
 
 #[tokio::test]

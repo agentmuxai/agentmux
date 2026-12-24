@@ -174,7 +174,7 @@ pub struct Kind {
 
 const OUT: &[&str] = &["out"];
 const TIMEOUT: Param = p("timeout_seconds", Ty::Int, "Timeout", "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.").range(1.0, 86_400.0);
-const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.");
+const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.");
 
 const VARIABLES: &[Param] = &[
     p("entries", Ty::List, "Entries", "A list of { name, value, reducer? }. Read later as {{var.name}}. A value may use {{references}} and filters ({{a.log | tail:20 | lower}}). reducer says how a name set again in a loop combines with its old value: replace (the default), append, merge or add.")
@@ -182,8 +182,8 @@ const VARIABLES: &[Param] = &[
 ];
 const AGENT: &[Param] = &[
     p("task", Ty::Text, "Task", "The prompt the agent gets. {{references}} are filled in; text from outside is put in as quoted data.").req().default(r#""""#),
-    p("agent_ref", Ty::Object, "Agent", "Which agent: { identityId, memoryId, instanceName, workingDirectory }. Empty strings mean the plain CLI with no account and no memory.")
-        .default(r#"{"identityId":"","memoryId":"","instanceName":"","workingDirectory":""}"#),
+    p("agent_ref", Ty::Object, "Folder", "{ workingDirectory }: the folder the step runs in. The step runs a plain Claude CLI, not a chosen agent: identityId, memoryId and instanceName are not used, and a drone that sets one is refused.")
+        .default(r#"{"workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
     p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),

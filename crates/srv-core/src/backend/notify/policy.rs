@@ -30,7 +30,7 @@ pub enum NotifyKind {
     /// (`ESCALATE=required`). Body is fixed text — never message content.
     MessageNeedsReview,
     /// Something other than the user asked to shut the agent down; the user
-    /// has 30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5).
+    /// has 10 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5).
     ShutdownPending,
     /// Rate-limit overflow digest (§5.1 step 6).
     Summary,
@@ -781,7 +781,7 @@ impl PolicyState {
     }
 
     /// A pending shutdown is never paused or rate-limited: it is the only
-    /// warning that an agent stops in 30 s, so holding it back lets the agent
+    /// warning that an agent stops in 10 s, so holding it back lets the agent
     /// stop unannounced. Only the master switch silences it.
     fn paused(&self, n: &Notification, now_ms: i64, s: &Settings) -> bool {
         !matches!(n.kind, NotifyKind::Test | NotifyKind::ShutdownPending)

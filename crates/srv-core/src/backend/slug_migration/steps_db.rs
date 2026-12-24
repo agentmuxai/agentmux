@@ -379,10 +379,77 @@ struct S6Grant {
     new_existed: bool,
 }
 
+/// A person's Chat block on the agent, which names it by its slug.
+#[derive(Debug, Serialize, Deserialize)]
+struct S6Block {
+    db: String,
+    blocker_kind: String,
+    blocker_id: String,
+    id: String,
+    name: String,
+    created: i64,
+    new_existed: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct S6Before {
     updates: Vec<S6Update>,
     grants: Vec<S6Grant>,
+    /// Absent in a journal written before blocks were carried.
+    #[serde(default)]
+    blocks: Vec<S6Block>,
+}
+
+fn blocks_before(conn: &Connection, db: &Path, a: &Agent) -> Result<Vec<S6Block>, String> {
+    if !table_exists(conn, "chat_block") {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare("SELECT blocker_kind, blocker_id, id, name, created FROM chat_block WHERE kind = 'agent' AND id = ?1 COLLATE NOCASE")
+        .map_err(err)?;
+    let mut out: Vec<S6Block> = stmt
+        .query_map([&fold(&a.old)], |r| {
+            Ok(S6Block {
+                db: path_str(db),
+                blocker_kind: r.get(0)?,
+                blocker_id: r.get(1)?,
+                id: r.get(2)?,
+                name: r.get(3)?,
+                created: r.get(4)?,
+                new_existed: false,
+            })
+        })
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    for b in &mut out {
+        b.new_existed = conn
+            .query_row(
+                "SELECT 1 FROM chat_block WHERE blocker_kind = ?1 AND blocker_id = ?2 AND kind = 'agent' AND id = ?3",
+                [&b.blocker_kind, &b.blocker_id, &fold(&a.new)],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(err)?
+            .is_some();
+    }
+    Ok(out)
+}
+
+fn delete_block(c: &Connection, b: &S6Block, id: &str) -> Result<usize, String> {
+    c.execute(
+        "DELETE FROM chat_block WHERE blocker_kind = ?1 AND blocker_id = ?2 AND kind = 'agent' AND id = ?3",
+        [b.blocker_kind.as_str(), b.blocker_id.as_str(), id],
+    )
+    .map_err(err)
+}
+
+fn insert_block(c: &Connection, b: &S6Block, id: &str) -> Result<usize, String> {
+    c.execute(
+        "INSERT OR IGNORE INTO chat_block (blocker_kind, blocker_id, kind, id, name, created) VALUES (?1, ?2, 'agent', ?3, ?4, ?5)",
+        params![b.blocker_kind, b.blocker_id, id, b.name, b.created],
+    )
+    .map_err(err)
 }
 
 /// The name-only rules: (table, the name column, its uid column, extra filter).
@@ -447,6 +514,7 @@ pub(super) fn s6_before(ctx: &Ctx, a: &Agent) -> Result<Value, String> {
                 b.grants.push(S6Grant { db: path_str(&db), agent_id, peer, tier, granted_at, new_existed });
             }
         }
+        b.blocks.extend(blocks_before(&conn, &db, a)?);
     }
     to_value(&b)
 }
@@ -473,10 +541,12 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
     let b: S6Before = parse(before)?;
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
+    dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
     let grants = by_db(&b.grants, |g| &g.db);
+    let blocks = by_db(&b.blocks, |k| &k.db);
     for db in dbs {
         let conn = open_rw(Path::new(&db))?;
         let n = in_tx(&conn, |c| {
@@ -504,6 +574,10 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
                 )
                 .map_err(err)?;
             }
+            for k in blocks.get(&db).into_iter().flatten() {
+                n += delete_block(c, k, &k.id)?;
+                insert_block(c, k, &fold(&a.new))?;
+            }
             Ok(n)
         })?;
         if n > 0 {
@@ -517,10 +591,12 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
     let b: S6Before = parse(before)?;
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
+    dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
     let grants = by_db(&b.grants, |g| &g.db);
+    let blocks = by_db(&b.blocks, |k| &k.db);
     for db in dbs {
         let conn = open_rw(Path::new(&db))?;
         in_tx(&conn, |c| {
@@ -545,6 +621,12 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
                         [&renamed(&g.agent_id, a), &renamed(&g.peer, a), &g.tier],
                     )
                     .map_err(err)?;
+                }
+            }
+            for k in blocks.get(&db).into_iter().flatten() {
+                insert_block(c, k, &k.id)?;
+                if !k.new_existed {
+                    delete_block(c, k, &fold(&a.new))?;
                 }
             }
             Ok(())

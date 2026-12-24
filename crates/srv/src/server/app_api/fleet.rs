@@ -256,32 +256,33 @@ impl BroadcastRoute {
 }
 
 /// What every LAN delivery of one broadcast shares: this instance's sender name
-/// and key, or why it can't sign.
-struct LanSender {
+/// and key, or why it can't sign, and the client that reaches a peer.
+pub(crate) struct LanSender {
+    client: reqwest::Client,
     sender_id: String,
     private_key: Result<String, String>,
     hostname: String,
 }
 
 impl LanSender {
-    fn for_state(state: &AppState) -> Self {
+    pub(crate) fn for_state(state: &AppState) -> Self {
         let sender_id = crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname);
         let private_key = state
             .mstore
             .agent_lan_key_ensure(&sender_id)
             .map(|k| k.private_key)
             .map_err(|e| format!("can't sign for this AgentMux: {e}"));
-        Self { sender_id, private_key, hostname: state.hostname.clone() }
+        Self { client: state.local_http_client.clone(), sender_id, private_key, hostname: state.hostname.clone() }
     }
 
-    async fn deliver(&self, client: &reqwest::Client, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
+    pub(crate) async fn deliver(&self, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
         use crate::backend::lan::swarm_broadcast as lan;
         let key = self.private_key.as_ref().map_err(Clone::clone)?;
         let text = lan::broadcast_text(&self.hostname, recipients, body);
         let msg_id = uuid::Uuid::new_v4().to_string();
         let req = lan::signed_request(&self.sender_id, key, agent, &text, &msg_id, agentmux_common::time::now_secs())
             .ok_or_else(|| "can't sign for this AgentMux: its LAN key is unreadable".to_string())?;
-        lan::send(client, route, &req).await
+        lan::send(&self.client, route, &req).await
     }
 }
 
@@ -394,7 +395,7 @@ pub(crate) async fn fleet_broadcast_impl(
             let deps = deps.clone();
             let routes = routes.clone();
             let lan_sender = lan_sender.clone();
-            let client = state.http_client.clone();
+            let client = state.local_http_client.clone();
             let (body, msg_id) = (message.clone(), msg_id.clone());
             async move {
                 match routes.get(&block_id) {
@@ -404,7 +405,7 @@ pub(crate) async fn fleet_broadcast_impl(
                         forward_broadcast_to_channel(&client, &entry.local_url, &entry.auth_key, &forward).await
                     }
                     Some(BroadcastRoute::Lan { route, agent }) => match lan_sender.as_ref() {
-                        Some(sender) => sender.deliver(&client, route, agent, &body, recipients).await,
+                        Some(sender) => sender.deliver(route, agent, &body, recipients).await,
                         None => Err("no LAN sender".to_string()),
                     },
                     _ => crate::server::person_hold::deliver_person_broadcast(&deps, block_id, text, origin).await,
@@ -485,7 +486,7 @@ pub(crate) async fn forward_stop_to_shared_channel(
     let entry = shared_channel_for(state, block_id)?;
 
     let url = format!("{}/agentmux/agent/stop", entry.local_url);
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,
@@ -524,12 +525,15 @@ pub(crate) async fn forward_stop_to_shared_channel(
     Some((entry.agent_id, outcome))
 }
 
+/// How long to watch another AgentMux's keep-running window: longer than ours, as an older one counts 30 s.
+const REMOTE_WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Wait for the other instance's user to let its keep-running window run out (or keep the agent running).
 pub(crate) async fn wait_for_remote_window(state: &AppState, local_url: &str, auth_key: &str, request_id: &str) -> Result<(), String> {
     let url = format!("{}/api/v1/agent/shutdown/{request_id}", local_url.trim_end_matches('/'));
-    let give_up = std::time::Instant::now() + crate::sagas::pending_shutdown::OVERRIDE_WINDOW + std::time::Duration::from_secs(15);
+    let give_up = std::time::Instant::now() + REMOTE_WINDOW_WAIT;
     loop {
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, auth_key);
         }
@@ -668,7 +672,7 @@ async fn forward_stop_pending(
     let url = format!("{}/agentmux/agent/stop-pending", entry.local_url);
     // `mode` is new: an instance that predates it ignores it and only stops,
     // which its answer shows (no `effect`).
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,
@@ -724,11 +728,11 @@ async fn forward_stop_pending(
     })
 }
 
-/// Stop agents and KEEP their panes, behind the user's 30 s override. Internal
+/// Stop agents and KEEP their panes, behind the user's 10 s override. Internal
 /// only, since `Stop agents` closes the tab (`fleet_close_agents_with_override`):
 /// the fork slug migration, which restarts the agents in the same panes, and
 /// `Agents stop` of another agent are its callers. Every target running on
-/// this instance waits for its user's 30 s override, all windows in parallel
+/// this instance waits for its user's 10 s override, all windows in parallel
 /// (docs/specs/SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). A target running on
 /// another instance on this machine is asked there, in that instance's own
 /// window (`forward_stop_pending`). Targets running nowhere go through
@@ -867,7 +871,7 @@ async fn ask_other_instances(
 }
 
 /// `Stop agents`, from an agent: close each target agent's tab, as the user's
-/// tab × does, after the same 30 s override window as any other shutdown the
+/// tab × does, after the same 10 s override window as any other shutdown the
 /// user didn't ask for (docs/specs/SPEC_STOP_AN_AGENT_ONE_WAY_AND_SHUTDOWN_TOAST_2026_10_23.md
 /// §3.1). The targets no request covers yet share one window, with one notification and one audit
 /// entry (`request_batch`), and the user can keep any one of them; a target that already has a window

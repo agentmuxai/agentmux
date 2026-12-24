@@ -11,7 +11,7 @@ import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutView } from "@/app/store/agent-pane-layout-store";
 import { createPreviewFollow } from "../scroll/preview-follow";
-import { createJumpSettler, scrollTopForRange } from "./jump-settler";
+import { createJumpSettler, reachableTop, scrollTopForRange } from "./jump-settler";
 
 const rect = (top: number, height: number): DOMRect => ({
     top,
@@ -24,6 +24,20 @@ const rect = (top: number, height: number): DOMRect => ({
     y: top,
     toJSON: () => ({}),
 }) as DOMRect;
+
+describe("reachableTop", () => {
+    const box = (scrollHeight: number, clientHeight: number) => ({ scrollHeight, clientHeight }) as HTMLElement;
+
+    it("is the aim clamped to what the page can scroll to, so a growing page moves it", () => {
+        expect(reachableTop(box(1000, 600), 900)).toBe(400);
+        expect(reachableTop(box(1500, 600), 900)).toBe(900);
+        expect(reachableTop(box(1500, 600), -5)).toBe(0);
+    });
+
+    it("leaves the aim alone when the page has no measured height", () => {
+        expect(reachableTop(box(0, 0), 900)).toBe(900);
+    });
+});
 
 describe("scrollTopForRange", () => {
     it("centers the range in the viewport, from the current scroll position", () => {

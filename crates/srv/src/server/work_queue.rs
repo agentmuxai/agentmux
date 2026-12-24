@@ -409,7 +409,19 @@ pub(crate) fn enqueue_seeded(
     target_agent_uid: &str,
     now: i64,
 ) -> Result<(String, Option<i64>), String> {
-    file_seeded(state, board, "Move in", title, payload, (kind, target_agent, target_agent_uid), now)
+    file_seeded(state, board, "Move in", title, payload, (kind, target_agent, target_agent_uid), 0, now)
+}
+
+/// A memory pass on an assistant's board: filed as AgentMux, and below the priority of the board's real work.
+pub(crate) fn enqueue_pass_card(
+    state: &AppState,
+    board: &crate::backend::storage::work_boards::Board,
+    title: &str,
+    payload: &str,
+    kind: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), String> {
+    file_seeded(state, board, "AgentMux", title, payload, (kind, "", ""), -1, now)
 }
 
 /// A board's own first card (the Assistants board's "Start here"): filed as AgentMux, not as Move in, with no kind and no target.
@@ -420,7 +432,7 @@ pub(crate) fn enqueue_board_card(
     payload: &str,
     now: i64,
 ) -> Result<(String, Option<i64>), String> {
-    file_seeded(state, board, "AgentMux", title, payload, ("", "", ""), now)
+    file_seeded(state, board, "AgentMux", title, payload, ("", "", ""), 0, now)
 }
 
 /// A card put on a board by the system, recorded as asked by `filer` (`other`): no review, no agent credential.
@@ -431,6 +443,7 @@ fn file_seeded(
     title: &str,
     payload: &str,
     (kind, target_agent, target_agent_uid): (&str, &str, &str),
+    priority: i64,
     now: i64,
 ) -> Result<(String, Option<i64>), String> {
     let item = WorkItem {
@@ -440,7 +453,7 @@ fn file_seeded(
         kind: kind.to_string(),
         target_agent: target_agent.to_string(),
         target_group: String::new(),
-        priority: 0,
+        priority,
         state: String::new(),
         claimed_by: String::new(),
         target_agent_uid: target_agent_uid.to_string(),

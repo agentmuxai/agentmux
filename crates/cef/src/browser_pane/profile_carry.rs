@@ -25,15 +25,17 @@
 
 use std::path::{Path, PathBuf};
 
-/// What a profile keeps that is worth carrying: sign-ins and site data.
-const PROFILE_ITEMS: [&str; 4] = ["Network", "Local Storage", "IndexedDB", "Login Data"];
+/// What a profile keeps that is worth carrying: sign-ins and site data. The cookies are under `Network` on Windows, and in the
+/// profile folder itself (`Cookies`, with its journal) on macOS and Linux.
+const PROFILE_ITEMS: [&str; 6] = ["Network", "Cookies", "Cookies-journal", "Local Storage", "IndexedDB", "Login Data"];
 /// Folders that rebuild themselves, left out wherever they are.
 const SKIPPED: [&str; 8] = ["Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache"];
 /// The file that marks a cache folder as used, and holds the cookie key.
 const LOCAL_STATE: &str = "Local State";
 
 /// Whether the CEF that owns `cache` is running: Chromium holds `lockfile`
-/// open, unshared, on Windows, and keeps `SingletonLock` elsewhere.
+/// open, unshared, on Windows. Elsewhere it keeps a `SingletonLock` link that a
+/// quit by an in-app upgrade can leave behind, so what the link says is checked.
 fn in_use(cache: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -42,8 +44,36 @@ fn in_use(cache: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        cache.join("SingletonLock").symlink_metadata().is_ok()
+        lock_is_live(&cache.join("SingletonLock"))
     }
+}
+
+/// Whether the `SingletonLock` at `lock` belongs to a running Chromium: the link's target is `<host>-<pid>`, and it is live only
+/// when the host is this one and the process is there. A lock that cannot be read that way counts as live.
+#[cfg(unix)]
+fn lock_is_live(lock: &Path) -> bool {
+    if lock.symlink_metadata().is_err() {
+        return false;
+    }
+    let Ok(target) = std::fs::read_link(lock) else { return true };
+    let Some((host, pid)) = target.to_str().and_then(|t| t.rsplit_once('-')) else { return true };
+    let Ok(pid) = pid.parse::<libc::pid_t>() else { return true };
+    if this_host().is_some_and(|here| here != host) {
+        return false;
+    }
+    // Signal 0 sends nothing: it only says whether the process is there (another user's answers "not permitted").
+    pid > 0 && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+/// This computer's host name, as Chromium writes it into the lock.
+#[cfg(unix)]
+fn this_host() -> Option<String> {
+    let mut buf = [0u8; 256];
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8(buf[..end].to_vec()).ok()
 }
 
 /// `major.minor.patch` of a version directory's name.
@@ -178,6 +208,10 @@ mod tests {
         let cache = versions.join(version).join("cef-cache");
         file(&cache.join(LOCAL_STATE), &format!("key {marker}"));
         file(&cache.join("Default").join("Network").join("Cookies"), &format!("cookies {marker}"));
+        // Where macOS and Linux keep them.
+        file(&cache.join("Default").join("Cookies"), &format!("unix cookies {marker}"));
+        file(&cache.join("Default").join("Cookies-journal"), "");
+        file(&cache.join("profile-work").join("Cookies"), &format!("unix work {marker}"));
         file(&cache.join("Default").join("Local Storage").join("leveldb").join("000003.log"), marker);
         file(&cache.join("Default").join("Local Storage").join("leveldb").join("LOCK"), "");
         file(&cache.join("Default").join("Cache").join("Cache_Data").join("data_0"), "big");
@@ -201,6 +235,9 @@ mod tests {
         assert_eq!(read(&["Default", "Network", "Cookies"]), "cookies 31");
         assert_eq!(read(&["Default", "Local Storage", "leveldb", "000003.log"]), "31");
         assert_eq!(read(&["profile-work", "Network", "Cookies"]), "work 31");
+        assert_eq!(read(&["Default", "Cookies"]), "unix cookies 31");
+        assert!(new.join("Default").join("Cookies-journal").exists());
+        assert_eq!(read(&["profile-work", "Cookies"]), "unix work 31");
         // Caches that rebuild themselves and lock files stay behind.
         assert!(!new.join("Default").join("Cache").exists());
         assert!(!new.join("profile-work").join("Code Cache").exists());
@@ -239,8 +276,24 @@ mod tests {
             std::fs::OpenOptions::new().read(true).write(true).create(true).share_mode(0).open(old.join("lockfile")).unwrap()
         };
         #[cfg(unix)]
-        std::os::unix::fs::symlink("host-1234", old.join("SingletonLock")).unwrap();
+        std::os::unix::fs::symlink(format!("{}-{}", this_host().unwrap(), std::process::id()), old.join("SingletonLock")).unwrap();
         assert_eq!(from_previous_version(&new), None);
         assert!(!new.join(LOCAL_STATE).exists() && !new.join("Default").exists());
+    }
+
+    /// A version quit by an in-app upgrade can leave its lock behind, naming a process that is gone, or another computer.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_left_by_a_process_that_is_gone_does_not_stop_the_copy() {
+        for target in [format!("{}-999999999", this_host().unwrap()), format!("elsewhere.invalid-{}", std::process::id())] {
+            let root = tempfile::tempdir().unwrap();
+            let versions = root.path().join("versions");
+            let old = used_cache(&versions, "0.59.31", "31");
+            std::os::unix::fs::symlink(&target, old.join("SingletonLock")).unwrap();
+            let new = versions.join("0.59.32").join("cef-cache");
+            assert!(from_previous_version(&new).is_some(), "{target}");
+            assert!(new.join("Default").join("Cookies").exists(), "{target}");
+            assert!(!new.join("SingletonLock").symlink_metadata().is_ok(), "the lock stays behind");
+        }
     }
 }

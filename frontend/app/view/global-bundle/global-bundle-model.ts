@@ -598,11 +598,13 @@ export class GlobalBundleViewModel {
     /** Remove a section from the global bundles (clears is_global). The bundle itself
      *  is kept — it stays available in the Memories tab. */
     async remove(id: string): Promise<void> {
-        const bundle = this.allAtom().find((m) => m.id === id);
-        if (!bundle) return;
         this.setError(null);
         try {
-            await RpcApi.UpsertBundleCommand(TabRpcClient, { ...bundle, is_global: false });
+            // As it is now, not as this window last saw it: only the flag changes.
+            const bundle = (await RpcApi.ListBundlesCommand(TabRpcClient, {})).find((m) => m.id === id);
+            if (!bundle) return await this.refresh();
+            const base_sha256 = await globalMemoryContentHash(bundle);
+            await RpcApi.UpsertBundleCommand(TabRpcClient, { ...bundle, is_global: false, base_sha256 });
             if (this.openEntryAtom()?.id === id) this.close();
             await this.refresh();
         } catch (e) {

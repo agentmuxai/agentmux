@@ -44,6 +44,7 @@ pub(crate) mod people_editor_path;
 pub(crate) mod people_audit;
 mod agent_config_guard;
 mod editor_handlers;
+pub(crate) mod outside_files;
 mod picker_config;
 mod fs_handlers;
 // Moved down to `identity/auth_dirs.rs` so the core does not reach up into `server`; the old path resolves.
@@ -315,6 +316,8 @@ pub(crate) mod vault_tidy;
 pub(crate) mod vault_person_key;
 pub(crate) mod prompt_realm;
 pub(crate) mod vault_place_hold;
+/// An agent's change of the cloud address, held for review.
+pub(crate) mod gateway_change;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;
@@ -351,6 +354,8 @@ pub(crate) mod shell_secrets;
 pub(crate) mod widget_handlers;
 pub(crate) mod job_template_handlers;
 
+#[cfg(test)]
+mod incognito_disk_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

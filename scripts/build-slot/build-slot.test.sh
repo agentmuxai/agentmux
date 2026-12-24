@@ -197,7 +197,7 @@ BUSY="$TMP/b10" HOLD_UNTIL="$MARK10" bash "$SUT" -- bash "$TMP/job.sh" >/dev/nul
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the heavy holder never took the slot"; fi
 BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "with limit-light 0 a light run exited $st, wanted 75 on the heavy lane"
-bash "$SUT" status | grep -q "light lane: off" && ok || bad "status did not say the light lane is off"
+grep -q "light lane: off" <<< "$(bash "$SUT" status)" && ok || bad "status did not say the light lane is off"
 : > "$MARK10"; wait "$H10" 2>/dev/null
 
 # 11. A waiting run says so: the line reaches a redirected stderr file with no terminal, at once and
@@ -222,7 +222,7 @@ n=$(grep -c "queued (" "$TMP/wait11.err" 2>/dev/null || true)
 grep -q "gives up after 20s" "$TMP/wait11.err" && ok || bad "the waiting line did not name the give-up"
 if grep -q "place " "$TMP/wait11.err" && grep -q " of " "$TMP/wait11.err" && grep -q "held .*m by test" "$TMP/wait11.err"; then ok; else bad "the waiting line lacked place/holder: $(cat "$TMP/wait11.err")"; fi
 grep -q "nothing ran, run it again" "$TMP/wait11.err" && ok || bad "the give-up did not say nothing ran"
-awk -F'\t' '$6==75 && $7=="heavy"' "$AGENTMUX_BUILD_SLOT_DIR/history.log" | grep -q . && ok || bad "no heavy give-up row in the history"
+grep -q . <<< "$(awk -F'\t' '$6==75 && $7=="heavy"' "$AGENTMUX_BUILD_SLOT_DIR/history.log")" && ok || bad "no heavy give-up row in the history"
 [ -z "$(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null)" ] && ok || bad "the gave-up waiter left its ticket behind"
 : > "$MARK11"; wait "$H11" 2>/dev/null
 
@@ -298,16 +298,16 @@ newroot w
 printf '1\told\told cargo\t0\t0\t0\n' >"$AGENTMUX_BUILD_SLOT_DIR/history.log"
 printf '2\tnew\tlight test\t0\t0\t0\tlight\n' >>"$AGENTMUX_BUILD_SLOT_DIR/history.log"
 h=$(bash "$SUT" history)
-printf '%s\n' "$h" | grep -q "^heavy" && ok || bad "history did not print the heavy lane: $h"
-printf '%s\n' "$h" | grep -q "^light" && ok || bad "history did not print the light lane: $h"
-printf '%s\n' "$h" | grep -q "old cargo" && ok || bad "a six-column row's reason was not counted: $h"
+grep -q "^heavy" <<< "$h" && ok || bad "history did not print the heavy lane: $h"
+grep -q "^light" <<< "$h" && ok || bad "history did not print the light lane: $h"
+grep -q "old cargo" <<< "$h" && ok || bad "a six-column row's reason was not counted: $h"
 MARK15="$TMP/rel15"; rm -f "$MARK15"
 BUSY="$TMP/b15h" HOLD_UNTIL="$MARK15" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H15=$!
 BUSY="$TMP/b15l" HOLD_UNTIL="$MARK15" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L15=$!
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner"
 s=$(bash "$SUT" status)
-printf '%s\n' "$s" | grep -q "slot: HELD" && ok || bad "status did not show the heavy holder: $s"
-printf '%s\n' "$s" | grep -q "slot-light: HELD" && ok || bad "status did not show the light holder: $s"
+grep -q "slot: HELD" <<< "$s" && ok || bad "status did not show the heavy holder: $s"
+grep -q "slot-light: HELD" <<< "$s" && ok || bad "status did not show the light holder: $s"
 : > "$MARK15"; wait "$H15" "$L15" 2>/dev/null
 
 # 16. A waiter killed with -9 leaves a stale ticket that is dropped, so it never wedges the lane.

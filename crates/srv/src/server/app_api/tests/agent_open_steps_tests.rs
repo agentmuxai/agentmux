@@ -167,6 +167,41 @@ async fn nothing_is_resumed_when_there_is_no_shared_registry() {
 }
 
 #[tokio::test]
+async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_session() {
+    use crate::registry::{NamedAgentRecord, NamedAgentRecordV1, Registry};
+    let mut def = test_agent_def("agent-resume-2", "Resume Two", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    let registry = std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap());
+    store.set_registry(registry.clone());
+    let record = |id: &str, session: Option<&str>, launched: i64| NamedAgentRecord {
+        schema_version: 3,
+        data: NamedAgentRecordV1 {
+            instance_id: id.to_string(),
+            instance_name: id.to_string(),
+            definition_id: "agent-resume-2".to_string(),
+            identity_id: Some("default".to_string()),
+            memory_id: None,
+            session_id: session.map(String::from),
+            working_dir: id.to_string(),
+            source_agents_base: None,
+            created_at_ms: 1,
+            last_launched_at_ms: launched,
+            created_by_version: "(test)".to_string(),
+            last_launched_by_version: "(test)".to_string(),
+        },
+    };
+
+    registry.upsert(&record("older", Some("s-old"), 1)).unwrap();
+    // A newer launch with no session yet says nothing: the older conversation is still the one.
+    registry.upsert(&record("newer", None, 2)).unwrap();
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
+    // Ended on purpose: nothing to resume, not the one before it.
+    registry.upsert(&record("newer", Some(""), 2)).unwrap();
+    assert_eq!(resume_session_for(&store, &def).await, None);
+}
+
+#[tokio::test]
 async fn filling_a_pane_that_is_missing_or_not_an_empty_agent_pane_is_refused() {
     let state = crate::server::tests::test_state();
     let missing = uuid::Uuid::new_v4().to_string();

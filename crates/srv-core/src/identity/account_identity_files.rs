@@ -53,12 +53,35 @@ fn grok_identity(raw: &str) -> Option<String> {
 /// Codex's `auth.json` keeps the ChatGPT sign-in's `id_token`, a JWT whose payload carries the account's `email`.
 /// Only that one claim is read, from the payload alone: the token itself is neither verified, copied nor logged.
 fn codex_identity(raw: &str) -> Option<String> {
+    let claims = codex_claims(&serde_json::from_str(raw).ok()?)?;
+    text(&claims, "email").map(str::to_string)
+}
+
+/// The claims of the `id_token` in a parsed Codex `auth.json`.
+fn codex_claims(auth: &Value) -> Option<Value> {
     use base64::Engine;
-    let json: Value = serde_json::from_str(raw).ok()?;
-    let token = text(json.get("tokens")?, "id_token")?;
+    let token = text(auth.get("tokens")?, "id_token")?;
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    text(&serde_json::from_slice::<Value>(&bytes).ok()?, "email").map(str::to_string)
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The ChatGPT account (workspace) a Codex sign-in in `dir` is for: `tokens.account_id` of its `auth.json`, else the
+/// `chatgpt_account_id` claim of its `id_token`. One email can have several, with separate quotas. An id, not a secret.
+pub fn codex_account_id(dir: &str) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(Path::new(dir).join("auth.json")).ok()?;
+    codex_account_id_of(&serde_json::from_str(&raw).ok()?)
+}
+
+fn codex_account_id_of(auth: &Value) -> Option<String> {
+    if let Some(id) = auth.get("tokens").and_then(|t| text(t, "account_id")) {
+        return Some(id.to_string());
+    }
+    let claims = codex_claims(auth)?;
+    text(claims.get("https://api.openai.com/auth")?, "chatgpt_account_id").map(str::to_string)
 }
 
 /// Copilot has no address: its `config.json` (JSON under `//` comment lines) names the GitHub user, the last one
@@ -92,6 +115,16 @@ mod tests {
         assert_eq!(codex_identity(&auth("a.%%%.c")), None, "payload that is not base64");
         assert_eq!(codex_identity(r#"{"OPENAI_API_KEY":"sk-x"}"#), None, "an API-key login has no tokens");
         assert_eq!(codex_identity("not json"), None);
+    }
+
+    #[test]
+    fn codex_gives_the_workspace_from_the_file_else_the_token_claim() {
+        let parse = |s: &str| codex_account_id_of(&serde_json::from_str(s).unwrap());
+        assert_eq!(parse(r#"{"tokens":{"account_id":" ws-1 ","id_token":"x"}}"#).as_deref(), Some("ws-1"));
+        let claim = jwt(r#"{"email":"me@example.com","https://api.openai.com/auth":{"chatgpt_account_id":"ws-2"}}"#);
+        assert_eq!(parse(&format!(r#"{{"tokens":{{"id_token":"{claim}"}}}}"#)).as_deref(), Some("ws-2"));
+        assert_eq!(parse(r#"{"OPENAI_API_KEY":"sk-x"}"#), None, "an API-key login has no workspace");
+        assert_eq!(parse(r#"{"tokens":{"id_token":"a.b.c"}}"#), None);
     }
 
     #[test]

@@ -66,6 +66,24 @@ describe("CrossWindowDropOverlay", () => {
         expect(redockFloatingPane).toHaveBeenCalledWith("blk-1", "tab-source", "ws-source", "tab-target", "ws-target");
     });
 
+    it("moves a pane with several tabs whole: every tab, in order, with the visible one still visible", async () => {
+        await mounted("win-target");
+        listeners["cross-drag-end"](end({ dragType: "pane", payload: { blockId: "b", members: ["a", "b", "c"] } }));
+        expect(redockFloatingPane).toHaveBeenCalledTimes(1);
+        expect(redockFloatingPane).toHaveBeenCalledWith(
+            "a",
+            "tab-source",
+            "ws-source",
+            "tab-target",
+            "ws-target",
+            null,
+            null,
+            false,
+            ["a", "b", "c"],
+            "b"
+        );
+    });
+
     // As in Chrome, a window tab merges only onto a tab strip, through the
     // strip's own merge; this overlay never moves one.
     it("never moves a window tab", async () => {

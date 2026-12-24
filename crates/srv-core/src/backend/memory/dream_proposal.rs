@@ -233,6 +233,13 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() > ".md".len()
 }
 
+/// Whether a pass may read `name` to change it: a memory file name that AgentMux's memory write also takes
+/// (`native_files::validate_filename`, which allows no dot before `.md`). A note named otherwise, `api.v2.md` written by hand
+/// say, is a note an index can point at, but a change to it could never be applied and would stop the rest of its pass.
+pub fn can_be_changed(name: &str) -> bool {
+    valid_name(name) && super::native_files::validate_filename(name).is_ok()
+}
+
 fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
@@ -380,8 +387,8 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
         let base = existing(ctx, &w.file).map(|f| f.text.as_str());
         global_dream::check_op(&w.op, base, &w.new_text)?;
     }
-    if let Some(bad) = names.iter().find(|n| !valid_name(n)) {
-        return Err(format!("not a memory file name: {:?}", clip(bad, 40)));
+    if let Some(bad) = names.iter().find(|n| !can_be_changed(n)) {
+        return Err(format!("not a name a memory note is written under: {:?}", clip(bad, 40)));
     }
     if let Some(p) = names.iter().find(|n| ctx.protected.contains(n)) {
         return Err(format!("{p} is protected"));

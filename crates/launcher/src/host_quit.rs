@@ -125,8 +125,8 @@ where
 }
 
 /// The windows a host that has gone had open are gone with it. Without this a window left listed
-/// by a host that crashed makes a later quit look like a vanish. Windows has its own cleanup of
-/// them (`wrr`), so this is for the other systems.
+/// by a host that crashed makes a later quit look like a vanish. On Windows the next host opens them
+/// again from the launcher's snapshot, so there the reducer drops them once it has taken it.
 #[cfg(unix)]
 pub async fn forget_dead_host_windows(state: &Mutex<State>) {
     state.lock().await.windows.clear();

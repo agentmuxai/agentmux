@@ -94,6 +94,81 @@ impl Env {
     }
 }
 
+/// A Codex thread id (a UUIDv7: its first 48 bits are when it started, in unix ms).
+fn codex_id(ms: i64) -> String {
+    format!("{:08x}-{:04x}-7000-8000-000000000000", (ms >> 16) as u32, (ms & 0xffff) as u16)
+}
+
+/// Where Codex files the rollout of the thread that started at `ms`, under `home`:
+/// `sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`.
+fn codex_path(home: &std::path::Path, ms: i64) -> (String, std::path::PathBuf) {
+    use chrono::TimeZone;
+    let sid = codex_id(ms);
+    let day = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
+    let dir = ["%Y", "%m", "%d"].iter().fold(home.join("sessions"), |p, f| p.join(day.format(f).to_string()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("rollout-{}-{sid}.jsonl", day.format("%Y-%m-%dT%H-%M-%S")));
+    (sid, path)
+}
+
+impl Env {
+    fn codex_home(&self) -> std::path::PathBuf {
+        self.dir.path().join("shared").join("providers").join("codex")
+    }
+
+    fn codex_put(&self, ms: i64, text: &str) -> (String, std::path::PathBuf) {
+        let (sid, path) = codex_path(&self.codex_home(), ms);
+        std::fs::write(&path, text).unwrap();
+        (sid, path)
+    }
+
+    fn codex_start(&self, at: i64, sid: &str) -> String {
+        self.start_as("codex", at, sid, &self.codex_home().to_string_lossy())
+    }
+}
+
+const ROLLOUT: &str = concat!(
+    r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"echo C-marker"}}"#,
+    "\n",
+    r#"{"type":"response_item","payload":{"type":"function_call_output","output":"C-marker"}}"#,
+    "\n"
+);
+
+#[test]
+fn no_codex_session_is_ended_or_removed() {
+    // A thread the agent left, the one it is in, and then a deleted agent's: every rollout stays where it is.
+    let e = Env::new();
+    let t = now();
+    let (old, old_file) = e.codex_put(t - 5_000, ROLLOUT);
+    let (cur, cur_file) = e.codex_put(t - 4_000, "current\n");
+    let a = e.codex_start(1_000, &old);
+    e.end(&a, 2_000);
+    e.codex_start(3_000, &cur);
+    assert!(e.ended(&on(1), later()).is_empty(), "left behind and long idle");
+    let defs = definitions(&e);
+    defs.upsert(&definition(DEF)).unwrap();
+    defs.retire(DEF).unwrap();
+    assert!(e.ended(&on(1), later()).is_empty(), "the agent is deleted");
+    let r = sweep(&e.fs, &e.roots, &on(1), later(), &e.admit);
+    assert_eq!((r.ended, r.removed_files, r.imported_files, r.imported_records, r.failed), (0, 0, 0, 0, 0), "{r:?}");
+    assert!(old_file.exists() && cur_file.exists());
+}
+
+#[test]
+fn a_claude_session_and_a_codex_session_of_one_agent_end_on_their_own() {
+    // Each harness's newest session is the one the agent resumes: a later session of the other does not replace it.
+    let e = Env::new();
+    let (codex, codex_file) = e.codex_put(now() - 5_000, ROLLOUT);
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 1_500);
+    e.codex_start(2_000, &codex);
+    e.put(SID1, "the claude conversation");
+    let ended = e.ended(&on(7), later());
+    let by: Vec<_> = ended.iter().map(|x| (x.harness, x.reason)).collect();
+    assert_eq!(by, [(Harness::Claude, Reason::Idle)], "the later Codex thread does not replace Claude's, and is itself kept: {ended:?}");
+    assert!(codex_file.exists());
+}
+
 fn on(days: u32) -> Policy {
     Policy { enabled: true, idle_days: days }
 }
@@ -204,13 +279,12 @@ fn a_sweep_removes_the_session_the_store_holds_and_keeps_the_current_one() {
     assert!(!e.file(SID1).exists() && e.file(SID2).exists());
 }
 
-/// Only a Claude session file is proven against the store (its records are what `transcript::provider` reads), so a
-/// session of any other harness is never swept: the file stays whatever the store holds, and a harness added later is
-/// left alone until its own proof exists. One run per registered harness.
+/// Only a Claude session file is swept, so a session of any other harness is left where it is: the file stays whatever the
+/// store holds, and a harness added later is left alone until it is taken in. One run per registered harness.
 #[test]
-fn a_session_of_a_harness_other_than_claude_is_never_swept() {
-    let others: Vec<&str> = crate::backend::providers::all_providers().map(|p| p.id).filter(|id| *id != "claude").collect();
-    assert!(others.len() >= 8, "every harness but Claude is in the registry: {others:?}");
+fn a_session_of_a_harness_without_a_proof_is_never_swept() {
+    let others: Vec<&str> = crate::backend::providers::all_providers().map(|p| p.id).filter(|id| !Harness::ALL.iter().any(|h| h.provider() == *id)).collect();
+    assert!(others.len() >= 8, "every harness without a proof is in the registry: {others:?}");
     for id in others {
         let e = Env::new();
         let a = e.start_as(id, 1_000, SID1, &e.config);

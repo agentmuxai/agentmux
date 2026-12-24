@@ -28,6 +28,12 @@ describe("the browser host's AppApi", () => {
         await expect(api.restartBackend()).rejects.toThrow("Restarting the backend isn't available in the browser");
     });
 
+    it("says it can't show a file in its folder, rather than reporting it done", async () => {
+        await expect(buildWebApi().revealInFileExplorer("/w/a.txt")).rejects.toThrow(
+            "Showing a file in its folder isn't available in the browser"
+        );
+    });
+
     it("leaves the optional host members out, so the UI's presence checks find no desktop host", () => {
         const { approvals, browserPanes } = buildWebApi();
         expect(typeof approvals.decideDesktop).toBe("undefined");

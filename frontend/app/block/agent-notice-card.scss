@@ -35,6 +35,11 @@
     p {
         margin: 0 0 var(--space-2);
     }
+
+    // srv's paragraphs and lines, as sent: a mail to be sent shows To, Subject and text apart.
+    p:not(.agent-notice-quote) {
+        white-space: pre-wrap;
+    }
 }
 
 .agent-notice-quote {
@@ -78,6 +83,13 @@
     justify-content: flex-end;
     gap: var(--space-2);
     flex-shrink: 0;
+    // The buttons stay at the card's bottom edge while the rest scrolls behind them: the answer is
+    // always reachable, however long the body and short the pane.
+    position: sticky;
+    bottom: calc(-1 * var(--space-3));
+    margin-bottom: calc(-1 * var(--space-3));
+    padding: var(--space-1) 0 var(--space-3);
+    background: var(--modal-bg-color);
 
     // A long label wraps inside the button instead of running past the card's edge.
     > button {
@@ -150,15 +162,9 @@
         line-clamp: 2;
     }
 
-    // The buttons stay at the card's bottom edge while the rest scrolls behind them, so Stop it and
-    // Start now are always reachable.
     .agent-notice-actions {
         flex-direction: column;
         align-items: stretch;
-        position: sticky;
-        bottom: calc(-1 * var(--space-3));
-        margin-bottom: calc(-1 * var(--space-3));
-        padding: var(--space-2) 0 var(--space-3);
-        background: var(--modal-bg-color);
+        padding-top: var(--space-2);
     }
 }

@@ -3,7 +3,8 @@
 //
 // "Connect an assistant" (SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A steps 2 and 3): a card in the section, not a
 // window: which assistant, then what to do in that assistant's own settings, with the address to copy. A vendor that
-// takes a header also asks for a name and makes a connection token, shown once and kept only in this card. The card
+// takes a header also asks for a name and makes a connection token, shown once and kept only in this card. An assistant
+// whose sign-in AgentMux does not accept yet says so in place of steps that would fail. The card
 // keeps listening: when the assistant's sign-in reaches AgentMux Cloud the connection appears and the card closes by
 // itself. There is no "I've done it" button.
 
@@ -18,7 +19,7 @@ import { plainError } from "./assistants-model";
 import { TOKEN_ON_SCREEN_MS, TOKEN_SCOPES, tokenNameOk, type MintedToken } from "./assistants-token";
 import { AssistantTokenOnce } from "./assistants-token-panel";
 import { noteTokenUnshown } from "./assistants-unshown";
-import { ASSISTANT_VENDORS, type AssistantVendor } from "./assistants-vendors";
+import { ASSISTANT_VENDORS, connectWay, type AssistantVendor } from "./assistants-vendors";
 
 /** The address with its Copy button: shown on the card and, once an assistant is connected, under the list. */
 export function Address(props: { url: string }): JSX.Element {
@@ -186,12 +187,28 @@ export function ConnectCard(props: {
     );
 }
 
+/** What to do for this vendor, by the way in it has today. */
+function stepsFor(vendor: AssistantVendor): string {
+    const way = connectWay(vendor);
+    if (way === "sign-in") return vendor.steps();
+    if (way === "token") return t("connectors.assistants.connect.tokenOnly", { name: vendor.name() });
+    if (vendor.id === "other") return t("connectors.assistants.connect.unsupportedOther");
+    return t("connectors.assistants.connect.unsupported", { name: vendor.name() });
+}
+
 /** The marks, the steps, the address and Cancel. The token, when there is one, sits above this. */
 function ConnectSteps(props: { vendor: AssistantVendor; url: string; onClose: () => void }): JSX.Element {
+    const way = () => connectWay(props.vendor);
     return (
         <>
             <div class="assistants-connect-marks">
-                <Show when={!props.vendor.verified}>
+                <Show when={way() === "none"}>
+                    <Pill tone="neutral">{t("connectors.assistants.connect.notSupported")}</Pill>
+                </Show>
+                <Show when={way() === "token"}>
+                    <Pill tone="neutral">{t("connectors.assistants.connect.noSignIn")}</Pill>
+                </Show>
+                <Show when={way() !== "none" && !props.vendor.verified}>
                     <Pill tone="warn" title={t("connectors.assistants.connect.notYetTip")}>
                         {t("connectors.assistants.connect.notYet")}
                     </Pill>
@@ -202,11 +219,17 @@ function ConnectSteps(props: { vendor: AssistantVendor; url: string; onClose: ()
                     </Pill>
                 </Show>
             </div>
-            <p class="assistants-connect-steps">{props.vendor.steps()}</p>
-            <Address url={props.url} />
-            <Notice>{t("connectors.assistants.connect.leaves", { name: props.vendor.name() })}</Notice>
+            <p class="assistants-connect-steps">{stepsFor(props.vendor)}</p>
+            <Show when={way() !== "none"}>
+                <Address url={props.url} />
+                <Notice>
+                    {t(way() === "sign-in" ? "connectors.assistants.connect.leaves" : "connectors.assistants.connect.leavesToken", {
+                        name: props.vendor.name(),
+                    })}
+                </Notice>
+            </Show>
             <div class="assistants-actions">
-                <Show when={props.vendor.policyUrl}>
+                <Show when={way() !== "none" && props.vendor.policyUrl}>
                     <Button density="compact" icon="arrow-up-right-from-square" onClick={() => openLink(props.vendor.policyUrl)}>
                         {t("connectors.assistants.connect.policy", { name: props.vendor.name() })}
                     </Button>
@@ -215,9 +238,11 @@ function ConnectSteps(props: { vendor: AssistantVendor; url: string; onClose: ()
                     {t("connectors.assistants.connect.cancel")}
                 </Button>
             </div>
-            <p class="assistants-note" role="status">
-                {t("connectors.assistants.connect.waiting", { name: props.vendor.name() })}
-            </p>
+            <Show when={way() === "sign-in"}>
+                <p class="assistants-note" role="status">
+                    {t("connectors.assistants.connect.waiting", { name: props.vendor.name() })}
+                </p>
+            </Show>
         </>
     );
 }

@@ -179,7 +179,8 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   messages and member lists only from its home; the home cannot write a message as the local person.
 - **A message says where it is.** A message of mine in a copy is `sending` until the home takes it, `held` while the home
   does not answer (it is kept in an outbox that survives a restart and is retried; after a day it is `failed`), and
-  `delivered` when the home has it.
+  `delivered` when the home has it. An edit, a delete or a reaction waits until it is taken or the pairing ends, however
+  long that is: no sync reads an old message again.
 - **People only.** An agent's or a drone's words, and an agent or drone as a member, stay on the machine they are on. A
   message from another machine never reaches an agent's context: no jekt is made for it.
 - **Catching up (10b).** A copy asks its home, soon after start and every five minutes, what it missed: the conversation as it is now

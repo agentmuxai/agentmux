@@ -309,6 +309,7 @@ async fn a_pass_that_passed_every_check_is_applied_on_its_own() {
     assert_eq!(dream_apply_checked_impl(&state, "d1", NOW).unwrap(), Ran::Done { steps: 5 });
     let d = state.id_store.dream_get("d1").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, AUTO));
+    assert_eq!(d.hold_reason, "", "the mark that the apply began is gone once it ended");
     assert_eq!(read(&state, "a.md").as_deref(), Some("A2"));
 }
 
@@ -618,4 +619,38 @@ mod offers {
         assert_eq!(offer_state(&state, &id), ostate::OFFERED);
         assert_eq!(read(&state, "kept.md"), None);
     }
+}
+
+// ---- an apply that stopped part way is finished or taken back ----
+
+#[tokio::test]
+async fn a_stopped_apply_that_cannot_be_finished_is_reverted() {
+    let (_tmp, state) = seeded();
+    // The first operation finished, and another operation's file was edited before the apply reached it.
+    memory_write_impl(&state, AGENT, "a.md", "A2", None).unwrap();
+    let v = state.id_store.agent_native_memory_version_latest(AGENT, "a.md").unwrap().unwrap();
+    assert!(state.id_store.dream_op_set_applied("o1", &v.id).unwrap());
+    memory_write_impl(&state, AGENT, "b.md", "B, edited meanwhile", None).unwrap();
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Stale(vec!["b.md".into()]));
+
+    assert_eq!(dream_revert_impl(&state, "d1", "person", NOW + 1).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A"));
+    assert_eq!(read(&state, "b.md").as_deref(), Some("B, edited meanwhile"), "a file the apply never reached is left alone");
+    assert_eq!(dream_state(&state), dstate::REVERTED);
+}
+
+#[tokio::test]
+async fn an_apply_that_stopped_before_noting_anything_is_not_rejected_and_is_reverted() {
+    let (_tmp, state) = seeded();
+    // The merge wrote its file and stopped before removing the merged one: only the mark says the apply began.
+    assert!(state.id_store.dream_mark_applying("d1").unwrap());
+    memory_write_impl(&state, AGENT, "m.md", "MM", None).unwrap();
+
+    assert!(dream_reject_impl(&state, "d1", "person", NOW).unwrap_err().contains("partly applied"));
+    assert_eq!(dream_state(&state), dstate::READY);
+    assert_eq!(dream_revert_impl(&state, "d1", "person", NOW + 1).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(read(&state, "m.md").as_deref(), Some("M"));
+    assert_eq!(read(&state, "m__conflict_1.md").as_deref(), Some("M!"));
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (dstate::REVERTED, ""));
 }

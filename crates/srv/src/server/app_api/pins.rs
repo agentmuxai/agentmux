@@ -33,7 +33,6 @@ use crate::server::reactive::lan_continuity::{self, fingerprint};
 use crate::server::reactive::lan_refusals;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    super::pin_ask::register(engine, state);
     super::service_ask::register(engine, state);
     let st = state.clone();
     engine.register_typed(COMMAND_PINS_LIST, move |_req: CommandPinsListData, ctx| {
@@ -158,7 +157,8 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
                 .filter(|r| r.key_b64 != key)
                 .map(|r| refused_info(&r));
             let bound_to = state.mstore.lan_pin_installed(&agent_id).ok().flatten().map(|i| label(&i.host_hint, &i.instance_id));
-            LanPinInfo { key_fp: fingerprint(&key), agent_id, pinned_at, uid_pins, refused, bound_to }
+            let review_id = super::pin_review::open_for("lan", &agent_id, "");
+            LanPinInfo { key_fp: fingerprint(&key), agent_id, pinned_at, uid_pins, refused, bound_to, review_id }
         })
         .collect();
     // A name with no pin that showed a key nobody vouched for is listed with no pinned key (`key_fp` empty),
@@ -174,6 +174,7 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
             uid_pins: 0,
             refused: Some(refused_info(&r)),
             bound_to: None,
+            review_id: None,
         })
         .collect();
     first.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
@@ -191,6 +192,7 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
                     count: c.count as u32,
                     cause: Some("another_install_speaks".to_string()),
                 }),
+                review_id: super::pin_review::open_for("wan", &p.agent_id, &p.channel),
                 agent_id: p.agent_id,
                 channel: p.channel,
                 pinned_at: p.pinned_at,
@@ -217,9 +219,17 @@ pub(super) fn label(host_hint: &str, instance_id: &str) -> String {
     agentmux_common::jekt_sign::wan_instance_display_label(host_hint, instance_id)
 }
 
-/// Changes one pin. `by` is the agent that asked and that the person allowed on a card (`pin_ask`), and `None` when the
-/// person's own window makes the change: the log says which, and for an agent's change it says the person confirmed it.
-pub(super) fn change(state: &AppState, req: &CommandPinsChangeData, how: Change, by: Option<&str>) -> Result<(), String> {
+/// A change the review path makes (`pin_review`): the agent that asked, the super agent that approved it (none when no super agent
+/// reviewed it and the person's countdown was the check), and the request the change is the end of.
+pub(super) struct Review<'a> {
+    pub asker: &'a str,
+    pub approver: Option<&'a str>,
+    pub request_id: &'a str,
+}
+
+/// Changes one pin. `by` is the review that decided it (`pin_review`), and `None` when the person's own window makes the change:
+/// the log says which, and for a reviewed change it names the agent that asked, the one that approved and that the countdown ended.
+pub(super) fn change(state: &AppState, req: &CommandPinsChangeData, how: Change, by: Option<&Review>) -> Result<(), String> {
     let agent = req.agent_id.trim().to_lowercase();
     if agent.is_empty() {
         return Err("pins: no agent named".to_string());
@@ -231,13 +241,14 @@ pub(super) fn change(state: &AppState, req: &CommandPinsChangeData, how: Change,
     };
     // Accepting the first key of a name that had no pin is a `first-pin`, as it is when an agent or a vouching install does it.
     let action = if how == Change::Adopt && req.kind == "lan" && done.0.is_none() { "first-pin" } else { how.as_str() };
-    let mut entry = json!({ "action": action, "kind": req.kind, "agent": agent, "channel": req.channel, "from": done.0, "to": done.1, "by": by.unwrap_or("operator") });
-    if by.is_some() {
-        entry["confirmed_by"] = json!("person");
+    let mut entry = json!({ "action": action, "kind": req.kind, "agent": agent, "channel": req.channel, "from": done.0, "to": done.1, "by": by.map_or("operator", |r| r.asker) });
+    if let Some(review) = by {
+        entry["approved_by"] = json!(review.approver);
+        entry["countdown"] = json!("ended");
     }
     lan_continuity::audit(&entry);
     state.broker.publish_event::<crate::backend::mps_events::PinsChanged>(&(), vec![], 0);
-    super::pin_ask::pin_changed(state, &req.kind, &agent, req.channel.as_deref().unwrap_or_default());
+    super::pin_review::pin_changed(state, &req.kind, &agent, req.channel.as_deref().unwrap_or_default(), by.map(|r| r.request_id));
     Ok(())
 }
 
@@ -254,7 +265,7 @@ pub(super) fn confirm_shown(expect: Option<&str>, held: &str, agent: &str) -> Re
     }
 }
 
-fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>, by: Option<&str>) -> Result<Moved, String> {
+fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>, by: Option<&Review>) -> Result<Moved, String> {
     let store_err = |e: crate::backend::storage::error::StoreError| format!("pins: {e}");
     match how {
         Change::Forget => {
@@ -271,7 +282,7 @@ fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>, 
             confirm_shown(expect, &fingerprint(&refused.key_b64), agent)?;
             let old = state.mstore.lan_peer_pubkey_pin_replace(agent, &refused.key_b64).map_err(store_err)?;
             if let Some(old) = &old {
-                let retired_by = by.map_or_else(|| "operator".to_string(), |agent| format!("{agent}, confirmed by the person"));
+                let retired_by = by.map_or_else(|| "operator".to_string(), |r| format!("{}, after review and an unvetoed countdown", r.asker));
                 lan_continuity::retire(state, agent, old, &retired_by);
             }
             lan_refusals::clear(agent);

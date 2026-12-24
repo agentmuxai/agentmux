@@ -10,9 +10,10 @@
 //!
 //! An agent's session can end while it waits (a restart, a resume, an upgrade),
 //! and the agent then asks again. The same verified agent asking for the same
-//! kind and label is that retry, so it joins the request already open, or gets
-//! the entry the person already saved, rather than opening a second form. A
-//! dismissed form isn't kept: asking again after it opens a new one.
+//! entry (kind, label, Vault and plain details) is that retry, so it joins the
+//! request already open, or gets the entry the person already saved, rather than
+//! opening a second form. A dismissed form isn't kept: asking again after it
+//! opens a new one.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -93,7 +94,7 @@ pub enum Answer {
 /// same entry already got. Each carries the request's id.
 #[derive(Debug)]
 pub enum Asked {
-    /// A new request (`new`), or the one already open for this agent, kind and label.
+    /// A new request (`new`), or the one already open from this agent for the same entry.
     Waiting { request_id: String, new: bool, answer: oneshot::Receiver<Answer> },
     Answered { request_id: String, answer: Answer },
 }
@@ -140,8 +141,11 @@ const MAX_AGE_MS: u64 = 60 * 60 * 1000;
 /// Most answers kept for a retry to find.
 const MAX_ANSWERED: usize = 64;
 
+/// Whether two asks are for one entry: one agent, one kind, label and Vault, and the same plain details (a login for
+/// another user name or site is another entry), letter case aside.
 fn same(a: &VaultRequest, b: &VaultRequest) -> bool {
-    a.agent == b.agent && a.kind == b.kind && a.label.trim().to_lowercase() == b.label.trim().to_lowercase()
+    let details = |r: &VaultRequest| r.fields.iter().flatten().map(|(k, v)| (k.clone(), v.to_lowercase())).collect::<Vec<_>>();
+    a.agent == b.agent && a.kind == b.kind && a.vault == b.vault && a.label.trim().to_lowercase() == b.label.trim().to_lowercase() && details(a) == details(b)
 }
 
 fn now() -> u64 {
@@ -150,7 +154,7 @@ fn now() -> u64 {
 
 impl Requests {
     /// Asks the person for `req`. `verified` says the agent's identity was proven:
-    /// only then is an ask for the same kind and label taken as a retry, since
+    /// only then is an ask for the same entry taken as a retry, since
     /// every unverified caller shares one name.
     pub fn ask(&self, req: VaultRequest, verified: bool) -> Asked {
         let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
@@ -383,6 +387,20 @@ mod tests {
             assert!(waiting(r.ask(q, true)).1, "a different entry gets its own request");
         }
         assert_eq!(r.list().len(), 4);
+    }
+
+    #[test]
+    fn another_account_or_another_vault_is_its_own_request() {
+        let r = Requests::default();
+        let for_user = |id: &str, user: &str| VaultRequest { kind: "login".into(), fields: Some(given(&[("site", "https://example.com"), ("username", user)])), ..req(id) };
+        drop(r.ask(for_user("q1", "alex"), true));
+        let (second, new, _) = waiting(r.ask(for_user("q2", "sam"), true));
+        assert!(new, "another user name");
+        assert!(waiting(r.ask(VaultRequest { vault: "vault-work".into(), ..for_user("q3", "alex") }, true)).1, "another Vault");
+        assert!(!waiting(r.ask(for_user("q4", "Alex"), true)).1, "a user name in any case is the same account");
+        r.answer("q1", Answer::Created("login-alex".into()));
+        let (still, new, _) = waiting(r.ask(for_user("q5", "sam"), true));
+        assert!(!new && still == second, "the other account's answer is not this one's");
     }
 
     #[test]

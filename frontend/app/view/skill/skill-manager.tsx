@@ -20,7 +20,7 @@ import { t } from "@/app/i18n/i18n";
 import { Markdown } from "@/app/element/markdown";
 import { PrimitiveListDetail } from "@/app/element/primitive-list-detail";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
-import { SkillCatalogModel, type SkillDraft } from "./skill-model";
+import { SkillCatalogModel, triggerProblem, type SkillDraft } from "./skill-model";
 import { SkillImportModel } from "./skill-import-model";
 import { SkillImportPanel, SkillImportResult } from "./skill-import";
 import { SkillMatrix } from "./skill-matrix";
@@ -29,7 +29,7 @@ import { SkillBrowse } from "./skill-browse";
 import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type AppFilter } from "./skill-app-model";
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
-import { Button, Card, CardGrid, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { Button, Card, CardGrid, ConfirmPanel, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
 import { focusOnOpen } from "@/util/focusutil";
 
 /** The agents a skill is bound to, each with Unbind. */
@@ -289,17 +289,61 @@ function SkillCheck(p: { m: ManagerState; imp: Importing; skill: SkillCatalogIte
     );
 }
 
+const usedByText = (skill: SkillCatalogItem): string =>
+    skill.all_agents ? t("skill.manager.usedByEvery") : t("skill.manager.usedBy", { count: skill.bound_count });
+
+/** Delete and Edit. Delete asks first, in place: the skill's text and who it was given to can't be brought back. */
+function SkillActions(p: { model: SkillCatalogModel; skill: SkillCatalogItem }): JSX.Element {
+    // The id asked about, not a flag: the details stay mounted while another skill is picked.
+    const [asking, setAsking] = createSignal<string | null>(null);
+    let asker: HTMLButtonElement | undefined;
+    const cancel = () => {
+        setAsking(null);
+        asker?.focus();
+    };
+    return (
+        <>
+            <div class="agent-primitive-modal-actions">
+                <Button
+                    tone="danger"
+                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
+                    onClick={(e) => {
+                        asker = e.currentTarget;
+                        setAsking(p.skill.id);
+                    }}
+                >
+                    {t("skill.manager.delete")}
+                </Button>
+                <Button class="agent-primitive-modal-btn" onClick={() => p.model.startEdit(p.skill)}>
+                    {t("skill.manager.edit")}
+                </Button>
+            </div>
+            <Show when={asking() === p.skill.id}>
+                <ConfirmPanel
+                    title={t("skill.manager.deleteTitle", { name: p.skill.name })}
+                    confirmLabel={t("skill.manager.deleteConfirm")}
+                    cancelLabel={t("skill.manager.cancel")}
+                    destructive
+                    onConfirm={async () => {
+                        await p.model.deleteSkill(p.skill.id);
+                        setAsking(null);
+                    }}
+                    onCancel={cancel}
+                >
+                    {t("skill.manager.deleteBody")}
+                </ConfirmPanel>
+            </Show>
+        </>
+    );
+}
+
 function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }): JSX.Element {
     const model = p.m.model;
     const skill = p.skill;
     return (
         <div class="agent-primitive-modal-readonly">
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
-            <p class="agent-primitive-modal-global-note">
-                {skill().all_agents
-                    ? t("skill.manager.usedByEvery")
-                    : t("skill.manager.usedBy", { count: skill().bound_count })}
-            </p>
+            <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
             <SkillReach model={model} skill={skill()} />
             <SkillBoundAgents model={model} skill={skill()} />
@@ -356,18 +400,7 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
                     {t("skill.manager.bind")}
                 </Button>
             </div>
-            <div class="agent-primitive-modal-actions">
-                <Button
-                    tone="danger"
-                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
-                    onClick={() => model.deleteSkill(skill().id)}
-                >
-                    {t("skill.manager.delete")}
-                </Button>
-                <Button class="agent-primitive-modal-btn" onClick={() => model.startEdit(skill())}>
-                    {t("skill.manager.edit")}
-                </Button>
-            </div>
+            <SkillActions model={model} skill={skill()} />
         </div>
     );
 }
@@ -412,7 +445,16 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
                     onInput={(e) => model.setDraft({ ...draft(), trigger: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
                     placeholder={t("skill.manager.triggerPlaceholder")}
+                    aria-invalid={triggerProblem(draft()) !== null}
+                    aria-describedby={triggerProblem(draft()) ? "skill-trigger-problem" : undefined}
                 />
+                <Show when={triggerProblem(draft())}>
+                    {(problem) => (
+                        <div id="skill-trigger-problem" class="agent-primitive-modal-error">
+                            {problem()}
+                        </div>
+                    )}
+                </Show>
             </Show>
             <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
             <TextInput

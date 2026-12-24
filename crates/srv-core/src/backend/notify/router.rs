@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::backend::blockcontroller::health::{TriggerKind, TurnEnd, TurnTrigger};
 use crate::backend::mps::{Broker, MuxEvent};
 use crate::backend::obj::{Block, Tab, Window, Workspace};
+use crate::backend::person_zone;
 use crate::backend::storage::store::Store;
 use crate::backend::wconfig::ConfigState;
 
@@ -629,20 +630,20 @@ pub fn redact_body(raw: &str, preview: Preview) -> Option<String> {
     Some(out)
 }
 
-/// `notify:quiethours` = `"HH:MM-HH:MM"` in local time. If `now` is inside
+/// `notify:quiethours` = `"HH:MM-HH:MM"` in the time of `zone`. If `now_ms` is inside
 /// the window, return when it ends (epoch ms); `None` outside it or on a
 /// malformed/empty value. A window whose end is before its start spans
 /// midnight ("22:00-08:00"). Equal start and end means "off".
-pub fn quiet_hours_until(spec: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
-    use chrono::{NaiveTime, TimeZone};
+pub fn quiet_hours_until(spec: &str, now_ms: i64, zone: person_zone::Zone) -> Option<i64> {
+    use chrono::NaiveTime;
     let (a, b) = spec.trim().split_once('-')?;
     let start = NaiveTime::parse_from_str(a.trim(), "%H:%M").ok()?;
     let end = NaiveTime::parse_from_str(b.trim(), "%H:%M").ok()?;
     if start == end {
         return None;
     }
-    let t = now.time();
-    let today = now.date_naive();
+    let now = zone.wall_clock(now_ms)?;
+    let (t, today) = (now.time(), now.date());
     let end_date = if start < end {
         if !(t >= start && t < end) {
             return None;
@@ -655,10 +656,7 @@ pub fn quiet_hours_until(spec: &str, now: chrono::DateTime<chrono::Local>) -> Op
     } else {
         return None;
     };
-    chrono::Local
-        .from_local_datetime(&end_date.and_time(end))
-        .earliest()
-        .map(|dt| dt.timestamp_millis())
+    zone.instant_of(end_date.and_time(end))
 }
 
 fn setting_bool(extra: &std::collections::HashMap<String, serde_json::Value>, key: &str, default: bool) -> bool {
@@ -687,7 +685,7 @@ pub fn settings_from_extra(extra: &std::collections::HashMap<String, serde_json:
         pause_until_ms: extra.get("notify:pause:until").and_then(|v| v.as_i64()).unwrap_or(0),
         pause_allow_attention: setting_bool(extra, "notify:pause:allowattention", false),
         quiet_until_ms: setting_str(extra, "notify:quiethours")
-            .and_then(|spec| quiet_hours_until(spec, chrono::Local::now()))
+            .and_then(|spec| quiet_hours_until(spec, agentmux_common::time::now_ms(), person_zone::zone()))
             .unwrap_or(0),
         show_summary: setting_bool(extra, "notify:os:summary", true),
         external_turns: setting_bool(extra, "notify:os:turncompleted:external", false),
@@ -1289,8 +1287,9 @@ mod tests {
     #[test]
     fn quiet_hours_windows() {
         use chrono::TimeZone;
-        let at = |h, m| chrono::Local.with_ymd_and_hms(2026, 9, 24, h, m, 0).unwrap();
+        let quiet_hours_until = |spec, now_ms| super::quiet_hours_until(spec, now_ms, person_zone::Zone::Computer);
         let ms = |d: u32, h, m| chrono::Local.with_ymd_and_hms(2026, 9, d, h, m, 0).unwrap().timestamp_millis();
+        let at = |h, m| ms(24, h, m);
         // Spans midnight.
         assert_eq!(quiet_hours_until("22:00-08:00", at(23, 30)), Some(ms(25, 8, 0)));
         assert_eq!(quiet_hours_until("22:00-08:00", at(6, 0)), Some(ms(24, 8, 0)));

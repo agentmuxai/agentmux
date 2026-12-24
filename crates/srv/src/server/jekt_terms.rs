@@ -4,7 +4,9 @@
 //! refuses one that breaks the Jekt v2 draft (section 7.3), whoever the recipient is.
 
 use crate::backend::jekt_v2::{settle, Terms};
+use crate::backend::reactive::handler::LookupOutcome;
 use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::reactive::ReactiveHandler;
 
 /// Whether `req` is a message an agent here is sending, first hop (the one place the rules are enforced).
 fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> bool {
@@ -63,6 +65,45 @@ fn refused_answer(req: &InjectionRequest, why: &str) -> serde_json::Value {
     })
 }
 
+/// A quote or a link names its receiver, and the next link is signed with the receiver's own id. So a message that carries one, to
+/// an agent defined here and named another way (a display name, a former name), is addressed by that id before anything signs it:
+/// the envelope's receiver and what is signed are then the same. Left as typed when the name stands for no agent here or for more
+/// than one, and when the id would reach another pane than the typed name does (`same_receiver`).
+pub(super) fn address_by_id(
+    store: &crate::backend::storage::store::Store,
+    handler: &ReactiveHandler,
+    auth_via: super::auth::ReactiveAuthVia,
+    req: &mut InjectionRequest,
+) {
+    let terms = Terms::of(req);
+    let signs_the_receiver = terms.quote_of.is_some() || terms.act_on.is_some() || terms.action.is_some();
+    if !signs_the_receiver || !made_here(auth_via, req) {
+        return;
+    }
+    let found = |name: &str| store.agent_defs_for_target(name).unwrap_or_default().into_iter().filter(|d| d.is_seeded == 0).collect::<Vec<_>>();
+    let mut defs = found(&req.target_agent);
+    if defs.is_empty() {
+        defs = found(&agentmux_common::slug::agent_route_name(&req.target_agent));
+    }
+    if let [def] = defs.as_slice() {
+        let renames = !def.slug.is_empty() && !def.slug.eq_ignore_ascii_case(&req.target_agent);
+        if renames && same_receiver(handler, &req.target_agent, &def.id, &def.slug) {
+            req.target_agent = def.slug.clone();
+        }
+    }
+}
+
+/// Whether the id delivers where the typed name does: no running pane holds the name, or the one that holds it is this agent's
+/// own (renamed, or running under its display name) and holds the id too.
+fn same_receiver(handler: &ReactiveHandler, typed: &str, uid: &str, slug: &str) -> bool {
+    if !handler.has_live_name(typed) {
+        return true;
+    }
+    let own = handler.block_for_uid(uid);
+    let on_own = |name: &str| matches!(handler.lookup_by_name(name), LookupOutcome::One(reg) if Some(&reg.block_id) == own.as_ref());
+    on_own(typed) && on_own(slug)
+}
+
 /// What a message made here carries to its receiver (`backend::jekt_local`): the person's words it quotes and the chain it acts on,
 /// signed with this install's key and checked as an envelope's are, so a receiver on this machine sees `QUOTE=` and `CHAIN=` as a
 /// receiver on another machine does. A message to another machine is made over again for it (`lan_v2`, `jekt_body`) from the same
@@ -117,7 +158,7 @@ pub(super) fn attach_attested(
 
 /// Whether `req` is a message with the person's words behind a sensitive action: on the sender's machine its own terms say so, and
 /// on the receiver's the envelope it opened does (a received message carries no terms).
-fn asks_for_action(req: &InjectionRequest) -> bool {
+pub(super) fn asks_for_action(req: &InjectionRequest) -> bool {
     let Some(delivery) = req.v2.as_ref() else { return false };
     Terms::of(req).action.is_some() || delivery.chain.as_ref().is_some_and(|chain| chain.action.is_some())
 }
@@ -295,6 +336,42 @@ mod tests {
         let refused = refuse_hold_of_action(&received(Some("deploy"))).expect("refused");
         assert_eq!(refused["refused"], true);
         assert!(refuse_hold_of_action(&received(None)).is_none(), "a chain with no action is kept as before");
+    }
+
+    #[test]
+    fn a_quote_to_an_agent_here_under_another_name_is_addressed_by_its_id() {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        for (uid, name, slug) in [("uid-lead", "Lead Dev #2", "lead-dev-2-x"), ("uid-twin-a", "Twin Bot", "twin-a"), ("uid-twin-b", "Twin-Bot", "twin-b")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "agent", 1, "");
+            def.slug = slug.into();
+            store.agent_def_insert(&mut def).unwrap();
+        }
+        let via = super::super::auth::ReactiveAuthVia::FullAuthKey;
+        let quote_of = || Some(Box::new(MessageTerms { quote_of: Some("1800000000".into()), ..Default::default() }));
+        let nobody = ReactiveHandler::new();
+        // The agent's own pane, running under its display name (as after a rename) and its id.
+        let own = ReactiveHandler::new();
+        own.register_agent_full("Lead-Dev-2", "block-lead", None, 1, Some("lead-dev-2-x"), Some("uid-lead"), "test").unwrap();
+        // Another pane holds the name.
+        let other = ReactiveHandler::new();
+        other.register_agent_full("Lead-Dev-2", "block-other", None, 1, None, Some("uid-other"), "test").unwrap();
+        let addressed = |target: &str, terms: Option<Box<MessageTerms>>, running: &ReactiveHandler, hops: u8| {
+            let mut req = InjectionRequest { target_agent: target.into(), terms, forward_hops: hops, ..request(None, None) };
+            address_by_id(&store, running, via, &mut req);
+            req.target_agent
+        };
+        for name in ["Lead-Dev-2", "Lead Dev #2"] {
+            assert_eq!(addressed(name, quote_of(), &nobody, 0), "lead-dev-2-x", "{name}");
+        }
+        let action = Some(Box::new(MessageTerms { action: Some("deploy".into()), ..Default::default() }));
+        assert_eq!(addressed("Lead-Dev-2", action, &nobody, 0), "lead-dev-2-x");
+        assert_eq!(addressed("Lead-Dev-2", quote_of(), &own, 0), "lead-dev-2-x");
+        // Left as typed: two agents of that name, none here, no quote or chain, another pane holding the name, and not a first hop.
+        assert_eq!(addressed("Twin-Bot", quote_of(), &nobody, 0), "Twin-Bot");
+        assert_eq!(addressed("elsewhere-agent", quote_of(), &nobody, 0), "elsewhere-agent");
+        assert_eq!(addressed("Lead-Dev-2", None, &own, 0), "Lead-Dev-2");
+        assert_eq!(addressed("Lead-Dev-2", quote_of(), &other, 0), "Lead-Dev-2");
+        assert_eq!(addressed("Lead-Dev-2", quote_of(), &nobody, 1), "Lead-Dev-2");
     }
 
     #[test]

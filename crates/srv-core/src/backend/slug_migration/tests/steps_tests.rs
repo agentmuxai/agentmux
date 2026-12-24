@@ -135,6 +135,8 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(query::<String>(&queue, "SELECT target_agent_uid FROM db_work_queue WHERE id = 'w-1'").as_deref(), Some(LOAP2));
     let stable_a = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
     assert_eq!(query::<String>(&stable_a, "SELECT granted_peer_agent_id FROM db_conversation_trust_grants").as_deref(), Some("loap-2"));
+    // A person's Chat block stays on the agent it was put on, and only that one moves.
+    assert_eq!(query::<String>(&stable_a, "SELECT group_concat(id, ',') FROM (SELECT id FROM chat_block ORDER BY id)").as_deref(), Some("loap-2,naki"));
     let stable_b = fx.home.root.join("channels/stable/versions/0.59.2/data/db/objects.db");
     let mut block: serde_json::Value = serde_json::from_slice(&query::<Vec<u8>>(&stable_b, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap()).unwrap();
     // Sealed when an earlier test in this process left the Vault key held (`cargo test` runs them in one process): opened to read.

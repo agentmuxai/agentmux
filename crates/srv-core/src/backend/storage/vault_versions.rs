@@ -180,8 +180,9 @@ impl Store {
             match w {
                 CaptureWrite::Insert(row) => {
                     tx.execute(
-                        "INSERT INTO db_vault_entries (id, kind, label, fields, tags, sealed, created_at, updated_at, last_used_at)                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                        params![row.id, row.kind, row.label, row.fields, row.tags, row.sealed, row.created_at, row.updated_at, row.last_used_at],
+                        "INSERT INTO db_vault_entries (id, kind, label, fields, tags, sealed, created_at, updated_at, last_used_at, vault_id) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        params![row.id, row.kind, row.label, row.fields, row.tags, row.sealed, row.created_at, row.updated_at, row.last_used_at, row.vault_id],
                     )?;
                 }
                 CaptureWrite::Replace { row, was, was_fields, kept } => {
@@ -256,10 +257,28 @@ impl Store {
     }
 
     /// Deletes the versions replaced before `before_ms`; returns how many. A version a sync conflict kept (`state` starts
-    /// with `kept_prefix`) is not pruned: the person settles it.
-    pub fn vault_versions_prune(&self, before_ms: i64, kept_prefix: &str) -> Result<usize, StoreError> {
+    /// with `kept_prefix`) is not pruned: the person settles it. Nor is one in state `waiting`, which may be the only value
+    /// that works where it was sent.
+    pub fn vault_versions_prune(&self, before_ms: i64, kept_prefix: &str, waiting: &str) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn.execute("DELETE FROM db_vault_versions WHERE replaced_at < ?1 AND substr(state, 1, length(?2)) != ?2", params![before_ms, kept_prefix])?)
+        Ok(conn.execute("DELETE FROM db_vault_versions WHERE replaced_at < ?1 AND substr(state, 1, length(?2)) != ?2 AND state != ?3", params![before_ms, kept_prefix, waiting])?)
+    }
+
+    /// Sets version `seq`'s state and the time its 7 days count from.
+    pub fn vault_version_restate(&self, seq: i64, state: &str, at_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE db_vault_versions SET state = ?2, replaced_at = ?3 WHERE seq = ?1", params![seq, state, at_ms])?;
+        Ok(())
+    }
+
+    /// Moves every version of one incarnation in state `from` to `to`, its 7 days counting from `at_ms`.
+    pub fn vault_versions_restate_of(&self, entry_id: &str, entry_created_at: i64, from: &str, to: &str, at_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE db_vault_versions SET state = ?4, replaced_at = ?5 WHERE entry_id = ?1 AND entry_created_at = ?2 AND state = ?3",
+            params![entry_id, entry_created_at, from, to, at_ms],
+        )?;
+        Ok(())
     }
 
     /// How many of each entry's earlier values a sync conflict kept (`state` starts with `kept_prefix`), for the pane's list.

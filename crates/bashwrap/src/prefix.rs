@@ -36,8 +36,6 @@ const CALLS_DIR_OVERRIDE_ENV: &str = "AGENTMUX_BASHWRAP_CALLS_DIR";
 /// Records older than this are deleted on each claim: a call the CLI never
 /// ran (denied, interrupted) leaves its record behind.
 const RECORD_MAX_AGE: Duration = Duration::from_secs(3600);
-/// The subcommands, which a lone argument must not be mistaken for.
-const SUBCOMMANDS: &[&str] = &["exec", "hook", "precompact", "sessionstart", "git-credential", "github-token", "github-owner-tag", "github-text-guard", "git-hook", "git-env", "help"];
 
 /// One Bash call, as the hook saw it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,8 +102,16 @@ pub fn prefix_script(args: &[OsString]) -> Option<String> {
         return None;
     }
     let script = args[1].to_str()?;
-    let looks_like_cli_arg = script.starts_with('-') || SUBCOMMANDS.contains(&script);
+    let looks_like_cli_arg = script.starts_with('-') || is_subcommand(script);
     (!looks_like_cli_arg && !script.trim().is_empty()).then(|| script.to_string())
+}
+
+/// Whether `word` is one of this program's subcommands, which a lone argument
+/// must not be mistaken for. Asked of the parser itself, so a new subcommand
+/// can't be left out.
+fn is_subcommand(word: &str) -> bool {
+    use clap::CommandFactory;
+    word == "help" || crate::Cli::command().get_subcommands().any(|c| c.get_name() == word || c.get_all_aliases().any(|a| a == word))
 }
 
 /// Whether this process runs under a CLI whose shell prefix is AgentMux's
@@ -578,6 +584,16 @@ mod tests {
             vec!["bw", "  "],
         ] {
             assert_eq!(prefix_script(&os(&args)), None, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn no_subcommand_alone_is_a_script() {
+        use clap::CommandFactory;
+        let names: Vec<String> = crate::Cli::command().get_subcommands().map(|c| c.get_name().to_string()).collect();
+        assert!(names.iter().any(|n| n == "gate"));
+        for name in names.iter().map(String::as_str).chain(["help"]) {
+            assert_eq!(prefix_script(&os(&["bw", name])), None, "{name}");
         }
     }
 

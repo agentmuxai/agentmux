@@ -296,7 +296,7 @@ async fn closing_another_pane_answers_pending_at_once_without_polling() {
     let fx = Fixture::new(&srv);
     let started = std::time::Instant::now();
     let said = call("ClosePane", &json!({ "block_id": "b7" }), &fx.cx()).await.unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the 30 s window");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the window");
     let paths: Vec<String> = srv.seen.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
     assert_eq!(paths, ["/api/v1/agent/pane/close"], "no status polling");
     let said: Value = serde_json::from_str(&said).unwrap();

@@ -30,6 +30,7 @@
 
 pub mod account_email;
 mod account_identity_files;
+mod kept_data;
 pub mod sign_in_hook;
 pub mod auth_dirs;
 pub mod accounts_changed;

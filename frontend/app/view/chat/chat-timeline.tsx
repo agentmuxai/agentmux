@@ -42,7 +42,8 @@ function MessageBody(props: { message: ChatMessage }): JSX.Element {
 }
 
 function MessageState(props: { message: ChatMessage }): JSX.Element {
-    const reason = () => (props.message.client_id ? chatFailures()[props.message.client_id] : undefined);
+    // By client id for a send that failed here, by id for a resend of a stored message.
+    const reason = () => chatFailures()[props.message.client_id ?? props.message.id];
     return (
         <>
             <Show when={props.message.state === "sending"}>
@@ -140,6 +141,9 @@ function createTimelineState(props: ChatTimelineProps, scroller: () => HTMLDivEl
     const [ready, setReady] = createSignal(false);
     const [failed, setFailed] = createSignal(false);
     const [atBottom, setAtBottom] = createSignal(true);
+    // Whether the timeline has been scrolled to where this conversation opens. Until then `atBottom` says nothing about
+    // what is on the screen, so nothing is marked read.
+    const [placed, setPlaced] = createSignal(false);
     const [behind, setBehind] = createSignal(0);
     // The first message unread when this conversation was opened: the divider stays on it as the counts fall and as
     // more arrive (a count would move it forward with every arrival).
@@ -166,6 +170,7 @@ function createTimelineState(props: ChatTimelineProps, scroller: () => HTMLDivEl
     createEffect(
         on(conversationId, (id) => {
             setReady(false);
+            setPlaced(false);
             setFailed(false);
             setBehind(0);
             const unreadAtOpen = props.conversation.unread;
@@ -183,6 +188,7 @@ function createTimelineState(props: ChatTimelineProps, scroller: () => HTMLDivEl
                         if (divider) divider.scrollIntoView({ block: "start" });
                         else toBottom();
                         onScrolled();
+                        if (conversationId() === id) setPlaced(true);
                     });
                 })
                 .catch(() => setFailed(true));
@@ -206,7 +212,7 @@ function createTimelineState(props: ChatTimelineProps, scroller: () => HTMLDivEl
         }),
     );
 
-    return { ready, failed, atBottom, behind, unreadFrom, conversationId, list, toBottom, onScrolled };
+    return { ready, placed, failed, atBottom, behind, unreadFrom, conversationId, list, toBottom, onScrolled };
 }
 
 /** Reading the newest message marks the conversation read, while the pane shows and the window is visible. */
@@ -215,14 +221,14 @@ function markReadWhileReading(props: ChatTimelineProps, state: ReturnType<typeof
     const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
     createEffect(() => {
         const last = lastStored();
-        if (state.ready() && props.active && state.atBottom() && isVisible() && last && (props.conversation.unread > 0 || props.conversation.mentions > 0)) {
+        if (state.placed() && props.active && state.atBottom() && isVisible() && last && (props.conversation.unread > 0 || props.conversation.mentions > 0)) {
             void markRead(state.conversationId(), last);
         }
     });
     // Coming back to the window while at the newest message reads it.
     const onVisible = () => {
         const last = lastStored();
-        if (isVisible() && props.active && state.ready() && state.atBottom() && last) void markRead(state.conversationId(), last);
+        if (isVisible() && props.active && state.placed() && state.atBottom() && last) void markRead(state.conversationId(), last);
     };
     document.addEventListener("visibilitychange", onVisible);
     onCleanup(() => document.removeEventListener("visibilitychange", onVisible));

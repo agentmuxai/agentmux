@@ -18,6 +18,7 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        home: None,
     }
 }
 
@@ -101,12 +102,33 @@ async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
     assert!(!ensure_board(&state, &e).unwrap(), "a second call finds it");
     let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
     assert!(answer.text.contains("\"count\":1"), "{}", answer.text);
-    assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
+    assert!(answer.text.contains("Start here: how this board works"), "{}", answer.text);
     // It names the connection, and it is a task the assistant can read like any other.
-    assert!(answer.text.contains(&e.label()));
+    let first = run(&state, &e, "Tasks", &json!({ "action": "get", "id": "1" })).await;
+    assert!(first.text.contains("may work from") && first.text.contains(&e.label()), "{}", first.text);
     // The board's own first card is AgentMux's, not Move in's.
     assert!(answer.text.contains("\"created_by\":\"AgentMux\""), "{}", answer.text);
     assert!(!answer.text.contains("Move in"), "{}", answer.text);
+}
+
+#[tokio::test]
+async fn a_board_of_long_tasks_lists_every_one_in_a_short_answer_and_get_gives_the_text() {
+    let state = test_state();
+    let e = entry(&["tasks"], "active");
+    ensure_board(&state, &e).unwrap();
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&e.board_slug()), now).expect("the board");
+    let text = "x".repeat(6_000);
+    let nums: Vec<i64> = (0..25)
+        .map(|i| crate::server::work_queue::enqueue_seeded(&state, &board, &format!("Task {i}"), &text, "", "", "", now).expect("filed").1.expect("numbered"))
+        .collect();
+    let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(answer.text.len() < 40_000, "{}", answer.text.len());
+    for n in &nums {
+        assert!(answer.text.contains(&format!("\"num\":{n},")), "{n}");
+    }
+    let one = run(&state, &e, "Tasks", &json!({ "action": "get", "id": nums[0].to_string() })).await;
+    assert!(one.text.contains(&text));
 }
 
 #[tokio::test]
@@ -438,7 +460,7 @@ fn an_agent_is_shown_the_vendors_fixed_name_and_a_suffix_never_the_free_text_nam
     let (title, text) = super::gate::first_task(&e);
     assert!(!title.contains("Ignore") && !text.contains("Ignore") && !text.contains("JEKT"), "{text}");
     // Each vendor has a fixed name, and one this build does not know is only "Assistant".
-    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("something-else", "Assistant")] {
+    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("meta-muse", "Meta Muse"), ("something-else", "Assistant")] {
         e.vendor = vendor.into();
         assert_eq!(e.label(), format!("{shown} (3456)"));
     }
@@ -621,11 +643,11 @@ async fn memory_passes_need_the_scope_and_a_vendor_that_may_have_it() {
     let args = json!({ "action": "next", "id": "1" });
     let without = run(&state, &entry(&["tasks", "tasks:write"], "active"), "Dreams", &args).await;
     assert!(without.is_error && without.text.contains("dreams:propose"), "{}", without.text);
-    for vendor in ["grok", "muse", "chatgpt", ""] {
+    for vendor in ["grok", "muse", "meta-muse", "chatgpt", ""] {
         let e = Entry { vendor: vendor.into(), ..entry(&["tasks", "tasks:write", "dreams:propose"], "active") };
         let refused = run(&state, &e, "Dreams", &args).await;
         // A vendor held to public work is stopped by the gate's own rule before the tool is reached; the others by the tool's.
-        let why = if matches!(vendor, "grok" | "muse") { "public work only" } else { "may not take memory passes" };
+        let why = if matches!(vendor, "grok" | "muse" | "meta-muse") { "public work only" } else { "may not take memory passes" };
         assert!(refused.is_error && refused.text.contains(why), "{vendor}: {}", refused.text);
     }
 }

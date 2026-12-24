@@ -75,8 +75,8 @@ pub trait Env {
     fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
     /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
-    /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it, and only that one: a mark carried from it to
-    /// another agent stays. Whether it was lifted.
+    /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
+    /// that mark: one carried from it to another agent stays. Whether it was lifted.
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
 }
 
@@ -89,12 +89,19 @@ fn who(name: &str) -> String {
 /// is a repeat of the one the lead has, and anything else is another message: the record is passed to the person (the pane's card is
 /// drawn for the id again, which covers both), and the agent is told so.
 fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
-    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else { return };
+    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else {
+        return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+    };
     if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
         return;
     }
-    if !matches!(store.jekt_waiting_collided(new.target, new.msg_id, now), Ok(true)) {
-        return;
+    match store.jekt_waiting_collided(new.target, new.msg_id, now) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a collision");
+            return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+        }
     }
     super::jekt_wait_panel::announce(store, new.block_id);
     let text = format!(
@@ -106,10 +113,34 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
     env.tell(Some(new.block_id), new.target, &text);
 }
 
-/// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
-/// no lead to ask (the person's card is then the only reader, as before).
+/// Who passed a message to the person when its agent has no lead to ask.
+const NO_LEAD: &str = "no-lead";
+
+/// A message for an agent with no lead is the person's at once. It is recorded as passed to them, which is what draws their card:
+/// a pane draws none for a message srv does not name.
+fn to_person(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    match store.jekt_waiting_add(new, now) {
+        Ok(true) => {}
+        Ok(false) => return collide(store, env, new, now),
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+        }
+    }
+    if let Err(e) = store.jekt_waiting_decide(new.target, new.msg_id, WaitState::Raised, NO_LEAD, now) {
+        tracing::warn!(error = %e, "leader confirm: could not pass a waiting message to the person");
+        return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+}
+
+/// Record a message that has just been delivered and waits on the person, and tell its lead. When the agent has no lead to ask it
+/// is recorded as passed to the person instead. The lead told, if one was.
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
-    let lead = env.lead_of(new.target)?;
+    let Some(lead) = env.lead_of(new.target) else {
+        to_person(store, env, new, now);
+        return None;
+    };
     let new = NewWaiting { lead: &lead.id, ..*new };
     match store.jekt_waiting_add(&new, now) {
         Ok(true) => {}
@@ -120,7 +151,9 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
             return None;
         }
         Err(e) => {
+            // Nothing for the lead to verify or decide: the person's.
             tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
             return None;
         }
     }
@@ -219,7 +252,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
         who(&row.sender)
     );
     env.tell(Some(&row.block_id), &row.target, &text);
-    Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "Its agent had no mark from this message." }))
+    Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "No mark was lifted: its agent had none from this message, or another message still holds it." }))
 }
 
 fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, to: WaitState, now: i64) -> Result<String, String> {
@@ -326,8 +359,7 @@ impl Env for Live<'_> {
     }
 
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {
-        // Only the mark this very message set, and never one carried from another agent; and what was carried from it stays.
-        mark_is_of(crate::backend::turn_gate::mark_of(block_id).as_ref(), msg_id) && crate::backend::turn_gate::clear_own(block_id)
+        crate::backend::turn_gate::confirm_message(block_id, msg_id)
     }
 }
 
@@ -350,11 +382,6 @@ fn drone_run_sent_it(store: &Store, row: &WaitingRow, defs: &[crate::backend::st
 /// the key of an agent that is not running) to the machine that holds the name; it does not say which agent of that machine sent it.
 fn pinned_install_sent_it(store: &Store, row: &WaitingRow) -> bool {
     !row.origin.is_empty() && store.lan_pin_installed(&row.sender).ok().flatten().is_some_and(|pin| pin.instance_id == row.origin)
-}
-
-/// Whether `mark` is the one the message `msg_id` set itself: not another message's, and not one carried from another agent.
-fn mark_is_of(mark: Option<&crate::backend::turn_gate::Mark>, msg_id: &str) -> bool {
-    mark.is_some_and(|mark| mark.msg_id == msg_id && mark.root.is_empty())
 }
 
 /// What a delivered message that needs the person tells: the facts of its delivery, none of its words.
@@ -391,23 +418,31 @@ pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expect
     let Some(store) = store() else { return };
     std::thread::spawn(move || {
         let _expected = expected;
-        let Some(target) = agent_of(&store, &arrival.block_id) else { return };
-        let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
-        let now = agentmux_common::time::now_secs() as i64;
-        let new = NewWaiting {
-            target: &target,
-            msg_id: &arrival.msg_id,
-            sender: &arrival.sender,
-            trust: &arrival.trust,
-            lead: "",
-            block_id: &arrival.block_id,
-            action: &arrival.action,
-            asks_credential: arrival.asks_credential,
-            origin: &arrival.origin,
-            digest: &arrival.digest,
-        };
-        record(&store, &Live(&store), &new, &name, now);
+        keep(&store, &arrival);
     });
+}
+
+/// Record the delivered message `arrival` for the agent of its pane. A pane that names no agent has no row to keep it under: it is
+/// passed to the person from memory.
+fn keep(store: &Store, arrival: &Arrival) {
+    let Some(target) = agent_of(store, &arrival.block_id) else {
+        return super::jekt_wait_panel::name_unrecorded(store, &arrival.block_id, &arrival.msg_id);
+    };
+    let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
+    let now = agentmux_common::time::now_secs() as i64;
+    let new = NewWaiting {
+        target: &target,
+        msg_id: &arrival.msg_id,
+        sender: &arrival.sender,
+        trust: &arrival.trust,
+        lead: "",
+        block_id: &arrival.block_id,
+        action: &arrival.action,
+        asks_credential: arrival.asks_credential,
+        origin: &arrival.origin,
+        digest: &arrival.digest,
+    };
+    record(store, &Live(store), &new, &name, now);
 }
 
 /// A message that needs the person was delivered (`handler.rs`): what it declared and what its words ask are read here, once, and

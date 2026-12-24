@@ -102,7 +102,7 @@ helper rather than duplicating the predicate in the UI and the tests.
 
 The rendered transcript is the loaded slice of nodes the pane holds (the live feed keeps recent turns, and
 older history loads in pages). The jump works on those loaded nodes, never the DOM and never an unloaded
-history page. A message still sitting in the composer or the pending queue is not in the document and is not
+history page to find rows (going past the loaded ones is §4.6). A message still sitting in the composer or the pending queue is not in the document and is not
 a target until it commits as a `user_message`.
 
 ### 3.3 Keybindings, composer keys and terminal keys
@@ -141,7 +141,7 @@ a target until it commits as a `user_message`.
 - **Up (previous):**
   - no target -> the newest person message (index `n - 1`);
   - target `i > 0` -> target `i - 1` (the message before it);
-  - target `0` (the oldest loaded person message) -> stays there; no wrap.
+  - target `0` (the oldest loaded person message) -> looks further back (§4.6); no wrap.
 - **Down (next):**
   - no target -> scroll to the bottom and re-engage follow (a no-op when already following at the bottom);
   - target `i < n - 1` -> target `i + 1` (the message after it), landing at its top;
@@ -158,9 +158,30 @@ a target until it commits as a `user_message`.
 - The button (4.4) invokes the **Up** action: from no target it jumps to the newest person message, and
   repeated clicks step back like repeated Up. Down is available by keyboard and palette (no second button is
   required by this spec).
-- No person message in the loaded document: see the decisions in §5. Both keys produce no action; no
-  error, toast or modal appears. The default keybinding rows stay in the table and their command handler
+- No person message in the loaded document and nothing earlier to look in: see the decisions in §5. Both
+  keys produce no action; no error, toast or modal appears. The default keybinding rows stay in the table and their command handler
   does nothing without a target; the palette entries' `when` hides them until a person message exists.
+
+### 4.6 Past the oldest loaded message
+
+The button says **No earlier message** only when that is known. Until then, Up at the oldest loaded
+message looks further back, and the button stays enabled.
+
+- **In the live pane,** while the pane itself can page back, Up loads an older page and lands on the
+  message before the one marked. After a few pages with no message from the person, History takes over.
+- **Where the live view ends** (turns have rolled off it, or a gap row lies before the marked message), Up
+  opens Agent History as a tab of the same pane, at the message just before. Paging the live pane there
+  would skip what rolled off.
+- **With the whole current conversation loaded,** Up opens the newest archived conversation in History. With
+  none archived, there is nothing earlier and the button says so.
+- **In History,** Up goes on the same way: older pages, then each earlier archived conversation. One History
+  tab is reused.
+- **Going back:** the History tab of a pane has **Back to conversation**, and Down past the newest message
+  shown returns there when the tab was opened by Up.
+- A read that fails changes nothing; the next press tries again. A press that is already looking ignores
+  another one.
+- An **Earlier message** (a record written before messages were signed) is a stop like a message from the
+  person: it is how their older words are shown.
 
 ### 4.2 The scroll target and how it moves
 
@@ -341,9 +362,8 @@ The rest of the spec is the proposed default behaviour, awaiting approval:
 1. **Stepping:** Up starts at the person's newest message from the bottom, then goes earlier; Down goes
    forward and after the newest message jumps to the bottom and re-engages follow; no wrap; the cursor
    resets on a new person message, returning to the bottom, a rolled-off target, or a pane remount.
-2. **No person message yet:** hide the control; both keys and palette entries do nothing; no disabled
-   button and no message. It also applies when the loaded slice has no person message even though older
-   history exists, because the jump never waits to load older history.
+2. **No person message yet:** with nothing earlier to look in, hide the control; both keys and palette
+   entries do nothing. When older history may exist, the control shows and looks there (§4.6).
 3. **Short answer below the message:** scroll to the message's top and let the browser clamp at the true
    bottom; the message sits as high as possible with the answer below it, with no artificial blank space
    (consistent with the pane's bottom-tight invariant).
@@ -353,8 +373,8 @@ The rest of the spec is the proposed default behaviour, awaiting approval:
    pill, inside the zoomed transcript region, visible whenever the loaded document has a person message;
    it runs the previous action; label in tooltip and `aria-label`; no header button and no menu; it does
    not steal focus.
-6. **Scope of the search:** the loaded transcript document only (`shownDocument`), matching the search
-   scope; no older-history paging is triggered and no new store or RPC is added.
+6. **Scope of the walk:** the loaded transcript document first, then older history (§4.6). It uses the
+   existing paging, history and archive calls; no new store or RPC is added.
 
 ## 6. Build plan (one PR)
 
@@ -449,9 +469,8 @@ The rest of the spec is the proposed default behaviour, awaiting approval:
 - **New message from the person/device while reading:** the cursor resets to no target; the next Up
   targets the new newest message and the next Down ends at the bottom. The new row may be in the streaming
   tail while older rows are virtualised; the settler's tail path uses the DOM offset.
-- **Roll-off/history:** if the current target leaves the loaded document, reset to no target; never trigger
-  an older-history fetch from this action. The button is hidden when no person message is loaded, even if
-  older history exists; the palette hides the commands, and the keys are no-ops.
+- **Roll-off/history:** if the current target leaves the loaded document, reset to no target. Messages
+  that rolled off are reached through History (§4.6), never by paging the live pane across the hole.
 - **Text editing on macOS and multi-line drafts:** Option+Up/Down and Alt+Up/Down native text movement stay
   in the input except at an empty input or the first/last logical line with no selection. Logical lines
   (newlines) are used rather than visual wrap; a single-line draft is both first and last so the keys work

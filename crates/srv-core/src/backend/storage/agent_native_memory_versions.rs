@@ -70,6 +70,12 @@ use agentmux_common::time::now_ms;
 /// a dream's. A caller of a write (an agent's tool, the HTTP route, a window) cannot name one of them for its own write.
 pub const SRV_ONLY_SOURCES: [&str; 3] = ["dream", "revert", "external_fs_write"];
 
+/// The `source_detail` key of a version that undid one operation of a dream (or put the text before it back over an edit):
+/// the operation's id.
+pub const UNDONE_OP: &str = "undone_op";
+/// The `source_detail` key of a version written by the revert of a whole dream: the dream's id.
+pub const REVERTED_DREAM: &str = "reverted_dream";
+
 /// The `source` a write is recorded under when its caller named `claimed`: the label as given, except that one only srv
 /// assigns (`SRV_ONLY_SOURCES`, compared without case or surrounding space) is recorded as `agent_inferred`, the label of
 /// a write with no provenance.
@@ -312,14 +318,20 @@ impl Store {
         Ok(rows)
     }
 
-    /// The time of the newest version of any of `agent_id`'s files that was not written under `except_source`, `None` when
-    /// there is none. The Dreams schedule asks it with `"dream"`: a memory that changed since the last pass was changed by
-    /// someone other than a pass (or the undo of one), so a pass is not queued over its own output.
-    pub fn agent_native_memory_last_change_ms(&self, agent_id: &str, except_source: &str) -> Result<Option<i64>, StoreError> {
+    /// The time of the newest version of any of `agent_id`'s files that was written neither by a dream's pass nor by the undo
+    /// of one, `None` when there is none: when the memory last changed, as the Dreams schedule asks it, so a pass is not
+    /// queued over its own output. An undo is told by its `source_detail` (`UNDONE_OP`, `REVERTED_DREAM`), not by its
+    /// `source`: a person who puts an earlier version of a note back writes a `revert` too, and that is a change.
+    pub fn agent_native_memory_last_change_ms(&self, agent_id: &str) -> Result<Option<i64>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let at: Option<i64> = conn.query_row(
-            "SELECT MAX(created_at) FROM db_agent_native_memory_versions WHERE agent_id = ?1 AND source != ?2",
-            params![agent_id, except_source],
+            "SELECT MAX(created_at) FROM db_agent_native_memory_versions
+             WHERE agent_id = ?1 AND source != 'dream'
+               AND NOT CASE WHEN source IN ('revert', 'restore') AND json_valid(source_detail)
+                       THEN json_extract(source_detail, '$.' || ?2) IS NOT NULL
+                         OR json_extract(source_detail, '$.' || ?3) IS NOT NULL
+                       ELSE 0 END",
+            params![agent_id, UNDONE_OP, REVERTED_DREAM],
             |row| row.get(0),
         )?;
         Ok(at)
@@ -581,13 +593,35 @@ mod tests {
     #[test]
     fn the_last_change_is_the_newest_version_not_written_by_a_pass() {
         let store = shared_store();
-        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), None, "no memory, no change");
+        assert_eq!(store.agent_native_memory_last_change_ms("a1").unwrap(), None, "no memory, no change");
         store.agent_native_memory_version_insert("a1", "one.md", "x", "dream", "{}", "").unwrap();
-        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), None, "a pass's own write is no change");
+        assert_eq!(store.agent_native_memory_last_change_ms("a1").unwrap(), None, "a pass's own write is no change");
         let v = store.agent_native_memory_version_insert("a1", "two.md", "y", "agent_inferred", "{}", "").unwrap();
         store.agent_native_memory_version_insert("a1", "one.md", "z", "dream", "{}", "").unwrap();
         store.agent_native_memory_version_insert("a2", "one.md", "w", "agent_inferred", "{}", "").unwrap();
-        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), Some(v.created_at), "another agent's write is not this one's");
+        assert_eq!(store.agent_native_memory_last_change_ms("a1").unwrap(), Some(v.created_at), "another agent's write is not this one's");
+    }
+
+    #[test]
+    fn the_undo_of_a_pass_is_no_change_and_a_persons_own_revert_is() {
+        let store = shared_store();
+        for (source, detail) in [
+            ("revert", serde_json::json!({ UNDONE_OP: "o1", "dream_id": "d1" }).to_string()),
+            ("restore", serde_json::json!({ UNDONE_OP: "o1", "dream_id": "d1" }).to_string()),
+            ("revert", serde_json::json!({ REVERTED_DREAM: "d1" }).to_string()),
+        ] {
+            store.agent_native_memory_version_insert("a1", "one.md", &detail, source, &detail, "").unwrap();
+            assert_eq!(store.agent_native_memory_last_change_ms("a1").unwrap(), None, "{source} {detail}");
+        }
+        for (agent, source, detail) in [
+            ("p1", "revert", r#"{"reverted_to":"v1"}"#),
+            ("p2", "restore", "{}"),
+            ("p3", "revert", "not json"),
+            ("p4", "agent_inferred", r#"{"undone_op":"o1"}"#),
+        ] {
+            let v = store.agent_native_memory_version_insert(agent, "one.md", "x", source, detail, "").unwrap();
+            assert_eq!(store.agent_native_memory_last_change_ms(agent).unwrap(), Some(v.created_at), "{source} {detail}");
+        }
     }
 
     /// Record that `m0023` ran at `applied_at` (ISO-8601). The relabel

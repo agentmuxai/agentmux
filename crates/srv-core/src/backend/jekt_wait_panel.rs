@@ -5,9 +5,9 @@
 //! lead has it in hand, or has answered it, the pane says "waiting for your leader" and the person's card is not drawn for it; the card
 //! comes only with a Raise (the lead's, or the timer's).
 //!
-//! srv announces, per pane, which messages the card leaves alone, which were passed to the person (their card is drawn for those even when
-//! they came before this window opened), and how many still wait. A window that has not heard of a message draws
-//! the card as before, so the person is never left without it.
+//! srv announces, per pane, which messages the card leaves alone, which were passed to the person (their card is drawn for those, and
+//! only those, even when they came before this window opened), and how many still wait. A window that has not heard of a message asks
+//! and draws no card until srv names it.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -67,13 +67,15 @@ pub fn view(store: &Store, block_id: &str) -> JektWaitView {
 
 /// [`view`] as it stood at `now`.
 pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
+    let unrecorded = unrecorded_in(block_id, now);
     let rows = store.jekt_waiting_in_block(block_id).unwrap_or_default();
-    let waiting: Vec<_> = rows.iter().filter(|r| r.state == WaitState::Waiting).collect();
+    let waiting: Vec<_> = rows.iter().filter(|r| r.state == WaitState::Waiting && !unrecorded.contains(&r.msg_id)).collect();
     let lead = waiting
         .first()
         .map(|r| store.agent_def_get(&r.lead).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| r.lead.clone()))
         .unwrap_or_default();
-    let raised = store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default().into_iter().map(|r| r.msg_id).collect();
+    let mut raised: Vec<String> = store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default().into_iter().map(|r| r.msg_id).collect();
+    raised.extend(unrecorded.iter().filter(|id| !raised.contains(id)).cloned().collect::<Vec<_>>());
     let collided = store
         .jekt_waiting_collisions_in_block(block_id, now - RAISED_FOR_SECS)
         .unwrap_or_default()
@@ -82,6 +84,7 @@ pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
         .collect();
     let mut led = expected_in(block_id, now);
     led.extend(rows.iter().map(|r| r.msg_id.clone()).filter(|id| !led.contains(id)).collect::<Vec<_>>());
+    led.retain(|id| !unrecorded.contains(id));
     JektWaitView { block_id: block_id.to_string(), led, waiting: waiting.len() as u32, lead, raised, collided }
 }
 
@@ -93,6 +96,34 @@ fn expected_in(block_id: &str, now: i64) -> Vec<String> {
 
 /// (pane, message id, when it was expected), oldest first.
 static EXPECTED: Mutex<Vec<(String, String, i64)>> = Mutex::new(Vec::new());
+
+/// (pane, message id, when) of the messages passed to the person that the record does not name, oldest first.
+static UNRECORDED: Mutex<Vec<(String, String, i64)>> = Mutex::new(Vec::new());
+
+/// The most of them kept: the oldest goes first.
+const UNRECORDED_MAX: usize = 200;
+
+/// The message `msg_id` of the pane `block_id` is passed to the person although srv could not record it (the store would not take it, or
+/// the pane names no agent to record it for). A pane draws the person's card only for a message srv names, so it is named from memory,
+/// for as long as a recorded one would be, or until srv stops.
+pub fn name_unrecorded(store: &Store, block_id: &str, msg_id: &str) {
+    let now = agentmux_common::time::now_secs() as i64;
+    {
+        let mut list = UNRECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+        list.retain(|(b, m, at)| now - at < RAISED_FOR_SECS && !(b == block_id && m == msg_id));
+        if list.len() >= UNRECORDED_MAX {
+            list.remove(0);
+        }
+        list.push((block_id.to_string(), msg_id.to_string(), now));
+    }
+    announce(store, block_id);
+}
+
+/// The messages of the pane `block_id` named from memory as they stand at `now`, newest first.
+fn unrecorded_in(block_id: &str, now: i64) -> Vec<String> {
+    let list = UNRECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+    list.iter().rev().filter(|(b, _, at)| b == block_id && now - at < RAISED_FOR_SECS).map(|(_, m, _)| m.clone()).collect()
+}
 
 /// A message srv is about to deliver to a pane, and will record as waiting for the agent's lead once it is there. While this is held the
 /// pane's view counts the message among those the lead has, so a card is not drawn for it in the gap between the message becoming visible
@@ -146,14 +177,26 @@ pub fn snapshot(store: &Store, block_id: &str) -> Vec<JektWaitView> {
         return vec![view(store, block_id)];
     }
     let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
-    store.jekt_waiting_open_blocks(since).unwrap_or_default().iter().map(|b| view(store, b)).collect()
+    let mut blocks = store.jekt_waiting_open_blocks(since).unwrap_or_default();
+    for (block, _, _) in UNRECORDED.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        if !blocks.contains(block) {
+            blocks.push(block.clone());
+        }
+    }
+    blocks.iter().map(|b| view(store, b)).collect()
 }
 
 /// The person put away the cards of these messages of the pane `block_id`: srv stops naming them as passed to the person, in every window,
 /// and in a window that opens later. Only a message that was passed to them, in that pane.
 pub fn seen(store: &Store, block_id: &str, msg_ids: &[String]) {
     let now = agentmux_common::time::now_secs() as i64;
-    if store.jekt_waiting_seen(block_id, msg_ids, now).unwrap_or(0) > 0 {
+    let forgotten = {
+        let mut list = UNRECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = list.len();
+        list.retain(|(b, m, _)| !(b == block_id && msg_ids.contains(m)));
+        before != list.len()
+    };
+    if store.jekt_waiting_seen(block_id, msg_ids, now).unwrap_or(0) > 0 || forgotten {
         announce(store, block_id);
     }
 }

@@ -8,7 +8,9 @@
 //!
 //! The id table keeps only the id. The event's data is kept apart, per run, in `db_job_event_inputs`, for as long as
 //! the run may still need it: while it waits out a delay or its turn, and across a retry. The run's end (or [`KEEP_MS`])
-//! lets it go. A job forgets an id after [`KEEP_MS`]: a source that repeats an id after that is a new event.
+//! lets it go. A job forgets an id after [`KEEP_MS`]: a source that repeats an id after that is a new event. A poll job's
+//! ids ([`POLL_PREFIX`]) are its memory of a list, so only the job's own look forgets them ([`Store::job_poll_looked`]): it
+//! knows what is still there, also after a stop longer than that.
 
 use rusqlite::{params, OptionalExtension};
 
@@ -45,6 +47,16 @@ pub const KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 /// further for its turn, so its input outlives the id by that week.
 pub const INPUT_KEEP_MS: i64 = 2 * KEEP_MS;
 
+/// What the id of a poll job's item, and of its first look, starts with.
+pub const POLL_PREFIX: &str = "poll:";
+
+/// The ids of one poll job neither heard nor seen again since a time.
+const FORGET_POLL_IDS: &str =
+    "DELETE FROM db_job_trigger_events WHERE job_id = ?1 AND substr(event_id, 1, length(?2)) = ?2 AND MAX(at_ms, seen_ms) < ?3";
+
+/// Moves an event's last look forward, never back.
+const TOUCH: &str = "UPDATE db_job_trigger_events SET seen_ms = ?3 WHERE job_id = ?1 AND event_id = ?2 AND MAX(at_ms, seen_ms) < ?3";
+
 impl Store {
     /// Record that `job_id` heard of `event_id` now, for run `run_id`. `Ok(true)` the first time, `Ok(false)` when it
     /// already had: another delivery of the same event, here or in another instance.
@@ -80,17 +92,47 @@ impl Store {
     /// again toward the hourly limit. `Ok(true)` when it moved.
     pub fn job_event_touch(&self, job_id: &str, event_id: &str, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let n = conn.execute(
-            "UPDATE db_job_trigger_events SET seen_ms = ?3 WHERE job_id = ?1 AND event_id = ?2 AND MAX(at_ms, seen_ms) < ?3",
-            params![job_id, event_id, now_ms],
-        )?;
+        let n = conn.execute(TOUCH, params![job_id, event_id, now_ms])?;
         Ok(n > 0)
     }
 
-    /// Forget the ids neither heard nor seen again since `before_ms`. How many went.
+    /// Poll job `job_id` looked at `now_ms` and `event_ids` are still there: each is seen again ([`Self::job_event_touch`];
+    /// one it never heard of is left out), and then its ids not seen for [`KEEP_MS`] are forgotten. One transaction, so
+    /// nothing is forgotten that this look found.
+    pub fn job_poll_looked(&self, job_id: &str, event_ids: &[String], now_ms: i64) -> Result<(), StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        for event_id in event_ids {
+            tx.execute(TOUCH, params![job_id, event_id, now_ms])?;
+        }
+        tx.execute(FORGET_POLL_IDS, params![job_id, POLL_PREFIX, now_ms - KEEP_MS])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forget every job's ids neither heard nor seen again since `before_ms`, but not a poll job's. How many went.
     pub fn job_events_forget_before(&self, before_ms: i64) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute("DELETE FROM db_job_trigger_events WHERE MAX(at_ms, seen_ms) < ?1", params![before_ms])?)
+        Ok(conn.execute(
+            "DELETE FROM db_job_trigger_events WHERE MAX(at_ms, seen_ms) < ?1 AND substr(event_id, 1, length(?2)) != ?2",
+            params![before_ms, POLL_PREFIX],
+        )?)
+    }
+
+    /// The jobs with a poll id neither heard nor seen again since `before_ms`.
+    pub fn job_polls_unseen_since(&self, before_ms: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT job_id FROM db_job_trigger_events WHERE MAX(at_ms, seen_ms) < ?1 AND substr(event_id, 1, length(?2)) = ?2",
+        )?;
+        let ids = stmt.query_map(params![before_ms, POLL_PREFIX], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Forget the poll ids of `job_id`, a job that is gone, neither heard nor seen again since `before_ms`. How many went.
+    pub fn job_poll_forget_before(&self, job_id: &str, before_ms: i64) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(FORGET_POLL_IDS, params![job_id, POLL_PREFIX, before_ms])?)
     }
 
     /// Let go of the inputs kept before `before_ms` (event time). How many went. A run still waiting that long after
@@ -254,6 +296,23 @@ mod tests {
         assert_eq!(s.job_events_forget_before(250).unwrap(), 2);
         assert_eq!(s.job_events_since("job-a", 0).unwrap(), 1);
         assert!(s.job_event_claim("job-a", "e0", "r", 400).unwrap(), "a forgotten id is a new event");
+    }
+
+    #[test]
+    fn a_poll_jobs_ids_go_by_its_own_look_and_not_by_the_general_sweep() {
+        let s = store();
+        let late = 2 * KEEP_MS;
+        for (job, id) in [("job-a", "poll:tasks:1"), ("job-a", "poll:tasks:2"), ("job-a", "e1"), ("job-b", "poll:tasks:1")] {
+            assert!(s.job_event_claim(job, id, "", 100).unwrap());
+        }
+        assert_eq!(s.job_events_forget_before(late).unwrap(), 1, "only the id that is not a poll's");
+        assert_eq!(s.job_polls_unseen_since(late).unwrap().len(), 2);
+
+        s.job_poll_looked("job-a", &["poll:tasks:1".to_string()], late).unwrap();
+        assert!(!s.job_event_claim("job-a", "poll:tasks:1", "", late).unwrap(), "still on the list: still known");
+        assert!(s.job_event_claim("job-a", "poll:tasks:2", "", late).unwrap(), "gone from the list for longer than ids are kept");
+        assert_eq!(s.job_polls_unseen_since(late).unwrap(), ["job-b"], "another job's ids are left to that job");
+        assert_eq!(s.job_poll_forget_before("job-b", late).unwrap(), 1);
     }
 
     #[test]

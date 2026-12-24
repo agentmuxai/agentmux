@@ -10,10 +10,64 @@
 //! one place and `firewall.rs` stays under the file-size ratchet.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
-use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Snapshot};
+use agentmux_common::lan_firewall_rules::CONFIGURE_FLAG;
+
+use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Proto, Snapshot};
+
+/// The watcher's last verdict on this computer, for a reader with no status bar (App health).
+static VERDICT: std::sync::RwLock<Option<FirewallStatus>> = std::sync::RwLock::new(None);
+
+/// `None`: the LAN setting is off.
+pub(crate) fn note_verdict(status: Option<FirewallStatus>) {
+    if let Ok(mut verdict) = VERDICT.write() {
+        *verdict = status;
+    }
+}
+
+/// App health's `lan_firewall` entry. `None` where there is no verdict: another system than Windows, or LAN off.
+pub fn health_entry() -> Option<serde_json::Value> {
+    let status = VERDICT.read().ok().and_then(|v| *v)?;
+    let helper = std::env::current_exe().ok().and_then(|exe| super::firewall_setup::helper_exe(&exe));
+    let program = step_program(helper.as_deref(), std::env::var_os("PATH").as_deref());
+    Some(entry_for(status, &program, super::firewall_setup::server_ports()))
+}
+
+/// How the step names the helper, so that it can be pasted into Command Prompt or PowerShell: `agentmux` where that name on
+/// `path_var` is this very program, else its path. A path that needs quotes goes through `cmd /c call`, since PowerShell
+/// refuses a command that starts with a quoted string.
+fn step_program(helper: Option<&Path>, path_var: Option<&OsStr>) -> String {
+    let Some(helper) = helper else { return "agentmux.exe".to_string() };
+    let named = path_var.and_then(|v| {
+        std::env::split_paths(v).find_map(|dir| ["agentmux.exe", "agentmux.cmd", "agentmux.bat", "agentmux.ps1"].iter().map(|n| dir.join(n)).find(|p| p.is_file()))
+    });
+    if named.and_then(|p| p.canonicalize().ok()).is_some_and(|p| helper.canonicalize().is_ok_and(|h| h == p)) {
+        return "agentmux".to_string();
+    }
+    let path = helper.display().to_string();
+    if path.chars().all(|c| c.is_alphanumeric() || "\\/:._-~".contains(c)) {
+        path
+    } else {
+        format!("cmd /c call \"{path}\"")
+    }
+}
+
+/// The verdict and, when the setup can fix it, the one step that does, for someone at the computer.
+fn entry_for(status: FirewallStatus, program: &str, server_ports: &[u16]) -> serde_json::Value {
+    let mut entry = serde_json::json!({ "status": status.wire() });
+    if matches!(status, FirewallStatus::NeedsSetup | FirewallStatus::Blocked) {
+        let ports = super::firewall_setup::port_args(server_ports).join(" ");
+        let ports = if ports.is_empty() { ports } else { format!(" {ports}") };
+        entry["admin_step"] = format!(
+            "Other computers cannot reach this one. Run this once on it and allow the administrator prompt; the state here can take up to 30 seconds to change afterwards: {program} {CONFIGURE_FLAG}{ports}"
+        )
+        .into();
+    }
+    entry
+}
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -122,9 +176,30 @@ pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: 
     }
 }
 
-/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict.
+/// Whether an allow rule already lets `exe` take TCP and UDP on this address: for each protocol, at least one of the
+/// ports the LAN uses is covered. That is not proof for every port (a hand-made rule for only some of them passes,
+/// and Windows could still ask for the others); AgentMux's own rules name them all. Without any, the first socket bound at a new program path opens "Windows Security
+/// Alert", which adds Block rules for the path until someone answers it. A headless server has nobody to, and a
+/// Block then beats every Allow (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2).
+fn binds_without_a_prompt(snapshot: &Snapshot, exe: &str, needs: &[Need], adapter: &Adapter, ip: Ipv4Addr) -> bool {
+    let Some(category) = adapter.category else {
+        return false;
+    };
+    let settings = snapshot.profiles.get(category);
+    [Proto::Tcp, Proto::Udp].iter().all(|&proto| {
+        needs
+            .iter()
+            .filter(|n| n.proto == proto)
+            .any(|&n| coverage_with(&snapshot.rules, exe, &[n], category, settings, &[ip]) == Coverage::Covered)
+    })
+}
+
+/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict: those of the saved
+/// set that Windows would let `exe` take without asking.
 pub(crate) fn bind_after_read(
     snapshot: &Snapshot,
+    exe: &str,
+    needs: &[Need],
     status: FirewallStatus,
     path: &Path,
     last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
@@ -138,7 +213,14 @@ pub(crate) fn bind_after_read(
             *last_good = Some((seed, now_ms));
         }
     }
-    fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS)
+    let mut addresses = fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS);
+    addresses.retain(|&ip| {
+        snapshot
+            .adapters
+            .iter()
+            .any(|a| a.ipv4.contains(&ip) && binds_without_a_prompt(snapshot, exe, needs, a, ip))
+    });
+    addresses
 }
 
 /// A proven set refreshes the in-memory stamp on every read; it is written when it changes or hourly.
@@ -211,6 +293,7 @@ pub fn fallback_addresses(
 
 #[cfg(test)]
 mod tests {
+    use super::super::firewall::{lan_needs, report, FwRule, LocalScope, PortSpec, Remote, PROFILE_PRIVATE};
     use super::*;
 
     fn adapter(ip: &str, category: Category) -> super::super::firewall::Adapter {
@@ -292,5 +375,131 @@ mod tests {
             fallback_addresses(Some(&good), &unknown, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
             "a failed category lookup may be Public"
         );
+    }
+
+    fn allow(program: Option<&str>, proto: Proto, ports: &str) -> FwRule {
+        FwRule {
+            name: "test-rule".into(),
+            enabled: true,
+            inbound: true,
+            allow: true,
+            profiles: PROFILE_PRIVATE,
+            program: program.map(str::to_string),
+            proto,
+            local_ports: PortSpec::parse(ports),
+            remote: Remote::Any,
+            local_addresses: LocalScope::Any,
+            interface_scoped: false,
+            restricted: false,
+        }
+    }
+
+    /// A new version is a new program path. Binding there with no rule for it opens Windows' Security Alert, which
+    /// adds Block rules for the path (seen on a headless upgrade: the LAN then stayed off).
+    #[test]
+    fn behind_needs_setup_nothing_is_bound_where_windows_would_ask() {
+        const EXE: &str = r"C:\AgentMux\0.60.91\bin\agentmux-srv.exe";
+        const OLD_EXE: &str = r"C:\AgentMux\0.60.90\bin\agentmux-srv.exe";
+        let needs = lan_needs(29700, 29701, None);
+        let bind = |rules: Vec<FwRule>| {
+            let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+            let mut good = Some((set(&["203.0.113.5"]), 1_000));
+            bind_after_read(&snapshot, EXE, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000)
+        };
+        assert!(bind(vec![]).is_empty(), "no rule at all");
+        assert!(bind(vec![allow(Some(OLD_EXE), Proto::Any, "*")]).is_empty(), "the old version's rule says nothing of this path");
+        assert!(bind(vec![allow(None, Proto::Tcp, "29700-29799")]).is_empty(), "the UDP socket would still ask");
+        let port_rules = vec![allow(None, Proto::Tcp, "29700-29799"), allow(None, Proto::Udp, "5353,29700,47891")];
+        assert_eq!(bind(port_rules), set(&["203.0.113.5"]), "the port rules hold at any path");
+        assert_eq!(bind(vec![allow(Some(EXE), Proto::Any, "*")]), set(&["203.0.113.5"]), "so does a rule for this one");
+    }
+
+    const PROGRAM: &str = r"C:\AgentMux\0.60.91\bin\agentmux-srv.exe";
+
+    /// Bound both ways: by a fresh verdict, and by the fallback behind `NeedsSetup`.
+    fn binds_as_before(rules: Vec<FwRule>) {
+        let needs = lan_needs(29700, 29701, None);
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+        assert_eq!(covered_addresses(&snapshot, PROGRAM, &needs), set(&["203.0.113.5"]));
+        let mut good = Some((set(&["203.0.113.5"]), 1_000));
+        let kept = bind_after_read(&snapshot, PROGRAM, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000);
+        assert_eq!(kept, set(&["203.0.113.5"]));
+    }
+
+    #[test]
+    fn a_host_with_the_two_port_rules_binds_as_before() {
+        binds_as_before(vec![allow(None, Proto::Tcp, "29700-29799"), allow(None, Proto::Udp, "5353,29700,47891")]);
+    }
+
+    /// What "Allow access" on Windows' dialog leaves: rules naming this very program.
+    #[test]
+    fn a_program_the_person_allowed_binds_as_before() {
+        binds_as_before(vec![allow(Some(PROGRAM), Proto::Tcp, "*"), allow(Some(PROGRAM), Proto::Udp, "*")]);
+    }
+
+    /// The limit of the check, held here so that a change to it is a choice.
+    #[test]
+    fn a_hand_made_rule_for_one_port_of_each_protocol_passes() {
+        let rules = vec![allow(None, Proto::Tcp, "29700"), allow(None, Proto::Udp, "5353")];
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+        let mut good = Some((set(&["203.0.113.5"]), 1_000));
+        let needs = lan_needs(29700, 29701, None);
+        let kept = bind_after_read(&snapshot, PROGRAM, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000);
+        assert_eq!(kept, set(&["203.0.113.5"]));
+    }
+
+    #[test]
+    fn app_health_names_the_one_admin_step() {
+        let said = entry_for(FirewallStatus::NeedsSetup, "agentmux", &[]);
+        assert_eq!(said["status"], "needs-setup");
+        let step = said["admin_step"].as_str().unwrap();
+        assert!(step.ends_with(": agentmux --configure-lan-firewall"), "{step}");
+        assert!(step.contains("up to 30 seconds"), "{step}");
+        assert!(entry_for(FirewallStatus::Ok, "agentmux", &[]).get("admin_step").is_none());
+        let headless = entry_for(FirewallStatus::Blocked, "agentmux", &[7380, 7381]);
+        assert!(headless["admin_step"].as_str().unwrap().ends_with("agentmux --configure-lan-firewall --lan-tcp-ports 7380,7381"), "{headless}");
+    }
+
+    #[test]
+    fn the_step_names_the_helper_so_that_either_shell_runs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("agentmux.exe");
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(step_program(Some(&helper), Some(dir.path().as_os_str())), "agentmux");
+        // Not on PATH, or another program of that name is: its path.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("agentmux.exe"), b"").unwrap();
+        for path_var in [None, Some(other.path().as_os_str())] {
+            assert!(step_program(Some(&helper), path_var).contains(&helper.display().to_string()));
+        }
+        assert_eq!(step_program(Some(Path::new(r"C:\AgentMux\bin\agentmux.exe")), None), r"C:\AgentMux\bin\agentmux.exe");
+        // Never a command that starts with a quote, which PowerShell reads as a string.
+        assert_eq!(step_program(Some(Path::new(r"C:\Program Files\AgentMux\agentmux.exe")), None), r#"cmd /c call "C:\Program Files\AgentMux\agentmux.exe""#);
+        assert_eq!(step_program(None, None), "agentmux.exe");
+    }
+
+    /// The rules the admin step leaves on a computer that had none, read as the firewall check reads them.
+    fn rules_after_the_step(server_ports: &[u16]) -> Vec<FwRule> {
+        use agentmux_common::lan_firewall_rules::{plan_for, Mode, Op, PROTO_TCP};
+        plan_for(Mode::Configure, &[], server_ports)
+            .into_iter()
+            .filter_map(|op| match op {
+                Op::Add(spec) => Some(FwRule { remote: Remote::LocalSubnet, ..allow(None, if spec.protocol == PROTO_TCP { Proto::Tcp } else { Proto::Udp }, &spec.local_ports) }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// AgentMux Headless serves on 7380 and 7381, outside the desktop's range.
+    #[test]
+    fn after_the_admin_step_a_headless_server_is_ok_and_binds() {
+        let needs = lan_needs(7380, 7381, None);
+        let after = |server_ports: &[u16]| Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules: rules_after_the_step(server_ports), ..Default::default() };
+        let without = after(&[]);
+        assert_eq!(report(&without, PROGRAM, &needs).status, FirewallStatus::NeedsSetup, "the range alone does not reach it");
+        assert!(covered_addresses(&without, PROGRAM, &needs).is_empty());
+        let with = after(&[7380, 7381]);
+        assert_eq!(report(&with, PROGRAM, &needs).status, FirewallStatus::Ok);
+        assert_eq!(covered_addresses(&with, PROGRAM, &needs), set(&["203.0.113.5"]));
     }
 }

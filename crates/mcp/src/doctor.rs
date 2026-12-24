@@ -150,7 +150,7 @@ fn resolve_config_path(workdir: &Path, configured: Option<&Path>, in_container: 
         }
     }
     let expanded = agentmux_common::mcp_config_path::expand_home(workdir);
-    agentmux_common::mcp_config_path::config_path_for(&expanded)
+    agentmux_common::mcp_config_path::config_path_for(&expanded, "")
 }
 
 /// Whether doctor may start a command read from `config` (its `agentmux` entry, and the shell prefix it is

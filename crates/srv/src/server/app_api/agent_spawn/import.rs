@@ -16,6 +16,8 @@
 
 use std::path::PathBuf;
 
+use crate::registry::RetiredMark;
+
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
@@ -27,6 +29,7 @@ use crate::backend::storage::agent_cli_source::AgentCliSource;
 
 pub(crate) mod moved;
 mod origin;
+mod restore;
 pub(crate) mod runtime;
 
 use origin::Origin;
@@ -87,6 +90,8 @@ struct Plan {
     container: bool,
     /// Which copy of its harness's CLI the agent runs here: the computer's own only where this computer can honour it.
     cli_source: AgentCliSource,
+    /// The agent comes back under its own id from the record its deletion kept ([`restore`]): that record is brought back first.
+    restores: bool,
 }
 
 /// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
@@ -97,9 +102,10 @@ fn origin_line(plan: &Plan, loaded: &Loaded) -> String {
 
 async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>, req: ImportAgentRequest) -> Result<serde_json::Value, SpawnError> {
     let leader = leader_of(state, caller, &req.auth)?;
-    let mode = match req.mode.as_deref().map(str::trim) {
-        None | Some("") | Some("move") => Mode::Move,
-        Some("copy") => Mode::Copy,
+    let asked = match req.mode.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some("move") => Some(Mode::Move),
+        Some("copy") => Some(Mode::Copy),
         Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?}: move (the same agent arrives, keeping its id) or copy (a new agent with a new id)"))),
     };
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&leader.def.working_directory, &leader.def.name));
@@ -116,7 +122,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
-        let plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
+        let (mut plan, how) = plan_import(&st, &loaded, asked, name.as_deref(), &at)?;
+        plan.warnings.extend(how);
         Ok((loaded, plan))
     })
     .await
@@ -148,7 +155,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let st = state.clone();
     let path = file;
     let name = plan.name.clone();
-    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan))
+    let by = leader.def.slug.clone();
+    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan, &by))
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
     match outcome {
@@ -182,8 +190,51 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
 }
 
+/// Said when a file that is not a hand-over is imported without a mode.
+const COPY_BY_DEFAULT: &str = "the file does not say the agent was stopped where it was written, so the agent there may still be running: this is a new agent with an id of its own. If the original was stopped on purpose for a move (a hand-over written by an older build carries no mark), import the file again with mode move; mode move is also for when the original is gone or is meant to be replaced";
+/// Said when a file that is not a hand-over is imported as the same agent because it was asked for.
+const MOVE_OF_A_COPY: &str = "the file does not say the agent was stopped where it was written: if it still runs there, two computers now run one agent";
+/// Said when this computer's own file brings its agent back under its id.
+const RESTORED_HERE: &str = "this computer wrote the file, the agent is not here any more and this computer has no record of moving it away, so it comes back under its own id; mode copy makes a new agent of it instead";
+
+/// The plan of an import and the lines that say how its mode was chosen. A mode that was asked for is used. With none, a file a
+/// hand-over wrote is the same agent arriving; a file this computer wrote for an agent that is gone from it is the same agent
+/// restored; any other file is a new agent, since the agent it holds may still be running where it was made.
+fn plan_import(state: &AppState, loaded: &Loaded, asked: Option<Mode>, name: Option<&str>, at: &Where) -> Result<(Plan, Vec<String>), SpawnError> {
+    let marked = loaded.manifest.was_handed_over();
+    let restores = asked.is_none() && !marked && {
+        let def = &loaded.parsed.definition;
+        let id_free = state.mstore.agent_def_get(&def.uid).ok().flatten().is_none();
+        restore::keeps_its_id(&origin::of(state, &loaded.signature), id_free, &restore::kept_record(state, &def.uid))
+    };
+    let mode = asked.unwrap_or(if marked || restores { Mode::Move } else { Mode::Copy });
+    let mut plan = make_plan(state, loaded, mode, name, at)?;
+    // A restore the plan refuses (the id's history is still held here) is a copy, with the way to ask for the move named.
+    if restores && !plan.blockers.is_empty() {
+        let copy = make_plan(state, loaded, Mode::Copy, name, at)?;
+        return Ok((copy, vec![COPY_BY_DEFAULT.to_string()]));
+    }
+    plan.restores = restores;
+    let how = match (asked, mode, marked, restores) {
+        (None, Mode::Copy, _, _) => vec![COPY_BY_DEFAULT.to_string()],
+        (None, Mode::Move, false, true) => vec![RESTORED_HERE.to_string()],
+        (_, Mode::Move, false, false) => vec![MOVE_OF_A_COPY.to_string()],
+        _ => Vec::new(),
+    };
+    Ok((plan, how))
+}
+
 fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {
     make_plan_on(state, loaded, mode, asked_name, at, crate::backend::omarchy::Roots::here().is_omarchy())
+}
+
+/// Why a move, which keeps the agent's ids, can't arrive under them: the uid is taken here, or the slug reads as the person
+/// or as AgentMux.
+fn kept_id_blockers(state: &AppState, uid: &str, slug: &str) -> Vec<String> {
+    let taken = state.mstore.agent_def_get(uid).ok().flatten().is_some();
+    let taken = taken.then(|| format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
+    let reserved = crate::backend::reserved_names::check_all(&[slug]).err().map(|e| format!("{e}; import it as a copy (mode copy) to give it a new id"));
+    taken.into_iter().chain(reserved).collect()
 }
 
 /// [`make_plan`] for a computer that is, or is not, Omarchy.
@@ -209,8 +260,8 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
     } else if !crate::server::agent_handlers::name_available(&state.mstore, &name) {
         blockers.push(format!("an agent here already goes by {name:?}; give the agent another name with name"));
     }
-    if mode == Mode::Move && state.mstore.agent_def_get(&uid).ok().flatten().is_some() {
-        blockers.push(format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
+    if mode == Mode::Move {
+        blockers.extend(kept_id_blockers(state, &uid, &definition.slug));
     }
     blockers.extend(at.blockers(&definition.harness));
     let was_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type).is_container();
@@ -284,7 +335,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source, restores: false })
 }
 
 /// What `apply` made beyond the plan.
@@ -311,6 +362,56 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
     if state.mstore.agent_def_get(&plan.uid).ok().flatten().is_some() {
         return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
     }
+    recheck_restore(state, &plan.uid, plan.restores).map_err(fail)
+}
+
+/// A restore was allowed by the record its deletion kept; it is looked at again, since a mark may have been put on it since.
+fn recheck_restore(state: &AppState, uid: &str, restores: bool) -> Result<(), String> {
+    if restores && !restore::kept_record_allows(&restore::kept_record(state, uid)) {
+        return Err(format!("the record kept for {uid} changed while this waited, and it no longer allows it to come back under its id; nothing was made. Import the file again"));
+    }
+    Ok(())
+}
+
+/// Makes the agent. One that keeps its id may have been deleted here: its shared record is still where the deletion put it, and
+/// a write skips such an id, so it is brought back first, without the mark it may carry (the start gate refuses an agent that
+/// has one). A restore, with no mode asked for, only ever clears a retire mark (`recheck_restore`); a move was asked for by
+/// name, or is a hand-over the person accepted, and clears whichever there is. Both are put back if the agent could not be
+/// made. `kept_id_by` is who imports an agent that keeps its id; `None` makes a copy under an id of its own.
+fn insert_agent(state: &AppState, uid: &str, restores: bool, kept_id_by: Option<&str>, def: &mut AgentDefinition) -> Result<(), String> {
+    if restores {
+        // Looked at once more with the record that is brought back.
+        recheck_restore(state, uid, true)?;
+    }
+    // A kept record that cannot be read stays where it is.
+    let kept = match state.mstore.agent_retired_mark_get(uid) {
+        Ok(kept) if kept_id_by.is_some() && kept != RetiredMark::Absent => Some(kept),
+        _ => None,
+    };
+    if let Some(kept) = &kept {
+        state.mstore.agent_retired_restore(uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
+        if matches!(kept, RetiredMark::Marked(_)) {
+            if let Err(e) = state.mstore.agent_handover_set(uid, None) {
+                let _ = state.mstore.agent_retired_keep_again(uid);
+                return Err(format!("the agent's retire mark could not be cleared: {e}"));
+            }
+        }
+    }
+    state.mstore.agent_def_insert(def).map_err(|e| {
+        if let Some(kept) = &kept {
+            if let RetiredMark::Marked(mark) = kept {
+                let _ = state.mstore.agent_handover_set(uid, Some(mark));
+            }
+            let _ = state.mstore.agent_retired_keep_again(uid);
+        }
+        format!("the agent could not be made: {e}")
+    })?;
+    // A retirement has a row of its own too, which the lists and the scheduler read. It changes only a retired one.
+    if let Some(by) = kept_id_by {
+        if let Err(e) = state.id_store.retirement_restored(uid, by, agentmux_common::time::now_ms()) {
+            tracing::warn!(agent = uid, error = %e, "import: the retirement could not be marked restored; Restore in My Agents does the same");
+        }
+    }
     Ok(())
 }
 
@@ -336,7 +437,7 @@ fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, read
 }
 
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
-fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
+fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, by: &str) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
     let file = std::fs::File::open(path).map_err(|e| fail(format!("cannot open the file again: {e}")))?;
     let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| fail(e.to_string()))?;
@@ -404,9 +505,9 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
 
     // The agent is made last: it is only then in My Agents.
     let mut def = definition_of(&plan);
-    if let Err(e) = state.mstore.agent_def_insert(&mut def) {
+    if let Err(e) = insert_agent(state, &plan.uid, plan.restores, matches!(plan.mode, Mode::Move).then_some(by), &mut def) {
         undo(&zones, &extra.memory_placed);
-        return Err(fail(format!("the agent could not be made: {e}")));
+        return Err(fail(e));
     }
     extra.slug = def.slug.clone();
     // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
@@ -541,3 +642,6 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
 #[cfg(test)]
 #[path = "import/cli_source_tests.rs"]
 mod cli_source_tests;
+#[cfg(test)]
+#[path = "import/reserved_id_tests.rs"]
+mod reserved_id_tests;

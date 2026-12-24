@@ -245,6 +245,11 @@ pub(crate) fn pane_on_route(meta: &crate::backend::obj::MetaMapType) -> bool {
     meta.get(BLOCK_META_KEY).is_some_and(|v| !v.is_null())
 }
 
+/// Whether `env` sends a Claude process's calls through the gateway: on a model route, or on an API key.
+pub(crate) fn through_the_gateway(env: &HashMap<String, String>) -> bool {
+    env.get("ANTHROPIC_BASE_URL").is_some_and(|url| url.contains(PATH_PREFIX))
+}
+
 /// Keeps the pane's `agent:route_model` as the launch has it. The next block update the start sends carries it.
 fn publish_to_block(mstore: &Store, block_id: &str, shown: Option<(&Route, &Model)>) {
     let mut update = crate::backend::obj::MetaMapType::new();
@@ -320,6 +325,15 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_route_and_an_api_key_go_through_the_gateway_and_a_plan_does_not() {
+        let key: HashMap<_, _> = env_for_key_route("t", "http://127.0.0.1:4000/").into_iter().collect();
+        assert!(through_the_gateway(&key));
+        let at = |url: &str| HashMap::from([("ANTHROPIC_BASE_URL".to_string(), url.to_string())]);
+        assert!(through_the_gateway(&at(&format!("http://127.0.0.1:4000{PATH_PREFIX}openrouter"))));
+        assert!(!through_the_gateway(&at("https://api.anthropic.com")) && !through_the_gateway(&HashMap::new()));
+    }
 
     #[test]
     fn pi_lists_the_routes_model_under_the_routes_provider_and_no_other_harness_needs_a_switch() {

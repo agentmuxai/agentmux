@@ -24,6 +24,7 @@ mod resume_gate;
 mod cli_native;
 mod turn_ledger;
 mod login_failure;
+mod killed_mid_turn;
 mod system_notes;
 mod message_origin;
 mod device_send;

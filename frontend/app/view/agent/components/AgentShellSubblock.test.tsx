@@ -145,7 +145,7 @@ vi.mock("@/util/clipboard", () => ({
     readText: vi.fn(() => Promise.resolve("pasted text")),
     writeText: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("@/app/store/ws", () => ({ sendWSCommand: vi.fn() }));
+vi.mock("@/app/store/ws", () => ({ sendWSCommand: vi.fn(), addWSReconnectHandler: vi.fn() }));
 
 vi.mock("@/app/store/global", async () => {
     const { createSignal: realCreateSignal } = await import("solid-js");

@@ -5,7 +5,7 @@
 //! (docs/specs/SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md §3.2). The file is read here, inside srv, with no
 //! window: a picture with QR codes, a text file of `otpauth://` links, an Aegis or 2FAS backup as plain JSON. The agent never
 //! gives or is given a key; the answer lists each account's issuer, name and what happened. Nobody is asked: the pace and the
-//! history line (the agent and its reason) are the record. A file whose accounts are all in is deleted. A picture is decoded off
+//! history line (the agent and its reason) are the record. A file is deleted only when every code in it is saved. A picture is decoded off
 //! the async workers with a time cap, so a picture that makes the decoder slow can't hold a handler.
 
 use std::collections::HashMap;
@@ -34,8 +34,8 @@ const READ_CAP: Duration = Duration::from_secs(15);
 const FILE_KEPT_MS: i64 = 20 * 60 * 1000;
 
 /// What is remembered of a file whose accounts a token holds, so the call that places the last of them can delete it: when,
-/// the path, and whether an account of the file was refused or a duplicate (it still needs the file, whatever the token does).
-type Kept = (i64, PathBuf, bool);
+/// the path, and the accounts of the file that were not saved (it still needs the file, whatever the token does).
+type Kept = (i64, PathBuf, Vec<String>);
 
 static FILES: LazyLock<Mutex<HashMap<String, Kept>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -165,33 +165,33 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
         publish(state);
     }
     // A call that places accounts a token holds deletes the file those accounts came from, when it places the last of them.
-    let (path, needed_before) = match path {
-        Some(path) => (Some(path), false),
-        None => match token_in.as_ref().and_then(|t| files().get(t).map(|(_, p, needed)| (p.clone(), *needed))) {
-            Some((path, needed)) => (Some(path), needed),
-            None => (None, false),
+    let (path, mut not_saved) = match path {
+        Some(path) => (Some(path), Vec::new()),
+        None => match token_in.as_ref().and_then(|t| files().get(t).map(|(_, p, before)| (p.clone(), before.clone()))) {
+            Some((path, before)) => (Some(path), before),
+            None => (None, Vec::new()),
         },
     };
-    let needed = needed_before || outcome.items.iter().any(|i| matches!(i.outcome, "refused" | "duplicate"));
-    let deleted = match path.clone().filter(|_| outcome.file_is_spent() && !needed_before) {
+    not_saved.extend(outcome.not_saved());
+    let deleted = match path.clone().filter(|_| outcome.file_is_spent() && not_saved.is_empty()) {
         Some(path) => tokio::task::spawn_blocking(move || std::fs::remove_file(path).is_ok()).await.unwrap_or(false),
         None => false,
     };
-    remember_file(token_in.as_deref(), outcome.token.as_deref(), path.as_ref().filter(|_| !deleted), needed);
+    remember_file(token_in.as_deref(), outcome.token.as_deref(), path.as_ref().filter(|_| !deleted), &not_saved);
     let note = hold_sites(state, agent, uid.as_deref().unwrap_or_default(), &outcome, &reason, own_profile).await;
-    Ok(Json(answer(&outcome, path.is_some(), deleted, note)).into_response())
+    Ok(Json(answer(&outcome, path.is_some().then_some(not_saved.as_slice()), deleted, note)).into_response())
 }
 
 /// Keeps the path of a file whose accounts still wait under `now_token`, and forgets the one a spent token had.
-fn remember_file(spent_token: Option<&str>, now_token: Option<&str>, path: Option<&PathBuf>, needed: bool) {
+fn remember_file(spent_token: Option<&str>, now_token: Option<&str>, path: Option<&PathBuf>, not_saved: &[String]) {
     let at = agentmux_common::time::now_ms();
     let mut kept = files();
-    kept.retain(|_, (when, _, _)| at - *when < FILE_KEPT_MS);
+    kept.retain(|_, (when, ..)| at - *when < FILE_KEPT_MS);
     if let Some(old) = spent_token.filter(|t| Some(*t) != now_token) {
         kept.remove(old);
     }
     if let (Some(token), Some(path)) = (now_token, path) {
-        kept.insert(token.to_string(), (at, path.clone(), needed));
+        kept.insert(token.to_string(), (at, path.clone(), not_saved.to_vec()));
     }
 }
 
@@ -205,7 +205,8 @@ async fn hold_sites(state: &AppState, agent: &str, uid: &str, outcome: &Outcome,
     (!notes.is_empty()).then(|| notes.join("; "))
 }
 
-fn answer(outcome: &Outcome, from_file: bool, deleted: bool, note: Option<String>) -> serde_json::Value {
+/// `file` is `Some` when a file is in play, with the accounts of it that were not saved.
+fn answer(outcome: &Outcome, file: Option<&[String]>, deleted: bool, note: Option<String>) -> serde_json::Value {
     let waiting = outcome.items.iter().filter(|i| i.outcome == "not placed").count();
     let mut out = json!({ "accounts": outcome.items });
     if let Some(token) = &outcome.token {
@@ -213,14 +214,52 @@ fn answer(outcome: &Outcome, from_file: bool, deleted: bool, note: Option<String
         out["waiting"] = json!(waiting);
         out["token_note"] = json!("the accounts that are not placed wait 15 minutes for you: call add_code again with this token and place (each entry: the account's id and a login, or a site and user name for a code-only login)");
     }
-    if from_file {
+    if let Some(not_saved) = file {
         out["file_deleted"] = json!(deleted);
+        if !not_saved.is_empty() {
+            out["not_saved"] = json!(not_saved);
+        }
         if !deleted {
-            out["file_note"] = json!(if outcome.file_is_spent() { "the file could not be deleted: remove it yourself" } else { "the file is kept: an account was refused and needs it again" });
+            // Only a file with every code saved is ever said to be removable.
+            out["file_note"] = json!(if !not_saved.is_empty() {
+                "the file is kept: not every code in it was saved (see not_saved), and it may be their only copy"
+            } else if outcome.file_is_spent() {
+                "the file could not be deleted: remove it yourself"
+            } else {
+                "the file is kept until every account in it is placed"
+            });
         }
     }
     if let Some(note) = note {
         out["note"] = json!(note);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::vault::code_add::Item;
+
+    fn outcome(how: &'static str) -> Outcome {
+        let item = Item { id: "a0".into(), issuer: "Acme".into(), account: "me".into(), outcome: how, entry: String::new(), label: String::new(), why: String::new(), matches: Vec::new() };
+        Outcome { items: vec![item], ..Outcome::default() }
+    }
+
+    /// The last call of a token places everything it holds, and an earlier call of the same file left a code out.
+    #[test]
+    fn a_file_kept_for_a_code_that_was_not_saved_is_never_said_to_be_removable() {
+        let before = ["Old: x (counter-based codes (HOTP) are not supported)".to_string()];
+        let said = answer(&outcome("added"), Some(&before), false, None);
+        let note = said["file_note"].as_str().unwrap_or_default();
+        assert!(note.contains("not every code") && !note.contains("remove it"), "{note}");
+        assert_eq!(said["not_saved"][0], before[0]);
+    }
+
+    #[test]
+    fn a_spent_file_that_would_not_go_is_the_agents_to_remove_and_a_waiting_account_keeps_it() {
+        let note = |how| answer(&outcome(how), Some(&[]), false, None)["file_note"].as_str().unwrap_or_default().to_string();
+        assert!(note("added").contains("remove it yourself"));
+        assert!(note("not placed").contains("placed"));
+    }
 }

@@ -56,7 +56,17 @@ async fn my_person(state: &AppState) -> Option<String> {
 }
 
 fn ids_of(me: &str, pairing: &Pairing) -> Ids {
-    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_is_me: pairing.relation == Relation::Own }
+    let peer_says = crate::backend::lan_seal::announced_person(pairing).unwrap_or_else(|| pairing.person_id.clone());
+    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_says, peer_is_me: pairing.relation == Relation::Own, held: Vec::new() }
+}
+
+/// The ids this machine's person has had. A failed read is an error: what a peer sent is then not applied, so a copy is
+/// never removed because an earlier id of mine could not be read.
+fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
+    match wan(state) {
+        Some(wan) => wan.lan_person_held().map_err(|e| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"))),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// A person of another machine, by the LAN id a member's principal id stands for.
@@ -173,12 +183,27 @@ pub(crate) enum MemberChange {
     Remove(String),
 }
 
+/// Nobody is added to a conversation whose keeper's person has left it (their machine refuses, and the newcomer's would refuse a
+/// conversation without them): the person is told so, by name, without asking.
+fn keeper_is_in(conversation: &ChatConversation, keeper: &Pairing) -> Result<(), ChatError> {
+    let Some(person) = ids_of("", keeper).author(&keeper.person_name) else { return Ok(()) };
+    if conversation.members.iter().any(|m| m.principal.key() == person.key()) {
+        return Ok(());
+    }
+    let what = if conversation.kind == ChatConversationKind::Channel { "channel" } else { "group" };
+    let name = if person.name.is_empty() { "That person" } else { person.name.as_str() };
+    Err(ChatError::Forbidden(format!("{name}'s computer keeps this {what} and {name} has left, so nobody can be added. Start a new {what}.")))
+}
+
 /// The window changes who is in a conversation this machine only holds a copy of: the machine that keeps it (`home`) is asked, as the local person, and
 /// its own rules say whether that is allowed; the copy is then made as the home says it is now. None when the caller is no longer in it.
 pub(crate) async fn members_in_copy(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, home: &str, conversation: &str, change: MemberChange) -> Result<Option<ChatConversation>, ChatError> {
     let me = local_person();
-    state.mstore.chat_conversation_for(conversation, &me)?;
+    let here = state.mstore.chat_conversation_for(conversation, &me)?;
     let peer = pairing_of(state, home).ok_or_else(|| ChatError::Forbidden("the machine that keeps this conversation is not paired with this one any more".to_string()))?;
+    if matches!(change, MemberChange::Add(_)) {
+        keeper_is_in(&here, &peer)?;
+    }
     let my_id = my_person(state).await.ok_or_else(|| ChatError::Forbidden("this machine has no person yet".to_string()))?;
     let ids = ids_of(&my_id, &peer);
     let named = |who: &ChatPrincipal| ids.to_wire(who).ok_or_else(|| ChatError::Forbidden("only people are in a conversation shared with other machines".to_string()));
@@ -257,7 +282,7 @@ pub(crate) fn people(state: &AppState) -> ChatPeopleResult {
     let on_network: HashSet<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).filter(|i| !i.is_empty()).collect();
     let mut people: Vec<ChatPerson> = Vec::new();
     for p in wan(state).and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default().into_iter().filter(|p| p.relation == Relation::Other) {
-        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_is_me: false }.to_local(&p.person_id, &p.person_name) else { continue };
+        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_says: p.person_id.clone(), peer_is_me: false, held: Vec::new() }.to_local(&p.person_id, &p.person_name) else { continue };
         let (reachable, can_chat) = (on_network.contains(&p.install_id), crate::backend::lan_seal::peer_key(&p).is_some());
         match people.iter_mut().find(|x| x.principal.key() == principal.key()) {
             Some(known) => {
@@ -531,10 +556,17 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
     let plain = serde_json::to_vec(op).map_err(|e| e.to_string())?;
     let sealed = crate::backend::lan_seal::seal(&peer.install_id, &plain).map_err(|e| format!("this conversation needs the machines paired by a code: {}", e.reason()))?;
     let found = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == peer.install_id).ok_or("that machine is not on the network now")?;
+    let bytes = post_sealed(state, &found, sealed).await?;
+    let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
+    serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))
+}
+
+/// The sealed bytes to the machine at its LAN address, and the sealed bytes it answers.
+pub(crate) async fn post_sealed(state: &AppState, found: &crate::backend::lan::discovery::LanInstance, sealed: Vec<u8>) -> Result<Vec<u8>, String> {
     let base = crate::backend::lan::discovery::peer_base_url(&found.address, found.port);
     crate::server::lan_gate::may_send(state, &base, Surface::Chat).await?;
     let request = state
-        .http_client
+        .local_http_client
         .post(format!("{base}{PATH}"))
         .header(agentmux_common::AUTH_KEY_HEADER, &found.auth_key)
         .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -544,9 +576,7 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
     if !response.status().is_success() {
         return Err(format!("that machine answered {}", response.status()));
     }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
-    serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))
+    response.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
 }
 
 /// Start of the loop that tries again what waits for a peer, and lets go of what has waited a day.
@@ -687,6 +717,7 @@ pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, con
 
 fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
+    let ids = &Ids { held: held_ids(state)?, ..ids.clone() };
     match op {
         WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
         WireOp::Change { conversation, message, change, .. } => {
@@ -723,6 +754,11 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
             let mirror = Mirror { id: conversation.id.clone(), kind: conversation.kind, name: conversation.name, topic: conversation.topic, created: conversation.created, members };
+            // The first time a conversation arrives, the person whose machine keeps it has to be in it. One already here stays when they leave.
+            let keeper = ids.author(&peer.person_name).map(|p| p.key());
+            if state.mstore.chat_conversation_any(&mirror.id).is_err() && !mirror.members.iter().any(|(p, _)| Some(p.key()) == keeper) {
+                return Err(ChatError::Forbidden("the person whose computer keeps a conversation is one of its members".to_string()));
+            }
             state.mstore.chat_mirror_conversation(&mirror, &peer.install_id, &local_person(), now_ms())?;
             handle.changed(&local_person(), &conversation.id, None, true);
             Ok(())

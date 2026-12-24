@@ -562,7 +562,7 @@ fn write_rendered_config_files(
     let on_host = !agent.runtime().is_container();
     // A host agent in a folder a container agent can write is given its files from outside the folder
     // (`host_agent_files`): nothing is written into the folder, and nothing of it is the agent's instructions.
-    if on_host && crate::backend::host_agent_files::write(&expanded_dir, config_files.iter().map(|f| (f.filename.as_str(), f.content.as_str())))? {
+    if on_host && crate::backend::host_agent_files::write(&expanded_dir, &agent.id, config_files.iter().map(|f| (f.filename.as_str(), f.content.as_str())))? {
         tracing::info!(agent_id = %agent.id, work_dir = %expanded_dir, file_count = config_files.len(), "agent.open: wrote config files outside the folder");
         return Ok(());
     }
@@ -575,16 +575,16 @@ fn write_rendered_config_files(
     // skill was renamed/removed. Shared with `writeagentconfig` (editor_handlers.rs)
     // so the two RPC paths that materialize config files never drift out of sync
     // on this (reagent P1 + Codex P1/P2, PR #2322).
-    let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(
-        config_files.iter().map(|f| f.filename.as_str()),
+    let skill_files = crate::backend::agent_skill_files::SkillFiles::prepare(
+        base_path,
+        config_files.iter().map(|f| (f.filename.as_str(), f.content.as_str())),
     );
-    crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
 
-    for file in &config_files {
-        super::agent_config_render::write_config_file(&wd, base_path, &expanded_dir, file, on_host)?;
+    for file in config_files.iter().filter(|f| skill_files.may_write(&f.filename)) {
+        super::agent_config_render::write_config_file(&wd, base_path, &expanded_dir, &agent.id, file, on_host)?;
     }
 
-    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &new_managed_skill_paths);
+    skill_files.record(base_path);
 
     // Record what this agent will read as project instructions, now that
     // AgentMux's own files are in their final state for this launch — observed
@@ -888,7 +888,7 @@ mod write_agent_config_files_tests {
         let data = tempfile::tempdir().unwrap();
         let mcp_json = crate::backend::mcp_config_file::with_data_home(data.path(), || {
             write_agent_config_files(&mstore, &id_store, &mstore, &agent, "test-agent", work_dir_str).unwrap();
-            std::fs::read_to_string(crate::backend::mcp_config_file::config_path(work_dir_str)).unwrap()
+            std::fs::read_to_string(crate::backend::mcp_config_file::config_path(work_dir_str, &agent.id)).unwrap()
         });
         let parsed: serde_json::Value = serde_json::from_str(&mcp_json).unwrap();
         assert!(
@@ -971,7 +971,7 @@ mod write_agent_config_files_tests {
         let data = tempfile::tempdir().unwrap();
         let mcp_json = crate::backend::mcp_config_file::with_data_home(data.path(), || {
             write_agent_config_files(&mstore, &id_store, &mstore, &agent, "test-agent", work_dir_str).unwrap();
-            std::fs::read_to_string(crate::backend::mcp_config_file::config_path(work_dir_str)).unwrap_or_default()
+            std::fs::read_to_string(crate::backend::mcp_config_file::config_path(work_dir_str, &agent.id)).unwrap_or_default()
         });
 
         let claude_md = std::fs::read_to_string(work_dir.path().join("CLAUDE.md")).unwrap();

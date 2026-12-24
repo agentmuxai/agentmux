@@ -23,26 +23,13 @@ use super::cdp::CdpSession;
 use crate::browser_panes::discard::DiscardOp;
 use crate::state::AppState;
 
-/// Media playing, and text typed into the main frame's fields: a text field or
-/// textarea whose value differs from its default. Checkboxes, radio buttons
-/// and selects don't count: pages set them from script (Wikipedia ticks its
-/// theme and width radios on load), and losing one is a click, not lost
-/// writing. A focused, non-empty rich-text editor counts as edited: its default
-/// isn't recorded anywhere a check can read.
-const PAGE_CHECK: &str = r#"(() => {
-  const media = [...document.querySelectorAll("video, audio")].some(
-    (m) => !m.paused && !m.ended && m.readyState > 2
-  );
-  const notText = new Set(["hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"]);
-  const typed = (el) =>
-    !el.disabled && !el.readOnly && !notText.has(el.type) && typeof el.value === "string" && el.value !== el.defaultValue;
-  let edited = [...document.querySelectorAll("input, textarea")].some(typed);
-  const active = document.activeElement;
-  if (!edited && active && active.isContentEditable && (active.textContent || "").trim()) edited = true;
-  // Chrome shows "Leave site?" only to a page its person has interacted with.
-  const activated = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
-  return { media, edited, activated };
-})()"#;
+/// Media playing, and text typed into the main frame's fields (`scripts/page_check.js`).
+const PAGE_CHECK: &str = include_str!("scripts/page_check.js");
+
+/// [`PAGE_CHECK`] called with whether the person has typed in this document.
+fn page_check(typed: bool) -> String {
+    format!("({PAGE_CHECK}\n)({typed})")
+}
 
 /// What the check does about the page's `beforeunload` handlers. Asking runs them
 /// (`WOULD_PROMPT`) as a close does, and some pages do real work in them (save a
@@ -134,8 +121,9 @@ pub async fn check(state: &Arc<AppState>, block_id: &str, handlers: Handlers) ->
         .is_some_and(|h| h.has_dev_tools() != 0);
     let mut cdp = CdpSession::attach(state, &label);
     let ctx = isolated_context(&mut cdp, None).await?;
+    let expression = page_check(super::last_input::typed_since_load(block_id));
     let page = cdp
-        .call("Runtime.evaluate", json!({ "expression": PAGE_CHECK, "contextId": ctx, "returnByValue": true }))
+        .call("Runtime.evaluate", json!({ "expression": expression, "contextId": ctx, "returnByValue": true }))
         .await?;
     let facts = page.pointer("/result/value").cloned().unwrap_or(Value::Null);
     let media = facts.get("media").and_then(Value::as_bool).unwrap_or(false);

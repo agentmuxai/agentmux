@@ -11,6 +11,7 @@ use agentmux_common::ipc::Command;
 
 use super::SagaCtx;
 use crate::backend::obj::{self, Block};
+use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
 /// Whether closing parks an agent's block (the `agents:always_available` setting).
@@ -107,6 +108,43 @@ pub(crate) fn keeps_block(state: &AppState, block_id: &str) -> bool {
     enabled(state) && is_parkable(state, block_id)
 }
 
+/// How often a close looks again for what was added while it waited. Each look only waits for what it found.
+const LOOKS: usize = 5;
+
+/// The blocks a tab close dealt with, and the ones of them it parked.
+pub(super) struct Settled {
+    pub block_ids: Vec<String>,
+    pub parked: Vec<String>,
+}
+
+/// Before the records of `tab_ids` go: park the agents that stay, and stop the rest, gracefully, concurrently and under one
+/// deadline (pane-close spec §9.5). That wait can take seconds, and an agent or a person can add a pane meanwhile, so the
+/// tabs are read again until nothing new is in them: what arrives late is parked or stopped like the rest, instead of
+/// being dropped by the delete with its process killed and its agent's row left running. A parked agent opened again in one
+/// of the tabs is the same block back in it, so a look skips only what was stopped.
+pub(super) async fn settle_tabs(ctx: &SagaCtx<'_>, tab_ids: &[String]) -> Settled {
+    let mut done = Settled { block_ids: Vec::new(), parked: Vec::new() };
+    for _ in 0..LOOKS {
+        let found: Vec<String> = {
+            let s = ctx.state.srv_state.lock().await;
+            tab_ids.iter().filter_map(|t| s.tabs.get(t)).flat_map(|t| t.block_ids.iter()).filter(|b| !done.block_ids.contains(b) || done.parked.contains(b)).cloned().collect()
+        };
+        if found.is_empty() {
+            break;
+        }
+        let parked = park_agent_blocks(ctx, &found, false).await;
+        super::agent_teardown::run_many(ctx.state, &not_parked(&found, &parked), super::agent_teardown::Policy::close()).await;
+        done.parked.retain(|b| !found.contains(b));
+        done.parked.extend(parked);
+        for id in found {
+            if !done.block_ids.contains(&id) {
+                done.block_ids.push(id);
+            }
+        }
+    }
+    done
+}
+
 /// Park the agent blocks among `block_ids` (each in the tab the reducer has it in) and return the ids
 /// parked. A park the reducer refuses leaves that block to the close, which deletes it as before.
 /// `force` parks with the setting off too: an explicit detach.
@@ -162,6 +200,27 @@ pub(crate) async fn park_window_agents(state: &AppState, workspace_id: &str, blo
     parked
 }
 
+/// The tab of `tabs` that `block_id` was parked from; `None` when it is not parked (any more), or was parked from elsewhere.
+fn parked_from(store: &Store, tabs: &[String], block_id: &str) -> Option<String> {
+    use crate::persist_subscriber::parked::{PARKED_FROM_TAB_META_KEY, PARKED_META_KEY};
+    let block = store.get::<Block>(block_id).ok().flatten()?;
+    if !obj::meta_get_bool(&block.meta, PARKED_META_KEY, false) {
+        return None;
+    }
+    Some(obj::meta_get_string(&block.meta, PARKED_FROM_TAB_META_KEY, "")).filter(|t| tabs.contains(t))
+}
+
+fn tabs_of(ws: &obj::Workspace) -> Vec<String> {
+    ws.tabids.iter().chain(ws.pinnedtabids.iter()).cloned().collect()
+}
+
+/// Whether [`reattach_window_agents`] can put one of `parked` back into `workspace_id`.
+pub(crate) fn any_can_go_back(store: &Store, workspace_id: &str, parked: &[String]) -> bool {
+    let Ok(Some(ws)) = store.get::<obj::Workspace>(workspace_id) else { return false };
+    let tabs = tabs_of(&ws);
+    parked.iter().any(|block_id| parked_from(store, &tabs, block_id).is_some())
+}
+
 /// A closed window reopening: the agent blocks it parked at its close (`parked`, from its closed-window
 /// record) go back into the tab they were parked from, where their layout leaf still is. A block that is
 /// not parked any more (its agent was opened elsewhere, or deleted) is not brought back, and its leaf is
@@ -169,14 +228,13 @@ pub(crate) async fn park_window_agents(state: &AppState, workspace_id: &str, blo
 /// one of its tabs (the reopen is tried again until the window shows) is left as it is. Returns how many
 /// came back.
 pub(crate) async fn reattach_window_agents(state: &AppState, workspace_id: &str, parked: &[String]) -> usize {
-    use crate::persist_subscriber::parked::{PARKED_FROM_TAB_META_KEY, PARKED_META_KEY};
     if parked.is_empty() {
         return 0;
     }
     let Ok(Some(ws)) = state.mstore.get::<obj::Workspace>(workspace_id) else {
         return 0;
     };
-    let tabs: Vec<String> = ws.tabids.iter().chain(ws.pinnedtabids.iter()).cloned().collect();
+    let tabs = tabs_of(&ws);
     let saga_id = super::alloc_saga_id(state);
     let input = serde_json::json!({ "workspace_id": workspace_id, "parked": parked });
     if super::emit_saga_started(state, saga_id, "reopen_window_attach", input).await.is_err() {
@@ -185,13 +243,7 @@ pub(crate) async fn reattach_window_agents(state: &AppState, workspace_id: &str,
     let ctx = SagaCtx::new(state, saga_id);
     let mut back = 0;
     for block_id in parked {
-        let home = match state.mstore.get::<Block>(block_id) {
-            Ok(Some(b)) if obj::meta_get_bool(&b.meta, PARKED_META_KEY, false) => {
-                Some(obj::meta_get_string(&b.meta, PARKED_FROM_TAB_META_KEY, "")).filter(|t| tabs.contains(t))
-            }
-            _ => None,
-        };
-        if let Some(tab_id) = home {
+        if let Some(tab_id) = parked_from(&state.mstore, &tabs, block_id) {
             match ctx.dispatch(Command::AttachBlock { block_id: block_id.clone(), dst_tab_id: tab_id.clone(), dst_index: u32::MAX }).await {
                 Ok(_) => {
                     back += 1;

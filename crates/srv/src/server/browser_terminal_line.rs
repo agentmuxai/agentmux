@@ -339,7 +339,7 @@ pub(crate) async fn run(c: Call<'_>) -> Response {
     if let Err(e) = send(&c, &[enter]).await {
         return refuse(&c, StatusCode::BAD_GATEWAY, e);
     }
-    tracing::info!(agent_id = %c.agent, pane = %c.pane, origin = %c.origin, "[browser-terminal] ran a line the person approved");
+    tracing::info!(agent_id = %c.agent, pane = %c.pane, origin = %crate::server::browser_identity::address_for_log(c.state, c.block_id, c.origin), "[browser-terminal] ran a line the person approved");
     finish(&c, sent + 1, None, How::Approved, Some("approved")).await
 }
 

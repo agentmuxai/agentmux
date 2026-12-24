@@ -5,7 +5,7 @@
 //! assistants the person has connected and pauses, resumes or ends one, narrows what one may do, and asks for it to be given
 //! more.
 //!
-//!   POST /api/v1/assistants/{list,pause,resume,revoke,scopes,ask_scopes,leader}  { agent_id, id?, scopes?, leader? }
+//!   POST /api/v1/assistants/{list,pause,resume,revoke,scopes,ask_scopes,leader,answer_here}  { agent_id, id?, scopes?, leader? }
 //!
 //! The agent's token decides who acts and the record names it. What makes a connection do less, an agent may do; what gives it
 //! more is the person's consent, as on the page they connected it from, so `scopes` refuses a wider set (with what to do
@@ -23,7 +23,7 @@ use super::caller::Caller;
 use super::zoom::refuse;
 use super::AppState;
 
-const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes", "leader"];
+const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes", "leader", "answer_here"];
 
 /// The connection id a call names, trimmed.
 fn id_of(body: &Value) -> String {

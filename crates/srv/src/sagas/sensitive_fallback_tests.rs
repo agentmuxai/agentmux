@@ -10,14 +10,14 @@ use crate::server::tests::test_state;
 const FAST: Timing = Timing { poll: Duration::from_millis(5), absent_grace: Duration::from_millis(40), ask_wait: Duration::from_secs(30) };
 
 fn run_nothing() {
-    window::register_runner("sender_key_repin", Arc::new(|_, _| Box::pin(async { Ok(()) })));
+    window::register_runner("tower_pair", Arc::new(|_, _| Box::pin(async { Ok(()) })));
 }
 
 /// A request for the operation these tests share, with facts no other test's request shares.
 fn asked() -> String {
     let u = uuid::Uuid::new_v4().simple().to_string();
-    let facts = [("agent", format!("a-{u}")), ("old_fingerprint", "aa".to_string()), ("new_fingerprint", "bb".to_string())];
-    requests::registry().request(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "sender_key_repin", &facts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), "because", now_ms()).unwrap().id
+    let facts = [("device", format!("d-{u}"))];
+    requests::registry().request(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "tower_pair", &facts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), "because", now_ms()).unwrap().id
 }
 
 fn turn() -> std::sync::MutexGuard<'static, ()> {
@@ -109,7 +109,7 @@ async fn a_brief_absence_is_waited_out() {
 #[tokio::test]
 async fn nothing_is_counted_down_that_nothing_can_run() {
     let _turn = turn();
-    window::unregister_runner("sender_key_repin");
+    window::unregister_runner("tower_pair");
     let state = test_state();
     let id = asked();
     watch_with(&state, &id, FAST, |_| false).await;

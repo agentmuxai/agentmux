@@ -21,11 +21,12 @@ vi.mock("@/app/store/mps", () => ({
 }));
 vi.mock("@/app/store/mps-events", () => ({ WpsEvent: { SysInfo: "sysinfo" } }));
 vi.mock("./LowDiskNotice", () => ({
-    LowDiskNotice: (p: { notice: { level: string; label?: string; reading: { freeGb: number } }; onDismiss: () => void }) => (
+    LowDiskNotice: (p: { notice: { level: string; label?: string; onDataVolume?: boolean; reading: { freeGb: number } }; onDismiss: () => void }) => (
         <div
             data-stand="LowDiskNotice"
             data-level={p.notice.level}
             data-label={p.notice.label}
+            data-on-data={String(p.notice.onDataVolume)}
             data-free={p.notice.reading.freeGb}
             onClick={p.onDismiss}
         />
@@ -38,7 +39,7 @@ const realApi = window.api;
 let host: HTMLElement;
 
 /** A system-info event for a 100 GB volume mounted at "/" with `freeGb` free. */
-const send = (freeGb: number) =>
+const send = (freeGb: number, extra: Record<string, number> = {}) =>
     h.emit({
         values: {
             "disk:watch:free_gb": freeGb,
@@ -47,6 +48,7 @@ const send = (freeGb: number) =>
             "disk:vol:/:free_gb": freeGb,
             "disk:vol:/:total_gb": 100,
             "disk:vol:/:watch": 1,
+            ...extra,
         },
     });
 const panel = () => host.querySelector<HTMLElement>("[data-stand='LowDiskNotice']");
@@ -93,6 +95,15 @@ describe("the low-disk panel on the Disk readout", () => {
         expect(panel()?.dataset.free).toBe("9");
         send(8);
         expect(panel()?.dataset.free).toBe("8");
+    });
+
+    it("says the volume holds the data only when the backend marks the watched one as it", () => {
+        mount();
+        send(9);
+        expect(panel()?.dataset.onData).toBe("false");
+        send(60);
+        send(9, { "disk:vol:/:data": 1 });
+        expect(panel()?.dataset.onData).toBe("true");
     });
 
     it("opens again for critical, after a warning was dismissed", () => {

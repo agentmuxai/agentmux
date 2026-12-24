@@ -97,17 +97,17 @@ describe("LanPeerList", () => {
         expect(screen.getByText("198.51.100.2:4100")).toBeTruthy();
     });
 
-    it("opens the Swarm from an open row with agents", async () => {
+    it("opens Fleet from an open row with agents", async () => {
         render(() => <LanPeerList peers={[inst()]} />);
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
-        fireEvent.click(screen.getByText("Show in Swarm"));
+        fireEvent.click(screen.getByText("Show in Fleet"));
         expect(openPane).toHaveBeenCalledWith({ view: "swarm" }, { source: { kind: "person", via: "click" } });
     });
 
-    it("has no Show in Swarm for a peer with no agents", () => {
+    it("has no Show in Fleet for a peer with no agents", () => {
         render(() => <LanPeerList peers={[inst({ agents: [] })]} />);
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
-        expect(screen.queryByText("Show in Swarm")).toBeNull();
+        expect(screen.queryByText("Show in Fleet")).toBeNull();
     });
 
     it("says a peer is an install with no agents, and how it is installed", () => {

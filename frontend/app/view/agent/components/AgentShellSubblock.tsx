@@ -24,6 +24,7 @@ import { resolveTermScrollback } from "@/app/view/term/termscrollback";
 import { resolveTermScrollSensitivity } from "@/app/view/term/termscrollsensitivity";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -350,6 +351,7 @@ export const AgentShellSubblock = (props: AgentShellSubblockProps): JSX.Element 
     });
 
     watchExternalSubBlockId(s);
+    watchPageReconnect(s);
 
     onCleanup(() => {
         s.disposed = true;
@@ -589,15 +591,38 @@ function watchExternalSubBlockId(s: ShellState): void {
         // parent persists meta → re-render), not an external change;
         // attachShell already handled that id when we created it.
         if (!nextId || nextId === s.subBlockId()) return;
-        s.termWrap?.dispose();
-        s.termWrap = undefined;
-        s.resizeObserver?.disconnect();
-        s.resizeObserver = undefined;
-        s.setWrapLoaded(false);
-        s.setZoomSeeded(false);
-        s.setError(null);
-        void attachShell(s, nextId);
+        replaceShell(s, nextId);
     });
+}
+
+// The page has its connection back, maybe to a server that started meanwhile: the shell is gone then, and the terminal
+// would take keys that reach nothing. Asked for again, it starts when its sub-block is still known; when it is not, a new
+// one is made. Any other refusal changes nothing: a shell that ended leaves its last output to read.
+function watchPageReconnect(s: ShellState): void {
+    onCleanup(
+        onReconnectRefresh(() => {
+            const id = s.subBlockId();
+            // Still attaching: that asks for the shell itself.
+            if (!id || !s.termWrap) return;
+            const attached = s.attachGeneration;
+            RpcApi.ControllerResyncCommand(TabRpcClient, resyncRequest(id)).catch((e) => {
+                if (s.disposed || s.attachGeneration !== attached) return;
+                if (String(e?.message ?? e).endsWith("not found")) replaceShell(s, undefined);
+            });
+        })
+    );
+}
+
+/** Lets go of the terminal on screen and attaches to `nextId`, or to a new shell without one. */
+function replaceShell(s: ShellState, nextId: string | undefined): void {
+    s.termWrap?.dispose();
+    s.termWrap = undefined;
+    s.resizeObserver?.disconnect();
+    s.resizeObserver = undefined;
+    s.setWrapLoaded(false);
+    s.setZoomSeeded(false);
+    s.setError(null);
+    void attachShell(s, nextId);
 }
 
 async function attachShell(s: ShellState, candidateId: string | undefined) {

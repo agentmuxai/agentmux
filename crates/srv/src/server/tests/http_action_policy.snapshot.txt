@@ -102,6 +102,7 @@ POST /api/v1/agent/memory/revert	Always
 POST /api/v1/agent/memory/session-start/ack	Never
 POST /api/v1/agent/memory/session-start/part	Never
 POST /api/v1/agent/memory/write	Always
+POST /api/v1/agent/message-cancel	Always
 POST /api/v1/agent/migrate-ids	Handler
 POST /api/v1/agent/move	Handler
 POST /api/v1/agent/move-in	Always

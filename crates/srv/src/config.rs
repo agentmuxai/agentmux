@@ -292,6 +292,17 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
     },
+    /// Ask a headless srv to start `agentmux restart` outside its panes (`agentmux restart` run inside one, which
+    /// could not start the server again after stopping it). Proves the key to the server the way `open` does.
+    Restart {
+        /// The server's web port (`--web-port`). By default read from the file the server writes
+        /// beside its key file.
+        #[arg(long)]
+        port: Option<u16>,
+        /// The server's key file (default: `srv-auth-key` in its data folder).
+        #[arg(long, value_name = "FILE")]
+        key_file: Option<PathBuf>,
+    },
     /// Give pre-fix forks the agent id `fork_slug` gives, keeping the old one
     /// as a former slug (SPEC_FORK_SLUG_MIGRATION_2026_10_22.md §4 Phase 2).
     /// With no flag, or `--plan`, prints what would change and changes nothing.

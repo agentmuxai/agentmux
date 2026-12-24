@@ -46,6 +46,7 @@
 import { translateError } from "@/app/errors/translate";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import { ensureCapability, getCapability } from "@/app/store/toolchain-capabilities";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -182,7 +183,13 @@ async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase
         return false;
     }
     log("docker", "Container runtime not found", "error");
-    log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
+    log(
+        "docker",
+        serverCapIs("container.agents", "no")
+            ? "A cloud workspace can't run container agents. A new agent made here runs in the workspace itself."
+            : "Container agents require a compatible container runtime (e.g. Docker) to run.",
+        "error",
+    );
     setPhase({ kind: "failed", reason: "container runtime not found" });
     return true;
 }

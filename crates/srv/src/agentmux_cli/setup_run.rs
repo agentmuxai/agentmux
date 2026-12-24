@@ -51,6 +51,11 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             return 2;
         }
     };
+    if let Err(e) = store_change_allowed(paths, args, current.secret_store, plan.settings.secret_store) {
+        println!();
+        warn!("setup: {e}");
+        return 2;
+    }
     println!("\nSetting up");
     // The server stops first, so the new choices and the service take effect at its next start. With none running there is
     // nothing to say.
@@ -109,6 +114,15 @@ fn set_lan(file: &Path, on: bool) -> Result<(), agentmux_common::settings_file::
     agentmux_common::settings_file::update(file, TEMPLATE, |values| {
         values.insert("network:lan_discovery".to_string(), serde_json::Value::Bool(on));
     })
+}
+
+/// [`setup::check_store_change`] for the server of `paths`: whether one has run there, and whether its secrets folder
+/// holds anything.
+fn store_change_allowed(paths: &DataPaths, args: &setup::SetupArgs, from: settings::SecretStore, to: settings::SecretStore) -> Result<(), String> {
+    let secrets = paths.state_dir.join("secrets");
+    let ran = !settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &secrets, KEY_FILE_NAME);
+    let files_hold = std::fs::read_dir(&secrets).is_ok_and(|mut entries| entries.next().is_some());
+    setup::check_store_change(args, from, to, ran, files_hold, &mut setup::Terminal)
 }
 
 /// The service step: install it, or remove it. `Ok(true)` when something asked for was left undone (the person has been told, and

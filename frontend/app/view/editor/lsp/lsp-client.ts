@@ -14,7 +14,7 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import type {
     LspInitializeResult,
     LspMessageEnvelope,
@@ -309,7 +309,7 @@ export class LspClient {
 function pathToFileUri(p: string): string {
     // A Windows network path, `\\server\share\a.ts`, or the Editor's own form of it, `//server/share/a.ts`, is
     // `file://server/share/a.ts`: the server is the URI's host. (`//a/b` is a path of its own anywhere else.)
-    const unc = /^\\\\([^\\/]+)\\(.*)$/.exec(p) ?? (isWindows() ? /^\/\/([^/]+)\/(.*)$/.exec(p) : null);
+    const unc = /^\\\\([^\\/]+)\\(.*)$/.exec(p) ?? (srvOnWindows() ? /^\/\/([^/]+)\/(.*)$/.exec(p) : null);
     if (unc) return "file://" + [unc[1], ...unc[2].split(/[\\/]/)].map(encodeURIComponent).join("/");
     const isWin = /^[a-zA-Z]:[\\/]/.test(p);
     const normalized = isWin ? p.replace(/\\/g, "/") : p;

@@ -13,6 +13,8 @@ import type { DreamView } from "@/types/rpc/DreamView";
 export const DREAMS_PAGE = 50;
 /** How often the list is read again while a dream is queued or running. */
 export const REFRESH_MS = 10_000;
+/** How often the pane asks whether a second model can still check a pass, while no dream is queued or running. */
+export const SECOND_MODEL_MS = 60_000;
 
 interface Named {
     id: string;
@@ -136,12 +138,19 @@ export function mergeFresh(list: readonly DreamView[], page: readonly DreamView[
 export type Decision = "apply" | "reject" | "revert";
 
 /**
- * What the person can decide about a dream: a ready one is applied or rejected, an applied one reverted. It is the same for an
- * agent's memory and for Global Memory: srv applies and reverts either through the same plan (a Global dream writes entries,
- * and only a person applies one, because Global Memory is review-first).
+ * What the person can decide about a dream: a ready one is applied or rejected, an applied one reverted. A ready one whose
+ * apply stopped part way has changed memory, so it is finished or reverted, never rejected. It is the same for an agent's
+ * memory and for Global Memory: srv applies and reverts either through the same plan (a Global dream writes entries, and
+ * only a person applies one, because Global Memory is review-first).
  */
-export function decisionsFor(d: Pick<DreamView, "state" | "memory_kind">): Decision[] {
-    if (d.state === "ready") return ["apply", "reject"];
+export function decisionsFor(
+    d: Pick<DreamView, "state" | "memory_kind"> & Partial<Pick<DreamView, "hold_reason">>,
+    ops: readonly Pick<DreamOpView, "applied_version_id">[] = []
+): Decision[] {
+    if (d.state === "ready") {
+        const stopped = d.hold_reason === "applying" || ops.some((o) => o.applied_version_id !== "");
+        return stopped ? ["apply", "revert"] : ["apply", "reject"];
+    }
     if (d.state === "applied" || d.state === "partly_applied") return ["revert"];
     return [];
 }

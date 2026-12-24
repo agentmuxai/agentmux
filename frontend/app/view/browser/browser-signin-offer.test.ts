@@ -9,6 +9,8 @@ import {
     savedSigninLabel,
     signinOfferQuestion,
     signinPendingText,
+    readSigninList,
+    listRowLabel,
 } from "./browser-signin-offer-model";
 
 describe("the Save to Vault offer", () => {
@@ -38,6 +40,23 @@ describe("the Save to Vault offer", () => {
     });
 });
 
+describe("a sign-up that could not be confirmed", () => {
+    it("asks whether to save the sign-in", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o3", origin: "https://shop.example.com", user: "al***", update: false, saved: false, unconfirmed: true } })!;
+        expect(signinOfferQuestion(offer)).toBe("Couldn't tell whether https://shop.example.com created the account (al***). Save the sign-in to the Vault?");
+    });
+});
+
+describe("a password change that could not be confirmed", () => {
+    it("says so and asks which password works", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o2", origin: "https://shop.example.com", user: "al***", update: true, saved: false, unconfirmed: true } })!;
+        expect(offer.unconfirmed).toBe(true);
+        expect(signinOfferQuestion(offer)).toBe(
+            "Couldn't tell whether https://shop.example.com took the new password (al***). If it now asks for the new one, update the saved password."
+        );
+    });
+});
+
 describe("saved sign-ins for the key button", () => {
     it("reads only well-formed entries from the meta, never anything else", () => {
         const meta = {
@@ -62,6 +81,22 @@ describe("saved sign-ins for the key button", () => {
         expect(savedSigninLabel(a, [a])).toBe("Sign in as al***");
         expect(savedSigninLabel(a, [a, b])).toBe("Sign in as al*** on https://accounts.example.com");
         expect(savedSigninLabel(b, [a, b])).toBe("Sign in (no user name) on https://login.example.net");
+    });
+});
+
+describe("a sign-in that was sent on a sign-up and not confirmed", () => {
+    const meta = { "browser:signins": [{ entry: "e1", origin: "https://accounts.example.com", user: "al***", unconfirmed: true }] };
+
+    it("is marked in the key button's list", () => {
+        const [s] = readSavedSignins(meta);
+        expect(savedSigninLabel(s, [s])).toBe("Sign in as al*** (not confirmed)");
+    });
+
+    it("is marked in the field's list", () => {
+        const list = readSigninList({
+            "browser:signin-list": { origin: "https://accounts.example.com", role: "password", rows: [{ entry: "e1", user: "al***", unconfirmed: true }, { entry: "e2", user: "" }] },
+        })!;
+        expect(list.rows.map(listRowLabel)).toEqual(["al*** (not confirmed)", "No user name"]);
     });
 });
 

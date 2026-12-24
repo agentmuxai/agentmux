@@ -25,7 +25,7 @@ function nodeProps(key: string, at: Placed, selected: boolean, onSelect: Select)
     return {
         role: "button" as const,
         tabindex: "0",
-        style: { left: `${at.x}px`, top: `${at.y}px`, width: `${NODE_W}px`, height: `${NODE_H}px` },
+        style: { left: `${at.x}px`, top: `${at.y}px`, width: `${NODE_W}px`, height: `${at.h ?? NODE_H}px` },
         "aria-pressed": selected,
         onClick: (e: MouseEvent) => onSelect(key, e),
         onKeyDown: (e: KeyboardEvent) => {

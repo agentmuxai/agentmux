@@ -891,7 +891,7 @@ describe("layoutStack", () => {
         });
 
         // SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §2: a
-        // caller that already asked (close-agent-tab.ts) passes `confirmed`.
+        // caller that already asked passes `confirmed`.
         it("a close already confirmed by the caller does not ask again — one tab of a stack", async () => {
             const model = createLayoutModel();
             const nodeId = insertRootBlock(model, "b1");

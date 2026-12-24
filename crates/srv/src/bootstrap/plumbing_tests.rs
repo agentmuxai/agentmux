@@ -38,3 +38,15 @@ async fn the_container_handle_is_wired_to_the_dev_proxy_registry_without_a_docke
     let handle = connect_container_runtime(&dev_proxy);
     assert!(Arc::strong_count(&handle) >= 1);
 }
+
+#[test]
+fn the_supervisor_is_told_before_the_incognito_clean_up_only_when_it_has_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("objects.db")).unwrap();
+    let mut lines = Vec::new();
+    remove_saved_incognito_values(&store, |line| lines.push(line));
+    assert_eq!(lines.len(), 1, "the first start");
+    assert!(agentmux_common::srv_stderr::is_migrating_line(&lines[0]), "{}", lines[0]);
+    remove_saved_incognito_values(&store, |line| lines.push(line));
+    assert_eq!(lines.len(), 1, "the second start has nothing to do");
+}

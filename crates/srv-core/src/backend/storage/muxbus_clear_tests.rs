@@ -155,6 +155,79 @@ fn a_production_bound_clear_on_a_shared_channel_keeps_the_active_gateways_agent_
     restore_env(saved);
 }
 
+/// What a sign-out on `channel` would do with its token when the host-wide set holds `host_token`.
+fn kept(channel: Option<&str>, host_token: &str) -> Vec<Option<String>> {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = set_env(dir.path(), channel);
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+    crate::muxbus::gateway::init(Some("production"));
+    delete_split_tokens(GLOBAL_KEYCHAIN_NS);
+    store.muxbus_save(&creds("made-up-access")).unwrap();
+    // On the installed release the save above is the host-wide set itself; a channel gets one beside its own.
+    if channel.is_some() {
+        let host = MuxBusTokens { access_token: "host-access".into(), refresh_token: host_token.into(), id_token: "host-id".into() };
+        write_single_blob(GLOBAL_KEYCHAIN_NS, &host).unwrap();
+    }
+    let found = store.muxbus_sign_ins_to_end(std::time::Duration::from_secs(1));
+    for one in &found {
+        let creds = one.creds.as_ref().expect("readable");
+        assert_eq!((creds.cognito_domain.as_str(), creds.client_id.as_str(), creds.refresh_token.as_str()), ("login.example", "made-up-client", "made-up-refresh"));
+    }
+    delete_split_tokens(GLOBAL_KEYCHAIN_NS);
+    let _ = secret_store::delete(&blob_key(GLOBAL_KEYCHAIN_NS));
+    crate::muxbus::gateway::clear_binding();
+    restore_env(saved);
+    found.into_iter().map(|one| one.keep).collect()
+}
+
+#[test]
+fn a_channel_holding_the_installed_releases_token_does_not_revoke_it() {
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let channel = format!("shared-{}", std::process::id());
+    let same = kept(Some(&channel), "made-up-refresh");
+    assert!(matches!(same.as_slice(), [Some(why)] if why.contains("installed release")), "{same:?}");
+    // Its own token, when the installed release holds another: revoked as usual.
+    assert_eq!(kept(Some(&channel), "another-refresh"), [None]);
+}
+
+#[test]
+fn the_installed_release_revokes_its_own_token() {
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    assert_eq!(kept(None, "made-up-refresh"), [None]);
+}
+
+#[test]
+fn a_channel_signed_out_by_the_binding_still_has_both_gateways_sign_ins_to_end() {
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let dir = tempfile::tempdir().unwrap();
+    let saved = set_env(dir.path(), None);
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+
+    crate::muxbus::gateway::init(Some("staging"));
+    store.muxbus_save(&MuxBusCredentials { cognito_domain: "login.staging.example".into(), ..creds("made-up-access-staging") }).unwrap();
+    assert!(store.muxbus_load().unwrap().is_some());
+
+    crate::muxbus::gateway::init(Some("https://gateway.example.org"));
+    assert!(crate::muxbus::gateway::signed_out_by_binding());
+    store.muxbus_save(&creds("made-up-access-custom")).unwrap();
+
+    let found = store.muxbus_sign_ins_to_end(std::time::Duration::from_secs(1));
+    let ends: Vec<(Option<&str>, &str)> = found.iter().map(|one| (one.other_gateway.as_deref(), one.creds.as_ref().unwrap().cognito_domain.as_str())).collect();
+    assert_eq!(ends, [(None, "login.example"), (Some("staging"), "login.staging.example")]);
+
+    store.muxbus_clear().unwrap();
+    store.muxbus_clear_bound().unwrap();
+    crate::muxbus::gateway::clear_binding();
+    crate::muxbus::gateway::init(Some("production"));
+    crate::muxbus::gateway::clear_binding();
+    restore_env(saved);
+}
+
 /// The whole sign-out, in the order `muxbus_disconnect` runs it: clear the gateway in use, clear the recorded
 /// gateway, then forget the record. The handler itself reaches the network and the presence publisher, so the
 /// sequence is run here at the storage layer it delegates to.

@@ -94,6 +94,10 @@ pub fn set_turn_starter(starter: TurnStarter) {
     let _ = STARTER.set(starter);
 }
 
+/// What the server layer answers when it drops a continuation just before dispatching it, because the Supervisor no longer
+/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, while the turn was being prepared.
+pub const NO_LONGER_WANTED: &str = "the Supervisor no longer wants this continuation sent";
+
 /// Start a turn of `text` in `block_id`, as the Supervisor's own input.
 pub async fn start_turn(block_id: &str, text: &str) -> Result<(), String> {
     match STARTER.get() {

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use agentmux_common::browser_control_types::CLICK_UNANSWERED;
 use serde_json::{json, Value};
 
 /// How long a call waits for the person before it returns "waiting": long enough that the usual quick Allow
@@ -267,6 +268,8 @@ pub(crate) fn outcome_text_handoff(
         (_, State::Declined) => format!("{head}: the person declined it. Don't retry it; ask them what to do."),
         (_, State::TimedOut) => format!("{head}: nobody answered in time. Ask them in chat before trying again."),
         (_, State::Void(why)) => format!("{head}: void, nothing was done: {}", quoted(why)),
+        // Sent, with no reply from the page: not "wasn't done", which would have it asked for and made again.
+        (_, State::Failed(why)) if why.contains(CLICK_UNANSWERED) => format!("{head}: the person approved it; {CLICK_UNANSWERED}."),
         (_, State::Failed(why)) => format!("{head}: the person approved it, but it wasn't done: {}", quoted(why)),
         (_, State::Cancelled) => format!("{head}: cancelled."),
         (_, State::Open) => format!("{head}: still waiting."),
@@ -458,6 +461,15 @@ mod tests {
         assert_eq!((w["waiting"].as_bool(), w["request"].as_str(), w["kind"].as_str()), (Some(true), Some(id.as_str()), Some("approval")));
         assert!(w["question"].as_str().unwrap().contains("Send"));
         assert!(w["expires_in_secs"].as_u64().unwrap() > 590);
+    }
+
+    #[test]
+    fn a_click_the_page_has_not_answered_is_not_reported_as_not_done() {
+        // As the host answers it, under whatever the call added in front.
+        let why = format!("browser host: {CLICK_UNANSWERED}");
+        let text = outcome_text("r1", "approval", "Click \"Delete\"", &State::Failed(why));
+        assert!(text.contains("the click was sent") && text.contains("before repeating it"), "{text}");
+        assert!(!text.contains("wasn't done"), "{text}");
     }
 
     #[test]

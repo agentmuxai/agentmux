@@ -16,6 +16,9 @@ const SERVICES_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// read again at once and the client is told, not after the next minute's look.
 pub(crate) static GRANTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// How long a Gmail call may take: a send waits five minutes for the person's click, then goes to Google.
+pub(crate) const GMAIL_WAIT: std::time::Duration = std::time::Duration::from_secs(6 * 60);
+
 /// The services this agent has a grant on, for `tools/list`. None when srv
 /// can't say (not reachable, an older srv): the agent then sees no Google tool.
 pub(crate) async fn granted_services(client: &reqwest::Client, local_url: &str, auth_key: &str) -> Vec<String> {
@@ -82,8 +85,8 @@ async fn forward(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         anyhow::bail!("{name}: AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
     }
     let url = format!("{}/api/v1/google/{}", cx.local_url.trim_end_matches('/'), name.to_ascii_lowercase());
-    // `send_draft` and `trash_thread` wait for the person's answer (srv gives them two minutes).
-    let wait = (name == "Gmail").then_some(crate::srv_http::SHELL_CREATE_TIMEOUT);
+    // `send_draft` and `trash_thread` wait for the person's answer.
+    let wait = (name == "Gmail").then_some(GMAIL_WAIT);
     let body = crate::srv_http::srv_post_json_within(cx.client, &url, cx.auth_key, arguments, name, wait).await?;
     Ok(untrusted(name, &body))
 }

@@ -23,4 +23,10 @@ names: Pane 1 | Other Space | Main Space
 <div class="instance-panel-pane-row" data-hover-tip="Click to focus" aria-description="Click to focus" role="button" tabindex="0">
 <span class="instance-panel-pane-icon">◈</span>
 <span class="instance-panel-pane-name">Pane 1</span>
+<div class="ui-tooltip-anchor">
+<button aria-label="Close Pane 1" type="button" class="ui-button ui-tone-quiet ui-density-compact ui-icon-button instance-panel-row-action">
+<i aria-hidden="true" class="fa-solid fa-trash-can">
+</i>
+</button>
+</div>
 </div>

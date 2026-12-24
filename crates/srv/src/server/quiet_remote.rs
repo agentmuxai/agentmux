@@ -78,7 +78,7 @@ async fn send_one(state: &AppState, out: &note::Outgoing) {
         return drop_once("this machine's sender key is unusable");
     };
     let route = PeerRoute { url: crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port), auth_key: peer.auth_key.clone() };
-    if let Err(e) = lan::send(&state.http_client, &route, &req).await {
+    if let Err(e) = lan::send(&state.local_http_client, &route, &req).await {
         tracing::debug!(lead = %out.lead, error = %e, "quiet note not taken by the lead's machine");
     }
 }

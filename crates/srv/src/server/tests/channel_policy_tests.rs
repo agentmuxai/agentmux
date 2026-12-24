@@ -38,11 +38,23 @@ fn a_release_build_refuses_the_key_on_both_channels_even_with_the_dev_switch_giv
 }
 
 #[test]
-fn a_headless_srv_admits_the_key_only_where_nothing_else_could_vouch_for_the_connection() {
-    assert!(socket_admits_instance_key(HEADLESS_ALONE, false), "no host and no sign-in: nothing could prove a connection");
+fn a_headless_srv_admits_the_key_only_for_its_registered_hosts_connection() {
+    assert!(!socket_admits_instance_key(HEADLESS_ALONE, false), "no host and no sign-in: a sign-in or a paired host comes first");
+    assert!(!socket_admits_instance_key(HEADLESS_ALONE, true), "a proof header with no registered host means nothing");
     assert!(!socket_admits_instance_key(HEADLESS_SIGNED_IN, false), "a browser that can sign in has its session");
+    assert!(!socket_admits_instance_key(HEADLESS_SIGNED_IN, true));
     assert!(socket_admits_instance_key(HEADLESS_WITH_HOST, true), "the registered host's connection carries its proof");
     assert!(!socket_admits_instance_key(HEADLESS_WITH_HOST, false), "another holder of the key does not");
+}
+
+#[test]
+fn a_headless_srv_with_no_host_and_no_sign_in_gives_the_key_no_service_method_either() {
+    for mode in [HEADLESS_ALONE, HEADLESS_SIGNED_IN, HEADLESS_WITH_HOST] {
+        for (service, method) in [("window", "GetWindow"), ("object", "UpdateObject"), ("workspace", "DeleteWorkspace")] {
+            assert!(refused(Some(Credential::Instance), mode, service, method), "{service}.{method}");
+        }
+        assert!(!refused(Some(Credential::Instance), mode, "host_ipc", "Register"), "a service that proves its caller is still reached");
+    }
 }
 
 #[test]

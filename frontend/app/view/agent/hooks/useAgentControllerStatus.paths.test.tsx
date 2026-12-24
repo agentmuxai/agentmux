@@ -1076,12 +1076,37 @@ describe("recovery flows and the controller-healthy signal", () => {
         });
     });
 
-    it("closing the pane cancels the host login whether or not one is waiting", async () => {
+    it("closing a pane that started no sign-in cancels nothing", async () => {
         await createRoot(async (dispose) => {
-            mk();
+            mk({ blockId: "pane-that-never-signed-in" });
             dispose();
         });
-        expect(hub.cancel).toHaveBeenCalledTimes(1);
+        expect(hub.cancel).not.toHaveBeenCalled();
+    });
+
+    // There is one sign-in slot for the whole app (#51161): a pane's closing may end only its own.
+    it("closing another pane leaves a sign-in running; closing its own cancels that one by name", async () => {
+        const gate = deferred<{ kind: string; stage: string }>();
+        hub.logInAndConfirm.mockReturnValue(gate.promise);
+        let disposeA!: () => void;
+        let disposeB!: () => void;
+        let a!: UseAgentControllerStatus;
+        createRoot((d) => {
+            disposeA = d;
+            a = mk({ blockId: "pane-a" }).status;
+        });
+        createRoot((d) => {
+            disposeB = d;
+            mk({ blockId: "pane-b" });
+        });
+        void a.relogin();
+        await vi.waitFor(() => expect(hub.logInAndConfirm).toHaveBeenCalled());
+        disposeB();
+        expect(hub.cancel).not.toHaveBeenCalled();
+        disposeA();
+        expect(loginArgs().loginId).toEqual(expect.any(String));
+        expect(hub.cancel.mock.calls).toEqual([[{ loginId: loginArgs().loginId }]]);
+        gate.resolve({ kind: "not-detected", stage: "inapp" });
     });
 
     it("closing the pane stops later work from changing state", async () => {

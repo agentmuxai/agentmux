@@ -8,6 +8,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 
 const list = vi.fn();
 const install = vi.fn();
@@ -77,12 +78,29 @@ function given(packages: WidgetPackageInfo[]): void {
     list.mockResolvedValue({ packages });
 }
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), which has no file dialogs. */
+const host = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 describe("WidgetsSection", () => {
     beforeEach(() => {
+        host(CEF_HOST_CAPS);
         for (const f of [list, install, uninstall, setEnabled, decideWidget, forgetWidgetKey, showOpenFileDialog, revealInFileExplorer]) f.mockClear();
         list.mockResolvedValue({ packages: [] });
     });
     afterEach(() => cleanup());
+
+    it("in AgentMux Web offers no file dialog or folder button, and says where installing from a file is", async () => {
+        host(NO_HOST_CAPS);
+        given([pkg({ state: "approved" })]);
+        render(() => <WidgetsSection />);
+        await screen.findByText("Notes");
+        expect(screen.queryByText("Install…")).toBeNull();
+        expect(screen.queryByText("Open widgets folder")).toBeNull();
+        expect(screen.queryByText("Show folder")).toBeNull();
+        expect(screen.getByText("Installing from a file needs the AgentMux desktop app.")).toBeInTheDocument();
+        // What a browser can do stays.
+        expect(screen.getByText("Uninstall")).toBeInTheDocument();
+    });
 
     it("says what each permission means before the user approves, and approves through the host", async () => {
         given([pkg()]);
@@ -95,7 +113,10 @@ describe("WidgetsSection", () => {
         expect(within(prompt).getByText("Connect to https://api.github.com")).toBeInTheDocument();
         expect(within(prompt).getByText(/Send messages to your agents/)).toBeInTheDocument();
         fireEvent.click(within(prompt).getByText("Install"));
-        await waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.notes", "abc123", true, ""));
+        await waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.notes", "abc123", true, "", {
+        kind: "sandboxed",
+        permissions: ["storage", "net:https://api.github.com", "agents:send"],
+    }));
     });
 
     it("warns, in so many words, that a trusted widget has full access", async () => {
@@ -171,7 +192,7 @@ describe("WidgetsSection", () => {
         const prompt = within(board).getByRole("dialog");
         expect(within(prompt).getByText(/Not signed by the key that signed your other acme widgets/)).toBeInTheDocument();
         fireEvent.click(within(prompt).getByText("Install anyway"));
-        await waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.board", "def", true, "AAAA-BBBB-CCCC-DDDD"));
+        await waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.board", "def", true, "AAAA-BBBB-CCCC-DDDD", expect.objectContaining({ kind: expect.any(String), permissions: expect.any(Array) })));
     });
 
     it("lists pinned publisher keys and forgets one through the host", async () => {
@@ -182,6 +203,9 @@ describe("WidgetsSection", () => {
         render(() => <WidgetsSection />);
         const row = (await screen.findByText("K7Q2-MZ4D-PX3A-9TWE")).closest(".widget-publisher-row") as HTMLElement;
         fireEvent.click(within(row).getByText("Forget key"));
+        // One press only asks.
+        expect(forgetWidgetKey).not.toHaveBeenCalled();
+        fireEvent.click(within(row).getByText("Forget"));
         await waitFor(() => expect(forgetWidgetKey).toHaveBeenCalledWith("acme"));
     });
 });

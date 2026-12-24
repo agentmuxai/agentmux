@@ -62,6 +62,8 @@ export interface AgentQuestionPanelProps {
     blockId?: string;
     /** Pending questions, oldest first. The panel shows the head. */
     pending: Accessor<ToolNode[]>;
+    /** Whether the timer may answer this question for the person; without it, it may. */
+    mayAutoAnswer?: (toolUseId: string) => boolean;
     /** User answer. Caller advances the queue by transitioning the node. */
     onAnswer: (outcome: AnswerOutcome) => void | Promise<void>;
     /** Cancel — a real protocol-level decline (Cancel button / Escape), not a

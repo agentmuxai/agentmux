@@ -11,6 +11,7 @@
 //! that lost its data keeps every older folder. A hosted workspace's srv runs it two minutes after
 //! start rather than twenty; the same rules apply.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -80,6 +81,19 @@ fn start_is_confirmed(layout: &ov::Layout) -> bool {
 /// How long after start the attachments of older versions are brought forward: after the boot work, before the first purge.
 const ADOPT_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Set from boot until the older versions' attachments have been brought forward.
+static ATTACHMENTS_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Says that pass is still to come: called at boot by what sends held files, before it starts. [`install`] runs the pass.
+pub fn expect_attachments() {
+    ATTACHMENTS_PENDING.store(true, Ordering::Release);
+}
+
+/// Whether a file of a held message may still be only in an older version's store.
+pub fn attachments_pending() -> bool {
+    ATTACHMENTS_PENDING.load(Ordering::Acquire)
+}
+
 fn adopt_pass() {
     let Some(layout) = ov::layout_from_env() else { return };
     let adopted = ov::adopt_attachments(&layout);
@@ -136,6 +150,7 @@ pub fn install(config: Arc<ConfigState>, hosted: bool) {
     tokio::spawn(async move {
         tokio::time::sleep(ADOPT_AFTER).await;
         let _ = tokio::task::spawn_blocking(adopt_pass).await;
+        ATTACHMENTS_PENDING.store(false, Ordering::Release);
     });
     // A hosted srv is headless, which `this_srv_may_clean` refuses: it has its own home, the person's volume.
     if !hosted && !crate::backend::build_cache_service::this_srv_may_clean() {

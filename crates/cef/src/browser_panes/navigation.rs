@@ -82,6 +82,8 @@ impl BrowserPaneManager {
     pub fn stop(&self, block_id: &str, state: &Arc<AppState>) {
         if let Some(b) = self.live_browser(state, block_id) {
             b.stop_load();
+            // The page that was on its way no longer asks for anything.
+            crate::credential_broker::page_moved_on(state, block_id);
             let url = crate::browser_pane::callbacks::main_frame_url(&b);
             crate::browser_pane::callbacks::set_pane_main_frame_loading(state, block_id, &b, &url, false);
             // The stopped navigation never reaches a load end, so its timing entry would say "still on its way"

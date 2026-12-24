@@ -546,6 +546,17 @@ fn an_overridden_memory_folder_is_left_alone() {
     assert!(spawn_overrides_memory_dir(&env, &[]));
     assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), "s.json".into()]));
     assert!(!spawn_overrides_memory_dir(&Default::default(), &["--model".into(), "opus".into()]));
+    // A settings file that is read and does not move the folder is not an override (AgentMux's own, for an agent in a user's project).
+    let plain = f.config.path().join("plain-settings.json");
+    std::fs::write(&plain, r#"{"hooks":{}}"#).unwrap();
+    let plain = plain.to_string_lossy().into_owned();
+    assert!(!spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), plain.clone()]));
+    assert!(!spawn_overrides_memory_dir(&Default::default(), &[format!("--settings={plain}")]));
+    assert!(!spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), r#"{"hooks":{}}"#.into()]));
+    let moves = f.config.path().join("moves-settings.json");
+    std::fs::write(&moves, r#"{"autoMemoryDirectory":"~/elsewhere"}"#).unwrap();
+    assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), moves.to_string_lossy().into_owned()]));
+    assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), r#"{"autoMemoryDirectory":"x"}"#.into()]));
     let env = std::collections::HashMap::from([("CLAUDE_CODE_PROJECT_DIR_NAME".to_string(), "fixed".to_string())]);
     assert!(spawn_overrides_memory_dir(&env, &[]));
 }

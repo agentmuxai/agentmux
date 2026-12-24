@@ -29,6 +29,7 @@
 //! - Pane close cancels that pane's pending requests, since the answer can no
 //!   longer be attributed to anything.
 
+use crate::browser_pane::identity::address_for_log;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -166,7 +167,7 @@ pub fn resolve(id: u64, allow: bool) -> Option<(String, String, u32)> {
         tracing::info!(
             target: "pane-media",
             request_id = id,
-            %block_id, %origin, requested,
+            %block_id, origin = %address_for_log(&block_id, &origin), requested,
             allowed = if allow { *requested } else { 0 },
             "resolved media permission prompt"
         );
@@ -244,7 +245,7 @@ wrap_task! {
                     .grant(&block_id, &origin, requested);
                 tracing::info!(
                     target: "pane-media",
-                    %block_id, %origin, requested,
+                    %block_id, origin = %address_for_log(&block_id, &origin), requested,
                     "recorded media grant"
                 );
             }

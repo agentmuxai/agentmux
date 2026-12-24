@@ -99,6 +99,19 @@ export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<voi
     }
 }
 
+/** Back from a history reader to the conversation's own tab in the same pane, when it is still there. */
+export function returnToConversation(historyBlockId: string, conversationBlockId: string): void {
+    const layoutModel = getLayoutModelForStaticTab();
+    const node = layoutModel.getNodeByBlockId(historyBlockId);
+    if (!node?.data?.blockStack?.includes(conversationBlockId)) return;
+    const revealGen = holdLeafRevealGate(node.id);
+    try {
+        setActiveBlockInStack(layoutModel, node.id, conversationBlockId);
+    } finally {
+        scheduleLeafRevealLift(node.id, revealGen);
+    }
+}
+
 async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> {
     const { currentBlockId, agentId } = opts;
     const layoutModel = getLayoutModelForStaticTab();

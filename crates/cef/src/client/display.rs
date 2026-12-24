@@ -263,7 +263,7 @@ impl AgentMuxHandler {
         // Emit live title to frontend for browser panes.
         if let Some(block_id) = pane_block {
             let block_id_short: String = block_id.chars().take(7).collect();
-            tracing::info!("[browser-pane:diag][{}] emit-title-change title={:?}", block_id_short, title_str);
+            tracing::info!("[browser-pane:diag][{}] emit-title-change len={}", block_id_short, title_str.chars().count());
             crate::events::emit_browser_pane_event(
                 &self.state,
                 &block_id,
@@ -273,8 +273,8 @@ impl AgentMuxHandler {
         }
     }
 
-    /// A popup window that navigates gets its new place in the title at once,
-    /// rather than keeping the old site's until the new page sets a title.
+    /// A browser pane's address bar follows the page as soon as it is shown. A popup window that navigates gets its new
+    /// place in the title at once, rather than keeping the old site's until the new page sets a title.
     pub(crate) fn on_address_change(
         &mut self,
         browser: Option<&mut Browser>,
@@ -284,6 +284,9 @@ impl AgentMuxHandler {
         let (Some(b), Some(url)) = (browser, url) else { return };
         if !frame.is_some_and(|f| f.is_main() == 1) {
             return;
+        }
+        if self.is_browser_pane {
+            crate::browser_pane::callbacks::on_address_change_browser_pane(&self.state, b);
         }
         let Some(page_title) = self.popup_titles.get(&b.identifier()) else { return };
         if let Some(t) = agentmux_common::popup_rules::popup_window_title(&url.to_string(), page_title) {
@@ -361,10 +364,9 @@ impl AgentMuxHandler {
 
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
-            "[browser-pane:diag][{}] emit-favicon-urls count={} first={:?}",
+            "[browser-pane:diag][{}] emit-favicon-urls count={}",
             block_id_short,
             urls.len(),
-            urls.first(),
         );
         crate::events::emit_browser_pane_event(
             &self.state,

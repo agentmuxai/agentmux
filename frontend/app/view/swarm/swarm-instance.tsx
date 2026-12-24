@@ -20,7 +20,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     createEffect(() => {
         const meta = ctx.meta();
         const moved = meta ? movedMeta(meta) : meta;
-        if (meta && moved !== meta) void ctx.setMeta({ view: moved?.view, "swarm:section": null });
+        // Only a move to another pane is written back: a Fleet-named pane stays as saved.
+        if (meta && moved !== meta && moved?.view !== "swarm") void ctx.setMeta({ view: moved?.view, "swarm:section": null });
     });
     // A link to the supervisor or broadcast section shows that control (swarm-place.ts).
     watchSwarmPlace(ctx);

@@ -10,11 +10,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ move: vi.fn(), back: vi.fn(), notify: vi.fn() }));
+const h = vi.hoisted(() => ({ move: vi.fn(), back: vi.fn(), status: vi.fn(), notify: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentMoveToComputerCommand: (...a: unknown[]) => h.move(...a),
         AgentBringBackCommand: (...a: unknown[]) => h.back(...a),
+        AgentMoveStatusCommand: (...a: unknown[]) => h.status(...a),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -33,10 +34,14 @@ describe("AgentMovePanel", () => {
     beforeEach(() => {
         h.move.mockReset();
         h.back.mockReset();
+        h.status.mockReset().mockResolvedValue({ answer: {} });
         h.notify.mockReset();
         setPeers([peer("narko"), peer("charlie"), peer("starpower")]);
     });
-    afterEach(() => cleanup());
+    afterEach(() => {
+        cleanup();
+        vi.useRealTimers();
+    });
 
     it("offers the other computers and asks for none until one is chosen", () => {
         mount();
@@ -60,7 +65,7 @@ describe("AgentMovePanel", () => {
         expect(ask().textContent).toBe("Ask charlie");
         fireEvent.click(ask());
         await waitFor(() => expect(screen.getByTestId("agent-move-done").textContent).toBe("Moved to charlie. start it there."));
-        expect(h.move).toHaveBeenCalledWith({}, { agent: "uid-x", host: "charlie" }, { timeout: 900000 });
+        expect(h.move).toHaveBeenCalledWith({}, { agent: "uid-x", host: "charlie" }, { timeout: 5400000 });
         expect(h.notify.mock.calls[0][0]).toMatchObject({ type: "info" });
         expect(screen.queryByTestId("agent-move-ask")).toBeNull();
     });
@@ -86,6 +91,42 @@ describe("AgentMovePanel", () => {
         expect((screen.getByTestId("agent-move-close") as HTMLButtonElement).disabled).toBe(true);
         release({ answer: {} });
         await waitFor(() => expect(screen.getByTestId("agent-move-done")).toBeTruthy());
+    });
+
+    it("says how far a long move is, that the agent stays stopped, and why it waits when it does", async () => {
+        vi.useFakeTimers();
+        let release: (v: unknown) => void = () => {};
+        h.move.mockReturnValue(new Promise((r) => (release = r)));
+        const busy = () => screen.getByTestId("agent-move-busy").textContent;
+        mount();
+        fireEvent.click(screen.getAllByTestId("agent-move-computer")[0]);
+        fireEvent.click(ask());
+
+        h.status.mockResolvedValue({ answer: { moving: { stage: "asking" } } });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(h.status).toHaveBeenCalledWith({}, { agent: "uid-x" });
+        expect(busy()).toContain("Waiting for the person at charlie");
+
+        h.status.mockResolvedValue({ answer: { moving: { stage: "sending", percent: 25 } } });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(busy()).toContain("Sending to charlie: 25% done.");
+        expect(busy()).toContain("Alpha stays stopped");
+        expect(busy()).not.toContain("keep up");
+
+        h.status.mockResolvedValue({ answer: { moving: { stage: "sending", percent: 25, waits_secs: 90 } } });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(busy()).toContain("so that charlie can keep up");
+
+        // One question that gets no answer changes nothing; none is asked once the move has ended.
+        h.status.mockRejectedValue(new Error("no answer"));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(busy()).toContain("25% done");
+        release({ answer: {} });
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = h.status.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(h.status).toHaveBeenCalledTimes(asked);
+        expect(screen.getByTestId("agent-move-done")).toBeTruthy();
     });
 
     it("brings back an agent that was only handed over, without force", async () => {

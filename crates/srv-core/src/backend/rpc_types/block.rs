@@ -213,6 +213,13 @@ pub struct CommandAmbientNarrateData {
     pub dedupe_key: String,
 }
 
+/// Data for `person.timezone`: the zone of the person's browser, as an IANA name (`America/Los_Angeles`).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandPersonTimeZoneData {
+    pub zone: String,
+}
+
 /// Data for `docknodestatus` — a fire-and-forget push whenever a
 /// `ToolNode`'s status changes. Spec:
 /// docs/specs/SPEC_MUXSPECT_DOCK_DIAGNOSIS_AND_REMEDIATION_2026_08_06.md §3.1.
@@ -1252,6 +1259,7 @@ pub struct BlockfileReadRangeResult {
     pub gen_mismatch: Option<bool>,
     /// With `tail_turns` or `tail_bytes`: the line number of `lines[0]` — the request's
     /// `offset` when nothing was trimmed. `lines` is contiguous from here.
+    // Also set beside `gen_mismatch`: where line `offset + limit` of `expect_gen` is now, when srv can tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub offset: Option<u64>,

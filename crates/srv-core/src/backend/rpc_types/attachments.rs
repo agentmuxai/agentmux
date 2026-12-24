@@ -111,6 +111,54 @@ pub struct AttachmentsInfoResult {
     pub items: Vec<AttachmentInfo>,
 }
 
+/// A number of files and what they take on disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SentFilesPart {
+    #[ts(type = "number")]
+    pub files: u64,
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// What `attachments.sent-files` answers: what the files sent to agents take, and how much of it a clean-up would remove.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SentFilesUsage {
+    /// What stays: files a conversation still names, files used in the last week, and copies an agent changed.
+    pub kept: SentFilesPart,
+    /// Files whose conversation is gone.
+    pub gone: SentFilesPart,
+    /// Unchanged, month-old second copies of files that stay.
+    pub copies: SentFilesPart,
+    /// Why no file is said to be gone: `history_unreadable` or `move_running`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<String>,
+    /// When this was measured, in Unix milliseconds. A clean-up names it.
+    #[ts(type = "number")]
+    pub measured_at_ms: u64,
+}
+
+/// `attachments.clean-up-sent-files`: remove what the measurement of `measured_at_ms` said would go.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSentFilesCleanUpData {
+    #[ts(type = "number")]
+    pub measured_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SentFilesCleanUpResult {
+    pub removed: SentFilesPart,
+    /// Files that were to go and stayed: used again since, or held open by a program.
+    #[ts(type = "number")]
+    pub left: u64,
+    /// The sent files as they are now.
+    pub usage: SentFilesUsage,
+}
+
 /// A processed attachment. `id` is the hex SHA-256 of the original bytes.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

@@ -105,6 +105,10 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         map.insert("status".into(), json!(messaging.status()));
         map.insert("messaging".into(), messaging.to_json());
         map.insert("lan_peers".into(), json!(state.lan_discovery.get_instances().len()));
+        // Why there may be none on Windows, with the step that fixes it: a server with no window has no status bar.
+        if let Some(entry) = crate::backend::lan::firewall_gate::health_entry() {
+            map.insert("lan_firewall".into(), entry);
+        }
         map.insert("muxbus".into(), muxbus_summary());
         map.insert("disk".into(), disk.unwrap_or(Value::Null));
         map.insert("disk_encryption".into(), json!(disk_encryption.as_str()));

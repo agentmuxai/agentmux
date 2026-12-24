@@ -21,7 +21,7 @@ import { getApi } from "@/store/global";
 import { CORE_TOOLS, LOCAL_MODEL_TOOLS, cliCommandForPlatform, currentPlatform, rowIconClass, type CoreTool } from "@/app/store/toolchain-catalog";
 import { getProviderList } from "@/app/view/agent/providers";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "@/app/view/agent/defaults/muse-sandbox-store";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { checkProviderInstalled, invalidateInstallCheck, onInstallCheckInvalidated } from "@/app/view/agent/install-check-cache";
 import { resolveDrift } from "@/app/view/agent/providers/version-drift";
 import { ensureCapability, getCapability, watchCapability } from "@/app/store/toolchain-capabilities";
@@ -292,7 +292,7 @@ function startProbes(s: ToolchainState): void {
     // comparison immediately, and the upstream column fills in later or
     // not at all.
     void checkLatestVersions(s, { auto: true });
-    if (isWindows()) void refreshMuseSandbox();
+    if (srvOnWindows()) void refreshMuseSandbox();
     // Background-poll liveness tools (docker) so this view self-heals —
     // e.g. reflects "user just started Docker Desktop" — within a few
     // seconds, with no manual refresh needed.
@@ -307,7 +307,7 @@ async function refresh(s: ToolchainState): Promise<void> {
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
     try {
         await Promise.all([
-            ...(isWindows() ? [refreshMuseSandbox()] : []),
+            ...(srvOnWindows() ? [refreshMuseSandbox()] : []),
             ...s.rows.map((_, i) => probe(s, i, { force: true })),
         ]);
     } finally {

@@ -9,7 +9,7 @@
 //! change replaced (the earlier value, the earlier details) or removes an entry an agent added, as the person's own action.
 //! Nothing here holds a value.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -260,21 +260,26 @@ pub fn seen(store: &Store, seq: i64) -> Result<(), String> {
     trust_when_none_left(store, &row.entry_id)
 }
 
-/// [`seen`] for every change listed now except a proposal, which waits for Accept or Dismiss and so stays listed.
-pub fn seen_all(store: &Store) -> Result<(), String> {
+/// [`seen`] for every change listed up to line `through`, the newest the person was shown, so one made since stays unseen.
+/// A proposal waits for Accept or Dismiss and so stays listed.
+pub fn seen_all(store: &Store, through: i64) -> Result<(), String> {
     let all = list(store, None, false)?;
     let floor = all.iter().filter(|c| c.kind == "proposal").map(|c| c.seq).min();
-    let mut through = 0;
-    for c in all.iter().filter(|c| c.kind != "proposal") {
-        agent_set::clear(store, &c.entry_id);
+    let mut line = 0;
+    let mut entries = BTreeSet::new();
+    for c in all.iter().filter(|c| c.kind != "proposal" && c.seq <= through) {
+        entries.insert(c.entry_id.as_str());
         if floor.is_none_or(|f| c.seq < f) {
-            through = through.max(c.seq);
+            line = line.max(c.seq);
         } else {
             store.vault_change_seen(c.seq).map_err(|e| e.to_string())?;
         }
     }
-    if through > 0 {
-        store.vault_changes_seen_all(through).map_err(|e| e.to_string())?;
+    if line > 0 {
+        store.vault_changes_seen_all(line).map_err(|e| e.to_string())?;
+    }
+    for entry_id in entries {
+        trust_when_none_left(store, entry_id)?;
     }
     Ok(())
 }

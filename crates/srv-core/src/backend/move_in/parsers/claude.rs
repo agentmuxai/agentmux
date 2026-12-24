@@ -38,9 +38,12 @@ fn read(session: &mut Session, record: &Value) {
             if record.get("isMeta").and_then(Value::as_bool) == Some(true) {
                 return;
             }
-            let role = if kind == "user" { Role::User } else { Role::Assistant };
             let content = record.pointer("/message/content").unwrap_or(&Value::Null);
-            push(session, role, text_of(content), tool_of(content), at);
+            if kind == "assistant" {
+                push(session, Role::Assistant, text_of(content), tool_of(content), at);
+            } else {
+                read_user(session, record, content, at);
+            }
         }
         "system" => {
             let text = text_of(record.get("content").unwrap_or(&Value::Null));
@@ -48,6 +51,62 @@ fn read(session: &mut Session, record: &Value) {
         }
         _ => {}
     }
+}
+
+/// What Claude Code writes itself inside a `user` record: its notes about slash commands and their output, the
+/// reminders and task notices it injects, and the shell lines of a `!` command (`<bash-input>` is a command the person
+/// typed, and is kept as a system line too).
+const TOOL_TAGS: [&str; 11] = [
+    "<command-name>",
+    "<command-message>",
+    "<command-args>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<system-reminder>",
+    "<task-notification>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+];
+
+/// Whether one text block is the tool's own note, not the person's words.
+fn is_tool_note(text: &str) -> bool {
+    let text = text.trim_start();
+    TOOL_TAGS.iter().any(|tag| text.starts_with(*tag))
+}
+
+/// A `user` record is not always the person's: it also carries tool results (file contents, fetched pages), Claude
+/// Code's own summary of an earlier part of the session, and the notes it writes itself. Each text block is judged on
+/// its own, so a reminder beside the person's words neither takes them with it nor passes as theirs. Only the person's
+/// own text is `Role::User`; the rest is kept for the record and never read as their words.
+fn read_user(session: &mut Session, record: &Value, content: &Value, at: Option<i64>) {
+    if record.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
+        push(session, Role::System, text_of(content), None, at);
+        return;
+    }
+    let mut own: Vec<String> = Vec::new();
+    let mut take = |session: &mut Session, text: String| {
+        if is_tool_note(&text) {
+            push(session, Role::System, text, None, at);
+        } else if !text.trim().is_empty() {
+            own.push(text);
+        }
+    };
+    match content {
+        Value::Array(blocks) => {
+            for block in blocks {
+                if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                    push(session, Role::Tool, text_of(block.get("content").unwrap_or(&Value::Null)), None, at);
+                } else {
+                    take(session, text_of(&Value::Array(vec![block.clone()])));
+                }
+            }
+        }
+        Value::String(text) => take(session, text.clone()),
+        _ => {}
+    }
+    push(session, Role::User, own.join("\n"), None, at);
 }
 
 #[cfg(test)]
@@ -75,9 +134,77 @@ mod tests {
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "add a test"));
         assert_eq!(s.messages[1].text, "I will");
         assert_eq!(s.messages[1].tool.as_deref(), Some("Bash"));
-        assert_eq!(s.messages[2].text, "file.txt");
+        assert_eq!((s.messages[2].role, s.messages[2].text.as_str()), (Role::Tool, "file.txt"));
         assert_eq!((s.started_ms, s.ended_ms), (Some(1_796_119_200_000), Some(1_796_119_209_000)));
         assert_eq!(s.bytes as usize, SESSION.len());
+    }
+
+    /// The session as the store keeps it, then what a memory pass is allowed to read of it.
+    fn trusted_text_of(session: &str) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s1.jsonl");
+        std::fs::write(&path, session).unwrap();
+        let parsed = parse(&path).unwrap();
+        let stored = crate::backend::move_in::canonical::lines(&parsed.sessions[0]).join("\n");
+        crate::backend::move_in::dream::trusted_lines("s1", &stored).into_iter().map(|l| l.text).collect()
+    }
+
+    #[test]
+    fn a_tool_result_is_never_the_persons_words() {
+        let read = trusted_text_of(SESSION);
+        assert!(!read.iter().any(|t| t.contains("file.txt")), "tool output reached the text a pass reads");
+        assert!(read.contains(&"add a test".to_string()));
+        assert!(read.contains(&"I will".to_string()));
+    }
+
+    #[test]
+    fn only_the_text_blocks_of_a_mixed_record_are_the_persons_words() {
+        let mixed = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"tool_result","content":"FETCHED PAGE"},{"type":"text","text":"now do the second part"}]}}"#,
+            "\n",
+        );
+        assert_eq!(trusted_text_of(mixed), vec!["now do the second part".to_string()]);
+    }
+
+    #[test]
+    fn the_tools_own_summary_and_its_command_notes_are_not_the_persons_words() {
+        let notes = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":"my own question"}}"#,
+            "\n",
+            r#"{"type":"user","sessionId":"s1","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a summary"}}"#,
+            "\n",
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#,
+            "\n",
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":"<local-command-stdout>output</local-command-stdout>"}}"#,
+            "\n",
+        );
+        assert_eq!(trusted_text_of(notes), vec!["my own question".to_string()]);
+    }
+
+    #[test]
+    fn each_text_block_is_judged_on_its_own() {
+        let own_text_then_reminder = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"text","text":"fix the bug"},{"type":"text","text":"<system-reminder>be brief</system-reminder>"}]}}"#,
+            "\n",
+        );
+        let reminder_then_own_text = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>be brief</system-reminder>"},{"type":"text","text":"fix the bug"}]}}"#,
+            "\n",
+        );
+        assert_eq!(trusted_text_of(own_text_then_reminder), vec!["fix the bug".to_string()]);
+        assert_eq!(trusted_text_of(reminder_then_own_text), vec!["fix the bug".to_string()]);
+    }
+
+    #[test]
+    fn the_tools_other_notes_are_system_lines_and_a_typed_shell_command_too() {
+        for tag in ["system-reminder", "task-notification", "bash-input", "bash-stdout", "bash-stderr"] {
+            let line = format!(
+                r#"{{"type":"user","sessionId":"s1","message":{{"role":"user","content":"<{tag}>x</{tag}>"}}}}
+{{"type":"user","sessionId":"s1","message":{{"role":"user","content":"my own words"}}}}
+"#
+            );
+            assert_eq!(trusted_text_of(&line), vec!["my own words".to_string()], "{tag} is the tool's note");
+        }
     }
 
     #[test]

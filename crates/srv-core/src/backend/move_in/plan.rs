@@ -457,11 +457,78 @@ fn write_atomic_with(path: &Path, bytes: &[u8], private: bool) -> std::io::Resul
     renamed
 }
 
+/// A plan whose agents are still there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierPlan {
+    pub plan_id: String,
+    pub created_ms: i64,
+    pub agents: usize,
+}
+
+/// The plans other than `except` with agents no Undo has taken away, newest first: a later dry run moves the
+/// pane on, and these are how it is brought back to one.
+pub fn plans_with_agents(data_dir: &Path, except: &str) -> Vec<EarlierPlan> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(PLAN_ROOT)) else { return Vec::new() };
+    let mut found: Vec<EarlierPlan> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|id| id != except && valid_plan_id(id))
+        .filter_map(|id| {
+            let ready = read_ready(data_dir, &id).ok().flatten()?;
+            (ready.undone_ms.is_none() && !ready.agents.is_empty())
+                .then(|| EarlierPlan { plan_id: id, created_ms: ready.created_ms, agents: ready.agents.len() })
+        })
+        .collect();
+    found.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| b.plan_id.cmp(&a.plan_id)));
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::move_in::inventory::{Problem, RowState, SessionRow, Summary, ToolInventory};
     use crate::backend::move_in::stores::Tool;
+
+    #[test]
+    fn earlier_plans_are_those_whose_agents_are_still_there() {
+        use crate::backend::move_in::create::{CreatedAgent, ReadyState};
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let agent = CreatedAgent {
+            proposed_id: "a-1".into(),
+            domain_id: "d".into(),
+            domain_name: "Site".into(),
+            definition_id: "def-1".into(),
+            slug: "webby".into(),
+            name: "Webby".into(),
+            provider: "claude".into(),
+            workspace: String::new(),
+            workspace_created: false,
+            instance_stub_id: None,
+            sessions: Vec::new(),
+            created_ms: 1,
+        };
+        let ready = |plan_id: &str, created_ms: i64, undone_ms: Option<i64>, agents: Vec<CreatedAgent>| ReadyState {
+            version: 1,
+            plan_id: plan_id.into(),
+            created_ms,
+            undone_ms,
+            agents,
+        };
+        for state in [
+            ready("old", 1, None, vec![agent.clone()]),
+            ready("undone", 2, Some(3), vec![agent.clone()]),
+            ready("empty", 4, None, Vec::new()),
+            ready("current", 5, None, vec![agent.clone()]),
+        ] {
+            super::write_ready(data, &state).unwrap();
+        }
+
+        let found = super::plans_with_agents(data, "current");
+
+        assert_eq!(found, [super::EarlierPlan { plan_id: "old".into(), created_ms: 1, agents: 1 }]);
+    }
 
     /// A private part file is the owner's alone from the moment it exists, whatever the umask makes of a plain create, and
     /// the file it is renamed to keeps that.

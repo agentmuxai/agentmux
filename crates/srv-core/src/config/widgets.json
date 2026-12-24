@@ -21,7 +21,7 @@
         "display:order": 2,
         "display:pinned": true,
         "icon": "people-group",
-        "label": "Swarm",
+        "label": "Fleet",
         "description": "See every agent and what it is doing",
         "blockdef": {
             "meta": {

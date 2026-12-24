@@ -331,6 +331,7 @@ pub(crate) fn append_transcript(
         return;
     }
     let _order = transcript_order_lock(block_id);
+    live::enter(block_id, filestore, global);
     if !stamp_tsidx {
         append_lines_run(broker, block_id, &records, filestore, global, stamp_tsidx, echo);
         return;

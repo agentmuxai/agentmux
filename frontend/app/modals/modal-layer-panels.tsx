@@ -29,6 +29,7 @@ registerModalKind("browser-auth", {
                 req.onCancel();
                 api.close();
             }}
+            onDiscard={() => req.onCancel()}
             onSubmit={(username, password, save) => {
                 req.onSubmit(username, password, save);
                 api.close();

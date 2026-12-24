@@ -101,24 +101,49 @@ fn holds(now: &Option<String>, e: &Expect) -> bool {
     }
 }
 
+/// The steps of applying one operation.
+fn apply_steps(o: &DreamOp) -> Result<Vec<Step>, String> {
+    let write_new = || Change::Write(o.new_text.clone());
+    Ok(match o.op.as_str() {
+        op::ADD => vec![step(o, &o.filename, Expect::Absent, write_new())],
+        op::REWRITE => vec![step(o, &o.filename, expect_base(&o.base_hash), write_new())],
+        op::REMOVE => vec![step(o, &o.filename, expect_base(&o.base_hash), Change::Delete)],
+        op::MERGE => {
+            let bases = merged_bases(o)?;
+            let mut steps = vec![step(o, &o.filename, expect_base(&o.base_hash), write_new())];
+            steps.extend(bases.iter().map(|b| step(o, &b.file, Expect::Hash(b.hash.clone()), Change::Delete)));
+            steps
+        }
+        other => return Err(format!("{}: unknown operation {other:?}", o.id)),
+    })
+}
+
+/// The steps of undoing one operation: a step for each file its apply touches.
+fn revert_steps(o: &DreamOp) -> Result<Vec<Step>, String> {
+    let left = Expect::Hash(content_hash(&o.new_text));
+    let back = || Change::Write(o.base_text.clone());
+    Ok(match o.op.as_str() {
+        op::ADD => vec![step(o, &o.filename, left, Change::Delete)],
+        op::REWRITE => vec![step(o, &o.filename, left, back())],
+        op::REMOVE => vec![step(o, &o.filename, Expect::Absent, back())],
+        op::MERGE => {
+            let bases = merged_bases(o)?;
+            let destination = if o.base_hash.is_empty() { Change::Delete } else { back() };
+            let mut steps = vec![step(o, &o.filename, left, destination)];
+            steps.extend(bases.into_iter().map(|b| step(o, &b.file, Expect::Absent, Change::Write(b.text))));
+            steps
+        }
+        other => return Err(format!("{}: unknown operation {other:?}", o.id)),
+    })
+}
+
 /// The steps that apply `ops`, if every file they touch is as the pass read it.
 pub fn plan_apply(ops: &[DreamOp], heads: Heads) -> Plan {
     let mut steps = Vec::new();
     for o in ops {
-        match o.op.as_str() {
-            op::ADD => steps.push(step(o, &o.filename, Expect::Absent, Change::Write(o.new_text.clone()))),
-            op::REWRITE => steps.push(step(o, &o.filename, expect_base(&o.base_hash), Change::Write(o.new_text.clone()))),
-            op::REMOVE => steps.push(step(o, &o.filename, expect_base(&o.base_hash), Change::Delete)),
-            op::MERGE => {
-                steps.push(step(o, &o.filename, expect_base(&o.base_hash), Change::Write(o.new_text.clone())));
-                match merged_bases(o) {
-                    Ok(bases) => {
-                        steps.extend(bases.iter().map(|b| step(o, &b.file, Expect::Hash(b.hash.clone()), Change::Delete)))
-                    }
-                    Err(e) => return Plan::Malformed(e),
-                }
-            }
-            other => return Plan::Malformed(format!("{}: unknown operation {other:?}", o.id)),
+        match apply_steps(o) {
+            Ok(s) => steps.extend(s),
+            Err(e) => return Plan::Malformed(e),
         }
     }
     settle(steps, heads)
@@ -127,25 +152,26 @@ pub fn plan_apply(ops: &[DreamOp], heads: Heads) -> Plan {
 /// The steps that undo what `ops` applied, if every file is still as the dream left it. Only an operation that was
 /// applied (it noted the version it wrote) is undone.
 pub fn plan_revert(ops: &[DreamOp], heads: Heads) -> Plan {
+    plan_take_back(ops, &[], heads)
+}
+
+/// `plan_revert`, for an apply that stopped part way: an operation in `unfinished` noted nothing, so only its files that
+/// are already as the apply leaves them are undone. A file the apply had not reached, edited since or not, is left alone.
+pub fn plan_take_back(ops: &[DreamOp], unfinished: &[DreamOp], heads: Heads) -> Plan {
     let mut steps = Vec::new();
     for o in ops.iter().filter(|o| !o.applied_version_id.is_empty()) {
-        let left = Expect::Hash(content_hash(&o.new_text));
-        match o.op.as_str() {
-            op::ADD => steps.push(step(o, &o.filename, left, Change::Delete)),
-            op::REWRITE => steps.push(step(o, &o.filename, left, Change::Write(o.base_text.clone()))),
-            op::REMOVE => steps.push(step(o, &o.filename, Expect::Absent, Change::Write(o.base_text.clone()))),
-            op::MERGE => {
-                let back = if o.base_hash.is_empty() { Change::Delete } else { Change::Write(o.base_text.clone()) };
-                steps.push(step(o, &o.filename, left, back));
-                match merged_bases(o) {
-                    Ok(bases) => {
-                        steps.extend(bases.into_iter().map(|b| step(o, &b.file, Expect::Absent, Change::Write(b.text))))
-                    }
-                    Err(e) => return Plan::Malformed(e),
-                }
-            }
-            other => return Plan::Malformed(format!("{}: unknown operation {other:?}", o.id)),
+        match revert_steps(o) {
+            Ok(s) => steps.extend(s),
+            Err(e) => return Plan::Malformed(e),
         }
+    }
+    for o in unfinished {
+        let (did, back) = match (apply_steps(o), revert_steps(o)) {
+            (Ok(did), Ok(back)) => (did, back),
+            (Err(e), _) | (_, Err(e)) => return Plan::Malformed(e),
+        };
+        let done = |file: &str| did.iter().any(|d| d.file == file && holds(&heads(file), &d.target));
+        steps.extend(back.into_iter().filter(|b| done(&b.file)));
     }
     settle(steps, heads)
 }

@@ -5,8 +5,11 @@
 //! unchanged as named functions. Spec: docs/specs/SPEC_EDITOR_WIDGET_DEFAULT_UX_2026_06_14.md. Each takes the
 //! user's home folder as a parameter, so a test can point it at a temp dir.
 
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::{editor_may_change, in_a_distro_home, scratch_session_token};
 use crate::backend::base::expand_home_dir_safe;
@@ -65,10 +68,13 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
             continue;
         }
         if now_ms.saturating_sub(created_at) > THIRTY_DAYS_MS {
-            // Prune the expired pair (all three files: .md, .md.meta, .md.claim).
-            let _ = std::fs::remove_file(scratch_dir.join(format!("{}.md", sid)));
-            let _ = std::fs::remove_file(&meta_path);
-            let _ = std::fs::remove_file(scratch_dir.join(format!("{}.md.claim", sid)));
+            // Prune the expired note and its sidecars, unless a running AgentMux still holds it.
+            let claim_path = scratch_dir.join(format!("{}.md.claim", sid));
+            if lock_claim(&claim_path).is_some() {
+                let _ = std::fs::remove_file(scratch_dir.join(format!("{}.md", sid)));
+                let _ = std::fs::remove_file(&meta_path);
+                remove_claim(&claim_path);
+            }
             continue;
         }
         let display_name = meta_json.get("display_name").and_then(|v| v.as_str()).unwrap_or("Untitled").to_string();
@@ -77,38 +83,61 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
     candidates
 }
 
-/// Phase 2: try to atomically claim the most recent candidate. Claim files stop two concurrent calls returning
-/// the same backing file to different panes. Each claim file stores the per-process session token; a claim from
-/// a previous process (crash/restart) has a different token and is cleared so recovery works.
+/// The locks of the notes this process holds. Each lasts until the process ends, or the note is saved elsewhere.
+static HELD_CLAIMS: Mutex<Option<HashMap<PathBuf, File>>> = Mutex::new(None);
+
+fn lock_path(claim_path: &Path) -> PathBuf {
+    claim_path.with_extension("claim.lock")
+}
+
+/// The OS lock that goes with a claim file, or None while this or another running AgentMux holds it. The lock is on
+/// a file of its own: on Windows a locked file can't be read, and the claim file's token is read by older versions.
+fn lock_claim(claim_path: &Path) -> Option<File> {
+    let file = OpenOptions::new().write(true).create(true).truncate(false).open(lock_path(claim_path)).ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Claim a note for this process: its lock, and its token in the claim file. None when it is held already.
+fn take_claim(claim_path: &Path, session_token: &str) -> Option<File> {
+    let lock = lock_claim(claim_path)?;
+    if std::fs::read_to_string(claim_path).is_ok_and(|token| token.trim() == session_token) {
+        return None;
+    }
+    std::fs::write(claim_path, session_token).ok()?;
+    Some(lock)
+}
+
+fn hold_claim(claim_path: PathBuf, lock: File) {
+    let mut held = HELD_CLAIMS.lock().unwrap_or_else(PoisonError::into_inner);
+    held.get_or_insert_with(HashMap::new).insert(claim_path, lock);
+}
+
+/// Drop a note's claim and its lock: the note is gone.
+fn remove_claim(claim_path: &Path) {
+    let mut held = HELD_CLAIMS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(held) = held.as_mut() {
+        held.remove(claim_path);
+    }
+    let _ = std::fs::remove_file(claim_path);
+    let _ = std::fs::remove_file(lock_path(claim_path));
+}
+
+/// Phase 2: claim the most recent candidate nobody holds. The claim stops two calls returning one backing file to
+/// two panes, including calls in two AgentMux versions or channels that share this folder. A claim whose process
+/// has ended is free again, so a note is recovered after a restart or a crash.
 pub(super) fn claim_most_recent(scratch_dir: &Path, mut candidates: Vec<Candidate>, session_token: &str) -> Option<(String, String)> {
     candidates.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     for Candidate { scratch_id: sid, display_name: dname, .. } in &candidates {
         let claim_path = scratch_dir.join(format!("{}.md.claim", sid));
-        // Evict stale claims from a previous process session.
-        if claim_path.exists() {
-            if let Ok(tok) = std::fs::read_to_string(&claim_path) {
-                if tok.trim() == session_token {
-                    // A valid live claim: another concurrent call already owns this.
-                    continue;
-                }
-            }
-            // A stale claim (different session): remove it so this can be reclaimed.
-            let _ = std::fs::remove_file(&claim_path);
+        let Some(lock) = take_claim(&claim_path, session_token) else { continue };
+        if scratch_dir.join(format!("{}.md", sid)).exists() {
+            hold_claim(claim_path, lock);
+            return Some((sid.clone(), dname.clone()));
         }
-        // Try to exclusively create the claim file. If another concurrent call wins the race it will have
-        // already created it, so this one is skipped.
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&claim_path) {
-            Ok(mut f) => {
-                use std::io::Write as _;
-                let _ = f.write_all(session_token.as_bytes());
-                if scratch_dir.join(format!("{}.md", sid)).exists() {
-                    return Some((sid.clone(), dname.clone()));
-                }
-                // The backing file is gone (deleted externally): release the claim.
-                let _ = std::fs::remove_file(&claim_path);
-            }
-            Err(_) => continue, // A concurrent call claimed this one first.
-        }
+        // The backing file is gone (deleted externally): release the claim.
+        drop(lock);
+        remove_claim(&claim_path);
     }
     None
 }
@@ -124,6 +153,10 @@ fn mint_scratch(
     let display_name = display_name.unwrap_or_else(|| "Untitled".to_string());
     let file_path = scratch_dir.join(format!("{}.md", scratch_id));
     std::fs::write(&file_path, "").map_err(|e| format!("createscratchfile: {e}"))?;
+    let claim_path = scratch_dir.join(format!("{}.md.claim", scratch_id));
+    if let Some(lock) = take_claim(&claim_path, session_token) {
+        hold_claim(claim_path, lock);
+    }
     let meta = serde_json::json!({
         "display_name": display_name,
         "scratch_id": scratch_id,
@@ -131,8 +164,6 @@ fn mint_scratch(
     });
     let meta_path = scratch_dir.join(format!("{}.md.meta", scratch_id));
     std::fs::write(&meta_path, meta.to_string()).map_err(|e| format!("createscratchfile: meta: {e}"))?;
-    let claim_path = scratch_dir.join(format!("{}.md.claim", scratch_id));
-    let _ = std::fs::write(&claim_path, session_token);
     Ok(CreateScratchFileResult { scratch_id, file_path: file_path.to_string_lossy().into_owned(), display_name })
 }
 
@@ -216,8 +247,8 @@ pub(super) fn move_scratch_file(home: &Path, cmd: &MoveScratchFileReq) -> Result
     copy_to_new_file(&mut scratch, &canonical_dest).map_err(|e| save_error(&e, &name))?;
     drop(scratch);
     std::fs::remove_file(&scratch_path).map_err(|e| format!("movescratchfile: remove scratch: {e}"))?;
-    // Clean up the .meta sidecar and the claim file.
+    // Clean up the .meta sidecar and the claim.
     let _ = std::fs::remove_file(scratch_dir.join(format!("{}.md.meta", cmd.scratch_id)));
-    let _ = std::fs::remove_file(scratch_dir.join(format!("{}.md.claim", cmd.scratch_id)));
+    remove_claim(&scratch_dir.join(format!("{}.md.claim", cmd.scratch_id)));
     Ok(MoveScratchFileResult { file_path: canonical_dest.to_string_lossy().into_owned() })
 }

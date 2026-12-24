@@ -113,7 +113,7 @@ declare global {
         nativeBrowserPane: boolean;
         /** Browser panes whose page runs in a browser on the server and is streamed (the web UI of a headless server). */
         streamedBrowserPane: boolean;
-        /** Native open/save file dialogs. */
+        /** Native open/save file dialogs, and showing a file in the system's file manager. */
         nativeDialogs: boolean;
         /** In-app update check and install. */
         updater: boolean;
@@ -178,7 +178,8 @@ declare global {
         /** Answer a widget's install prompt: approve exactly the package version
          *  (`hash`) the user was shown, or cancel. Relayed by the host, which srv
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
-        decideWidget(id: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
+        decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -536,6 +537,22 @@ declare global {
         close(): void;
     };
 
+    /** Whether this browser may show notifications; "unsupported": it can't show any from a tab. */
+    type SystemNotificationsState = "unsupported" | "default" | "granted" | "denied";
+
+    /**
+     * A host that shows notifications itself: AgentMux Web, through the browser. The desktop's are shown by its
+     * launcher, so its host has none of this.
+     */
+    type SystemNotificationsHostApi = {
+        state(): SystemNotificationsState;
+        /** Ask the person; only in answer to their click. */
+        request(): Promise<SystemNotificationsState>;
+        /** Show one, in place of any shown under `tag`; nothing unless they are allowed. */
+        show(notification: { tag: string; title: string; body: string }, onClick: () => void): void;
+        close(tag: string): void;
+    };
+
     type AppApi = {
         /** Capabilities of the host this frontend is running in. */
         getHostCaps(): HostCaps;
@@ -554,6 +571,8 @@ declare global {
         windows: WindowHostApi;
         /** Approvals and memory adoption (see `ApprovalHostApi`). */
         approvals: ApprovalHostApi;
+        /** Absent where something else presents notifications (the desktop's launcher). */
+        systemNotifications?: SystemNotificationsHostApi;
         /** Open a URL in the system browser; rejects if the host could not. */
         openExternalChecked(url: string): Promise<void>;
         /**
@@ -731,9 +750,12 @@ declare global {
             loginArgs: string[],
             authEnv: Record<string, string>,
             requiresTty?: boolean,
-            authConfigDirEnvVar?: string
+            authConfigDirEnvVar?: string,
+            /** This sign-in's id, which a cancel names (login-owner.ts). */
+            loginId?: string
         ) => Promise<string | null>;
-        cancelCliLogin: () => Promise<void>;
+        /** Ends the sign-in `loginId` names, if it is the one running; without a name, whatever runs. */
+        cancelCliLogin: (loginId?: string) => Promise<void>;
         getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (
@@ -741,7 +763,7 @@ declare global {
             sourceWindow: string,
             sourceWorkspaceId: string,
             sourceTabId: string,
-            payload: { blockId?: string; tabId?: string }
+            payload: { blockId?: string; tabId?: string; members?: string[] }
         ) => Promise<string>;
         updateCrossDrag: (dragId: string, screenX: number, screenY: number) => Promise<string | null>;
         completeCrossDrag: (

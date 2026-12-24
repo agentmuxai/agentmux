@@ -86,7 +86,7 @@ pub fn launch(env: &HashMap<String, String>, block_id: &str, block_meta: &crate:
         return;
     };
     let launch_env: HashMap<String, String> = FORWARDED.iter().filter_map(|k| env.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
-    let (block_id, path) = (block_id.to_string(), mcp_json_path(&cwd));
+    let (block_id, path) = (block_id.to_string(), mcp_json_path(&cwd, &crate::backend::mcp_config_file::agent_of(block_meta)));
     runtime.spawn(async move {
         let result = run(&path, &prefix, &launch_env).await;
         match &result {
@@ -109,8 +109,8 @@ fn is_bundled(prefix: &str, bundled: Option<&Path>) -> bool {
 /// The agent's MCP config: `cmd:cwd` may be a default folder stored as `~/.agentmux/agents/<slug>`
 /// (the file is in it), or a user's project (the config is AgentMux's relocated one, #3680). In a folder a
 /// container agent can write it is AgentMux's own file outside the folder, never the folder's.
-fn mcp_json_path(cwd: &str) -> std::path::PathBuf {
-    crate::backend::mcp_config_file::host_config_path(cwd)
+fn mcp_json_path(cwd: &str, agent: &str) -> std::path::PathBuf {
+    crate::backend::mcp_config_file::host_config_path(cwd, agent)
 }
 
 /// Probe the `agentmux` entry of the `.mcp.json` at `path` through `prefix`.
@@ -171,12 +171,12 @@ mod tests {
 
     #[test]
     fn a_default_workspace_stored_with_a_tilde_is_found() {
-        let path = mcp_json_path("~/.agentmux/agents/x-0930a");
+        let path = mcp_json_path("~/.agentmux/agents/x-0930a", "");
         assert!(!path.starts_with("~"), "{}", path.display());
         assert_eq!(path.file_name().unwrap(), ".mcp.json");
         assert!(path.parent().unwrap().ends_with("x-0930a"), "{}", path.display());
         // A user's project gets the config outside it, under AgentMux's data root (#3680).
-        let relocated = mcp_json_path("/work/a");
+        let relocated = mcp_json_path("/work/a", "");
         assert!(!relocated.starts_with("/work/a"), "{}", relocated.display());
     }
 

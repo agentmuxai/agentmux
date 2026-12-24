@@ -301,8 +301,9 @@ export const cefApprovals: ApprovalHostApi = {
     setBrowserPaused: async (blockId, paused) => {
         await invokeCommand("browser_pause_set", { block_id: blockId, paused });
     },
-    decideWidget: async (id, hash, approve, signer) => {
-        await invokeCommand("widget_approval_decide", { id, hash, decision: approve ? "approve" : "cancel", signer: signer ?? "" });
+    decideWidget: async (id, hash, approve, signer, shown) => {
+        const decision = approve ? "approve" : "cancel";
+        await invokeCommand("widget_approval_decide", { id, hash, decision, signer: signer ?? "", kind: shown?.kind, permissions: shown?.permissions });
     },
     appUpdate: (action, now) => invokeCommand("app_update_action", { action, now: now ?? false }),
     storeUpdate: () => invokeCommand("store_update_install"),

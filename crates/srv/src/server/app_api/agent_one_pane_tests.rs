@@ -163,6 +163,7 @@ async fn a_restored_layout_with_two_panes_of_one_agent_keeps_the_newest_and_clos
     assert_eq!(failure["holderBlockId"], second.as_str());
     assert!(failure["title"].as_str().unwrap().contains("moved to"), "{failure}");
     assert_eq!(agent_attach::desired_of(&closed).as_deref(), Some("stopped"));
+    assert!(!agent_attach::stopped_on_purpose(&closed), "AgentMux closed the pane; nobody stopped the agent");
     let kept = state.mstore.get::<Block>(&second).unwrap().unwrap();
     assert!(kept.meta.get(blockcontroller::core::META_LAST_FAILURE).is_none(), "the kept pane is untouched");
     assert!(

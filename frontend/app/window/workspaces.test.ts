@@ -14,11 +14,15 @@ const h = vi.hoisted(() => ({
     agents: [] as WindowAgent[],
     settings: {} as Record<string, unknown>,
     modals: [] as { component: unknown; props: any }[],
+    panelRequests: [] as string[],
     list: [] as UserWorkspaceInfo[],
     switched: null as WorkspaceSwitched | null,
     fail: null as string | null,
     dialogPath: null as string | null,
     pushNotification: vi.fn(),
+    otherWindows: [] as { label: string; windowId: string | null }[],
+    floatingPanes: [] as { label: string; windowId: string | null }[],
+    unsavedFiles: {} as Record<string, number>,
 }));
 
 const { svc } = vi.hoisted(() => ({
@@ -32,6 +36,13 @@ const { svc } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/services", () => ({
+    ObjectService: {
+        // Another window's record: how many Editor files it says it holds unsaved.
+        GetObject: async (oref: string) => {
+            const count = h.unsavedFiles[oref.split(":")[1]];
+            return { meta: count === undefined ? {} : { "window:unsavedfiles": count } };
+        },
+    },
     WorkspaceService: {
         UserWorkspaceAgents: svc("agents", () => h.agents),
         SwitchUserWorkspace: svc("switch", () => h.switched),
@@ -61,7 +72,8 @@ vi.mock("@/app/store/window-identity", () => ({ windowId: () => "win-1" }));
 vi.mock("@/store/config-signals", () => ({ settingsAtom: () => h.settings }));
 vi.mock("@/store/global", () => ({
     atoms: { client: () => null, muxWindow: () => ({ oid: "win-1" }) },
-    openWindowEntriesAtom: () => [],
+    openWindowEntriesAtom: () => [{ label: "main", windowId: "win-1" }, ...h.otherWindows],
+    openFloatingPaneEntriesAtom: () => h.floatingPanes,
     getApi: () => ({
         closeWindow: async (label?: string) => {
             h.calls.push(`close:${label}`);
@@ -95,13 +107,19 @@ vi.mock("@/app/store/modalmodel", () => ({
     },
     modalsModel: { isModalOpen: () => false },
 }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({
+    revealForQuestion: async (blockId: string) => {
+        h.calls.push(`reveal:${blockId}`);
+    },
+}));
 vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm", RemoveWindowConfirm: "RemoveWindowConfirm" }));
+vi.mock("@/app/statusbar/workspace-panel-request", () => ({ requestWorkspacePanel: (kind: string) => h.panelRequests.push(kind) }));
 vi.mock("./workspace-modals", () => ({
     WorkspaceNameModal: "WorkspaceNameModal",
     WorkspacePickerModal: "WorkspacePickerModal",
-    DeleteWorkspaceConfirm: "DeleteWorkspaceConfirm",
 }));
 
+import { registerUnsavedEditor, UnsavedQuestion } from "@/app/view/editor/editor-unsaved";
 import {
     chooseWorkspaceImport,
     confirmLeaving,
@@ -124,11 +142,15 @@ beforeEach(() => {
     h.agents = [];
     h.settings = {};
     h.modals = [];
+    h.panelRequests = [];
     h.list = [ws("a", "Default Workspace", true), ws("b", "Reviews")];
     h.switched = { id: "b", name: "Reviews", closed: [{ window_id: "w2", label: "window-2" }], beside: 1 };
     h.fail = null;
     h.dialogPath = null;
     h.pushNotification.mockReset();
+    h.otherWindows = [];
+    h.floatingPanes = [];
+    h.unsavedFiles = {};
 });
 
 describe("the warning before a switch", () => {
@@ -232,31 +254,94 @@ describe("New Workspace…", () => {
     });
 });
 
+describe("unsaved Editor text", () => {
+    const switched = () => h.calls.some((c) => c.startsWith("switch:") || c.startsWith("create:") || c.startsWith("import:"));
+    const editor = () => {
+        const question = new UnsavedQuestion();
+        const unregister = registerUnsavedEditor("b-editor", { names: () => ["notes.md"], question });
+        return { question, unregister };
+    };
+
+    it("is asked about in this window's Editor, and Keep open keeps the workspace", async () => {
+        const { question, unregister } = editor();
+        const done = switchWorkspace(ws("b", "Reviews"));
+        await vi.waitFor(() => expect(question.names()).toEqual(["notes.md"]));
+        expect(h.calls).toContain("reveal:b-editor");
+        expect(switched()).toBe(false);
+        question.answer(false);
+        await done;
+        expect(switched()).toBe(false);
+        expect(h.modals).toEqual([]);
+        unregister();
+    });
+
+    it("is asked before New Workspace switches, and Discard goes ahead", async () => {
+        const { question, unregister } = editor();
+        await newWorkspace();
+        const done = lastModal().props.onSubmit("Ops");
+        await vi.waitFor(() => expect(question.names()).toEqual(["notes.md"]));
+        expect(switched()).toBe(false);
+        question.answer(true);
+        await done;
+        expect(h.calls).toContain('create:["Ops","win-1"]');
+        unregister();
+    });
+
+    it("in another window keeps the workspace open, and says why", async () => {
+        h.otherWindows = [{ label: "window-2", windowId: "w2" }];
+        h.unsavedFiles = { w2: 2 };
+        await switchWorkspace(ws("b", "Reviews"));
+        expect(switched()).toBe(false);
+        expect(h.pushNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "warning", title: "Couldn't open Reviews", message: expect.stringContaining("Another window has unsaved") })
+        );
+    });
+
+    it("in a floating pane keeps the workspace open too", async () => {
+        h.floatingPanes = [{ label: "float-1", windowId: "f1" }];
+        h.unsavedFiles = { f1: 1 };
+        await switchWorkspace(ws("b", "Reviews"));
+        expect(switched()).toBe(false);
+    });
+
+    it("keeps the workspace open when another window can't be checked", async () => {
+        h.otherWindows = [{ label: "window-2", windowId: "w2" }];
+        await switchWorkspace(ws("b", "Reviews"));
+        expect(switched()).toBe(false);
+        expect(h.pushNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ message: expect.stringContaining("Couldn't check another window") })
+        );
+    });
+
+    it("asks nothing when the other windows say they hold none", async () => {
+        h.otherWindows = [{ label: "window-2", windowId: "w2" }, { label: "window-3", windowId: null }];
+        h.unsavedFiles = { w2: 0 };
+        await switchWorkspace(ws("b", "Reviews"));
+        expect(switched()).toBe(true);
+        expect(h.pushNotification).not.toHaveBeenCalled();
+    });
+});
+
 describe("Rename workspace…", () => {
-    it("asks for the new name, prefilled with the current one", async () => {
+    it("is asked in the status bar panel's heading, not in a modal", () => {
         renameWorkspacePrompt();
-        expect(lastModal().props.initial).toBe("Default Workspace");
-        await lastModal().props.onSubmit("Reviews");
-        expect(h.calls).toContain("rename:Reviews");
+        expect(h.panelRequests).toEqual(["rename"]);
+        expect(h.modals).toEqual([]);
     });
 });
 
 describe("Delete workspace…", () => {
-    it("lists the other workspaces, confirms, then deletes", async () => {
+    it("is asked in the status bar panel when another workspace exists, not in a modal", async () => {
         await deleteWorkspacePrompt();
-        expect(lastModal().component).toBe("WorkspacePickerModal");
-        expect(lastModal().props.workspaces.map((w: UserWorkspaceInfo) => w.id)).toEqual(["b"]);
-        lastModal().props.onPick(h.list[1]);
-        expect(lastModal().component).toBe("DeleteWorkspaceConfirm");
-        expect(lastModal().props.workspace.id).toBe("b");
-        await lastModal().props.onConfirm();
-        expect(h.calls).toContain('delete:["b"]');
+        expect(h.panelRequests).toEqual(["delete"]);
+        expect(h.modals).toEqual([]);
     });
 
     it("says so when only the open workspace exists", async () => {
         h.list = [ws("a", "Default Workspace", true)];
         await deleteWorkspacePrompt();
         expect(h.modals).toEqual([]);
+        expect(h.panelRequests).toEqual([]);
         expect(h.pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "No other workspace to delete" }));
     });
 });

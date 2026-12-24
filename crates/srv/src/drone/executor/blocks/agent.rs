@@ -16,10 +16,10 @@
 //!   * `task`         — required. Mustache-style template resolved
 //!                      against `scope.outputs + scope.vars` before
 //!                      spawning.
-//!   * `agent_ref`    — optional. Object matching `AgentRef` shape
-//!                      (camelCase keys): identityId, memoryId,
-//!                      instanceName, workingDirectory. All fields
-//!                      optional; missing = blank agent.
+//!   * `agent_ref`    — optional. `{ workingDirectory }`: the folder the
+//!                      step runs in. The other `AgentRef` keys (identityId,
+//!                      memoryId, instanceName) are not used, so a step that
+//!                      sets one is refused (`check`).
 //!   * `max_turns`    — optional. Hard cap on claude turns.
 //!   * `output_schema` — optional. The few short fields the reply must carry
 //!                      (agent_output.rs): the reply format is added to the
@@ -35,7 +35,7 @@
 //!   {
 //!     "response": "<text>",
 //!     "tokens": { "input": .., "output": .., "cache_creation": .., "cache_read": .. },
-//!     "cost_usd": 0.001,
+//!     "cost_usd": 0.001,               // null when the CLI did not say
 //!     "status": "done",
 //!     "output": { "<field>": .. }   // only with `output_schema`
 //!   }
@@ -48,10 +48,28 @@ use serde_json::{json, Value};
 
 use crate::agents::runner::{run_agent, AgentError};
 use crate::agents::tool_limit::ToolLimit;
-use crate::agents::types::{AgentRef, AgentRunResult, AgentTask};
+use crate::agents::types::{AgentEvent, AgentRef, AgentRunResult, AgentTask};
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::executor::blocks::agent_output::Schema;
 use crate::drone::types::FlowNode;
+
+/// What `agent_ref` can name that a step does not use: the run reads the folder alone, so with one of these set it would
+/// start a plain Claude that is not what the step names.
+const UNUSED: [(&str, &str); 3] = [("instanceName", "an agent"), ("memoryId", "an instruction set"), ("identityId", "an account")];
+
+/// Refuses a step that names one. `schedule::analyze` asks this, so it is refused before anything starts.
+pub(crate) fn check(node: &FlowNode) -> Result<(), String> {
+    for (key, what) in UNUSED {
+        let value = node.data.get("agent_ref").and_then(|r| r.get(key)).and_then(Value::as_str);
+        if value.is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!(
+                "{}: `agent_ref.{key}` names {what}, and an Agent step does not use it yet: it would run a plain Claude. Clear it to run this drone",
+                node.id
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The node's `agent_ref`: its identity and memory, or a blank agent when it has none.
 fn agent_ref_of(node: &FlowNode) -> Result<AgentRef, String> {
@@ -87,7 +105,59 @@ fn resolved_allowance(allow: Option<&Value>, scope: &ExecutionScope) -> Option<V
     })
 }
 
-pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
+// A test's run gets the CLI's output from here instead of starting the CLI.
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static FAKE_CLI: String;
+}
+
+/// The CLI's answer to `task`, its events sent on `tx`. The outer error: no CLI ran, so nothing was spent.
+async fn ask(
+    agent_ref: AgentRef,
+    task: AgentTask,
+    tx: tokio::sync::mpsc::UnboundedSender<AgentEvent>,
+) -> Result<Result<AgentRunResult, String>, String> {
+    #[cfg(test)]
+    if let Ok(stream) = FAKE_CLI.try_with(Clone::clone) {
+        if task.prompt == "never answers" {
+            std::future::pending::<()>().await;
+        }
+        let read = crate::agents::runner::drain_async_reader(tokio::io::BufReader::new(stream.as_bytes()), &tx).await;
+        return Ok(read.and_then(|r| match r.error_frame {
+            Some(_) => Err("agent block: agent run failed: the CLI reported an error".to_string()),
+            None => Ok(r),
+        }));
+    }
+    let handle = run_agent(agent_ref, task, tx).await.map_err(|e| match e {
+        AgentError::Spawn(msg) => format!("agent block: spawn failed: {msg}"),
+        AgentError::FolderRule(msg) => format!("agent block: {msg}"),
+        AgentError::CommitPressure { avail_gb, reserve_gb } => format!(
+            "agent block: memory full — {avail_gb:.1} GB commit free, need {reserve_gb:.1} GB; try again when memory frees"
+        ),
+    })?;
+    Ok(match handle.final_result.await {
+        Ok(result) => result.map_err(|e| format!("agent block: agent run failed: {e}")),
+        Err(e) => Err(format!("agent block: runner cancelled: {e}")),
+    })
+}
+
+/// Notes an agent run as of unknown cost when it is dropped while the CLI runs: the step's time limit, or a stopped
+/// run, kills the CLI before it says what it spent.
+struct Unsaid<'a> {
+    scope: &'a mut ExecutionScope,
+    id: &'a str,
+    answered: bool,
+}
+
+impl Drop for Unsaid<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.scope.note_failed_spend(self.id, None);
+        }
+    }
+}
+
+pub async fn run(node: &FlowNode, scope: &mut ExecutionScope) -> Result<Value, String> {
     let task_raw = node
         .data
         .get("task")
@@ -124,38 +194,41 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         tools: ToolLimit::from_allow_commands(resolved_allowance(node.data.get("allow_commands"), scope).as_ref()),
     };
 
-    // Forward AgentEvents into a local channel and discard for now.
+    // Forward AgentEvents into a local channel and keep only the cost, which a failed run reports nowhere else.
     // Phase 1.5 PR 3 will re-emit them on the `dronerun:<id>`
     // broker so the inspector pane can render the live stream.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let handle = run_agent(agent_ref, task, tx).await.map_err(|e| match e {
-        AgentError::Spawn(msg) => format!("agent block: spawn failed: {msg}"),
-        AgentError::FolderRule(msg) => format!("agent block: {msg}"),
-        AgentError::CommitPressure { avail_gb, reserve_gb } => format!(
-            "agent block: memory full — {avail_gb:.1} GB commit free, need {reserve_gb:.1} GB; try again when memory frees"
-        ),
-    })?;
-
-    // Drain the event channel concurrently so the runner's sender
-    // can make progress. Drop the events for now — the captured
-    // accumulator from `final_result` is the authoritative output.
-    tokio::spawn(async move {
-        while rx.recv().await.is_some() {}
+    let cost = tokio::spawn(async move {
+        let mut said = None;
+        while let Some(event) = rx.recv().await {
+            if let AgentEvent::Cost { cost_usd, .. } = event {
+                said = cost_usd;
+            }
+        }
+        said
     });
-
-    let result = handle
-        .final_result
-        .await
-        .map_err(|e| format!("agent block: runner cancelled: {e}"))?
-        .map_err(|e| format!("agent block: agent run failed: {e}"))?;
+    let mut unsaid = Unsaid { scope: &mut *scope, id: &node.id, answered: false };
+    let answer = ask(agent_ref, task, tx).await;
+    unsaid.answered = true;
+    drop(unsaid);
+    let result = match answer? {
+        Ok(result) => result,
+        Err(e) => {
+            scope.note_failed_spend(&node.id, cost.await.unwrap_or_default());
+            return Err(e);
+        }
+    };
 
     // The fields the next node branches on. What the agent wrote is not in the error: it is the agent's text.
     let output = match &schema {
-        Some(schema) => Some(
-            schema
-                .extract(&result.response)
-                .map_err(|e| format!("agent block: the reply did not fit `output_schema`: {e}"))?,
-        ),
+        Some(schema) => match schema.extract(&result.response) {
+            Ok(fields) => Some(fields),
+            Err(e) => {
+                // The agent ran: what it cost counts although its reply is refused.
+                scope.note_failed_spend(&node.id, result.cost_usd);
+                return Err(format!("agent block: the reply did not fit `output_schema`: {e}"));
+            }
+        },
         None => None,
     };
 
@@ -208,11 +281,24 @@ mod tests {
         assert_eq!(ToolLimit::from_allow_commands(resolved_allowance(None, &scope).as_ref()), ToolLimit::default());
     }
 
+    #[test]
+    fn a_step_that_names_what_it_does_not_use_is_refused_before_anything_starts() {
+        use crate::drone::types::DroneGraph;
+        for key in ["instanceName", "memoryId", "identityId"] {
+            let node = mk_node(json!({ "kind": "agent", "task": "hi", "agent_ref": { (key): "x" } }));
+            let graph = DroneGraph { nodes: vec![node], edges: Vec::new() };
+            let Err(issues) = crate::drone::executor::schedule::analyze(&graph) else { panic!("{key} was accepted") };
+            assert!(issues[0].message.contains(&format!("`agent_ref.{key}`")), "got: {}", issues[0].message);
+        }
+        let folder_only = mk_node(json!({ "kind": "agent", "task": "hi", "agent_ref": { "instanceName": "", "memoryId": " ", "workingDirectory": "work" } }));
+        assert_eq!(check(&folder_only), Ok(()));
+    }
+
     #[tokio::test]
     async fn rejects_missing_task() {
         let node = mk_node(json!({ "kind": "agent" }));
-        let scope = ExecutionScope::new();
-        let err = run(&node, &scope).await.expect_err("must error");
+        let mut scope = ExecutionScope::new();
+        let err = run(&node, &mut scope).await.expect_err("must error");
         assert!(err.contains("missing `task`"), "got: {err}");
     }
 
@@ -223,16 +309,16 @@ mod tests {
             "task": "hi",
             "agent_ref": "not an object"
         }));
-        let scope = ExecutionScope::new();
-        let err = run(&node, &scope).await.expect_err("must error");
+        let mut scope = ExecutionScope::new();
+        let err = run(&node, &mut scope).await.expect_err("must error");
         assert!(err.contains("invalid agent_ref"), "got: {err}");
     }
 
     #[tokio::test]
     async fn rejects_an_unusable_output_schema_before_any_agent_starts() {
         let node = mk_node(json!({ "kind": "agent", "task": "hi", "output_schema": { "Bad Name": "string" } }));
-        let scope = ExecutionScope::new();
-        let err = run(&node, &scope).await.expect_err("must error");
+        let mut scope = ExecutionScope::new();
+        let err = run(&node, &mut scope).await.expect_err("must error");
         assert!(err.starts_with("agent block: field `Bad Name`"), "got: {err}");
     }
 

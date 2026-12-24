@@ -110,7 +110,7 @@ export function useSwarmFilter(
         stopped: Accessor<readonly AgentRuntime[]>;
     }
 ): SwarmFilterState {
-    const initial = ctx.meta()?.[FILTER_META_KEY];
+    const initial = ctx.meta()?.[FILTER_META_KEY] ?? ctx.meta()?.["fleet:filter"];
     const [text, setTextSignal] = createSignal(typeof initial === "string" ? initial : "");
     const [query, setQuery] = createSignal<SwarmQuery>(parseQuery(typeof initial === "string" ? initial : ""));
     let applyTimer: ReturnType<typeof setTimeout> | undefined;

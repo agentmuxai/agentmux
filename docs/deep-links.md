@@ -80,13 +80,13 @@ Agents: yes. Surfaces: desktop, web.
 | `agentmux://factory/new` | New factory |
 | `agentmux://factory/setup` | Set up a factory |
 
-## Swarm (`swarm`)
+## Fleet (`swarm`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://swarm` | Swarm |
+| `agentmux://swarm` | Fleet |
 | `agentmux://swarm/<section>` | `supervisor` (Supervisor), `broadcast` (Broadcast) |
 
 ## Audit (`audit`)

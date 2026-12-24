@@ -280,6 +280,7 @@ impl PersistentSubprocessController {
     /// Records the running process in the controller's state; returns the stdin writer's channel.
     pub(super) fn mark_running(
         &self,
+        config: &PersistentSpawnConfig,
         launch: &mut Launch,
         kill_tx: tokio::sync::oneshot::Sender<KillRequest>,
     ) -> mpsc::Receiver<String> {
@@ -329,7 +330,10 @@ impl PersistentSubprocessController {
         // Now visible to `session_held_elsewhere` — a concurrent resume of
         // the same session may run its check.
         drop(launch.resume_claim.take());
-        self.health_monitor.note_spawned_resuming(launch.attempted_resume_sid.is_some());
+        // On a route or a key the totals come from the gateway, zeroed for this process just below: the first one is no history.
+        // By the address the process was given: an agent on an API key has no route on its pane.
+        let gateway = crate::backend::model_gateway::launch::through_the_gateway(&config.env_vars);
+        self.health_monitor.note_spawned_resuming(crate::backend::blockcontroller::health::TurnActivityTracker::first_total_is_history(launch.attempted_resume_sid.is_some(), gateway));
         self.publish_status();
         msg_rx
     }

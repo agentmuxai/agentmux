@@ -13,8 +13,10 @@ import {
     decideOnReconnect,
     failedTurnSnapshot,
     type FailedTurnRecovery,
+    GO_ON_WITH_THE_FAILED_TURN,
     lastUserMessage,
     type RetryMark,
+    retryMessage,
     type TurnStarted,
 } from "./failed-turn";
 import { type DeliveryOutcome, keyedLock, UNKNOWN_HOLD_MS } from "./offline-input";
@@ -51,6 +53,21 @@ describe("pure rules", () => {
     it("re-sends AgentMux's own message as AgentMux's, and says nothing for the person's", () => {
         expect(lastUserMessage([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
         expect(lastUserMessage([user("fix the build")])).toEqual({ text: "fix the build" });
+    });
+
+    it("never re-sends an older message for a turn something else started", () => {
+        const goOn = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+        const reply = { type: "markdown", id: "m" } as unknown as DocumentNode;
+        expect(retryMessage([user("deploy X"), reply, jekt()])).toEqual(goOn);
+        expect(retryMessage([user("deploy X"), jekt(), tool()])).toEqual(goOn);
+        const fired: DocumentNode = { type: "system_note", id: "n", text: "nightly", origin: { kind: "schedule" }, timestamp: 7 };
+        expect(retryMessage([user("deploy X"), fired])).toEqual(goOn);
+        expect(retryMessage([user("deploy X"), user("keep going", { supervisor: true })])).toEqual(goOn);
+        // The pane's own turn is re-sent as it was; the agent's message to another one starts nothing.
+        expect(retryMessage([user("a"), user("deploy X"), tool(), jekt("outgoing")])).toEqual({ text: "deploy X" });
+        expect(retryMessage([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        // Nothing has started a turn: there is nothing to send, and the agent is relaunched.
+        expect(retryMessage([])).toBeNull();
     });
 
     it("reads the failed turn off the document", () => {

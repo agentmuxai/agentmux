@@ -134,6 +134,23 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
+/// The commands whose arguments the debug log carries: where a window is and what is done with it. Any other command is
+/// logged by name only, since an argument can be a password, a passphrase, a key or a page's address.
+const LOGGED_WITH_ARGS: [&str; 16] = [
+    "minimize_window", "maximize_window", "close_window", "focus_window", "close_window_by_label", "open_new_window",
+    "toggle_floating_maximize", "set_zoom_factor", "get_window_rect", "set_window_rect", "get_window_position",
+    "set_window_position", "move_window_by", "is_window_maximized", "set_window_transparency", "set_window_opacity",
+];
+
+/// The debug log's line for a request.
+fn request_line(cmd: &str, args: &serde_json::Value) -> String {
+    if LOGGED_WITH_ARGS.contains(&cmd) {
+        format!("IPC request: cmd={cmd} args={args}")
+    } else {
+        format!("IPC request: cmd={cmd}")
+    }
+}
+
 /// Main IPC handler — routes commands to the appropriate handler.
 ///
 /// Requires `Authorization: Bearer {ipc_token}` header to prevent
@@ -160,13 +177,7 @@ async fn handle_ipc(
         );
     }
 
-    // An SSH approval's answer can be a password, and a Vault operation can
-    // carry an entry's secret parts: never logged.
-    if req.cmd == "ssh_approval_decide" || req.cmd == "vault_op" {
-        tracing::debug!("IPC request: cmd={} args=<redacted>", req.cmd);
-    } else {
-        tracing::debug!("IPC request: cmd={} args={}", req.cmd, req.args);
-    }
+    tracing::debug!("{}", request_line(&req.cmd, &req.args));
 
     let result = route_command(&state, &req.cmd, &req.args).await;
     let timing = Some(clock.finish(&req.cmd));
@@ -227,6 +238,22 @@ fn browser_attention_body(args: &serde_json::Value) -> serde_json::Value {
         object.remove("handoff_changed");
     }
     body
+}
+
+/// The body `widget_approval_decide` relays to srv as the host: the user's Install/Cancel on a widget's install prompt. No
+/// agent can approve a widget itself (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
+fn widget_approval_body(args: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
+        "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+        // The signing key's fingerprint the prompt showed ("" for unsigned): srv approves only if it still signs
+        // the package.
+        "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
+        // The kind and permissions the prompt showed: srv refuses a version that asks for something else.
+        "kind": args.get("kind"),
+        "permissions": args.get("permissions"),
+    })
 }
 
 /// Route a command to the appropriate handler.
@@ -526,7 +553,7 @@ async fn route_command(
         // ---- Tier 3: Provider/CLI management ----
         "set_provider_auth" => commands::providers::set_provider_auth(state, args).await,
         "run_cli_login" => commands::cli_login::run_cli_login(state.clone(), args).await,
-        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state),
+        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state, args),
         "get_cli_login_status" => commands::cli_login::get_cli_login_status(state),
         "ensure_settings_file" => commands::platform::ensure_settings_file(state),
         "open_in_editor" => commands::platform::open_in_editor(args),
@@ -816,17 +843,7 @@ async fn route_command(
             .map_err(|e| format!("browser_pause_set: {e}"))?
         }
         "widget_approval_decide" => {
-            // The user's Install/Cancel on a widget's install prompt, relayed
-            // to srv as the host: no agent can approve a widget itself
-            // (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
-            let body = serde_json::json!({
-                "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
-                "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
-                "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
-                // The signing key's fingerprint the prompt showed ("" for
-                // unsigned): srv approves only if it still signs the package.
-                "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
-            });
+            let body = widget_approval_body(&args);
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
             let ipc_token = state.ipc_token.clone();
@@ -1003,35 +1020,9 @@ async fn route_command(
             else { relay_popup_take_back(state, &id).await?; }
             Ok(serde_json::json!(true))
         }
-        "browser_pane_auth_submit" => {
-            // Renderer collected credentials from the modal. Resolve the
-            // CEF AuthCallback parked under request_id and continue.
-            // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
-            let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
-            let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
-            let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
-            // Don't log username/password length — host logs are
-            // retained 7 days per CLAUDE.md and the length is sensitive
-            // metadata that could narrow a brute-force window.
-            // request_id alone is enough to trace flow.
-            tracing::info!(
-                "[browser-pane-auth] submit request_id={}",
-                request_id,
-            );
-            if let Some(cb) = crate::browser_pane::auth::take(request_id) {
-                use cef::ImplAuthCallback;
-                let u = cef::CefString::from(username);
-                let p = cef::CefString::from(password);
-                cb.cont(Some(&u), Some(&p));
-                Ok(serde_json::json!(true))
-            } else {
-                tracing::warn!(
-                    "[browser-pane-auth] submit for unknown request_id {} — already resolved?",
-                    request_id
-                );
-                Ok(serde_json::json!(false))
-            }
-        }
+        // Renderer collected credentials from the modal: continue the parked CEF AuthCallback.
+        // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
+        "browser_pane_auth_submit" => Ok(serde_json::json!(crate::credential_broker::submit_from_box(state, args))),
         "browser_pane_auth_cancel" => {
             let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
             tracing::info!("[browser-pane-auth] cancel request_id={}", request_id);
@@ -1239,6 +1230,15 @@ mod access_tests {
         for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
+    }
+
+    #[test]
+    fn the_log_carries_the_arguments_of_window_commands_only() {
+        let args = serde_json::json!({ "passphrase": "correct horse battery", "password": "hunter2" });
+        for cmd in ["vault_key_backup", "vault_export", "vault_confirm_passphrase", "browser_pane_auth_submit", "vault_op", "set_provider_auth", "ssh_approval_decide", "no_such_command"] {
+            assert_eq!(request_line(cmd, &args), format!("IPC request: cmd={cmd}"));
+        }
+        assert_eq!(request_line("set_zoom_factor", &serde_json::json!({ "factor": 1.5 })), r#"IPC request: cmd=set_zoom_factor args={"factor":1.5}"#);
     }
 
     #[tokio::test]

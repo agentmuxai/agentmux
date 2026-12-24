@@ -60,6 +60,16 @@ export function scrollTopForRange(scroller: HTMLElement, range: Range, zoom: num
     return Math.max(0, scroller.scrollTop + delta - (scroller.clientHeight - height) / 2);
 }
 
+/**
+ * The top-aligned aim the page can reach now. The browser clamps a write past the end, and a settle that
+ * remembered the unclamped aim would take that for landed: while the page is still growing (rows below being
+ * measured), the reachable aim moves, so the settle writes again.
+ */
+export function reachableTop(scroller: HTMLElement, top: number): number {
+    const max = scroller.scrollHeight - scroller.clientHeight;
+    return Math.max(0, max > 0 ? Math.min(top, max) : top);
+}
+
 /** Whether a box scrolls its own overflow vertically. */
 function scrollsVertically(el: HTMLElement): boolean {
     const style = getComputedStyle(el);
@@ -126,12 +136,12 @@ export function createJumpSettler(
             // virtualised region's height, which changes as rows above are measured.
             const el = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
             if (!el) return null;
-            if (targetAlign === "top") return Math.max(0, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
+            if (targetAlign === "top") return reachableTop(s.scrollRef, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
             return Math.max(0, el.offsetTop - s.scrollRef.clientHeight / 2 + el.clientHeight / 2); // perf:allow-layout-read — a jump the person asked for, at most a few frames
         }
         const row = props.layoutView?.()?.rows[idx];
         if (!row) return null;
-        if (targetAlign === "top") return Math.max(0, row.start); // perf:allow-layout-read — same
+        if (targetAlign === "top") return reachableTop(s.scrollRef, row.start); // perf:allow-layout-read — same
         return Math.max(0, row.start - s.scrollRef.clientHeight / 2 + row.height / 2); // perf:allow-layout-read — same
     };
     const aimAt = (): number | null => {

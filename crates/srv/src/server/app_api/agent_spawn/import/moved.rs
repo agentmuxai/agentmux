@@ -164,7 +164,7 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>, at: &su
 /// Makes the agent from the verified archive: its conversation, its memory, then the definition, last.
 pub(crate) fn place(state: &AppState, path: &Path, verified: Verified) -> Result<Placed, String> {
     let waiting = verified.needs_key;
-    let (_, plan, mut extra) = apply(state, path, &verified.loaded, verified.plan).map_err(|e| e.message)?;
+    let (_, plan, mut extra) = apply(state, path, &verified.loaded, verified.plan, "Agents move").map_err(|e| e.message)?;
     // The route it came with waits for its key, and is taken when the key lands (`pending_route::settle`).
     let mut needs_key = None;
     if let Some(pending) = waiting {

@@ -42,9 +42,8 @@ A view can say what a split of it creates, instead of what it doesn't copy:
   meta, drop a local `connection` and the floating "Always on top" tack.
 - **The agent view's `splitBlockDef` is `agentPickerBlockDef()`,** the
   configured Agent widget's blockdef (`defwidget@agent`). "+" → Agent uses
-  it, and `close-agent-tab.ts` already opens it in place of a closed agent
-  tab. It moves from `close-agent-tab.ts` into its own module, which both
-  callers share. It returns a copy, so a caller can't change the config.
+  it. It is its own module, and returns a copy, so a caller can't change the
+  config.
 - `AGENT_SPLIT_DROPPED_META` is deleted.
 
 All four directions behave the same. The source pane's session is untouched.

@@ -143,7 +143,7 @@ impl ContainerSpec {
         let volumes_json = meta_get_string(block_meta, "agent:container_volumes", "[]");
         // `CLAUDE_CONFIG_DIR` is a host path, host-only (`agent_env_scope`), so mounting it is the
         // only way the in-container CLI sees the bound account's credentials.
-        let mount_spec = ContainerMountSpec::for_agent(env_vars, working_dir);
+        let mount_spec = ContainerMountSpec::for_agent(env_vars, working_dir, &agent_id);
         // A container can't reach the loopback address this process sees.
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             env_vars.insert("AGENTMUX_LOCAL_URL".to_string(), RuntimeKind::Container.adapter().srv_endpoint(&local_url));

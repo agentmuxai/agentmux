@@ -721,10 +721,8 @@ pub(crate) fn reproject_from_snapshot(
 /// `reproject_from_srv` entry, the old (nonexistent-to-us) state just
 /// lingers rather than being lost.
 ///
-/// Both fast-path call sites (`launcher_ipc/mod.rs`'s `RunFastPath` arm,
-/// `client/lifecycle.rs`'s `ReplayFastPath` arm) use this instead of
-/// calling `reproject_from_snapshot` directly, so neither can regress back
-/// to silently discarding the recreated pairs.
+/// The fast path's caller (`commands/window/meta.rs`) uses this instead of calling `reproject_from_snapshot`
+/// directly, so it can't regress back to silently discarding the recreated pairs.
 pub(crate) fn reproject_from_snapshot_and_stage_closures(
     state: &Arc<AppState>,
     windows: &[agentmux_common::ipc::WindowSnapshot],
@@ -810,8 +808,8 @@ fn reproject_from_snapshot_and_stage_closures_with_rects(
 /// Does its network I/O on a spawned thread, never the calling (UI) thread —
 /// `backend_get_client_window_ids`/`backend_get_window_topology` are
 /// blocking calls (same raw-TCP shape as every other `backend_*` read/write
-/// helper in this codebase). By the time this runs, `ui_thread_gate.ready`
-/// is already true (this fires well after "main"'s own registration), so
+/// helper in this codebase). This runs after "main"'s own registration, when the
+/// UI thread is pumping, so
 /// `open_window_with_kind` posting from this background thread is safe —
 /// the same already-verified-safe pattern as any pool-window creation
 /// posted after `"main"` registers.

@@ -368,6 +368,11 @@ describe("AgentFooter recalling a queued message", () => {
 });
 
 describe("AgentFooter keys that are not the composer's", () => {
+    it("Escape on an empty composer with nothing to stop is left for the pane", () => {
+        render(() => <AgentFooter agentName="Test" onStopAgent={() => false} />);
+        expect(key(composer(), "Escape").defaultPrevented).toBe(false);
+    });
+
     it("Escape clears text, and on an empty composer stops the agent", () => {
         const onStopAgent = vi.fn();
         render(() => <AgentFooter agentName="Test" onStopAgent={onStopAgent} />);

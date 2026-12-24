@@ -28,10 +28,20 @@ describe("jekt-wait-state sync", () => {
     });
 
     it("keeps what an event said over a snapshot that was asked for earlier", async () => {
-        sync.mockResolvedValue({ panes: [view("p1", { led: ["m1"], waiting: 1, lead: "AgentY" })] });
+        let answer: (v: unknown) => void = () => {};
+        sync.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        const asked = syncJektWait();
         noteJektWait(view("p1", { raised: ["m1"] }));
-        await syncJektWait();
+        answer({ panes: [view("p1", { led: ["m1"], waiting: 1, lead: "AgentY" })] });
+        await asked;
         expect(ledByLeader("p1").has("m1")).toBe(false);
+        expect(raisedToPerson("p1").has("m1")).toBe(true);
+    });
+
+    it("takes a snapshot asked for after the last event, so a missed event is learned", async () => {
+        noteJektWait(view("p1", { led: ["m1"], waiting: 1, lead: "AgentY" }));
+        sync.mockResolvedValue({ panes: [view("p1", { raised: ["m1"] })] });
+        await syncJektWait("p1");
         expect(raisedToPerson("p1").has("m1")).toBe(true);
     });
 

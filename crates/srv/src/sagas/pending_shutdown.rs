@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// External shutdown: 30 seconds (15 for an agent's own quit, 10 for a browser pane's close) for the user to override
+// External shutdown: 10 seconds for the user to override
 // (docs/specs/SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5, contract §12.2–12.3).
 //
 // A shutdown the user didn't ask for doesn't happen at once. `request` marks
@@ -25,28 +25,10 @@ use crate::backend::shutdown_events::clean_line;
 #[cfg(test)]
 use crate::backend::shutdown_events::REASON_MAX;
 
-/// How long the user has to keep what another agent asked to stop or close: 30 s, the
-/// default for a human override.
-pub const OVERRIDE_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
-/// An agent's own quit, from a turn the user didn't start: it waits for that turn to end
-/// anyway, so its window stays short.
-pub const SELF_QUIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
-/// Closing a browser pane: it holds no conversation to lose, and the person is looking at it.
-pub const BROWSER_CLOSE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// How long the user has to keep these panes when an agent asks to close them: `BROWSER_CLOSE_WINDOW` when every one
-/// is a browser pane, else `OVERRIDE_WINDOW`.
-pub fn close_window(state: &AppState, block_ids: &[String]) -> std::time::Duration {
-    let is_browser = |id: &String| {
-        let block = state.mstore.get::<crate::backend::obj::Block>(id).ok().flatten();
-        block.is_some_and(|b| b.meta.get("view").and_then(|v| v.as_str()) == Some("browser"))
-    };
-    if !block_ids.is_empty() && block_ids.iter().all(is_browser) {
-        BROWSER_CLOSE_WINDOW
-    } else {
-        OVERRIDE_WINDOW
-    }
-}
+/// How long the user has to keep what they didn't ask to have stopped or closed: an agent, several
+/// at once, a pane of any kind, or an agent's own quit.
+pub const OVERRIDE_WINDOW: std::time::Duration =
+    std::time::Duration::from_secs(agentmux_common::stop_window::STOP_OVERRIDE_SECS);
 /// Finished requests stay answerable this long, then are dropped.
 const KEEP_FINISHED_MS: i64 = 10 * 60 * 1000;
 
@@ -83,14 +65,6 @@ impl Action {
             Action::Stop { .. } | Action::Release { .. } => 0,
             Action::SelfQuit { .. } | Action::CloseTab { .. } | Action::CloseTabs { .. } => 1,
             Action::ClosePane { .. } => 2,
-        }
-    }
-
-    /// How long the user has to keep it.
-    fn window(&self) -> std::time::Duration {
-        match self {
-            Action::SelfQuit { .. } => SELF_QUIT_WINDOW,
-            _ => OVERRIDE_WINDOW,
         }
     }
 
@@ -280,8 +254,7 @@ fn notify_router(state: &AppState) -> Option<Arc<crate::backend::notify::router:
 /// for (ReAgent P1 on #3798). The returned view says whose request it is: a
 /// caller whose `by`/`via` differ has joined someone else's.
 pub fn request(state: &AppState, block_id: &str, by: &str, via: &str, reason: &str, action: Action) -> PendingView {
-    let window = action.window();
-    request_within(state, block_id, by, via, reason, action, window)
+    request_within(state, block_id, by, via, reason, action, OVERRIDE_WINDOW)
 }
 
 /// What a request asks, as `request_within` was called.
@@ -788,16 +761,21 @@ mod tests {
         assert_eq!(keep(&state, "blk-p1", &a.request_id), "kept_by_user");
     }
 
-    /// A close takes 10 s only when every pane in it is a browser pane.
+    /// A stop or close the person didn't ask for gives them ten seconds: one agent, several, or an agent's own quit.
     #[tokio::test]
-    async fn a_browser_pane_close_has_a_shorter_window() {
+    async fn the_person_has_ten_seconds_to_keep_it() {
         let state = test_state();
-        let (browser, other) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
-        crate::server::browser_attention::tests::browser_block(&state, &browser);
-        assert_eq!(close_window(&state, &[browser.clone()]), BROWSER_CLOSE_WINDOW);
-        assert_eq!(close_window(&state, &[browser.clone(), other]), OVERRIDE_WINDOW, "stacked with a pane that is not one");
-        assert_eq!(close_window(&state, &[uuid::Uuid::new_v4().to_string()]), OVERRIDE_WINDOW, "an unknown pane");
-        assert_eq!(close_window(&state, &[]), OVERRIDE_WINDOW);
+        let before = now_ms();
+        let one = request(&state, "blk-len-a", "Korp", "FleetBulkStop", "", Action::Stop { signal: None, stop_background: None });
+        let many = request_batch(&state, &["blk-len-b".to_string(), "blk-len-c".to_string()], "Korp", "", "");
+        let own = request(&state, "blk-len-d", "Korp", "QuitSelf", "done", Action::SelfQuit { detail: String::new() });
+        let after = now_ms();
+        for deadline in [one.deadline_ms, many[0].deadline_ms, own.deadline_ms] {
+            assert!((before + 10_000..=after + 10_000).contains(&deadline), "{deadline} from {before}");
+        }
+        assert_eq!(keep(&state, "blk-len-a", &one.request_id), "kept_by_user");
+        assert_eq!(keep(&state, "blk-len-b", &many[0].request_id), "kept_by_user");
+        assert_eq!(keep(&state, "blk-len-d", &own.request_id), "kept_by_user");
     }
 
     /// "Close now" ends the wait and the shutdown begins at once, once; a kept request, one that has
@@ -808,7 +786,7 @@ mod tests {
         let a = request(&state, "blk-now1", "Korp", "FleetBulkStop", "", Action::Stop { signal: None, stop_background: None });
         assert_eq!(close_now(&state, "blk-now1", &a.request_id), "closed_now");
         let done = settled(&a.request_id).await;
-        assert!(matches!(done.status, "shut_down" | "superseded" | "failed"), "it began well before its 30 s: {}", done.status);
+        assert!(matches!(done.status, "shut_down" | "superseded" | "failed"), "it began well before its window: {}", done.status);
         assert_eq!(close_now(&state, "blk-now1", &a.request_id), "too_late", "once");
 
         let b = request(&state, "blk-now2", "Korp", "FleetBulkStop", "", Action::Stop { signal: None, stop_background: None });

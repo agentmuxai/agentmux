@@ -138,6 +138,26 @@ fn is_sensitive_key(key: &str) -> bool {
     SENSITIVE_KEY_SUBSTRINGS.iter().any(|s| lower.contains(s))
 }
 
+/// Whether the value under a sensitive-looking key is shaped like a credential, and not a number, a plain word, a type
+/// name or a reference to where the value lives (`max_tokens=4096`, `token: string`, `$API_TOKEN`). Such text is still
+/// withheld from the stored copy by [`scrub`]; it just does not ask the person for a Vault entry.
+fn looks_like_credential(value: &str) -> bool {
+    let value = value.trim();
+    if value.chars().count() < 6 {
+        return false;
+    }
+    if matches!(value.chars().next(), Some('$' | '<' | '{' | '%' | '[')) {
+        return false;
+    }
+    if ["process.env", "os.environ", "getenv"].iter().any(|r| value.contains(r)) || value.contains('(') {
+        return false;
+    }
+    let has_digit = value.chars().any(|c| c.is_ascii_digit());
+    let has_lower = value.chars().any(|c| c.is_ascii_lowercase());
+    let upper_after_first = value.chars().skip(1).any(|c| c.is_ascii_uppercase());
+    (has_digit && (has_lower || upper_after_first)) || (has_lower && upper_after_first)
+}
+
 fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut idx = 0usize;
@@ -180,8 +200,8 @@ fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
                 w += 1;
             }
         }
-        if val_start < w {
-            let val_end = if w < chars.len() { chars[w].0 } else { text.len() };
+        let val_end = if w < chars.len() { chars[w].0 } else { text.len() };
+        if val_start < w && looks_like_credential(&text[chars[val_start].0..val_end]) {
             let value = &text[chars[val_start].0..val_end];
             let lower_key = key.to_ascii_lowercase();
             let kind = if lower_key.contains("password") || lower_key.contains("passwd") || lower_key.contains("pwd") {
@@ -365,6 +385,24 @@ mod tests {
         for secret in &found {
             assert!(!clean.contains(&secret.value), "a scanned secret leaked into the scrubbed text: {clean}");
         }
+    }
+
+    #[test]
+    fn settings_and_type_names_under_a_token_like_key_ask_for_no_vault_entry() {
+        for text in [
+            "max_tokens=4096, token: string",
+            "max_tokens: 4096",
+            "\"token\": \"String\"",
+            "api_key = os.environ[\"API_KEY\"]",
+            "password: $DB_PASSWORD and secret=<your secret here>",
+            "token_budget = 1000000",
+        ] {
+            assert!(scan(text).is_empty(), "no request for {text:?}: {:?}", scan(text));
+        }
+        // The stored copy is kept as careful as it was.
+        let (clean, _) = scrub("password=hunter2hunter2");
+        assert!(!clean.contains("hunter2hunter2"));
+        assert_eq!(scan("password=hunter2hunter2").len(), 1);
     }
 
     #[test]

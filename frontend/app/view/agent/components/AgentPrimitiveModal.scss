@@ -186,5 +186,10 @@
     margin-top: var(--space-2);
 }
 
+// A confirm asked by one of the buttons opens under them, not against them.
+.agent-primitive-modal-actions + .ui-confirm-panel {
+    margin-top: var(--space-2);
+}
+
 // The footer buttons are element/ui Buttons: primary accent, danger a red
 // line, the rest neutral.

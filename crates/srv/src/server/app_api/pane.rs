@@ -627,7 +627,7 @@ pub(crate) fn resolve_placement(
 /// when the user started the current turn, nothing else got in, and the
 /// quote is theirs (§6.3). The quit then waits for the turn to end (§4.2):
 /// 202 now, the tab closes after. Anything else is an external shutdown: 202
-/// `pending_user_override`, and the user has 15 s to keep the agent (§6.5).
+/// `pending_user_override`, and the user has 10 s to keep the agent (§6.5).
 pub(crate) async fn handle_quit_self(
     axum::extract::State(state): axum::extract::State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -647,7 +647,7 @@ pub(crate) async fn handle_quit_self(
 /// An agent ending its own session — `QuitSelf`, or `ClosePane` with no
 /// arguments (§7), which has no quote and so always asks the user. A
 /// user-started, untainted turn with the user's quote quits when the turn
-/// ends; anything else waits 15 s for the user to keep it (§6.5).
+/// ends; anything else waits 10 s for the user to keep it (§6.5).
 fn quit_self(
     state: &AppState,
     block_id: &str,
@@ -669,7 +669,7 @@ fn quit_self(
     }
     let provenance = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_provenance());
     if let Err(refusal) = self_quit::gate(provenance.as_ref(), user_instruction) {
-        // Not the user's own ask: the user decides, within 15 s (§6.5). Audited
+        // Not the user's own ask: the user decides, within 10 s (§6.5). Audited
         // with why the gate didn't pass (§4.4); the outcome is audited too.
         let pending = crate::sagas::pending_shutdown::request(
             state,
@@ -727,7 +727,7 @@ pub(crate) async fn handle_shutdown_status(
     // FleetBulkStop target): that instance holds the answer.
     if let Some(remote) = crate::sagas::pending_shutdown::remote_for(&request_id) {
         let url = format!("{}/api/v1/agent/shutdown/{request_id}", remote.local_url.trim_end_matches('/'));
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !remote.auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, &remote.auth_key);
         }
@@ -760,7 +760,7 @@ pub(crate) async fn handle_close_pane(
 
     // No arguments: the agent closing itself. That is `QuitSelf` without its
     // quote (§7): its own tab only, siblings keep running, and only after the
-    // user's 15 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
+    // user's 10 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
     if req.block_id.is_none() {
         let reason = req.reason.clone().unwrap_or_default();
         return quit_self(&state, &verified_own_block_id, &caller_agent_id, "ClosePane", reason.trim(), "");
@@ -786,7 +786,7 @@ async fn closes_its_pane(state: &AppState, target: &str) -> Option<bool> {
     Some(stack.iter().all(|m| m == target || !s.blocks.contains_key(m)))
 }
 
-/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 30 s for its
+/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 10 s for its
 /// user to keep it (§6.5) and answers 202 with the pending request, which names the tab and
 /// says whether the pane closes with it (`pane_closes`: it was the pane's last tab). The
 /// pane's other tabs stay. That includes a tab the caller is in: closing it ends the caller
@@ -849,18 +849,16 @@ pub(crate) async fn close_pane_as(
         return (StatusCode::CONFLICT, json!({ "error": err }));
     }
 
-    // Its user has 30 s to keep it (§6.5; 10 s for a browser pane, which holds no conversation), whoever's tab it
+    // Its user has 10 s to keep it (§6.5), whoever's tab it
     // is. A tab the caller is in is no exception: closing it would end the caller without QuitSelf's check.
     let reason = reason.unwrap_or_default().to_string();
-    let window = crate::sagas::pending_shutdown::close_window(state, &pane_block_ids);
-    let pending = crate::sagas::pending_shutdown::request_within(
+    let pending = crate::sagas::pending_shutdown::request(
         state,
         &target_block_id,
         &caller_agent_id,
         via,
         &reason,
         crate::sagas::pending_shutdown::Action::ClosePane { block_ids: pane_block_ids },
-        window,
     );
     // `Stop pane` doesn't wait for the window: it is told by a note if the user keeps the pane.
     if via == "ClosePane" {
@@ -947,7 +945,7 @@ mod close_pane_tests {
     }
 
     /// §7: with no arguments, ClosePane is the agent quitting itself — no
-    /// quote, so always the user's 15 s window, then its own tab only.
+    /// quote, so always the user's 10 s window, then its own tab only.
     #[tokio::test]
     async fn no_argument_close_is_a_self_quit_behind_the_user_s_window() {
         let state = test_state();
@@ -1041,7 +1039,7 @@ mod close_pane_tests {
         assert!(reason.starts_with("shut_down") && reason.contains("verifying the fix"), "{reason}");
     }
 
-    /// A browser pane has no conversation to lose: its user has 10 s to keep it, an agent's or any other pane 30 s.
+    /// A browser pane's user has 10 s to keep it, as with any other pane.
     #[tokio::test]
     async fn a_browser_pane_close_gives_its_user_ten_seconds() {
         let state = test_state();
@@ -1085,7 +1083,7 @@ mod close_pane_tests {
         assert_eq!(resp.status(), axum::http::StatusCode::ACCEPTED);
         let body = body_json(resp).await;
         assert_eq!(body["status"], "pending_user_override");
-        assert!((29_000..=30_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
+        assert!((9_000..=10_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
         let request_id = body["request_id"].as_str().unwrap().to_string();
 
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &target_block, &request_id), "kept_by_user");

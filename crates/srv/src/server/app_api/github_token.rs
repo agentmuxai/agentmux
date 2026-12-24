@@ -11,6 +11,7 @@
 //! and login) and who the App's bot is, for the PR tag and the commit's author. When there is no
 //! token, the answer says why, in words an agent can show; nothing here falls back to another credential.
 
+use agentmux_common::server_kind::{server_kind, ServerKind};
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -64,6 +65,17 @@ fn workflows_for(account: Option<&crate::backend::storage::store::IdentityAccoun
 
 /// What an agent is told when the person isn't signed in to AgentMux Cloud (the Connect with GitHub design).
 const NEEDS_SIGN_IN_FOR_AGENT: &str = "GitHub needs the person to sign in to AgentMux Cloud (Connectors → Accounts)";
+/// The same on a cloud workspace, which offers no such sign-in.
+const NO_SIGN_IN_HERE_FOR_AGENT: &str = "this is a cloud workspace: AgentMux can't get a GitHub token for it";
+
+/// What an agent is told when there is no sign-in to ask for a token with, and why there is none.
+fn no_sign_in(kind: ServerKind, why: &str) -> String {
+    if crate::muxbus::person_account_relay_allowed_for(kind) {
+        format!("{NEEDS_SIGN_IN_FOR_AGENT} ({why})")
+    } else {
+        NO_SIGN_IN_HERE_FOR_AGENT.to_string()
+    }
+}
 
 /// The status a refusal is answered with: the request's fault (4xx) or a bad moment (503).
 fn status_for(e: &TokenError) -> StatusCode {
@@ -230,7 +242,7 @@ fn refusal_for(host_error: Option<String>, e: &TokenError) -> (StatusCode, Strin
     // A lapsed or missing Cloud sign-in is the person's to fix, in words an agent can show.
     // The reason rides along: "not running yet" or "key can't be read" are not fixed by signing in.
     let said = match e {
-        TokenError::Broker(BrokerError::NotSignedIn(why)) => format!("{NEEDS_SIGN_IN_FOR_AGENT} ({why})"),
+        TokenError::Broker(BrokerError::NotSignedIn(why)) => no_sign_in(server_kind(), why),
         other => other.to_string(),
     };
     // A container agent was tried against gh-agent first: say both, in words it can show.
@@ -306,6 +318,14 @@ mod tests {
         }
         assert!(!the_persons_to_fix(&TokenError::BadTarget("x".into()), None));
         assert!(!the_persons_to_fix(&TokenError::Broker(BrokerError::Unavailable("x".into())), None));
+    }
+
+    #[test]
+    fn a_cloud_workspace_does_not_send_the_person_to_a_sign_in_it_does_not_offer() {
+        assert_eq!(no_sign_in(ServerKind::Web, "no valid sign-in"), NO_SIGN_IN_HERE_FOR_AGENT);
+        for kind in [ServerKind::Desktop, ServerKind::Headless] {
+            assert_eq!(no_sign_in(kind, "lapsed"), format!("{NEEDS_SIGN_IN_FOR_AGENT} (lapsed)"));
+        }
     }
 
     #[test]

@@ -300,7 +300,8 @@ fn startup_file_key(mstore: &Store, block_id: &str) -> Option<String> {
     let cwd = pane_cwd(mstore, block_id)?;
     let block = mstore.get::<Block>(block_id).ok().flatten()?;
     let outside = crate::backend::mcp_folder_rule::folder_of(&block.meta).is_some();
-    Some(if outside { format!("{cwd} (outside)") } else { cwd })
+    // Outside the folder each agent has a startup file of its own.
+    Some(if outside { format!("{cwd} (outside, {})", crate::backend::mcp_config_file::agent_of(&block.meta)) } else { cwd })
 }
 
 /// Re-renders the pane's startup file from the agent's definition, the way its launch did, through the writer that
@@ -333,7 +334,7 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
     };
     let Some(claude_md) = files.into_iter().find(|f| f.path == "CLAUDE.md") else { return Refresh::NotOurs };
     if outside {
-        return match crate::backend::host_agent_files::refresh_instructions(&dir.to_string_lossy(), &claude_md.content) {
+        return match crate::backend::host_agent_files::refresh_instructions(&dir.to_string_lossy(), &agent_id, &claude_md.content) {
             Ok(true) => Refresh::Written,
             Ok(false) => Refresh::NotOurs,
             Err(e) => {
@@ -343,7 +344,7 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
         };
     }
     // A file that already holds this text is left alone: a pass over every pane at boot writes only what is stale.
-    let current = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{}", claude_md.content);
+    let current = crate::backend::agent_config::managed_file(CLAUDE_MD_MANAGED_MARKER, &claude_md.content);
     if std::fs::read_to_string(dir.join("CLAUDE.md")).is_ok_and(|existing| existing == current) {
         return Refresh::Current;
     }

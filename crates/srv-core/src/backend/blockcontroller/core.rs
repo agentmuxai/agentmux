@@ -19,6 +19,17 @@ use crate::backend::storage::store::Store;
 /// `--resume` value so the CLI picks up the prior conversation.
 pub const META_SESSION_ID: &str = "agent:sessionid";
 
+/// The signal that ended a process, when one did: its exit code is then not reported.
+pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(status);
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
 /// Block metadata key for the last classified agent failure.
 /// Written on every non-zero / in-band-error exit; cleared on clean success.
 /// The frontend reads this on pane mount so the recovery banner survives

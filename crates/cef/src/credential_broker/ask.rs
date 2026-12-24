@@ -89,6 +89,10 @@ fn ask_person(
     realm: &str,
     is_proxy: bool,
 ) {
+    // The page moved on while the Vault was asked: there is no question.
+    if !crate::browser_pane::auth::is_parked(request_id) {
+        return;
+    }
     crate::client::agent_notice::auth_notice(state, block_id, "auth_waiting_approval", origin, host, port, realm, is_proxy);
     let masked = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let first = is_first_use(lookup);
@@ -148,6 +152,12 @@ fn panel_json(block_id: &str, panel: &Panel) -> serde_json::Value {
         "masked_username": panel.masked_username,
         "first_use": panel.first_use,
     })
+}
+
+/// Take one pane off a question: it removes its card, and any other pane on the question keeps drawing it.
+pub(crate) fn clear_in(state: &Arc<AppState>, approval_id: &str, block_id: &str) {
+    let payload = serde_json::json!({ "approval_id": approval_id, "block_id": block_id });
+    crate::events::emit_event_to_top_level_windows(state, CLEAR_EVENT, &payload);
 }
 
 /// Take down the question that asked: clearing a pane panel tells the pane to remove it.

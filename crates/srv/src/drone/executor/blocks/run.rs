@@ -33,7 +33,7 @@
 //!
 //! **A secret is only ever in `env`, never in argv** (argv is visible to other processes). Its value is never in the graph,
 //! the run's state, a checkpoint, the Jobs row or the Vault's Activity (which name the entry). The output has the value
-//! taken out before anything keeps it, but **that hides accidental prints and nothing more**: a command can encode a value
+//! taken out before it is cut and before anything keeps it, but **that hides accidental prints and nothing more**: a command can encode a value
 //! past any filter. What protects the value is the grant: the entries the step names, for that one run.
 //!
 //! The container has no network, no host folders but the `mounts`, a read-only root, no capabilities and limits on
@@ -47,7 +47,8 @@
 use serde_json::{json, Value};
 
 use crate::backend::container::image::{resolve_container_image, DEFAULT_AGENT_IMAGE};
-use crate::backend::container::oneshot::{OneShot, OneShotOutcome};
+use crate::backend::container::oneshot::{OneShot, OneShotOutcome, OUTPUT_CAP};
+use crate::backend::vault::scrub::Scrubber;
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
 
@@ -215,11 +216,11 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let (secrets, scrubber) = secrets_for(&state, node, scope, &one.argv[0]).await?;
     one.env.extend(secrets);
     let manager = state.container_manager.get_or_explain().await.map_err(|e| format!("run block: {e}"))?;
-    let mut outcome = manager.run_oneshot(&one).await.map_err(|e| format!("run block: {e}"))?;
+    // Read past the limit by the longest thing looked for, so a value at the limit is whole when it is looked for.
+    let keep = OUTPUT_CAP + scrubber.as_ref().map_or(0, Scrubber::longest);
+    let mut outcome = manager.run_oneshot_keeping(&one, keep).await.map_err(|e| format!("run block: {e}"))?;
     if let Some(scrubber) = scrubber {
-        // Hides what a command prints by accident; it does not make a leak impossible (see the module comment).
-        outcome.stdout = scrubber.scrub(&outcome.stdout).into_owned();
-        outcome.stderr = scrubber.scrub(&outcome.stderr).into_owned();
+        hide(&mut outcome, &scrubber);
     }
     outcome_of(&outcome, &ok_codes)
 }
@@ -230,7 +231,7 @@ async fn secrets_for(
     node: &FlowNode,
     scope: &ExecutionScope,
     program: &str,
-) -> Result<(Vec<(String, String)>, Option<crate::backend::vault::scrub::Scrubber>), String> {
+) -> Result<(Vec<(String, String)>, Option<Scrubber>), String> {
     let wanted = parse(node)?.secrets;
     if wanted.is_empty() {
         return Ok((Vec::new(), None));
@@ -242,7 +243,17 @@ async fn secrets_for(
         keep.push((entry.clone(), got.value.to_string()));
         env.push((name.clone(), got.value.to_string()));
     }
-    Ok((env, Some(crate::backend::vault::scrub::Scrubber::new(&keep))))
+    Ok((env, Some(Scrubber::new(&keep))))
+}
+
+/// The output as the step keeps it: the Vault values taken out, then cut to [`OUTPUT_CAP`]. This hides what a command
+/// prints by accident; it does not make a leak impossible (see the module comment).
+fn hide(outcome: &mut OneShotOutcome, scrubber: &Scrubber) {
+    for text in [&mut outcome.stdout, &mut outcome.stderr] {
+        let (kept, cut) = scrubber.scrub_to(text, OUTPUT_CAP);
+        *text = kept;
+        outcome.truncated |= cut;
+    }
 }
 
 /// What the command came to, as the block's output; a code that is not an ok one fails the block.

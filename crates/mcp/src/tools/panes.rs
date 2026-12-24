@@ -622,7 +622,7 @@ async fn run_close_pane(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         let request_id = body["request_id"].as_str().unwrap_or_default();
         return match target_block_id.as_deref() {
-            // Another pane: its user has 30 s to keep it, 10 s for a browser pane (§6.5). srv runs the window and tells this
+            // Another pane: its user has 10 s to keep it (§6.5). srv runs the window and tells this
             // agent by note if it is kept or the close fails, so the call doesn't wait.
             Some(b) => Ok(close_pane_pending(b, &body, agentmux_common::time::now_ms())),
             // Yourself (§7): as QuitSelf, done once it's proceeding —
@@ -671,7 +671,7 @@ async fn run_quit_self(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     if status.as_u16() != 202 || body["status"] != "pending_user_override" {
         return quit_self_result(status.as_u16(), &body);
     }
-    // Not the user's own ask: the user has 15 s to keep this agent
+    // Not the user's own ask: the user has 10 s to keep this agent
     // (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). Poll for the answer —
     // one long request would outlast the client's timeout.
     let request_id = body["request_id"].as_str().unwrap_or_default();

@@ -130,6 +130,8 @@ pub struct DroneRun {
     pub drone_id: String,
     /// The run's id; empty when the executor has none.
     pub run_id: String,
+    /// The job ledger run that started this drone run, when a job did; empty for a run a person or agent fired.
+    pub job_run_id: String,
     /// The agent that made the drone, as `agent:<id>`; empty when a person did.
     pub owner: String,
     /// Who saved the drone's newest version, when that is not its owner (`agent:<id>`, or `operator` for a person); empty otherwise.
@@ -186,6 +188,10 @@ pub struct InjectionRequest {
     /// it; `skip` as for `v2`.
     #[serde(skip)]
     pub lan_signer_key: Option<Vec<u8>>,
+    /// The envelope this request arrived as, kept when it was opened into its words: the LAN signature was made over it, so it is
+    /// what another AgentMux on this computer is passed. srv sets it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub arrived_as: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

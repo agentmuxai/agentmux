@@ -17,6 +17,9 @@ use agentmux_common::ipc::{Command, Event};
 pub(crate) const META_DESIRED: &str = "agent:desired";
 pub(crate) const DESIRED_RUNNING: &str = "running";
 pub(crate) const DESIRED_STOPPED: &str = "stopped";
+/// Block meta beside a `stopped` that AgentMux decided by itself (idle with no view, to make room, a
+/// duplicate pane), saying why. Every other write of the desired state removes it.
+const META_STOPPED_BY_AGENTMUX: &str = "agent:stopped_by_agentmux";
 
 /// Marks an open that is a start: the block it makes is parked, not placed in a layout.
 pub(super) const START_PARKED: &str = "agent:start_parked";
@@ -48,6 +51,23 @@ static DESIRED_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// agent that comes back from a restart stopped has to be traceable to the code that stopped it.
 #[track_caller]
 pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
+    record_desired(mstore, block_id, desired, None);
+}
+
+/// Record a `stopped` that AgentMux decided by itself, with `why`, in one write. Nobody chose it, so a
+/// message may start the agent again ([`stopped_on_purpose`]).
+#[track_caller]
+pub(crate) fn set_stopped_by_agentmux(mstore: &Store, block_id: &str, why: &str) {
+    record_desired(mstore, block_id, DESIRED_STOPPED, Some(why));
+}
+
+/// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
+pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
+    desired_of(block).as_deref() == Some(DESIRED_STOPPED) && obj::meta_get_string(&block.meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
+}
+
+#[track_caller]
+fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());
@@ -59,12 +79,13 @@ pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
             stopped.remove(block_id);
         }
     }
-    write_desired(mstore, block_id, desired);
+    write_desired(mstore, block_id, desired, by_agentmux);
 }
 
-fn write_desired(mstore: &Store, block_id: &str, desired: &str) {
+fn write_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let mut meta = obj::MetaMapType::new();
     meta.insert(META_DESIRED.to_string(), json!(desired));
+    meta.insert(META_STOPPED_BY_AGENTMUX.to_string(), json!(by_agentmux));
     if desired != DESIRED_STOPPED {
         meta.insert(super::agent_open::HELD_META_KEY.to_string(), json!(null));
     }
@@ -85,7 +106,7 @@ pub(crate) fn set_running_unless_stopped_since(mstore: &Store, block_id: &str, s
         }
         stopped.remove(block_id);
     }
-    write_desired(mstore, block_id, DESIRED_RUNNING);
+    write_desired(mstore, block_id, DESIRED_RUNNING, None);
     true
 }
 
@@ -376,5 +397,18 @@ async fn start_admitted(state: &AppState, agent_id: &str) -> Result<String, Stri
         crate::server::agent_lifecycle::release_start(state, agent_id);
         e
     })?;
+    // A start that has no pane to send a first turn to is still reachable: every start path (`Agents start`, a message,
+    // restart resume), not only a message's, puts the agent in the delivery registry. Without it a message to an agent
+    // that was started and has not had a turn was held as "not running" until someone opened its pane. A persistent CLI
+    // this start already spawned registers itself, under its own nonce: a registration made here first would make its
+    // retry (after a busy lock) stand aside, and outlive the process. One that waits for its first message has no other.
+    let spawned = crate::backend::blockcontroller::get_controller(&opened.block_id).is_some_and(|c| {
+        c.as_any()
+            .downcast_ref::<crate::backend::blockcontroller::persistent::PersistentSubprocessController>()
+            .is_some_and(|p| !p.needs_spawn())
+    });
+    if !spawned {
+        crate::server::jekt_start::make_addressable(state, agent_id, &opened.block_id, 0);
+    }
     Ok(opened.block_id)
 }

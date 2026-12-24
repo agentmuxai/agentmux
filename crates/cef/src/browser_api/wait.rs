@@ -15,7 +15,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{describe_markup, fail, isolated_context, page_url};
+use super::act::{call_on, fail, isolated_context, page_url, IN_PAGE};
 use super::cdp::CdpSession;
 use super::frames::{self, FrameRef, RawFrame};
 use super::types::ApiResponse;
@@ -276,7 +276,7 @@ pub async fn wait_for_route(
         } else if let Some((b, f)) = &gone {
             // A frame that is gone took the element with it.
             let mut on = cdp.in_session(f.as_ref().and_then(|f| f.session.as_deref()));
-            (describe_markup(&mut on, *b).await.is_none(), None)
+            (has_left(&mut on, *b).await, None)
         } else {
             (false, None)
         };
@@ -291,9 +291,40 @@ pub async fn wait_for_route(
     }
 }
 
+/// Whether the element has left the page. Only a clear answer counts: DevTools no longer knowing the node or the
+/// frame it was in, or the node saying it is in no shown document. A page too busy to answer is not one.
+async fn has_left(cdp: &mut CdpSession, backend: i64) -> bool {
+    let node = match cdp.call("DOM.resolveNode", json!({ "backendNodeId": backend })).await {
+        Ok(n) => n,
+        Err(e) => return says_gone(&e),
+    };
+    let Some(object_id) = node.pointer("/object/objectId").and_then(Value::as_str) else {
+        return true;
+    };
+    match call_on(cdp, object_id, IN_PAGE, vec![]).await {
+        Ok(v) => v.get("v").and_then(Value::as_bool) == Some(false),
+        Err(e) => says_gone(&e),
+    }
+}
+
+/// Whether a DevTools error says the node, or the frame's session, is not there any more.
+fn says_gone(error: &str) -> bool {
+    ["No node with", "does not belong to the document", "Session with given id not found"]
+        .iter()
+        .any(|gone| error.contains(gone))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_too_busy_to_answer_has_not_lost_the_element() {
+        assert!(says_gone("CDP DOM.resolveNode error: No node with given id found"));
+        assert!(says_gone("CDP DOM.resolveNode error: Session with given id not found."));
+        assert!(!says_gone("CDP timeout waiting for reply to DOM.resolveNode"));
+        assert!(!says_gone("CDP DOM.resolveNode: reply channel dropped"));
+    }
 
     #[test]
     fn the_text_is_passed_as_a_string_not_spliced_into_the_script() {

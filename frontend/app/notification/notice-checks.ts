@@ -15,7 +15,7 @@
  */
 import { t } from "@/app/i18n/i18n";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import type { MuseSandboxState } from "@/app/view/agent/defaults/muse-sandbox-state";
 import type { DurableAction } from "./durable-action";
 
@@ -162,7 +162,7 @@ export function museSandboxFinding(state: MuseSandboxState): Finding | null {
 }
 
 async function museSandboxCheck(): Promise<Finding | null> {
-    if (!isWindows()) return null;
+    if (!srvOnWindows()) return null;
     const { readMuseSandboxState } = await import("@/app/view/agent/defaults/muse-sandbox-state");
     return museSandboxFinding(await readMuseSandboxState());
 }

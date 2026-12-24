@@ -16,6 +16,7 @@
 
 use crate::backend::storage::store::Store;
 
+use super::agent_off;
 use super::kinds::{self, VaultSection};
 
 /// What the grant is for, in its key.
@@ -54,9 +55,10 @@ pub fn allowed_kind(kind: &str) -> bool {
     kinds::kind(kind).is_some_and(|k| k.name != "passkey" && !matches!(k.section, VaultSection::Personal | VaultSection::Cards))
 }
 
-/// Whether `entry` has a standing grant for `uid` under `key`.
-pub fn held(store: &Store, entry: &str, uid: &str, what: &str, scope: &str) -> bool {
-    store.vault_grant_check(entry, &key(uid, what, scope)).unwrap_or(false)
+/// Whether the standing grant of `what` on `scope` for `entry` still lets the agent (`name`, permanent `uid`) use it
+/// ([`agent_off::yes_stands`]).
+pub fn held(store: &Store, entry: &str, (name, uid): (&str, &str), what: &str, scope: &str) -> bool {
+    agent_off::yes_stands(store, name, entry, &key(uid, what, scope))
 }
 
 /// Agent `uid` is gone: every standing grant it held ends.
@@ -151,11 +153,11 @@ mod tests {
     fn a_grant_is_for_one_agent_one_entry_and_one_site() {
         let (s, id, created) = store_with_key();
         s.vault_grant_add(&id, &key("u-1", FILL, "https://a.example"), 1, created).unwrap();
-        assert!(held(&s, &id, "u-1", FILL, "https://a.example"));
-        assert!(!held(&s, &id, "u-2", FILL, "https://a.example"), "another agent");
-        assert!(!held(&s, &id, "u-1", FILL, "https://b.example"), "another site");
-        assert!(!held(&s, &id, "u-1", COMMAND, "https://a.example"), "another use");
-        assert!(!held(&s, "other-entry", "u-1", FILL, "https://a.example"), "another entry");
+        assert!(held(&s, &id, ("a", "u-1"), FILL, "https://a.example"));
+        assert!(!held(&s, &id, ("a", "u-2"), FILL, "https://a.example"), "another agent");
+        assert!(!held(&s, &id, ("a", "u-1"), FILL, "https://b.example"), "another site");
+        assert!(!held(&s, &id, ("a", "u-1"), COMMAND, "https://a.example"), "another use");
+        assert!(!held(&s, "other-entry", ("a", "u-1"), FILL, "https://a.example"), "another entry");
     }
 
     #[test]
@@ -166,8 +168,8 @@ mod tests {
         s.vault_grant_add(&id, &key("u-2", FILL, "https://a.example"), 3, created).unwrap();
         s.vault_grant_add(&id, "https://a.example", 4, created).unwrap();
         assert_eq!(forget_agent(&s, "u-1").unwrap(), 2);
-        assert!(!held(&s, &id, "u-1", FILL, "https://a.example") && !held(&s, &id, "u-1", COMMAND, "value"));
-        assert!(held(&s, &id, "u-2", FILL, "https://a.example"));
+        assert!(!held(&s, &id, ("a", "u-1"), FILL, "https://a.example") && !held(&s, &id, ("a", "u-1"), COMMAND, "value"));
+        assert!(held(&s, &id, ("a", "u-2"), FILL, "https://a.example"));
         assert!(s.vault_grant_check(&id, "https://a.example").unwrap(), "a site's own grant stays");
     }
 

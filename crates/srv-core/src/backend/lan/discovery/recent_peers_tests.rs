@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// A peer at a distinct address per test: the memory is process-wide, and the tests run side by side.
+/// A quiet or listed peer at `address`.
 fn peer(address: &str, port: u16, last_seen: u64) -> LanInstance {
     LanInstance {
         instance_id: "v0.60.82".into(),

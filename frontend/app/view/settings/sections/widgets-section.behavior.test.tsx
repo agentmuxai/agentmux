@@ -87,6 +87,10 @@ vi.mock("./widget-approval-details", () => ({
 
 import { refreshWidgetPackages, setWidgetPackages } from "@/app/store/widget-packages-store";
 import { WidgetsSection } from "./widgets-section";
+import { CEF_HOST_CAPS } from "@/util/host-caps";
+
+// The desktop host, whose file dialogs and folder buttons these pin.
+beforeEach(() => ((window as unknown as { api: unknown }).api = { getHostCaps: () => CEF_HOST_CAPS }));
 
 const T = h.log;
 const log = (line: string) => T.push(line);
@@ -388,17 +392,30 @@ describe("WidgetsSection, pinned", () => {
         await snapshot("catalog");
     });
 
-    it("lists the publishers' keys and forgets one, when the host can", async () => {
+    it("lists the publishers' keys and forgets one after asking in its row, when the host can", async () => {
         await given([pkg({ state: "approved" })], [{ publisher: "acme", fingerprint: "ab:cd" }, { publisher: "zeta", fingerprint: "12:34" }]);
         mount();
         await flush();
         look("publishers");
-        await press("Forget key", host.querySelector('[data-publisher="acme"]')!);
+        const row = (p: string) => host.querySelector(`[data-publisher="${p}"]`)!;
+        const forgets = () => h.log.filter((l) => l.startsWith("forgetWidgetKey")).length;
+        // One press only asks: the key is kept until the person says forget it.
+        await press("Forget key", row("acme"));
+        expect(forgets()).toBe(0);
+        expect(row("acme").textContent).toContain("Forget acme's key?");
+        look("asked about acme");
+        await press("Keep", row("acme"));
+        expect(forgets()).toBe(0);
+        expect(row("acme").textContent).not.toContain("Forget acme's key?");
+        await press("Forget key", row("acme"));
+        await press("Forget", row("acme"));
+        expect(forgets()).toBe(1);
         look("forgot one");
         h.impl.forget = async () => {
             throw new Error("host said no");
         };
-        await press("Forget key", host.querySelector('[data-publisher="zeta"]')!);
+        await press("Forget key", row("zeta"));
+        await press("Forget", row("zeta"));
         look("forget failed");
         h.hasForget = false;
         cleanup();

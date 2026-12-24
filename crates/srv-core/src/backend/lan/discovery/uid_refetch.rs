@@ -126,7 +126,7 @@ impl LanDiscoveryController {
         // does not confirm this name key with a UID key must leave the cache as
         // it was, or a miss would stand in for the key that just verified.
         let before = self.pubkey_cache.read().ok().and_then(|cache| {
-            cache.get(agent_id).map(|e| LanPubkeyCacheEntry { public_key: e.public_key.clone(), uid_key: e.uid_key.clone(), cert: e.cert.clone(), install_sig: e.install_sig.clone(), expires: e.expires })
+            cache.get(agent_id).cloned()
         });
         let shown = match self.pubkey_from_peers(peers, agent_id, http).await {
             LanPubkeyLookup::Found(key) if key == name_key => self.cached_lan_uid_key(agent_id),
@@ -276,7 +276,7 @@ impl LanDiscoveryController {
         let left = life.saturating_sub(std::time::Duration::from_secs(age_secs));
         self.pubkey_cache.write().unwrap().insert(
             agent_id.to_string(),
-            LanPubkeyCacheEntry { public_key: None, uid_key: None, cert: None, install_sig: None, expires: std::time::Instant::now() + left },
+            LanPubkeyCacheEntry { public_key: None, uid_key: None, cert: None, install_sig: None, expires: std::time::Instant::now() + left, wanted: Default::default() },
         );
     }
 
@@ -291,6 +291,7 @@ impl LanDiscoveryController {
                 cert,
                 install_sig: None,
                 expires: std::time::Instant::now() + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
+                wanted: Default::default(),
             },
         );
     }

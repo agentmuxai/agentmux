@@ -76,6 +76,10 @@ fn the_listener_reports_seven_kinds() {
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"change","username":"alex"}"#).is_err(), "a change without a new password");
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"identifier","username":"alex"}"#), Ok(Notice::Identifier { .. })));
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"left"}"#), Ok(Notice::Left)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeposted"}"#), Ok(Notice::ChangePosted)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeleft"}"#), Ok(Notice::ChangeLeft)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeback"}"#), Ok(Notice::ChangeBack)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"landed","form":true,"ok":false}"#), Ok(Notice::Landed { form: true, ok: false, .. })));
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"form"}"#), Ok(Notice::Form)));
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"signin","username":"alex"}"#).is_err(), "a sign-in without a password");
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"other"}"#).is_err());

@@ -13,7 +13,7 @@ import { pushNotification } from "@/app/store/global";
 import { createMemo, Match, Show, Switch, type JSX } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { withoutAskMarker } from "@/app/util/open-asks-first";
+import { asksToRun, withoutAskMarker } from "@/app/util/open-asks-first";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { copyEditorMedia } from "../editor-media-copy";
 import type { EditorViewModel } from "../editor-model";
@@ -24,12 +24,14 @@ import { HexViewer } from "./hex/hex-viewer";
 import { InfoCard } from "./info/info-card";
 import { LargeTextViewer } from "./large/large-text-viewer";
 import { PdfViewer } from "./pdf/pdf-viewer";
+import { systemOpener } from "./system-opener";
 import { TableViewer } from "./table/table-viewer";
 import { ViewerBar, type ViewerBarProps } from "./viewer-bar";
 import { isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, type ViewerId } from "./viewer-choice";
 import { droppedFileOf, isDroppedPath, neighbourInFolder } from "./viewer-tabs";
 import "./viewers.scss";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 export function ViewerHost(props: { model: EditorViewModel }): JSX.Element {
     const model = props.model;
@@ -71,17 +73,23 @@ export function TextViewerSwitch(props: { model: EditorViewModel }): JSX.Element
     );
 }
 
-/** Open the file with the system's app for it, and say so when that fails. */
-function openWithTheSystemsApp(path: string): void {
-    void RpcApi.FsOpenCommand(TabRpcClient, { path }).catch((e) =>
-        pushNotification({
-            icon: "fa-triangle-exclamation",
-            title: t("viewerHost.openFailed"),
-            message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
-            timestamp: new Date().toISOString(),
-            type: "error",
-            expiration: Date.now() + 8000,
-        })
+/** Open the file with the system's app for it, and say so when that fails. Resolves `true`, having opened nothing,
+ *  when that would run the file and `runConfirmed` doesn't say the person agreed: the caller asks. */
+function openWithTheSystemsApp(path: string, runConfirmed: boolean): Promise<boolean> {
+    return RpcApi.FsOpenCommand(TabRpcClient, { path, ...(runConfirmed ? { run_confirmed: true } : {}) }).then(
+        () => false,
+        (e) => {
+            if (asksToRun(e)) return true;
+            pushNotification({
+                icon: "fa-triangle-exclamation",
+                title: t("viewerHost.openFailed"),
+                message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
+                timestamp: new Date().toISOString(),
+                type: "error",
+                expiration: Date.now() + 8000,
+            });
+            return false;
+        }
     );
 }
 
@@ -98,7 +106,9 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
     const file = () => (dropped() ? droppedFileOf(path()) : undefined);
     const probe = () => model.viewerTabs.probe(props.tabId);
     const revision = () => model.viewerTabs.revision(props.tabId);
-    const openWithSystem = () => openWithTheSystemsApp(path());
+    const openWithSystem = systemOpener(path, openWithTheSystemsApp);
+    // In AgentMux Web both would act on srv's machine, out of sight.
+    const offMachine = () => dropped() || hostLacks("nativeDialogs");
     const follows = () => !!tab()?.followFolder;
     const canFollow = () => !dropped() && (props.viewer === "image" || props.viewer === "media");
 
@@ -115,9 +125,9 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
         options: model.viewerTabs.options(props.tabId, props.viewer, file()),
         onReopenWith: (v) => model.reopenWith(props.tabId, v),
         followFolder: canFollow() ? { on: follows(), toggle: () => model.setFollowFolder(props.tabId, !follows()) } : undefined,
-        onReveal: dropped() ? undefined : () => void model.revealInExplorer(path()),
+        onReveal: offMachine() ? undefined : () => void model.revealInExplorer(path()),
         // A program opens only from the info card, which asks before running it.
-        onOpenWithSystem: dropped() || isProgramPath(path()) ? undefined : openWithSystem,
+        onOpenWithSystem: offMachine() || isProgramPath(path()) ? undefined : openWithSystem,
     });
     const mime = () => probe()?.mime || file()?.type || "";
     const openLink = (url: string) => openLinkBeside(model.blockId, url);
@@ -180,8 +190,8 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
                             : undefined
                     }
                     onOpenAsText={dropped() ? undefined : () => model.reopenWith(props.tabId, (probe()?.size ?? 0) > TEXT_MAX_BYTES ? "large" : "text")}
-                    onOpenWithSystem={dropped() ? undefined : openWithSystem}
-                    onReveal={dropped() ? undefined : () => void model.revealInExplorer(path())}
+                    onOpenWithSystem={offMachine() ? undefined : openWithSystem}
+                    onReveal={offMachine() ? undefined : () => void model.revealInExplorer(path())}
                     onCopyPath={dropped() ? undefined : () => void clipboardWriteText(path()).catch(() => {})}
                 />
             </Match>

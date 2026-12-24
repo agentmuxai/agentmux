@@ -3287,8 +3287,8 @@
             )
             .unwrap();
         assert_eq!(
-            reg.get("inst-head-clear").unwrap().unwrap().data.session_id,
-            None,
+            reg.get("inst-head-clear").unwrap().unwrap().data.session_id.as_deref(),
+            Some(""),
             "a deliberate clear on an existing continuation must propagate to the root"
         );
     }

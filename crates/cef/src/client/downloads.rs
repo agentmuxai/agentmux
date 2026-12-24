@@ -17,6 +17,7 @@
 //! per-pane limit) so `cargo test` covers it; `cargo test` has no CEF process
 //! (the constraint recorded in `media_prompt.rs`).
 
+use crate::browser_pane::identity::address_for_log;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -105,8 +106,22 @@ fn cap_length(name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// The first of `candidates` that is an existing directory.
+/// How long a candidate folder may take to answer: one on a network that is gone can keep the system waiting far longer.
+const FOLDER_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn first_existing_dir(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
-    candidates.iter().flatten().find(|d| d.is_dir()).cloned()
+    candidates.iter().flatten().find(|d| answers_within(d, FOLDER_CHECK_LIMIT, |d| d.is_dir())).cloned()
+}
+
+/// Whether `check` says yes about `dir` within `limit`. The check runs on a thread of its own, which is left to finish
+/// (or not) when it takes longer.
+fn answers_within(dir: &Path, limit: std::time::Duration, check: impl FnOnce(&Path) -> bool + Send + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(check(&dir));
+    });
+    rx.recv_timeout(limit).unwrap_or(false)
 }
 
 /// Where the Save As dialog opens: the last folder a pane download went to,
@@ -361,12 +376,15 @@ wrap_task! {
 /// Tokio runtime ([`crate::commands::file_dialog`]): on Linux its portal needs a reactor, which a plain thread
 /// does not have. A dialog can't be closed from outside, so one still open when its pane closes stays until the
 /// person answers; the answer is then dropped (`SaveAnswerTask` finds no callback).
-fn ask_with_rfd(block_id: &str, id: u32, path: PathBuf, cb: &BeforeDownloadCallback) {
+fn ask_with_rfd(block_id: &str, id: u32, suggested: &str, cb: &BeforeDownloadCallback) {
     ASKING.with(|m| m.borrow_mut().insert((block_id.to_string(), id), cb.clone()));
     let block_id = block_id.to_string();
-    let path = super::save_answer::offered_path(path);
-    let suggested = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let asked_name = suggested.to_string();
+    // The folder is chosen on the dialog's own thread: looking for one can wait on a network, and this is the window
+    // process's main thread.
     crate::commands::file_dialog::spawn(move || {
+        let path = super::save_answer::offered_path(default_save_path(&asked_name));
+        let suggested = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let answer = ask_guarded(crate::commands::file_dialog::can_ask(), || {
             let mut spec = DialogSpec::new(Kind::Save, "Save as");
             if let Some(name) = path.file_name() {
@@ -407,11 +425,11 @@ fn test_save_dir(switch: Option<&str>, dev_build: bool, data_dir: Option<&str>) 
 
 /// Open the Save As dialog for a download, starting at the folder it would go to.
 fn show_save_dialog(block_id: &str, id: u32, suggested: &str, cb: &BeforeDownloadCallback) {
-    let path = default_save_path(suggested);
     if OWN_SAVE_DIALOG {
-        ask_with_rfd(block_id, id, path, cb);
+        ask_with_rfd(block_id, id, suggested, cb);
         return;
     }
+    let path = default_save_path(suggested);
     // show_dialog = true: CEF opens the platform's Save As dialog, starting at `path`, and cancels
     // the download if the user cancels.
     cb.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 1);
@@ -690,23 +708,6 @@ pub(crate) fn cancel_download(block_id: &str, download_id: u32) {
 // The CEF handler
 // ---------------------------------------------------------------------------
 
-/// What a log line may say about a URL: its origin. The full URL can carry
-/// tokens (spec §7.4).
-fn origin_of(url: &str) -> String {
-    match url.find("://") {
-        Some(i) => {
-            let rest = &url[i + 3..];
-            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            format!("{}{}", &url[..i + 3], &rest[..end])
-        }
-        // `blob:` and `data:` carry their payload or id after the scheme.
-        None => match url.split_once(':') {
-            Some((scheme, _)) => format!("{scheme}:"),
-            None => String::new(),
-        },
-    }
-}
-
 /// The extension of a file name, lower-cased, for logs (the name itself and
 /// the full path contain the user's words and user name).
 fn extension_of(name: &str) -> String {
@@ -736,7 +737,6 @@ wrap_download_handler! {
             let Some(block_id) = browser.and_then(|b| self.state.block_id_for_browser(b)) else {
                 tracing::info!(
                     target: "pane-download",
-                    origin = %origin_of(&url),
                     "refusing download — not attributable to a live pane"
                 );
                 return 0;
@@ -744,7 +744,7 @@ wrap_download_handler! {
             if refuse_for_vault(&block_id) {
                 tracing::info!(
                     target: "pane-download",
-                    %block_id, origin = %origin_of(&url),
+                    %block_id, origin = %address_for_log(&block_id, &url),
                     "refusing download — the pane's download goes to the Vault, never to disk"
                 );
                 return 0;
@@ -752,7 +752,7 @@ wrap_download_handler! {
             if !with_waiting(|w| w.has_room(&block_id)) {
                 tracing::warn!(
                     target: "pane-download",
-                    %block_id, origin = %origin_of(&url),
+                    %block_id, origin = %address_for_log(&block_id, &url),
                     "refusing download — this pane already has {MAX_WAITING_PER_PANE} waiting for a Save As answer"
                 );
                 crate::events::emit_browser_pane_event(&self.state, &block_id, UPDATE_EVENT, &ignored_payload(&block_id));
@@ -760,7 +760,7 @@ wrap_download_handler! {
             }
             tracing::info!(
                 target: "pane-download",
-                %block_id, %method, origin = %origin_of(&url),
+                %block_id, %method, origin = %address_for_log(&block_id, &url),
                 "download requested"
             );
             1
@@ -1081,6 +1081,19 @@ pub fn download_url_allowed(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_folder_that_takes_too_long_to_answer_is_passed_over() {
+        let limit = std::time::Duration::from_millis(50);
+        let started = std::time::Instant::now();
+        let gone = super::answers_within(std::path::Path::new("/share"), limit, |_| {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            true
+        });
+        assert!(!gone);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "the caller is not held up");
+        assert!(super::answers_within(std::path::Path::new("/here"), limit, |_| true));
+    }
+
+    #[test]
     fn only_the_schemes_a_page_can_show_a_person_can_be_saved_from_the_menu() {
         for ok in ["http://example.com/a.pdf", "https://example.com/p.png?x=1", "HTTPS://EXAMPLE.COM/", "blob:https://example.com/0f1e", "data:image/png;base64,iVBOR"] {
             assert!(download_url_allowed(ok), "{ok}");
@@ -1321,28 +1334,6 @@ mod tests {
         );
         assert!(!w.release("p1", 1), "the closed pane's are gone");
         w.clear_pane("never-had-one");
-    }
-
-    #[test]
-    fn logs_carry_the_origin_and_never_the_rest_of_the_url() {
-        assert_eq!(
-            origin_of("https://example.com/a/b?token=secret#x"),
-            "https://example.com"
-        );
-        assert_eq!(
-            origin_of("https://example.com?token=secret"),
-            "https://example.com"
-        );
-        assert_eq!(
-            origin_of("http://127.0.0.1:8080/file.bin"),
-            "http://127.0.0.1:8080"
-        );
-        assert_eq!(
-            origin_of("blob:https://example.com/0a1b2c"),
-            "blob:https://example.com"
-        );
-        assert_eq!(origin_of("data:text/plain;base64,AAAA"), "data:");
-        assert_eq!(origin_of(""), "");
     }
 
     #[test]

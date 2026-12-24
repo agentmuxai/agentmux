@@ -8,6 +8,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ensureProviderAuthDir } from "@/app/view/agent/agent-launch-env";
 import { loginBackend } from "@/app/view/agent/flows/login-backend";
+import { newLoginId } from "@/app/view/agent/flows/login-owner";
 import { withLoginWindow } from "@/app/view/agent/flows/login-window";
 import { runProviderLogin, type ProviderLoginOutcome } from "@/app/view/agent/flows/run-provider-login";
 import { agentInstallSession, onAgentInstallDone, watchAgentInstall } from "@/app/view/agent/install-sessions";
@@ -113,6 +114,7 @@ function runLoginAttempt(
         provider,
         cliPath,
         authEnv,
+        loginId: (s.loginId = newLoginId()),
         existingAccountId: s.registeredAccountId ?? props.existingAccountId,
         addAccount: true,
         linkTarget: props.linkTarget,
@@ -179,7 +181,7 @@ export function createLoginSession(s: LoginState) {
             // escaped `void start()`'s fire-and-forget call as an unhandled
             // rejection, leaving the panel stuck on its starting phase forever
             // with no error shown and no Retry button (#2410).
-            loginBackend().cancel().catch(() => {});
+            loginBackend().cancel({ loginId: s.loginId ?? "" }).catch(() => {});
             reportLoginError(s, e);
         } finally {
             s.setInFlight(false);
@@ -192,7 +194,7 @@ export function createLoginSession(s: LoginState) {
 
     const onCancel = () => {
         s.cancelled = true;
-        loginBackend().cancel().catch(() => {});
+        loginBackend().cancel({ loginId: s.loginId ?? "" }).catch(() => {});
         props.onClose();
     };
 

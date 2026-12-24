@@ -38,7 +38,7 @@ import {
     type LayoutTreeStayAction,
 } from "./types";
 import { GUIDE_GRACE_MS, activeFor, guideSpotsFor, hideAllGuides, hideGuide, markGuideActive, onGuidesShown, showGuide, spotAt, wideSpotsFor, wideZoneAt, withWideSpots } from "./dropGuides";
-import { computeFor, dropOptionsOf, dropsBySplit, layoutShape, resetDropOptions, splitFor, tallOptionsOf, wideOptionsOf, type DropSubject } from "./dropOptions";
+import { computeFor, dropOptionsOf, dropsBySplit, layoutShape, nearestPane, resetDropOptions, splitFor, tallOptionsOf, wideOptionsOf, type DropSubject } from "./dropOptions";
 
 export { sideOfDirection, type PlacementSide } from "./dropOptions";
 
@@ -73,6 +73,28 @@ export function placementDirection(model: LayoutModel, input: PlacementInput): D
     const direction = spotAt(spots, input.offset)?.direction;
     showGuide(model, { targetId: input.targetId, spots, active: activeFor(spots, direction) });
     return direction;
+}
+
+/**
+ * The layout-wide drop (a band across the layout, or a full-height column) whose spot is under the pointer while the
+ * pointer is over the dragged pane itself, with the pane that stands for the hovered one. The guides of the wide and tall
+ * sets stand at the layout's edges and middles, so in a layout of two stacked panes one of them lies inside the dragged
+ * pane, which is no drop target of its own: without this that spot could not be picked, and a release on it tore the pane off.
+ * Undefined where the pointer is on none of them, or the layout has no other pane.
+ */
+export function wideDropOverOwnPane(
+    model: LayoutModel,
+    draggedId: string,
+    offset: { x: number; y: number }
+): { targetId: string; rect: Dimensions; direction: DropDirection } | undefined {
+    const near = nearestPane(model, offset, draggedId);
+    const zone = near ? wideZoneAt(model, offset) : undefined;
+    if (!near || !zone) return undefined;
+    const subject = { targetId: near.nodeId, draggedId };
+    const options = (zone === "left" || zone === "right" ? tallOptionsOf : wideOptionsOf)(model, subject);
+    if (!options.length) return undefined;
+    const direction = spotAt(wideSpotsFor(model, zone, near.nodeId, options), offset)?.direction;
+    return direction === undefined ? undefined : { targetId: near.nodeId, rect: near.rect, direction };
 }
 
 /**

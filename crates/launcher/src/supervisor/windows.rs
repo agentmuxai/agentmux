@@ -126,6 +126,16 @@ async fn clean_exit_ends_windows_run(
         .await
 }
 
+/// Ends a launch whose srv did not start. The launcher has the `windows` subsystem in release, so what was printed
+/// to stderr goes nowhere there: a failure it can explain gets a dialog (migration failure, another server holding
+/// the data folder); anything else is only in the log.
+#[cfg(target_os = "windows")]
+fn end_on_spawn_failure(error: &srv_spawner::SrvSpawnError, data_dir: &std::path::Path, job: Option<JobHandle>) -> ! {
+    srv_spawner::show_spawn_failure(error, data_dir);
+    drop(job);
+    std::process::exit(1);
+}
+
 /// Windows main flow: resolve paths → create J0 → spawn srv → spawn
 /// host with srv endpoints in env → supervised wait → cleanup.
 #[cfg(target_os = "windows")]
@@ -420,7 +430,7 @@ pub(crate) async fn run_windows(
         launcher_setup,
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, job_handle, &startup_sink, None)
     );
-    let (saga_coord, _ipc_handle, host_pipe) = setup_result;
+    let (saga_coord, ipc_handle, host_pipe) = setup_result;
     crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state));
     // `mut`: SPEC_SRV_SUPERVISION_RECYCLE — an srv respawn rebinds this to
     // the new endpoints; the subsequent (deliberate) host restart then picks
@@ -431,12 +441,10 @@ pub(crate) async fn run_windows(
         Err(e) => {
             log(&format!("FATAL: srv spawn failed: {}", e));
             eprintln!("Failed to start backend: {}", e);
-            // The launcher has the `windows` subsystem in release, so the eprintln above goes
-            // nowhere there: a failure the launcher can explain gets a dialog (migration failure,
-            // another server holding the data folder); anything else is only in the log.
-            srv_spawner::show_spawn_failure(&e, &paths.data_dir);
-            drop(job);
-            std::process::exit(1);
+            // The single-instance pipe goes first: a start made while the box is up then starts, instead of
+            // waiting on this launcher and leaving without a word.
+            ipc::server::stop(ipc_handle).await;
+            end_on_spawn_failure(&e, &paths.data_dir, job)
         }
     };
 

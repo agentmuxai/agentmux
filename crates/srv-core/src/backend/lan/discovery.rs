@@ -28,6 +28,7 @@ pub mod agent_lookup;
 pub mod agent_names;
 pub mod events;
 pub mod facts;
+mod key_lookup;
 pub mod lan_instances;
 pub mod one_per_instance;
 mod probe_version;
@@ -683,16 +684,7 @@ impl LanDiscovery {
     /// staleness is already tracked by `last_seen` and a flapping list is
     /// worse than a slightly-old one.
     async fn agent_names_refresh_loop(self: Arc<Self>, mut cancel: oneshot::Receiver<()>) {
-        let http = match crate::http_client::builder()
-            .timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS))
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(error = %e, "LAN agent-name refresh disabled: HTTP client build failed");
-                return;
-            }
-        };
+        let http = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS)));
 
         loop {
             // Cancellation is checked at the sleep, not just between
@@ -1471,6 +1463,7 @@ pub struct LanDiscoveryController {
     peers_for_test: std::sync::Mutex<Vec<LanInstance>>,
 }
 
+#[derive(Clone)]
 struct LanPubkeyCacheEntry {
     /// `None` = negative cache entry: no peer has a LAN public key on file
     /// for this agent_id (never minted one, or genuinely unknown).
@@ -1484,6 +1477,8 @@ struct LanPubkeyCacheEntry {
     /// The agent's own signature that the certifying install hosts it (`lan_install_sig`), when the answer had one.
     install_sig: Option<String>,
     expires: std::time::Instant,
+    /// What the lookup that made this entry was after (`key_lookup`); empty for one asked by name alone.
+    wanted: key_lookup::Wanted,
 }
 
 /// Outcome of `find_agent_lan_pubkey`. Three states, not two — reagentx P0
@@ -1671,83 +1666,6 @@ impl LanDiscoveryController {
         self.pubkey_from_listed_or_quiet_with_probe_retry(agent_id, http).await
     }
 
-    /// [`Self::find_agent_lan_pubkey`]'s fan-out over `peers`. A key is only
-    /// ever cached under the name asked for.
-    async fn pubkey_from_peers(&self, peers: &[LanInstance], agent_id: &str, http: &reqwest::Client) -> LanPubkeyLookup {
-        let mut renamed = None;
-        let mut answered = false;
-        {
-            use futures_util::StreamExt as _;
-            let peers = &super::envelope_send::permitted(peers, super::gate::Surface::Lookup).await;
-            let mut inflight = query_peers_concurrently(peers, agent_id, http);
-            while let Some((peer_url, _auth_key, result)) = inflight.next().await {
-                let Ok(resp) = result else { continue };
-                // "No such agent" is an answer; a refusal (401, 429), a server
-                // error or a body that is not JSON says nothing about the key.
-                if resp.status() == reqwest::StatusCode::NOT_FOUND {
-                    answered = true;
-                    continue;
-                }
-                if !resp.status().is_success() {
-                    continue;
-                }
-                let Ok(body) = resp.json::<serde_json::Value>().await else { continue };
-                answered = true;
-                // A former slug: noted, and its key ignored. Another peer
-                // may still answer for the name itself.
-                if let Some(current) = renamed_to(agent_id, &body) {
-                    renamed = Some(current);
-                    continue;
-                }
-                use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-                let Some(pubkey_b64) = body.get("lan_public_key").and_then(|v| v.as_str()) else {
-                    continue; // this peer has the agent but no LAN key minted for it yet
-                };
-                let Ok(pubkey_bytes) = BASE64.decode(pubkey_b64) else { continue };
-                tracing::debug!(agent_id, peer_url = %peer_url, "LAN agent pubkey found on peer");
-                let uid = body.get("uid").and_then(|v| v.as_str()).filter(|u| !u.is_empty());
-                let uid_key = body.get("uid_public_key").and_then(|v| v.as_str()).and_then(|k| BASE64.decode(k).ok());
-                let cert = body.get("lan_cert").and_then(|v| serde_json::from_value(v.clone()).ok());
-                let install_sig = body.get("lan_install_sig").and_then(|v| v.as_str()).map(str::to_string);
-                if let Ok(mut cache) = self.pubkey_cache.write() {
-                    cache.insert(
-                        agent_id.to_string(),
-                        LanPubkeyCacheEntry {
-                            public_key: Some(pubkey_bytes.clone()),
-                            uid_key: uid.zip(uid_key).map(|(u, k)| (u.to_string(), k)),
-                            cert,
-                            install_sig,
-                            expires: std::time::Instant::now()
-                                + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
-                        },
-                    );
-                }
-                // Dropping `inflight` here cancels the remaining requests.
-                return LanPubkeyLookup::Found(pubkey_bytes);
-            }
-        }
-        // Not cached: a repeat lookup asks again (rate-limited).
-        if let Some(current) = renamed {
-            return LanPubkeyLookup::Renamed(current);
-        }
-        // Peers that could not be reached say nothing about the key: only an
-        // answered miss is cached.
-        if let (true, Ok(mut cache)) = (answered, self.pubkey_cache.write()) {
-            cache.insert(
-                agent_id.to_string(),
-                LanPubkeyCacheEntry {
-                    public_key: None,
-                    uid_key: None,
-                    cert: None,
-                    install_sig: None,
-                    expires: std::time::Instant::now()
-                        + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
-                },
-            );
-        }
-        LanPubkeyLookup::NotFound
-    }
-
     /// Cache a peer's answer for `agent_id` as `find_agent_lan_pubkey` would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_lan_pubkey_for_test(&self, agent_id: &str, public_key: Vec<u8>, uid_key: Option<(String, Vec<u8>)>) {
@@ -1759,6 +1677,7 @@ impl LanDiscoveryController {
                 cert: None,
                 install_sig: None,
                 expires: std::time::Instant::now() + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
+                wanted: Default::default(),
             },
         );
     }
@@ -1815,7 +1734,7 @@ impl LanDiscoveryController {
                     d.shutdown();
                 }
                 *slot = None;
-                tracing::info!("LAN discovery disabled via setting");
+                tracing::info!("LAN discovery stopped: the setting is off, or there is no LAN address to serve");
                 self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstances>(&LanInstanceList(Vec::new()), String::new()));
             }
             _ => {}

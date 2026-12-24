@@ -96,3 +96,40 @@ fn a_connect_waits_for_the_real_consent_url_not_the_placeholder() {
     assert!(url_ready(&OAuthStatus::UrlAvailable { auth_url: "https://accounts.google.com/o/oauth2/v2/auth?x=1".into() }));
     assert!(url_ready(&OAuthStatus::Failed { error: "bind failed".into() }), "an ended flow stops the wait");
 }
+
+fn google_account(id: &str, email: &str, client_id: &str) -> crate::backend::storage::store::IdentityAccount {
+    crate::backend::storage::store::IdentityAccount {
+        id: id.into(),
+        name: format!("google-{id}"),
+        provider: "google".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: crate::backend::storage::identities::SecretRef::Env { env_var: "X".into() },
+        context: json!({ "email": email, "oauth": true, "oauth_client": { "mode": "builtin", "client_id": client_id } }),
+        status: "valid".into(),
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+#[test]
+fn one_email_with_two_connections_is_picked_by_the_service_asked_for() {
+    let drive = google_account("drive", "me@example.com", "main.apps.googleusercontent.com");
+    let gmail = google_account("gmail", "Me@Example.com", crate::identity::gmail_early::CLIENT_ID);
+    // Drive's account comes first, as the list is sorted by email only: Gmail still finds its own.
+    let both = vec![drive.clone(), gmail.clone()];
+    assert_eq!(pick_account(both.clone(), "me@example.com", true).map(|a| a.id), Some("gmail".to_string()));
+    assert_eq!(pick_account(both.clone(), "me@example.com", false).map(|a| a.id), Some("drive".to_string()));
+    let reversed = vec![gmail, drive];
+    assert_eq!(pick_account(reversed.clone(), "me@example.com", true).map(|a| a.id), Some("gmail".to_string()));
+    assert_eq!(pick_account(reversed, "me@example.com", false).map(|a| a.id), Some("drive".to_string()));
+}
+
+#[test]
+fn with_no_account_of_the_right_kind_the_first_of_that_email_is_kept_so_the_usual_refusal_applies() {
+    let drive = google_account("drive", "me@example.com", "main.apps.googleusercontent.com");
+    let other = google_account("other", "you@example.com", crate::identity::gmail_early::CLIENT_ID);
+    assert_eq!(pick_account(vec![drive.clone(), other.clone()], "me@example.com", true).map(|a| a.id), Some("drive".to_string()));
+    assert_eq!(pick_account(vec![other], "me@example.com", true).map(|a| a.id), None);
+    assert_eq!(pick_account(vec![drive], "ME@example.com", false).map(|a| a.id), Some("drive".to_string()));
+}

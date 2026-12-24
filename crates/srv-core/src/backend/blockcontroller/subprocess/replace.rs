@@ -206,14 +206,17 @@ impl SubprocessController {
             }
             let Some(first) = first else { return };
             adapter.materialize(&ctrl);
-            let launched = match container {
-                Some(c) => ctrl.spawn_container_turn(c.cm, c.container_name, c.base_cmd, first),
-                None => adapter.launch(&ctrl, first),
-            };
-            if let Err(e) = launched {
-                tracing::warn!(block_id = %ctrl.block_id, error = %e, "failed to start the replaced controller's queued turn");
-                SubprocessController::publish_queued_spawn_error(&ctrl.block_id, &e, &ctrl.broker, &ctrl.filestore, &ctrl.mstore);
-            }
+            ctrl.start_queued(
+                Some(first),
+                |config| match &container {
+                    Some(c) => ctrl.spawn_container_turn(c.cm.clone(), c.container_name.clone(), c.base_cmd.clone(), config),
+                    None => adapter.launch(&ctrl, config),
+                },
+                |e| {
+                    tracing::warn!(block_id = %ctrl.block_id, error = %e, "failed to start the replaced controller's queued turn");
+                    SubprocessController::publish_queued_spawn_error(&ctrl.block_id, e, &ctrl.broker, &ctrl.filestore, &ctrl.mstore);
+                },
+            );
         });
     }
 }

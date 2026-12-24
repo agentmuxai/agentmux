@@ -18,6 +18,8 @@ pub mod reason {
     pub const NOT_SIGNED_IN: &str = "not_signed_in";
     pub const QUOTA: &str = "quota";
     pub const CAP_REACHED: &str = "cap_reached";
+    /// The pass's prompt is larger than the runner's own `max_input_tokens`.
+    pub const INPUT_CAP: &str = "input_cap";
     pub const SAME_MAKER: &str = "same_maker";
     pub const MAKER_UNKNOWN: &str = "maker_unknown";
 }

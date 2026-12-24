@@ -28,7 +28,7 @@
 //! Deliberately kept free of watcher state so the decision is unit-testable on
 //! its own — the same reasoning that split `parse.rs` out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -129,24 +129,37 @@ pub(super) fn parent_transcript_for(subagent_jsonl: &Path) -> Option<PathBuf> {
     Some(session_dir.with_file_name(format!("{session_id}.jsonl")))
 }
 
-/// Every `tool_use_id` the parent transcript has recorded a `tool_result` for,
-/// mapped to that result's `is_error` flag.
+/// What a parent transcript says about its dispatches.
+#[derive(Debug, Default)]
+pub(super) struct ParentResults {
+    /// `tool_use_id` → `is_error`, for every call that came back.
+    pub(super) returned: HashMap<String, bool>,
+    /// Calls launched in the background that have not ended. Their `tool_result`
+    /// is written at once and says only that they were launched.
+    pub(super) background: HashSet<String>,
+}
+
+/// Read every result and every background end notice a parent transcript records.
 ///
 /// The caller reads once per DISTINCT parent transcript, not once per
 /// subagent: a transcript is routinely tens of MB (26 MB / 15k lines on the
 /// session that surfaced this) and a pass can hold many members, but they do
 /// not all resolve to the same parent (see [`parent_transcript_for`]). The
 /// cheap `contains` pre-filter keeps the JSON parse off the ~99% of lines that
-/// carry no tool result at all.
-pub(super) fn parent_tool_results(reader: impl BufRead) -> HashMap<String, bool> {
-    let mut out = HashMap::new();
+/// carry neither.
+pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
+    let mut out = ParentResults::default();
     for line in reader.lines().map_while(Result::ok) {
-        if !line.contains("tool_use_id") {
+        if !line.contains("tool_use_id") && !line.contains("<task-notification>") {
             continue;
         }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
+        if let Some(notice) = task_notice(&value) {
+            out.end_background(notice);
+            continue;
+        }
         let Some(content) = value
             .get("message")
             .and_then(|m| m.get("content"))
@@ -154,6 +167,10 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> HashMap<String, bool>
         else {
             continue;
         };
+        let launch = value.get("toolUseResult").is_some_and(|r| {
+            r.get("status").and_then(|v| v.as_str()) == Some("async_launched")
+                || r.get("isAsync").and_then(serde_json::Value::as_bool) == Some(true)
+        });
         for block in content {
             if block.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
                 continue;
@@ -165,14 +182,51 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> HashMap<String, bool>
                 .get("is_error")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            out.insert(id.to_string(), is_error);
+            if launch && !is_error {
+                out.background.insert(id.to_string());
+            } else {
+                out.returned.insert(id.to_string(), is_error);
+            }
         }
     }
     out
 }
 
+/// The text of the CLI's own end notice for a background task, when this line is
+/// one: a queued operation, an attachment or a user message that is nothing but
+/// a `<task-notification>` block.
+fn task_notice(line: &serde_json::Value) -> Option<&str> {
+    let content = line.get("message").and_then(|m| m.get("content"));
+    [
+        line.get("content").and_then(|v| v.as_str()),
+        line.get("attachment").and_then(|a| a.get("prompt")).and_then(|v| v.as_str()),
+        content.and_then(|v| v.as_str()),
+        content.and_then(|v| v.get(0)).and_then(|b| b.get("text")).and_then(|v| v.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|text| text.trim_start().starts_with("<task-notification>"))
+}
+
+/// The text of `<name>…</name>` in a notice.
+fn tag<'a>(notice: &'a str, name: &str) -> Option<&'a str> {
+    let (_, rest) = notice.split_once(&format!("<{name}>"))?;
+    Some(rest.split_once(&format!("</{name}>"))?.0.trim())
+}
+
+impl ParentResults {
+    fn end_background(&mut self, notice: &str) {
+        let Some(id) = tag(notice, "tool-use-id") else { return };
+        self.background.remove(id);
+        // Stopped or killed is cut off, not returned.
+        if let Some(status @ ("completed" | "failed")) = tag(notice, "status") {
+            self.returned.insert(id.to_string(), status == "failed");
+        }
+    }
+}
+
 /// Read an already-resolved parent transcript. An unreadable/absent file
-/// yields an empty map, which makes [`terminal_status`] fall back to the old
+/// yields nothing, which makes [`terminal_status`] fall back to the old
 /// `Abandoned` inference — conservative, and identical to pre-fix behaviour.
 ///
 /// Takes the resolved path rather than a subagent path so the caller can
@@ -180,9 +234,9 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> HashMap<String, bool>
 /// resolve to the same transcript (see [`parent_transcript_for`]), so
 /// resolving once from an arbitrary member and reusing it for the rest is
 /// wrong — that was reagent's P1 on #3007.
-pub(super) fn parent_tool_results_at(parent_jsonl: &Path) -> HashMap<String, bool> {
+pub(super) fn parent_tool_results_at(parent_jsonl: &Path) -> ParentResults {
     let Ok(file) = std::fs::File::open(parent_jsonl) else {
-        return HashMap::new();
+        return ParentResults::default();
     };
     parent_tool_results(std::io::BufReader::new(file))
 }
@@ -190,9 +244,10 @@ pub(super) fn parent_tool_results_at(parent_jsonl: &Path) -> HashMap<String, boo
 /// What an `Active` subagent's status should become once its parent turn is
 /// confirmed idle.
 ///
-/// `Completed` when the parent recorded a `tool_result` for this dispatch —
-/// proof it returned. `Abandoned` otherwise, which now means what it always
-/// claimed to: no evidence it ever came back.
+/// `Completed` when the parent recorded a result for this dispatch — proof it
+/// returned. `Active` still for one launched in the background that has not
+/// ended, while the process that runs it lives (`process_alive`). `Abandoned`
+/// otherwise: no evidence it ever came back.
 ///
 /// **An errored result still counts as `Completed`.** The distinction this
 /// draws is *returned* vs *cut off*, and a dispatch that reported an error
@@ -202,16 +257,15 @@ pub(super) fn parent_tool_results_at(parent_jsonl: &Path) -> HashMap<String, boo
 /// Surfacing the error state itself needs a status the enum doesn't have yet
 /// (and a matching frontend union) — tracked as follow-up in the report above.
 /// **Nothing reads the `is_error` flag today** — this function only asks
-/// `contains_key`. It is parsed and carried in `parent_results` purely so the
-/// follow-up has it available without re-reading every transcript; do not
-/// mistake that for it being surfaced or logged anywhere (reagent P2 on
-/// #3007, on an earlier version of this comment that claimed otherwise).
+/// `contains_key`.
 pub(super) fn terminal_status(
     tool_use_id: Option<&str>,
-    parent_results: &HashMap<String, bool>,
+    parent_results: &ParentResults,
+    process_alive: bool,
 ) -> SubAgentStatus {
     match tool_use_id {
-        Some(id) if parent_results.contains_key(id) => SubAgentStatus::Completed,
+        Some(id) if parent_results.returned.contains_key(id) => SubAgentStatus::Completed,
+        Some(id) if process_alive && parent_results.background.contains(id) => SubAgentStatus::Active,
         _ => SubAgentStatus::Abandoned,
     }
 }
@@ -295,7 +349,7 @@ mod tests {
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ok","is_error":false,"content":"done"}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bad","is_error":true,"content":"boom"}]}}
 "#;
-        let got = parent_tool_results(Cursor::new(lines));
+        let got = parent_tool_results(Cursor::new(lines)).returned;
         assert_eq!(got.get("toolu_ok"), Some(&false));
         assert_eq!(got.get("toolu_bad"), Some(&true));
         assert_eq!(got.len(), 2);
@@ -305,7 +359,7 @@ mod tests {
     fn a_missing_is_error_flag_reads_as_success() {
         // Real results routinely omit it; absent must not read as failure.
         let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_x","content":"ok"}]}}"#;
-        assert_eq!(parent_tool_results(Cursor::new(line)).get("toolu_x"), Some(&false));
+        assert_eq!(parent_tool_results(Cursor::new(line)).returned.get("toolu_x"), Some(&false));
     }
 
     #[test]
@@ -318,15 +372,15 @@ mod tests {
 not json at all
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}
 "#;
-        assert!(parent_tool_results(Cursor::new(lines)).is_empty());
+        assert!(parent_tool_results(Cursor::new(lines)).returned.is_empty());
     }
 
     #[test]
     fn a_returned_dispatch_is_completed() {
-        let mut results = HashMap::new();
-        results.insert("toolu_ok".to_string(), false);
+        let mut results = ParentResults::default();
+        results.returned.insert("toolu_ok".to_string(), false);
         assert_eq!(
-            terminal_status(Some("toolu_ok"), &results),
+            terminal_status(Some("toolu_ok"), &results, true),
             SubAgentStatus::Completed
         );
     }
@@ -334,10 +388,10 @@ not json at all
     #[test]
     fn an_errored_dispatch_still_returned_so_it_is_completed() {
         // Returned-vs-cut-off is the distinction; an error is a return.
-        let mut results = HashMap::new();
-        results.insert("toolu_bad".to_string(), true);
+        let mut results = ParentResults::default();
+        results.returned.insert("toolu_bad".to_string(), true);
         assert_eq!(
-            terminal_status(Some("toolu_bad"), &results),
+            terminal_status(Some("toolu_bad"), &results, true),
             SubAgentStatus::Completed
         );
     }
@@ -346,7 +400,7 @@ not json at all
     fn a_dispatch_with_no_parent_result_is_genuinely_abandoned() {
         // The case the old code assumed was universal — still handled.
         assert_eq!(
-            terminal_status(Some("toolu_never_returned"), &HashMap::new()),
+            terminal_status(Some("toolu_never_returned"), &ParentResults::default(), true),
             SubAgentStatus::Abandoned
         );
     }
@@ -355,8 +409,32 @@ not json at all
     fn an_unknown_tool_use_id_falls_back_to_the_old_inference() {
         // No sidecar / older layout: must degrade to prior behaviour rather
         // than optimistically completing something we cannot correlate.
-        let mut results = HashMap::new();
-        results.insert("toolu_ok".to_string(), false);
-        assert_eq!(terminal_status(None, &results), SubAgentStatus::Abandoned);
+        let mut results = ParentResults::default();
+        results.returned.insert("toolu_ok".to_string(), false);
+        assert_eq!(terminal_status(None, &results, true), SubAgentStatus::Abandoned);
+    }
+
+    const LAUNCH: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg","content":"Async agent launched"}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a1"}}"#;
+
+    fn ended(status: &str) -> String {
+        format!(r#"{{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<tool-use-id>toolu_bg</tool-use-id>\n<status>{status}</status>\n</task-notification>"}}"#)
+    }
+
+    #[test]
+    fn a_background_launch_is_not_a_return() {
+        let got = parent_tool_results(Cursor::new(LAUNCH));
+        assert_eq!(terminal_status(Some("toolu_bg"), &got, true), SubAgentStatus::Active);
+        assert_eq!(terminal_status(Some("toolu_bg"), &got, false), SubAgentStatus::Abandoned, "its process is gone");
+    }
+
+    #[test]
+    fn a_background_subagent_ends_with_the_clis_notice() {
+        let status_after = |status| {
+            let lines = format!("{LAUNCH}\n{}\n", ended(status));
+            terminal_status(Some("toolu_bg"), &parent_tool_results(Cursor::new(lines)), true)
+        };
+        assert_eq!(status_after("completed"), SubAgentStatus::Completed);
+        assert_eq!(status_after("failed"), SubAgentStatus::Completed);
+        assert_eq!(status_after("killed"), SubAgentStatus::Abandoned);
     }
 }

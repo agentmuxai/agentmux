@@ -36,7 +36,7 @@ const h = vi.hoisted(() => {
     state.globalMock = async () => {
         const signals = await import("@/app/store/config-signals");
         return {
-            atoms: { fullConfigAtom: signals.fullConfigAtom, workspace: () => ({ oid: "ws" }) },
+            atoms: { fullConfigAtom: signals.fullConfigAtom, workspace: () => ({ oid: "ws" }), activeTabId: () => "tab-here" },
             MOS: { makeORef: (_t: string, id: string) => id, getMuxObjectAtom: (id: string) => () => state.blocks[id] },
         };
     };
@@ -61,6 +61,7 @@ vi.mock("@/app/util/reveal-block", () => ({
 }));
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => layoutModel,
+    getLayoutModelForTabById: () => layoutModel,
     closeBlockInStack: h.closeBlockInStack,
     moveBlockInStack: h.moveBlockInStack,
     tabOfBlock: (blockId: string) => h.tabOf.get(blockId),

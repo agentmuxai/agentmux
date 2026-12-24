@@ -140,13 +140,18 @@ pub(crate) fn dangling_link_leaves(path: &Path, inside: &[&Path]) -> bool {
     leads_to(path).map_or(true, |at| !inside.iter().any(|root| at.starts_with(root)))
 }
 
+/// Two separators at the start, either way round: a path on another computer.
+fn names_network_path(asked: &str) -> bool {
+    matches!(asked.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
+}
+
 /// A file named in a message of a host agent whose pane works in `cwd`: found when it is a file inside that folder.
 fn check_in_folder(cwd: &str, asked: &str) -> FsLinkFileCheck {
     // A default agent folder is stored as `~/.agentmux/agents/<slug>`: the pane's own folder, expanded.
     let cwd = crate::backend::base::expand_home_dir_safe(cwd).to_string_lossy().into_owned();
     let cwd = cwd.as_str();
     let asked = asked.trim();
-    if asked.is_empty() || asked.contains('\0') || asked.starts_with('~') || asked.starts_with("\\\\") || asked.starts_with("//") || cwd.trim().is_empty() {
+    if asked.is_empty() || asked.contains('\0') || asked.starts_with('~') || names_network_path(asked) || cwd.trim().is_empty() {
         return answer(OUTSIDE, OUTSIDE_WORDS);
     }
     let Ok(root) = crate::server::browser_uploads::canonical(Path::new(cwd)) else { return answer(OUTSIDE, OUTSIDE_WORDS) };
@@ -221,6 +226,14 @@ mod tests {
         let cwd = dir.path().join("work");
         let got = check_in_folder(&cwd.to_string_lossy(), asked);
         (got.state, got.reason)
+    }
+
+    #[test]
+    fn a_network_path_is_outside_however_its_separators_are_written() {
+        let dir = folder();
+        for asked in [r"\\server\share\a.md", "//server/share/a.md", r"/\server\share\a.md", r"\/server/share/a.md"] {
+            assert_eq!(check(&dir, asked).0, OUTSIDE, "{asked}");
+        }
     }
 
     #[test]

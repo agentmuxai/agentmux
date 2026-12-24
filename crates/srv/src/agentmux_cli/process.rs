@@ -72,6 +72,34 @@ fn image_of(_pid: u32) -> Option<String> {
     None
 }
 
+/// One process of this computer; `server` is its image when it is a server.
+pub struct Proc {
+    pub pid: u32,
+    pub parent: Option<u32>,
+    pub server: Option<std::path::PathBuf>,
+}
+
+/// Every process, for a question no `server.json` answers. A server's image is asked for by its id (`image_of`), so a Linux one
+/// that hides its `exe` link is still seen.
+pub fn all() -> Vec<Proc> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+    sys.processes()
+        .iter()
+        // Linux lists a process's threads beside it.
+        .filter(|(_, p)| p.thread_kind().is_none())
+        .map(|(pid, p)| Proc {
+            pid: pid.as_u32(),
+            parent: p.parent().map(sysinfo::Pid::as_u32),
+            // Only one already named as the server: asking for an image costs a `ps` a process on macOS.
+            server: p.name().to_string_lossy().starts_with(SERVER_IMAGE).then(|| image_of(pid.as_u32())).flatten().filter(|image| names_server(image)).map(|image| {
+                let image = std::path::PathBuf::from(image);
+                image.canonicalize().unwrap_or(image)
+            }),
+        })
+        .collect()
+}
+
 /// Is this process alive, and is it the server?
 pub fn is_server(pid: u32) -> bool {
     image_of(pid).is_some_and(|image| names_server(&image))
@@ -180,16 +208,28 @@ pub fn keep_std_handles_private() {}
 /// Does the server answer `/health` on this loopback port? A plain request over a socket: nothing
 /// is sent but the one line, and nothing but the status is read.
 pub fn health_ok(port: u16) -> bool {
+    let mut head = [0u8; 16];
+    ask_health(port).is_some_and(|mut stream| stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 200"))
+}
+
+/// The version the server on this loopback port says it is, when its `/health` answers.
+pub fn health_version(port: u16) -> Option<String> {
+    let mut answer = Vec::new();
+    ask_health(port)?.take(64 * 1024).read_to_end(&mut answer).ok()?;
+    let answer = std::str::from_utf8(&answer).ok()?;
+    let body = answer.starts_with("HTTP/1.1 200").then(|| answer.split_once("\r\n\r\n"))??.1;
+    serde_json::from_str::<serde_json::Value>(body).ok()?.get("version")?.as_str().map(str::to_owned)
+}
+
+/// `/health` asked on this loopback port: the connection, to read the answer from.
+fn ask_health(port: u16) -> Option<TcpStream> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(800)) else { return false };
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let request = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
-    let mut head = [0u8; 16];
-    stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 200")
+    stream.write_all(request.as_bytes()).ok()?;
+    Some(stream)
 }
 
 #[cfg(test)]

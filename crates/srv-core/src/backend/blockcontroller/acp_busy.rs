@@ -73,10 +73,12 @@ pub(super) fn with_jitter(wait: Duration, unit: f64) -> Duration {
 }
 
 /// The model `select`'s current one falls back to when its pool stays busy, as the harness lists it: `None` when the
-/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]) or the harness does not list it.
+/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]), the harness does not list it, or a
+/// turn on it could not be booked in the Vertex spend ledger (it would be refused before it ran).
 pub(super) fn fallback_for(select: &harness_options::Select) -> Option<String> {
     let (_, to) = FALLBACKS.iter().find(|(from, _)| *from == select.current)?;
-    select.resolve_value(to)
+    let model = select.resolve_value(to)?;
+    crate::backend::agy_vertex::spend::can_price(&model).then_some(model)
 }
 
 /// What the pane says when the agent moved to its fallback model.
@@ -210,6 +212,9 @@ impl AcpStdoutReader {
     }
 
     fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
+        if std::mem::take(&mut self.inner_clone.lock().unwrap().busy_retry_dropped) {
+            self.watch.lock().unwrap().busy_attempts = 0;
+        }
         let sends = self.watch.lock().unwrap().busy_attempts;
         // A pool that stayed busy through the first sends: the agent moves to its fallback model, and the ladder starts again there.
         let fell_back = if sends >= FALLBACK_AFTER { self.fall_back_model(sends) } else { None };
@@ -223,14 +228,18 @@ impl AcpStdoutReader {
             };
             (sends, wait)
         };
+        let ticket = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
         let prompt = {
-            let inner = self.inner_clone.lock().unwrap();
+            let mut inner = self.inner_clone.lock().unwrap();
             // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
             if inner.pending_prompt.is_some() || !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
                 return Busy::Superseded;
             }
             match inner.last_prompt.clone() {
-                Some(prompt) => prompt,
+                Some(prompt) => {
+                    inner.busy_retry = Some(ticket);
+                    prompt
+                }
                 None => return Busy::Superseded,
             }
         };
@@ -250,6 +259,14 @@ impl AcpStdoutReader {
         let global_output_zone = self.global_output_zone.clone();
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
+            {
+                let mut inner = inner.lock().unwrap();
+                // Dropped by the person, or a later wait took its place.
+                if inner.busy_retry != Some(ticket) {
+                    return;
+                }
+                inner.busy_retry = None;
+            }
             crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
             let mut inner = inner.lock().unwrap();
             // Still the turn that was busy: no prompt in flight, nothing queued, and the last thing sent is the one waiting
@@ -323,6 +340,14 @@ mod tests {
         let both = models("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]);
         assert_eq!(fallback_for(&both).as_deref(), Some("gemini-4-carbon"));
         assert_eq!(fallback_for(&models("gemini-4-neon", &["gemini-4-neon"])), None, "a model the harness does not list is never moved to");
+    }
+
+    #[test]
+    fn every_fallback_is_a_model_the_vertex_spend_ledger_can_book() {
+        // A fallback the ledger refuses would turn a busy pool into an agent that never answers.
+        for (from, to) in FALLBACKS {
+            assert!(crate::backend::agy_vertex::spend::can_price(to), "{from} falls back to {to}, which has no price");
+        }
     }
 
     #[test]

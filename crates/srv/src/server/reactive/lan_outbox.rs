@@ -107,7 +107,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         jekt_outbox::ended(msg, now);
         return;
     };
-    let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
+    let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.local_http_client).await;
     if candidates.is_empty() {
         jekt_outbox::postpone(msg, now + PEER_ABSENT_RETRY_SECS, now);
         return;

@@ -191,6 +191,41 @@ async fn a_run_stopped_in_a_step_with_effects_waits_and_a_skip_lets_it_go_on() {
     assert!(resolve(&c, "run_again", None).unwrap_err().contains("is not waiting for an answer"), "answered once");
 }
 
+/// The ledger's row of a run says that it waits for an answer, and since when, until it is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ledger_row_of_a_run_that_needs_attention_says_so_until_it_is_answered() {
+    let state = crate::server::tests::test_state();
+    let c = marked_run(&state).await;
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    let row_id = ledger.drone_started(&c.run_id, &c.drone_id, "resume", 5, &Value::Null).unwrap();
+    let asks = |on: bool| {
+        let ledger = ledger.clone();
+        let row_id = row_id.clone();
+        async move {
+            for _ in 0..200 {
+                let row = ledger.store().job_run_get(&row_id).unwrap().unwrap();
+                if row.links["needs_answer"]["since"].is_i64() == on {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("the row never said needs_answer = {on}");
+        }
+    };
+    let before = agentmux_common::time::now_ms();
+    assert_eq!(resume_runs(&state, Some(&ledger)).await.len(), 1);
+    let row = asks(true).await;
+    assert!(row.links["needs_answer"]["since"].as_i64().unwrap() >= before && row.state == "running", "{row:?}");
+
+    let asked = ledger.asked();
+    assert_eq!(asked.len(), 1, "the operator is told once: {asked:?}");
+    assert!(asked[0].0 == row_id && asked[0].1.contains("\u{201c}resume\u{201d}") && !asked[0].1.contains("next runs"), "{asked:?}");
+
+    resolve(&c, "skip", Some(json!({ "value": "given" }))).unwrap();
+    ended(&state, &c).await;
+    assert!(asks(false).await.links["needs_answer"].is_null());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_told_to_cancel_at_a_step_that_needs_attention_ends_cancelled() {
     let state = crate::server::tests::test_state();
@@ -326,4 +361,20 @@ fn a_wait_is_ended_only_with_a_key_that_is_open_and_a_payload_of_a_size_that_fit
     let mut rx = crate::backend::drone_wait::open(&key);
     assert!(resume_drone_wait(ResumeWaitReq { key: key.clone(), payload: Some(json!({ "ok": 1 })) }).unwrap().resumed);
     assert_eq!(rx.try_recv().unwrap(), json!({ "ok": 1 }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_the_ledger_says_ended_is_not_taken_up_again() {
+    let state = crate::server::tests::test_state();
+    let drone = saved(&state, line());
+    // This version's row still says running; the shared ledger has the run finished, as after going back a version.
+    let c = crashed_after(&state, &drone, 3).await;
+    let ledger = crate::backend::jobs::RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    let row = ledger.drone_started(&c.run_id, &drone.id, "resume", 5, &Value::Null).unwrap();
+    ledger.drone_finished(&row, true, &Default::default(), "");
+
+    assert!(resume_runs(&state, Some(&ledger)).await.is_empty());
+    let run = state.mstore.drone_runs_for(&c.drone_id, 10).unwrap().into_iter().find(|r| r.id == c.run_id).unwrap();
+    assert_eq!(run.status, RunStatus::Done.as_str());
+    assert!(run.ended_at > 0, "{run:?}");
 }

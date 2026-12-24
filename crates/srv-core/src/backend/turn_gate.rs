@@ -57,6 +57,43 @@ pub struct Mark {
     /// agent itself. Clearing the root clears every mark carried from it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub root: String,
+    /// The other messages that hold this mark, besides the one it names: a confirm of one message lifts the mark only when no
+    /// other holds it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Holder>,
+}
+
+/// A message that holds a mark besides the one the mark names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub from: String,
+    pub trust: String,
+    pub msg_id: String,
+}
+
+/// How many other messages a mark keeps by id. Past this it keeps one holder with no id, which no confirm names, so only the
+/// person lifts it.
+const MAX_EARLIER: usize = 32;
+
+impl Mark {
+    /// Keep `holder` among the messages that hold this mark.
+    fn hold(&mut self, mut holder: Holder) {
+        if holder.msg_id == self.msg_id || self.earlier.iter().any(|h| h.msg_id == holder.msg_id) {
+            return;
+        }
+        if self.earlier.len() >= MAX_EARLIER {
+            if self.earlier.iter().any(|h| h.msg_id.is_empty()) {
+                return;
+            }
+            holder.msg_id = String::new();
+        }
+        self.earlier.push(holder);
+    }
+
+    /// The message this mark names, as a holder.
+    fn named(&self) -> Holder {
+        Holder { from: self.from.clone(), trust: self.trust.clone(), msg_id: self.msg_id.clone() }
+    }
 }
 
 /// How long a mark is kept with nobody to lift it: an agent that was deleted, or whose pane the person never opened, does not keep an
@@ -98,9 +135,15 @@ impl Snapshot {
 }
 
 impl Marks {
-    fn set(&mut self, block_id: &str, mark: Mark) -> Option<Snapshot> {
+    fn set(&mut self, block_id: &str, mut mark: Mark) -> Option<Snapshot> {
         let now = mark.at_ms;
         self.held.retain(|_, held| now.saturating_sub(held.at_ms) < KEEP_MS);
+        // The newest message names the mark; the ones that held it before still do.
+        if let Some(old) = self.held.get(block_id) {
+            for holder in old.earlier.iter().cloned().chain(std::iter::once(old.named())) {
+                mark.hold(holder);
+            }
+        }
         self.held.insert(block_id.to_string(), mark);
         self.snapshot()
     }
@@ -123,6 +166,29 @@ impl Marks {
             self.held.values_mut().filter(|carried| carried.root == block_id).for_each(|carried| carried.root.clear());
         }
         (was, if was { self.snapshot() } else { None })
+    }
+
+    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named.
+    fn hold(&mut self, block_id: &str, holder: Holder) -> Option<Snapshot> {
+        self.held.get_mut(block_id)?.hold(holder);
+        self.snapshot()
+    }
+
+    /// The message `msg_id` was confirmed: it holds the mark on `block_id` no more. Whether that lifted the mark (no other
+    /// message held it), and what to write. A mark carried from another agent is not lifted by any confirm.
+    fn confirm(&mut self, block_id: &str, msg_id: &str) -> (bool, Option<Snapshot>) {
+        let Some(mark) = self.held.get_mut(block_id).filter(|m| m.root.is_empty() && !msg_id.is_empty()) else { return (false, None) };
+        if mark.msg_id != msg_id {
+            let before = mark.earlier.len();
+            mark.earlier.retain(|h| h.msg_id != msg_id);
+            let changed = mark.earlier.len() != before;
+            return (false, if changed { self.snapshot() } else { None });
+        }
+        if let Some(next) = mark.earlier.pop() {
+            (mark.from, mark.trust, mark.msg_id) = (next.from, next.trust, next.msg_id);
+            return (false, self.snapshot());
+        }
+        self.clear_own(block_id)
     }
 
     /// The agents marked by a mark carried from the one on `block_id`.
@@ -156,16 +222,23 @@ pub fn open(file: PathBuf) {
 
 /// Mark the agent in `block_id`: a message AgentMux could not prove was delivered to it.
 pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: String::new() });
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: String::new(), earlier: Vec::new() });
 }
 
 /// Mark the agent in `block_id` with the mark of `root`, which a message of work from a marked agent carried to it. An agent that is
-/// already marked keeps the mark it has.
+/// already marked keeps the mark it has, which this message now holds too.
 pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64, root: &str) {
-    if root.is_empty() || root == block_id || mark_of(block_id).is_some() {
+    if root.is_empty() || root == block_id {
         return;
     }
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: root.to_string() });
+    if mark_of(block_id).is_some() {
+        let holder = Holder { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string() };
+        if let Some(snapshot) = with_marks(|marks| marks.hold(block_id, holder)) {
+            snapshot.write();
+        }
+        return;
+    }
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: root.to_string(), earlier: Vec::new() });
 }
 
 /// The block whose clearing lifts the mark of `block_id`: the agent itself, or the one its mark was carried from.
@@ -211,18 +284,23 @@ pub fn clear(block_id: &str) -> bool {
     was
 }
 
-/// Lift the mark on the agent in `block_id` and only that one: a mark carried from it to another agent stays (the person's Clear lifts
-/// both, since they come from one root; a leader's confirm of a single message does not). Whether it had one.
-pub fn clear_own(block_id: &str) -> bool {
-    let (was, snapshot) = with_marks(|marks| marks.clear_own(block_id));
+/// A leader confirmed the single message `msg_id` delivered to the agent in `block_id`. The mark is lifted only when no other
+/// message holds it, and only on this agent: a mark carried from it to another agent stays (the person's Clear lifts both, since
+/// they come from one root). Whether it was lifted.
+pub fn confirm_message(block_id: &str, msg_id: &str) -> bool {
+    let (lifted, snapshot) = with_marks(|marks| marks.confirm(block_id, msg_id));
+    let changed = snapshot.is_some();
     if let Some(snapshot) = snapshot {
         snapshot.write();
     }
-    if was {
+    if lifted {
         super::turn_gate_panel::forget(block_id);
         super::turn_gate_send::forget(block_id);
+    } else if changed {
+        // The mark may name another message now.
+        super::turn_gate_panel::announce(block_id);
     }
-    was
+    lifted
 }
 
 /// An input reached the agent in `block_id`: the person's own, typed in the agent's pane or sent to every pane from the Swarm, lifts

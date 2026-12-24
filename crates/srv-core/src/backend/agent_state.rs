@@ -241,7 +241,7 @@ pub struct Unavailable {
 
 impl Unavailable {
     /// "Out of quota until Sun 7:00 PM", "Out of quota", "Route out of credits" or
-    /// "Needs sign-in", in this machine's time zone. A route out of credits is not a plan's
+    /// "Needs sign-in", in the person's time zone. A route out of credits is not a plan's
     /// quota, and its time is only when a message may try the route again (#47477).
     pub fn reason(&self) -> String {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::ROUTE_CREDITS_TITLE {
@@ -250,10 +250,10 @@ impl Unavailable {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::PROVIDER_BUSY_TITLE {
             return "Provider busy".to_string();
         }
-        match (self.state, self.resets_at_ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))) {
+        match (self.state, self.resets_at_ms.and_then(|ms| crate::backend::person_zone::format(ms as i64, "%a %-I:%M %p"))) {
             _ if self.code == FailureClass::AccountRefused => "Account refused".to_string(),
             (AgentState::SignedOut, _) => "Needs sign-in".to_string(),
-            (_, Some(t)) => format!("Out of quota until {}", t.with_timezone(&chrono::Local).format("%a %-I:%M %p")),
+            (_, Some(at)) => format!("Out of quota until {at}"),
             (_, None) => "Out of quota".to_string(),
         }
     }

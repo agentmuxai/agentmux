@@ -122,6 +122,12 @@ describe("the words", () => {
         expect(text.free).toBe("2.0 GB free, 3.1% of 64.0 GB.");
     });
 
+    it("leave out where history is kept when the watched volume does not hold it", () => {
+        expect(lowDiskText("warn", gb(9.5, 100), "C:").space).toContain("history is kept on this volume");
+        expect(lowDiskText("warn", gb(9.5, 100), "C:", true).space).toContain("history is kept on this volume");
+        expect(lowDiskText("warn", gb(9.5, 100), "C:", false).space).toBe("");
+    });
+
     it("write sizes the way the desktop's notice does", () => {
         expect(formatFreeGb(9.5)).toBe("9.5 GB");
         expect(formatFreeGb(222.4)).toBe("222 GB");

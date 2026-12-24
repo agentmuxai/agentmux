@@ -9,8 +9,9 @@
 //! A frame is what `screenshot` returns: the host's capture of the caller's own pane (or a browser pane it
 //! opened), cut to that pane, with the secret fields and the Vault the host found just before and just
 //! after the capture blacked out here (`screenshot_redact`). So the target rules and the redaction are the
-//! screenshot's own, frame by frame: the pane is checked again before every capture, and a pane that has
-//! gone to the user (a hand-off, an approval, a question, paused) ends the recording. A frame the host could
+//! screenshot's own, frame by frame: the pane is checked again around every capture, and a pane the agent
+//! may no longer capture (taken over, or gone to the user: a hand-off, an approval, a question, paused) ends
+//! the recording. A frame the host could
 //! not check for secret fields is left out and counted, never kept. The host captures the whole viewport
 //! and this crops it (a clipped capture in a visible page briefly changes its viewport and flickers the
 //! window, which a recording would do for its whole length); the rest of the viewport is dropped here. Frames are encoded as they arrive, so memory stays at about the size of
@@ -34,7 +35,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::ui_handlers::{err_response, get_host_ipc, not_waiting_on_user, proxy_to_host_timeout, target_block_id, verified_block_id};
+use super::ui_handlers::{err_response, get_host_ipc, proxy_to_host_timeout, target_block_id, target_for, verified_block_id};
 use super::AppState;
 
 /// The longest recording, in seconds (the spec's limit).
@@ -261,11 +262,25 @@ pub(crate) fn crop_to(img: &RgbaImage, crop: [f64; 4], viewport_width: f64) -> R
     Ok(image::imageops::crop_imm(img, x0, y0, x1 - x0, y1 - y0).to_image())
 }
 
+/// The pane a recording films, with who asked and how they named it, so that each frame is checked as the first was.
+pub(crate) struct Filmed {
+    pub block_id: String,
+    pub agent_id: String,
+    pub pane: Option<String>,
+}
+
+impl Filmed {
+    /// Whether the agent may still capture the pane: the check a `screenshot` call makes.
+    fn still_allowed(&self, state: &AppState) -> Result<(), String> {
+        target_for(state, &self.block_id, &self.agent_id, self.pane.as_deref()).map(|_| ()).map_err(|(_, why)| why)
+    }
+}
+
 /// The capture loop: a frame every `1/fps` second until stopped, out of time, out of room, or failing.
 async fn run(
     state: AppState,
     host: super::HostIpc,
-    block_id: String,
+    filmed: Filmed,
     fps: u32,
     seconds: u32,
     mut stop: oneshot::Receiver<()>,
@@ -279,14 +294,20 @@ async fn run(
     let (mut skipped, mut failed_in_a_row) = (0u32, 0u32);
     let mut last_error = String::new();
     let ended = loop {
-        // Checked before every capture, as `screenshot` checks it on every call: a hand-off, an approval, a
-        // question or a pause that began since the last frame is not filmed.
-        if let Err((_, why)) = not_waiting_on_user(&block_id) {
+        // Checked before every capture, as `screenshot` checks it on every call: a pane taken over, or a hand-off,
+        // an approval, a question or a pause that began since the last frame, is not filmed.
+        if let Err(why) = filmed.still_allowed(&state) {
             last_error = why;
             break "pane held";
         }
         let frame_started = Instant::now();
-        match capture_frame(&state, &host, &block_id).await {
+        let captured = capture_frame(&state, &host, &filmed.block_id).await;
+        // And after it: a frame whose capture was under way when the pane was taken is dropped.
+        if let Err(why) = filmed.still_allowed(&state) {
+            last_error = why;
+            break "pane held";
+        }
+        match captured {
             Ok(frame) => {
                 failed_in_a_row = 0;
                 let b = builder.take().ok_or("the recording is finished")?;
@@ -404,7 +425,8 @@ pub(crate) async fn handle_ui_record(
                         "you are already recording: stop that recording first (UI record, op stop)".to_string(),
                     );
                 }
-                let task = tokio::spawn(run(state.clone(), host, block_id.clone(), fps, seconds, rx, first, started));
+                let filmed = Filmed { block_id: block_id.clone(), agent_id: who.clone(), pane: req.pane.clone() };
+                let task = tokio::spawn(run(state.clone(), host, filmed, fps, seconds, rx, first, started));
                 all.insert(who.clone(), Recording { stop: Some(tx), task });
             }
             tracing::info!(agent_id = %who, block_id = %block_id, fps, seconds, "[ui-automation] record start");
@@ -436,7 +458,7 @@ pub(crate) async fn handle_ui_record(
                         String::new()
                     };
                     if f.ended == "pane held" {
-                        note.push_str(" It ended early because the pane went to the user (a hand-off, an approval, a question or a pause), which is never recorded.");
+                        note.push_str(" It ended early because the pane is no longer yours to capture (taken over, closed, or gone to the user for a hand-off, an approval, a question or a pause).");
                     }
                     let msg = format!(
                         "Recording saved to {} ({} frames, {:.1} s, ended: {}).{note} Look at it before you attach it (Read shows an image; open it with Pane view \"media\" to see it move), then pass its path in files of Tasks update or submit.",

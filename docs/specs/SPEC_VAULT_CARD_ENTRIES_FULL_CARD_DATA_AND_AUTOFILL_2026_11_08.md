@@ -86,7 +86,8 @@ The picker lists the person's cards in the Vaults the agent may use (brand, last
 
 **Value shape per field:**
 
-- **Expiry in one field:** `MM/YY` by default; `MM/YYYY` when the placeholder, label or `maxlength` says so (a `maxlength` of 7, "YYYY" in the placeholder); `MMYY` or `MMYYYY` when `maxlength` is 4 or 6 with no separator in the placeholder. A `pattern` is honoured when it names one.
+- **One field per part (whole card).** The field the agent names gets its part; else the one field whose `autocomplete` declares it; else the only one. Several alike and none of those: the part is left and said so. A gift, loyalty or membership card's field is not taken for the payment card's unless its `autocomplete` says it is.
+- **Expiry in one field:** a placeholder that shows a two-digit year (`MM / YY`) is followed where the length would also take four; otherwise `MM/YY` by default; `MM/YYYY` when the placeholder, label or `maxlength` says so (a `maxlength` of 7, "YYYY" in the placeholder); `MMYY` or `MMYYYY` when `maxlength` is 4 or 6 with no separator in the placeholder. A `pattern` is honoured when it names one.
 - **Month and year as separate fields:** text inputs get `03` and `2027` (or `27` for a `maxlength` of 2). A `<select>` is filled by choosing the option whose value or label matches the month (`3`, `03`, `March`, `Mar`) or the year (`2027`, `27`); the host sets the choice and fires `input` and `change`; no value is returned. (Today only text inputs are filled.)
 - **Number:** digits only; a field whose `maxlength` is 19 or more and that groups as you type gets the grouped form.
 - **Security code:** 3 digits, or 4 for American Express; a field whose `maxlength` is smaller than the code is left empty and said so ("this field takes 3 digits and the card's code has 4") rather than cut.

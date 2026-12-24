@@ -11,8 +11,9 @@ fn exclude_of(repo: &Path) -> String {
     fs::read_to_string(repo.join(".git").join("info").join("exclude")).unwrap_or_default()
 }
 
+/// The entries of an exclude list, but for the copies kept in `.claude/` (they have their own test).
 fn lines(text: &str) -> Vec<&str> {
-    text.lines().filter(|l| !l.starts_with('#')).collect()
+    text.lines().filter(|l| !l.starts_with('#') && !l.contains("/.claude/.agentmux-")).collect()
 }
 
 fn repo() -> tempfile::TempDir {
@@ -203,4 +204,163 @@ fn a_folder_that_is_a_link_into_a_repository_is_searched_from_where_it_leads() {
     std::os::unix::fs::symlink(&real, &link).unwrap();
     keep_out_of_git(&link, &["CLAUDE.md"]);
     assert_eq!(lines(&exclude_of(dir.path())), ["/sub/CLAUDE.md"]);
+}
+
+fn read(dir: &Path, name: &str) -> String {
+    fs::read_to_string(dir.join(name)).unwrap()
+}
+
+#[test]
+fn what_a_person_adds_to_the_claude_md_agentmux_made_stays_and_git_shows_it() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), format!("{made}\nUse tabs.\n")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("Use tabs."), "{theirs}");
+    assert!(!theirs.contains("first rules"), "{theirs}");
+    assert!(theirs.contains(&format!("@{AGENTMUX_MEMORY_FILENAME}")), "{theirs}");
+    assert_eq!(read(dir.path(), AGENTMUX_MEMORY_FILENAME), "# Memory\nsecond rules");
+    assert_eq!(lines(&exclude_of(dir.path())), ["/.claude/AGENTMUX_MEMORY.md"]);
+    // Theirs from now on: nothing more is written into it.
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nthird rules").unwrap();
+    assert_eq!(read(dir.path(), "CLAUDE.md"), theirs);
+}
+
+/// The saved copies of `name` as a person had edited it.
+fn saved(dir: &Path, name: &str) -> Vec<String> {
+    let prefix = format!(".agentmux-edited-{name}-");
+    fs::read_dir(dir.join(".claude"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect()
+}
+
+/// A `CLAUDE.md` AgentMux made, edited by `edit`, then written again with new text.
+fn edited_then_rewritten(edit: impl Fn(&str) -> String) -> (tempfile::TempDir, String) {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nalpha\nbeta").unwrap();
+    let edited = edit(&read(dir.path(), "CLAUDE.md"));
+    fs::write(dir.path().join("CLAUDE.md"), &edited).unwrap();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\ngamma").unwrap();
+    (dir, edited)
+}
+
+#[test]
+fn a_line_added_in_the_middle_is_all_that_stays_in_their_file() {
+    let (dir, edited) = edited_then_rewritten(|made| made.replace("alpha\n", "alpha\nUse tabs.\n"));
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("Use tabs."), "{theirs}");
+    assert!(!theirs.contains("alpha") && !theirs.contains("beta"), "{theirs}");
+    assert_eq!(read(dir.path(), AGENTMUX_MEMORY_FILENAME), "# Memory\ngamma");
+    assert_eq!(saved(dir.path(), "CLAUDE.md"), [edited]);
+}
+
+#[test]
+fn a_line_of_ours_that_was_changed_stays_without_the_rest_of_ours() {
+    let (dir, edited) = edited_then_rewritten(|made| made.replace("beta", "beta, but only on Fridays"));
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("beta, but only on Fridays"), "{theirs}");
+    assert!(!theirs.contains("alpha") && !theirs.contains("# Memory"), "{theirs}");
+    assert_eq!(saved(dir.path(), "CLAUDE.md"), [edited]);
+}
+
+#[test]
+fn a_line_of_ours_that_was_removed_leaves_nothing_of_theirs_to_keep() {
+    let (dir, edited) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
+    let now = read(dir.path(), "CLAUDE.md");
+    assert!(now.ends_with("# Memory\ngamma"), "{now}");
+    assert_eq!(saved(dir.path(), "CLAUDE.md"), [edited]);
+}
+
+#[test]
+fn without_the_copy_of_what_was_written_the_whole_edited_file_is_theirs() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    fs::remove_file(dir.path().join(".claude/.agentmux-written-CLAUDE.md")).unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), made.replace("first rules", "my rules")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("# Memory\nmy rules"), "{theirs}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_that_is_a_link_is_not_read() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    let copy = dir.path().join(".claude/.agentmux-written-CLAUDE.md");
+    let elsewhere = dir.path().join("elsewhere");
+    fs::rename(&copy, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &copy).unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), made.replace("first rules", "my rules")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("# Memory\nmy rules"), "{theirs}");
+}
+
+#[test]
+fn the_copy_and_the_saved_file_are_kept_out_of_git() {
+    let (dir, _) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
+    let exclude = exclude_of(dir.path());
+    assert!(exclude.contains("/.claude/.agentmux-written-CLAUDE.md"), "{exclude}");
+    assert!(exclude.contains("/.claude/.agentmux-edited-CLAUDE.md-"), "{exclude}");
+}
+
+#[test]
+fn an_editors_line_endings_are_no_edit() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules\n").unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), format!("{}\r\n\r\n", made.replace('\n', "\r\n"))).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules\n").unwrap();
+    assert!(read(dir.path(), "CLAUDE.md").contains("second rules"));
+}
+
+#[test]
+fn a_claude_md_whose_marker_the_person_removed_is_shown_to_git() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nrules").unwrap();
+    fs::write(dir.path().join("CLAUDE.md"), "# Mine now\n").unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nrules").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/.claude/AGENTMUX_MEMORY.md"]);
+}
+
+#[test]
+fn another_harnesss_file_gets_the_new_text_with_the_persons_lines_under_it() {
+    let dir = repo();
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "first rules").unwrap();
+    let made = read(dir.path(), "AGENTS.md");
+    fs::write(dir.path().join("AGENTS.md"), format!("{made}\nUse tabs.\n")).unwrap();
+
+    for body in ["second rules", "third rules"] {
+        write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", body).unwrap();
+        let now = read(dir.path(), "AGENTS.md");
+        assert!(now.ends_with(&format!("{body}\n\nUse tabs.\n")), "{now}");
+        assert!(!now.contains("first rules"), "{now}");
+    }
+    assert_eq!(lines(&exclude_of(dir.path())), ["/AGENTS.md"]);
+}
+
+#[test]
+fn another_harnesss_file_edited_with_no_copy_to_compare_is_left_and_shown_to_git() {
+    let dir = repo();
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "first rules").unwrap();
+    fs::remove_file(dir.path().join(".claude/.agentmux-written-AGENTS.md")).unwrap();
+    let edited = read(dir.path(), "AGENTS.md").replace("first rules", "my rules");
+    fs::write(dir.path().join("AGENTS.md"), &edited).unwrap();
+
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "second rules").unwrap();
+    assert_eq!(read(dir.path(), "AGENTS.md"), edited);
+    assert!(lines(&exclude_of(dir.path())).is_empty());
 }

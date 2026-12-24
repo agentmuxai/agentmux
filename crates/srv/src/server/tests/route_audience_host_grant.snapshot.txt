@@ -159,12 +159,14 @@
 /api/v1/agent/keep-running	open
 /api/v1/agent/memory/diff	open
 /api/v1/agent/memory/history	open
+/api/v1/agent/memory/history/search	open
 /api/v1/agent/memory/list	open
 /api/v1/agent/memory/read	open
 /api/v1/agent/memory/revert	open
 /api/v1/agent/memory/session-start/ack	open
 /api/v1/agent/memory/session-start/part	open
 /api/v1/agent/memory/write	open
+/api/v1/agent/message-cancel	open
 /api/v1/agent/message-receipt	open
 /api/v1/agent/migrate-ids	open
 /api/v1/agent/move	open

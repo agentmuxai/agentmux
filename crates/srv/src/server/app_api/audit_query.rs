@@ -78,7 +78,7 @@ async fn other_channels(state: &AppState, req: &AuditQueryReq) -> Vec<AuditChann
     let own_channel = crate::backend::reactive::registry::local_channel_id();
     let now_ms = agentmux_common::time::now_ms_u64();
     let targets = crate::backend::swarm_remote::channel_status_targets(&entries, &own_channel, &state.local_web_url, now_ms);
-    audit_query::other_channels::ask(&state.http_client, &targets, req).await
+    audit_query::other_channels::ask(&state.local_http_client, &targets, req).await
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {

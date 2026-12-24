@@ -5,6 +5,8 @@
 //! window/pool registration, cascade close, and the last-window quit gate.
 //! Extracted verbatim from client/mod.rs.
 
+use super::popup_system_browser::open_popup_in_system_browser;
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use crate::state::WindowKind;
@@ -127,16 +129,6 @@ fn asked_from(d: WindowOpenDisposition) -> super::popup_route::Asked {
         Asked::Tab
     } else {
         Asked::Other
-    }
-}
-
-/// Where a browser pane's popup went before it could open as a pane, and
-/// still goes when it can't. `open_url_in_default_browser` only spawns a
-/// child process, so it's safe from any thread.
-pub(super) fn open_popup_in_system_browser(url: &str) {
-    match crate::commands::platform::open_url_in_default_browser(url) {
-        Ok(()) => tracing::info!(url = %url, "browser-pane popup opened in the system browser"),
-        Err(e) => tracing::warn!(url = %url, error = %e, "failed to open a browser-pane popup in the system browser"),
     }
 }
 
@@ -639,64 +631,6 @@ impl AgentMuxHandler {
         //   so emit_event_to_window doesn't race the listener install.
         if label == "main" {
             crate::commands::startup_pools::defer_startup_pools(&self.state);
-
-            // SPEC_PILLAR1_STEP4 Phase 2 fix — "main" registering here is
-            // our proof CEF's UI-thread message loop is actually pumping
-            // posted tasks (see `ui_thread_gate`'s doc comment for why this
-            // matters: `post_task(ThreadId::UI, ...)` silently drops tasks
-            // posted before this point). Flip `ready` and take `stashed`
-            // under the SAME lock acquisition the launcher-ipc reader task
-            // uses to check-then-stash — this is what closes the TOCTOU
-            // reagent's review caught in the first version of this fix.
-            //
-            // SPEC_PILLAR1_STEP4 Phase 3 — this is also the decision point
-            // for fast-vs-slow path: if no fast-path snapshot has arrived by
-            // the time "main" registers (no launcher connected, or the
-            // launcher's own snapshot response hasn't landed yet), the slow
-            // path should run — but not from here. `reproject_from_srv`
-            // needs "main"'s own confirmed srv `window_id`, which isn't
-            // known yet at this point (native browser creation happens well
-            // before the frontend loads and calls `register_backend_window`
-            // — see `pending_slow_path`'s doc comment for why an earlier
-            // version's `windowids[0]` positional guess was wrong). So this
-            // only sets `pending_slow_path`; `register_backend_window`
-            // (`commands/window/meta.rs`) is what actually triggers it, once
-            // it has that id in hand.
-            //
-            // A stash existing is NOT the same as the fast path having
-            // anything useful: `Event::Snapshot` always stashes SOMETHING
-            // when it arrives before `ready` (even an empty list, or a list
-            // containing only a stale `"main"` entry — the launcher-ipc arm
-            // doesn't pre-filter). `has_extra` is what actually distinguishes
-            // "fast path found real data" from "otherwise" per the spec's
-            // §2.1 step 3-4 — checked live: a fresh launcher (full
-            // process-tree kill) sends a real, non-stale `Event::Snapshot`
-            // with `window_count=0`, which a naive `stashed.is_some()` check
-            // wrongly treated as "fast path succeeded," permanently
-            // suppressing the slow path.
-            let (action, stashed, stashed_backend_window_ids) = {
-                let mut gate = self.state.ui_thread_gate.lock();
-                let stashed = gate.stashed.take();
-                let stashed_backend_window_ids = gate.stashed_backend_window_ids.take();
-                let has_extra = stashed
-                    .as_ref()
-                    .is_some_and(|windows| windows.iter().any(|w| w.label != "main"));
-                (gate.on_main_ready(has_extra), stashed, stashed_backend_window_ids)
-            };
-            if action == crate::state::MainReadyAction::ReplayFastPath {
-                let windows = stashed.unwrap_or_default();
-                let backend_window_ids = stashed_backend_window_ids.unwrap_or_default();
-                tracing::info!(
-                    target: "reproject",
-                    window_count = windows.len(),
-                    "[reproject] replaying stashed snapshot now that \"main\" has registered"
-                );
-                crate::commands::window::reproject_from_snapshot_and_stage_closures(
-                    &self.state,
-                    &windows,
-                    &backend_window_ids,
-                );
-            }
         } else if label.starts_with("window-pool-") {
             crate::commands::window_pool::register_pool_window(&self.state, &label);
         } else if label.starts_with("floating-pool-") {
@@ -873,7 +807,7 @@ impl AgentMuxHandler {
                     own_origins: &own_origins,
                 });
                 tracing::info!(
-                    url = %url,
+                    url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
                     asked = ?asked,
                     route = ?decided,
                     opener = ?opener,
@@ -892,8 +826,7 @@ impl AgentMuxHandler {
                         if sign_in {
                             tracing::info!(
                                 target: "oauth-popup",
-                                url = %url,
-                                popup_host = ?popup_host,
+                                url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
                                 "[oauth-popup] step 1/4: on_before_popup — trusted-IdP OAuth URL, allowing native CEF child popup (returning false)",
                             );
                         }
@@ -917,7 +850,7 @@ impl AgentMuxHandler {
                         return true;
                     }
                     Route::SystemBrowser => {
-                        open_popup_in_system_browser(&url);
+                        open_popup_in_system_browser(&url, opener.as_deref().unwrap_or(""));
                         return true;
                     }
                     Route::Cancel => return true,
@@ -939,9 +872,9 @@ impl AgentMuxHandler {
         // inline `load_url` would.
         if !self.is_browser_pane && is_external {
             match crate::commands::platform::open_url_in_default_browser(&url) {
-                Ok(()) => tracing::info!(url = %url, "external link opened in system browser"),
+                Ok(()) => tracing::info!(url = %address_for_log("", &url), "external link opened in system browser"),
                 Err(e) => tracing::warn!(
-                    url = %url,
+                    url = %address_for_log("", &url),
                     error = %e,
                     "failed to open external link in system browser",
                 ),
@@ -949,6 +882,7 @@ impl AgentMuxHandler {
             return true; // cancel popup; do NOT navigate the app frame
         }
 
+        let log_pane = self.log_pane_of(browser.as_deref());
         if let Some(b) = browser {
             let browser_clone = b.clone();
             let mut task = crate::ui_tasks::DeferredLoadUrlTask::new(
@@ -959,7 +893,7 @@ impl AgentMuxHandler {
         }
         tracing::info!(
             is_browser_pane = %self.is_browser_pane,
-            url = %url,
+            url = %address_for_log(&log_pane, &url),
             "popup intercepted — deferred navigation of current frame",
         );
         true // cancel the top-level popup creation
@@ -1000,34 +934,35 @@ impl AgentMuxHandler {
             "asked": if asked == super::popup_route::Asked::Window { "window" } else { "tab" },
         });
         let fallback_url = url.clone();
+        let fallback_pane = opener.clone();
         let spawned = std::thread::Builder::new().name("browser-popup".into()).spawn(move || {
             match crate::client::backend_browser_popup(&web_endpoint, &auth_key, &ipc_token, &body) {
                 Ok(data) if data.get("admitted").and_then(|v| v.as_bool()) == Some(true) => {
                     tracing::info!(
                         opener = %opener,
                         pane = %data.get("pane").and_then(|v| v.as_str()).unwrap_or(""),
-                        url = %url,
+                        url = %address_for_log(&opener, &url),
                         "browser-pane popup opened as a pane",
                     );
                 }
                 Ok(data) => {
                     tracing::info!(
                         opener = %opener,
-                        url = %url,
+                        url = %address_for_log(&opener, &url),
                         reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""),
                         "browser-pane popup not opened as a pane",
                     );
-                    open_popup_in_system_browser(&url);
+                    open_popup_in_system_browser(&url, &opener);
                 }
                 Err(e) => {
-                    tracing::warn!(opener = %opener, url = %url, error = %e, "couldn't ask srv about a browser-pane popup");
-                    open_popup_in_system_browser(&url);
+                    tracing::warn!(opener = %opener, url = %address_for_log(&opener, &url), error = %e, "couldn't ask srv about a browser-pane popup");
+                    open_popup_in_system_browser(&url, &opener);
                 }
             }
         });
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "couldn't start the browser-popup thread");
-            open_popup_in_system_browser(&fallback_url);
+            open_popup_in_system_browser(&fallback_url, &fallback_pane);
         }
     }
 
@@ -1052,13 +987,13 @@ impl AgentMuxHandler {
             AppWindowNavigation::Allow => 0,
             AppWindowNavigation::OpenInSystemBrowser => {
                 match crate::commands::platform::open_url_in_default_browser(&url) {
-                    Ok(()) => tracing::info!(url = %url, "app window: opened the link in the system browser instead of leaving the app"),
-                    Err(e) => tracing::warn!(url = %url, error = %e, "app window: stayed on the app; the system browser could not open the link"),
+                    Ok(()) => tracing::info!(url = %address_for_log("", &url), "app window: opened the link in the system browser instead of leaving the app"),
+                    Err(e) => tracing::warn!(url = %address_for_log("", &url), error = %e, "app window: stayed on the app; the system browser could not open the link"),
                 }
                 1
             }
             AppWindowNavigation::Cancel => {
-                tracing::warn!(url = %url, "app window: refused a navigation away from the app");
+                tracing::warn!(url = %address_for_log("", &url), "app window: refused a navigation away from the app");
                 1
             }
         }
@@ -1080,7 +1015,7 @@ impl AgentMuxHandler {
         }
         let url = target_url.map(|s| s.to_string()).unwrap_or_default();
         if !super::app_navigation::opens_in_browser_pane(&url, &self.frontend_origins()) {
-            tracing::info!(url = %url, "app window: ignored a new-tab request for a non-web link");
+            tracing::info!(url = %address_for_log("", &url), "app window: ignored a new-tab request for a non-web link");
             return 1;
         }
         let label = browser.and_then(|b| self.window_label_for(b));
@@ -1093,9 +1028,9 @@ impl AgentMuxHandler {
             )
         });
         if delivered {
-            tracing::info!(url = %url, "app window: new-tab link sent to the frontend to open in a browser pane");
+            tracing::info!(url = %address_for_log("", &url), "app window: new-tab link sent to the frontend to open in a browser pane");
         } else if let Err(e) = crate::commands::platform::open_url_in_default_browser(&url) {
-            tracing::warn!(url = %url, error = %e, "app window: new-tab link could not be opened");
+            tracing::warn!(url = %address_for_log("", &url), error = %e, "app window: new-tab link could not be opened");
         }
         1
     }
@@ -1129,7 +1064,7 @@ impl AgentMuxHandler {
             .unwrap_or_default();
         if crate::commands::platform::is_disallowed_pane_nav_scheme(&url) {
             tracing::warn!(
-                url = %url,
+                url = %address_for_log(&self.log_pane_of(browser.as_deref()), &url),
                 "on_before_browse: blocked browser-pane navigation to a non-web external scheme (OS-handoff / UAC guard)",
             );
             return super::agent_notice::refused(&self.state, browser.as_deref(), "external_protocol", &url);
@@ -1165,13 +1100,13 @@ impl AgentMuxHandler {
                 {
                     // Layer 1, SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md:
                     // the main frame is (still) loading whether this is a
-                    // fresh navigation or a redirect hop — no-ops (via the
+                    // fresh navigation or a redirect hop — no state change (via the
                     // insert-already-present check) if a hop finds it
                     // already true. Must run before `url` is moved into the
                     // watchdog calls below.
                     //
                     // Deliberately passes the frame's CURRENT committed URL
-                    // (`Frame::url()`), NOT `url` (this navigation's own
+                    // (`main_frame_url`), NOT `url` (this navigation's own
                     // pending TARGET, used below for the watchdog) — every
                     // `browser-pane-nav-state` event's `url` field
                     // unconditionally drives the frontend's `UrlConfirmed`
@@ -1183,13 +1118,9 @@ impl AgentMuxHandler {
                     // means only the FIRST hop's target would ever be sent
                     // (subsequent hops don't change the tracked state), so
                     // the bar would get stuck on that first intermediate hop
-                    // for the whole chain. Passing the current (pre-this-
-                    // navigation) URL instead makes this event's UrlConfirmed
-                    // dispatch a harmless no-op — reagent P2 on PR #2642.
-                    let current_url = frame
-                        .as_ref()
-                        .map(|f| CefString::from(&f.url()).to_string())
-                        .unwrap_or_default();
+                    // for the whole chain. The current (pre-this-navigation)
+                    // URL keeps the bar on the page shown (#2642).
+                    let current_url = crate::browser_pane::callbacks::main_frame_url(b);
                     crate::browser_pane::callbacks::set_pane_main_frame_loading(
                         &self.state,
                         &block_id,

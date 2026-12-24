@@ -132,11 +132,45 @@ fn client_secret_if(have_secret: bool) -> Option<String> {
 
 // ── The open or closed answer ──────────────────────────────────────────────
 
-static ANSWER: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+/// The last read of the status file: when it was tried (a failed try counts) and what it said, if it ever
+/// said.
+struct Answer {
+    attempted: Option<Instant>,
+    open: Option<bool>,
+}
+
+impl Answer {
+    const fn new() -> Self {
+        Answer { attempted: None, open: None }
+    }
+
+    /// Whether the last try is recent enough that another is not due.
+    fn fresh(&self) -> bool {
+        self.attempted.is_some_and(|at| at.elapsed() < FRESH_FOR)
+    }
+
+    /// Note a try that read `body` (or nothing). A try that read nothing leaves the last answer as it was.
+    fn record(&mut self, body: Option<&str>) {
+        self.attempted = Some(Instant::now());
+        if let Some(body) = body {
+            self.open = Some(parse_open(body));
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.open.is_none_or(|open| open)
+    }
+}
+
+static ANSWER: Mutex<Answer> = Mutex::new(Answer::new());
+
+fn answer() -> std::sync::MutexGuard<'static, Answer> {
+    ANSWER.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Whether early access takes new people, as last read; open until an answer says otherwise.
 pub fn open() -> bool {
-    ANSWER.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|(_, open)| open)
+    answer().is_open()
 }
 
 /// What `status_body` says: closed only for a file that says `"open": false`. Anything else, a file that
@@ -145,10 +179,11 @@ pub fn parse_open(body: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v.get("open").and_then(serde_json::Value::as_bool)).unwrap_or(true)
 }
 
-/// Read the answer again if the last one is older than [`FRESH_FOR`]. Never fails: a read that doesn't
-/// come back leaves the last answer (open, at first).
+/// Read the answer again if the last try is older than [`FRESH_FOR`]. Never fails: a read that doesn't
+/// come back leaves the last answer (open, at first), and still counts as a try, so an unreachable file
+/// costs one wait per window, not one per call. A build without the early-access secret never reads it.
 pub async fn refresh() {
-    if ANSWER.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|(at, _)| at.elapsed() < FRESH_FOR) {
+    if !available() || answer().fresh() {
         return;
     }
     let fetched = async {
@@ -159,9 +194,7 @@ pub async fn refresh() {
         reply.text().await.ok()
     }
     .await;
-    if let Some(body) = fetched {
-        *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), parse_open(&body)));
-    }
+    answer().record(fetched.as_deref());
 }
 
 #[cfg(test)]
@@ -238,4 +271,25 @@ mod tests {
         assert_eq!(value.as_object().map(|o| o.len()), Some(1), "and says nothing else: no count of people");
     }
 
+    #[test]
+    fn a_failed_read_counts_as_a_try_and_keeps_the_last_answer() {
+        let mut answer = Answer::new();
+        assert!(!answer.fresh(), "nothing was tried yet");
+        assert!(answer.is_open(), "open until an answer says otherwise");
+        answer.record(None);
+        assert!(answer.fresh(), "a failed try inside the window is not repeated");
+        assert!(answer.is_open());
+        answer.record(Some(r#"{"open": false}"#));
+        assert!(!answer.is_open());
+        answer.record(None);
+        assert!(!answer.is_open(), "a later failed read leaves the closed answer as it was");
+    }
+
+    #[test]
+    fn an_old_try_is_due_again() {
+        let mut answer = Answer::new();
+        answer.record(Some(r#"{"open": true}"#));
+        answer.attempted = Instant::now().checked_sub(FRESH_FOR + Duration::from_secs(1));
+        assert!(!answer.fresh());
+    }
 }

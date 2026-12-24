@@ -14,7 +14,7 @@ export function hrefOf(dest: Destination): string {
         case "pull":
             return pullUrl(dest);
         case "task":
-            return `agentmux://task/${dest.number}`;
+            return dest.board ? `agentmux://kanban/board/${dest.board}/task/${dest.number}` : `agentmux://task/${dest.number}`;
         case "agent":
             return `agentmux://agent/${encodeURIComponent(dest.id)}`;
         case "file":

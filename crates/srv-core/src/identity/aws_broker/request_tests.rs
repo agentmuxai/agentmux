@@ -235,3 +235,20 @@ async fn a_session_is_for_one_value_and_a_grant_that_takes_no_tag_ignores_one() 
     let plain = credentials_for(policy, &Sessions::default(), &Fake::ok(creds_json(30)), &Ask { tag: Some("team-a/x"), ..ask("plain", None) }, now()).await.unwrap();
     assert_eq!(plain.tag, None);
 }
+
+#[tokio::test]
+async fn a_grant_that_was_changed_gives_a_new_session_and_an_unchanged_one_does_not() {
+    let fake = Fake::ok(creds_json(30));
+    let s = Sessions::default();
+    let read_again = |json: &str| Ok(Some(Arc::new(Policy::parse(json).unwrap())));
+    let first = go(&fake, &s, ask("work", None)).await.unwrap();
+    // The file is read again and says the same.
+    let same = credentials_for(read_again(POLICY), &s, &fake, &ask("work", None), now()).await.unwrap();
+    assert_eq!((first.source, same.source), (Source::Fresh, Source::Reused));
+    // The same grant name, now with another profile.
+    let changed = POLICY.replace(r#""profile": "work""#, r#""profile": "work-read-only""#);
+    assert_ne!(changed, POLICY);
+    let after = credentials_for(read_again(&changed), &s, &fake, &ask("work", None), now()).await.unwrap();
+    assert_eq!(after.source, Source::Fresh);
+    assert_eq!(fake.runs(), 2);
+}

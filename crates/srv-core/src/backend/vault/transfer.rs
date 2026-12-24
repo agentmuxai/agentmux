@@ -13,7 +13,7 @@
 //! An import is two steps: `inspect` reads and decrypts the file into memory and
 //! describes it with no values; `commit` writes it, in one transaction.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
@@ -31,7 +31,7 @@ use super::signins;
 use super::source_link::Link;
 use super::{linked, new_id, record, validate, PERSON};
 use crate::backend::storage::store::Store;
-use crate::backend::storage::vault::VaultRow;
+use crate::backend::storage::vault::{VaultReplace, VaultRow};
 use agentmux_common::time::now_ms;
 
 pub const FORMAT: &str = "agentmux-vault";
@@ -257,8 +257,8 @@ struct StagedEntry {
     parts: Parts,
     created_at: i64,
     updated_at: i64,
-    /// The existing entry this one duplicates, if any.
-    duplicate_of: Option<String>,
+    /// The entries of the Vault this one may be: none when it is new.
+    matches: Vec<Candidate>,
     /// A login with a site from a browser's export: it belongs to one browser profile, in that
     /// profile's sign-in Vault, where the browser offers it from (spec §8).
     browser_sign_in: bool,
@@ -271,6 +271,30 @@ impl StagedEntry {
     fn profile_bound(&self) -> bool {
         self.browser_sign_in || self.passkey
     }
+
+    /// The one entry "Replace mine" may write over: the only one this may be, else one that holds its values already,
+    /// else, for a browser's sign-in, the only one in the chosen `profile`. `None` when it can't be told.
+    fn replaces(&self, profile: &str) -> Option<&str> {
+        only(self.matches.iter())
+            .or_else(|| self.matches.iter().find(|c| c.same_values))
+            .or_else(|| only(self.matches.iter().filter(|c| self.browser_sign_in && c.profile == profile)))
+            .map(|c| c.id.as_str())
+    }
+}
+
+/// An entry of the Vault that an incoming one may be.
+struct Candidate {
+    id: String,
+    /// Its browser profile; empty when it has none.
+    profile: String,
+    /// Every value the incoming entry brings is its value already.
+    same_values: bool,
+}
+
+/// The candidate, when there is exactly one.
+fn only<'a>(mut found: impl Iterator<Item = &'a Candidate>) -> Option<&'a Candidate> {
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }
 
 fn staged() -> &'static Mutex<HashMap<String, Staged>> {
@@ -396,7 +420,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
     if incoming.len() > MAX_ENTRIES {
         return Err(format!("this file has more than {MAX_ENTRIES} entries, more than the Vault imports").into());
     }
-    let existing = existing_fingerprints(store);
+    let existing = existing_by_fingerprint(store);
     let mut entries = Vec::new();
     for e in incoming {
         let Some(kind) = kinds::kind(&e.kind) else {
@@ -413,8 +437,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
             skipped.push(Skipped { label: e.label, reason: why });
             continue;
         }
-        // A linked entry is the place it names and holds nothing (`validate` saw to both).
-        if !linked::is_linked(&fields) && parts.get(kind.parts[0]).is_none() {
+        if lacks_its_value(kind, &fields, &parts) {
             skipped.push(Skipped { label: e.label, reason: format!("it has no {}", kind.parts[0]) });
             continue;
         }
@@ -424,7 +447,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
                 continue;
             }
         }
-        let duplicate_of = fingerprint(kind, &fields, &parts).and_then(|f| existing.get(&f).cloned());
+        let matches = fingerprint(kind, &fields, &parts).and_then(|f| existing.get(&f)).map(|found| matches_of(found, e.id.trim(), &fields, &parts)).unwrap_or_default();
         let browser_sign_in = source == Source::Chrome && kind.name == "login" && fields.contains_key(signins::SITE);
         entries.push(StagedEntry {
             id: e.id,
@@ -435,7 +458,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
             parts,
             created_at: e.created_at,
             updated_at: e.updated_at,
-            duplicate_of,
+            matches,
             browser_sign_in,
             passkey: kind.name == super::passkeys::KIND,
         });
@@ -445,8 +468,8 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
         token: uuid::Uuid::new_v4().to_string(),
         file_name: file_name.clone(),
         total: entries.len(),
-        duplicates: entries.iter().filter(|e| e.duplicate_of.is_some()).count(),
-        duplicate_links: entries.iter().filter(|e| e.duplicate_of.is_some() && linked::is_linked(&e.fields)).count(),
+        duplicates: entries.iter().filter(|e| !e.matches.is_empty()).count(),
+        duplicate_links: entries.iter().filter(|e| !e.matches.is_empty() && linked::is_linked(&e.fields)).count(),
         sections,
         skipped,
         source,
@@ -476,7 +499,7 @@ fn preview_sections(entries: &[StagedEntry]) -> Vec<PreviewSection> {
         };
         sections[slot].count += 1;
         if sections[slot].first.len() < PREVIEW_FIRST {
-            sections[slot].first.push(PreviewEntry { label: e.label.clone(), kind: e.kind.name.into(), duplicate: e.duplicate_of.is_some(), linked: linked::is_linked(&e.fields) });
+            sections[slot].first.push(PreviewEntry { label: e.label.clone(), kind: e.kind.name.into(), duplicate: !e.matches.is_empty(), linked: linked::is_linked(&e.fields) });
         }
     }
     sections
@@ -507,10 +530,32 @@ fn decrypt(bytes: &[u8], passphrase: Option<&str>) -> Result<Zeroizing<Vec<u8>>,
     Ok(plain)
 }
 
-/// The fingerprint of each existing entry, mapped to its id. Entries that can't
-/// be opened aren't compared.
-fn existing_fingerprints(store: &Store) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+/// An entry of the Vault as an import compares it.
+struct Existing {
+    id: String,
+    fields: BTreeMap<String, String>,
+    parts: Parts,
+}
+
+/// The entries `found` (those with the incoming one's fingerprint) that it may be: the one with its id, else those
+/// whose realm, proxy and, when the file names one, browser profile agree with it.
+fn matches_of(found: &[Existing], id: &str, fields: &BTreeMap<String, String>, parts: &Parts) -> Vec<Candidate> {
+    let candidate = |x: &Existing| Candidate {
+        id: x.id.clone(),
+        profile: x.fields.get(signins::PROFILE).cloned().unwrap_or_default(),
+        same_values: !parts.0.is_empty() && parts.0.iter().all(|(k, v)| x.parts.get(k) == Some(v.as_str())),
+    };
+    if let Some(x) = found.iter().find(|x| x.id == id) {
+        return vec![candidate(x)];
+    }
+    let agrees = |x: &Existing, field: &str| fields.get(field).map_or("", String::as_str) == x.fields.get(field).map_or("", String::as_str);
+    let same_place = |x: &&Existing| agrees(x, signins::REALM) && agrees(x, signins::PROXY) && (!fields.contains_key(signins::PROFILE) || agrees(x, signins::PROFILE));
+    found.iter().filter(same_place).map(candidate).collect()
+}
+
+/// Each existing entry by its fingerprint. Entries that can't be opened aren't compared.
+fn existing_by_fingerprint(store: &Store) -> HashMap<String, Vec<Existing>> {
+    let mut out: HashMap<String, Vec<Existing>> = HashMap::new();
     let Ok(rows) = store.vault_list() else { return out };
     if rows.is_empty() {
         return out;
@@ -520,7 +565,7 @@ fn existing_fingerprints(store: &Store) -> HashMap<String, String> {
         let (Some(kind), Ok(parts)) = (kinds::kind(&row.kind), seal::open(&key, &row.id, &row.sealed)) else { continue };
         let fields: BTreeMap<String, String> = serde_json::from_str(&row.fields).unwrap_or_default();
         if let Some(f) = fingerprint(kind, &fields, &parts) {
-            out.insert(f, row.id);
+            out.entry(f).or_default().push(Existing { id: row.id, fields, parts });
         }
     }
     out
@@ -582,6 +627,13 @@ fn settle_incoming(kind: &kinds::Kind, fields: &mut BTreeMap<String, String>, pa
     super::card::settle(kind.name, fields, parts)
 }
 
+/// Whether an incoming entry is without the value its kind needs. Two need none: a linked entry, which is the place it
+/// names (`validate` saw that it holds nothing), and a login that holds only a one-time code key, its password to come.
+fn lacks_its_value(kind: &kinds::Kind, fields: &BTreeMap<String, String>, parts: &Parts) -> bool {
+    let code_only = kind.name == "login" && parts.get("totp").is_some();
+    !linked::is_linked(fields) && !code_only && parts.get(kind.parts[0]).is_none()
+}
+
 /// Writes `incoming`, all of it or none of it.
 fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_id: &str, profile: &str) -> Result<ImportResult, String> {
     let _writing = super::write_lock();
@@ -589,97 +641,131 @@ fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_
     let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
     let now = now_ms();
     let mut inserts: Vec<VaultRow> = Vec::new();
-    let mut updates: Vec<VaultRow> = Vec::new();
+    let mut updates: Vec<VaultReplace> = Vec::new();
     let mut skipped = 0;
-    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut taken: HashSet<String> = HashSet::new();
+    // An entry of the Vault takes one entry of the file: a second that fits it is added beside it.
+    let mut written: HashSet<&str> = HashSet::new();
     for e in &incoming.entries {
-        if e.duplicate_of.is_some() && duplicates == Duplicates::Skip {
+        if !e.matches.is_empty() && duplicates == Duplicates::Skip {
             skipped += 1;
             continue;
         }
-        let created = if e.created_at > 0 { e.created_at } else { now };
-        let tags = serde_json::to_string(&e.tags).map_err(|err| err.to_string())?;
-        if let (Some(existing), Duplicates::Replace) = (&e.duplicate_of, duplicates) {
-            let current = store.vault_get(existing).map_err(|err| err.to_string())?;
-            let mut fields = e.fields.clone();
-            if e.profile_bound() {
-                // A sign-in the browser already saved keeps its profile; one the Vault had gets the chosen one.
-                let kept = current.as_ref().and_then(|row| signins::fields_of(row).get(signins::PROFILE).cloned());
-                fields.insert(signins::PROFILE.to_string(), kept.unwrap_or_else(|| profile.to_string()));
-            }
-            if e.passkey {
-                // A count only goes up: the file's is older than one the Vault has since seen.
-                let had = current.as_ref().and_then(|row| signins::fields_of(row).get(super::passkeys::SIGN_COUNT).and_then(|c| c.parse::<u32>().ok())).unwrap_or(0);
-                let now_count = fields.get(super::passkeys::SIGN_COUNT).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
-                fields.insert(super::passkeys::SIGN_COUNT.to_string(), had.max(now_count).to_string());
-            }
-            if let Some(row) = &current {
-                super::source_link::carry_over(&mut fields, row);
-                // A replaced login keeps who it is shared with.
-                if let Some(shared) = signins::fields_of(row).get(super::shares::SHARED) {
-                    fields.insert(super::shares::SHARED.to_string(), shared.clone());
+        if duplicates == Duplicates::Replace {
+            if let Some(id) = e.replaces(profile).filter(|id| written.insert(*id)) {
+                if let Some(update) = replacing(store, &key, e, id, profile)? {
+                    updates.push(update);
+                    continue;
                 }
             }
-            updates.push(VaultRow {
-                id: existing.clone(),
-                kind: e.kind.name.into(),
-                label: e.label.clone(),
-                fields: serde_json::to_string(&fields).map_err(|err| err.to_string())?,
-                tags,
-                sealed: seal::seal(&key, existing, &e.parts)?,
-                created_at: created,
-                updated_at: now,
-                last_used_at: 0,
-                // A replaced entry stays in the Vault it is in.
-                vault_id: current.map_or_else(|| vault_id.to_string(), |row| row.vault_id),
-            });
-            continue;
         }
-        let mut fields = e.fields.clone();
-        let mut entry_vault = vault_id.to_string();
-        if e.profile_bound() {
-            fields.insert(signins::PROFILE.to_string(), profile.to_string());
-            entry_vault = signins::vault_for(store, profile)?;
-        }
-        let fields = serde_json::to_string(&fields).map_err(|err| err.to_string())?;
-        // The file's own id when it is free, so an agent's reference survives
-        // a round trip; else a new one.
-        let wanted = e.id.trim();
-        let id = if !wanted.is_empty()
-            && wanted.len() <= 48
-            && wanted.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && !taken.contains(wanted)
-            && store.vault_get_any(wanted).map_err(|err| err.to_string())?.is_none()
-        {
-            wanted.to_string()
-        } else {
-            let base = new_id(store, e.kind.name, &e.label)?;
-            let mut id = base.clone();
-            let mut n = 2;
-            while taken.contains(&id) || store.vault_get_any(&id).map_err(|err| err.to_string())?.is_some() {
-                id = format!("{base}-{n}");
-                n += 1;
-            }
-            id
-        };
-        taken.insert(id.clone());
-        inserts.push(VaultRow {
-            sealed: seal::seal(&key, &id, &e.parts)?,
-            id,
-            kind: e.kind.name.into(),
-            label: e.label.clone(),
-            fields,
-            tags,
-            created_at: created,
-            updated_at: now,
-            last_used_at: 0,
-            vault_id: entry_vault,
-        });
+        inserts.push(new_row(store, &key, e, (vault_id, profile), now, &mut taken)?);
+    }
+    if !updates.is_empty() {
+        super::versions::prune(store);
     }
     store.vault_write_many(&inserts, &updates).map_err(|e| e.to_string())?;
     let result = ImportResult { added: inserts.len(), replaced: updates.len(), skipped };
     record(store, "", "", PERSON, "imported", &incoming.file_name, &format!("{} added, {} replaced, {} skipped", result.added, result.replaced, result.skipped));
     Ok(result)
+}
+
+/// "Replace mine" for entry `id`: the file's values and details over the entry's own, everything the file doesn't have
+/// kept, and the value replaced kept 7 days as any replaced value is. `None` when the entry has gone since the preview.
+fn replacing(store: &Store, key: &seal::Key, e: &StagedEntry, id: &str, profile: &str) -> Result<Option<VaultReplace>, String> {
+    let Some(row) = store.vault_get(id).map_err(|err| err.to_string())? else { return Ok(None) };
+    let had = signins::fields_of(&row);
+    let mut fields = had.clone();
+    // Where a key lives is one thing in several fields: a file that says it says all of it.
+    if e.fields.keys().any(|k| super::source_link::is_field(k)) {
+        fields.retain(|k, _| !super::source_link::is_field(k));
+    }
+    fields.extend(e.fields.clone());
+    // A sign-in the browser already saved keeps its profile; one the Vault had gets the chosen one.
+    let kept_profile = had.get(signins::PROFILE).cloned().or_else(|| e.profile_bound().then(|| profile.to_string()));
+    if let Some(kept) = kept_profile {
+        fields.insert(signins::PROFILE.to_string(), kept);
+    }
+    if e.passkey {
+        // A count only goes up: the file's is older than one the Vault has since seen.
+        let count = |f: &BTreeMap<String, String>| f.get(super::passkeys::SIGN_COUNT).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
+        let most = count(&had).max(count(&fields));
+        fields.insert(super::passkeys::SIGN_COUNT.to_string(), most.to_string());
+    }
+    let mut parts = seal::open(key, &row.id, &row.sealed)?;
+    let main = e.kind.parts[0];
+    let new_main = e.parts.get(main).is_some_and(|v| parts.get(main) != Some(v));
+    let changed = e.parts.0.iter().any(|(k, v)| parts.get(k) != Some(v.as_str()));
+    for (k, v) in &e.parts.0 {
+        if let Some(mut old) = parts.0.insert(k.clone(), v.clone()) {
+            zeroize::Zeroize::zeroize(&mut old);
+        }
+    }
+    let mut tags = signins::tags_of(&row);
+    for tag in &e.tags {
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    }
+    if new_main {
+        // A remembered yes and a refusal were the old value's.
+        tags.retain(|t| t != signins::APPROVED_USE && t != signins::REFUSED && t != super::signups::UNCONFIRMED);
+    }
+    tags.truncate(super::MAX_TAGS);
+    let kept = changed.then(|| super::versions::of(&row, &super::history::actor_label(PERSON), "replaced"));
+    let was = row.sealed.clone();
+    let row = VaultRow {
+        label: e.label.clone(),
+        fields: serde_json::to_string(&fields).map_err(|err| err.to_string())?,
+        tags: serde_json::to_string(&tags).map_err(|err| err.to_string())?,
+        sealed: if changed { seal::seal(key, &row.id, &parts)? } else { was.clone() },
+        updated_at: now_ms(),
+        ..row
+    };
+    Ok(Some(VaultReplace { row, was, kept }))
+}
+
+/// The row of an entry an import adds, under the file's own id when that is free.
+fn new_row(store: &Store, key: &seal::Key, e: &StagedEntry, (vault_id, profile): (&str, &str), now: i64, taken: &mut HashSet<String>) -> Result<VaultRow, String> {
+    let mut fields = e.fields.clone();
+    let mut entry_vault = vault_id.to_string();
+    if e.profile_bound() {
+        fields.insert(signins::PROFILE.to_string(), profile.to_string());
+        entry_vault = signins::vault_for(store, profile)?;
+    }
+    // The file's own id when it is free, so an agent's reference survives
+    // a round trip; else a new one.
+    let wanted = e.id.trim();
+    let id = if !wanted.is_empty()
+        && wanted.len() <= 48
+        && wanted.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !taken.contains(wanted)
+        && store.vault_get_any(wanted).map_err(|err| err.to_string())?.is_none()
+    {
+        wanted.to_string()
+    } else {
+        let base = new_id(store, e.kind.name, &e.label)?;
+        let mut id = base.clone();
+        let mut n = 2;
+        while taken.contains(&id) || store.vault_get_any(&id).map_err(|err| err.to_string())?.is_some() {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    };
+    taken.insert(id.clone());
+    Ok(VaultRow {
+        sealed: seal::seal(key, &id, &e.parts)?,
+        id,
+        kind: e.kind.name.into(),
+        label: e.label.clone(),
+        fields: serde_json::to_string(&fields).map_err(|err| err.to_string())?,
+        tags: serde_json::to_string(&e.tags).map_err(|err| err.to_string())?,
+        created_at: if e.created_at > 0 { e.created_at } else { now },
+        updated_at: now,
+        last_used_at: 0,
+        vault_id: entry_vault,
+    })
 }
 
 /// Drops a staged import (the person cancelled).

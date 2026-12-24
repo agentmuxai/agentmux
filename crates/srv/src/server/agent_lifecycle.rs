@@ -218,9 +218,10 @@ fn holder_in(owner_file: &str) -> Option<String> {
     owner_file.lines().find_map(|l| l.strip_prefix("agent=")).map(|a| a.trim().to_string()).filter(|a| !a.is_empty())
 }
 
-/// Stop `live` the way an explicit stop does (its process; the block, the transcript and the session stay).
+/// Stop `live`'s process (the block, the transcript and the session stay), recorded as AgentMux's own stop
+/// and not one somebody chose, so a message starts it again.
 async fn stop(state: &AppState, live: &Live, why: &str) -> bool {
-    match crate::sagas::agent_teardown::stop(state, &live.block_id, true, None).await {
+    match crate::sagas::agent_teardown::stop_by_agentmux(state, &live.block_id, why).await {
         Ok(_) => {
             tracing::info!(agent = %live.agent_id, block_id = %live.block_id, "agent lifecycle: stopped it ({why})");
             true

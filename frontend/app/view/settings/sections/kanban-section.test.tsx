@@ -36,6 +36,7 @@ vi.mock("@/app/store/mps", () => ({
 
 import { resetBoardFollowing } from "@/app/view/kanban/kanban-follow";
 import { KanbanSection } from "./kanban-section";
+import { resetStageDrafts } from "./kanban-section-state";
 
 function info(slug: string, over: Record<string, unknown> = {}) {
     return {
@@ -71,6 +72,7 @@ async function shown() {
 
 beforeEach(() => {
     resetBoardFollowing();
+    resetStageDrafts();
     h.acts = [];
     h.actFails = "";
     h.onQueue = null;
@@ -325,6 +327,28 @@ describe("Settings → Kanban", () => {
         await waitFor(() => expect(board().value).toBe("work"));
         setAsk(2);
         await waitFor(() => expect(board().value).toBe("main"));
+    });
+
+    it("keeps each board's unapplied changes through another board and another section", async () => {
+        await shown();
+        const board = () => screen.getByLabelText("Board") as HTMLSelectElement;
+        const pick = async (slug: string) => {
+            fireEvent.change(board(), { target: { value: slug } });
+            await waitFor(() => expect(board().value).toBe(slug));
+        };
+        fireEvent.input(screen.getAllByLabelText("Stage name")[0], { target: { value: "Waiting" } });
+        await pick("work");
+        expect([names()[0], apply().disabled]).toEqual(["Backlog", true]);
+        await pick("main");
+        expect([names()[0], apply().disabled]).toEqual(["Waiting", false]);
+        // Leaving the section unmounts it; coming back finds the change still to apply.
+        cleanup();
+        render(() => <KanbanSection />);
+        await screen.findByDisplayValue("Waiting");
+        fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+        cleanup();
+        await shown();
+        expect(apply().disabled).toBe(true);
     });
 
     it("says an archived board's stages can't be changed", async () => {

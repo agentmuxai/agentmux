@@ -1,14 +1,28 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Where the process that sends a headless sign-in's confirm stands. The confirm is the person's own answer, so it is taken
-//! only from a process that is found and is outside every agent's process tree. One from inside an agent's tree, one whose
-//! process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy or a
-//! tunnel (it carries forwarding headers) are refused, and the refusal says what works. Every confirm is recorded by
-//! [`super::local_session`].
+//! Where the process that sends a headless sign-in's confirm, or asks for an upgrade, stands. Both are the person's own act, so
+//! they are taken only from a process that is found and is shown to be the person's:
+//!
+//! - one in an agent's process tree is the agent's, and so is one in a terminal that is an agent's: its pane's shell drawer, or
+//!   a terminal pane it opened;
+//! - one in the person's own terminal pane, and the tray helper this server started, are the person's;
+//! - on Linux any other is the person's when its parents or its control group show it (`person_run`: a terminal, the
+//!   desktop, ssh), then an agent's when it carries an agent's environment, then the person's when a client of theirs is
+//!   attached to the tmux it runs in (or to the one that client runs in, and so on), and unknown otherwise;
+//! - on macOS and Windows any other is the person's when it is in no agent's process tree.
+//!
+//! One whose process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy
+//! or a tunnel (it carries forwarding headers) are unknown. What is not the person's is refused, and the refusal says what
+//! works. Every confirm is recorded by [`super::local_session`].
 
-use super::local_session::ConfirmHow;
+#[cfg(target_os = "linux")]
+#[path = "person_run.rs"]
+mod person_run;
+
+use super::local_session::{ConfirmHow, Proof};
 use super::AppState;
+use crate::backend::process_tracker::registry::AgentProcessRegistry;
 
 pub(crate) use agentmux_srv_core::backend::conn_info::{with_plain_peer, Conn};
 
@@ -49,13 +63,113 @@ fn classify_now(state: &AppState, conn: Conn) -> ConfirmHow {
     let Some(server) = conn.local else { return ConfirmHow::Unknown };
     let Some(pid) = super::peer_process::owner_of(conn.peer, server) else { return ConfirmHow::Unknown };
     let Some(registry) = crate::backend::process_tracker::registry::global() else { return ConfirmHow::Unknown };
-    let chain = with_ancestors(pid);
-    match registry.agent_block_holding(&chain) {
-        None => ConfirmHow::Outside,
-        Some(block) => {
-            let agent = crate::identity::resolver::block_agent_id(&state.mstore, &block).unwrap_or(block);
-            ConfirmHow::Refused(format!("agent:{agent}"))
+    classify_pid(state, &registry, pid)
+}
+
+/// How a confirm sent by process `pid` was sent.
+fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> ConfirmHow {
+    let Some(chain) = ancestors_of(pid) else { return ConfirmHow::Unknown };
+    if let Some(how) = whose(state, registry, &chain) {
+        return how;
+    }
+    // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
+    #[cfg(target_os = "linux")]
+    if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, |client| whose(state, registry, client)) {
+        return ConfirmHow::Outside(Proof::Tmux);
+    }
+    if cfg!(target_os = "linux") {
+        return ConfirmHow::Unknown;
+    }
+    ConfirmHow::Outside(Proof::NoAgentsTree)
+}
+
+/// How many tmux servers are asked about for one confirm.
+#[cfg(target_os = "linux")]
+const TMUX_SERVERS: usize = 16;
+
+/// Whether a client that is the person's is attached to the tmux `chain` runs in. A client that runs in a tmux itself, and is
+/// not told otherwise by `whose`, is as much the person's as that tmux is, however deep they are nested; an agent's client
+/// shows nothing. Each server is asked about once, so servers attached to each other come to an end, and past
+/// [`TMUX_SERVERS`] of them the answer is no.
+#[cfg(target_os = "linux")]
+fn attached_by_the_person(
+    chain: Vec<u32>,
+    server_of: impl Fn(&[u32]) -> Option<u32>,
+    clients_of: impl Fn(u32, &[u32]) -> Vec<Vec<u32>>,
+    whose: impl Fn(&[u32]) -> Option<ConfirmHow>,
+) -> bool {
+    let mut asked = Vec::new();
+    let mut open = std::collections::VecDeque::from([chain]);
+    while let Some(chain) = open.pop_front() {
+        let Some(server) = server_of(&chain).filter(|server| !asked.contains(server)) else { continue };
+        if asked.len() == TMUX_SERVERS {
+            return false;
         }
+        asked.push(server);
+        for client in clients_of(server, &chain) {
+            match whose(&client) {
+                Some(how) if how.is_taken() => return true,
+                Some(_) => {}
+                None => open.push_back(client),
+            }
+        }
+    }
+    false
+}
+
+/// Whose process the first of `chain` is, by the chain itself: what [`shown`] says, then an agent's when it is in the agent's
+/// tree or carries its environment.
+fn whose(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Option<ConfirmHow> {
+    if let Some(how) = shown(state, registry, chain) {
+        return Some(how);
+    }
+    if let Some(block) = registry.agent_block_holding(chain) {
+        return Some(refused(state, block));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(block) = registry.agent_block_in_environment(chain) {
+        return Some(refused(state, block));
+    }
+    None
+}
+
+/// Whose process the first of `chain` is, where something shows it.
+fn shown(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Option<ConfirmHow> {
+    // By how the process was started: a copy of an agent's environment does not put it in the agent's tree.
+    if let Some(block) = registry.agent_block_by_origin(chain) {
+        return Some(refused(state, block));
+    }
+    if let Some(block) = registry.terminal_block_of(chain) {
+        return Some(match agent_with_terminal(state, &block) {
+            Some(agent) => ConfirmHow::Refused(format!("agent:{agent}")),
+            None => ConfirmHow::Outside(Proof::OwnPane),
+        });
+    }
+    if chain.first().is_some_and(|pid| crate::tray_helper::is_helper(*pid)) {
+        return Some(ConfirmHow::Outside(Proof::Tray));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(proof) = person_run::shown(chain) {
+        return Some(ConfirmHow::Outside(proof));
+    }
+    None
+}
+
+fn refused(state: &AppState, block: String) -> ConfirmHow {
+    let agent = crate::identity::resolver::block_agent_id(&state.mstore, &block).unwrap_or(block);
+    ConfirmHow::Refused(format!("agent:{agent}"))
+}
+
+/// The agent a terminal is for: the one whose pane it is the shell drawer of, or the one that opened it.
+fn agent_with_terminal(state: &AppState, block: &str) -> Option<String> {
+    let get = |id: &str| state.mstore.get::<crate::backend::obj::Block>(id).ok().flatten();
+    let drawer_of = get(block).and_then(|b| b.parentoref.strip_prefix("block:").map(str::to_string)).filter(|pane| {
+        crate::identity::resolver::block_agent_id(&state.mstore, pane).is_some()
+            || get(pane).is_some_and(|b| b.meta.get("view").and_then(|v| v.as_str()) == Some("agent"))
+    });
+    match drawer_of {
+        Some(pane) => Some(crate::identity::resolver::block_agent_id(&state.mstore, &pane).unwrap_or(pane)),
+        None => super::pane_openers::opener_of(block),
     }
 }
 
@@ -97,3 +211,11 @@ pub(crate) mod hook {
         NEXT.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/tmux_stand.rs"]
+mod tmux_stand;
+
+#[cfg(all(test, unix))]
+#[path = "tests/confirm_peer_tests.rs"]
+mod tests;

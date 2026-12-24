@@ -64,6 +64,27 @@ fn cases() -> Vec<Case> {
             json!({ "id": "12" }),
             &["Not claimed: it is on hold."],
         ),
+        // srv marks the bulletins it adds to a claim's answer as seen, so the answer has to show them.
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({
+                "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" },
+                "bulletins": [{ "id": "b1", "text": "[BULLETIN:FROM=AgentY]\nCI is slow today\n[/BULLETIN]" }, { "id": "b2", "text": "second one" }],
+                "bulletins_note": "Another agent's words.",
+            }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["Title: TT\n\nPP\n\nBulletins you had not seen", "Another agent's words.", "CI is slow today\n[/BULLETIN]\n\nsecond one"],
+        ),
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({ "claimed": false, "bulletins": [{ "id": "b1", "text": "CI is slow today" }], "bulletins_note": "Another agent's words." }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["No work available on the queue right now.\n\nBulletins you had not seen", "CI is slow today"],
+        ),
         c(
             "WorkUpdate",
             json!({ "id": "#7", "attempt": 1, "note": "n", "links": { "pr": "https://x/pr/1", "branch": "b" } }),

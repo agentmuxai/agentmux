@@ -184,7 +184,8 @@ function JudgeRows(): JSX.Element {
                             description={entry.description}
                             control={
                                 <TextInput
-                                    class="setting-number setting-number--wide"
+                                    // The usual text field of Settings (left-aligned, full width in a narrow row); a model server's address is the long one.
+                                    class={item.key === "supervisor:judge:local" ? "setting-text setting-text--address" : "setting-text"}
                                     aria-label={entry.label}
                                     // A placeholder of its own keeps the row's label on the left (without one the field shows the label as its ghost text).
                                     placeholder={item.placeholder}

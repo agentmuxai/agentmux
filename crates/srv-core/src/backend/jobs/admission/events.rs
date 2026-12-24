@@ -27,6 +27,7 @@ use crate::backend::jobs::{Begin, RunLedger, BY_EVENT, SOURCE_CRON, TRIGGER_EVEN
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_events::{INPUT_KEEP_MS, KEEP_MS};
 use crate::backend::storage::job_runs::{reason, state, JobRun};
+use crate::backend::storage::StoreError;
 
 impl RunLedger {
     /// The input kept for run `run_id` (what the graph reads as `{{trigger.*}}`). It stays while the run lives, so a
@@ -56,12 +57,12 @@ impl RunLedger {
     /// heard of; `Skipped` is a fire that Pause all, the rate limit, overlap policy or a cap refused (it has its row).
     /// An event that starts no run stays heard but does not count toward the rate limit.
     pub fn admit_event(&self, job: &CronJob, event_id: &str, source: &str, input: &Value) -> Admission {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         match self.store.job_event_claim(&job.id, event_id, &id, now) {
             Ok(true) => {
-                if let Err(e) = self.store.job_events_forget_before(now - KEEP_MS).and(self.store.job_event_inputs_forget_before(now - INPUT_KEEP_MS)) {
+                if let Err(e) = self.forget_old_events(now) {
                     tracing::warn!(error = %e, "jobs: couldn't forget old event ids");
                 }
             }
@@ -78,6 +79,21 @@ impl RunLedger {
             }
         }
         admission
+    }
+
+    /// Forget the ids and inputs no run needs any more. A poll job's ids are left to its own next look, except those of a
+    /// job that is gone and will not look again.
+    fn forget_old_events(&self, now: i64) -> Result<(), StoreError> {
+        let before = now - KEEP_MS;
+        self.store.job_events_forget_before(before)?;
+        self.store.job_event_inputs_forget_before(now - INPUT_KEEP_MS)?;
+        let Some(jobs) = self.jobs.get() else { return Ok(()) };
+        for job_id in self.store.job_polls_unseen_since(before)? {
+            if matches!(jobs.cron_get(&job_id), Ok(None)) {
+                self.store.job_poll_forget_before(&job_id, before)?;
+            }
+        }
+        Ok(())
     }
 
     /// What becomes of an event the job has just recorded under run id `id`.

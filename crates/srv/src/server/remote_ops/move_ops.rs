@@ -233,7 +233,9 @@ pub(super) async fn chunk(state: &AppState, caller: &RemoteCaller, params: Value
     let staging = staging(state)?;
     super::move_consent::reconcile(staging, &req.move_id, &who);
     let st = staging.put_chunk(&req.move_id, &who, req.attempt, req.index, &sealed, agentmux_common::time::now_ms()).map_err(refuse)?;
-    Ok(status_json(&st))
+    // Not which are missing: there is an answer for every chunk, each is kept for a while, and the list is as long as the
+    // archive. `agent.move.status` has it.
+    Ok(json!({ "state": st.state, "attempt": st.attempt, "total_chunks": st.total_chunks, "received": st.received }))
 }
 
 #[derive(Deserialize)]

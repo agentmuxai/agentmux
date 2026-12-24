@@ -186,6 +186,39 @@ function transcriptBlock(row: RunRow): string | null {
     return typeof transcript?.block_id === "string" && transcript.block_id ? transcript.block_id : null;
 }
 
+/** AgentMux stopped while one of the run's steps was running, and the run asks what to do with it (srv: jobs/answer.rs). */
+function waitsForAnswer(row: RunRow): boolean {
+    return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
+}
+
+/** What is known about the run, and what to do when it waits for an answer. */
+function RunFields(props: { row: RunRow }): JSX.Element {
+    const row = () => props.row;
+    const field = (label: string, value: JSX.Element) => (
+        <div class="drone-runs-detail-field">
+            <span class="drone-runs-detail-label">{label}</span>
+            <span class="drone-runs-detail-value">{value}</span>
+        </div>
+    );
+    return (
+        <>
+            <div class="drone-runs-detail-grid">
+                {field(t("drone.runs.colStartedBy"), startedBy(row()))}
+                {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
+                {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
+                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : t(waitsForAnswer(row()) ? "drone.runs.waitingForAnswer" : "drone.runs.stillRunning"))}
+                {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
+                {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
+                {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
+                {!waitsForAnswer(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
+            </div>
+            <Show when={waitsForAnswer(row())}>
+                <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
+            </Show>
+        </>
+    );
+}
+
 function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Promise<void>; close: () => void }): JSX.Element {
     const row = () => props.runs.selectedRow()!;
     const reported = () => reportedLinks(row());
@@ -193,12 +226,6 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
     const kanban = () => kanbanTaskOf(row());
     const cloudLink = () => (row().cloud_run_now_link?.startsWith("https://") ? row().cloud_run_now_link : null);
     const steps = () => Object.entries(props.runs.steps()?.block_states ?? {});
-    const field = (label: string, value: JSX.Element) => (
-        <div class="drone-runs-detail-field">
-            <span class="drone-runs-detail-label">{label}</span>
-            <span class="drone-runs-detail-value">{value}</span>
-        </div>
-    );
     return (
         <section class="drone-runs-detail" aria-label={t("drone.section.runs")}>
             <div class="drone-runs-detail-head">
@@ -214,16 +241,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                     {t("drone.runs.close")}
                 </Button>
             </div>
-            <div class="drone-runs-detail-grid">
-                {field(t("drone.runs.colStartedBy"), startedBy(row()))}
-                {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
-                {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
-                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : t("drone.runs.stillRunning"))}
-                {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
-                {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
-                {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
-                {row().summary || row().outcome ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
-            </div>
+            <RunFields row={row()} />
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
                     <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>

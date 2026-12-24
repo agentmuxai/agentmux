@@ -157,6 +157,24 @@ describe("runProviderLogin", () => {
         expect(hub.cancelCliLogin).not.toHaveBeenCalled();
     });
 
+    // A clean-up can come after a newer sign-in has started (#51161): it names its own, which the host then ignores.
+    it("names this sign-in when it starts it and in every cancel", async () => {
+        hub.runCliLogin.mockResolvedValue(null);
+
+        await runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            allowTerminalFallback: false,
+            loginId: "first",
+        });
+
+        expect(hub.runCliLogin.mock.calls[0]).toContain("first");
+        expect(hub.cancelCliLogin.mock.calls).toEqual([["first"]]);
+    });
+
     it("tier 1 points the login at the minted isolated dir, not whatever authEnv the caller originally passed", async () => {
         hub.runCliLogin.mockResolvedValue("https://claude.ai/oauth/authorize");
 
@@ -177,6 +195,7 @@ describe("runProviderLogin", () => {
             // capture_cred_baseline checks the right provider's config-dir
             // key, not a hardcoded "CLAUDE_CONFIG_DIR".
             "CLAUDE_CONFIG_DIR",
+            expect.any(String),
         );
     });
 

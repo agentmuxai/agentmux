@@ -32,6 +32,8 @@ pub struct Candidate {
 pub struct Scan {
     pub candidates: Vec<Candidate>,
     pub warnings: Vec<String>,
+    /// For a skill (by its key) whose folder has files beside its `SKILL.md`: which ones are not imported.
+    pub left_out: Vec<(String, String)>,
     /// More skills were found than [`MAX_CANDIDATES`]; the rest were left out.
     capped: bool,
 }
@@ -39,6 +41,8 @@ pub struct Scan {
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_CANDIDATES: usize = 100;
 const MAX_DEPTH: usize = 4;
+/// Folders that hold no skill, and nothing a skill's text points at.
+const SKIPPED_FOLDERS: &[&str] = &[".git", "node_modules", "target"];
 const GIT_TIMEOUT: Duration = Duration::from_secs(90);
 const URL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -126,6 +130,34 @@ fn read_candidate(file: &Path, key: &str, fallback_name: &str, warnings: &mut Ve
     Some(Candidate { key: key.to_string(), name, description, content, app: None })
 }
 
+/// Which files of the skill folder `dir` an import leaves out, in words; `None` when there are none. Only the `SKILL.md` is
+/// kept, so what its text points at (a script, a reference) would be missing. A licence is not something it points at.
+fn left_out(dir: &Path) -> Option<String> {
+    const NAMED: usize = 3;
+    let mut files = Vec::new();
+    let mut folders = vec![(dir.to_path_buf(), 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            match entry.file_type() {
+                Ok(t) if t.is_dir() && depth < MAX_DEPTH && !SKIPPED_FOLDERS.contains(&name.as_str()) => folders.push((entry.path(), depth + 1)),
+                Ok(t) if t.is_dir() => {}
+                _ if depth == 0 && (name == "SKILL.md" || name.to_ascii_uppercase().starts_with("LICENSE")) => {}
+                _ => files.extend(entry.path().strip_prefix(dir).map(|p| p.to_string_lossy().replace('\\', "/"))),
+            }
+        }
+    }
+    files.sort();
+    let more = match files.len() {
+        0 => return None,
+        n if n > NAMED => format!(" and {} more", n - NAMED),
+        _ => String::new(),
+    };
+    files.truncate(NAMED);
+    Some(format!("only SKILL.md is imported; left out: {}{more}", files.join(", ")))
+}
+
 /// Every `SKILL.md` under `root` (a skill folder, a pack of them, or one markdown file). A folder
 /// with its own `SKILL.md` is one skill and is not searched further. Symlinks are not followed.
 pub fn scan_dir(root: &Path) -> Result<Scan, String> {
@@ -182,7 +214,11 @@ fn walk(root: &Path, dir: &Path, dir_name: &str, depth: usize, scan: &mut Scan) 
             }
             return;
         }
-        scan.candidates.extend(read_candidate(&skill_md, &key, dir_name, &mut scan.warnings));
+        let read = read_candidate(&skill_md, &key, dir_name, &mut scan.warnings);
+        if let Some(c) = &read {
+            scan.left_out.extend(left_out(dir).map(|files| (key, format!("{}: {files}", c.name))));
+        }
+        scan.candidates.extend(read);
         return;
     }
     if depth >= MAX_DEPTH {
@@ -193,7 +229,7 @@ fn walk(root: &Path, dir: &Path, dir_name: &str, depth: usize, scan: &mut Scan) 
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .map(|e| e.path())
-        .filter(|p| !matches!(p.file_name().and_then(|n| n.to_str()), Some(".git" | "node_modules" | "target")))
+        .filter(|p| !matches!(p.file_name().and_then(|n| n.to_str()), Some(name) if SKIPPED_FOLDERS.contains(&name)))
         .collect();
     dirs.sort();
     for sub in dirs {
@@ -320,7 +356,7 @@ pub async fn fetch_url(raw: &str) -> Result<Scan, String> {
     let stem = last.strip_suffix(".md").unwrap_or(last);
     let fallback = if stem.eq_ignore_ascii_case("skill") && segments.len() >= 2 { segments[segments.len() - 2] } else { stem };
     let (name, description, content) = parse_skill_md(&text, fallback);
-    Ok(Scan { candidates: vec![Candidate { key: String::new(), name, description, content, app: None }], warnings: vec![], capped: false })
+    Ok(Scan { candidates: vec![Candidate { key: String::new(), name, description, content, app: None }], warnings: vec![], left_out: vec![], capped: false })
 }
 
 fn valid_git_ref(r: &str) -> bool {

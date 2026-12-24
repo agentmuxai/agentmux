@@ -17,6 +17,10 @@ import { nodeSummary } from "./drone-view";
 const node = (data: Record<string, unknown>): FlowNode => ({ id: "n1", position: { x: 0, y: 0 }, data }) as FlowNode;
 
 describe("nodeSummary", () => {
+    it("shows an Agent step's task and names no agent, since the step runs none", () => {
+        expect(nodeSummary(node({ kind: "agent", task: "Check the build", agent_ref: { instanceName: "Nia" } }))).toBe("Check the build");
+    });
+
     it("names the Memory entry an App query reads, or says there is none", () => {
         expect(nodeSummary(node({ kind: "app_query", query: "memory", entry: "Release rules" }))).toBe("memory Release rules");
         expect(nodeSummary(node({ kind: "app_query", query: "memory" }))).toBe("memory <no entry>");

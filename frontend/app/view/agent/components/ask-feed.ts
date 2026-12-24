@@ -3,7 +3,7 @@
 
 /**
  * An "ask feed": srv keeps a list of things agents ask the person, and each one is a card in the asking agent's
- * pane for as long as srv's list has it. The folder-overlap asks and the pin asks are two of these; what differs
+ * pane for as long as srv's list has it. The folder-overlap asks and the service asks are two of these; what differs
  * between them is the event, the fetch, what makes two asks the same one, and the card.
  */
 

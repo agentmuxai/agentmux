@@ -16,26 +16,47 @@ import { t } from "@/app/i18n/i18n";
 
 import { secondsLeft, tierOf } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
-import type { KanbanBoardInfo } from "./kanban-types";
+import type { KanbanAgent, KanbanBoardInfo } from "./kanban-types";
+
+/** An agent a board can be limited to: what the list stores for it, what it reads as, and its name while it runs. */
+export interface AgentChoice {
+    value: string;
+    label: string;
+    name?: string;
+}
+
+/** Whether a board's entry is this agent: its stored value, or (saved before uids were) its name in any case. */
+const isEntryOf = (c: AgentChoice, entry: string): boolean =>
+    entry === c.value || entry.toLowerCase() === c.name?.toLowerCase();
 
 /** The agents a board can be limited to: those running now, and any the board already names. */
-export function agentChoices(running: readonly string[], named: readonly string[]): string[] {
-    return [...new Set([...running, ...named])].sort((a, b) => a.localeCompare(b));
+export function agentChoices(
+    running: readonly Pick<KanbanAgent, "name" | "uid" | "display">[],
+    named: readonly string[],
+    names: Readonly<Record<string, string>> = {}
+): AgentChoice[] {
+    const choices: AgentChoice[] = running.map((a) => ({ value: a.uid || a.name, label: a.display || a.name, name: a.name }));
+    for (const entry of named) {
+        if (!choices.some((c) => isEntryOf(c, entry))) choices.push({ value: entry, label: names[entry] ?? entry });
+    }
+    return choices.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** The menu that limits a board to some agents: "All agents", or a tick on each that sees it. */
-export function agentEntries(choices: readonly string[], seen: readonly string[], onChange: (agents: string[]) => void): MenuEntry[] {
-    const toggle = (name: string) => onChange(seen.includes(name) ? seen.filter((n) => n !== name) : [...seen, name]);
+export function agentEntries(choices: readonly AgentChoice[], seen: readonly string[], onChange: (agents: string[]) => void): MenuEntry[] {
+    const ticked = (c: AgentChoice) => seen.some((entry) => isEntryOf(c, entry));
+    const toggle = (c: AgentChoice) => onChange(ticked(c) ? seen.filter((entry) => !isEntryOf(c, entry)) : [...seen, c.value]);
     return [
         { label: t("kanbanBoard.boards.allAgents"), type: "radio", checked: seen.length === 0, onSelect: () => onChange([]) },
         { label: "", divider: true },
-        ...choices.map((name) => ({ label: name, type: "checkbox" as const, checked: seen.includes(name), onSelect: () => toggle(name) })),
+        ...choices.map((c) => ({ label: c.label, type: "checkbox" as const, checked: ticked(c), onSelect: () => toggle(c) })),
     ];
 }
 
-function agentsWords(seen: readonly string[]): string {
+function agentsWords(choices: readonly AgentChoice[], seen: readonly string[]): string {
     if (seen.length === 0) return t("kanbanBoard.boards.allAgents");
-    return seen.length <= 2 ? seen.join(", ") : t("kanbanBoard.boards.nAgents", { n: seen.length });
+    if (seen.length > 2) return t("kanbanBoard.boards.nAgents", { n: seen.length });
+    return seen.map((entry) => choices.find((c) => isEntryOf(c, entry))?.label ?? entry).join(", ");
 }
 
 function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: number }): JSX.Element {
@@ -51,7 +72,7 @@ function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: numbe
         if (next !== b.name) void act("board_edit", { name: next });
     };
     const left = () => secondsLeft(b.pending_delete_at, props.now);
-    const choices = () => agentChoices(s.agents().map((a) => a.name), b.agents);
+    const choices = () => agentChoices(s.agents(), b.agents, b.agent_names);
     return (
         <li class="kanban-boards__row" data-testid={`kanban-boards-row-${b.slug}`}>
             <div class="kanban-boards__main">
@@ -77,7 +98,7 @@ function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: numbe
             <div class="kanban-boards__actions">
                 <MenuTrigger items={agentEntries(choices(), b.agents, (agents) => void act("board_edit", { agents }))} aria-label={t("kanbanBoard.boards.agentsSee", { name: b.name })}>
                     <Button density="compact" tone="quiet" icon="user-group" {...tip(t("kanbanBoard.boards.whichAgents"))}>
-                        {agentsWords(b.agents)}
+                        {agentsWords(choices(), b.agents)}
                     </Button>
                 </MenuTrigger>
                 <Show when={!b.default && !b.archived}>

@@ -12,15 +12,16 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import type { EditorViewModel } from "./editor-model";
 import { isDroppedPath } from "./viewers/viewer-tabs";
+import { hostLacks } from "@/util/host-caps";
 
 /**
- * The menu row, or none. An Untitled tab has no file on disk yet, and a dropped file has no path on disk, so
- * neither gets a row. A tab on an SSH host gets the row disabled and says why: the file is not on this
+ * The menu row, or none. An Untitled tab has no file on disk yet, a dropped file has no path on disk, and AgentMux Web
+ * has no file manager to show one in, so none of them gets a row. A tab on an SSH host gets the row disabled and says why: the file is not on this
  * computer, and a row that vanished would leave the person wondering where it went.
  */
 export function revealMenuItems(model: Pick<EditorViewModel, "connection" | "revealInExplorer">, tab: DocTab<EditorBuffer>): ContextMenuItem[] {
     const { filePath, isScratch } = tab.payload;
-    if (isScratch || !filePath || isDroppedPath(filePath)) return [];
+    if (isScratch || !filePath || isDroppedPath(filePath) || hostLacks("nativeDialogs")) return [];
     const host = model.connection();
     return [
         {

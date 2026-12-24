@@ -18,7 +18,7 @@
 
 use crate::backend::storage::store::{IdentityAccount, SecretRef};
 use crate::identity::account_merge::{plan, Merge};
-use crate::identity::account_email::identity_key_from_oauth_dir;
+use crate::identity::account_email::merge_key_from_oauth_dir;
 use crate::server::AppState;
 
 use super::key_account::is_link_of;
@@ -36,7 +36,7 @@ pub(super) fn is_actor(actor: &str) -> bool {
 
 fn key_of(a: &IdentityAccount) -> Option<String> {
     match &a.secret_ref {
-        SecretRef::OAuthConfigDir { dir } => identity_key_from_oauth_dir(&a.provider, dir),
+        SecretRef::OAuthConfigDir { dir } => merge_key_from_oauth_dir(&canonical(&a.provider), dir),
         _ => None,
     }
 }

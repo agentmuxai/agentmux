@@ -69,7 +69,7 @@ describe("the Supervisor section", () => {
             const { container, unmount } = render(() => <SupervisorSection />);
             const text = container.querySelector("#setting-supervisor\\.enabled")!.textContent!;
             expect(text).toContain("keep agents going when a turn ends");
-            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in the Swarm");
+            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in Fleet");
             unmount();
         }
     });
@@ -120,6 +120,19 @@ describe("the Supervisor section", () => {
             "supervisor:notify:failed",
             "supervisor:notify:done",
         ]);
+    });
+
+    it("the judge's text fields are the usual wide text field, and the address of a model server a wider one", () => {
+        const { container } = render(() => <SupervisorSection />);
+        const field = (id: string) => container.querySelector<HTMLInputElement>(`#setting-supervisor\\.${id} input`)!;
+        for (const id of ["judge_route", "judge_model"]) {
+            expect(field(id).classList.contains("setting-text")).toBe(true);
+            expect(field(id).classList.contains("setting-text--address")).toBe(false);
+            expect(field(id).classList.contains("setting-number")).toBe(false);
+        }
+        expect(field("judge_local").classList.contains("setting-text")).toBe(true);
+        expect(field("judge_local").classList.contains("setting-text--address")).toBe(true);
+        expect(field("judge_local").placeholder).toBe("http://127.0.0.1:11434");
     });
 
     it("the judge's choice and text write their keys, an empty text clears it, and the workers' default is on until turned off", () => {

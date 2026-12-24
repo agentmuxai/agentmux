@@ -33,6 +33,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/bus/broadcast", "Message.broadcast"),
     ("POST", "/api/v1/bulletin", "Message.bulletin"),
     ("POST", "/api/v1/quota-mode", "Message.quota_mode"),
+    ("POST", "/api/v1/agent/message-cancel", "Message.cancel"),
     ("POST", "/api/v1/attachments/upload", "Message.files"),
     ("POST", "/agentmux/reactive/waiting/confirm", "Message.confirm"),
     ("POST", "/api/v1/agent/globalmemory/write", "Memory.write"),
@@ -85,6 +86,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/assistants/scopes", "Assistants.scopes"),
     ("POST", "/api/v1/assistants/ask_scopes", "Assistants.ask_scopes"),
     ("POST", "/api/v1/assistants/leader", "Assistants.leader"),
+    ("POST", "/api/v1/assistants/answer_here", "Assistants.answer_here"),
     ("POST", "/api/v1/drone/run", "Drone.run"),
     ("POST", "/api/v1/drone/create", "Drone.create"),
     ("POST", "/api/v1/drone/update", "Drone.update"),
@@ -197,21 +199,25 @@ pub fn harness_matcher() -> String {
 
 /// The `PreToolUse` hook entry of an agent's settings for those tools: it asks srv whether this agent may make the call now. Written while
 /// the gate is on `enforce`, it says so in its own command (`--enforcing`), so a hook that gets no answer refuses the call without
-/// relying on a file the agent's own tools could have deleted.
+/// relying on a file the agent's own tools could have deleted. It then also refuses the call when the hook itself fails: it cannot start,
+/// times out or ends with an unexpected code (`onFailure`; Claude Code 2.1.295 and later, an older one ignores the field).
 pub fn hook_entry() -> serde_json::Value {
     hook_entry_for(super::turn_gate::enforcing())
 }
 
 pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
-    serde_json::json!({
-        "matcher": harness_matcher(),
-        "hooks": [{ "type": "command", "command": if enforcing { "agentmux-bashwrap gate --enforcing" } else { "agentmux-bashwrap gate" } }]
-    })
+    let mut hook = serde_json::json!({ "type": "command", "command": "agentmux-bashwrap gate" });
+    if enforcing {
+        hook["command"] = "agentmux-bashwrap gate --enforcing".into();
+        hook["onFailure"] = "block".into();
+    }
+    serde_json::json!({ "matcher": harness_matcher(), "hooks": [hook] })
 }
 
 /// A Claude turn in a container is given the gate's hook on its own command line while the gate is on `enforce`: the container's
 /// `.claude/settings.json` is written once, when the agent opens, and the agent can edit it in an unmarked turn, so the file alone
 /// does not keep the hook there for the marked one. Claude runs a hook that two sources name once, so the file's entry is not doubled.
+/// The command line also says hooks are on, which a settings file cannot then undo.
 /// A turn that already names `--settings` is left as it is.
 pub fn with_hook_flag(meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
     with_hook_flag_if(super::turn_gate::enforcing(), meta, args)
@@ -226,7 +232,8 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, m
         return args;
     }
     args.push("--settings".to_string());
-    args.push(serde_json::json!({ "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
+    // Its own files may turn every hook off; what the command line says is read above them.
+    args.push(serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
     args
 }
 
@@ -244,7 +251,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Identity", &["aws_grant", "switch", "signin"]),
     ("Skills", &["upsert", "delete", "bind", "unbind"]),
     ("Agents", &["delete", "set_seat", "env_set", "update", "update_container", "set_container_limits", "rotate_token", "migrate_ids", "stop", "spawn", "create", "import", "bring_back", "move", "ask_go_ahead", "ask_pin_change", "retire", "retire_keep", "retire_now", "retire_restore"]),
-    ("Message", &["send", "broadcast", "bulletin", "quota_mode", "confirm"]),
+    ("Message", &["send", "broadcast", "bulletin", "quota_mode", "confirm", "cancel"]),
     ("App", &["upgrade", "history_reclaim"]),
     ("Desktop", &["request", "click", "type", "key", "drag"]),
     ("Sensitive", &["approve"]),
@@ -253,7 +260,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Google", &["connect", "grant", "ungrant", "disconnect"]),
     ("MoveIn", &["run", "undo"]),
     ("Supervisor", &["set_mode", "mute", "limits"]),
-    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes", "leader"]),
+    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes", "leader", "answer_here"]),
     ("Gmail", &["send_draft", "trash_thread"]),
 ];
 
@@ -266,7 +273,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("UI", &["screenshot", "query", "click", "shortcuts", "command", "keys", "bind", "reset", "windows", "window", "record"]),
     ("Schedule", &["list", "history", "report"]),
     ("Tasks", &["enqueue", "claim", "heartbeat", "complete", "release", "list", "get", "tokens", "update", "ask", "submit", "hold", "unhold", "boards", "board_create", "board_archive", "board_unarchive", "board_default", "board_cancel_delete"]),
-    ("Memory", &["list", "read", "reach", "history", "diff"]),
+    ("Memory", &["list", "read", "reach", "history", "history_search", "diff"]),
     ("Pane", &["whoami", "layout", "open", "new_tab", "activate_tab", "focus_window", "rename", "resize", "move", "place", "dock", "float", "pin", "unpin"]),
     ("Stop", &["self"]),
     ("Widget", &["list", "open"]),

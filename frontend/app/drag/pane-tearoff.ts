@@ -29,6 +29,12 @@ export interface PaneTearOff {
     members: string[];
 }
 
+/** What the host's drag session carries for a dragged pane: the visible block, and every tab's block when
+ *  there is more than one, so the window it is dropped on moves the whole pane. */
+export function paneDragPayload(pane: PaneTearOff): { blockId: string; members?: string[] } {
+    return pane.members.length > 1 ? { blockId: pane.blockId, members: pane.members } : { blockId: pane.blockId };
+}
+
 /** The tear-off a `"tile"` drag of `node` stands for, or null when the node
  *  holds no block. */
 export function paneTearOffOf(node: LayoutNode | undefined): PaneTearOff | null {

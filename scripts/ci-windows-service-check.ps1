@@ -15,7 +15,8 @@
     4. `service update` from the same package changes nothing and says why;
     5. `agentmux uninstall` refuses while the service is installed;
     6. stop ends the server, start brings it back;
-    7. uninstall --purge removes the service, its data and the Event Log source.
+    7. uninstall --purge removes the service and the Event Log source and names a file another program holds; run again,
+       with the service already gone, it deletes the data that was left.
   It never uses the real mouse or keyboard. Run: pwsh scripts/ci-windows-service-check.ps1 -Package <folder>
 #>
 param(
@@ -149,11 +150,26 @@ try {
 } finally {
   if ($failures.Count -gt 0) { Show-Evidence }
   if ($installed) {
-    Write-Host "== uninstall --purge =="
+    Write-Host "== uninstall --purge, with a file of the data folder held =="
+    # A file another program holds: the service goes, the purge names the file, and running it again finishes.
+    $held = $null
+    takeown /F $dataRoot 2>&1 | Out-Null
+    icacls $dataRoot /grant '*S-1-5-32-544:(F)' 2>&1 | Out-Null
+    try { $held = [System.IO.File]::Open((Join-Path $dataRoot 'held-by-the-test.txt'), 'Create', 'ReadWrite', 'None') } catch { Write-Host "(could not hold a file: $_)" }
+    Check ($null -ne $held) "the test holds a file in the data folder"
     $r = Run @('service', 'uninstall', '--purge', '--yes')
     Start-Sleep -Seconds 2
     Check ($null -eq (Get-Service -Name $name -ErrorAction SilentlyContinue)) "the service is gone"
+    if ($held) {
+      Check ($r.Code -ne 0 -and $r.Out -match 'held-by-the-test') "the purge fails and names the held file"
+      $held.Close()
+    }
+    Write-Host "== uninstall --purge again, with no service =="
+    $r = Run @('service', 'uninstall', '--purge', '--yes')
+    Check ($r.Code -eq 0) "the second purge exits 0 (it exited $($r.Code))"
     Check (-not (Test-Path -LiteralPath $dataRoot)) "its data folder is gone"
+    $r = Run @('service', 'uninstall', '--purge', '--yes')
+    Check ($r.Code -eq 0 -and $r.Out -match 'no data to delete') "with nothing left, purge says so and exits 0"
     if ($otherServices.Count -eq 0) {
       Check (-not (Test-Path -LiteralPath $sourceKey)) "the Event Log source is gone with the last service"
     } else {

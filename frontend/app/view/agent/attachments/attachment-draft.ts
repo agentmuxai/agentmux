@@ -43,6 +43,7 @@ import { attachmentNoun, fileKind } from "./file-kind";
 import { readSession, writeSession } from "../reload-persistence";
 
 const STORED_KEY = "agentmux:attachment-draft:";
+const ASIDE_KEY = "agentmux:attachment-aside:";
 
 /** Fallback limits until the backend reports its own (settings-driven) ones. */
 const DEFAULT_MAX_FILES = 128;
@@ -135,6 +136,9 @@ export class AttachmentDraft {
     private readonly uploads = new Map<string, XMLHttpRequest>();
     private pendingUploads: { key: string; file: File; name: string; limit: number }[] = [];
     private readonly cappedInFlight = new Set<string>();
+    /** Files being looked up to put back in the tray, and how often the pane has changed agents. */
+    private restoring: AttachmentRef[] = [];
+    private handOvers = 0;
 
     constructor(blockId: string) {
         this.blockId = blockId;
@@ -397,10 +401,30 @@ export class AttachmentDraft {
         this.setItems((prev) => prev.filter((i) => i.status !== "processing"));
     }
 
+    /** Another agent took the pane: set the ready files aside for `from` and bring back any set aside for `to`.
+     *  Uploads still running stop. */
+    handOver(from: string, to: string): void {
+        // Files still on their way back belong to `from` as much as the ones already in the tray.
+        const away = [...this.refs(), ...this.restoring];
+        this.restoring = [];
+        this.handOvers++;
+        writeSession(`${ASIDE_KEY}${this.blockId}:${from}`, away.length > 0 ? away : undefined);
+        this.removeAll();
+        const key = `${ASIDE_KEY}${this.blockId}:${to}`;
+        const mine = readSession<AttachmentRef[]>(key);
+        writeSession(key, undefined);
+        if (Array.isArray(mine)) void this.restoreRefs(mine);
+    }
+
     /** Put a recalled (un-queued) message's attachments back in the tray. */
     async restoreRefs(refs: AttachmentRef[]): Promise<void> {
         if (refs.length === 0) return;
+        const asked = this.handOvers;
+        this.restoring = [...this.restoring, ...refs];
         const res = await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) }).catch(() => null);
+        // Another agent took the pane meanwhile: `handOver` has set these aside for the one they belong to.
+        if (asked !== this.handOvers) return;
+        this.restoring = this.restoring.filter((r) => !refs.includes(r));
         const byId = new Map<string, AttachmentInfo>((res?.items ?? []).map((i) => [i.id, i] as const));
         this.setItems((prev) => [
             ...prev,

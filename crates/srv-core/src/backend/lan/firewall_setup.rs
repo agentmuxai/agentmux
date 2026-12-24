@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
+use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
@@ -18,6 +18,28 @@ use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 /// The call's timeout in the window's stub (`lan:firewall:setup` in `generated-manifest.json`, 330 seconds) is longer than
 /// this, so the answer is never cut off by the default five seconds.
 const HELPER_WAIT: Duration = Duration::from_secs(300);
+
+/// The ports the setup must name besides the range, set once by a server that listens outside it (AgentMux Headless).
+static SERVER_PORTS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+/// Say which ports this server serves on, so that the setup it runs, and the step it names, open them.
+pub fn set_server_ports(ports: &[u16]) {
+    let _ = SERVER_PORTS.set(outside_the_range(ports));
+}
+
+fn outside_the_range(ports: &[u16]) -> Vec<u16> {
+    ports.iter().copied().filter(|p| !super::ports::LAN_PORT_RANGE.contains(p)).collect()
+}
+
+/// The setup's arguments for this server's ports; none when the range already holds them.
+pub(crate) fn port_args(ports: &[u16]) -> Vec<String> {
+    let list = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    if list.is_empty() { Vec::new() } else { vec![TCP_PORTS_FLAG.to_string(), list] }
+}
+
+pub(crate) fn server_ports() -> &'static [u16] {
+    SERVER_PORTS.get().map_or(&[], Vec::as_slice)
+}
 
 /// The helper that goes with the program at `srv_exe`, if its folder has one: the launcher above the desktop install's
 /// `runtime` folder (or, in a `setup.exe` install with one folder per version, above `runtime\<version>`), else the
@@ -88,6 +110,7 @@ fn run_helper(helper: &Path) -> LanFirewallSetupResult {
     let spawned = std::process::Command::new(helper)
         .no_window()
         .arg(CONFIGURE_FLAG)
+        .args(port_args(server_ports()))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())

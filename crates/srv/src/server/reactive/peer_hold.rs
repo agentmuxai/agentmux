@@ -64,6 +64,20 @@ async fn relay_has_it(state: &AppState, source: Option<&str>, name: &str) -> boo
     absent_route_for(&answer) == AbsentRoute::Relay
 }
 
+/// Whether the hold for a peer that is down is tried at all. Not for a copy that went to a peer which answered its polls but not the
+/// message ([`hold_for_silent_peer`] had its turn): a poll that has gone stale since is no proof that nothing reached it, so the down
+/// branch must not tell its sender "not sent", or send a second relay copy.
+pub(super) fn down_hold_may_follow(candidate_seen: bool, silent_peer: bool) -> bool {
+    !candidate_seen && !silent_peer
+}
+
+/// Whether the hold for an agent defined here that is not running is tried. Not after a candidate that answered inconclusively, and not
+/// for a message that asks for a sensitive action once a LAN peer was sent it without answering: that hold would refuse it ("send it
+/// again", the person's words are not kept), though the peer may have taken it. The caller's own answer stands then.
+pub(super) fn local_hold_may_follow(candidate_seen: bool, silent_peer: bool, req: &InjectionRequest) -> bool {
+    !candidate_seen && !(silent_peer && crate::server::jekt_terms::refuse_hold_of_action(req).is_some())
+}
+
 /// Hold `req` for an agent of a LAN peer that is down. `None` leaves it to the relay and the other
 /// holds: the hold does not apply to this sender, the agent is not a known peer's, its machine is
 /// answering, it is defined here, or the relay has it.
@@ -74,7 +88,7 @@ pub(super) async fn hold_for_down_peer(
     resp: &InjectionResponse,
     caller_uid: &str,
 ) -> Option<serde_json::Value> {
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
@@ -92,7 +106,7 @@ pub(super) async fn hold_for_silent_peer(
     resp: &InjectionResponse,
     caller_uid: &str,
 ) -> Option<serde_json::Value> {
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
@@ -113,10 +127,7 @@ fn with_held_copy(mut queued: serde_json::Value, host: &str) -> serde_json::Valu
 /// does not always know where the agent runs (its lease may be missing though the machine is up on the cloud), and a hold alone left
 /// such an agent dark for hours. `None` when the relay did not take it (not signed in, a limit, or it said no).
 async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
-    match super::cloud_relay_verdict(state, req, caller_uid).await {
-        super::CloudVerdict::Accepted(queued) => Some(queued),
-        super::CloudVerdict::Limited(_) | super::CloudVerdict::Refused(_) | super::CloudVerdict::Skipped => None,
-    }
+    try_cloud_relay(state, req, caller_uid).await
 }
 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. `down`: the peer did not answer at all, so nothing reached it;
@@ -254,10 +265,60 @@ async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String
 async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
     let mut req = request_for(row);
     req.message = late_message(row, agentmux_common::time::now_ms());
-    match try_cloud_relay(state, &req, &row.audit_source_uid).await {
-        Some(_) => Sent::Gone,
-        None => Sent::Later,
+    match super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await {
+        super::CloudVerdict::Accepted(_) => Sent::Gone,
+        // The relay holds the copy sent at once under this message's id: what became of that one decides.
+        super::CloudVerdict::KeyUsed => match first_copy(row, req.request_id.as_deref().unwrap_or_default()).await {
+            UsedKey::Gone => Sent::Gone,
+            UsedKey::Later => Sent::Later,
+            UsedKey::SendAnew => {
+                req.request_id = Some(format!("{}-again", row.request_id));
+                match super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await {
+                    // Already held under the new id too: an earlier pass got it there.
+                    super::CloudVerdict::Accepted(_) | super::CloudVerdict::KeyUsed => Sent::Gone,
+                    _ => Sent::Later,
+                }
+            }
+        },
+        _ => Sent::Later,
     }
+}
+
+/// What a held message does when the relay already holds a copy of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsedKey {
+    /// The copy reached its target: the held row goes.
+    Gone,
+    /// The copy may still be picked up: the row stays.
+    Later,
+    /// The copy will not be: the row goes out as a message of its own.
+    SendAnew,
+}
+
+/// `receipted`: a receipt says the target has it. `watched`: the relay watch's word on the copy (`sent` while its window runs,
+/// `gave up` after), when it still watches it. `delivered`: whether the relay says it was picked up, `None` when it can't be asked.
+fn after_used_key(receipted: bool, watched: Option<&str>, delivered: Option<bool>) -> UsedKey {
+    if receipted || delivered == Some(true) {
+        return UsedKey::Gone;
+    }
+    match watched {
+        Some("sent") => UsedKey::Later,
+        Some(_) if delivered.is_none() => UsedKey::Later,
+        _ => UsedKey::SendAnew,
+    }
+}
+
+/// [`after_used_key`] with what this machine knows of the copy of `msg` that row's sender put on the relay.
+async fn first_copy(row: &HeldJekt, msg: &str) -> UsedKey {
+    use crate::backend::jekt_receipts::{self, State};
+    let receipted = jekt_receipts::state_of(msg).is_some_and(|kept| matches!(kept.state, State::Delivered | State::Accepted));
+    let watched = crate::muxbus::relay_watch::receipt_of(&row.source_agent, msg);
+    let delivered = match &watched {
+        Some(copy) if copy.picked_up => Some(true),
+        Some(copy) => crate::server::jekt_receipt_out::delivered_at_relay(row.source_agent.clone(), copy.injection_id.clone()).await,
+        None => None,
+    };
+    after_used_key(receipted, watched.as_ref().map(|copy| copy.state), delivered)
 }
 
 async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
@@ -317,12 +378,16 @@ pub(crate) async fn replay_pass(state: &AppState) {
         let Some(first) = rows.first() else { continue };
         let name = key.trim_start_matches(PEER_KEY_PREFIX);
         // Asked for as the sender wrote it, as the live path does.
-        let lan = state.lan_discovery.find_agent(&first.target_agent, &state.http_client).await;
+        let lan = state.lan_discovery.find_agent(&first.target_agent, &state.local_http_client).await;
         if lan.is_none() && !relay_has_it(state, Some(&first.source_agent), name).await {
             continue;
         }
         sent_to += 1;
         for row in &rows {
+            // Its files may still be only in an older version's store: it waits, and so does what is behind it.
+            if !row.files_json.is_empty() && crate::backend::old_versions_service::attachments_pending() {
+                break;
+            }
             let sent = send_row(state, row, &lan).await;
             settle(state, row, sent).await;
             if sent == Sent::Later {

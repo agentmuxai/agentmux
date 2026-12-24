@@ -17,7 +17,7 @@ can read the board only as a pile of tasks, and nobody is told the feature exist
    that did it.
 3. **Factory templates by type**, so a person or an agent starts from a known shape instead of a blank board.
 4. **A first-run offer**: a new user is told, inside the app and without a modal, that they can set up a factory,
-   and shown the types. One click picks a type; an agent then sets it up and explains what it made.
+   and shown the types. A click shows a type; the person creates it, and starts it with Run.
 
 Constraints that shape everything below:
 
@@ -295,21 +295,25 @@ purpose line of each template of §4. Two links: "What's a factory?" (opens the 
 
 **Rules:**
 
-- **One click picks a type.** The click is the person's approval of that template. It sends the template id to the
-  person's lead agent (the agent in the pane, or the default agent; if none is running, the card says so and its
-  button starts the default one) with a short, fixed brief: create a factory from this template with
-  `Factory create`, staff it with `staff: create`, then explain in this pane what was made, what each stage and gate
-  means, and how to undo it. The agent does the work; the pane shows the ledger as it appears (§3.4).
+- **A click looks, it does not choose.** A click on a template shows it in the same panel: what making it does, and
+  its name. Nothing is sent or made. "Create this factory" in that view makes the board, its stages and its checkpoints,
+  with no agent, and starts nothing. A Drone is made from a template the same way.
+- **Work starts at Run.** A made factory does nothing by itself. Its "▶ Run" opens a panel that names the agent to be
+  asked (the person's lead when it is free, otherwise their pick; never one in the middle of a turn), what it is asked
+  to make and start, that running agents uses the accounts' quota, and that it can be undone. Run in that panel is the
+  person's approval. It does not count on the card for making an agent: a saved "always allow" or a setting skips it.
+  The request is a short, fixed brief with the template id and the board's slug.
 - **Once, and dismissable.** State is `factory:offer` in settings: `unseen`, `dismissed` (with the release it was
   dismissed at), `chosen` or `done`. It shows only when `unseen`. "Not now" sets `dismissed` and it never returns
-  by itself; a later release does not re-show it. Existing users with several boards and tasks see it once, as a
+  by itself; a later release does not re-show it. Creating a factory in the app (from the card, the Factory pane or its
+  template panel) sets `chosen`, so the new factory's board does not open under the card. Existing users with several boards and tasks see it once, as a
   card, not a startup interruption.
 - **Never in the way:** not a toast on every start, not a modal, not above a pane the person is typing in. It sits at
   the top of the Kanban or the new-tab surface.
 - **Always reachable afterwards:** the Factory pane's empty state shows the same types; the command palette has
   "Set up a factory"; and an agent can offer it by calling `Factory templates`.
-- **No agent present:** a user with no agent yet is first walked through creating one (the existing flow); the
-  offer waits, still `unseen`.
+- **No agent present:** a user with no agent yet can look at templates and make a factory; Run says that no agent is
+  free.
 
 ## 6. Open questions for the operator, each with a recommended answer
 
@@ -323,9 +327,10 @@ Defaults below stand unless the operator says otherwise.
 3. **Who may operate a line?** *Recommend:* every agent that can see the board may read, mark agent gates, set
    limits, hold and release a stage and `assign_next`; every action is recorded and undoable from the ledger. No
    "operator only" checks; the one boundary is that a `person` gate is attested only by `quote_of` (§2.3).
-4. **Should creating a factory ask the person first?** *Recommend:* no confirmation for the board and its stage
-   set (reversible, free); the existing countdown card for creating agents (it costs money); the first-run click is
-   the approval of a template; undo is one press in the ledger.
+4. **Should creating a factory ask the person first?** *Decided:* yes. Making one takes a second, named button after
+   looking at the template, and asking an agent to staff and start it takes Run and its own confirm. The card for
+   making an agent is not counted on, since a saved "always allow" or a setting skips it. Undo is one press in the
+   ledger.
 5. **Which templates ship in the first build (§4)?** *Recommend:* Software, Research and reports, Docs and content,
    Support and triage, Personal knowledge and Blank; Legacy porting listed as a preview with staffing off.
 6. **Template format (§4.1).** *Recommend:* an Open Factory Spec tree with `x-agentmux` keys, built-ins embedded,

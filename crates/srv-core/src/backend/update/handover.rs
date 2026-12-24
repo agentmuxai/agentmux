@@ -226,6 +226,26 @@ fn detach(cmd: &mut std::process::Command) {
 #[cfg(not(any(unix, windows)))]
 fn detach(_cmd: &mut std::process::Command) {}
 
+/// Start `agentmux restart` as a process of its own, outside every pane's: those end with this server, so a restart run
+/// in one would stop it and never start it.
+pub fn start_restart_outside() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?.with_file_name(program_name());
+    if !exe.is_file() {
+        return Err(format!("{} is not there", exe.display()));
+    }
+    let channel = std::env::var("AGENTMUX_CHANNEL").ok().filter(|c| !c.is_empty()).ok_or("this server's channel isn't known")?;
+    let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--channel").arg(channel);
+    if let Some(home) = home {
+        cmd.arg("--home").arg(home);
+    }
+    cmd.arg("restart").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+    detach(&mut cmd);
+    cmd.spawn().map(|_| ()).map_err(|e| format!("cannot start the restart: {e}"))
+}
+
 // --- After an upgrade that did not finish ------------------------------------------------------------------------
 
 /// What `recover` found.

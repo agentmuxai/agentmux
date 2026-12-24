@@ -13,7 +13,8 @@
 //!
 //! The same key already on the login is "already there" and changes nothing; the same key on another login is reported as a
 //! duplicate and added only when the caller says so; a different key replaces the one there (which is kept 7 days, as a
-//! replaced password is). A login the person flagged `person-only` or `master` takes no key from an agent. A site no login the
+//! replaced password is). One file gives a login one key: another of its accounts that fits the same login is left not placed.
+//! The file may go only when every code in it is saved. A login the person flagged `person-only` or `master` takes no key from an agent. A site no login the
 //! agent may use already has goes to the super agent as a sensitive request (`vault_place_add`), as for every login's first site.
 
 use std::collections::HashMap;
@@ -44,7 +45,8 @@ struct Waiting {
     link: Zeroizing<String>,
 }
 
-type Batch = (i64, String, Vec<Waiting>);
+/// Until when, whose, the accounts, and the logins their file has given a key already.
+type Batch = (i64, String, Vec<Waiting>, Vec<String>);
 
 static PENDING: LazyLock<Mutex<HashMap<String, Batch>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -142,10 +144,20 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Whether the file may be deleted: every account is in, was already there, or is skipped for its own reason. A refused,
-    /// duplicate or not placed account still needs the file (a token is memory only and runs out).
+    /// Whether the file may be deleted: every code in it is saved. A skipped, refused, duplicate or not placed account is
+    /// still only in the file (a token is memory only and runs out).
     pub fn file_is_spent(&self) -> bool {
-        self.items.iter().all(|i| matches!(i.outcome, "added" | "replaced" | "already there" | "skipped"))
+        self.items.iter().all(|i| matches!(i.outcome, "added" | "replaced" | "already there"))
+    }
+
+    /// The accounts that were not saved and that no token holds, each by name with why.
+    pub fn not_saved(&self) -> Vec<String> {
+        let left = self.items.iter().filter(|i| matches!(i.outcome, "skipped" | "refused" | "duplicate"));
+        left.map(|i| match names_of(&i.issuer, &i.account) {
+            name if name.is_empty() => i.why.clone(),
+            name => format!("{name} ({})", i.why),
+        })
+        .collect()
     }
 
     /// Whether anything in the Vault changed.
@@ -168,12 +180,12 @@ pub type Spend<'a> = &'a mut dyn FnMut(Act) -> Result<(), String>;
 pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask, spend: Spend) -> Result<Outcome, String> {
     let reason = history::require_reason(Some(&ask.reason))?;
     let logins: Vec<VaultRow> = inspect::usable(store, Some(&ask.agent))?.into_iter().filter(|r| r.kind == "login").collect();
-    let (work, mut items, token) = batch(found, ask)?;
+    let (work, mut items, token, mut taken) = batch(found, ask)?;
     let names_one_login = [&ask.entry, &ask.site, &ask.username, &ask.label].iter().any(|v| given(v.as_deref()).is_some());
     if names_one_login && work.len() > 1 {
         // The accounts a token held are put back: a refused call changes nothing.
         if token.is_some() {
-            keep(token, &ask.agent, work);
+            keep(token, &ask.agent, work, taken);
         }
         return Err("entry, site, username and label name one login, so they go with a file of one account: with several, place each by its id (call again with the token and place)".to_string());
     }
@@ -187,11 +199,19 @@ pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask, spend: Spend) -
                 items.push(not_placed(&w, &logins));
                 left.push(w);
             }
-            Ok(target) => items.push(place_one(store, ask, &reason, &w, target, &logins, (&mut out.held, &mut *spend))),
+            Ok(target) => {
+                let item = place_one(store, ask, &reason, &w, target, &logins, (&mut out.held, &mut *spend, taken.as_slice()));
+                match item.outcome {
+                    "added" | "replaced" | "already there" => taken.push(item.entry.clone()),
+                    "not placed" => left.push(w),
+                    _ => {}
+                }
+                items.push(item);
+            }
         }
     }
     out.items = items;
-    out.token = keep(token, &ask.agent, left);
+    out.token = keep(token, &ask.agent, left, taken);
     Ok(out)
 }
 
@@ -210,16 +230,16 @@ pub fn one_account(text: &str) -> Result<Parsed, String> {
 }
 
 /// The accounts to place: those of the file (the ones that can't be added are listed at once), or those a token holds.
-fn batch(found: Option<Vec<Parsed>>, ask: &Ask) -> Result<(Vec<Waiting>, Vec<Item>, Option<String>), String> {
+fn batch(found: Option<Vec<Parsed>>, ask: &Ask) -> Result<(Vec<Waiting>, Vec<Item>, Option<String>, Vec<String>), String> {
     if let Some(token) = ask.token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         let mut keep = pending();
-        keep.retain(|_, (until, _, _)| *until > now_ms());
-        let mine = keep.get(token).is_some_and(|(_, owner, _)| history::actor_label(owner) == history::actor_label(&ask.agent));
+        keep.retain(|_, (until, ..)| *until > now_ms());
+        let mine = keep.get(token).is_some_and(|(_, owner, ..)| history::actor_label(owner) == history::actor_label(&ask.agent));
         if !mine {
             return Err(FORGOTTEN.to_string());
         }
-        let (_, _, waiting) = keep.remove(token).ok_or(FORGOTTEN)?;
-        return Ok((waiting, Vec::new(), Some(token.to_string())));
+        let (_, _, waiting, taken) = keep.remove(token).ok_or(FORGOTTEN)?;
+        return Ok((waiting, Vec::new(), Some(token.to_string()), taken));
     }
     let found = found.ok_or("give a file in your workspace (file), or the token of an earlier answer (token) with place")?;
     let (mut work, mut items) = (Vec::new(), Vec::new());
@@ -231,18 +251,18 @@ fn batch(found: Option<Vec<Parsed>>, ask: &Ask) -> Result<(Vec<Waiting>, Vec<Ite
             items.push(Item::of(&w, "skipped").because(p.skipped));
         }
     }
-    Ok((work, items, None))
+    Ok((work, items, None, Vec::new()))
 }
 
 /// Keeps the accounts still waiting for a login under a token (the one they came with, or a new one); `None` when none wait.
-fn keep(token: Option<String>, agent: &str, left: Vec<Waiting>) -> Option<String> {
+fn keep(token: Option<String>, agent: &str, left: Vec<Waiting>, taken: Vec<String>) -> Option<String> {
     if left.is_empty() {
         return None;
     }
     let token = token.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let mut all = pending();
-    all.retain(|_, (until, _, _)| *until > now_ms());
-    all.insert(token.clone(), (now_ms() + KEPT_MS, agent.to_string(), left));
+    all.retain(|_, (until, ..)| *until > now_ms());
+    all.insert(token.clone(), (now_ms() + KEPT_MS, agent.to_string(), left, taken));
     Some(token)
 }
 
@@ -294,20 +314,20 @@ fn default_label(w: &Waiting, origin: &str) -> String {
     format!("{name} one-time code")
 }
 
-fn place_one(store: &Store, ask: &Ask, reason: &str, w: &Waiting, target: Target, logins: &[VaultRow], (held, spend): (&mut Vec<inspect::Updated>, Spend)) -> Item {
+fn place_one(store: &Store, ask: &Ask, reason: &str, w: &Waiting, target: Target, logins: &[VaultRow], (held, spend, taken): (&mut Vec<inspect::Updated>, Spend, &[String])) -> Item {
     let done = match target {
-        Target::Entry(id) => attach(store, ask, reason, w, &id, (logins, spend)),
+        Target::Entry(id) => attach(store, ask, reason, w, &id, (logins, taken, spend)),
         Target::Code { site, username, label } => make_code_login(store, ask, reason, w, (&site, &username, &label), (logins, held, spend)),
         Target::Unplaced => return not_placed(w, logins),
     };
     done.unwrap_or_else(|why| Item::of(w, "refused").because(why))
 }
 
-fn target_names(w: &Waiting) -> String {
-    match (w.issuer.is_empty(), w.account.is_empty()) {
-        (false, false) => format!("{}: {}", w.issuer, w.account),
-        (false, true) => w.issuer.clone(),
-        _ => w.account.clone(),
+fn names_of(issuer: &str, account: &str) -> String {
+    match (issuer.is_empty(), account.is_empty()) {
+        (false, false) => format!("{issuer}: {account}"),
+        (false, true) => issuer.to_string(),
+        _ => account.to_string(),
     }
 }
 
@@ -317,7 +337,7 @@ fn key_of(key: &seal::Key, row: &VaultRow) -> Option<totp::Totp> {
     parts.get("totp").and_then(|t| totp::Totp::parse(t).ok())
 }
 
-fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, (logins, spend): (&[VaultRow], Spend)) -> Result<Item, String> {
+fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, (logins, taken, spend): (&[VaultRow], &[String], Spend)) -> Result<Item, String> {
     let row = inspect::entry_for(store, id, Some(&ask.agent))?;
     if row.kind != "login" {
         return Err("only a login holds a one-time code key".to_string());
@@ -335,6 +355,10 @@ fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, (logins
     let had = key_of(&key, &row);
     if had.as_ref().is_some_and(|h| h.same_key(&new)) {
         return Ok(Item::of(w, "already there").on(&row.id, &row.label));
+    }
+    if taken.contains(&row.id) {
+        // Replacing it would leave the file's first code only in the login's history, and the file would go.
+        return Ok(not_placed(w, logins).because(format!("another code of this file is on {} already, and a login holds one key: place this one on another login", row.label)));
     }
     if !ask.duplicate {
         if let Some(other) = logins.iter().filter(|r| r.id != row.id).find(|r| key_of(&key, r).is_some_and(|k| k.same_key(&new))) {
@@ -362,7 +386,7 @@ fn make_code_login(store: &Store, ask: &Ask, reason: &str, w: &Waiting, (site, u
     let vault_id = vaults::default_for(store, Some(&ask.agent))?;
     spend(Act::New)?;
     let entry = NewEntry { kind: "login".to_string(), label: label.to_string(), fields, tags: Vec::new(), parts: Parts([("totp".to_string(), w.link.to_string())].into()) };
-    let id = super::insert_in_why(store, entry, &ask.agent, code_import::ADDED, &target_names(w), &vault_id, reason)?;
+    let id = super::insert_in_why(store, entry, &ask.agent, code_import::ADDED, &names_of(&w.issuer, &w.account), &vault_id, reason)?;
     if known {
         super::agent_set::mark_site(store, &id, &ask.agent);
     } else {

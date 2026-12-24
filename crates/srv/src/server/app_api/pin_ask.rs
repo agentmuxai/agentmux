@@ -1,19 +1,17 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `Agents ask_pin_change` (`POST /api/v1/agent/pin-ask`): an agent asks the person to move or forget one pin, and the
-//! person answers with one click on a card in that agent's own pane (`backend::pin_asks`).
+//! `Agents ask_pin_change` (`POST /api/v1/agent/pin-ask`): an agent asks to move or forget one pin, and nobody has to click
+//! (`SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT`, section 4).
 //!
-//! An agent that acts on its own can only accept a key the hosting install vouches for (`pins::agent_adopt`); every other
-//! change is the person's. This is how the person's decision reaches an agent that was given the work: nothing about the
-//! change comes from the agent's words but its reason. srv reads the pin and what was refused for it, builds the card from
-//! them, and keeps it. The answer is `pins.ask.answer`, which only the AgentMux window can send; it names the ask by id and
-//! carries nothing else, so what changes is what the card showed. srv checks it all again when the person allows: the pin
-//! must still be the one that was shown, and the key or install refused for the name the one that was shown. A no, a
-//! timeout and a closed window all leave the pin as it is. `forget` without a card stays the window's alone.
-//!
-//! The pin log (`logs/pin-changes.log`) names the agent that asked and says the person confirmed it; the audit log has the
-//! ask under the agent and the answer under the person.
+//! An agent that acts on its own can only accept a key the hosting install vouches for (`pins::agent_adopt`); every other change
+//! goes through here. srv reads the pin and what was refused for it, builds the request from its own record (the agent's words are
+//! only its reason), runs the refusal checks (`pin_checks`), and files it as a sensitive request: the super agent reviews it with the
+//! evidence, the person sees a banner with a countdown and a Veto button, and when the countdown ends unvetoed the change is made
+//! (`pin_review`). The same call again answers where the request stands. The person's own pins screen (`pins.forget`,
+//! `pins.adopt`, window only) stays the way to change a pin at once.
+
+use std::collections::BTreeMap;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -23,24 +21,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::folder_overlap_ask::{asker_named, refuse, Asker, Refusal};
-use super::pins::{change, confirm_shown, label, Change};
+use super::pin_review::{self, Held, Key};
+use super::pins::{confirm_shown, label, Change};
 use super::*;
-use crate::backend::pin_asks::{asks, Asked, Outcome, PinAsk, OPEN_MS};
-use crate::backend::rpc_types::{CommandPinsAskAnswerData, CommandPinsChangeData, PinsAskAnswerResult, PinsAsksResult, COMMAND_PINS_ASKS, COMMAND_PINS_ASK_ANSWER};
+use crate::backend::sensitive_ops::{HOST_CONFIRMED, HOST_SILENT};
+use crate::backend::sensitive_requests as requests;
 use crate::server::caller::Caller;
 use crate::server::reactive::lan_continuity::fingerprint;
 use crate::server::reactive::lan_refusals;
 
-/// The audit entry's action for an ask, and for the person's two answers.
-pub(crate) const AUDIT_ASK: &str = "pins.ask";
-const AUDIT_ALLOW: &str = "pins.ask.allow";
-const AUDIT_DECLINE: &str = "pins.ask.decline";
-
 /// The longest reason an agent may give, in characters.
 const MAX_REASON: usize = 300;
-
-/// What a caller is told when it is not the window.
-const ONLY_THE_PERSON_ANSWERS: &str = "only the person answers an agent's ask to change a pin, from the AgentMux window";
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct AskRequest {
@@ -57,17 +48,27 @@ pub(crate) struct AskRequest {
     /// ask is refused if it is no longer that.
     #[serde(default)]
     pub expect: Option<String>,
-    /// Why, in the agent's words; the card shows it as the agent's.
+    /// Why, in the agent's words; shown as the agent's.
     #[serde(default)]
     pub reason: String,
 }
 
-/// The pin and what is refused for it, as srv holds them now, in the words of the card.
-struct Shown {
-    from: String,
-    from_install: String,
-    to: String,
-    to_install: String,
+/// The pin and what is refused for it, as srv holds them now.
+pub(crate) struct Shown {
+    pub from: String,
+    pub from_install: String,
+    pub to: String,
+    pub to_install: String,
+    /// The pinned key (or install id) and the refused one, whole: `from` and `to` are the short forms a person reads.
+    pub from_full: String,
+    pub to_full: String,
+}
+
+/// The pin as it is held: the short form a person reads, the install it is bound to, and the whole key or install id.
+pub(crate) struct Pinned {
+    pub shown: String,
+    pub bound: String,
+    pub full: String,
 }
 
 fn internal(e: impl std::fmt::Display) -> Refusal {
@@ -79,7 +80,7 @@ fn clean_reason(reason: &str) -> Result<String, Refusal> {
     let one_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
     let one_line: String = one_line.chars().filter(|c| !c.is_control()).collect();
     if one_line.is_empty() {
-        return Err(refuse(StatusCode::BAD_REQUEST, "Agents ask_pin_change needs a reason: say in a sentence why the pin should change; the person reads it"));
+        return Err(refuse(StatusCode::BAD_REQUEST, "Agents ask_pin_change needs a reason: say in a sentence why the pin should change; the super agent and the person read it"));
     }
     if one_line.chars().count() > MAX_REASON {
         return Err(refuse(StatusCode::BAD_REQUEST, format!("Agents ask_pin_change: the reason is at most {MAX_REASON} characters")));
@@ -91,63 +92,69 @@ fn stale(what: String) -> Refusal {
     refuse(StatusCode::CONFLICT, what)
 }
 
-/// The pin now (a key's fingerprint, or an install's label), and the install it is bound to.
-fn pin_now(state: &AppState, kind: &str, agent: &str, channel: &str) -> Result<Option<(String, String)>, Refusal> {
+/// The pin now: a key, or for a WAN pin the install.
+pub(crate) fn pin_now(state: &AppState, kind: &str, agent: &str, channel: &str) -> Result<Option<Pinned>, Refusal> {
     match kind {
         "lan" => {
             let Some((key, _since)) = state.mstore.lan_peer_pubkey_pin_since(agent).map_err(internal)? else { return Ok(None) };
             let bound = state.mstore.lan_pin_installed(agent).ok().flatten().map(|i| label(&i.host_hint, &i.instance_id)).unwrap_or_default();
-            Ok(Some((fingerprint(&key), bound)))
+            Ok(Some(Pinned { shown: fingerprint(&key), bound, full: key }))
         }
         _ => {
             let Some(wan) = crate::backend::storage::wan_identity::global() else { return Ok(None) };
             let pin = wan.agent_instance_pin_get(agent, channel).map_err(internal)?;
-            Ok(pin.map(|p| (label(&p.host_hint, &p.instance_id), String::new())))
+            Ok(pin.map(|p| Pinned { shown: label(&p.host_hint, &p.instance_id), bound: String::new(), full: p.instance_id }))
         }
     }
 }
 
-/// What the person would be shown for this request, from srv's own record; refused when the pin or the refused key is not what the
-/// agent saw.
-fn describe(state: &AppState, req: &AskRequest, how: Change, agent: &str, channel: &str) -> Result<Shown, Refusal> {
-    let (from, from_install) = pin_now(state, &req.kind, agent, channel)?.ok_or_else(|| {
-        stale(format!("no {} pin for {agent}: there is nothing to move or forget (a name with no pin takes its first key with pins adopt)", req.kind))
-    })?;
-    let expect = req.expect.as_deref();
+/// What the request would show, from srv's own record; refused when the pin or the refused key is not what the agent saw.
+pub(super) fn describe(state: &AppState, kind: &str, expect: Option<&str>, how: Change, agent: &str, channel: &str) -> Result<Shown, Refusal> {
+    let pinned =
+        pin_now(state, kind, agent, channel)?.ok_or_else(|| stale(format!("no {kind} pin for {agent}: there is nothing to move or forget (a name with no pin takes its first key with pins adopt)")))?;
+    let Pinned { shown: from, bound: from_install, full: from_full } = pinned;
     if how == Change::Forget {
         if expect != Some(from.as_str()) {
             return Err(stale(format!("the pin for {agent} is not the one named: expect the fingerprint or install now pinned, {from}")));
         }
-        return Ok(Shown { from, from_install, to: String::new(), to_install: String::new() });
+        return Ok(Shown { from, from_install, to: String::new(), to_install: String::new(), from_full, to_full: String::new() });
     }
-    let (to, to_install) = if req.kind == "lan" {
-        let refused = lan_refusals::get(agent)
-            .filter(|r| fingerprint(&r.key_b64) != from)
-            .ok_or_else(|| stale(format!("no other key has been shown for {agent} since AgentMux started")))?;
+    let (to, to_install, to_full) = if kind == "lan" {
+        let refused = lan_refusals::get(agent).filter(|r| r.key_b64 != from_full).ok_or_else(|| stale(format!("no other key has been shown for {agent} since AgentMux started")))?;
         let install = refused.cert.as_ref().map(|c| label(&c.host_hint, &c.instance_id)).unwrap_or_default();
-        (fingerprint(&refused.key_b64), install)
+        (fingerprint(&refused.key_b64), install, refused.key_b64)
     } else {
         let wan = crate::backend::storage::wan_identity::global().ok_or_else(|| stale("this install has no WAN identity".to_string()))?;
         let pin = wan.agent_instance_pin_get(agent, channel).map_err(internal)?.ok_or_else(|| stale(format!("no WAN pin for {agent} on {channel}")))?;
         let conflict = pin.conflict.ok_or_else(|| stale(format!("no other install has spoken for {agent} on {channel}")))?;
-        (label(&conflict.host_hint, &conflict.instance_id), String::new())
+        (label(&conflict.host_hint, &conflict.instance_id), String::new(), conflict.instance_id)
     };
     confirm_shown(expect, &to, agent).map_err(stale)?;
-    Ok(Shown { from, from_install, to, to_install })
+    Ok(Shown { from, from_install, to, to_install, from_full, to_full })
 }
 
-fn how_of(change: &str) -> Option<Change> {
-    match change {
-        "move" => Some(Change::Adopt),
-        "forget" => Some(Change::Forget),
-        _ => None,
+/// The facts a request carries: only what AgentMux recorded.
+fn facts_of(agent: &str, kind: &str, channel: &str, how: Change, shown: &Shown, host_confirms: bool) -> BTreeMap<String, String> {
+    let mut facts = BTreeMap::from([
+        ("agent".to_string(), agent.to_string()),
+        ("pin".to_string(), pin_review::pin_label(kind, channel)),
+        ("from".to_string(), shown.from.clone()),
+        ("host".to_string(), if host_confirms { HOST_CONFIRMED } else { HOST_SILENT }.to_string()),
+    ]);
+    if how == Change::Adopt {
+        facts.insert("to".to_string(), shown.to.clone());
     }
+    facts
 }
 
-/// Where an ask for the change stands, asking the person when they have not been asked.
-pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64) -> Result<Value, Refusal> {
+/// Where a request for the change stands, filing it for review when the agent has none.
+pub(crate) async fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: i64) -> Result<Value, Refusal> {
     let change = req.change.trim();
-    let how = how_of(change).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "Agents ask_pin_change: change is move or forget"))?;
+    let how = match change {
+        "move" => Change::Adopt,
+        "forget" => Change::Forget,
+        _ => return Err(refuse(StatusCode::BAD_REQUEST, "Agents ask_pin_change: change is move or forget")),
+    };
     let agent = req.agent_id.trim().to_lowercase();
     if agent.is_empty() {
         return Err(refuse(StatusCode::BAD_REQUEST, "Agents ask_pin_change: no agent named"));
@@ -160,148 +167,59 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
         (other, _) => return Err(refuse(StatusCode::BAD_REQUEST, format!("Agents ask_pin_change: unknown kind {other:?} (lan or wan)"))),
     }
     let reason = clean_reason(&req.reason)?;
-    let shown = match describe(state, req, how, &agent, channel) {
-        Ok(shown) => shown,
-        // This agent's own ask for exactly this was allowed a moment ago: the pin has moved, so there is nothing left to describe.
-        Err(why) => {
-            return match asks().allowed_ago_ms(change, &req.kind, &agent, channel, &asker.slug, req.expect.as_deref().unwrap_or_default(), now_ms) {
-                Some(ago) => Ok(json!({ "status": "allowed", "seconds_ago": ago / 1000, "note": "the person allowed this change; it is done" })),
-                None => Err(why),
-            }
-        }
-    };
-    if asker.block_id.is_empty() {
-        return Err(refuse(StatusCode::CONFLICT, "Agents ask_pin_change shows its card in the asking agent's pane, and this agent has no open pane to show it in"));
+    let key = Key { change: change.to_string(), kind: req.kind.clone(), agent: agent.clone(), channel: channel.to_string(), asker: asker.slug.clone(), expect: req.expect.clone().unwrap_or_default() };
+    // The same call again asks where the request stands: answered before the pin is read, which the change itself may have moved.
+    if let Some(answer) = pin_review::status(&key, now_ms) {
+        return Ok(answer);
     }
-    let card = PinAsk {
-        id: uuid::Uuid::new_v4().to_string(),
+    let shown = describe(state, &req.kind, req.expect.as_deref(), how, &agent, channel)?;
+    let now_secs = now_ms / 1000;
+    let held = Held {
         change: change.to_string(),
         kind: req.kind.clone(),
         agent_id: agent.clone(),
         channel: channel.to_string(),
-        from: shown.from,
-        from_install: shown.from_install,
-        to: shown.to,
-        to_install: shown.to_install,
-        reason,
-        agent: asker.name.clone(),
-        asker_id: asker.slug.clone(),
-        block_id: asker.block_id.clone(),
-        requested_ms: now_ms,
+        from: shown.from.clone(),
+        to: shown.to.clone(),
+        from_full: shown.from_full.clone(),
+        to_full: shown.to_full.clone(),
+        asker_slug: asker.slug.clone(),
     };
-    match asks().ask(card, now_ms) {
-        Asked::Waiting { ask: kept, new } => {
-            publish_asks(state);
-            if new {
-                audit(state, Some(&asker.slug), AUDIT_ASK, &kept);
-            }
-            Ok(json!({
-                "status": "asked",
-                "expires_in_seconds": (OPEN_MS.saturating_sub(now_ms.saturating_sub(kept.requested_ms))).div_ceil(1000),
-                "note": "the person is asked in your pane; ask_pin_change again with the same arguments for their answer. No answer in time counts as a no",
-            }))
-        }
-        Asked::Settled { outcome: Outcome::Allowed, .. } => Ok(json!({ "status": "allowed", "note": "the person allowed this change; it is done" })),
-        Asked::Settled { outcome: Outcome::Declined, retry_after_ms } => Ok(json!({
-            "status": "declined",
-            "retry_after_seconds": retry_after_ms.div_ceil(1000),
-            "note": "the person said no to this change; it is not asked again for a while",
-        })),
-        Asked::Settled { outcome: Outcome::Expired, .. } => Ok(json!({
-            "status": "expired",
-            "note": "nobody answered in time, which is a no; ask again if the change is still needed",
-        })),
+    let refused = super::pin_checks::refuse_retired(state, &req.kind, &agent, how).or_else(|| super::pin_checks::refuse_reason(&req.kind, &agent, channel, how, now_secs));
+    if let Some(why) = refused {
+        pin_review::note_refused(&held, &why, "filing", None);
+        return Ok(json!({ "status": "refused", "reason": why }));
     }
-}
-
-/// Tells every window the asks now waiting.
-pub(crate) fn publish_asks(state: &AppState) {
-    let event = crate::backend::mps_events::PinAsksEvent { asks: asks().list(agentmux_common::time::now_ms_u64()) };
-    state.broker.publish_event::<crate::backend::mps_events::PinAsks>(&event, vec![], 0);
-}
-
-/// Ends the asks for a pin that just changed, whichever way it did.
-pub(crate) fn pin_changed(state: &AppState, kind: &str, agent: &str, channel: &str) {
-    asks().forget_pin(kind, agent, channel, agentmux_common::time::now_ms_u64());
-    publish_asks(state);
-}
-
-/// Records an ask under the agent that made it, or an answer under the person (`by` is `None`).
-fn audit(state: &AppState, by: Option<&str>, action: &str, ask: &PinAsk) {
-    let note = match ask.change.as_str() {
-        "forget" => format!("{} asked to forget the {} pin for {} ({}): {}", ask.agent, ask.kind, ask.agent_id, ask.from, ask.reason),
-        _ => format!("{} asked to move the {} pin for {} from {} to {}: {}", ask.agent, ask.kind, ask.agent_id, ask.from, ask.to, ask.reason),
-    };
-    tracing::info!(action, "{note}");
-    let request_id = uuid::Uuid::new_v4().to_string();
-    state.reactive_handler.log_fleet_action_audit(by, &ask.agent_id, &ask.block_id, action, true, None, &request_id, Some(&note));
-}
-
-/// What the person allowed, applied as srv holds the pin now: refused if it is not what the card showed.
-fn apply(state: &AppState, ask: &PinAsk) -> Result<(), String> {
-    let how = how_of(&ask.change).ok_or_else(|| "pins: unknown change".to_string())?;
-    let now = pin_now(state, &ask.kind, &ask.agent_id, &ask.channel).map_err(|r| r.message)?;
-    if now.map(|(from, _)| from).as_deref() != Some(ask.from.as_str()) {
-        return Err(format!("pins: the pin for {} is not the one the card showed, so nothing was changed; ask again", ask.agent_id));
+    if !pin_review::has_room() {
+        return Err(refuse(StatusCode::TOO_MANY_REQUESTS, "Agents ask_pin_change: too many pin changes are waiting for review; try again shortly"));
     }
-    let req = CommandPinsChangeData {
-        kind: ask.kind.clone(),
-        agent_id: ask.agent_id.clone(),
-        channel: (!ask.channel.is_empty()).then(|| ask.channel.clone()),
-        // The key or install the card showed: the change is refused if what was refused for the name is another.
-        expect: (how == Change::Adopt).then(|| ask.to.clone()),
-    };
-    change(state, &req, how, Some(&ask.asker_id))
-}
-
-/// The person's answer to one ask: taken once, by its id, and applied exactly as the card showed it.
-fn answer(state: &AppState, cmd: CommandPinsAskAnswerData) -> Result<PinsAskAnswerResult, String> {
-    let now = agentmux_common::time::now_ms_u64();
-    let Some(ask) = asks().take(&cmd.id, now) else {
-        publish_asks(state);
-        return Ok(PinsAskAnswerResult { outcome: "gone".to_string() });
-    };
-    if !cmd.allow {
-        asks().settle(&ask, Outcome::Declined, now);
-        publish_asks(state);
-        audit(state, None, AUDIT_DECLINE, &ask);
-        return Ok(PinsAskAnswerResult { outcome: "declined".to_string() });
+    let op = pin_review::op_for(change);
+    let mut facts = facts_of(&agent, &req.kind, channel, how, &shown, super::pin_checks::host_confirms(&req.kind, &agent, how));
+    // A request already open for exactly this change is joined with the facts it was filed with, so that the host answering (or
+    // falling silent) in between does not start a second countdown for one change.
+    let same = |r: &requests::Request| r.facts.iter().filter(|(k, _)| *k != "host").eq(facts.iter().filter(|(k, _)| *k != "host"));
+    if let Some(open) = requests::registry().open_matching(op, "agent", &agent).into_iter().find(same) {
+        facts = open.facts;
     }
-    // The ask is gone either way; a change that no longer fits is not remembered as a no, so the agent can ask again.
-    let applied = apply(state, &ask);
-    if applied.is_ok() {
-        asks().settle(&ask, Outcome::Allowed, now);
-        audit(state, None, AUDIT_ALLOW, &ask);
-    }
-    publish_asks(state);
-    applied.map(|()| PinsAskAnswerResult { outcome: "changed".to_string() })
+    let evidence = super::pin_checks::evidence(&req.kind, &agent, channel, how, &shown, now_secs);
+    let filed = crate::server::sensitive_handlers::file_request_with(state, &asker.uid, &asker.slug, op, &facts, &reason, Some(&evidence)).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
+    let id = filed["id"].as_str().unwrap_or_default().to_string();
+    pin_review::remember(&id, key.clone(), held);
+    let mut answer = pin_review::status(&key, now_ms).unwrap_or_else(|| json!({ "status": "in_review", "request_id": id }));
+    answer["review"] = filed["review"].clone();
+    Ok(answer)
 }
 
 pub(crate) async fn handle_pin_ask(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<AskRequest>) -> Response {
     let caller = caller.map(|Extension(c)| c);
-    let run = || -> Result<Value, Refusal> {
+    let run = async {
         let asker = asker_named(&state, caller.as_ref(), "no agent token: Agents ask_pin_change is an agent's ask; the person changes a pin from the AgentMux window")?;
-        ask(&state, &asker, &req, agentmux_common::time::now_ms_u64())
+        ask(&state, &asker, &req, agentmux_common::time::now_ms()).await
     };
-    match run() {
+    match run.await {
         Ok(body) => Json(body).into_response(),
         Err(r) => (r.status, Json(json!({ "error": r.message }))).into_response(),
     }
-}
-
-pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let st = state.clone();
-    engine.register_typed(COMMAND_PINS_ASK_ANSWER, move |cmd: CommandPinsAskAnswerData, ctx| {
-        let state = st.clone();
-        async move {
-            ctx.operator_only(ONLY_THE_PERSON_ANSWERS)?;
-            answer(&state, cmd)
-        }
-    });
-    engine.register_typed(COMMAND_PINS_ASKS, |_req: Value, ctx| async move {
-        ctx.operator_only(ONLY_THE_PERSON_ANSWERS)?;
-        Ok(PinsAsksResult { asks: asks().list(agentmux_common::time::now_ms_u64()) })
-    });
 }
 
 #[cfg(test)]

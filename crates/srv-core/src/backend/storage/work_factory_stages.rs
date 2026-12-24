@@ -1,7 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! A factory stage's hold flag and work-in-progress limit (`db_factory_stage_ops`).
+//! A factory stage's hold flag, seat and work-in-progress limit (`db_factory_stage_ops`). The seat and limits
+//! here are the ones enforced: a stage with no row yet has those of the factory's plan, and its first row starts
+//! from them.
 //!
 //! Claims and `Tasks start` do not share one statement. [`hold_exclusion_sql`] is the one predicate each of
 //! them AND-s in, so a held stage is skipped without a check after the claim (that would burn an attempt).
@@ -25,6 +27,21 @@ pub struct StageOp {
     pub seat: String,
     pub by: String,
     pub at: i64,
+}
+
+/// A stage's seat and limits, without its hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StageRules {
+    pub seat: String,
+    pub wip: Option<i64>,
+    pub age_limit_s: Option<i64>,
+    pub enforce: bool,
+}
+
+impl StageOp {
+    pub fn rules(&self) -> StageRules {
+        StageRules { seat: self.seat.clone(), wip: self.wip, age_limit_s: self.age_limit_s, enforce: self.enforce }
+    }
 }
 
 /// `queue` is the `db_work_queue` alias already in the statement (`q`).
@@ -107,7 +124,46 @@ fn row_to_op(r: &rusqlite::Row) -> rusqlite::Result<StageOp> {
 }
 
 impl Store {
+    /// The seat and limits the factory's plan gives a stage: none for a board with no factory.
+    fn factory_stage_planned(&self, board: &str, stage: &str) -> Result<StageRules, StoreError> {
+        let Some(record) = self.factory_record_get(board)? else { return Ok(StageRules::default()) };
+        let entry = record.record["stages"].as_array().and_then(|a| a.iter().find(|s| s["id"] == stage));
+        Ok(entry.map_or_else(StageRules::default, |e| StageRules {
+            seat: e["seat"].as_str().unwrap_or_default().to_string(),
+            wip: e["wip"].as_i64(),
+            age_limit_s: e["age_limit_s"].as_i64(),
+            enforce: e["enforce"].as_bool().unwrap_or(false),
+        }))
+    }
+
+    /// A stage's operate row. A stage nothing has written yet has what the factory's plan gives it.
     pub fn factory_stage_get(&self, board: &str, stage: &str) -> Result<Option<StageOp>, StoreError> {
+        if let Some(row) = self.factory_stage_row(board, stage)? {
+            return Ok(Some(row));
+        }
+        let planned = self.factory_stage_planned(board, stage)?;
+        if planned == StageRules::default() {
+            return Ok(None);
+        }
+        let StageRules { seat, wip, age_limit_s, enforce } = planned;
+        Ok(Some(StageOp { board: board.to_string(), stage: stage.to_string(), held_reason: String::new(), wip, age_limit_s, enforce, seat, by: String::new(), at: 0 }))
+    }
+
+    /// Set a stage's seat and limits together. The hold flag stays.
+    pub fn factory_stage_set_rules(&self, board: &str, stage: &str, rules: &StageRules, by: &str, now: i64) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_factory_stage_ops (board, stage, seat, wip, age_limit_s, enforce, by_agent, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (board, stage) DO UPDATE SET
+               seat = excluded.seat, wip = excluded.wip, age_limit_s = excluded.age_limit_s, enforce = excluded.enforce,
+               by_agent = excluded.by_agent, at = excluded.at",
+            params![board, stage, rules.seat, rules.wip, rules.age_limit_s, i64::from(rules.enforce), by, now],
+        )?;
+        Ok(())
+    }
+
+    fn factory_stage_row(&self, board: &str, stage: &str) -> Result<Option<StageOp>, StoreError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn
             .query_row(
@@ -121,12 +177,13 @@ impl Store {
 
     /// Set the hold flag. A later `wip` or seat write leaves the reason in place.
     pub fn factory_stage_hold(&self, board: &str, stage: &str, reason: &str, by: &str, now: i64) -> Result<(), StoreError> {
+        let p = self.factory_stage_planned(board, stage)?;
         let conn = self.conn().lock().unwrap();
         conn.execute(
-            "INSERT INTO db_factory_stage_ops (board, stage, held_reason, by_agent, at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO db_factory_stage_ops (board, stage, held_reason, by_agent, at, seat, wip, age_limit_s, enforce)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (board, stage) DO UPDATE SET held_reason = excluded.held_reason, by_agent = excluded.by_agent, at = excluded.at",
-            params![board, stage, reason, by, now],
+            params![board, stage, reason, by, now, p.seat, p.wip, p.age_limit_s, i64::from(p.enforce)],
         )?;
         Ok(())
     }
@@ -152,26 +209,28 @@ impl Store {
         by: &str,
         now: i64,
     ) -> Result<(), StoreError> {
+        let seat = self.factory_stage_planned(board, stage)?.seat;
         let conn = self.conn().lock().unwrap();
         let enforce = i64::from(enforce);
         conn.execute(
-            "INSERT INTO db_factory_stage_ops (board, stage, wip, age_limit_s, enforce, by_agent, at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO db_factory_stage_ops (board, stage, wip, age_limit_s, enforce, by_agent, at, seat)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (board, stage) DO UPDATE SET
                wip = excluded.wip, age_limit_s = excluded.age_limit_s, enforce = excluded.enforce,
                by_agent = excluded.by_agent, at = excluded.at",
-            params![board, stage, wip, age_limit_s, enforce, by, now],
+            params![board, stage, wip, age_limit_s, enforce, by, now, seat],
         )?;
         Ok(())
     }
 
     /// The seat `assign_next` matches. A limit or a hold does not clear it.
     pub fn factory_stage_put_seat(&self, board: &str, stage: &str, seat: &str, by: &str, now: i64) -> Result<(), StoreError> {
+        let p = self.factory_stage_planned(board, stage)?;
         let conn = self.conn().lock().unwrap();
         conn.execute(
-            "INSERT INTO db_factory_stage_ops (board, stage, seat, by_agent, at) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO db_factory_stage_ops (board, stage, seat, by_agent, at, wip, age_limit_s, enforce) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (board, stage) DO UPDATE SET seat = excluded.seat, by_agent = excluded.by_agent, at = excluded.at",
-            params![board, stage, seat, by, now],
+            params![board, stage, seat, by, now, p.wip, p.age_limit_s, i64::from(p.enforce)],
         )?;
         Ok(())
     }

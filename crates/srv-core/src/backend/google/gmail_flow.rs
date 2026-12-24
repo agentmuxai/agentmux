@@ -246,7 +246,7 @@ async fn send_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets, A: Approver>(
     let question = write::send_question_in(&def.name, &access.email(), &view, &note);
     // A no repeats the warning, so the agent learns why the person may have said it.
     let if_no = if note.strangers { format!(". {} Check the recipients and the thread_id.", thread::NO_PARTICIPANT) } else { String::new() };
-    ask(approver, def, question, "Send", "Don't send", "sending", &if_no).await?;
+    ask(approver, def, question, "Send", "Don't send", "sending", &if_no).await.map_err(|e| format!("{e} (the draft is still in their Drafts)"))?;
     // What the person said yes to is what goes: read the draft again and compare. A window was shown,
     // so whatever ends the call from here is logged as an answered question (it counts toward the
     // hourly limit, as a no does).

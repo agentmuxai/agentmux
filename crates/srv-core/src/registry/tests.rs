@@ -76,6 +76,14 @@ fn upsert_keeping_session_keeps_a_held_session_id() {
         Some("s-first")
     );
 
+    // A session cleared on purpose is held too: a launch does not bring one back.
+    let mut cleared = record("ccc", "third", 100);
+    cleared.data.session_id = Some(String::new());
+    reg.upsert(&cleared).unwrap();
+    cleared.data.session_id = Some("s-ended".to_string());
+    reg.upsert_keeping_session(&cleared).unwrap();
+    assert_eq!(reg.get("ccc").unwrap().unwrap().data.session_id.as_deref(), Some(""));
+
     // A plain upsert — a session capture — still replaces it.
     reg.upsert(&launch).unwrap();
     assert_eq!(

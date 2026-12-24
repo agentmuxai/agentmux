@@ -64,7 +64,9 @@ type Saved = { count: number; file_name: string; whole?: boolean };
 interface ExportState extends AsyncAction {
     onClose: () => void;
     entries: () => VaultEntryInfo[];
-    /** The entries the chosen format can hold: the linked ones for a file of links only, else all. */
+    /** How many passkeys the Vault holds: they leave it in no file, so none is listed. */
+    passkeys: () => number;
+    /** The entries the chosen format can hold: the linked ones for a file of links only, else all but passkeys. */
     held: () => VaultEntryInfo[];
     chosen: Record<string, boolean>;
     setChosen: SetStoreFunction<Record<string, boolean>>;
@@ -99,7 +101,9 @@ function createExportState(props: { onClose: () => void }): ExportState {
     const [format, setFormat] = createSignal<Format>("vault");
     const [place, setPlace] = createSignal<PlainPlace | null>(null);
     const [typed, setTyped] = createSignal("");
-    const held = () => (format() === "links" ? entries().filter((e) => isLinked(e.fields)) : entries());
+    const portable = () => entries().filter((e) => e.kind !== "passkey");
+    const held = () => (format() === "links" ? portable().filter((e) => isLinked(e.fields)) : portable());
+    const passkeys = () => entries().length - portable().length;
     const groups = createMemo(() =>
         ORDER.map((section) => ({ section, entries: held().filter((e) => e.section === section) })).filter(
             (g) => g.entries.length > 0
@@ -109,6 +113,7 @@ function createExportState(props: { onClose: () => void }): ExportState {
     return {
         onClose: props.onClose,
         entries,
+        passkeys,
         held,
         chosen,
         setChosen,
@@ -280,6 +285,7 @@ function ExportDone(props: { s: ExportState }): JSX.Element {
             <p>
                 <Rich k="vault.export.saved" params={{ count: s.done()!.count, file: s.done()!.file_name }} />
             </p>
+            <PasskeysLeftOut s={s} />
             <Show when={s.done()!.whole}>
                 <p class="warden-manager-error" role="alert">
                     {t("vault.export.linksNotWritten")}
@@ -356,6 +362,15 @@ function FormatPicker(props: { s: ExportState }): JSX.Element {
     );
 }
 
+/** That the Vault's passkeys are not in the file: said before and after, so a backup is not taken for a whole one. */
+function PasskeysLeftOut(props: { s: ExportState }): JSX.Element {
+    return (
+        <Show when={props.s.passkeys() > 0 && props.s.format() !== "links"}>
+            <p class="warden-manager-dim">{t("vault.export.passkeysLeft", { count: props.s.passkeys() })}</p>
+        </Show>
+    );
+}
+
 /** The entries to export, by section, each with a box. */
 function EntryChoices(props: { s: ExportState }): JSX.Element {
     const s = props.s;
@@ -391,6 +406,7 @@ function EntryChoices(props: { s: ExportState }): JSX.Element {
             <Show when={s.entries().length === 0}>
                 <p class="warden-manager-dim">{t("vault.export.empty")}</p>
             </Show>
+            <PasskeysLeftOut s={s} />
         </div>
     );
 }

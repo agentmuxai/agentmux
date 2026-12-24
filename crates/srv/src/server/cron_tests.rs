@@ -157,7 +157,12 @@ async fn a_new_job_defaults_to_catch_up_skip_and_refuses_another_value() {
 #[tokio::test]
 async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
     let (state, owner, other) = state();
-    let id = create(&state, &owner, json!({})).await;
+    let target_uid = "uid-run-now-target";
+    let mut target_def = test_agent_def(target_uid, "run-now-target", "claude", "agent", 1, "");
+    target_def.slug = "run-now-target".into();
+    state.mstore.agent_def_insert(&mut target_def).unwrap();
+    state.reactive_handler.register_agent_full("run-now-target", "b-run-now-target", None, 0, None, Some(target_uid), "test").unwrap();
+    let id = create(&state, &owner, json!({ "target": "run-now-target", "target_uid": target_uid })).await;
     let uri = format!("/agentmux/cron/{id}/run");
 
     let (status, v) = send(&state, Method::POST, Some(&other), &uri, Some(json!({}))).await;
@@ -208,6 +213,149 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
     assert_eq!(job["last_run"]["id"], runs[0]["id"]);
     assert_eq!(job["catch_up"], "skip");
     assert!(job.get("next_fire").is_some());
+    let _ = state.reactive_handler.unregister_block("b-run-now-target");
+}
+
+/// A scheduled prompt whose target agent is stopped is a missed fire with its
+/// reason, not a delivered one counted at start and not a held copy per slot.
+#[tokio::test]
+async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    // The scheduler persists fires/misses to db_jobs; test_state's scheduler has no store.
+    state.cron_scheduler = crate::backend::cron::CronScheduler::new(
+        Some(state.mstore.clone()),
+        reqwest::Client::new(),
+        String::new(),
+        "test-secret-key".to_string(),
+        state.broker.clone(),
+    );
+    for (uid, slug) in [("uid-stopped-owner", "stopped-owner"), ("uid-stopped-target", "stopped-target")] {
+        let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
+        def.slug = slug.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+    state.mstore.attach_token_index().unwrap();
+    let owner = state.mstore.agent_token_ensure("uid-stopped-owner").unwrap();
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger);
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
+    let id = create(
+        &state,
+        &owner,
+        json!({
+            "name": "stopped prompt", "target": "stopped-target", "target_uid": "uid-stopped-target",
+            "created_by": "stopped-owner",
+        }),
+    )
+    .await;
+    let job = state.mstore.cron_get(&id).unwrap().unwrap();
+    state.cron_scheduler.cancel_job(&id);
+    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
+    assert!(
+        matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Missed { .. })),
+        "{fired:?}"
+    );
+    let stored = state.mstore.cron_get(&id).unwrap().unwrap();
+    assert_eq!(
+        (stored.fire_count, stored.missed_count, stored.last_miss_reason.as_str()),
+        (0, 1, "target_stopped")
+    );
+    assert!(
+        state.mstore.jekt_held_for_target("uid-stopped-target", 10).unwrap().is_empty(),
+        "a scheduled prompt is never held"
+    );
+}
+
+/// The prompt a scheduled one-step Message sends carries its run id (the
+/// jobs ledger's closing line), while a slash command is left exactly as written.
+#[tokio::test]
+async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
+    let block = "b-scheduled-line";
+    let uid = "uid-scheduled-line";
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let mut def = test_agent_def(uid, "scheduled-line", "claude", "agent", 1, "");
+    def.slug = "scheduled-line".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let mut owner_def = test_agent_def("uid-line-owner", "line-owner", "claude", "agent", 1, "");
+    owner_def.slug = "line-owner".into();
+    state.mstore.agent_def_insert(&mut owner_def).unwrap();
+    state.mstore.attach_token_index().unwrap();
+    let owner = state.mstore.agent_token_ensure("uid-line-owner").unwrap();
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger);
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
+    state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(uid), "test").unwrap();
+    let sent: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let sink = sent.clone();
+    state.reactive_handler.set_message_sender(Arc::new(move |block, message, _, _, _| {
+        if block == "b-scheduled-line" {
+            sink.lock().unwrap().push(message.to_string());
+        }
+        Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
+    }));
+    let target = json!({ "target": "scheduled-line", "target_uid": uid, "created_by": "line-owner" });
+    let id = create(&state, &owner, {
+        let mut extra = target.clone();
+        extra["prompt"] = json!("scheduled line check");
+        extra
+    })
+    .await;
+    let job = state.mstore.cron_get(&id).unwrap().unwrap();
+    state.cron_scheduler.cancel_job(&id);
+    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
+    let run_id = fired.run_id.clone().expect("a run id");
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{fired:?}");
+    let prompt = sent.lock().unwrap().iter().find(|m| m.contains("scheduled line check")).cloned().unwrap_or_default();
+    assert!(prompt.contains(&format!("(Scheduled run {run_id}.")), "{prompt:?}");
+    sent.lock().unwrap().clear();
+
+    let manual = create(&state, &owner, {
+        let mut extra = target;
+        extra["prompt"] = json!("/compact");
+        extra["name"] = json!("slash prompt");
+        extra
+    })
+    .await;
+    let job = state.mstore.cron_get(&manual).unwrap().unwrap();
+    state.cron_scheduler.cancel_job(&manual);
+    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{fired:?}");
+    let sent = sent.lock().unwrap().clone();
+    assert!(sent.iter().any(|m| m.contains("/compact")), "{sent:?}");
+    assert!(sent.iter().all(|m| !m.contains("Scheduled run")), "{sent:?}");
+}
+
+/// A migrated prompt job with no creator UID still fires and delivers, as
+/// it did before message jobs became one-step drones.
+#[tokio::test]
+async fn a_migrated_prompt_job_with_no_creator_uid_runs_as_before() {
+    let block = "b-migrated-prompt";
+    let uid = "uid-migrated-prompt";
+    let (state, owner, _) = state_delivering_to(block);
+    let mut def = test_agent_def(uid, "migrated-prompt", "claude", "agent", 1, "");
+    def.slug = "migrated-prompt".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.attach_token_index().unwrap();
+    state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(uid), "test").unwrap();
+    let id = create(
+        &state,
+        &owner,
+        json!({ "name": "old prompt", "target": "migrated-prompt", "target_uid": uid }),
+    )
+    .await;
+    let mut job = state.mstore.cron_get(&id).unwrap().unwrap();
+    job.created_by = "jobs-owner".into();
+    job.created_by_uid.clear();
+    state.mstore.cron_update_definition(&job).unwrap();
+    state.cron_scheduler.cancel_job(&id);
+    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{fired:?}");
 }
 
 /// The agent that ran a run reports its outcome; another agent can't; a
@@ -215,7 +363,13 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 #[tokio::test]
 async fn a_run_is_reported_by_the_agent_that_ran_it() {
     let (state, owner, other) = state();
-    let id = create(&state, &owner, json!({})).await;
+    let target_uid = "uid-report-target";
+    let mut def = test_agent_def(target_uid, "report-target", "claude", "agent", 1, "");
+    def.slug = "report-target".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let target = state.mstore.agent_token_ensure(target_uid).unwrap();
+    state.reactive_handler.register_agent_full("report-target", "b-report-target", None, 0, None, Some(target_uid), "test").unwrap();
+    let id = create(&state, &owner, json!({ "target": "report-target", "target_uid": target_uid })).await;
     let (_, v) = send(&state, Method::POST, Some(&owner), &format!("/agentmux/cron/{id}/run"), Some(json!({}))).await;
     let run_id = v["run_id"].as_str().unwrap().to_string();
     let uri = format!("/agentmux/cron/runs/{run_id}/report");
@@ -227,14 +381,7 @@ async fn a_run_is_reported_by_the_agent_that_ran_it() {
     let (status, _) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({"outcome": "unknown"}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // The target agent itself (here: the owner may too).
-    state.mstore.agent_def_insert(&mut {
-        let mut def = test_agent_def("uid-jobs-target", "jobs-target", "claude", "agent", 1, "");
-        def.slug = "jobs-target".into();
-        def
-    })
-    .unwrap();
-    let target = state.mstore.agent_token_ensure("uid-jobs-target").unwrap();
+    // The target agent itself.
     let body = json!({"outcome": "findings", "summary": "2 stale branches", "links": ["https://example.com/r"]});
     let (status, v) = send(&state, Method::POST, Some(&target), &uri, Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{v}");
@@ -244,6 +391,7 @@ async fn a_run_is_reported_by_the_agent_that_ran_it() {
 
     let (status, _) = send(&state, Method::POST, Some(&owner), "/agentmux/cron/runs/no-such-run/report", Some(json!({"outcome": "ok"}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let _ = state.reactive_handler.unregister_block("b-report-target");
 }
 
 /// A job created by name records no target UID. The run's receiver is
@@ -848,8 +996,18 @@ async fn a_drone_job_takes_a_timeout_and_cancel_other_but_not_retries() {
 #[tokio::test]
 async fn manual_once_and_every_triggers() {
     let (state, owner, _) = state();
+    let target_uid = "uid-manual-target";
+    let mut def = test_agent_def(target_uid, "manual-target", "claude", "agent", 1, "");
+    def.slug = "manual-target".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.reactive_handler.register_agent_full("manual-target", "b-manual-target", None, 0, None, Some(target_uid), "test").unwrap();
     let now = agentmux_common::time::now_ms();
-    let make = |trigger: Value| definition(json!({ "trigger": trigger }));
+    let make = |trigger: Value| {
+        let mut body = definition(json!({}));
+        body["trigger"] = trigger;
+        body["action"] = json!({ "kind": "message", "to": target_uid, "brief": "check the docs" });
+        body
+    };
 
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(json!({ "kind": "manual" })))).await;
     assert_eq!(status, StatusCode::CREATED, "{v}");
@@ -881,6 +1039,7 @@ async fn manual_once_and_every_triggers() {
     // A request with no token is refused before any rule applies.
     let (status, _) = send(&state, Method::POST, None, "/agentmux/jobs", Some(make(json!({ "kind": "every", "seconds": 600 })))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a request with no token never gets as far as the rule");
+    let _ = state.reactive_handler.unregister_block("b-manual-target");
 }
 
 /// The Rule of Two is checked where a drone job is turned on: made, edited or resumed while enabled. A graph that reads

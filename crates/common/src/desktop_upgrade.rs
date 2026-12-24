@@ -21,6 +21,10 @@ use crate::headless_upgrade::{Outcome, RESULT_FILE, UPGRADE_DIR};
 /// The installer's own log, as far as 64 KB of its end, kept beside the record.
 pub const SETUP_LOG: &str = "setup.log";
 
+/// The mark `setup.exe` writes in `runtime/<version>/` when it finishes (`packaging/windows/agentmux.iss`): its time says when
+/// that folder was last made whole.
+pub const SETUP_DONE: &str = "setup-done.txt";
+
 /// What was started again after the failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -200,6 +200,10 @@ impl BrowserPaneManager {
             crate::browser_pane::wrapper::destroy_wrapper_hwnd(wrapper_hwnd as *mut std::ffi::c_void);
         }
 
+        // Again here for a pane that no `close()` detached (its window closed, or its page did): the
+        // pane's window is gone or about to be.
+        crate::ui_tasks::clear_pane_swizzle_statics(label);
+
         let out = state.host_dispatch(
             crate::reducer::HostCommand::DrainBrowserPaneByLabel {
                 label: label.to_string(),
@@ -266,6 +270,17 @@ impl BrowserPaneManager {
             if let Err(e) = self.create(state, &block_id, &p.url, rect, &p.window_label) {
                 tracing::warn!(block_id, error = %e, "deferred browser pane create replay failed");
             }
+        }
+    }
+}
+
+/// Destroy pane `label`'s window, if it still has one, on the UI thread after what is running now.
+#[cfg(target_os = "windows")]
+pub(crate) fn destroy_window_of(label: &str) {
+    if let Some(hwnd) = crate::browser_pane::wrapper::take_wrapper_hwnd(label) {
+        let mut task = DestroyPaneWrapperTask::new(hwnd);
+        if cef::post_task(cef::ThreadId::UI, Some(&mut task)) == 0 {
+            tracing::error!(hwnd, "[pane-wrapper] post_task(destroy) failed — wrapper + CEF browser will leak");
         }
     }
 }
@@ -384,6 +399,15 @@ mod tests {
 
         assert_eq!(ops.taken_labels(), vec!["browser-pane-b1-1"]);
         assert_eq!(ops.destroyed_hwnds(), vec![0xABCD]);
+    }
+
+    // The browser registers a while after its window is made: a close in between still takes the window.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_pane_closed_before_its_browser_registered_still_gives_up_its_window() {
+        let state = Arc::new(AppState::default());
+        crate::browser_pane::wrapper::cache_wrapper_hwnd("browser-pane-unregistered-1", 0xBEEF);
+        assert_eq!(AppStateCloseOps(&state).take_browser_hwnd("browser-pane-unregistered-1"), Some(0xBEEF));
     }
 
     #[test]

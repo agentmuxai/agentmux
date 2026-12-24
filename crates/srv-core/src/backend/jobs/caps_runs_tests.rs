@@ -33,7 +33,7 @@ fn make(rig: &Rig, id: &str, run_usd: f64, day_usd: f64, edit: impl FnOnce(&mut 
 fn weigh(rig: &Rig, limits: Limits, account: &'static str, provider: &'static str) {
     rig.ledger.install_caps(
         Arc::new(move || limits),
-        Arc::new(move |_| Target { account: account.to_string(), provider: provider.to_string() }),
+        Arc::new(move |_| Target { account: account.to_string(), provider: provider.to_string(), ..Default::default() }),
     );
 }
 
@@ -440,4 +440,23 @@ async fn a_pending_fire_a_cap_refuses_is_skipped_not_left_to_expire_as_a_miss() 
     let row = rig.store.job_run_get("p1").unwrap().unwrap();
     assert_eq!((row.state.as_str(), row.reason.as_str()), (state::SKIPPED, reason::JOB_CAP));
     assert!(!crate::backend::jobs::verdict::run_failed(&row), "a cap skip is not a failure");
+}
+
+// ── a run that messages through its drone ───────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_message_cap_holds_for_a_run_the_server_says_messages_another_agent() {
+    let rig = rig();
+    let limits = Limits { run_usd: 1.0, job_day_usd: 100.0, account_day_usd: 100.0, messages_per_day: 1 };
+    rig.ledger.install_caps(Arc::new(move || limits), Arc::new(|_| Target { sends_to_another: true, ..Default::default() }));
+    // Its own row names its own owner, so only what the server found can count it.
+    let job = make(&rig, "j-drone-msg", 1.0, 100.0, |j| j.created_by_uid = "uid-y".to_string());
+
+    let first = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    spend(&rig, &first, 0.0);
+    let second = rig.sched.fire(&job, slot(1)).await;
+
+    assert_eq!((second.run_id, second.outcome), (None, None));
+    assert_eq!(states(&rig, "j-drone-msg"), [("finished".into(), "".into()), ("skipped".into(), "message_cap".into())]);
+    assert_eq!(rig.ledger.over_cap_today(&job), Some("message_cap"));
 }

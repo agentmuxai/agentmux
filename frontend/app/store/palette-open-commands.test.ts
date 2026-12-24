@@ -78,7 +78,7 @@ describe("one entry for each widget no other entry opens", () => {
     it("names it Open <label>, with a drawable icon and the widget's colour", () => {
         const discord = widgetEntries()[0];
         expect(discord).toMatchObject({ label: "Open Discord", category: "Open", iconColor: "#5865f2" });
-        expect(discord.icon).toBe("up-right-from-square");
+        expect(discord.icon).toBe("brands@discord");
         expect(widgetEntries()[1].icon).toBe("hammer");
     });
 

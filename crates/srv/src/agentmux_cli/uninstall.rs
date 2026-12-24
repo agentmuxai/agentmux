@@ -7,7 +7,10 @@
 //! them. The shared folder (the person's agents, accounts and history, which the desktop app uses too) is never
 //! touched. SPEC_HEADLESS_RENAME_AND_PER_PLATFORM section 4.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use super::process::Proc;
 
 /// The command that installs the current release over this one, checked against the signed manifest.
 pub const INSTALL_COMMAND: &str = "curl -fsSL https://agentmux.ai/install.sh | sh -s -- --headless";
@@ -31,6 +34,28 @@ pub fn other_channels(channels_dir: &Path, this: &str) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The servers that run from a program inside `base` and are not this channel's running server (`own`) or started by it.
+/// One started with another `--home` keeps its record there, so the channel folders of this one do not list it.
+pub fn strays<'a>(processes: &'a [Proc], own: Option<u32>, base: &Path) -> Vec<&'a Proc> {
+    let parents: HashMap<u32, Option<u32>> = processes.iter().map(|p| (p.pid, p.parent)).collect();
+    let own_family = |mut pid: u32| {
+        // Bounded: a reused process id can make the parents run in a circle.
+        for _ in 0..parents.len() {
+            if Some(pid) == own {
+                return true;
+            }
+            let Some(Some(parent)) = parents.get(&pid) else { break };
+            pid = *parent;
+        }
+        false
+    };
+    processes
+        .iter()
+        .filter(|p| p.server.as_ref().is_some_and(|image| is_under(&super::service::plain_path(image), base)))
+        .filter(|p| !own_family(p.pid))
+        .collect()
 }
 
 /// Is `path` inside `base`? By whole path components, so `~/.agentmux/headless-old/bin/x` is not inside
@@ -184,6 +209,27 @@ mod tests {
         assert!(text.contains("install.sh | sh -s -- --headless") && text.contains("`agentmux restart`"), "{text}");
         let other = update_text("work", "headless");
         assert!(other.contains("`agentmux --channel work restart`") && !other.contains("`agentmux restart`"), "{other}");
+    }
+
+    #[test]
+    fn a_server_run_from_the_install_for_another_home_is_found() {
+        let base = Path::new(if cfg!(windows) { r"C:\Users\a\AppData\Local\AgentMux\Headless" } else { "/home/a/.agentmux/headless" });
+        let srv = base.join("0.60.31").join("bin").join("agentmux-srv");
+        let unpacked = Path::new(if cfg!(windows) { r"D:\unpacked\bin\agentmux-srv.exe" } else { "/opt/unpacked/bin/agentmux-srv" });
+        let p = |pid, parent, server: Option<&Path>| Proc { pid, parent, server: server.map(Path::to_path_buf) };
+        let processes = [
+            p(10, Some(1), Some(&srv)),      // this channel's server
+            p(11, Some(10), Some(&srv)),     // its crash monitor
+            p(12, Some(10), None),           // a shell in one of its panes
+            p(13, Some(12), Some(&srv)),     // a server command run there
+            p(20, Some(1), Some(&srv)),      // another home's server
+            p(30, Some(1), Some(unpacked)),  // a copy unpacked by hand
+            p(40, Some(41), Some(unpacked)), // reused ids: the parents run in a circle
+            p(41, Some(40), None),
+        ];
+        let found = |own| -> Vec<u32> { strays(&processes, own, base).iter().map(|p| p.pid).collect() };
+        assert_eq!(found(Some(10)), [20]);
+        assert_eq!(found(None), [10, 11, 13, 20], "with no server of this channel, every one from the install counts");
     }
 
     #[test]

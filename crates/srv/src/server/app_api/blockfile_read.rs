@@ -284,3 +284,11 @@ pub(super) fn whole_file_lines(
         }
     })
 }
+
+/// The lines `offset..offset + limit` of a whole file's lines, and how many it has.
+pub(super) fn window_of(all_lines: &[String], offset: usize, limit: usize) -> BlockfileReadRangeResult {
+    let start = offset.min(all_lines.len());
+    let end = offset.saturating_add(limit).min(all_lines.len());
+    let lines = all_lines.get(start..end).map(<[String]>::to_vec).unwrap_or_default();
+    BlockfileReadRangeResult { lines, total: all_lines.len() as u64, ..Default::default() }
+}

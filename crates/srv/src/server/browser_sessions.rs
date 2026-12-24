@@ -17,6 +17,7 @@ use crate::backend::obj::Block;
 use crate::backend::rpc::action_record::{ActionRecord, Target};
 use crate::backend::rpc::actor::Actor;
 use crate::backend::rpc_types::CommandPaneOpenData;
+use crate::backend::storage::store::Store;
 use crate::server::app_api::floater_place;
 use crate::server::ui_handlers::{err_response, verified_block_id};
 use crate::server::AppState;
@@ -24,6 +25,16 @@ use crate::server::AppState;
 /// The agent a request is from: its token's uid, else the signed id (as `floater_place::for_browser` reads it).
 fn agent_of(caller: Option<&crate::server::caller::Caller>, auth: &agentmux_common::api_types::UiAutomationAuth) -> String {
     caller.and_then(|c| c.uid()).map_or_else(|| auth.agent_id.clone(), str::to_string)
+}
+
+/// The agent's own name, under which browser panes' owners, popup windows' owners and auto-approve grants are recorded
+/// ([`agent_of`]'s uid keys only `pane_openers`). With a token the name sent counts only when it is proven to be that
+/// agent's; otherwise the uid stands, which owns nothing.
+fn name_of(store: &Store, uid: Option<&str>, sent: &str) -> String {
+    match uid {
+        Some(uid) if crate::server::actor::proven_slug(store, uid, sent).is_none() => uid.to_string(),
+        _ => sent.to_string(),
+    }
 }
 
 /// One pane of `list`: where it is and what it shows.
@@ -89,13 +100,14 @@ pub(crate) async fn handle_ui_browser_list(
         return err_response(StatusCode::UNAUTHORIZED, e);
     }
     let agent = agent_of(caller.as_deref(), &req.auth);
+    let name = name_of(&state.mstore, caller.as_deref().and_then(|c| c.uid()), &req.auth.agent_id);
     let mut panes = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (block_id, floating, background) in crate::server::pane_openers::opened_by_agent(&agent) {
         let Some(block) = state.mstore.get::<Block>(&block_id).ok().flatten() else { continue };
         if block.meta.get("view").and_then(Value::as_str) == Some("browser") {
             seen.insert(block_id.clone());
-            panes.push(row(&block_id, &block, floating, background, &agent));
+            panes.push(row(&block_id, &block, floating, background, &name));
         }
     }
     // The caller's own background count, beside their own cap: the rest of the list is everybody's.
@@ -108,10 +120,10 @@ pub(crate) async fn handle_ui_browser_list(
         }
         let floating = crate::server::pane_openers::is_floating(&block.oid);
         let background = crate::server::pane_openers::is_background(&block.oid);
-        panes.push(row(&block.oid, &block, floating, background, &agent));
+        panes.push(row(&block.oid, &block, floating, background, &name));
     }
     for (id, w) in crate::server::browser_popup::all_windows() {
-        panes.push(window_row(&id, &w, &agent));
+        panes.push(window_row(&id, &w, &name));
     }
     let data = json!({ "panes": panes, "background": background, "background_limit": floater_place::MAX_BACKGROUND_PER_AGENT });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
@@ -234,16 +246,30 @@ fn audit_by(state: &AppState, agent: Option<&str>, what: &str, pane: &str) {
     write_audit(state, agent, what, pane, site_of(state, pane));
 }
 
+/// What the Audit names instead of a site for an Incognito pane.
+const UNNAMED_SITE: &str = "incognito";
+
 /// The site `pane` is on now (the host, as the Audit names it), or nothing when it is not a pane with an address.
 pub(crate) fn site_of(state: &AppState, pane: &str) -> String {
-    state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default()
+    let Some(block) = state.mstore.get::<Block>(pane).ok().flatten() else { return String::new() };
+    if crate::server::browser_identity::browses_incognito(&block.meta) {
+        return UNNAMED_SITE.to_string();
+    }
+    block.meta.get("url").and_then(Value::as_str).map(shown_site).unwrap_or_default()
 }
 
-/// The row for a step in a session (a navigation, a click, a fill): the site is the page the step is about when it has an
-/// address, else the one the pane is on.
+/// The site of a step in a session: the page the step is about when it has an address, else the one the pane is on.
+fn step_site(state: &AppState, pane: &str, url: Option<&str>) -> String {
+    match url.map(shown_site).filter(|s| !s.is_empty()) {
+        Some(_) if crate::server::browser_identity::is_incognito_pane(state, pane) => UNNAMED_SITE.to_string(),
+        Some(site) => site,
+        None => site_of(state, pane),
+    }
+}
+
+/// The row for a step in a session (a navigation, a click, a fill).
 pub(crate) fn audit_step(state: &AppState, agent: Option<&str>, what: &str, pane: &str, url: Option<&str>) {
-    let site = url.map(shown_site).filter(|s| !s.is_empty()).unwrap_or_else(|| site_of(state, pane));
-    write_audit(state, agent, what, pane, site);
+    write_audit(state, agent, what, pane, step_site(state, pane, url));
 }
 
 /// The row for a pane that is already closed: its site was read before it went.
@@ -495,6 +521,27 @@ mod tests {
         assert_eq!(shown_site("no address"), "");
     }
 
+    #[tokio::test]
+    async fn the_audit_does_not_name_an_incognito_panes_site() {
+        let state = crate::server::tests::test_state();
+        let (plain, private) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        for pane in [&plain, &private] {
+            crate::server::browser_attention::tests::browser_block(&state, pane);
+            let mut meta = crate::backend::obj::MetaMapType::new();
+            meta.insert("url".to_string(), json!("https://hidden-site.example/p"));
+            if pane == &private {
+                meta.insert("browser:identity".to_string(), json!(format!("incognito:{}", uuid::Uuid::new_v4())));
+            }
+            crate::server::http_shell::broadcast_meta_update(&state, pane, &meta).unwrap();
+        }
+        assert_eq!(site_of(&state, &plain), "hidden-site.example");
+        assert_eq!(site_of(&state, &private), "incognito");
+        assert_eq!(step_site(&state, &plain, Some("https://other.example/a")), "other.example");
+        assert_eq!(step_site(&state, &plain, None), "hidden-site.example");
+        assert_eq!(step_site(&state, &private, Some("https://other.example/a")), "incognito");
+        assert_eq!(step_site(&state, &private, None), "incognito");
+    }
+
     #[test]
     fn a_list_row_names_the_driver_and_a_popup_window_its_opener() {
         let meta = crate::backend::obj::MetaMapType::new();
@@ -519,6 +566,27 @@ mod tests {
         assert_eq!(row["url"], json!("a.example"), "another driver's window shows its host only, never a full address");
         let mine = crate::server::browser_popup::PopupWindow { owner: Some("korp".to_string()), ..w.clone() };
         assert_eq!(window_row("popup-2", &mine, "korp")["url"], json!("https://a.example/"), "a window the caller drives shows its full address");
+    }
+
+    #[test]
+    fn a_caller_with_a_token_sees_the_whole_address_of_the_pane_its_name_owns() {
+        let store = Store::open_in_memory().unwrap();
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-nm", "Camper", "claude", "agent", 1, "");
+        def.slug = "camper-nm".into();
+        store.agent_def_insert(&mut def).unwrap();
+        assert_eq!(name_of(&store, Some("uid-nm"), "camper-nm"), "camper-nm");
+        assert_eq!(name_of(&store, Some("uid-nm"), "someone-else"), "uid-nm", "a name that is not the caller's owns nothing");
+        assert_eq!(name_of(&store, None, "camper-nm"), "camper-nm");
+
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert("url".to_string(), json!("https://a.example/path?x=1"));
+        let block = Block { oid: "nm-pane".to_string(), meta, ..Default::default() };
+        crate::server::browser_owner::record("nm-pane", "camper-nm");
+        let mine = row("nm-pane", &block, false, false, &name_of(&store, Some("uid-nm"), "camper-nm"));
+        assert_eq!(mine["url"], json!("https://a.example/path?x=1"));
+        let other = row("nm-pane", &block, false, false, "dax");
+        assert_eq!(other["url"], json!("a.example"));
+        crate::server::browser_owner::forget("nm-pane");
     }
 
     #[test]

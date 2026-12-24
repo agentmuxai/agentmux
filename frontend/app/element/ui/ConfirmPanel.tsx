@@ -28,6 +28,9 @@ interface ConfirmPanelProps {
     onConfirm: () => void | Promise<void>;
     /** Escape and Cancel. Neither works while a confirm is running. */
     onCancel: () => void;
+    /** The answer is the person's own: the panel is marked `data-operator-only`, which agents' UI query, click and key
+     *  presses leave out and refuse, as `Modal`'s `operatorOnly`. */
+    operatorOnly?: boolean;
     class?: string;
 }
 
@@ -66,6 +69,7 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
             ref={root}
             class={clsx("ui-confirm-panel", props.destructive && "ui-confirm-panel--destructive", props.class)}
             data-prompt-class={cls()}
+            data-operator-only={props.operatorOnly ? "" : undefined}
             role="group"
             aria-labelledby={titleId}
             tabIndex={-1}

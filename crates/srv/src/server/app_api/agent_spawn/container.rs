@@ -178,7 +178,8 @@ pub(crate) async fn decide_here(
     // Only a request for a container needs the answer; a plain one never starts a Docker lookup.
     let wants_container = ask.runtime.as_deref().map(str::trim) == Some("container") || (ask.runtime.is_none() && source.runtime().is_container());
     let docker = if wants_container && !ask.is_empty() {
-        state.container_manager.get_or_explain().await.map(|_| ())
+        // A live ping: a cached connection to a daemon that stopped since is not a runtime the worker can start on.
+        state.container_manager.get_live_or_explain().await.map(|_| ())
     } else {
         Ok(())
     };
