@@ -696,6 +696,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_restored_pane_keeps_held_messages_as_possibly_gone_and_a_layout_file_brings_none() {
+        let state = test_state();
+        let ws_id = dispatch_apply(&state, agentmux_common::ipc::Command::CreateWorkspace { name: "w".into() })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                agentmux_common::ipc::Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let held = json!({ "agentId": "ag", "proven": true, "messages": [{ "id": "m", "text": "hi", "heldAt": 1 }] });
+        let record = json!({ "tabs": [{ "name": "t", "blocks": [{ "meta": { "view": "agent", "agentId": "ag", "agent:held_input": held } }] }] });
+        let meta_of = |replayed: &[Option<ReplayedTab>]| {
+            let id = replayed[0].as_ref().unwrap().block_ids[0].clone();
+            state.mstore.must_get::<crate::backend::obj::Block>(&id).unwrap().meta
+        };
+
+        let (_, restored) = replay_tabs(&state, &ws_id, &replay_tabs_of(&record), "test").await;
+        let message = meta_of(&restored)["agent:held_input"]["messages"][0].clone();
+        assert_eq!((message["text"].as_str(), message["unconfirmed"].as_bool()), (Some("hi"), Some(true)));
+
+        // As a layout file brings the same tabs.
+        let mut tabs = replay_tabs_of(&record);
+        tabs.iter_mut().for_each(|t| t.keep_held = false);
+        let (_, opened) = replay_tabs(&state, &ws_id, &tabs, "test").await;
+        assert!(!meta_of(&opened).contains_key("agent:held_input"));
+    }
+
+    #[tokio::test]
     async fn save_then_load_round_trips() {
         let state = test_state();
         let snap = json!({ "tabs": [{"name": "t", "blocks": [{"meta": {"view": "agent"}}]}] });

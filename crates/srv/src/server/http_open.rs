@@ -448,3 +448,42 @@ mod open_error_status_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod caller_meta_tests {
+    use super::*;
+    use crate::backend::obj::Block;
+    use crate::backend::rpc_types::CommandPaneOpenData;
+
+    #[tokio::test]
+    async fn a_pane_open_over_http_takes_only_what_its_view_needs_in_every_form() {
+        let state = crate::server::tests::test_state();
+        let held = json!({ "agentId": "ag", "messages": [{ "id": "m", "text": "x", "heldAt": 1 }] });
+        let refused = [
+            ("agent", json!({ "view": "agent", "agentId": "ag" })),
+            ("editor", json!({ "view": "agent", "agentId": "ag" })),
+            ("editor", json!({ "view": "editor", "agent:held_input": held })),
+            ("term", json!({ "view": "term", "agent:parked": true })),
+            ("ext:a.b/main", json!({ "view": "ext:a.b/main", "agentId": "ag" })),
+        ];
+        let forms = [
+            json!({}),
+            json!({ "split_direction": "right", "split_reference_block_id": "b1" }),
+            json!({ "stack_onto_block_id": "b1" }),
+            json!({ "floating": true }),
+            json!({ "skip_placement": true }),
+        ];
+        let before = state.mstore.get_all::<Block>().unwrap().len();
+        for (view, meta) in &refused {
+            for form in &forms {
+                let mut body = form.clone();
+                body["view"] = json!(view);
+                body["meta"] = meta.clone();
+                let req: CommandPaneOpenData = serde_json::from_value(body).unwrap();
+                let resp = open_pane_for(state.clone(), None, None, req, false).await;
+                assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{view} {meta} {form}");
+            }
+        }
+        assert_eq!(state.mstore.get_all::<Block>().unwrap().len(), before, "nothing was opened");
+    }
+}
