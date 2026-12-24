@@ -63,8 +63,17 @@ pub fn largest_session_id(projects_dirs: &[PathBuf], slug: &str) -> Option<Strin
 /// written comes second: for sessions from before the folder was reached through a link, and the only one while the folder
 /// can't be looked up.
 fn project_dir_names(working_dir: &str) -> Vec<String> {
-    let mut names = vec![project_dir_name(&real_path(Path::new(working_dir)).to_string_lossy())];
+    dir_names(working_dir, &real_path(Path::new(working_dir)).to_string_lossy())
+}
+
+/// [`project_dir_names`], given the path with its links resolved. One still in Windows' `\\?\` form (a folder on a network
+/// drive resolves to `\\?\UNC\server\...`) is a path the CLI never sees: only the path as written counts then.
+fn dir_names(working_dir: &str, resolved: &str) -> Vec<String> {
     let written = project_dir_name(working_dir);
+    if resolved.starts_with(r"\\?\") {
+        return vec![written];
+    }
+    let mut names = vec![project_dir_name(resolved)];
     if !names.contains(&written) {
         names.push(written);
     }
@@ -254,6 +263,14 @@ mod tests {
         fs::write(typed.join("sid-0.jsonl"), b"{ much larger than the other }").unwrap();
         assert_eq!(session_file_path(&config, &cwd, "sid-0").unwrap(), typed.join("sid-0.jsonl"));
         assert_eq!(find_largest_session_for_working_dir(&config, &cwd).as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn a_folder_on_a_network_drive_has_only_the_name_of_the_path_as_written() {
+        assert_eq!(dir_names(r"Z:\work\agent", r"\\?\UNC\server\share\work\agent"), vec![project_dir_name(r"Z:\work\agent")]);
+        // A link that resolves to an ordinary path has both, the resolved one first; a folder that is no link has one.
+        assert_eq!(dir_names(r"C:\link", r"D:\real"), vec![project_dir_name(r"D:\real"), project_dir_name(r"C:\link")]);
+        assert_eq!(dir_names(r"C:\work", r"C:\work"), vec![project_dir_name(r"C:\work")]);
     }
 
     #[test]
