@@ -17,7 +17,7 @@
 //! mirrored to the registry by the instance store); this idempotent startup pass
 //! backfills records that predate that write.
 
-use crate::backend::claude_layout::project_dir_name;
+use crate::backend::claude_layout::{project_dir_name, real_path};
 use crate::registry::Registry;
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,26 @@ pub fn largest_session_id(projects_dirs: &[PathBuf], slug: &str) -> Option<Strin
     best.map(|(_, stem)| stem)
 }
 
+/// The names the folder of `working_dir`'s sessions can have, likeliest first. The CLI names it after the path with its links
+/// resolved, on Windows too (seen with Claude Code 2.1.354 started in a junction), so that name is first. The path as it is
+/// written comes second: for sessions from before the folder was reached through a link, and the only one while the folder
+/// can't be looked up.
+fn project_dir_names(working_dir: &str) -> Vec<String> {
+    let mut names = vec![project_dir_name(&real_path(Path::new(working_dir)).to_string_lossy())];
+    let written = project_dir_name(working_dir);
+    if !names.contains(&written) {
+        names.push(written);
+    }
+    names
+}
+
+/// The folders the sessions of `working_dir` can be in under `config_dir`, likeliest first ([`project_dir_names`]). Both paths
+/// are expanded as [`find_largest_session_for_working_dir`] says.
+pub fn project_dirs(config_dir: &str, working_dir: &str) -> Vec<PathBuf> {
+    let projects = crate::backend::base::expand_home_dir_safe(config_dir).join("projects");
+    project_dir_names(&crate::backend::blockcontroller::core::expand_home_dir(working_dir)).into_iter().map(|name| projects.join(name)).collect()
+}
+
 /// Recovery lookup for a confirmed-stale `--resume` failure
 /// (`docs/status/STATUS_CROSS_CHANNEL_RESUME_STALE_SESSION_ID_2026_08_20.md`):
 /// rather than giving up and starting a blank conversation the moment a
@@ -95,12 +115,13 @@ pub fn find_largest_session_for_working_dir(config_dir: &str, working_dir: &str)
     let expanded = crate::backend::base::expand_home_dir_safe(config_dir);
     let projects_dir = expanded.join("projects");
     let expanded_working_dir = crate::backend::blockcontroller::core::expand_home_dir(working_dir);
-    let slug = project_dir_name(&expanded_working_dir);
-    largest_session_id(&[projects_dir], &slug)
+    let projects_dirs = [projects_dir];
+    project_dir_names(&expanded_working_dir).iter().find_map(|slug| largest_session_id(&projects_dirs, slug))
 }
 
 /// Absolute path of the transcript file `--resume <sid>` would need to find:
-/// `<config_dir>/projects/<slug(working_dir)>/<sid>.jsonl`.
+/// `<config_dir>/projects/<slug(working_dir)>/<sid>.jsonl`. Where the folder can have two names ([`project_dirs`]), the file
+/// that is there, else the one the CLI would write.
 ///
 /// Shares [`find_largest_session_for_working_dir`]'s expansion rules exactly —
 /// `expand_home_dir_safe` for the config dir, `core::expand_home_dir` for the
@@ -112,15 +133,9 @@ pub fn session_file_path(config_dir: &str, working_dir: &str, sid: &str) -> Opti
     if config_dir.is_empty() || sid.is_empty() {
         return None;
     }
-    let expanded = crate::backend::base::expand_home_dir_safe(config_dir);
-    let expanded_working_dir = crate::backend::blockcontroller::core::expand_home_dir(working_dir);
-    let slug = project_dir_name(&expanded_working_dir);
-    Some(
-        expanded
-            .join("projects")
-            .join(slug)
-            .join(format!("{sid}.jsonl")),
-    )
+    let mut files: Vec<PathBuf> = project_dirs(config_dir, working_dir).into_iter().map(|dir| dir.join(format!("{sid}.jsonl"))).collect();
+    let there = files.iter().position(|f| f.is_file()).unwrap_or(0);
+    Some(files.swap_remove(there))
 }
 
 /// Would `--resume <sid>` find its conversation under this exact
@@ -156,7 +171,6 @@ pub fn backfill_session_ids(reg: &Registry, shared_dir: &Path) -> usize {
         };
         let base = base.trim_end_matches(['/', '\\']);
         let workspace = format!("{base}/{}", rec.data.working_dir);
-        let slug = project_dir_name(&workspace);
         // Candidate project roots: the account-wide default, plus the agent's
         // account's home when it's bound to an account — account-bound
         // agents write sessions under `identities/<id>/claude/projects` (per
@@ -173,7 +187,7 @@ pub fn backfill_session_ids(reg: &Registry, shared_dir: &Path) -> usize {
                 );
             }
         }
-        let Some(sid) = largest_session_id(&dirs, &slug) else {
+        let Some(sid) = project_dir_names(&workspace).iter().find_map(|slug| largest_session_id(&dirs, slug)) else {
             continue;
         };
         rec.data.session_id = Some(sid.clone());
@@ -212,6 +226,34 @@ mod tests {
             "/home/u/my_project dir",
             "sid-1",
         ));
+    }
+
+    /// The CLI names the folder after the real path, so the session of an agent whose folder is a link (a junction on
+    /// Windows) is not where the path as written says.
+    #[test]
+    fn a_session_is_found_when_the_working_folder_is_reached_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, link) = (tmp.path().join("real_target"), tmp.path().join("link_name"));
+        fs::create_dir_all(&real).unwrap();
+        agentmux_common::ensure_history_link(&link, &real).unwrap();
+        let config = tmp.path().join("config").to_string_lossy().into_owned();
+        let cwd = link.to_string_lossy().into_owned();
+        let sessions = Path::new(&config).join("projects").join(project_dir_name(&real_path(&real).to_string_lossy()));
+        // Where the CLI would put a new one, before any is there.
+        assert_eq!(session_file_path(&config, &cwd, "sid-1").unwrap(), sessions.join("sid-1.jsonl"));
+        assert!(!session_is_reachable(&config, &cwd, "sid-1"));
+
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("sid-1.jsonl"), b"{}").unwrap();
+        assert!(session_is_reachable(&config, &cwd, "sid-1"));
+        assert_eq!(find_largest_session_for_working_dir(&config, &cwd).as_deref(), Some("sid-1"));
+
+        // One written under the path as it is typed is still found, and never before the one the CLI reads.
+        let typed = Path::new(&config).join("projects").join(project_dir_name(&cwd));
+        fs::create_dir_all(&typed).unwrap();
+        fs::write(typed.join("sid-0.jsonl"), b"{ much larger than the other }").unwrap();
+        assert_eq!(session_file_path(&config, &cwd, "sid-0").unwrap(), typed.join("sid-0.jsonl"));
+        assert_eq!(find_largest_session_for_working_dir(&config, &cwd).as_deref(), Some("sid-1"));
     }
 
     #[test]
