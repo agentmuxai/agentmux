@@ -157,7 +157,7 @@ pub(crate) fn status(key: &Key, now_ms: i64) -> Option<Value> {
             json!({ "status": "declined", "request_id": id, "reason": why, "retry_after_seconds": retry, "note": "it is not asked again for a while" })
         }
         Status::Expired => json!({ "status": "expired", "request_id": id, "note": "nobody reviewed it in time; ask again if the change is still needed" }),
-        Status::Unknown => json!({ "status": "refused", "request_id": id, "reason": "AgentMux stopped while it was under way; look at the pin before you ask again" }),
+        Status::Unknown => json!({ "status": "refused", "request_id": id, "reason": "it was under way, and AgentMux can't say whether it happened; look at the pin before you ask again" }),
         Status::Cancelled => {
             forget_key(key);
             return None;

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crate::backend::reactive::get_global_handler;
 use crate::backend::sensitive_ops;
-use crate::backend::sensitive_requests::{registry, Request, Status, Untold, UNREADABLE};
+use crate::backend::sensitive_requests::{registry, Request, Status, Untold, LOST_UNDER_WAY, NO_KEY, UNREADABLE};
 use crate::backend::storage::store::Store;
 use crate::backend::upgrade_notice::{deliver_with_retry, Undelivered, RETRIES, RETRY_GAP};
 
@@ -60,8 +60,7 @@ impl Notes {
 /// At start, before any request can be filed: keep requests in `store` from now on, end those the last run left open, and
 /// tell the agents that asked, now or when they come back.
 pub fn start(store: Arc<Store>) {
-    registry().attach_store(store);
-    let settled = registry().settle_after_restart(env!("CARGO_PKG_VERSION"), agentmux_common::time::now_ms());
+    let settled = registry().settle_after_restart(store, env!("CARGO_PKG_VERSION"), agentmux_common::time::now_ms());
     settled.iter().for_each(audit);
     STARTED.store(true, Ordering::SeqCst);
     tell_all();
@@ -148,9 +147,12 @@ fn line(u: &Untold) -> String {
     // The id is of use only if it is one: `Sensitive` with action `status` takes it.
     let id = uuid::Uuid::parse_str(&u.id).map(|id| format!(" (request {id})")).unwrap_or_default();
     let how = match u.status {
+        Status::Unknown if u.why == LOST_UNDER_WAY => "was under way, and its record can't be read any more. Check whether it happened before you ask again.",
         Status::Unknown => "was under way when AgentMux stopped, and AgentMux can't say whether it happened. Check before you ask again.",
         Status::Failed => "was under way when AgentMux stopped, and AgentMux is not that version now. Ask again if you still need it.",
-        _ if u.why == UNREADABLE => "ended: its stored record could not be read. Ask again if you still need it.",
+        // The record can't be asked whether it was started, so the note doesn't say that it wasn't.
+        _ if u.why == UNREADABLE => "ended: its stored record could not be read. Check that it didn't happen before you ask again.",
+        _ if u.why == NO_KEY => "ended and was not done: AgentMux could not open its record before it was decided. Ask again if you still need it.",
         _ => "ended and was not done: AgentMux restarted before it was decided. Ask again if you still need it.",
     };
     format!("Your request to {what}{id} {how}")
@@ -172,6 +174,18 @@ mod tests {
         assert!(text.starts_with(&format!("[AgentMux] Your request to install a widget (request {id}) ended and was not done")), "{text}");
         assert!(text.contains("can't say whether it happened"), "{text}");
         assert!(line(&owed(id, "upgrade", Status::Expired, UNREADABLE, &[])).contains("could not be read"));
+        assert!(line(&owed(id, "upgrade", Status::Expired, NO_KEY, &[])).contains("was not done: AgentMux could not open"));
+    }
+
+    /// Only a request that is known not to have been started may be asked for again without a look.
+    #[test]
+    fn one_that_may_have_happened_is_never_told_to_ask_again_first() {
+        for (status, why) in [(Status::Unknown, LOST_UNDER_WAY), (Status::Unknown, ""), (Status::Expired, UNREADABLE)] {
+            let text = line(&owed("a", "upgrade", status, why, &[]));
+            assert!(text.contains("Check") && !text.contains("Ask again"), "{text}");
+        }
+        let live = line(&owed("a", "upgrade", Status::Unknown, LOST_UNDER_WAY, &[]));
+        assert!(!live.contains("stopped") && !live.contains("restarted"), "AgentMux is still running: {live}");
     }
 
     #[test]

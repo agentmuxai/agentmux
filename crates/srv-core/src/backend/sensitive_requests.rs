@@ -27,8 +27,8 @@
 //! spec's §9).
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -61,6 +61,10 @@ pub const RESTARTED: &str = "AgentMux restarted before it was decided";
 pub const CUT_OFF: &str = "AgentMux stopped while it was under way, and can't say whether it happened";
 pub const OTHER_VERSION: &str = "AgentMux started again, and it is not that version";
 pub const UNREADABLE: &str = "its stored record could not be read";
+/// The same while there is no key to open it with: nothing is known to be wrong with the record.
+pub const NO_KEY: &str = "AgentMux could not open its record before it was decided";
+/// Its record can't be read while AgentMux is doing it, or has just done it.
+pub const LOST_UNDER_WAY: &str = "it was under way, and its record can't be read; check before you ask again";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,7 +84,7 @@ pub enum Status {
     Failed,
     /// Nobody answered in time, or AgentMux restarted first.
     Expired,
-    /// AgentMux stopped while it was under way: it may have happened or not.
+    /// AgentMux stopped while it was under way, or its record can't be read any more: it may have happened or not.
     Unknown,
 }
 
@@ -144,6 +148,17 @@ pub struct Filed {
     pub joined: bool,
 }
 
+/// What ending a request came to ([`Registry::end`]).
+#[derive(Debug, Clone)]
+pub enum End {
+    /// It has ended, now or before. If now, its facts are still there.
+    Ended(Request),
+    /// There is no such request any more.
+    Gone,
+    /// It could not be ended now, and why; the request as it stands, unless it can't even be read. To be tried again.
+    NotYet(String, Option<Request>),
+}
+
 /// Which of the two databases a request is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -165,6 +180,9 @@ pub struct Registry {
     unsettled: Mutex<Option<String>>,
     /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
     filing: Mutex<()>,
+    /// The requests this process started and has not ended. A row that doesn't open can't be asked whether it was started:
+    /// its state may be what was changed.
+    started: Mutex<HashSet<String>>,
 }
 
 impl Default for Registry {
@@ -202,12 +220,17 @@ impl Registry {
     fn with_keys(key: fn() -> Option<seal::Key>, key_at_start: fn() -> Option<seal::Key>) -> Self {
         let memory = Connection::open_in_memory().expect("an in-memory database");
         memory.execute_batch(approvals::SCHEMA).expect("the approvals table");
-        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()) }
+        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()), started: Mutex::default() }
     }
 
-    /// Keep requests in `store` (`objects.db`) from now on. Until this is called they live in memory.
-    pub fn attach_store(&self, store: Arc<Store>) {
+    /// Keep requests in `store`, with nothing settled first: another AgentMux that has the file open.
+    #[cfg(test)]
+    fn attach_store(&self, store: Arc<Store>) {
         let _ = self.disk.set(store);
+    }
+
+    fn started(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.started.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Where requests are kept now: the database once there is one, and nothing the last run left open is still in it.
@@ -245,46 +268,53 @@ impl Registry {
         found
     }
 
-    fn find(&self, id: &str) -> Option<(Place, ApprovalRow)> {
+    /// The row of `id`, or `None` when there is none. An error means that a database can't be read now, and the row isn't in the
+    /// other one: then nobody knows.
+    fn find(&self, id: &str) -> Result<Option<(Place, ApprovalRow)>, StoreError> {
+        let mut unread = None;
         for place in self.places() {
             match self.with(place, |c| approvals::get(c, id)) {
-                Ok(Some(row)) => return Some((place, row)),
+                Ok(Some(row)) => return Ok(Some((place, row))),
                 Ok(None) => {}
-                Err(e) => tracing::warn!(id, error = %e, "sensitive request: its record could not be read"),
+                Err(e) => unread = Some(e),
             }
         }
-        None
+        unread.map_or(Ok(None), Err)
     }
 
-    /// The request a row stands for. An open one whose row is not what AgentMux wrote ends here.
+    /// The request a row stands for. An open one whose row can't be opened, or is not what AgentMux wrote, ends here. One that was
+    /// started may be happening or done, so its agents are told to check, never to ask again.
     fn read(&self, place: Place, row: &ApprovalRow) -> Request {
         let status = status_of(&row.state);
         if status.is_some_and(|s| !s.is_open()) {
             return request_of(place, row, BTreeMap::new());
         }
-        match self.facts_of(place, row) {
-            Some(facts) if status.is_some() => request_of(place, row, facts),
-            _ => {
-                let ended = self.end_unreadable(place, row, Status::Expired, UNREADABLE, agentmux_common::time::now_ms());
-                crate::backend::sensitive_restart::ended_late(&ended);
-                ended
-            }
-        }
+        let unread = match self.facts_of(place, row) {
+            Ok(facts) if status.is_some() => return request_of(place, row, facts),
+            Ok(_) => UNREADABLE,
+            Err(why) => why,
+        };
+        let started = status == Some(Status::Running) || self.started().contains(&row.id);
+        let (outcome, why) = if started { (Status::Unknown, LOST_UNDER_WAY) } else { (Status::Expired, unread) };
+        let ended = self.end_unreadable(place, row, outcome, why, agentmux_common::time::now_ms());
+        crate::backend::sensitive_restart::ended_late(&ended);
+        ended
     }
 
-    /// What an open row asks for, if the row is exactly what was written.
-    fn facts_of(&self, place: Place, row: &ApprovalRow) -> Option<BTreeMap<String, String>> {
-        match place {
-            Place::Memory => facts_in(row, row.subject.as_deref()?),
-            Place::Disk => opened(&(self.key)()?, row),
-        }
+    /// What an open row asks for, if the row is exactly what was written, or else why that can't be said.
+    fn facts_of(&self, place: Place, row: &ApprovalRow) -> Result<BTreeMap<String, String>, &'static str> {
+        let facts = match place {
+            Place::Memory => row.subject.as_deref().and_then(|plain| facts_in(row, plain)),
+            Place::Disk => opened(&(self.key)().ok_or(NO_KEY)?, row),
+        };
+        facts.ok_or(UNREADABLE)
     }
 
     /// End a request whose row doesn't open. The agents told are the ones the row names: all they hear is that it ended.
     fn end_unreadable(&self, place: Place, row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> Request {
         let mut ended = ended_row(row, outcome, why, now_ms);
         ended.to_tell = to_json(&local_askers(&request_of(place, row, BTreeMap::new())));
-        tracing::warn!(id = %row.id, op = %row.op, "sensitive request: ended, because its stored record can't be opened or is not what AgentMux wrote");
+        tracing::warn!(id = %row.id, op = %row.op, why, "sensitive request: ended, because its stored record can't be opened or is not what AgentMux wrote");
         if let Err(e) = self.with(place, |c| approvals::replace(c, row, &ended)) {
             tracing::warn!(id = %row.id, error = %e, "sensitive request: that it ended could not be written");
         }
@@ -493,13 +523,15 @@ impl Registry {
     /// this returns, so a crash can't lead to a second start; an error means it was
     /// not started.
     pub fn start(&self, id: &str) -> Result<Request, String> {
-        self.change(id, |r| {
+        let started = self.change(id, |r| {
             if r.status != Status::Pending {
                 return Err(format!("request {} is {}, not approved", r.id, status_word(r.status)));
             }
             r.status = Status::Running;
             Ok(())
-        })
+        })?;
+        self.started().insert(started.id.clone());
+        Ok(started)
     }
 
     /// End an open request as `outcome` (vetoed, done, failed or expired). One under
@@ -509,7 +541,7 @@ impl Registry {
         if !matches!(outcome, Status::Vetoed | Status::Done | Status::Failed | Status::Expired) {
             return Err(format!("{} is not a way a request ends", status_word(outcome)));
         }
-        self.change(id, |r| {
+        let ended = self.change(id, |r| {
             if !r.status.is_open() {
                 return Err(has_ended(r));
             }
@@ -519,7 +551,24 @@ impl Registry {
             r.status = outcome;
             r.ended_ms = Some(now_ms);
             Ok(())
-        })
+        })?;
+        self.started().remove(id);
+        Ok(ended)
+    }
+
+    /// [`finish`](Self::finish) for a caller that can't leave the request open: whether it has ended, is gone, or has to be tried
+    /// again. A request that can't be read now is not gone.
+    pub fn end(&self, id: &str, outcome: Status, now_ms: i64) -> End {
+        let error = match self.finish(id, outcome, now_ms) {
+            Ok(request) => return End::Ended(request),
+            Err(e) => e,
+        };
+        match self.look(id) {
+            Ok(None) => End::Gone,
+            Ok(Some(request)) if !request.status.is_open() => End::Ended(request),
+            Ok(open) => End::NotYet(error, open),
+            Err(_) => End::NotYet(error, None),
+        }
     }
 
     /// The open requests for `op` whose fact `key` is `value`.
@@ -529,8 +578,19 @@ impl Registry {
         found
     }
 
+    /// The request `id`. `None` when there is none, and also when it can't be read now: a caller that must tell the two apart
+    /// uses [`look`](Self::look).
     pub fn get(&self, id: &str) -> Option<Request> {
-        self.find(id).map(|(place, row)| self.read(place, &row))
+        self.look(id).unwrap_or_else(|e| {
+            tracing::warn!(id, error = %e, "sensitive request: its record could not be read");
+            None
+        })
+    }
+
+    /// The request `id`, `None` when there is none, or an error when that can't be read now.
+    pub fn look(&self, id: &str) -> Result<Option<Request>, String> {
+        let found = self.find(id).map_err(|e| e.to_string())?;
+        Ok(found.map(|(place, row)| self.read(place, &row)))
     }
 
     /// The requests `viewer_uid` may see: those it asked for, or all of them (the super agent).
@@ -549,7 +609,8 @@ impl Registry {
     fn change(&self, id: &str, edit: impl Fn(&mut Request) -> Result<(), String>) -> Result<Request, String> {
         let not_recorded = |e: String| format!("request {id} could not be recorded: {e}");
         for _ in 0..TRIES {
-            let (place, row) = self.find(id).ok_or_else(|| format!("no request {id}"))?;
+            let found = self.find(id).map_err(|e| format!("request {id} could not be read now: {e}"))?;
+            let (place, row) = found.ok_or_else(|| format!("no request {id}"))?;
             let mut next = self.read(place, &row);
             edit(&mut next)?;
             let after = self.row_after(place, &row, &next).map_err(not_recorded)?;
@@ -568,8 +629,11 @@ impl Registry {
         Err(format!("request {id} is being answered by others; try again"))
     }
 
-    /// AgentMux just started: end every request found open in the database. One that was asked or counting down
-    /// expires. One that was under way may have happened, and is never started again; an upgrade or a rollback is
+    /// AgentMux just started: keep requests in `store` (`objects.db`) from now on, and end every request found open there.
+    /// Until this is called they live in memory. It is one step: nobody can use the database before what the last run left
+    /// open is ended.
+    ///
+    /// One that was asked or counting down expires. One that was under way may have happened, and is never started again; an upgrade or a rollback is
     /// settled by the version now running. Returns the requests that ended here.
     ///
     /// Those stay answerable for a while. One that had ended before, and an upgrade that this start completed, is not
@@ -577,13 +641,15 @@ impl Registry {
     /// version (`remote_ops::upgrade_watch`).
     ///
     /// If one can't be ended (the database is busy or can't be written), this is tried again before the database is next used.
-    pub fn settle_after_restart(&self, running_version: &str, now_ms: i64) -> Vec<Request> {
-        if self.disk.get().is_none() {
-            return Vec::new();
-        }
+    pub fn settle_after_restart(&self, store: Arc<Store>, running_version: &str, now_ms: i64) -> Vec<Request> {
+        // Held from before the database is there until its open requests have ended: `places` waits for it.
         let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
+        *unsettled = Some(running_version.to_string());
+        let _ = self.disk.set(store);
         let (settled, all) = self.end_left_open(running_version, now_ms);
-        *unsettled = (!all).then(|| running_version.to_string());
+        if all {
+            *unsettled = None;
+        }
         settled
     }
 
@@ -619,11 +685,14 @@ impl Registry {
         let key = (self.key_at_start)();
         let mut settled = Vec::new();
         for row in rows {
-            let was_running = status_of(&row.state) == Some(Status::Running);
+            let state = status_of(&row.state);
+            let was_running = state == Some(Status::Running);
             let Some(facts) = key.as_ref().and_then(|k| opened(k, &row)) else {
                 // With no key to open it, nothing is known to be wrong with the row: it ends as any other.
                 let undecided = if key.is_some() { UNREADABLE } else { RESTARTED };
-                let (outcome, why) = if was_running { (Status::Unknown, CUT_OFF) } else { (Status::Expired, undecided) };
+                // A state AgentMux never writes for an open request says nothing, so it may have been under way.
+                let not_started = matches!(state, Some(Status::Asked | Status::Pending));
+                let (outcome, why) = if not_started { (Status::Expired, undecided) } else { (Status::Unknown, CUT_OFF) };
                 settled.push(self.end_unreadable(Place::Disk, &row, outcome, why, now_ms));
                 continue;
             };
