@@ -92,16 +92,14 @@ document.body.appendChild(out);
 type Measure = { width: number; height: number; scrolled: number; beside: boolean; after: boolean; inViewAtTop: boolean; inViewAtEnd: boolean; gapAtTop: number };
 let measured: Record<keyof typeof PANES, Measure> & { pressed: { before: boolean; after: boolean; inPane: boolean }[]; ringRoom: number };
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const panes = Object.entries(PANES).map(([name, width]) => pane(name, width)).join("");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${clearOfRule.toString()}\n${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1300, height: 1100 });
 }, 90_000);
 
-describe("the open factory in its pane", () => {
+describe.skipIf(!BROWSER)("the open factory in its pane", () => {
     it.each(Object.entries(PANES))("takes the %s pane's width and height, and scrolls what does not fit", (name, width) => {
-        if (!BROWSER) return;
         const view = measured[name as keyof typeof PANES];
         expect(view.width).toBe(width);
         expect(view.height).toBe(HEIGHT);
@@ -109,30 +107,25 @@ describe("the open factory in its pane", () => {
     });
 
     it("opens a checkpoint's rule beside the chart in a wide pane and after it in a narrow one", () => {
-        if (!BROWSER) return;
         expect(measured.wide.beside).toBe(true);
         expect(measured.narrow.after).toBe(true);
     });
 
     it.each(Object.keys(PANES))("keeps the rule in view in the %s pane, at the top of the chart and at its end", (name) => {
-        if (!BROWSER) return;
         const view = measured[name as keyof typeof PANES];
         expect(view.inViewAtTop).toBe(true);
         expect(view.inViewAtEnd).toBe(true);
     });
 
     it("scrolls a step pressed under the docked rule to above it", () => {
-        if (!BROWSER) return;
         expect(measured.pressed).toEqual(Array(3).fill({ before: false, after: true, inPane: true }));
     });
 
     it("leaves room for the focus ring above a step scrolled down to", () => {
-        if (!BROWSER) return;
         expect(measured.ringRoom).toBeGreaterThanOrEqual(3);
     });
 
     it("docks the rule on the narrow pane's bottom edge, with no strip of chart showing under it", () => {
-        if (!BROWSER) return;
         expect(measured.narrow.gapAtTop).toBe(0);
     });
 });

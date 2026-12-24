@@ -39,16 +39,14 @@ document.body.appendChild(out);
 
 let joins: { startsAt: number; endsAt: number }[];
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const items = KINDS.map((kind) => `<li class="factory-flow__step factory-flow__step--${kind}">Step</li>`).join("");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style><ol class="factory-flow__line">${items}</ol><script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
     joins = await measureInBrowser(BROWSER, html, { width: 600, height: 800 });
 }, 90_000);
 
-describe("the chart's line", () => {
+describe.skipIf(!BROWSER)("the chart's line", () => {
     it("runs from the box above to the box below, into neither", () => {
-        if (!BROWSER) return;
         expect(joins).toHaveLength(KINDS.length - 1);
         for (const join of joins) {
             expect(join.startsAt).toBeCloseTo(0, 1);

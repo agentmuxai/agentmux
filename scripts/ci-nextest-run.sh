@@ -278,6 +278,7 @@ starve_guard() {
 # One attempt: the build and the tests. A failure of any command is the attempt's status.
 attempt() {
     set -o pipefail
+    [ "${CI_CALLER_HAD_NO_TERM:-}" = 1 ] && unset TERM
     local line=""
     read -r line < /proc/self/cgroup 2>/dev/null && echo "${line#*::}" > "$TRACE.cgroup"
     if [ -n "${CI_ATTEMPT_CMD:-}" ]; then
@@ -347,6 +348,9 @@ confine_probe() {
     # sudo resets the environment, and `-E` is not honoured by every sudo (sudo-rs ignores it), so the names of the variables
     # to keep are listed one by one; PATH and HOME are set for the build itself (sudo's secure_path replaces PATH).
     export CI_NEXTEST_PROBE=1
+    # sudo gives TERM=unknown to a caller that has no TERM, and tmux 3.2a refuses that as a terminal. The attempt takes it
+    # away again, so the guarded command sees what it would see without the guard.
+    printenv TERM > /dev/null || export CI_CALLER_HAD_NO_TERM=1
     local names
     names=$(compgen -e | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | grep -vE '^(PATH|HOME|SUDO_.*)$' | paste -sd, -)
     local cmd=(sudo -n "--preserve-env=$names" systemd-run --scope --quiet --collect "--uid=$(id -u)" "--gid=$(id -g)" -p "MemoryMax=$CEILING_RAM" -p "MemorySwapMax=$CEILING_SWAP" "--setenv=PATH=$PATH" "--setenv=HOME=$HOME")

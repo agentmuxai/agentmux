@@ -53,6 +53,17 @@ describe("menuEntriesFrom", () => {
         expect(click).toHaveBeenCalledTimes(1);
     });
 
+    it("maps a row of actions, a disabled one and its pick", () => {
+        const click = vi.fn();
+        const [row] = menuEntriesFrom([{ label: "Split", actions: [{ label: "Split Left", shortcut: "Ctrl+L", click }, { label: "Split Up", enabled: false }] }]);
+        expect(row.actions!.map((a) => [a.label, a.shortcut, !!a.disabled])).toEqual([
+            ["Split Left", "Ctrl+L", false],
+            ["Split Up", undefined, true],
+        ]);
+        row.actions![0].onSelect?.();
+        expect(click).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves no divider at the top or bottom, and never two in a row, once hidden rows are gone", () => {
         const entries = menuEntriesFrom([
             { type: "separator" },

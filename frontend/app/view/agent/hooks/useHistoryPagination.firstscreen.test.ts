@@ -60,6 +60,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: any) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: any) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;

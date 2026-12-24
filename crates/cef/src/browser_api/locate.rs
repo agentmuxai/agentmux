@@ -96,6 +96,20 @@ fn point_in_frame(x: f64, y: f64, offset: (f64, f64)) -> (f64, f64) {
     (x - offset.0, y - offset.1)
 }
 
+/// The viewport point `(x, y)` as a point of the document of a page whose layout metrics are `m`.
+fn document_point(m: &Value, x: f64, y: f64) -> (i64, i64) {
+    let scroll = |k: &str| m.pointer(k).and_then(Value::as_f64).unwrap_or(0.0);
+    ((x + scroll("/cssLayoutViewport/pageX")).round() as i64, (y + scroll("/cssLayoutViewport/pageY")).round() as i64)
+}
+
+/// `DOM.getNodeForLocation` at a point of the viewport, in the page's own CSS pixels at any zoom. DevTools counts that point
+/// from the top left of the document, so on a scrolled page the point as seen would name what lies that much higher.
+pub(super) async fn node_at(on: &mut CdpSession, x: f64, y: f64) -> Result<Value, String> {
+    let m = call(on, "Page.getLayoutMetrics", json!({})).await?;
+    let (x, y) = document_point(&m, x, y);
+    call(on, "DOM.getNodeForLocation", json!({ "x": x, "y": y, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false })).await
+}
+
 /// What is under `(x, y)`: the node, the frame it is in and the session that reaches it. A point over an
 /// `<iframe>` whose page runs in another process is looked up again in that process, at the point
 /// relative to the frame.
@@ -103,13 +117,7 @@ async fn hit_test(root: &mut CdpSession, layout: &[FrameLayout], x: f64, y: f64)
     let (mut session, mut px, mut py) = (None::<String>, x, y);
     for _ in 0..MAX_HOPS {
         let mut on = root.in_session(session.as_deref());
-        let hit = call(
-            &mut on,
-            "DOM.getNodeForLocation",
-            json!({ "x": px.round() as i64, "y": py.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }),
-        )
-        .await
-        .map_err(|e| format!("nothing could be found at that point (is it outside the page?): {e}"))?;
+        let hit = node_at(&mut on, px, py).await.map_err(|e| format!("nothing could be found at that point (is it outside the page?): {e}"))?;
         let backend = hit.get("backendNodeId").and_then(Value::as_i64).ok_or("nothing is at that point")?;
         let frame_id = hit.get("frameId").and_then(Value::as_str).map(str::to_string);
         // An `<iframe>` element names the frame it holds; one in another process is entered.
@@ -203,6 +211,13 @@ async fn locate(state: &Arc<AppState>, root: &mut CdpSession, req: &LocateReq, e
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_of_a_scrolled_page_is_looked_up_where_it_is_in_the_document() {
+        let m = json!({ "cssLayoutViewport": { "pageX": 10, "pageY": 336, "clientWidth": 351, "clientHeight": 124 } });
+        assert_eq!(document_point(&m, 148.0, 45.4), (158, 381));
+        assert_eq!(document_point(&json!({ "cssLayoutViewport": { "pageX": 0, "pageY": 0 } }), 148.0, 45.4), (148, 45));
+    }
 
     #[test]
     fn a_screenshot_pixel_is_scaled_by_the_pages_width_over_the_images() {

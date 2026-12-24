@@ -106,7 +106,7 @@ const SETTING = "a setting the person changes in Settings or a pane an agent's U
 
 /** Files that call a person-only command and are not prompts, with why. */
 const CONTROLS: Record<string, string> = {
-    "app/block/sandboxed-widget-host.tsx": "opens a widget's own session; no prompt",
+    "app/block/widget-session.ts": "opens a widget's own session; no prompt",
     "app/element/blockstats.tsx": READ,
     "app/statusbar/HistoryUsageIndicator.tsx": READ,
     "app/statusbar/LanPeerRow.tsx": READ,
