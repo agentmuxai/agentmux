@@ -59,6 +59,7 @@ function ask(over: Partial<PackAsk> = {}): PackAsk {
         unknownMaker: false,
         change: "update",
         fromVersion: "1.0.0",
+        question: "q1",
         widgets: [
             {
                 id: "acme.board",
@@ -125,7 +126,7 @@ describe("AgentMux Packs", () => {
         expect(showOpenFolderDialog).toHaveBeenCalledWith("Choose a pack's folder");
         expect(decidePack).not.toHaveBeenCalled();
         fireEvent.click(button("Install"));
-        await waitFor(() => expect(decidePack).toHaveBeenCalledWith("acme.desk", "h2", true, "ab12"));
+        await waitFor(() => expect(decidePack).toHaveBeenCalledWith("acme.desk", "q1", "h2", true, "ab12"));
     });
 
     it("shows what an installed pack brought, and asks before updating with new permissions on their own", async () => {
@@ -139,7 +140,7 @@ describe("AgentMux Packs", () => {
         expect(rpcCall).toHaveBeenCalledWith("packs.stage", { path: "C:/packs/acme-desk" }, expect.anything());
         expect(screen.getByText("New permissions")).toBeInTheDocument();
         fireEvent.click(button("Cancel"));
-        await waitFor(() => expect(decidePack).toHaveBeenCalledWith("acme.desk", "h2", false, "ab12"));
+        await waitFor(() => expect(decidePack).toHaveBeenCalledWith("acme.desk", "q1", "h2", false, "ab12"));
     });
 
     it("shows a question that was already waiting, and what going back may cost", async () => {
@@ -158,6 +159,21 @@ describe("AgentMux Packs", () => {
         expect(screen.getByText("Installing this deletes what Board saved earlier.")).toBeInTheDocument();
         expect(screen.getByText(/a different key than acme/)).toBeInTheDocument();
         expect(button("Install anyway")).toBeInTheDocument();
+    });
+
+    it("says why an answer was refused, under the question as it is now", async () => {
+        const list = { waiting: [ask()] };
+        srv(list);
+        decidePack.mockImplementationOnce(async () => {
+            list.waiting = [ask({ question: "q2", version: "1.2.0" })];
+            throw new Error("something changed since you were asked");
+        });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+        await screen.findByText("Update Acme Desk from 1.0.0 to 1.2.0?");
+        expect(screen.getByRole("alert")).toHaveTextContent("something changed since you were asked");
+        fireEvent.click(button("Update"));
+        await waitFor(() => expect(decidePack).toHaveBeenLastCalledWith("acme.desk", "q2", "h2", true, "ab12"));
     });
 
     it("shows a refusal as srv words it", async () => {
@@ -199,6 +215,15 @@ describe("AgentMux Packs", () => {
         expect(screen.queryByText("They have saved nothing.")).toBeNull();
         fireEvent.click(button("Remove pack"));
         await waitFor(() => expect(removePack).toHaveBeenCalledWith("acme.desk", false));
+    });
+
+    it("does not say nothing was saved by a damaged pack that lists no panes", async () => {
+        srv({ packs: [row({ state: "broken", signature: null, canKeepData: null, widgets: [] })] });
+        show();
+        await open();
+        fireEvent.click(button("Remove…"));
+        expect(screen.queryByText("They have saved nothing.")).toBeNull();
+        expect(screen.getByText(/Anything they saved is kept/)).toBeInTheDocument();
     });
 
     it("speaks of no data being deleted when there is none", async () => {

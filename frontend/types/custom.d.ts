@@ -181,7 +181,7 @@ declare global {
         /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
         decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
         /** Answer a pack's question: install exactly the version (`hash`) and signer the person was shown, or cancel. */
-        decidePack(id: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        decidePack(id: string, question: string, hash: string, approve: boolean, signer?: string): Promise<void>;
         /** Remove an installed pack, keeping or deleting what its panes saved. */
         removePack(id: string, deleteData: boolean): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for

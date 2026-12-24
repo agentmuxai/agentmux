@@ -19,7 +19,8 @@ export function PackRemovePanel(props: {
 }): JSX.Element {
     const [alsoDelete, setAlsoDelete] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
-    const savedNothing = () => props.pack.widgets.every((w) => w.hasData === false);
+    // A damaged pack may come with no panes listed, which says nothing about what they saved.
+    const savedNothing = () => props.pack.widgets.length > 0 && props.pack.widgets.every((w) => w.hasData === false);
     const remove = async () => {
         try {
             setError(null);

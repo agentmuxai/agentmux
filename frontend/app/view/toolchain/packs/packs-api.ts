@@ -12,7 +12,8 @@ export interface PackWidget {
     name: string;
     version: string;
     permissions: string[];
-    hasData?: boolean;
+    /** Null or absent: it couldn't be read. */
+    hasData?: boolean | null;
 }
 
 export interface PackAskWidget extends PackWidget {
@@ -51,6 +52,8 @@ export interface PackRow extends PackFacts {
 
 /** A question waiting for the person: what installing this folder would do. */
 export interface PackAsk extends PackFacts {
+    /** This question's own id: an answer carries it, so srv refuses an answer to a question that has changed. */
+    question: string;
     change: "install" | "update" | "downgrade" | "reinstall";
     fromVersion: string | null;
     widgets: PackAskWidget[];

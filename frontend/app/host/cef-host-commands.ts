@@ -305,9 +305,9 @@ export const cefApprovals: ApprovalHostApi = {
         const decision = approve ? "approve" : "cancel";
         await invokeCommand("widget_approval_decide", { id, hash, decision, signer: signer ?? "", kind: shown?.kind, permissions: shown?.permissions });
     },
-    decidePack: async (id, hash, approve, signer) => {
+    decidePack: async (id, question, hash, approve, signer) => {
         const decision = approve ? "approve" : "cancel";
-        await invokeCommand("pack_approval_decide", { id, hash, decision, signer: signer ?? "" });
+        await invokeCommand("pack_approval_decide", { id, question, hash, decision, signer: signer ?? "" });
     },
     removePack: async (id, deleteData) => {
         await invokeCommand("pack_approval_decide", { id, decision: "remove", deleteData });

@@ -11,6 +11,8 @@ import { t } from "@/app/i18n/i18n";
 import { describePermission } from "@/app/view/settings/sections/widget-permissions";
 import { packMaker } from "./pack-words";
 import type { PackAsk, PackAskWidget } from "./packs-api";
+import { packsWaiting, refreshPacks } from "./packs-store";
+import { getApi } from "@/store/global";
 
 function permissionList(permissions: string[]): JSX.Element {
     return (
@@ -45,18 +47,14 @@ function title(ask: PackAsk): string {
     return t(`toolchain.packs.ask.${ask.change}.title`, values);
 }
 
-export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean) => Promise<void> }): JSX.Element {
-    const [error, setError] = createSignal<string | null>(null);
+function PackAskPanel(props: {
+    ask: PackAsk;
+    /** Why the last answer about this pack was refused. */
+    refused: string | null;
+    onDecide: (approve: boolean) => Promise<void>;
+}): JSX.Element {
     let root: HTMLDivElement | undefined;
     onMount(() => root?.scrollIntoView?.({ block: "nearest" }));
-    const answer = async (approve: boolean) => {
-        try {
-            setError(null);
-            await props.onDecide(approve);
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-        }
-    };
     const changed = () => props.ask.change !== "install";
     const names = (ids: string[]) => ids.map((id) => props.ask.widgets.find((w) => w.id === id)?.name ?? id).join(", ");
     const gained = () => props.ask.widgets.filter((w) => changed() && w.addedPermissions.length > 0);
@@ -69,8 +67,8 @@ export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean)
                 title={title(props.ask)}
                 confirmLabel={confirmLabel(props.ask)}
                 cancelLabel={t("toolchain.packs.cancel")}
-                onConfirm={() => answer(true)}
-                onCancel={() => void answer(false)}
+                onConfirm={() => props.onDecide(true)}
+                onCancel={() => void props.onDecide(false)}
             >
                 <Show when={props.ask.stagedBy}>
                     {(agent) => <p>{t("toolchain.packs.stagedBy", { agent: agent() })}</p>}
@@ -109,12 +107,39 @@ export function PackAskPanel(props: { ask: PackAsk; onDecide: (approve: boolean)
                 <Show when={props.ask.skipped.length > 0}>
                     <p class="pack-muted">{t("toolchain.packs.skipped", { files: props.ask.skipped.join(", ") })}</p>
                 </Show>
-                <Show when={error()}>
+                <Show when={props.refused}>
                     <p class="pack-warning" role="alert">
-                        {error()}
+                        {props.refused}
                     </p>
                 </Show>
             </ConfirmPanel>
         </div>
+    );
+}
+
+/** The questions waiting for the person, each answered through the host. */
+export function PackQuestions(): JSX.Element {
+    // Why an answer was refused is held by pack, so it is still there under the question as it is now.
+    const [refused, setRefused] = createSignal<{ id: string; why: string } | null>(null);
+    const decide = async (ask: PackAsk, approve: boolean) => {
+        setRefused(null);
+        try {
+            const signer = ask.signature?.fingerprint ?? "";
+            await getApi().approvals.decidePack(ask.id, ask.question, ask.hash, approve, signer);
+        } catch (e) {
+            setRefused({ id: ask.id, why: e instanceof Error ? e.message : String(e) });
+        }
+        await refreshPacks();
+    };
+    return (
+        <For each={packsWaiting()}>
+            {(ask) => (
+                <PackAskPanel
+                    ask={ask}
+                    refused={refused()?.id === ask.id ? refused()!.why : null}
+                    onDecide={(approve) => decide(ask, approve)}
+                />
+            )}
+        </For>
     );
 }

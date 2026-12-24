@@ -11,7 +11,7 @@ import { t } from "@/app/i18n/i18n";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { getApi } from "@/store/global";
 import { hostLacks } from "@/util/host-caps";
-import { PackAskPanel } from "./PackAskPanel";
+import { PackQuestions } from "./PackAskPanel";
 import { PackDetail } from "./PackDetail";
 import { PackRemovePanel } from "./PackRemovePanel";
 import { packsApi, type PackAsk, type PackRow } from "./packs-api";
@@ -86,10 +86,6 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
             const folder = await getApi().showOpenFolderDialog(t("toolchain.packs.chooseFolder"));
             return folder ? packsApi.stage(folder) : null;
         });
-    const decide = async (ask: PackAsk, approve: boolean) => {
-        await getApi().approvals.decidePack(ask.id, ask.hash, approve, ask.signature?.fingerprint ?? "");
-        await refreshPacks();
-    };
     const remove = async (pack: PackRow, alsoDelete: boolean) => {
         await getApi().approvals.removePack(pack.id, alsoDelete);
         setRemoving(null);
@@ -119,9 +115,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
                     )}
                 </Show>
                 <Show when={inApp}>
-                    <For each={packsWaiting()}>
-                        {(ask) => <PackAskPanel ask={ask} onDecide={(approve) => decide(ask, approve)} />}
-                    </For>
+                    <PackQuestions />
                 </Show>
                 <Show when={packsLoaded() && !packsLoadError() && packs().length === 0 && packsWaiting().length === 0}>
                     <EmptyState>{t("toolchain.packs.empty")}</EmptyState>
