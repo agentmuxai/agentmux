@@ -341,6 +341,11 @@ fn without_attachment_ids(v: &Value) -> Value {
 }
 
 impl DraftView {
+    /// The stored message's id, which Gmail replaces whenever the draft is saved.
+    pub fn message_id(&self) -> &str {
+        self.version.split(':').next().unwrap_or("")
+    }
+
     /// From Google's `drafts.get` answer (format full), with any text it keeps outside the message
     /// already loaded (see `gmail_flow`).
     pub fn of(draft: &Value) -> DraftView {

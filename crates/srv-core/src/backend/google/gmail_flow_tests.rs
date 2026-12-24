@@ -536,6 +536,96 @@ async fn a_new_mails_thread_that_holds_only_its_draft_is_not_replied_to() {
     assert!(!mail.contains("In-Reply-To:") && !mail.contains("References:"), "{mail}");
 }
 
+/// [`stored_draft`] as the draft `id`, holding the stored message `message`.
+fn draft_as(id: &str, message: &str, body: &str) -> Value {
+    let mut d = stored_draft("bob@example.com", body);
+    d["id"] = json!(id);
+    d["message"]["id"] = json!(message);
+    d
+}
+
+fn saved(id: &str, message: &str) -> Value {
+    json!({ "id": id, "message": { "id": message, "threadId": "t1" } })
+}
+
+fn update(id: &str, body: &str) -> Value {
+    json!({ "draft_id": id, "to": ["bob@example.com"], "subject": "Hello", "body": body })
+}
+
+fn methods(google: &StubGoogle) -> Vec<String> {
+    google.seen().iter().map(|(r, _)| r.method.to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_agent_updates_the_draft_it_wrote_while_nobody_else_has_saved_it() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let google = StubGoogle::new(vec![
+        (200, saved("r-own", "m1")),
+        (200, draft_as("r-own", "m1", "Hi")),
+        (200, saved("r-own", "m2")),
+        (200, draft_as("r-own", "m2", "Hello")),
+        (200, saved("r-own", "m3")),
+    ]);
+    let person = Person::says(Answer::No);
+    run(&w, &google, &person, "create_draft", json!({ "to": ["bob@example.com"], "body": "Hi" })).await.unwrap();
+    for text in ["Hello", "Hello again"] {
+        let out = run(&w, &google, &person, "update_draft", update("r-own", text)).await.unwrap();
+        assert_eq!(out["result"]["draft_id"], "r-own");
+    }
+    assert_eq!(methods(&google), ["POST", "GET", "PUT", "GET", "PUT"]);
+}
+
+#[tokio::test]
+async fn a_draft_the_person_edited_is_left_alone_and_shown_to_the_agent() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let theirs = draft_as("r-edited", "m-person", "Hi, and my own line");
+    let google = StubGoogle::new(vec![(200, saved("r-edited", "m1")), (200, theirs.clone()), (200, theirs), (200, saved("r-edited", "m2"))]);
+    let person = Person::says(Answer::No);
+    run(&w, &google, &person, "create_draft", json!({ "to": ["bob@example.com"], "body": "Hi" })).await.unwrap();
+    let out = run(&w, &google, &person, "update_draft", update("r-edited", "Hey")).await.unwrap();
+    assert_eq!(out["result"]["updated"], false);
+    assert_eq!(out["result"]["now"]["body"], "Hi, and my own line");
+    assert_eq!(methods(&google), ["POST", "GET"], "nothing was written over the person's draft");
+    let lines = log(&w);
+    let refused = lines.iter().find(|l| l.action == "update_draft").unwrap();
+    assert!(refused.outcome.starts_with("error: not updated"), "{}", refused.outcome);
+    assert!(!format!("{lines:?}").contains("my own line"), "the mail stays out of the log");
+    // Having been shown it, the agent may replace it with text that keeps their line.
+    run(&w, &google, &person, "update_draft", update("r-edited", "Hey, and my own line")).await.unwrap();
+    assert_eq!(methods(&google), ["POST", "GET", "GET", "PUT"]);
+}
+
+#[tokio::test]
+async fn a_draft_this_agent_never_saw_counts_as_changed() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let google = StubGoogle::new(vec![(200, draft_as("r-unseen", "m1", "Written elsewhere"))]);
+    let out = run(&w, &google, &Person::says(Answer::No), "update_draft", update("r-unseen", "Mine")).await.unwrap();
+    assert_eq!(out["result"]["updated"], false);
+    assert_eq!(out["result"]["now"]["body"], "Written elsewhere");
+    assert_eq!(methods(&google), ["GET"]);
+}
+
+#[tokio::test]
+async fn a_draft_with_files_is_never_replaced() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let mut with_file = draft_as("r-file", "m1", "Hi");
+    let text = with_file["message"]["payload"]["body"].clone();
+    with_file["message"]["payload"] = json!({ "mimeType": "multipart/mixed", "headers": [{ "name": "To", "value": "bob@example.com" }], "parts": [
+        { "mimeType": "text/plain", "body": text },
+        { "mimeType": "application/pdf", "filename": "q3.pdf", "body": { "attachmentId": "A1", "size": 10 } },
+    ] });
+    // Even the message this agent wrote or saw: the new one would not carry the file.
+    let google = StubGoogle::new(vec![(200, saved("r-file", "m1")), (200, with_file.clone()), (200, with_file)]);
+    let person = Person::says(Answer::No);
+    run(&w, &google, &person, "create_draft", json!({ "to": ["bob@example.com"], "body": "Hi" })).await.unwrap();
+    for _ in 0..2 {
+        let out = run(&w, &google, &person, "update_draft", update("r-file", "Hey")).await.unwrap();
+        assert_eq!(out["result"]["updated"], false);
+        assert!(out["result"]["now"]["attachments"][0].as_str().unwrap().contains("q3.pdf"));
+    }
+    assert_eq!(methods(&google), ["POST", "GET", "GET"]);
+}
+
 #[tokio::test]
 async fn only_calls_that_put_a_question_to_the_person_count_toward_the_hourly_limit() {
     let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
