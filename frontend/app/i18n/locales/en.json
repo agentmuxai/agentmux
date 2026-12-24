@@ -9615,6 +9615,7 @@
     "moveIn.summary.sessionOne": "1 session",
     "moveIn.summary.memoryRan": "{{count}} memory passes ran",
     "moveIn.summary.memoryRefused": "{{count}} refused",
+    "moveIn.summary.memoryHeld": "{{count}} held",
     "moveIn.summary.memoryWaiting": "{{count}} waiting",
     "moveIn.summary.cost": "cost so far ${{cost}}",
     "moveIn.summary.startAgent": "Start {{name}}",

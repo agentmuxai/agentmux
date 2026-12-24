@@ -454,7 +454,7 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
         Ok(false) => {}
         Ok(true) => {
             return ScopedSessions::Held(
-                "some of this work is now marked private or skipped, so this pass was not sent; start a new one".to_string(),
+                "some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string(),
             )
         }
         Err(e) => return ScopedSessions::Held(format!("whether this work is marked private could not be read: {e}")),
