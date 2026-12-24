@@ -161,6 +161,8 @@ fn a_model_is_counted_at_its_familys_price_and_an_unknown_one_at_the_dearest() {
     }
     let new = catalog::key_route_price("claude-fable-5-2-20261201");
     assert_eq!((new.price_in, new.price_out, new.price_cache_read), (8.0, 40.0, 0.2), "a release its name tells apart, at its own price");
+    assert_eq!(catalog::key_route_price("claude-fable-5-20261201").id, "fable", "a dated 5 is not 5.2");
+    assert_eq!(catalog::key_route_price("claude-fable-5-2[1m]").id, "fable-5-2");
     assert_eq!(catalog::key_route_price("something-new").id, "fable");
     assert_eq!(catalog::key_route_price("").id, "fable");
     assert!(catalog::route(catalog::KEY_ROUTE_ID).is_none(), "an agent is never set to the key route as a model route");

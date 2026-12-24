@@ -354,7 +354,9 @@ pub fn key_route_cost(model: &Model, tokens: &crate::agents::types::TokenCounts,
 /// and the dearest (`fable`) for a name that names none, so a model that is unknown counts more, not less.
 pub fn key_route_price(model: &str) -> &'static Model {
     let name = model.to_ascii_lowercase();
-    KEY_ROUTE_PRICES.iter().filter(|m| name.contains(m.id)).max_by_key(|m| m.id.len()).unwrap_or(&KEY_ROUTE_PRICES[0])
+    // A release's id ends where the name has it: `fable-5-2` is not in `claude-fable-5-20261201`, which is a dated 5.
+    let holds = |id: &str| name.match_indices(id).any(|(at, _)| !id.contains('-') || !name[at + id.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()));
+    KEY_ROUTE_PRICES.iter().filter(|m| holds(m.id)).max_by_key(|m| m.id.len()).unwrap_or(&KEY_ROUTE_PRICES[0])
 }
 
 /// A test's stand-in upstream, in place of the route's own address.
