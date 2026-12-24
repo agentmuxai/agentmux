@@ -8,11 +8,11 @@ import { fireAndForget } from "@/util/util";
 import { computeBgStyleFromMeta } from "@/util/muxutil";
 import { ISearchOptions } from "@xterm/addon-search";
 import clsx from "clsx";
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { resolveTermFontFamily } from "./termfontfamily";
 import { followTermResync } from "./term-resync";
-import type { TermStartProblem } from "./term-start";
+import { createTermStartProblem } from "./term-start";
 import { TermStartPanel } from "./term-start-panel";
 import { resolveTermScrollback } from "./termscrollback";
 import { TermStickers } from "./termsticker";
@@ -102,7 +102,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
 
     // The block's meta comes from the host context (Pane Tab contract Phase 2c).
     const meta = model.meta;
-    const [startProblem, setStartProblem] = createSignal<TermStartProblem | null>(null);
+    const [startProblem, setStartProblem] = createTermStartProblem(() => model.shellProcStatus());
 
     const termSettingsAtom = getSettingsPrefixAtom("term");
     const termSettings = createMemo(() => termSettingsAtom());
@@ -353,7 +353,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
             <div class="term-connectelem" ref={connectElemRef!} />
             <TermStartPanel
                 problem={startProblem()}
-                onRetry={() => model.termRef.current?.resyncController("retry", { forcerestart: true })}
+                onRetry={() => model.termRef.current?.resyncController("retry")}
             />
             <Search {...searchProps} />
         </div>

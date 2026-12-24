@@ -2,12 +2,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resyncRpc = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ControllerResyncCommand: resyncRpc } }));
 
-import { TERM_START_SLOW_MS, TermStartWatch, type TermStartProblem } from "./term-start";
+import { createTermStartProblem, TERM_START_SLOW_MS, TermStartWatch, type TermStartProblem } from "./term-start";
 import { TermWrap } from "./termwrap";
 
 /** A terminal with the parts `resyncController` touches. */
@@ -49,9 +50,31 @@ describe("a terminal that doesn't start", () => {
         expect(last()).toEqual({ kind: "failed", message: "failed to spawn command: no such file" });
 
         resyncRpc.mockResolvedValueOnce(undefined);
-        await term.resyncController("retry", { forcerestart: true });
+        await term.resyncController("retry");
         expect(last()).toBeNull();
-        expect(resyncRpc.mock.calls[1][1]).toMatchObject({ forcerestart: true });
+        // A plain resync: it starts a shell that isn't running and leaves a running one alone.
+        expect(resyncRpc.mock.calls[1][1]).not.toHaveProperty("forcerestart");
+    });
+
+    it("says nothing when a shell the person ended is left ended", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockRejectedValueOnce(new Error("resync_controller: controller already exited (respawn suppressed)"));
+
+        await term.resyncController("page reconnected", { norespawn: true });
+        expect(last()).toBeNull();
+    });
+
+    it("is forgotten once the shell is reported running, however it was started", () => {
+        const [status, setStatus] = createSignal("done");
+        const { problem, setProblem, dispose } = createRoot((dispose) => {
+            const [problem, setProblem] = createTermStartProblem(status);
+            return { problem, setProblem, dispose };
+        });
+        setProblem({ kind: "failed", message: "no such shell" });
+        expect(problem()).not.toBeNull();
+        setStatus("running");
+        expect(problem()).toBeNull();
+        dispose();
     });
 
     it("says it hasn't started when no answer comes in time, until one does", async () => {
