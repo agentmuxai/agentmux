@@ -145,6 +145,7 @@ pub(crate) fn import_record(plan: &WorkspacePlan) -> Option<Value> {
                 .map(|t| {
                     json!({
                         "name": t.name,
+                        "color": t.color,
                         "blocks": t.blocks.iter().map(|m| json!({ "meta": m })).collect::<Vec<_>>(),
                         "rootnode": t.rootnode.as_ref().and_then(|n| serde_json::to_value(n).ok()),
                         "focusednodeid": t.focused,

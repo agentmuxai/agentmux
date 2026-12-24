@@ -214,6 +214,7 @@ impl SubprocessController {
         base_cmd: Vec<String>,
         config: SubprocessSpawnConfig,
     ) -> Result<(), String> {
+        let config = super::one_turn(config);
         // The container path keeps the prompt out of argv on purpose (module
         // doc: a pasted secret must not show in `ps`), so a provider that
         // can only take its prompt as an argument doesn't run here.

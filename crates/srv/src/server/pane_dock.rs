@@ -75,6 +75,20 @@ async fn redock_into(
     Ok(ret.data.unwrap_or_default())
 }
 
+/// Put a pane back where it was torn from when the window would not open its floater. Says where it ended up.
+async fn undo_float(state: &AppState, target: &str, floater_ws: &str, home: (&str, &str)) -> &'static str {
+    let docked = match home_of(state, target).await {
+        Some((tab, ws)) => redock_into(state, target, (&tab, &ws), home, None).await.map(|_| ()),
+        None => Err("it is no longer in a tab".to_string()),
+    };
+    if let Err(e) = docked {
+        tracing::warn!(pane = %target, "float: the pane could not be docked again: {e}");
+        return "and it could not be docked again";
+    }
+    super::app_api::pane::delete_floater_workspace(state, floater_ws).await;
+    "the pane stays docked"
+}
+
 /// A Stop of the agent `agent_uid`: each floating pane it opened is docked into the tab `home_block` (its own pane)
 /// is in, where it was torn from when that place can still be found. Nothing is closed. Returns how many were docked.
 pub(crate) async fn dock_all(state: &AppState, agent_uid: &str, home_block: &str) -> usize {
@@ -184,10 +198,7 @@ pub(crate) async fn float_pane(
     let Some((src_tab, src_ws)) = home_of(state, target).await else {
         return Err((StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab")));
     };
-    let open = floater_place::live_floaters(state, agent).await;
-    if open.len() >= floater_place::MAX_FLOATERS {
-        return Err((StatusCode::TOO_MANY_REQUESTS, floater_place::limit_text(&open)));
-    }
+    let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     super::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     // Asked before the tear-off: with no window to open it, the pane would be left in a workspace nobody shows.
     let Some(via_ws) = announcing_ws(state, own, &src_ws).await else {
@@ -210,8 +221,13 @@ pub(crate) async fn float_pane(
         return Err((StatusCode::BAD_GATEWAY, "the pane could not be floated: no workspace was made for it".to_string()));
     };
     super::pane_openers::set_floating(target, true);
+    // On the agent's record now, which the cap counts.
+    drop(slot);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
-    super::app_api::pane::announce_floater(state, &via_ws, &new_ws, &cmd, &mut result, open.len()).await;
+    if let Err(why) = super::app_api::pane::announce_floater(state, &via_ws, &new_ws, &cmd, &mut result, ahead).await {
+        let end = undo_float(state, target, &new_ws, (&src_tab, &src_ws)).await;
+        return Err((StatusCode::BAD_GATEWAY, format!("the window could not open the floating pane ({why}); {end}")));
+    }
     let mut body = json!({ "pane": target });
     if let Some(placed) = &result.placed {
         body["placed"] = json!(placed);

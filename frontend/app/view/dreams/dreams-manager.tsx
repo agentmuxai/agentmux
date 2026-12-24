@@ -519,7 +519,7 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
 }
 
 /** The groups under Passes: the dream groups, the history dream and the metrics. */
-function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups> }): JSX.Element {
+function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups>; pane?: SectionPaneModel<MemorySection> }): JSX.Element {
     const groups = props.groups;
     return (
         <>
@@ -541,7 +541,7 @@ function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups
                 mounted={groups.isMounted("history")}
                 onToggle={() => groups.toggle("history")}
             >
-                {() => <HistoryLayerManager embedded />}
+                {() => <HistoryLayerManager embedded paneBlockId={props.pane?.blockId} />}
             </DreamsGroup>
             <DreamsGroup
                 id="metrics"
@@ -651,7 +651,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                         </>
                     )}
                 </DreamsGroup>
-                <DreamsOtherGroups groups={groups} />
+                <DreamsOtherGroups groups={groups} pane={props.pane} />
             </PaneScroll>
         </PaneBody>
     );
