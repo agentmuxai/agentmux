@@ -149,6 +149,29 @@ async function rereadFolded(conversation: string): Promise<void> {
     );
 }
 
+/** Reads in flight per conversation, each collecting message updates pushed while its cached page is read. */
+const refreshing = new Map<string, Set<Map<string, ChatMessage>>>();
+
+function trackRefresh(conversation: string): Map<string, ChatMessage> {
+    const updates = new Map<string, ChatMessage>();
+    const active = refreshing.get(conversation);
+    if (active) active.add(updates);
+    else refreshing.set(conversation, new Set([updates]));
+    return updates;
+}
+
+function untrackRefresh(conversation: string, updates: Map<string, ChatMessage>): void {
+    const active = refreshing.get(conversation);
+    if (!active) return;
+    active.delete(updates);
+    if (!active.size) refreshing.delete(conversation);
+}
+
+function noteRefreshUpdate(conversation: string, message: ChatMessage): void {
+    const active = refreshing.get(conversation);
+    if (active) for (const updates of active) updates.set(message.id, message);
+}
+
 function onChanged(event: ChatChanged): void {
     const feed = conversations().find((c) => c.id === event.conversation)?.system_ref === FEED_REF;
     if (event.conversation_changed && messages()[event.conversation]) {
@@ -169,8 +192,11 @@ function onChanged(event: ChatChanged): void {
             );
         }
         const message = event.message;
-        if (message && messages()[event.conversation]) {
-            setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+        if (message) {
+            noteRefreshUpdate(event.conversation, message);
+            if (messages()[event.conversation]) {
+                setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+            }
         }
     });
 }
@@ -231,12 +257,14 @@ export async function loadMessages(conversation: string): Promise<void> {
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
-    const page = await c.read({ conversation, limit: CHAT_PAGE });
+    const updates = trackRefresh(conversation);
+    const page = await c.read({ conversation, limit: CHAT_PAGE }).finally(() => untrackRefresh(conversation, updates));
     const again = stale.delete(conversation);
     batch(() => {
         setMessages((all) => {
             const cached = all[conversation];
-            return { ...all, [conversation]: !cached ? page : again ? freshened(cached, page) : cached };
+            const fresh = !cached ? page : again ? freshened(cached, page) : cached;
+            return { ...all, [conversation]: [...updates.values()].reduce((list, m) => merge(list, m), fresh) };
         });
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });

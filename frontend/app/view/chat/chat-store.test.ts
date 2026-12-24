@@ -89,6 +89,36 @@ describe("the chat store", () => {
         expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
     });
 
+    it("keeps an edit, deletion or reaction pushed while a cached conversation is read again", async () => {
+        const edited = fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        const removed = fake.arrive({ conversation: "gen", author: ann, body: "gone" });
+        const reacted = fake.arrive({ conversation: "gen", author: ann, body: "react" });
+        await loadMessages("gen");
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(edited.id, "after");
+        await fake.remove(removed.id);
+        await fake.react(reacted.id, "👍", true);
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => [m.id, m.body, m.deleted, m.reactions])).toEqual([
+            [edited.id, "after", false, []],
+            [removed.id, "", true, []],
+            [reacted.id, "react", false, [{ emoji: "👍", by: [ME] }]],
+        ]);
+    });
+
     it("keeps a message that failed to send when it reads the conversation again", async () => {
         await loadMessages("gen");
         fake.post = async () => {
