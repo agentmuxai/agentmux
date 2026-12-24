@@ -200,8 +200,7 @@ document.body.appendChild(out);
 
 let measured: Record<CaseName, Measured>;
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const panes = Object.entries(CASES)
         .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom)))
         .concat(Object.entries(LOOKS).map(([name, c]) => lookCase(`case-${name}`, c.w, c.h)))
@@ -210,9 +209,8 @@ beforeAll(async () => {
     measured = await measureInBrowser(BROWSER, html, { width: 1100, height: 900 });
 }, 90_000);
 
-describe("the factory offer inside its pane", () => {
+describe.skipIf(!BROWSER)("the factory offer inside its pane", () => {
     it("caps the card near 60% of the pane and leaves the board at least 40%", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.ratio, `${name} card ratio`).toBeLessThanOrEqual(0.61);
@@ -221,7 +219,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("keeps the title, docs link and Not now visible inside the card, and the list scrolls on its own", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.titleIn, `${name} title`).toBe(true);
@@ -235,7 +232,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("drops the line in the tiny pane so the controls fit", () => {
-        if (!BROWSER) return;
         expect(measured.tiny.compact).toBe(true);
         expect(measured.tiny.lineShown).toBe(false);
         expect(measured.narrowTallZoom2.compact).toBe(true);
@@ -247,7 +243,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("keeps Create and Back in view over a long flow, while a template is looked at", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(LOOKS)) {
             const m = (measured as unknown as Record<string, { createIn: boolean; backIn: boolean; cardOverflowX: number; boardRatio: number }>)[name];
             expect(m.createIn, `${name} Create`).toBe(true);
@@ -258,7 +253,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("leaves Create's focus ring room inside the list that clips it", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(LOOKS)) {
             // The kit's ring is 2px, set 1px out (mixins.focus-ring).
             expect((measured as unknown as Record<string, { ringRoom: number }>)[name].ringRoom, name).toBeGreaterThanOrEqual(3);
@@ -266,7 +260,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("has no sideways overflow, including a long word at 168px width", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.cardOverflowX, `${name} card overflow`).toBeLessThanOrEqual(1);

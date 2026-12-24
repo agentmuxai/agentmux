@@ -66,16 +66,14 @@ document.body.appendChild(out);
 type Measure = { width: number; height: number; scrolled: number; beside: boolean; under: boolean };
 let measured: Record<keyof typeof PANES, Measure>;
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const panes = Object.entries(PANES).map(([name, width]) => pane(name, width)).join("");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1300, height: 1100 });
 }, 90_000);
 
-describe("the open factory in its pane", () => {
+describe.skipIf(!BROWSER)("the open factory in its pane", () => {
     it.each(Object.entries(PANES))("takes the %s pane's width and height, and scrolls what does not fit", (name, width) => {
-        if (!BROWSER) return;
         const view = measured[name as keyof typeof PANES];
         expect(view.width).toBe(width);
         expect(view.height).toBe(HEIGHT);
@@ -83,7 +81,6 @@ describe("the open factory in its pane", () => {
     });
 
     it("opens a checkpoint's rule beside the chart in a wide pane and under it in a narrow one", () => {
-        if (!BROWSER) return;
         expect(measured.wide.beside).toBe(true);
         expect(measured.narrow.under).toBe(true);
     });
