@@ -130,7 +130,6 @@ pub fn report_pool_window_removed(label: String) {
 /// helpers — `task dev` mode (no launcher in the loop) silently
 /// drops; the host's authoritative state and refill mechanism are
 /// unaffected.
-#[cfg(target_os = "windows")]
 pub fn report_pool_window_promoted(label: String) {
     let Some(tx) = super::COMMAND_TX.get() else {
         return;

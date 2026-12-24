@@ -1995,6 +1995,7 @@ pub fn promote_pool_window(
         crate::reducer::HostCommand::PopAndPromoteFrontPoolWindow,
     );
     let label = dispatch.promoted_pool_label?;
+    crate::launcher_ipc::report_pool_window_removed(label.clone());
 
     tracing::info!(
         target: "dnd:tearoff:pool",
@@ -2016,6 +2017,7 @@ pub fn promote_pool_window(
         cleanup_failed_promote_orphan_cross_platform(state, &label);
         return None;
     }
+    report_promoted_window(state, &label);
 
     // Compute window position. Tab anchor (outer top-left of new window so
     // the cursor lands on the dragged tab) takes priority; otherwise place
@@ -2054,6 +2056,16 @@ pub fn promote_pool_window(
     spawn_pool_window(state);
 
     Some(label)
+}
+
+/// Tells the launcher that a warm pool window, already reported out of the pool, is now a window of the user's: the
+/// promote (its pool-respawn saga starts on it), then the open, as the Windows promote does. The launcher ignores the
+/// close of a window it was never told of and does not count it, so closing the others looked like closing the last.
+#[cfg(not(target_os = "windows"))]
+fn report_promoted_window(state: &Arc<AppState>, label: &str) {
+    crate::launcher_ipc::report_pool_window_promoted(label.to_string());
+    crate::launcher_ipc::report_window_opened(label.to_string(), agentmux_common::ipc::WindowKind::FullInstance, None);
+    crate::launcher_ipc::compute_and_report_host_counts(state);
 }
 
 /// Orphan cleanup for non-Windows promote failures.
@@ -2160,6 +2172,7 @@ pub fn promote_pool_window_for_new_window(
             crate::reducer::HostCommand::PopAndPromoteFrontPoolWindow,
         );
         let label = dispatch.promoted_pool_label?;
+        crate::launcher_ipc::report_pool_window_removed(label.clone());
 
         tracing::info!(
             target: "pool:new-window",
@@ -2180,6 +2193,7 @@ pub fn promote_pool_window_for_new_window(
             cleanup_failed_promote_orphan_cross_platform(state, &label);
             return None;
         }
+        report_promoted_window(state, &label);
 
         // Workstream 0 Phase 1 prerequisite #2 — the `pool:new-window`
         // promote reaches the same renderer-side path (`awaitPoolPromote`
@@ -2209,5 +2223,41 @@ pub fn promote_pool_window_for_new_window(
         spawn_pool_window(state);
 
         Some(label)
+    }
+}
+
+/// The launcher has to be told about every promote. Read off the source: a promote needs a running CEF, and the macOS
+/// and Linux ones do not compile on Windows.
+#[cfg(test)]
+mod promote_report_tests {
+    /// The text of the item that starts with `head`, to its closing brace in the first column.
+    fn item<'a>(src: &'a str, head: &str) -> &'a str {
+        let from = &src[src.find(head).unwrap_or_else(|| panic!("{head} not found"))..];
+        &from[..from.find("\n}\n").expect("its end")]
+    }
+
+    fn code() -> &'static str {
+        let whole = include_str!("window_pool.rs");
+        // The code above this module only: the strings below would count themselves.
+        whole.split("#[cfg(test)]\nmod promote_report_tests").next().unwrap_or(whole)
+    }
+
+    /// A torn-off tab and a new window from the warm pool (macOS and Linux): out of the pool, then open, before the
+    /// pool is refilled. The launcher was told neither, so it ignored their closes and did not count them.
+    #[test]
+    fn a_pool_window_promoted_off_windows_is_reported_to_the_launcher() {
+        let tear_off = item(code(), "#[cfg(not(target_os = \"windows\"))]\npub fn promote_pool_window(");
+        let new_window = item(code(), "pub fn promote_pool_window_for_new_window(");
+        let new_window = &new_window[new_window.rfind("#[cfg(not(target_os = \"windows\"))]").expect("non-Windows branch")..];
+        for path in [tear_off, new_window] {
+            let at = |s: &str| path.find(s).unwrap_or_else(|| panic!("no {s}"));
+            let removed = at("report_pool_window_removed(label.clone())");
+            let alive = at("state.get_browser(&label).is_none()");
+            let opened = at("report_promoted_window(state, &label)");
+            assert!(removed < alive && alive < opened && opened < at("spawn_pool_window(state);"));
+        }
+        let report = item(code(), "fn report_promoted_window(");
+        let at = |s: &str| report.find(s).unwrap_or_else(|| panic!("no {s}"));
+        assert!(at("report_pool_window_promoted(") < at("report_window_opened("), "the launcher's order");
     }
 }
