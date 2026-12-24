@@ -66,7 +66,8 @@ export const HEAVY_GATES = [
     {
         id: "tsc",
         name: "tsc --noEmit",
-        cmd: ["node", "node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
+        // What `npx tsc` runs in CI, by its file: Windows cannot start npx without a shell. `typescript` is the API package, with no `tsc`.
+        cmd: ["node", "node_modules/@typescript/native/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
         paths: ["frontend/", "test/", "tsconfig", "package.json", "package-lock.json"],
     },
     {
