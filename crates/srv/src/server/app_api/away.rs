@@ -164,7 +164,8 @@ fn nonce_to_show(store: &Store, mine: &str, p: &RelayPairing, now_ms: i64) -> Op
 }
 
 /// The check code for a pairing, worked out only from what this computer showed and what the cloud still reports: the browser key and
-/// nonce it showed its own to. A cloud that reports another pair now gets no code, so nothing can be confirmed for it.
+/// nonce it showed its own to, and only once the cloud lists this computer's own key and nonce: until then the browser has nothing to
+/// make its code from, and the panel goes on reading. A cloud that reports another pair now gets no code, so nothing can be confirmed.
 fn code_for(store: &Store, key: &ComputerKey, p: &RelayPairing) -> Option<String> {
     let (jkt, nonce) = (p.jkt.as_deref()?, p.browser_nonce.as_deref()?);
     let (shown_jkt, shown_nonce) = store.away_revealed_to(&p.pairing_id).ok().flatten()?;
@@ -172,6 +173,9 @@ fn code_for(store: &Store, key: &ComputerKey, p: &RelayPairing) -> Option<String
         return None;
     }
     let mine = store.away_commit_nonce(&p.pairing_id).ok().flatten()?;
+    if revealed_state(p, key.public(), &mine) != Revealed::Ours {
+        return None;
+    }
     Some(check_code(&p.pairing_id, key.public(), &mine, jkt, &browser_nonce_bytes(nonce)?))
 }
 
@@ -241,11 +245,11 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
         return Ok(AwayPairingsResult { pairings: Vec::new() });
     }
     let computer = computer_id()?;
-    let listed = fetch_pairings(state).await?;
+    let mut listed = fetch_pairings(state).await?;
     let store = state.mstore.clone();
     let key = super::away_session::computer_key();
     if let Some(key) = key.as_ref().filter(|_| allowed) {
-        show_to_browsers(state, &computer, key, &listed).await;
+        show_to_browsers(state, &computer, key, &mut listed).await;
     }
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
@@ -337,7 +341,7 @@ fn revealed_state(p: &RelayPairing, key: &[u8], nonce: &[u8]) -> Revealed {
 
 /// Shows this computer's key and nonce to the cloud, for the browsers that sent theirs (once each, see `nonce_to_show`). A failure is
 /// tried again at the next read: the same pair gets the same answer.
-async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, listed: &[RelayPairing]) {
+async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, listed: &mut [RelayPairing]) {
     for p in listed {
         let Some(nonce) = nonce_to_show(&state.mstore, mine, p, agentmux_common::time::now_ms()) else { continue };
         match revealed_state(p, key.public(), &nonce) {
@@ -359,7 +363,10 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
         )
         .await;
         match sent {
-            Ok(r) if r.status().is_success() => {}
+            // Taken: the list in hand says so too, so this read shows the check code.
+            Ok(r) if r.status().is_success() => {
+                (p.revealed, p.computer_key, p.computer_nonce) = (true, Some(shown_key), Some(shown_nonce));
+            }
             // The cloud already holds other values for this pairing than the ones this computer showed: something else wrote them
             // first. Treated as a possible interception: the offer is ended.
             Ok(r) if reveal_was_overtaken(r.status().as_u16()) => {
@@ -973,12 +980,21 @@ mod tests {
         let pairing = listed(&id, &jkt, &nonce);
         assert_eq!(code_for(&store, &key, &pairing), None, "nothing is shown yet, so no code");
         let shown = nonce_to_show(&store, "me", &pairing, 2).unwrap();
+        // Recorded here, but the send did not arrive: the cloud lists nothing of this computer's, so there is no code yet.
+        assert_eq!(code_for(&store, &key, &pairing), None);
+        let reveal = |p: RelayPairing| RelayPairing {
+            revealed: true,
+            computer_key: Some(URL_SAFE_NO_PAD.encode(key.public())),
+            computer_nonce: Some(URL_SAFE_NO_PAD.encode(&shown)),
+            ..p
+        };
+        let pairing = reveal(pairing);
         let expected = check_code(&id, key.public(), &shown, &jkt, &URL_SAFE_NO_PAD.decode(&nonce).unwrap());
         assert_eq!(code_for(&store, &key, &pairing).as_deref(), Some(expected.as_str()));
         // The cloud now reports another key or nonce: no code, so nothing can be confirmed for it.
         let changed = URL_SAFE_NO_PAD.encode(new_nonce().unwrap());
-        assert_eq!(code_for(&store, &key, &listed(&id, &jkt, &changed)), None);
-        assert_eq!(code_for(&store, &key, &listed(&id, &"u".repeat(43), &nonce)), None);
+        assert_eq!(code_for(&store, &key, &reveal(listed(&id, &jkt, &changed))), None);
+        assert_eq!(code_for(&store, &key, &reveal(listed(&id, &"u".repeat(43), &nonce))), None);
         // The nonce is deleted at confirmation or disconnect: no code after.
         store.away_commit_drop(&id).unwrap();
         assert_eq!(code_for(&store, &key, &pairing), None);
