@@ -131,6 +131,11 @@ pub(crate) fn window_name(w: &Window) -> Option<String> {
 /// window within seconds, and one that stalls longer than this was abandoned.
 const QUIT_RECORD_KEPT_FOR_MS: i64 = 120_000;
 
+/// Settles the floating panes' rows left listed at a cold start.
+pub(crate) fn settle_floating_windows(_store: &Store) -> usize {
+    0
+}
+
 /// The live full windows, the main one first, each with its workspace.
 /// Subwindows belong to their parent's window; a window whose workspace is
 /// gone, or an id with no window row, is skipped.

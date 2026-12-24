@@ -42,6 +42,8 @@ pub(crate) mod session_restore;
 pub(crate) mod session_other_builds;
 pub(crate) mod session_closed;
 pub(crate) mod session_slots;
+#[cfg(test)]
+mod floating_close_tests;
 pub(crate) mod session_windows;
 pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open_workspace_ids};
 pub(crate) mod user_workspace;
