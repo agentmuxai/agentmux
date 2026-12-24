@@ -42,6 +42,7 @@ const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "passwo
 /** Fields that are not ours to guard: the terminal's hidden input, and anything marked. */
 const SKIP = ".xterm, [data-text-drag-skip]";
 
+import { isMacOS } from "@/util/platformutil";
 import { beginSelectDrag, endSelectDrag } from "./drag-lag";
 
 /** The text field a press landed on, or null. */
@@ -153,6 +154,21 @@ function followPointer(doc: Document, d: Drag): void {
     }
 }
 
+/**
+ * On macOS a selection made with the mouse has no direction: Shift+Arrow then extends the end it points at. The guard gives its
+ * own a direction, because the engine reads the fixed end from it when the pointer comes back into the field, so it is
+ * taken off when the drag is over.
+ */
+function dropDirection(d: Drag): void {
+    const f = d.field;
+    if (!d.marked || d.multi || !isMacOS() || !f.isConnected || f.selectionDirection === "none") return;
+    try {
+        f.setSelectionRange(f.selectionStart, f.selectionEnd, "none");
+    } catch {
+        // A field type with no selection (number).
+    }
+}
+
 export function installTextDragGuard(win: Window = window): () => void {
     const doc = win.document;
     let drag: Drag | null = null;
@@ -227,6 +243,7 @@ export function installTextDragGuard(win: Window = window): () => void {
     const onUp = (e: Event): void => {
         if (drag) drag.at = { x: (e as PointerEvent).clientX, y: (e as PointerEvent).clientY };
         follow();
+        if (drag) dropDirection(drag);
         end();
     };
 

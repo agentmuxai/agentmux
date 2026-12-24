@@ -22,7 +22,7 @@ const BROWSER = findBrowser();
 // The guard's own source, compiled to a script that leaves its exports on `TD`.
 const compile = (file: string) =>
     ts.transpileModule(readFileSync(join(__dirname, file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const GUARD = `var OUT = {}; (function (exports) {${compile("drag-lag.ts")}})(OUT); var TD = {}; (function (exports, require) {${compile("text-drag.ts")}})(TD, function () { return OUT; });`;
+const GUARD = `var OUT = {}; (function (exports) {${compile("drag-lag.ts")}})(OUT); var TD = {}; (function (exports, require) {${compile("text-drag.ts")}})(TD, function () { return OUT; }); OUT.isMacOS = function () { return ${process.platform === "darwin"}; };`;
 // The stylesheet rules the guard turns its marker into: the real ones, not a copy.
 const RULES = "";
 
@@ -88,6 +88,8 @@ async function drag(p: DrivenPage): Promise<Run> {
     steps.inside = await sel();
     await to(left, line);
     steps.left = await sel();
+    await to(mid, line);
+    steps.backInside = await sel();
     await to(r.right + 60, line);
     steps.right = await sel();
     await to(mid, r.top - 15);
@@ -124,7 +126,11 @@ describe.skipIf(!BROWSER)("a selection drag out of a text field", () => {
             // Chrome's headless shell does not drag-select in a single-line input from synthetic mouse events (the caret
             // just follows the pointer, with or without a transform): with no oracle there, the case needs a full Chrome.
             if (c.kind === "input" && control.steps.inside[0] === control.steps.inside[1]) ctx.skip();
-            expect(moved.steps).toEqual(control.steps);
+            // While the button is held only the range counts: macOS gives a mouse selection no direction, and the guard needs one
+            // to keep the fixed end. Once released, the direction must match too: Shift+Arrow goes by it.
+            const ranges = (r: Run) => Object.fromEntries(Object.entries(r.steps).map(([k, [start, end]]) => [k, [start, end]]));
+            expect(ranges(moved)).toEqual(ranges(control));
+            expect(moved.steps.released).toEqual(control.steps.released);
             // The pane's slot sets `pointer-events: auto` inline: during the drag nothing in the pane but the field gets the pointer.
             expect(moved.slotEvents).toBe(0);
         }, 120_000);
