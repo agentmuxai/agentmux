@@ -273,6 +273,61 @@ describe("Memory → History", () => {
         expect(openHistory).toHaveBeenCalledTimes(1);
     });
 
+    // The entries on screen are the answered agent's: the picker may already name another one, whose answer is on its way or failed.
+    const elm = () => reply({ agent: { id: "a", name: "Elm" } });
+    const birchOpened = () => expect.objectContaining({ agentId: "b", agentName: "Birch", provider: "claude" });
+    const openFirst = async () => fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+    const pickElm = async () => {
+        fireEvent.change(document.querySelector("select")!, { target: { value: "a" } });
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" }));
+    };
+    const expectBirchOpened = async () => {
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        expect(rpc.HistoryEntryLocationCommand).toHaveBeenCalledWith({}, expect.objectContaining({ definition_id: "b" }));
+        expect(openHistory).toHaveBeenCalledWith(birchOpened());
+    };
+
+    it("opens the conversation of the agent whose entries are shown while another agent's are still loading", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockReturnValue(new Promise(() => {}));
+        await pickElm();
+        await openFirst();
+        await expectBirchOpened();
+    });
+
+    it("opens the conversation of the agent whose entries are shown after another agent's could not be read", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockRejectedValue(new Error("srv is away"));
+        await pickElm();
+        await screen.findByText(/Could not read the history/);
+        await openFirst();
+        await expectBirchOpened();
+    });
+
+    it("keeps the agent that was clicked when another agent's entries arrive before the place is found", async () => {
+        const place = deferred<{ zone: string; at_byte: number }>();
+        rpc.HistoryEntryLocationCommand.mockReturnValue(place.promise);
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await openFirst();
+        rpc.HistoryLayerCommand.mockResolvedValue(elm());
+        await pickElm();
+        await waitFor(() => expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(false));
+        place.resolve({ zone: "", at_byte: 7 });
+        await expectBirchOpened();
+    });
+
+    it("opens the picked agent's conversation once its own entries are shown", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ agent: { id: "a", name: "Elm" }, entries_total: 9 }));
+        await pickElm();
+        await waitFor(() => expect(document.querySelector(".history-header")?.textContent).toContain("9"));
+        await openFirst();
+        await waitFor(() => expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ agentId: "a", agentName: "Elm", provider: "codex" })));
+    });
+
     it("reads again on Refresh", async () => {
         render(() => <HistoryLayerManager />);
         await waitFor(() => expect(texts(".history-entry-text")).toHaveLength(2));
