@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::backend::job_templates::graph as templates;
 use crate::backend::sensitive_ops::VALUE_MAX;
 use crate::drone::access::DroneAccessStore;
 use crate::drone::executor::blocks::run_host::{self, NOT_FOR_A_CONTAINER_AGENT, NOT_FROM_OUTSIDE};
@@ -159,8 +160,26 @@ pub(crate) fn let_run(state: &AppState, drone_id: &str, uid: &str, graph: &str, 
     Ok(())
 }
 
-/// The commands the person is shown before they are let run, whole, or `None` for a drone with no step on this computer.
-/// A command too long to be shown whole is refused: what can't be read can't be let run.
+/// What else the graph does outside AgentMux, to be said after the commands: the card says nothing else of where it reaches.
+fn also_outside(drone: &DroneDefinition) -> String {
+    let mut also = String::new();
+    let writes = templates::summarize(&drone.graph).writes_outside;
+    if !writes.is_empty() {
+        also.push_str(&format!("; it also writes outside AgentMux ({})", writes.join("; ")));
+    }
+    let credentials = templates::credentials(&drone.graph, None).len();
+    if credentials > 0 {
+        also.push_str(&format!("; it reads a Vault credential ({credentials} place(s))"));
+    }
+    if crate::server::drone_agent::kinds(drone).iter().any(|k| k == "drone") {
+        also.push_str("; it calls another drone, whose steps are not in this graph");
+    }
+    also
+}
+
+/// The commands the person is shown before they are let run, whole, then what else the graph does outside AgentMux, or
+/// `None` for a drone with no step on this computer. Too long to be shown whole is refused: what can't be read can't be
+/// let run.
 pub(crate) fn notice(drone: &DroneDefinition) -> Result<Option<String>, String> {
     let commands: Vec<String> = run_host::host_steps(&drone.graph)
         .map(|n| run_host::parse(n).map(|spec| format!("{} in {}", Value::from(spec.command), spec.cwd)))
@@ -169,16 +188,16 @@ pub(crate) fn notice(drone: &DroneDefinition) -> Result<Option<String>, String> 
         return Ok(None);
     }
     // The card puts "reaches" before this. A value that starts with "outside" also gets the longer countdown.
-    let text = format!("outside AgentMux: this computer runs {}", commands.join("; "));
+    let text = format!("outside AgentMux: this computer runs {}{}", commands.join("; "), also_outside(drone));
     if text.chars().count() > VALUE_MAX {
         return Err(format!(
-            "INVALID_ARG: the command(s) on this computer are too long to be shown to the person whole (at most {VALUE_MAX} characters); put the work in a script and name it"
+            "INVALID_ARG: the command(s) on this computer, with what else the drone does outside AgentMux, are too long to be shown to the person whole (at most {VALUE_MAX} characters); put the work in a script and name it"
         ));
     }
     // The card shows the command exactly as it runs.
     if crate::backend::reactive::sanitize::quote_in_system_note(&text) != text {
         return Err(
-            "INVALID_ARG: the command(s) on this computer can't be shown to the person exactly as written (two spaces in a row, or text that reads as an AgentMux marker); put the work in a script and name it"
+            "INVALID_ARG: the command(s) on this computer, with what else the drone does outside AgentMux, can't be shown to the person exactly as written (two spaces in a row, or text that reads as an AgentMux marker); put the work in a script and name it"
                 .to_string(),
         );
     }
