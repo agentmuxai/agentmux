@@ -7,13 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use super::{describe, hash_files, read_package, sig, valid_id, Found, WidgetPackageInfo, WidgetPackages, WidgetState};
-use crate::backend::widget::requests::{requests, WidgetInstallRequest};
+use crate::backend::widget::requests::{requests, WidgetAskSource, WidgetInstallRequest};
 
 /// Holds no `widget.json` of its own, so a scan of the widgets folder passes it by.
 const PENDING_DIR: &str = ".pending";
-
-/// Who a request asked again after a restart is from: the first asker isn't stored.
-const EARLIER_ASKER: &str = "An earlier request";
 
 fn held(widgets_dir: &Path, id: &str) -> PathBuf {
     widgets_dir.join(PENDING_DIR).join(id)
@@ -87,7 +84,7 @@ impl WidgetPackages {
             let waiting = self.waiting(&id).filter(|w| !matches!(w.state, WidgetState::Approved | WidgetState::Invalid));
             if let Some(pkg) = waiting {
                 // Nobody waits on the answer: the prompt is the person's.
-                drop(requests().ask(WidgetInstallRequest::of(&pkg, EARLIER_ASKER, "")));
+                drop(requests().ask(WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting)));
             }
         }
     }

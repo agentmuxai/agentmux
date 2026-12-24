@@ -257,7 +257,7 @@ pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> 
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     // A version waiting beside the approved one isn't in the list, so the person is asked about it here.
     if let Some(pkg) = s.waiting(&id) {
-        drop(requests::requests().ask(requests::WidgetInstallRequest::of(&pkg, "The widget catalog", "")));
+        drop(requests::requests().ask(requests::WidgetInstallRequest::from_source(&pkg, requests::WidgetAskSource::Catalog)));
         super::widget_agent_handlers::publish_requests(st);
     }
     Ok(WidgetInstallResult { id, packages })

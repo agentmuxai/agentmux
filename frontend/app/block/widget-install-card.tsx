@@ -20,6 +20,13 @@ import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/section
 import "./widget-install-card.scss";
 import { t } from "@/app/i18n/i18n";
 
+/** The prompt's sentence: who wants to install what, or where a request no agent made comes from. */
+export function installTitle(r: WidgetInstallRequest): string {
+    if (r.source === "catalog") return t("widgetInstall.titleCatalog", { name: r.name });
+    if (r.source === "waiting") return t("widgetInstall.titleWaiting", { name: r.name });
+    return t("widgetInstall.title", { agent: r.agent, name: r.name });
+}
+
 export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide: (approve: boolean) => Promise<void> } & PaneRequestProps): JSX.Element {
     const r = props.request;
     // A widget signed by a different key than the publisher's usual one widens what the person trusts: a Confirm; otherwise an Allow.
@@ -34,10 +41,10 @@ export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide
         }
     };
     return (
-        <section class="widget-install-card" data-prompt-class={cls} aria-label={t("widgetInstall.title", { agent: r.agent, name: r.name })}>
+        <section class="widget-install-card" data-prompt-class={cls} aria-label={installTitle(r)}>
             <PromptHeader class={cls} />
             <h3 class="widget-install-card-title">
-                {t("widgetInstall.title", { agent: r.agent, name: r.name })}
+                {installTitle(r)}
             </h3>
             <div class="widget-install-card-body">
                 <WidgetApprovalDetails pkg={r} />

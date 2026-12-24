@@ -578,7 +578,9 @@ fn an_update_still_waiting_is_asked_about_again_after_a_restart() {
     after.ask_again_for_waiting();
 
     let asked = asked();
-    assert_eq!(asked.iter().map(|r| (r.hash.as_str(), r.block_id.as_str())).collect::<Vec<_>>(), [(second.as_str(), "")]);
+    // No agent's name: the first asker isn't stored, and the prompt has its own sentence.
+    let said = asked.iter().map(|r| (r.hash.as_str(), r.block_id.as_str(), r.agent.as_str(), r.source)).collect::<Vec<_>>();
+    assert_eq!(said, [(second.as_str(), "", "", Some(super::super::requests::WidgetAskSource::Waiting))]);
 }
 
 #[test]
