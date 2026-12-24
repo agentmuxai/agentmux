@@ -72,6 +72,9 @@ function paneInHiddenTab(blockId: string): boolean {
     return els.length > 0 && Array.from(els).every((el) => el.closest("[data-window-tab-hidden]") != null);
 }
 
+/** Forgets the caret still owed to the window tab just switched to (`focusShownTabSoon`). */
+let dropShownTabFocus: (() => void) | null = null;
+
 /** When a focus request last went out (`giveBlockFocus` past its early returns), for the echo check. */
 let lastFocusRequestAt = Number.NEGATIVE_INFINITY;
 
@@ -175,6 +178,28 @@ class FocusManager {
         if (!windowHasFocus()) return;
         // A tab switch does not take the caret out of the pinned pane: the pane is on screen in the new tab too.
         this.focusSelectionOf(pinnedLayoutModelInFocus() ?? getLayoutModelForTabById(tabId));
+    }
+
+    /**
+     * `focusShownTab` once the frame that shows the tab is drawn (focus() on a tab just shown reads layout), or at once
+     * when a key comes first. The old tab's pane gives the caret up in the swap's own task, so a key typed before the
+     * new one took it went nowhere; focused in the key's capture phase, the pane still gets its text (#52126).
+     */
+    focusShownTabSoon(tabId: string): void {
+        dropShownTabFocus?.();
+        const take = (): void => {
+            // A later switch has its own: this one's frame and timer then do nothing.
+            if (dropShownTabFocus !== drop) return;
+            drop();
+            this.focusShownTab(tabId);
+        };
+        const drop = (): void => {
+            window.removeEventListener("keydown", take, true);
+            dropShownTabFocus = null;
+        };
+        dropShownTabFocus = drop;
+        window.addEventListener("keydown", take, true);
+        requestAnimationFrame(() => setTimeout(take, 0));
     }
 
     private focusSelectionOf(active: LayoutModelLike): void {

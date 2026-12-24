@@ -433,6 +433,51 @@ describe("focusManager", () => {
         });
     });
 
+    // The old tab's pane gives the caret up in the swap's own task; the new one takes it after the frame.
+    describe("focusShownTabSoon", () => {
+        const timers = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const key = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+
+        function shownTab(tabId: string, blockId: string) {
+            const take = vi.fn(() => true);
+            shownTabModels[tabId] = { focusedNode: () => ({ id: `n-${tabId}`, data: { blockId } }), focusNode: vi.fn() };
+            bcmForBlockId[blockId] = { viewModel: { giveFocus: take } };
+            return take;
+        }
+
+        it("takes the caret once the frame is drawn", async () => {
+            const take = shownTab("tab-2", "block-2");
+            focusManager.focusShownTabSoon("tab-2");
+            expect(take).not.toHaveBeenCalled();
+            runFrames(1);
+            await timers();
+            expect(take).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes it at once for a key typed before then, and only once", async () => {
+            const take = shownTab("tab-2", "block-2");
+            focusManager.focusShownTabSoon("tab-2");
+            key();
+            expect(take).toHaveBeenCalledTimes(1);
+            key();
+            runFrames(1);
+            await timers();
+            expect(take).toHaveBeenCalledTimes(1);
+        });
+
+        it("a later switch drops the earlier one, so a key goes to the tab on screen", async () => {
+            const first = shownTab("tab-2", "block-2");
+            const second = shownTab("tab-3", "block-3");
+            focusManager.focusShownTabSoon("tab-2");
+            focusManager.focusShownTabSoon("tab-3");
+            key();
+            runFrames(1);
+            await timers();
+            expect(first).not.toHaveBeenCalled();
+            expect(second).toHaveBeenCalledTimes(1);
+        });
+    });
+
     describe("focusBlockAfterShown", () => {
         async function paintThenTimer(): Promise<void> {
             runFrames(1);

@@ -308,8 +308,7 @@ function WorkspaceElem(): JSX.Element {
         blurFocusInHiddenTab();
         if (focusWhenShown === id) {
             focusWhenShown = null;
-            // After the frame that shows the tab is drawn: focus() on a tab just shown reads layout.
-            requestAnimationFrame(() => setTimeout(() => focusManager.focusShownTab(id), 0));
+            focusManager.focusShownTabSoon(id);
         }
     });
 
