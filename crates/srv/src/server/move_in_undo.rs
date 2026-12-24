@@ -476,12 +476,17 @@ fn remove_plan_record(data_dir: &Path, plan_id: &str) {
     }
 }
 
+/// A folder as one key, however it is written: `~` expanded, separators and letter case alike.
+fn folder_key(path: &str) -> String {
+    let full = crate::backend::base::expand_home_dir_safe(path);
+    full.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
 /// Removes what AgentMux wrote into each removed agent's folder (its instructions and skills), which would otherwise
 /// be read by whatever is run there next. A folder another agent works in is left alone.
 async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed: &BTreeSet<String>, notes: &mut Vec<String>) {
-    let shaped = |path: &str| path.trim_end_matches(['/', '\\']).replace('\\', "/").to_lowercase();
     let in_use: BTreeSet<String> = match state.mstore.agent_def_list() {
-        Ok(agents) => agents.iter().map(|a| shaped(&a.working_directory)).collect(),
+        Ok(agents) => agents.iter().map(|a| folder_key(&a.working_directory)).collect(),
         Err(e) => return notes.push(format!("the agents' files were left in their folders: the agents could not be listed: {e}")),
     };
     let folders: BTreeSet<String> = ready
@@ -489,7 +494,7 @@ async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed:
         .iter()
         .filter(|agent| !failed.contains(&agent.proposed_id))
         .map(|agent| agent.workspace.clone())
-        .filter(|folder| !folder.trim().is_empty() && !in_use.contains(&shaped(folder)))
+        .filter(|folder| !folder.trim().is_empty() && !in_use.contains(&folder_key(folder)))
         .collect();
     let taken = tokio::task::spawn_blocking(move || {
         folders.into_iter().map(|folder| (crate::backend::agent_config::remove_written(Path::new(&folder)), folder)).collect::<Vec<_>>()
@@ -694,6 +699,12 @@ mod tests {
 
     fn a_text(state: &AppState) -> Option<String> {
         memory_read_impl(state, UNDO_AGENT, "a.md").ok().map(|r| r.content)
+    }
+
+    #[test]
+    fn a_folder_written_with_a_tilde_is_the_same_folder() {
+        let full = crate::backend::base::expand_home_dir_safe("~/work/site");
+        assert_eq!(folder_key("~/work/site/"), folder_key(&full.to_string_lossy()));
     }
 
     fn pass_state(state: &AppState, id: &str) -> String {
