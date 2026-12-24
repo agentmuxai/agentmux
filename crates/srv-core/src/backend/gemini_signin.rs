@@ -169,6 +169,15 @@ mod tests {
     }
 
     #[test]
+    fn the_clis_own_folder_may_be_written_with_a_tilde() {
+        let home = cli_home(Some("~/gemini-home".to_string()), None).unwrap();
+        assert!(
+            !home.starts_with("~") && home.ends_with("gemini-home"),
+            "{home:?}"
+        );
+    }
+
+    #[test]
     fn nothing_there_is_signed_out() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(ask(&[], home.path()), (SignIn::SignedOut, None));
