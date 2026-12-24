@@ -132,6 +132,11 @@ fn idle_days_error(got: &str) -> String {
     format!("app query: idle_days is a whole number of days, 0 or more (got {got:?})")
 }
 
+fn max_chars_error(got: &str) -> String {
+    let got: String = got.chars().take(40).collect();
+    format!("app query: max_chars is a whole number of characters (got {got:?})")
+}
+
 /// The filters of a `tasks` query; an empty one matches anything.
 #[derive(Debug, PartialEq, Default)]
 pub(crate) struct TaskFilter {
@@ -297,10 +302,15 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             if entry.contains("{{") {
                 return Err("app query: `entry` must name a Global Memory entry, not a {{reference}}".to_string());
             }
-            let max_chars = match node.data.get("max_chars").and_then(|v| v.as_u64()) {
-                Some(n) => (n as usize).clamp(1, MAX_MEMORY_CHARS),
-                None => DEFAULT_MEMORY_CHARS,
+            // A number, or the text of one (the pane stores what is typed). Anything else is an error, not the default.
+            let typed = match node.data.get("max_chars") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(n)) => Some(n.as_u64().ok_or_else(|| max_chars_error(&n.to_string()))?),
+                Some(Value::String(s)) if s.trim().is_empty() => None,
+                Some(Value::String(s)) => Some(s.trim().parse().map_err(|_| max_chars_error(s))?),
+                Some(other) => return Err(max_chars_error(&other.to_string())),
             };
+            let max_chars = typed.map_or(DEFAULT_MEMORY_CHARS, |n: u64| (n as usize).clamp(1, MAX_MEMORY_CHARS));
             Ok(Query::Memory(MemoryFilter { entry: entry.to_string(), max_chars }))
         }
         "presence" => {
@@ -1030,6 +1040,18 @@ mod tests {
         assert_eq!(plan(&node(json!({ "query": "jobs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert!(plan(&node(json!({ "query": "jobs", "job": "{{trigger.job}}" })), &s).unwrap_err().contains("not a {{reference}}"));
         assert_eq!(plan(&node(json!({ "query": "lan_peers" })), &s).unwrap(), Query::LanPeers);
+    }
+
+    #[test]
+    fn the_characters_of_a_memory_entry_may_be_typed_as_text() {
+        let s = ExecutionScope::new();
+        // The pane stores what is typed, so the number arrives as its text.
+        let typed = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "12000" })), &s).unwrap();
+        assert_eq!(typed, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: 12_000 }));
+        let blank = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": " " })), &s).unwrap();
+        assert_eq!(blank, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: DEFAULT_MEMORY_CHARS }));
+        let err = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "lots" })), &s).unwrap_err();
+        assert!(err.contains("max_chars"), "{err}");
     }
 
     #[test]
