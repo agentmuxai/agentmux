@@ -358,7 +358,10 @@ impl Ledger {
                     }
                 }
                 Some("message_delta") => {
-                    let Some((buckets, _)) = line.pointer("/event/usage").and_then(buckets_of) else { continue };
+                    let Some((usage, _)) = line.pointer("/event/usage").and_then(buckets_of) else { continue };
+                    // The delta repeats the input and cache totals without the kind of each write, which would count a
+                    // one-hour write again as a five-minute one: the line already has them, so only output is taken.
+                    let buckets = Buckets { output: usage.output, reasoning: usage.reasoning, ..Buckets::default() };
                     let Some(message) = inner.streaming.remove(&at) else { continue };
                     let counted = inner.zones.get(zone).and_then(|ring| ring.iter().rev().find(|c| c.id.split('|').next() == Some(message.as_str()))).cloned();
                     if let Some(c) = counted {

@@ -703,8 +703,10 @@ fn opens(id: &str, parent: Option<&str>) -> String {
     fragment(json!({ "type": "message_start", "message": { "id": id, "model": "claude-sonnet-5-5", "usage": { "input_tokens": 2, "output_tokens": 1 } } }), parent)
 }
 
+/// The closing delta as the API sends it: the call's input and cache totals again, without the kind of each cache write.
 fn ends(output: u64, parent: Option<&str>) -> String {
-    fragment(json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": output } }), parent)
+    let usage = json!({ "input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": output });
+    fragment(json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": usage }), parent)
 }
 
 #[test]
@@ -719,6 +721,8 @@ fn a_streamed_call_takes_its_final_output_from_its_message_delta() {
     ledger.note_fragments(&s, ZONE, ends(500, None).as_bytes(), 3020);
     ledger.flush(&s);
     assert_eq!((tokens(&s).calls, tokens(&s).output), (2, 501));
+    // Each call wrote 100 to the one-hour cache, said on its line: the delta's total is not a second write.
+    assert_eq!((tokens(&s).cache_write, tokens(&s).total), (200, 4 + 200 + 2000 + 501));
     // A delta whose call was never counted makes none.
     let lost = [opens("msg_9", None), ends(70, None)].concat();
     ledger.note_fragments(&s, ZONE, lost.as_bytes(), 3030);
