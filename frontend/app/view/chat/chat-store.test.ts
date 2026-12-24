@@ -78,6 +78,17 @@ describe("the chat store", () => {
         expect(messagesOf("gen")[0].body).toBe("m0");
     });
 
+    it("leaves a late, older message to load-older while there is history it has not loaded", async () => {
+        for (let i = 0; i < CHAT_PAGE + 5; i++) fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+        await loadMessages("gen");
+        // A computer that was away catches up: written before everything here, arrived after it.
+        fake.arrive({ conversation: "gen", id: "!late", author: ann, body: "late" });
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        await loadOlder("gen");
+        expect(messagesOf("gen").map((m) => m.body).slice(0, 3)).toEqual(["late", "m0", "m1"]);
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 6);
+    });
+
     it("reads a conversation again after every pane closed, for what arrived meanwhile", async () => {
         fake.arrive({ conversation: "gen", author: ann, body: "before" });
         await loadMessages("gen");

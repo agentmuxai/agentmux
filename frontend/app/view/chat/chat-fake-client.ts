@@ -161,7 +161,8 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
             return fake.conversations.map((c) => ({ ...c }));
         },
         async read(q: ChatReadQuery) {
-            const all = fake.messages.get(q.conversation) ?? [];
+            // As the store: a page is in the order written (by id), however the messages arrived.
+            const all = [...(fake.messages.get(q.conversation) ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
             let page = all;
             if (q.before) page = all.filter((m) => m.id < q.before!);
             if (q.after) page = all.filter((m) => m.id > q.after!);
