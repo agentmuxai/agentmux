@@ -414,8 +414,47 @@ fn a_machine_two_removed_can_be_let_in_again() {
         let v = t.verdict(me);
         assert!(!v.paused(), "{me}: {:?}", v.owed);
         assert_eq!(t.listed(&v), set(&[0, 1, 2, 3, 4]));
+        assert_eq!(v.named, t.ids(&set(&[2])), "a removal of it still holds");
+        // Only the person whose removal was passed over is told.
+        let told = if me == 3 { BTreeMap::from([(t.id(2), t.id(0))]) } else { BTreeMap::new() };
+        assert_eq!(v.passed, told, "{me}");
     }
     assert!(t.chain(3).displaced_removals(C, &t.id(3)).is_empty());
+
+    // The person told removes it again from there.
+    let at = t.index(t.verdict(3).chain.as_ref().and_then(|c| c.last()).unwrap());
+    t.remove(at, 3, 2);
+    let v = t.verdict(3);
+    assert!(!v.paused() && v.passed.is_empty(), "{:?}", v.passed);
+    assert_eq!(t.listed(&v), set(&[0, 1, 3, 4]));
+}
+
+/// Machine 3 put 2 out and 0 with it, so it waits for nothing; the others still list 2 and wait for 3, which will not
+/// sign what its own list already has.
+#[test]
+fn a_press_from_another_ends_the_wait_for_a_signer_that_no_longer_lists_it() {
+    let (mut t, b) = three();
+    let c = t.add(b, 0, 3);
+    t.remove(c, 2, 0);
+    t.remove(c, 3, 2);
+    t.answer(3, &[0, 2], &[0]);
+    t.remove(c, 1, 0);
+
+    let theirs = t.verdict(3);
+    assert!(!theirs.paused(), "{:?}", theirs.owed);
+    assert_eq!(t.listed(&theirs), set(&[1, 3]));
+    assert!(t.chain(3).displaced_removals(C, &t.id(3)).is_empty());
+
+    let v = t.verdict(1);
+    assert!(!v.asks());
+    assert_eq!(v.owed, t.owes(&[(2, &[3])]));
+    assert_eq!(t.listed(&v), set(&[1, 2, 3]));
+
+    let at = t.index(v.chain.as_ref().and_then(|c| c.last()).unwrap());
+    t.remove(at, 1, 2);
+    let v = t.verdict(1);
+    assert!(!v.paused(), "{:?}", v.owed);
+    assert_eq!(t.listed(&v), set(&[1, 3]));
 }
 
 #[test]
