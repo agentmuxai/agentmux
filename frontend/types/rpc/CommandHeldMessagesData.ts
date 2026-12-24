@@ -6,6 +6,6 @@ import type { HeldMessageEntry } from "./HeldMessageEntry";
  */
 export type CommandHeldMessagesData = { agent_id: string, add?: HeldMessageEntry, remove?: string, 
 /**
- * The pane asking, so the answer can say which messages wait behind its running turn.
+ * The pane asking, or keeping `add`: it is answered with its own messages, and which wait behind its turn.
  */
 blockid?: string, };

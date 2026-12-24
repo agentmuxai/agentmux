@@ -51,6 +51,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (id: string) => hub.status(id) } }));
 
 import { useAgentCommands } from "./useAgentCommands";
+import { RpcApi } from "@/app/store/rpc-api";
 import { refusedSendOf } from "../failure/refused-send";
 import { registerComposerRestore } from "../composer-restore";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
@@ -335,6 +336,32 @@ describe("a message kept for more than an hour", () => {
         await openedOn([keptFor(HOUR / 6, "new-1", "a moment ago")], async (p, written) => {
             expect(sent().map((m) => m.message_id)).toEqual(["new-1"]);
             expect(written).toEqual([]);
+        });
+    });
+});
+
+describe("which pane holds a message, and a pane that opens before its controller", () => {
+    it("tells srv the pane a message is kept in, so another pane on the agent doesn't take it", async () => {
+        const call = vi.spyOn(RpcApi, "AgentHeldMessagesCommand");
+        await createRoot(async (dispose) => {
+            await pane("block-a").commands.sendMessage("hold me", true);
+            dispose();
+        });
+        const added = call.mock.calls.map((c) => c[1]).filter((cmd) => cmd.add);
+        expect(added.map((cmd) => cmd.blockid)).toEqual(["block-a"]);
+        call.mockRestore();
+    });
+
+    it("waits for the pane's controller before sending, so a restart doesn't drop the message", async () => {
+        // What srv answers before the controller is set up: the pane's id and nothing else.
+        hub.status.mockResolvedValue({ blockid: "block-after", turn_active: false });
+        await typedThenReloaded(async ({ commands }) => {
+            const restoring = commands.restoreHeldMessages();
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            expect(sent()).toEqual([]);
+            hub.status.mockResolvedValue({ blockid: "block-after", shellprocstatus: "init", turn_active: false });
+            await restoring;
+            expect(sent()).toMatchObject([{ message: "after this step" }]);
         });
     });
 });

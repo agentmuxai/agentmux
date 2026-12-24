@@ -891,6 +891,8 @@ pub(super) fn create_generic_tables(conn: &Connection) -> Result<(), StoreError>
 /// Typed input history and renamed-from slugs; entries forgotten more than 7 days ago are purged.
 pub(super) fn create_input_history_tables(conn: &Connection) -> Result<(), StoreError> {
     for sql in [crate::backend::storage::agent_input_history::SCHEMA, crate::backend::storage::agent_held_messages::SCHEMA, crate::backend::storage::agents::FORMER_SLUGS_SCHEMA] { conn.execute_batch(sql)?; } crate::backend::storage::agent_input_history::purge_trash(conn, agentmux_common::time::now_ms())?; // typed input (forgotten entries past 7 days go at start); renamed-from slugs
+    // A held message's pane, for a store whose table was made without it.
+    apply_additive_columns(conn, ["ALTER TABLE db_agent_held_messages ADD COLUMN block_id TEXT NOT NULL DEFAULT ''"])?;
     Ok(())
 }
 

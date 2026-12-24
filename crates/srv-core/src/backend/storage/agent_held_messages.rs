@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS db_agent_held_messages (
     text         TEXT NOT NULL,
     attachments  TEXT NOT NULL,
     resend       INTEGER NOT NULL DEFAULT 0,
-    queued_at_ms INTEGER NOT NULL
+    queued_at_ms INTEGER NOT NULL,
+    block_id     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_agent_held_messages_agent ON db_agent_held_messages (agent_id);
 ";
@@ -34,10 +35,12 @@ pub struct HeldMessage {
     pub resend: bool,
     /// When it was last kept, in ms since 1970. Read only: `held_message_add` takes the time itself.
     pub queued_at_ms: i64,
+    /// The pane holding it.
+    pub block_id: String,
 }
 
 impl Store {
-    /// Keep a held message. One already kept stays as it is but for its time: the person sent it again. `false`
+    /// Keep a held message. One already kept stays as it is but for its time and pane: the person sent it again. `false`
     /// when there is no such agent.
     pub fn held_message_add(&self, agent_id: &str, message: &HeldMessage, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -47,9 +50,10 @@ impl Store {
             return Ok(false);
         }
         conn.execute(
-            "INSERT INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(message_id) DO UPDATE SET queued_at_ms = excluded.queued_at_ms",
-            params![message.message_id, agent_id, message.text, message.attachments, message.resend, now_ms],
+            "INSERT INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms, block_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT(message_id) DO UPDATE SET queued_at_ms = excluded.queued_at_ms, block_id = excluded.block_id",
+            params![message.message_id, agent_id, message.text, message.attachments, message.resend, now_ms, message.block_id],
         )?;
         Ok(true)
     }
@@ -58,12 +62,27 @@ impl Store {
     pub fn held_messages(&self, agent_id: &str) -> Result<Vec<HeldMessage>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT message_id, text, attachments, resend, queued_at_ms FROM db_agent_held_messages WHERE agent_id = ?1 ORDER BY queued_at_ms, rowid",
+            "SELECT message_id, text, attachments, resend, queued_at_ms, block_id FROM db_agent_held_messages \
+             WHERE agent_id = ?1 ORDER BY queued_at_ms, rowid",
         )?;
         let rows = stmt.query_map(params![agent_id], |r| {
-            Ok(HeldMessage { message_id: r.get(0)?, text: r.get(1)?, attachments: r.get(2)?, resend: r.get(3)?, queued_at_ms: r.get(4)? })
+            Ok(HeldMessage {
+                message_id: r.get(0)?,
+                text: r.get(1)?,
+                attachments: r.get(2)?,
+                resend: r.get(3)?,
+                queued_at_ms: r.get(4)?,
+                block_id: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Give a kept message to the pane `block_id`: the one holding it is gone.
+    pub fn held_message_move(&self, message_id: &str, block_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE db_agent_held_messages SET block_id = ?2 WHERE message_id = ?1", params![message_id, block_id])?;
+        Ok(())
     }
 
     /// Forget a kept message: srv took it, or it left the pane's queue. `false` when none was kept under the id.
@@ -101,7 +120,7 @@ mod tests {
     }
 
     fn message(id: &str, text: &str) -> HeldMessage {
-        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0 }
+        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() }
     }
 
     #[test]

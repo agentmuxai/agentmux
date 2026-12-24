@@ -230,7 +230,7 @@ pub struct CommandHeldMessagesData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remove: Option<String>,
-    /// The pane asking, so the answer can say which messages wait behind its running turn.
+    /// The pane asking, or keeping `add`: it is answered with its own messages, and which wait behind its turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub blockid: Option<String>,

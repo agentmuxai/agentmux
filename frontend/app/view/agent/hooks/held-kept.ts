@@ -76,9 +76,10 @@ const agentOf = (pane: HeldPane): string | undefined => pane.block()?.meta?.["ag
 /** srv's refusal of a message that was taken back, in this page or another. */
 export const isTakenBackError = (error: string): boolean => error.includes("message taken back");
 
-async function keepHeld(agentId: string, entry: HeldMessageEntry): Promise<void> {
+/** `blockId`: the pane holding it, which alone brings it back while that pane exists. */
+async function keepHeld(agentId: string, blockId: string, entry: HeldMessageEntry): Promise<void> {
     try {
-        await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, add: entry });
+        await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, blockid: blockId, add: entry });
     } catch {
         // Not kept: the pane still holds it.
     }
@@ -125,7 +126,7 @@ export function hold(pane: HeldPane, s: HeldState, item: HeldMessage): void {
     s.heldQueue.push({ ...item, keptFor: agentId });
     if (!agentId) return;
     const attachments = s.attachmentsByMessage.get(item.id) ?? [];
-    void keepHeld(agentId, { message_id: item.id, text: item.text, attachments, resend: s.resendMessages.has(item.id) });
+    void keepHeld(agentId, pane.blockId, { message_id: item.id, text: item.text, attachments, resend: s.resendMessages.has(item.id) });
 }
 
 /** Bring back what srv kept of the pane's agent: queued as before, or sent at once (`flush`) when no turn is running.
@@ -218,9 +219,24 @@ async function intoEmptyComposer(pane: HeldPane, agentId: string, old: HeldMessa
     return true;
 }
 
+/** How long, in half seconds, a pane that just opened waits for its controller. */
+const CONTROLLER_TRIES = 20;
+
+/** The pane's controller status. Just after a restart there is no controller yet, and srv answers with the pane's id
+ *  and nothing else: a send then is refused and takes the message out of the queue, so it is waited for. */
+async function controllerStatus(blockId: string) {
+    const read = () => BlockService.GetControllerStatus(blockId).catch(() => null);
+    let status = await read();
+    for (let tries = 0; status?.blockid && !status.shellprocstatus && tries < CONTROLLER_TRIES; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        status = await read();
+    }
+    return status;
+}
+
 /** Mid-turn held messages wait for the next tool call. With no turn running nothing else would send them. */
 async function flushIfIdle(pane: HeldPane, flush: () => Promise<void>): Promise<void> {
-    const status = await BlockService.GetControllerStatus(pane.blockId).catch(() => null);
+    const status = await controllerStatus(pane.blockId);
     if (status && !status.turn_active && !pane.canRetry() && !pane.loginWaiting()) await flush();
 }
 
@@ -235,7 +251,7 @@ export async function sendOld(pane: HeldPane, s: HeldState, id: string, flush: (
     showKept(pane, s, { message_id: id, text: item.text, attachments, resend }, false);
     s.heldQueue.push(item);
     // Sent now: a reload before it is delivered brings it back as a recent one.
-    if (item.keptFor) void keepHeld(item.keptFor, { message_id: id, text: item.text, attachments, resend });
+    if (item.keptFor) void keepHeld(item.keptFor, pane.blockId, { message_id: id, text: item.text, attachments, resend });
     await flushIfIdle(pane, flush);
 }
 

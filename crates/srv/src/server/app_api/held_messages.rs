@@ -159,7 +159,28 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 }
 
-/// `agent.held-messages`: keep `add`, forget `remove`, and answer with what is kept for the agent.
+/// The kept messages that are the pane `block_id`'s: the ones it holds, and the ones held by a pane that is no more, which
+/// are its own from then on. Another pane showing the agent keeps its own, so each message is sent from one place.
+fn for_pane(
+    mstore: &Store,
+    kept: Vec<HeldMessage>,
+    block_id: &str,
+) -> Result<Vec<HeldMessage>, crate::backend::storage::error::StoreError> {
+    let mut mine = Vec::with_capacity(kept.len());
+    for message in kept {
+        if !message.block_id.is_empty() && message.block_id != block_id {
+            if mstore.get::<crate::backend::obj::Block>(&message.block_id)?.is_some() {
+                continue;
+            }
+            mstore.held_message_move(&message.message_id, block_id)?;
+        }
+        mine.push(message);
+    }
+    Ok(mine)
+}
+
+/// `agent.held-messages`: keep `add`, forget `remove`, and answer with what is kept for the agent; with `blockid`, what of
+/// it is that pane's ([`for_pane`]).
 pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Result<HeldMessagesResult, String> {
     let failed = |e: crate::backend::storage::error::StoreError| format!("agent.held-messages: {e}");
     // A message already claimed by `agentinput` is on its way: keeping it now would send it again after a reload.
@@ -170,6 +191,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
             text: add.text,
             resend: add.resend,
             queued_at_ms: 0,
+            block_id: cmd.blockid.clone().unwrap_or_default(),
         };
         keep_unless_claimed(&message.message_id, || {
             s.mstore.held_message_add(&cmd.agent_id, &message, agentmux_common::time::now_ms())
@@ -182,10 +204,11 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
         taken_back(id);
         removed = s.mstore.held_message_remove(id).map_err(failed)?;
     }
-    let messages = s
-        .mstore
-        .held_messages(&cmd.agent_id)
-        .map_err(failed)?
+    let mut kept = s.mstore.held_messages(&cmd.agent_id).map_err(failed)?;
+    if let Some(block) = &cmd.blockid {
+        kept = for_pane(&s.mstore, kept, block).map_err(failed)?;
+    }
+    let messages = kept
         .into_iter()
         .map(|m| HeldMessageEntry {
             attachments: serde_json::from_str(&m.attachments).unwrap_or_default(),
@@ -236,6 +259,7 @@ mod tests {
             attachments: "[]".into(),
             resend: false,
             queued_at_ms: 0,
+            block_id: String::new(),
         };
         let claimed = claim("held-test-left").new_claim().unwrap();
         store.held_message_add("a", &row, 1).unwrap();
@@ -263,6 +287,7 @@ mod tests {
             attachments: "[]".into(),
             resend: false,
             queued_at_ms: 0,
+            block_id: String::new(),
         };
         // Delivered with no row kept: the agent has it, so the id stays taken.
         claim("held-test-dropped").new_claim().unwrap().delivered(&store, "no-such-block");
@@ -288,5 +313,28 @@ mod tests {
         taken_back("held-test-back-later");
         drop(claimed);
         assert!(matches!(claim("held-test-back-later"), Claimed::TakenBack));
+    }
+
+    #[test]
+    fn a_pane_gets_its_own_messages_and_those_of_a_pane_that_is_gone() {
+        let store = Store::open_in_memory().unwrap();
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", []).unwrap();
+        let mut other = crate::backend::obj::Block { oid: "block-other".into(), ..Default::default() };
+        store.insert(&mut other).unwrap();
+        for (id, block) in [("mine", "block-me"), ("theirs", "block-other"), ("left", "block-gone")] {
+            let row = HeldMessage {
+                message_id: id.into(),
+                text: id.into(),
+                attachments: "[]".into(),
+                resend: false,
+                queued_at_ms: 0,
+                block_id: block.into(),
+            };
+            store.held_message_add("a", &row, 1).unwrap();
+        }
+        let got = for_pane(&store, store.held_messages("a").unwrap(), "block-me").unwrap();
+        assert_eq!(got.iter().map(|m| m.message_id.as_str()).collect::<Vec<_>>(), ["mine", "left"]);
+        let now = store.held_messages("a").unwrap();
+        assert_eq!(now.iter().map(|m| m.block_id.as_str()).collect::<Vec<_>>(), ["block-me", "block-other", "block-me"]);
     }
 }
