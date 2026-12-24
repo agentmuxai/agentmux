@@ -427,11 +427,12 @@ fn removing_the_container_deletes_the_staged_login_and_its_note() {
 }
 
 /// Against the real login keychain, with an entry of its own that this test creates and deletes (never a
-/// Claude entry): `cargo test -p agentmux-srv-core -- --ignored keychain_credentials_live`
+/// Claude entry): `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core -- --ignored keychain_credentials_live`
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "uses the real login keychain"]
 fn keychain_credentials_live_round_trip_through_security_cli() {
+    crate::identity::secret_store::stand_in::only_with_the_real_keychain();
     let service = format!(
         "agentmux-test-container-login-{}",
         uuid::Uuid::new_v4().simple()
@@ -477,6 +478,7 @@ fn keychain_credentials_live_round_trip_through_security_cli() {
 #[test]
 #[ignore = "uses the real login keychain"]
 fn keychain_credentials_live_writes_an_entry_over_8_kb() {
+    crate::identity::secret_store::stand_in::only_with_the_real_keychain();
     let service = format!(
         "agentmux-test-container-login-{}",
         uuid::Uuid::new_v4().simple()
@@ -512,6 +514,7 @@ fn keychain_credentials_live_writes_an_entry_over_8_kb() {
 #[test]
 #[ignore = "uses the real login keychain"]
 fn keychain_credentials_live_prepare_flow() {
+    crate::identity::secret_store::stand_in::only_with_the_real_keychain();
     let (tmp, config) = setup();
     let service = service_name(&config);
     let user = std::env::var("USER").unwrap();

@@ -431,7 +431,8 @@ pub async fn run_merge_loop() {
                         let mut any = false;
                         for (id, merged) in waiting {
                             if let Some((tag, published)) = release_containing(&list, merged) {
-                                any |= identity.work_pr_released(&id, &tag, published, now).unwrap_or(false);
+                                let at = agentmux_common::time::now_ms();
+                                any |= identity.work_pr_released(&id, &tag, published, at).unwrap_or(false);
                             }
                         }
                         any
@@ -451,11 +452,12 @@ pub async fn run_merge_loop() {
                     let state = pr_state(&v);
                     checked.at.insert(id.clone(), (now, state.clone()));
                     // The card's list takes what GitHub says (an older report than its row is ignored).
-                    if let Some(report) = report_of(&pr, &v, now) {
+                    if let Some(report) = report_of(&pr, &v, agentmux_common::time::now_ms()) {
                         let identity = ctx.identity.clone();
                         let id = id.clone();
                         changed |= tokio::task::spawn_blocking(move || {
-                            identity.work_card_pr_apply(&id, &report, PrSource::Read, now).map(|a| a.changed).unwrap_or(false)
+                            let at = agentmux_common::time::now_ms();
+                            identity.work_card_pr_apply(&id, &report, PrSource::Read, at).map(|a| a.changed).unwrap_or(false)
                         })
                         .await
                         .unwrap_or(false);
@@ -463,10 +465,11 @@ pub async fn run_merge_loop() {
                     if state == Some(PrState::Merged) {
                         let identity = ctx.identity.clone();
                         let (id, pr) = (id.clone(), pr.clone());
-                        let when = merged_at(&v).unwrap_or(now);
+                        let when = merged_at(&v).unwrap_or_else(agentmux_common::time::now_ms);
                         changed |= tokio::task::spawn_blocking(move || {
-                            let noted = identity.work_pr_merged(&id, when, now).unwrap_or(false);
-                            (close_on_merge && close_merged(&identity, &id, &pr, now)) || noted
+                            let noted = identity.work_pr_merged(&id, when, agentmux_common::time::now_ms()).unwrap_or(false);
+                            let at = agentmux_common::time::now_ms();
+                            (close_on_merge && close_merged(&identity, &id, &pr, at)) || noted
                         })
                         .await
                         .unwrap_or(false);
@@ -559,7 +562,12 @@ pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch:
                 let pr = PrRef { repo: repo.clone(), number };
                 let identity = ctx.identity.clone();
                 let id = work_id.clone();
-                if tokio::task::spawn_blocking(move || link(&identity, &id, &pr, PrSource::Holder, now)).await.unwrap_or(false) {
+                if tokio::task::spawn_blocking(move || {
+                    link(&identity, &id, &pr, PrSource::Holder, agentmux_common::time::now_ms())
+                })
+                .await
+                .unwrap_or(false)
+                {
                     publish_changed(&ctx.broker);
                 }
                 return;
@@ -578,13 +586,19 @@ pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String) {
         return;
     }
     tokio::spawn(async move {
-        let now = agentmux_common::time::now_ms();
-        let Ok(v) = get(&ctx.http, &format!("/repos/{}/pulls/{}", pr.repo, pr.number), now).await else { return };
+        let Ok(v) = get(&ctx.http, &format!("/repos/{}/pulls/{}", pr.repo, pr.number), agentmux_common::time::now_ms()).await else {
+            return;
+        };
         if !is_from_branch(&v, &repo, &branch) {
             return;
         }
         let identity = ctx.identity.clone();
-        if tokio::task::spawn_blocking(move || link(&identity, &work_id, &pr, PrSource::HandIn, now)).await.unwrap_or(false) {
+        if tokio::task::spawn_blocking(move || {
+            link(&identity, &work_id, &pr, PrSource::HandIn, agentmux_common::time::now_ms())
+        })
+        .await
+        .unwrap_or(false)
+        {
             publish_changed(&ctx.broker);
         }
     });
