@@ -78,7 +78,10 @@ export function shareTarget(share: Pick<Share, "kind" | "ref">): string {
     return share.ref;
 }
 
-function ShareRow(props: { personId: string; share: Share; revoked: boolean }): JSX.Element {
+function ShareRow(props: { personId: string; host: PeopleSectionHost; share: Share; revoked: boolean }): JSX.Element {
+    const revoke = async () => {
+        if ((await revokeShare(props.personId, props.share)) === "stale") props.host.clearPerson();
+    };
     return (
         <li class="person-share" classList={{ "person-share--revoked": props.revoked }}>
             <Show
@@ -97,7 +100,7 @@ function ShareRow(props: { personId: string; share: Share; revoked: boolean }): 
                     <span class="person-share-kind">{kindLabel(props.share.kind)}</span> {shareTarget(props.share)}
                 </span>
                 <span class="person-share-mode">{modeLabel(props.share.mode)}</span>
-                <Button density="compact" tone="quiet" onClick={() => revokeShare(props.personId, props.share)}>
+                <Button density="compact" tone="quiet" onClick={() => revoke()}>
                     {t("people.share.revoke")}
                 </Button>
             </Show>
@@ -105,7 +108,7 @@ function ShareRow(props: { personId: string; share: Share; revoked: boolean }): 
     );
 }
 
-function SharesBlock(props: { personId: string }): JSX.Element {
+function SharesBlock(props: { personId: string; host: PeopleSectionHost }): JSX.Element {
     const rows = () => shareRows(props.personId);
     return (
         <section class="person-block" aria-labelledby="person-shares-h">
@@ -115,7 +118,7 @@ function SharesBlock(props: { personId: string }): JSX.Element {
             </header>
             <Show when={rows().length > 0} fallback={<p class="person-none">{t("people.page.nothingShared")}</p>}>
                 <ul class="person-shares">
-                    <For each={rows()}>{(row) => <ShareRow personId={props.personId} share={row.share} revoked={row.revoked} />}</For>
+                    <For each={rows()}>{(row) => <ShareRow personId={props.personId} host={props.host} share={row.share} revoked={row.revoked} />}</For>
                 </ul>
             </Show>
         </section>
@@ -136,10 +139,12 @@ function AgentsBlock(props: { agents: string[] }): JSX.Element {
 }
 
 /** Your own name for them, edited in place. */
-function RenameField(props: { person: Person; onDone: () => void }): JSX.Element {
+function RenameField(props: { person: Person; host: PeopleSectionHost; onDone: () => void }): JSX.Element {
     const [text, setText] = createSignal(props.person.nickname);
     const save = async () => {
-        if (await renamePerson(props.person.person_id, text())) props.onDone();
+        const outcome = await renamePerson(props.person.person_id, text());
+        if (outcome === "done") props.onDone();
+        if (outcome === "stale") props.host.clearPerson();
     };
     return (
         <form
@@ -206,7 +211,10 @@ function MergePanel(props: { person: Person; host: PeopleSectionHost; onClose: (
                         cancelLabel={t("people.cancel")}
                         onCancel={props.onClose}
                         onConfirm={async () => {
-                            if (await mergePeople(props.person.person_id, chosen().person_id)) props.host.selectPerson(chosen().person_id);
+                            const into = chosen().person_id;
+                            const outcome = await mergePeople(props.person.person_id, into);
+                            if (outcome === "done") props.host.selectPerson(into);
+                            if (outcome === "stale") props.host.clearPerson();
                         }}
                     >
                         {t("people.merge.body", { from: personName(props.person), into: personName(chosen()) })}
@@ -226,7 +234,7 @@ function RemovePanel(props: { person: Person; host: PeopleSectionHost; onClose: 
             cancelLabel={t("people.cancel")}
             onCancel={props.onClose}
             onConfirm={async () => {
-                if (await removePerson(props.person.person_id)) props.host.clearPerson();
+                if ((await removePerson(props.person.person_id)) !== "failed") props.host.clearPerson();
             }}
         >
             {t("people.remove.body")}
@@ -268,7 +276,7 @@ function PageHeader(props: { person: Person; host: PeopleSectionHost; renaming: 
         <header class="person-head">
             <Face person={props.person} />
             <div class="person-head-text">
-                <Show when={!props.renaming} fallback={<RenameField person={props.person} onDone={props.onDoneRenaming} />}>
+                <Show when={!props.renaming} fallback={<RenameField person={props.person} host={props.host} onDone={props.onDoneRenaming} />}>
                     <h2 class="person-name">{personName(props.person)}</h2>
                     <Show when={props.person.nickname.trim() && props.person.name !== props.person.nickname}>
                         <span class="person-claimed">{t("people.page.claimed", { name: props.person.name })}</span>
@@ -330,7 +338,7 @@ export function PersonPageView(props: { person: string; host: PeopleSectionHost 
                     <>
                         <PageHeader person={p()} host={props.host} renaming={panel() === "rename"} onDoneRenaming={() => setPanel(null)} />
                         <Notices personId={props.person} />
-                        <SharesBlock personId={props.person} />
+                        <SharesBlock personId={props.person} host={props.host} />
                         <AgentsBlock agents={detailOf(props.person)?.agents ?? []} />
                         <Manage person={p()} host={props.host} panel={panel()} setPanel={setPanel} />
                     </>

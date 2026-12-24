@@ -304,6 +304,38 @@ use std::sync::Arc;
         assert_eq!(status.shellprocexitcode, -1);
     }
 
+    /// "running" goes out before the process exists, so a start that fails must publish that it ended, or the page
+    /// goes on showing a running shell and Enter has nothing to retry.
+    #[test]
+    fn a_failed_start_is_published_as_ended() {
+        let broker = Arc::new(mps::Broker::new());
+        let ctrl = ShellController::new(
+            "shell".to_string(),
+            "tab-1".to_string(),
+            "block-failed-start".to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            None,
+            String::new(),
+        );
+        assert!(ctrl.try_lock_run());
+
+        ctrl.end_failed_start();
+
+        let history =
+            broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, "block:block-failed-start", 1);
+        assert_eq!(
+            history.len(),
+            1,
+            "a failed start must publish a controllerstatus event"
+        );
+        let published: super::super::BlockControllerRuntimeStatus =
+            serde_json::from_value(history[0].data.clone().unwrap()).unwrap();
+        assert_eq!(published.shellprocstatus, STATUS_DONE);
+        assert_eq!(published.shellprocexitcode, -1);
+    }
+
     #[test]
     fn test_shell_controller_send_input_not_running() {
         let ctrl = ShellController::new(
