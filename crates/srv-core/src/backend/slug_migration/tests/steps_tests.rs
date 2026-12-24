@@ -222,7 +222,7 @@ fn s6_undo_skips_what_was_deleted_since_and_restores_the_rest() {
     steps::undo(&ctx, &a, Step::S6, &before).unwrap();
     let members = "SELECT group_concat(conversation || ':' || id, ',') FROM (SELECT conversation, id FROM chat_member ORDER BY conversation)";
     assert_eq!(query::<String>(&objects, members).as_deref(), Some("c2:loap-loap-2"));
-    assert_eq!(query::<String>(&objects, "SELECT group_concat(id, ',') FROM chat_reaction").as_deref(), None);
+    assert_eq!(query::<i64>(&objects, "SELECT count(*) FROM chat_reaction"), Some(0));
 }
 
 /// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and
