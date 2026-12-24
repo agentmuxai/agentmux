@@ -65,7 +65,15 @@ pub(crate) fn is_safe_provider_component(p: &str) -> bool {
 /// left every finished `0.0.35` folder (marked complete, so never reinstalled)
 /// on the old `pi`. An empty pin stays empty (an unpinned provider has no
 /// shared folder).
+///
+/// A Python tool's pin names the digest of this build's lock too, as its
+/// container volume does: an install made from an earlier lock of the same pin
+/// is another folder, so it is neither reused nor rebuilt under a session that
+/// runs from it, and two builds with different locks each keep their own.
 pub fn install_key(provider_id: &str, pinned_version: &str) -> String {
+    if let Some(spec) = crate::backend::cli_uv::uv_spec(provider_id).filter(|s| s.version == pinned_version) {
+        return format!("{pinned_version}+lock-{}", crate::backend::cli_uv::lock_digest(spec));
+    }
     let companions = crate::backend::providers::get_provider(provider_id)
         .map(|p| p.companion_npm_packages())
         .unwrap_or(&[]);
