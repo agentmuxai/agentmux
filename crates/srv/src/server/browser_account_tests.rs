@@ -583,3 +583,45 @@ async fn asking_again_after_the_site_refused_replaces_the_unconfirmed_password()
     assert_eq!(entries.len(), 1, "the refused password isn't left as an entry of its own");
     assert_eq!(entries[0].3, typed[1]["password"].as_str().unwrap());
 }
+
+fn strip_of(s: &Setup) -> Value {
+    s.state.mstore.get::<Block>(&s.block).unwrap().unwrap().meta.get("browser:signin_offer").cloned().unwrap_or(Value::Null)
+}
+
+/// The person sends a change form, and the page moves on.
+fn person_sends(s: &Setup, username: &str, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text(username), text(password));
+    super::super::browser_signin_offer::settled(&s.state, &s.block);
+}
+
+/// The form posted itself and the site answered: with the change form again or not, with an error or not.
+fn site_answers(s: &Setup, form: bool, ok: bool) {
+    super::super::browser_change::posted(&s.block);
+    super::super::browser_change::landed(&s.state, &s.block, form, ok);
+}
+
+#[tokio::test]
+async fn a_change_the_person_typed_is_saved_once_the_site_has_taken_it() {
+    let s = setup(None).await;
+    let saved = change_form(&s, "alex@example.com", "the one that works");
+    person_sends(&s, "alex@example.com", "the new one");
+    assert_eq!(password_of(&s, &saved), "the one that works", "a page moving on is not the site's answer");
+    site_answers(&s, false, true);
+    assert_eq!(password_of(&s, &saved), "the new one");
+    let strip = strip_of(&s);
+    assert_eq!((strip["update"].as_bool(), strip["saved"].as_bool()), (Some(true), Some(true)), "{strip}");
+}
+
+#[tokio::test]
+async fn a_change_the_site_refuses_leaves_the_saved_password() {
+    for (form, ok) in [(true, true), (false, false)] {
+        let s = setup(None).await;
+        let saved = change_form(&s, "alex@example.com", "the one that works");
+        person_sends(&s, "alex@example.com", "the new one");
+        site_answers(&s, form, ok);
+        assert_eq!(password_of(&s, &saved), "the one that works", "form {form}, ok {ok}");
+        let strip = strip_of(&s);
+        assert_eq!((strip["unconfirmed"].as_bool(), strip["saved"].as_bool()), (Some(true), Some(false)), "{strip}");
+    }
+}

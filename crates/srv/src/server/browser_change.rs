@@ -35,7 +35,7 @@ use serde_json::json;
 use agentmux_common::browser_control_types::NOTHING_TYPED;
 use zeroize::Zeroizing;
 
-use crate::backend::vault::signins::Space;
+use crate::backend::vault::signins::{self, Space};
 use crate::backend::vault::uses::{Ended, UseRequest};
 use crate::backend::vault::{changes, Line};
 
@@ -58,10 +58,18 @@ const POSTED_ASK_AFTER: Duration = Duration::from_secs(5 * 60);
 /// the send.
 const TAKE_BACK_FOR: Duration = Duration::from_secs(70);
 
+/// Whose the password a change form was sent with is.
+enum Of {
+    /// The one made in the Vault for an agent's change.
+    Made(changes::Sent),
+    /// One the person typed. Nothing is written until the site has taken it; `saved` is what was then written.
+    Person { username: Zeroizing<String>, saved: Option<signins::Saved> },
+}
+
 /// A change a form was sent with, not yet known to be taken.
 struct Waiting {
     at: Instant,
-    change: changes::Sent,
+    change: Of,
     /// The page's own form is sending it: the document that answers says what came of it.
     posted: bool,
     origin: String,
@@ -223,26 +231,39 @@ async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::
     }
 }
 
-/// A password-change form of `origin` was sent in pane `block_id` with `password`. The password an agent
-/// made for it waits for the change form to be gone ([`landed`], [`form_gone`]); any other is the person's own,
-/// offered "Update password?" as a sign-in is. Never logged.
-pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
-    if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
-        let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
-        match changes::sent_with(&state.identity_store, &space, &password) {
-            Ok(Some(change)) => {
-                super::browser_signup::forget(block_id);
-                let at = Instant::now();
-                let waiting = Waiting { at, change, posted: false, origin: origin.to_string(), password };
-                SENT.lock().insert(block_id.to_string(), waiting);
-                ask_later(state.clone(), block_id.to_string(), at);
-                return;
-            }
-            Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "[change] couldn't look for the pending password"),
+/// A password-change form of `origin` was sent in pane `block_id` with `password`. It waits for the change form to be
+/// gone ([`landed`], [`form_gone`]), whether the password was made here for an agent or the person typed it: a change
+/// the site refuses leaves the saved password as it was. Never logged.
+pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username: Zeroizing<String>, password: Zeroizing<String>) {
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+    let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
+    match changes::sent_with(&state.identity_store, &space, &password) {
+        Ok(Some(change)) => {
+            super::browser_signup::forget(block_id);
+            return wait(state, block_id, origin, Of::Made(change), password);
         }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "[change] couldn't look for the pending password"),
     }
-    super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));
+    // A change form often has no user-name field: a name the pane was just sent alone is whose it is.
+    if username.is_empty() {
+        username = super::browser_signin_offer::take_name(block_id, origin).unwrap_or(username);
+    }
+    // The same password sent again is the same change; after another one, what came of the last can't be told.
+    let again = SENT.lock().get(block_id).is_some_and(|w| *w.password == *password);
+    if !again {
+        give_up(state, block_id);
+    }
+    super::browser_signup::give_up(state, block_id);
+    wait(state, block_id, origin, Of::Person { username, saved: None }, password);
+}
+
+/// Holds what pane `block_id` sent until the site's answer, or until it can't be waited for any more.
+fn wait(state: &AppState, block_id: &str, origin: &str, change: Of, password: Zeroizing<String>) {
+    let at = Instant::now();
+    let waiting = Waiting { at, change, posted: false, origin: origin.to_string(), password };
+    SENT.lock().insert(block_id.to_string(), waiting);
+    ask_later(state.clone(), block_id.to_string(), at);
 }
 
 /// Asks the person about the change sent at `at` in pane `block_id`, if nothing has said what came of it in time.
@@ -276,8 +297,8 @@ pub(crate) fn form_gone(state: &AppState, block_id: &str) {
             _ => None,
         }
     };
-    if let Some(w) = done {
-        confirm(state, &w);
+    if let Some(mut w) = done {
+        confirm(state, block_id, &mut w);
         keep_for_return(block_id.to_string(), w);
     }
 }
@@ -299,12 +320,17 @@ fn keep_for_return(block_id: String, w: Waiting) {
 /// told. The old password is the saved one again, and the person is asked.
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
     let Some(w) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= TAKE_BACK_FOR) else { return };
-    match changes::take_back(&state.identity_store, &w.change, &w.password) {
+    let taken_back = match &w.change {
+        Of::Made(change) => changes::take_back(&state.identity_store, change, &w.password),
+        Of::Person { saved: Some(saved), .. } => signins::undo_saved(&state.identity_store, saved).map(|()| true),
+        Of::Person { saved: None, .. } => Ok(false),
+    };
+    match taken_back {
         Ok(true) => {
             super::vault_handlers::publish(state);
             ask(state, block_id, w);
         }
-        // Written since: whoever wrote it has the newer word.
+        // Nothing was written, or it was written since: whoever wrote it has the newer word.
         Ok(false) => {}
         Err(e) => tracing::warn!(error = %e, "[change] couldn't take back a changed password"),
     }
@@ -313,9 +339,9 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
 /// Pane `block_id` has a new document after a change was sent: `form` if it shows a change form, `ok` unless the site
 /// answered with an error. It is the site's answer to the change only when the form posted itself.
 pub(crate) fn landed(state: &AppState, block_id: &str, form: bool, ok: bool) {
-    let Some(w) = SENT.lock().remove(block_id) else { return };
+    let Some(mut w) = SENT.lock().remove(block_id) else { return };
     if w.posted && ok && !form {
-        confirm(state, &w);
+        confirm(state, block_id, &mut w);
     } else {
         ask(state, block_id, w);
     }
@@ -330,18 +356,28 @@ pub(crate) fn give_up(state: &AppState, block_id: &str) {
 }
 
 /// The site took the change: its password becomes the saved one.
-fn confirm(state: &AppState, w: &Waiting) {
-    match changes::taken(&state.identity_store, &w.change) {
-        Ok(Some(_)) => super::vault_handlers::publish(state),
-        Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "[change] couldn't make the changed password current"),
+fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
+    match &mut w.change {
+        Of::Made(change) => match changes::taken(&state.identity_store, change) {
+            Ok(Some(_)) => super::vault_handlers::publish(state),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "[change] couldn't make the changed password current"),
+        },
+        Of::Person { username, saved } => {
+            *saved = super::browser_signin_offer::changed(state, block_id, &w.origin, username.clone(), w.password.clone());
+        }
     }
 }
 
-/// The saved password stays, and the pane asks which one works. The sent one is also kept in the sign-in's earlier
+/// The saved password stays, and the pane asks which one works. One made here is also kept in the sign-in's earlier
 /// values until the person says, so neither is lost.
 fn ask(state: &AppState, block_id: &str, w: Waiting) {
-    let username = Zeroizing::new(w.change.username().to_string());
+    let username = match &w.change {
+        Of::Made(change) => Zeroizing::new(change.username().to_string()),
+        // Nothing to ask where the Vault has this very password, or is to keep none for the site.
+        Of::Person { username, .. } if !super::browser_signin_offer::worth_asking(state, block_id, &w.origin, username, &w.password) => return,
+        Of::Person { username, .. } => username.clone(),
+    };
     super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password);
 }
 

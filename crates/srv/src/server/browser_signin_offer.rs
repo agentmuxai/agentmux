@@ -120,6 +120,42 @@ pub(crate) fn profile_of(state: &AppState, block_id: &str) -> Option<String> {
     signins::profile_for_tab(block.meta.get(super::browser_identity::IDENTITY_META_KEY).and_then(Value::as_str))
 }
 
+/// The user name pane `block_id` was sent alone on `origin`, for the password step that now follows.
+pub(crate) fn take_name(block_id: &str, origin: &str) -> Option<Zeroizing<String>> {
+    let mut offers = OFFERS.lock();
+    let fits = offers.identifiers.get(block_id).is_some_and(|i| i.origin == origin && i.at.elapsed() < HOLD);
+    fits.then(|| offers.identifiers.remove(block_id)).flatten().map(|i| i.username)
+}
+
+/// Whether keeping `password` for `username` on `origin` is still a question: not one the Vault already has, nor for a
+/// site the person said never. A Vault that can't be read is still asked about.
+pub(crate) fn worth_asking(state: &AppState, block_id: &str, origin: &str, username: &str, password: &str) -> bool {
+    let Some(profile) = profile_of(state, block_id) else { return false };
+    let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
+    decide(state, &space, username, password).is_some() || signins::saved_as(&state.identity_store, &space, username, password).is_err()
+}
+
+/// The site took a password change the person made on `origin` ([`super::browser_change`]): kept as a sign-in is, with
+/// the strip's Undo. Returns what was saved.
+pub(crate) fn changed(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) -> Option<signins::Saved> {
+    let profile = profile_of(state, block_id)?;
+    let space = Space { profile: profile.clone(), origin: origin.to_string(), realm: String::new(), proxy: false };
+    let update = decide(state, &space, &username, &password)?;
+    let (id, now) = (uuid::Uuid::new_v4().to_string(), Instant::now());
+    let mut held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: false, made: None };
+    save_now(state, &mut held);
+    let (saved, banner) = (held.saved.clone(), banner(&held));
+    OFFERS.lock().held.insert(block_id.to_string(), held);
+    expire_later(state.clone(), block_id.to_string(), id, HOLD);
+    if saved.is_some() {
+        super::vault_handlers::publish(state);
+        // The page's key button now has it.
+        super::browser_signin_fill::publish(state, block_id);
+    }
+    show(state, block_id, banner);
+    saved
+}
+
 /// The host saw a sign-in sent in pane `block_id`'s frame of `origin`: hold it
 /// until the page moves on. `password` is `None` for a step that asks only for
 /// the user name.
