@@ -249,12 +249,40 @@ async fn a_pool_that_stays_busy_moves_the_agent_to_its_fallback_model_and_sends_
     let switch: Value = serde_json::from_str(&p.sent.try_recv().expect("the switch to the fallback model")).unwrap();
     assert_eq!(switch["method"], "session/set_config_option");
     assert_eq!((switch["params"]["configId"].as_str(), switch["params"]["value"].as_str()), (Some("model"), Some("gemini-4-carbon")));
-    assert!(p.sent.try_recv().is_err(), "the turn waits a moment for the switch to land");
+    assert!(p.sent.try_recv().is_err(), "the turn waits for the harness to take the switch");
 
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": switch["id"], "result": {} }).to_string());
     p.past_the_wait().await;
     assert_eq!(p.answer_sent("done"), first, "the same prompt, now on the fallback model");
     assert!(p.sent.try_recv().is_err());
     assert_eq!(p.failure(), None);
+}
+
+/// A harness that refuses the switch leaves the agent on its own model: the ladder is not started again, so a pool that
+/// stays busy still ends in the held busy failure.
+#[tokio::test(start_paused = true)]
+async fn a_refused_fallback_switch_keeps_the_ladder_and_ends_in_the_busy_failure() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (mut prompts, mut switches) = (0, 0);
+    let mut next = p.sent.try_recv().ok();
+    while let Some(line) = next {
+        let sent: Value = serde_json::from_str(&line).unwrap();
+        if sent["method"] == "session/prompt" {
+            prompts += 1;
+            assert!(prompts <= busy::MAX_ATTEMPTS + 1, "the ladder must not start again");
+            p.answer_line(&line, VERTEX_BUSY);
+        } else {
+            switches += 1;
+            p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": sent["id"], "error": { "code": -32603, "message": "not allowed" } }).to_string());
+        }
+        p.past_the_wait().await;
+        next = p.sent.try_recv().ok();
+    }
+    assert_eq!(prompts, busy::MAX_ATTEMPTS + 1);
+    assert!(switches > 1, "it is asked again at each later busy answer");
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
 }
 
 /// An agent already on the fallback model, or on one with none, keeps waiting on its own: the ladder is not cut short and no

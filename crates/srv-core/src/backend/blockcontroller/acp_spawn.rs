@@ -26,7 +26,7 @@ struct AcpStdoutReader {
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
     /// What the brakes have seen of this process's output.
-    watch: Mutex<Brakes>,
+    watch: Arc<Mutex<Brakes>>,
 }
 
 /// The agent's context size, in tokens, at which its leader is told how much each call now reads. Once per level and process.
