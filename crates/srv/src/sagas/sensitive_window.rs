@@ -19,7 +19,8 @@
 //! sealed with the rest of it. What is kept here can only say no: an operation
 //! runs if this process is still counting for it and its record says it was
 //! approved. So a veto holds from the moment it is given, also when it can't be
-//! written yet.
+//! written yet. Until it is written every window shows it as being recorded, and
+//! nobody else hears of it: if AgentMux stopped first, the request could come back.
 //!
 //! A request that AgentMux asks again after a restart counts down only once a
 //! window of the person's is open ([`open_when_seen`]): no answer lets it go
@@ -397,20 +398,43 @@ fn end_request(request_id: &str, outcome: Status, late: impl FnOnce(&Request) + 
         let id = request_id.to_string();
         let late = request.is_none().then_some(late);
         runtime.spawn(async move {
-            let ended = loop {
-                tokio::time::sleep(END_RETRY).await;
-                match requests::registry().end(&id, outcome, now_ms()) {
-                    End::NotYet(..) => {}
-                    End::Gone => return,
-                    End::Ended(request) => break request,
+            if let (Some(ended), Some(late)) = (end_when_possible(&id, outcome).await, late) {
+                if ended.status == outcome {
+                    late(&ended);
                 }
-            };
-            if let Some(late) = late.filter(|_| ended.status == outcome) {
-                late(&ended);
             }
         });
     }
     request
+}
+
+/// End the request, and call `recorded` only once its end is in its record, now or later: for what nobody may hear before that.
+/// It gets the request as it ended, which may be another way than `outcome`, or `None` when there is no such request any more.
+fn end_then(request_id: &str, outcome: Status, recorded: impl FnOnce(Option<&Request>) + Send + 'static) {
+    let error = match requests::registry().end(request_id, outcome, now_ms()) {
+        End::Ended(request) => return recorded(Some(&request)),
+        End::Gone => return recorded(None),
+        End::NotYet(error, _) => error,
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!(request_id, error = %error, "sensitive request: its end could not be recorded, and it is not tried again outside the runtime");
+        return;
+    };
+    tracing::warn!(request_id, error = %error, "sensitive request: its end could not be recorded; nobody is told until it is");
+    let id = request_id.to_string();
+    runtime.spawn(async move { recorded(end_when_possible(&id, outcome).await.as_ref()) });
+}
+
+/// Try to end the request every [`END_RETRY`] until its end is recorded. `None`: there is no such request any more.
+async fn end_when_possible(request_id: &str, outcome: Status) -> Option<Request> {
+    loop {
+        tokio::time::sleep(END_RETRY).await;
+        match requests::registry().end(request_id, outcome, now_ms()) {
+            End::NotYet(..) => {}
+            End::Gone => return None,
+            End::Ended(request) => return Some(request),
+        }
+    }
 }
 
 fn set_status(request_id: &str, status: &'static str, error: Option<String>) {
@@ -489,29 +513,37 @@ async fn run(state: &AppState, request: Request) -> Result<(), String> {
 }
 
 /// The person vetoes the countdown: `vetoed`, or `too_late` once it has begun
-/// or ended.
+/// or ended. It holds at once. The windows show that it is being recorded, and whoever asked hears of it only when it is.
 pub fn veto(state: &AppState, request_id: &str) -> &'static str {
     let view = {
         let mut map = entries();
         match map.get_mut(request_id) {
             Some(e) if e.view.status == "pending" => {
                 // Decided here, under the lock; the window task only wakes to
-                // find it no longer pending.
+                // find it no longer pending. Not finished before it is recorded, so it isn't forgotten before that either.
                 e.view.status = "vetoed";
-                e.finished_at_ms = Some(now_ms());
                 e.wake.notify_one();
                 e.view.clone()
             }
             _ => return "too_late",
         }
     };
-    let request = end_request(request_id, Status::Vetoed, say_vetoed);
-    if let Some(r) = &request {
-        say_vetoed(r);
-    }
-    cleared(state, request_id, "vetoed");
-    audit(state, &view, "sensitive.veto", true, None, "vetoed", request.as_ref().map(|r| &r.facts));
     tracing::info!(request_id, "sensitive request: vetoed by the person");
+    // Before the write, which can wait for another program that holds the database.
+    retract_toast(state, request_id);
+    state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&view, vec![], REPLAY_EVENTS);
+    let state = state.clone();
+    end_then(request_id, Status::Vetoed, move |request| {
+        if let Some(e) = entries().get_mut(&view.request_id) {
+            e.finished_at_ms = Some(now_ms());
+        }
+        // One that had ended another way: whoever ended it said so.
+        if let Some(r) = request.filter(|r| r.status == Status::Vetoed) {
+            say_vetoed(r);
+        }
+        cleared(&state, &view.request_id, "vetoed");
+        audit(&state, &view, "sensitive.veto", true, None, "vetoed", request.map(|r| &r.facts));
+    });
     "vetoed"
 }
 
@@ -525,7 +557,8 @@ fn say_vetoed(r: &Request) {
 }
 
 /// The person said no, in the app, to what `request_id` asks for: it ends as their veto of it does, whether it is counting
-/// down or still under review. One already under way is left to finish. A no that can't be written now is tried again.
+/// down or still under review. One already under way is left to finish. A no that can't be written now is tried again, and
+/// whoever asked hears of it once it is written.
 pub fn refused_by_person(state: &AppState, request_id: &str) {
     if veto(state, request_id) == "vetoed" {
         return;
@@ -537,17 +570,12 @@ pub fn refused_by_person(state: &AppState, request_id: &str) {
         }
     }
     let state = state.clone();
-    let say = move |r: &Request| {
-        if !matches!(r.status, Status::Vetoed | Status::Asked | Status::Pending) {
-            return;
-        }
+    end_then(request_id, Status::Vetoed, move |request| {
+        let Some(r) = request.filter(|r| r.status == Status::Vetoed) else { return };
         tell_askers(r, &vetoed_note(r));
         let note = format!("{}: {} | requested by {} | vetoed", r.op, r.summary, r.requester_slug);
         state.reactive_handler.log_sensitive_op_audit(Some("operator"), &r.requester_slug, "sensitive.veto", true, None, &r.id, Some(&note), None, None, None, false);
-    };
-    if let Some(r) = end_request(request_id, Status::Vetoed, say.clone()) {
-        say(&r);
-    }
+    });
 }
 
 /// The request was withdrawn (see `Registry::cancel`) while the countdown ran:
@@ -583,10 +611,15 @@ pub fn approve_now(request_id: &str) -> &'static str {
     }
 }
 
-fn cleared(state: &AppState, request_id: &str, outcome: &str) {
+/// Take the countdown's OS notification away.
+fn retract_toast(state: &AppState, request_id: &str) {
     if let Some(router) = crate::backend::notify::router::get(&state.broker) {
         router.resolve_nonblocking(&toast_group(request_id), crate::backend::notify::policy::Family::Shutdown);
     }
+}
+
+fn cleared(state: &AppState, request_id: &str, outcome: &str) {
+    retract_toast(state, request_id);
     let data = SensitiveClearedEvent { request_id: request_id.to_string(), outcome: outcome.to_string() };
     state.broker.publish_event::<crate::backend::mps_events::SensitiveCleared>(&data, vec![], REPLAY_EVENTS);
 }

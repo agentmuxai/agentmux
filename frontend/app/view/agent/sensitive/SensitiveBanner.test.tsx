@@ -14,6 +14,13 @@ vi.mock("@/app/store/mps", () => ({
         return () => handlers.delete(eventType);
     },
 }));
+const reconnected = new Set<() => void>();
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        reconnected.add(refresh);
+        return () => reconnected.delete(refresh);
+    },
+}));
 let resolveHistory: Array<(events: MuxEvent[]) => void> = [];
 const decide = vi.fn();
 const seen = vi.fn();
@@ -168,15 +175,43 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         expect(screen.queryByText(/second thing/), "cleared live, not brought back by the replay").toBeNull();
     });
 
-    it("Don't upgrade asks srv once and hides the banner", async () => {
+    it("Don't upgrade asks srv once, and the row stays in every pane, without buttons, until the veto is recorded", async () => {
         decide.mockResolvedValue({ outcome: "vetoed" });
-        render(() => <SensitiveBanner />);
+        render(() => (
+            <>
+                <SensitiveBanner />
+                <SensitiveBanner />
+            </>
+        ));
         handlers.get("sensitive:pending")!(pending("r1"));
-        const button = screen.getByText("Don't upgrade");
+        const button = screen.getAllByText("Don't upgrade")[0];
         fireEvent.click(button);
         fireEvent.click(button);
         expect(decide).toHaveBeenCalledTimes(1);
         expect(decide.mock.calls[0][1]).toEqual({ request_id: "r1", decision: "veto" });
+        handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed" }));
+        await flush();
+        expect(screen.getAllByText(/Vetoed by you, being recorded\./)).toHaveLength(2);
+        expect(screen.queryAllByRole("button")).toEqual([]);
+        handlers.get("sensitive:cleared")!(cleared("r1"));
+        expect(screen.queryByText(/Parlo asked/)).toBeNull();
+    });
+
+    it("a veto still being recorded outlasts the deadline, makes no sound, and goes when another srv may have taken over", async () => {
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed", deadline_ms: Date.now() - 60_000 }));
+        await afterChimeDelay();
+        expect(screen.queryByText(/being recorded/)).toBeTruthy();
+        expect(tone).not.toHaveBeenCalled();
+        reconnected.forEach((refresh) => refresh());
+        expect(screen.queryByText(/being recorded/)).toBeNull();
+    });
+
+    it("one that srv says is too late to veto goes", async () => {
+        decide.mockResolvedValue({ outcome: "too_late" });
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
         await flush();
         expect(screen.queryByText(/Parlo asked/)).toBeNull();
     });

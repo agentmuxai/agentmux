@@ -3,12 +3,15 @@
 
 /**
  * Sensitive operations counting down (docs/specs/SPEC_SUPER_AGENT_2026_10_25.md §5): srv publishes
- * `sensitive:pending` when the super agent approved one, and `sensitive:cleared` when the person
- * vetoed it or it ran. The events are global, so one subscription serves every pane that shows
- * the banner, and the chime plays once per countdown, not once per pane.
+ * `sensitive:pending` when the super agent approved one, and `sensitive:cleared` when the person's
+ * veto is recorded or it ran. Between a veto and its record srv publishes `sensitive:pending` once
+ * more, with status `vetoed`: every pane stops counting and says so. The events are global, so one
+ * subscription serves every pane that shows the banner, and the chime plays once per countdown, not
+ * once per pane.
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { readMuxEventHistory } from "@/app/store/mps-history";
@@ -42,13 +45,15 @@ export interface SensitiveCountdown {
     deadline_ms: number;
     /** When srv began the countdown; 0 when it did not say. */
     opened_ms: number;
+    /** The person vetoed it, and srv has not recorded that yet: it counts down no more, and stays until srv clears it. */
+    recording: boolean;
 }
 
-/** A countdown still running, from a `sensitive:pending` payload. */
+/** A countdown still running, or vetoed and not recorded yet, from a `sensitive:pending` payload. */
 export function parseCountdown(data: unknown): SensitiveCountdown | null {
     const d = data as Partial<SensitiveView> | null;
     if (!d || typeof d.request_id !== "string" || typeof d.deadline_ms !== "number") return null;
-    if (d.status != null && d.status !== "pending") return null;
+    if (d.status != null && d.status !== "pending" && d.status !== "vetoed") return null;
     return {
         request_id: d.request_id,
         op: typeof d.op === "string" ? d.op : "",
@@ -59,7 +64,13 @@ export function parseCountdown(data: unknown): SensitiveCountdown | null {
         approver: typeof d.approver === "string" ? d.approver : "",
         deadline_ms: d.deadline_ms,
         opened_ms: typeof d.opened_ms === "number" ? d.opened_ms : 0,
+        recording: d.status === "vetoed",
     };
+}
+
+/** Whether `c` is over although no clear came: its deadline passed `grace` ago. One being recorded waits for srv. */
+function isOver(c: SensitiveCountdown, now: number, grace = 0): boolean {
+    return !c.recording && now - c.deadline_ms >= grace;
 }
 
 export function withCountdown(list: SensitiveCountdown[], c: SensitiveCountdown): SensitiveCountdown[] {
@@ -72,7 +83,7 @@ export function withoutCountdown(list: SensitiveCountdown[], requestId: string):
 
 /**
  * What a pane that opens mid-countdown should show, from the persisted `pending` and `cleared`
- * events: every pending one not cleared since and not past its deadline. Several countdowns can
+ * events: every one not cleared since and not past its deadline. Several countdowns can
  * overlap, so this is a set, not the latest event.
  */
 export function replayCountdowns(pending: unknown[], cleared: unknown[], now: number): SensitiveCountdown[] {
@@ -80,7 +91,7 @@ export function replayCountdowns(pending: unknown[], cleared: unknown[], now: nu
     let list: SensitiveCountdown[] = [];
     for (const p of pending) {
         const c = parseCountdown(p);
-        if (c && c.deadline_ms > now && !clearedIds.has(c.request_id)) list = withCountdown(list, c);
+        if (c && !isOver(c, now) && !clearedIds.has(c.request_id)) list = withCountdown(list, c);
     }
     return list;
 }
@@ -93,6 +104,7 @@ export function secondsLeft(c: SensitiveCountdown, now: number): number {
 /** "Parlo asked: install a widget (…). Approved by Y. Starts in 12 s." The words come from srv. */
 export function countdownText(c: SensitiveCountdown, seconds: number): string {
     const who = c.requester || "An agent";
+    if (c.recording) return `${who} asked: ${c.summary}. Vetoed by you, being recorded.`;
     const review = c.approver ? `Approved by ${c.approver}.` : "No super agent reviewed this.";
     return `${who} asked: ${c.summary}. ${review} Starts in ${seconds} s.`;
 }
@@ -114,13 +126,13 @@ function begin(): () => void {
     // chime waits a moment so one cleared right behind it never sounds.
     const unsubPending = onMuxEvent(WpsEvent.SensitivePending, (view) => {
         const c = parseCountdown(view);
-        if (!c || c.deadline_ms <= Date.now() || clearedLive.has(c.request_id)) return;
+        if (!c || isOver(c, Date.now()) || clearedLive.has(c.request_id)) return;
         const known = open().some((x) => x.request_id === c.request_id);
         setOpen((list) => withCountdown(list, c));
-        if (known || Date.now() - c.opened_ms > FRESH_MS) return;
+        if (known || c.recording || Date.now() - c.opened_ms > FRESH_MS) return;
         const t = setTimeout(() => {
             chimes.delete(t);
-            if (open().some((x) => x.request_id === c.request_id)) playShutdownPendingTone();
+            if (open().some((x) => x.request_id === c.request_id && !x.recording)) playShutdownPendingTone();
         }, CHIME_DELAY_MS);
         chimes.add(t);
     });
@@ -130,6 +142,9 @@ function begin(): () => void {
         lastCalled.delete(cleared.request_id);
         setOpen((list) => withoutCountdown(list, cleared.request_id));
     });
+    // Another srv may answer now, one that never clears what the last one was still recording. If it is the same one, its kept
+    // events bring the row back.
+    const unsubReconnect = onReconnectRefresh(() => setOpen((list) => list.filter((c) => !c.recording)));
     void Promise.all([
         readMuxEventHistory(WpsEvent.SensitivePending, "", REPLAY_EVENTS).catch(() => []),
         readMuxEventHistory(WpsEvent.SensitiveCleared, "", REPLAY_EVENTS).catch(() => []),
@@ -142,18 +157,19 @@ function begin(): () => void {
     const timer = setInterval(() => {
         const now = Date.now();
         for (const c of open()) {
-            if (c.deadline_ms - now <= LAST_CALL_MS && c.deadline_ms > now && !lastCalled.has(c.request_id)) {
+            if (!c.recording && c.deadline_ms - now <= LAST_CALL_MS && c.deadline_ms > now && !lastCalled.has(c.request_id)) {
                 lastCalled.add(c.request_id);
                 playShutdownPendingTone();
             }
         }
-        setOpen((list) => (list.some((c) => now - c.deadline_ms > STALE_MS) ? list.filter((c) => now - c.deadline_ms <= STALE_MS) : list));
+        setOpen((list) => (list.some((c) => isOver(c, now, STALE_MS)) ? list.filter((c) => !isOver(c, now, STALE_MS)) : list));
         for (const [id, at] of clearedLive) if (now - at > KEEP_CLEARED_MS) clearedLive.delete(id);
         for (const id of lastCalled) if (!open().some((c) => c.request_id === id)) lastCalled.delete(id);
     }, 250);
     return () => {
         unsubPending();
         unsubCleared();
+        unsubReconnect();
         clearInterval(timer);
         chimes.forEach(clearTimeout);
         disposed = true;
@@ -181,7 +197,7 @@ export function useSensitiveCountdowns(): { open: Accessor<SensitiveCountdown[]>
     };
 }
 
-/** Forget a countdown the person just decided (or that srv says is too late). */
+/** Forget a countdown that srv says is too late to decide. */
 export function dropCountdown(requestId: string): void {
     setOpen((list) => withoutCountdown(list, requestId));
 }

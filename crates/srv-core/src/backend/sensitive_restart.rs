@@ -200,7 +200,7 @@ fn audit(r: &Request) {
     let label = sensitive_ops::spec(&r.op).map_or("an unknown operation", |s| s.label);
     let (action, outcome) = match r.status {
         Status::Done => ("sensitive.ended", "done: AgentMux is that version now"),
-        s if s.is_open() => ("sensitive.asked_again", "asked again: AgentMux restarted before it was decided"),
+        s if s.is_open() => ("sensitive.asked_again", "asked again: AgentMux restarted first"),
         _ => ("sensitive.ended", r.deny_reason.as_str()),
     };
     let note = format!("{label} | requested by {} | {outcome}", r.requester_slug);
@@ -265,8 +265,8 @@ fn line(u: &Untold) -> String {
         Status::Failed => "was under way when AgentMux stopped, and AgentMux is not that version now. It may have happened and been undone since. Check before you ask again.",
         // The record can't be asked whether it was started, so the note doesn't say that it wasn't.
         _ if u.why == UNREADABLE => "ended: its stored record could not be read. Check that it didn't happen before you ask again.",
-        _ if u.why == NO_KEY => "ended and was not done: AgentMux could not open its record before it was decided. Ask again if you still need it.",
-        _ => "ended and was not done: AgentMux restarted before it was decided. Ask again if you still need it.",
+        _ if u.why == NO_KEY => "ended and was not done: AgentMux could not open its record. Ask again if you still need it.",
+        _ => "ended and was not done: AgentMux restarted first. Ask again if you still need it.",
     };
     format!("Your request to {what}{about} {how}")
 }
@@ -291,6 +291,8 @@ mod tests {
         let text = note_text(&[owed(id, "widget_install", Status::Expired, RESTARTED, &["u"]), owed(id, "disk_cleanup", Status::Unknown, "", &["u"])]);
         assert!(text.starts_with(&format!("[AgentMux] Your request to install a widget (request {id}, asked on Dec 3 at 2:22 PM) ended and was not done")), "{text}");
         assert!(text.contains("can't say whether it happened"), "{text}");
+        // The super agent may have approved it already, so the note doesn't say that nobody had decided.
+        assert!(line(&owed(id, "resume_agent_browsing", Status::Expired, RESTARTED, &[])).ends_with("ended and was not done: AgentMux restarted first. Ask again if you still need it."));
         assert!(line(&owed(id, "upgrade", Status::Expired, UNREADABLE, &[])).contains("could not be read"));
         assert!(line(&owed(id, "upgrade", Status::Expired, NO_KEY, &[])).contains("was not done: AgentMux could not open"));
     }

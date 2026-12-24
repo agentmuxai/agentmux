@@ -75,6 +75,44 @@ async fn a_veto_in_the_window_stops_it_and_runs_nothing() {
     assert_eq!(ran.load(Ordering::SeqCst), 0, "a vetoed operation never runs");
 }
 
+/// The kept events named `name` about the request `id`, as a window that opens now gets them.
+fn events(state: &AppState, name: &str, id: &str) -> Vec<serde_json::Value> {
+    state.broker.read_event_history(name, "", 64).into_iter().filter_map(|e| e.data).filter(|d| d["request_id"] == id).collect()
+}
+
+/// How many notes AgentMux sent the agent `uid`.
+fn heard(uid: &str) -> usize {
+    let log = crate::backend::reactive::get_global_handler().get_audit_log(10_000);
+    log.iter().filter(|e| e.target_agent == uid && e.outcome.as_deref() == Some("system_note")).count()
+}
+
+/// If AgentMux stopped before the veto was recorded, the request could come back: until then nobody is told that it is over.
+#[tokio::test]
+async fn nobody_hears_of_a_veto_before_it_is_recorded_and_the_windows_show_it_at_once() {
+    let state = test_state();
+    let ran = Arc::new(AtomicUsize::new(0));
+    register_runner("job_template_install", counting_runner(&ran, Ok(())));
+    let uid = format!("u-{}", uuid::Uuid::new_v4().simple());
+    crate::backend::reactive::get_global_handler().register_agent_full(&uid, &format!("blk-{uid}"), None, 0, None, Some(&uid), "test.veto").unwrap();
+    let reg = requests::registry();
+    let id = reg.request(&uid, "asker", "job_template_install", &facts(&[("template", &uid), ("publisher", "p")]), "", now_ms()).unwrap().id;
+    reg.approve(&id, "super", now_ms()).unwrap();
+    open(&state, &id, Duration::from_secs(60)).unwrap();
+    reg.fail_next(&id, &[], &[true]);
+
+    assert_eq!(veto(&state, &id), "vetoed");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Pending, "it could not be written");
+    assert_eq!(events(&state, EVENT_SENSITIVE_PENDING, &id).last().expect("an event")["status"], "vetoed", "no window goes on counting");
+    assert!(events(&state, EVENT_SENSITIVE_CLEARED, &id).is_empty(), "and none is told that it is over");
+    assert_eq!(heard(&uid), 0, "nor is the agent");
+    assert!(state.reactive_handler.get_audit_log(200).iter().all(|e| e.request_id != id));
+
+    assert_eq!(ended(&id).await, Status::Vetoed);
+    assert_eq!((heard(&uid), events(&state, EVENT_SENSITIVE_CLEARED, &id).len()), (1, 1), "now they are, once");
+    assert_eq!(audit_row_for(&state, &id).source_agent.as_deref(), Some("operator"));
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+}
+
 /// A row of `state.reactive_handler`'s audit log for `request_id`, if the countdown's run wrote one.
 fn audit_row_for(state: &AppState, request_id: &str) -> crate::backend::reactive::types::AuditLogEntry {
     state.reactive_handler.get_audit_log(200).into_iter().find(|e| e.request_id == request_id).expect("an audit row for the run")
@@ -273,6 +311,7 @@ async fn a_refusal_that_can_not_be_written_is_tried_again() {
         let id = reg.request("u-asker", "asker", "tower_pair", &facts(&[("device", &device)]), "", now_ms()).unwrap().id;
         reg.fail_next(&id, readings, changes);
         refused_by_person(&state, &id);
+        assert!(state.reactive_handler.get_audit_log(200).iter().all(|e| e.request_id != id), "nothing is said before it is written: {readings:?} {changes:?}");
         assert_eq!(ended(&id).await, Status::Vetoed, "{readings:?} {changes:?}");
         let row = audit_row_for(&state, &id);
         assert_eq!(row.source_agent.as_deref(), Some("operator"), "{readings:?} {changes:?}");

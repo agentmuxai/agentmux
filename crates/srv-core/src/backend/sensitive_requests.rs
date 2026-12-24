@@ -70,12 +70,12 @@ const REMEMBERED: usize = 10_000;
 pub const PERSON: &str = "@person";
 
 /// Why a request ended without an answer, as `deny_reason` says it: AgentMux's own words.
-pub const RESTARTED: &str = "AgentMux restarted before it was decided";
+pub const RESTARTED: &str = "AgentMux restarted first";
 pub const CUT_OFF: &str = "AgentMux stopped while it was under way, and can't say whether it happened";
 pub const OTHER_VERSION: &str = "AgentMux started again, and it is not that version";
 pub const UNREADABLE: &str = "its stored record could not be read";
 /// The same while there is no key to open it with: nothing is known to be wrong with the record.
-pub const NO_KEY: &str = "AgentMux could not open its record before it was decided";
+pub const NO_KEY: &str = "AgentMux could not open its record";
 /// Its record can't be read while AgentMux is doing it, or has just done it.
 pub const LOST_UNDER_WAY: &str = "it was under way, and its record can't be read; check before you ask again";
 

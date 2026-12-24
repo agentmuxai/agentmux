@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/domain-store", () => ({ onReconnectRefresh: () => () => {} }));
 vi.mock("@/app/store/mps-history", () => ({ readMuxEventHistory: () => Promise.resolve([]) }));
 vi.mock("@/app/notification/sound/sound-service", () => ({ playShutdownPendingTone: () => true }));
 import {
@@ -31,6 +32,7 @@ const view = (over: Record<string, unknown> = {}) => ({
 describe("sensitive countdowns", () => {
     it("reads a pending view and nothing else", () => {
         expect(parseCountdown(view())?.summary).toBe("install a widget (widget acme.clock)");
+        expect(parseCountdown(view())?.recording).toBe(false);
         expect(parseCountdown(view({ status: "proceeding" }))).toBeNull();
         expect(parseCountdown({ request_id: "r1" })).toBeNull();
         expect(parseCountdown(null)).toBeNull();
@@ -61,6 +63,14 @@ describe("sensitive countdowns", () => {
         expect(ids(replayCountdowns([a, b], [{ request_id: "b", outcome: "vetoed" }], 50_000))).toEqual(["a"]);
         expect(ids(replayCountdowns([a], [{ request_id: "other", outcome: "done" }], 50_000))).toEqual(["a"]);
         expect(replayCountdowns([a], [], 100_000)).toEqual([]);
+    });
+
+    it("a vetoed one says that it is being recorded, and a replay shows it past its deadline until it is cleared", () => {
+        const vetoed = view({ status: "vetoed" });
+        expect(countdownText(parseCountdown(vetoed)!, 12)).toBe("Parlo asked: install a widget (widget acme.clock). Vetoed by you, being recorded.");
+        const shown = replayCountdowns([view(), vetoed], [], 500_000);
+        expect(shown.map((c) => [c.request_id, c.recording])).toEqual([["r1", true]]);
+        expect(replayCountdowns([view(), vetoed], [{ request_id: "r1", outcome: "vetoed" }], 80_000)).toEqual([]);
     });
 
     it("counts whole seconds and never below zero", () => {
