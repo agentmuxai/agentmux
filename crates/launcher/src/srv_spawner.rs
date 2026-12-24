@@ -812,6 +812,8 @@ async fn closed_before_ready(
 /// a migration that could not run, or another server already holding this channel's data folder. Other
 /// errors are the caller's to log, as before. Kept here so Windows and Unix say the same words.
 pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
+    // Whatever the failure, words for it or not, the start window must not stay up over what is asked next.
+    crate::install_gate::dismiss_start_window();
     if let Some((title, body)) = spawn_failure_words(e, data_dir) {
         crate::install_gate::show_start_failure(title, &body);
     }

@@ -119,11 +119,16 @@ pub(crate) fn refuse_missing_program(real_exe: &Path, exe_dir: &Path, runtime_di
 /// A start that failed, said where a desktop launch can see it. The macOS and Linux start window is taken down first, or
 /// it covers the box (the Windows box takes its own down).
 pub(crate) fn show_start_failure(title: &str, body: &str) {
+    dismiss_start_window();
+    show_repair_notice(title, body);
+}
+
+/// Take the macOS and Linux start window down: after a failed start nothing else will, while a box is up.
+pub(crate) fn dismiss_start_window() {
     #[cfg(not(target_os = "windows"))]
     if let Some(ready) = std::env::var_os("AGENTMUX_SPLASH_READY_FILE") {
         let _ = std::fs::write(ready, b"");
     }
-    show_repair_notice(title, body);
 }
 
 /// Show the repair notice where a desktop launch can see it: a native dialog (Windows MessageBoxW, macOS
