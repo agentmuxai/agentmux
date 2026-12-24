@@ -76,6 +76,31 @@ pub fn codex_account_id(dir: &str) -> Option<String> {
     codex_account_id_of(&serde_json::from_str(&raw).ok()?)
 }
 
+/// The workspace alone, kept beside `auth.json` for while that file is sealed away between runs (`signin_seal`) or signed
+/// out. An id, not a secret.
+const WORKSPACE_FILE: &str = "auth.json.workspace";
+
+/// [`codex_account_id`], or while there is no `auth.json` the workspace it last named.
+pub fn codex_workspace(dir: &str) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    if Path::new(dir).join("auth.json").exists() {
+        return codex_account_id(dir);
+    }
+    let kept = std::fs::read_to_string(Path::new(dir).join(WORKSPACE_FILE)).ok()?;
+    Some(kept.trim()).filter(|w| !w.is_empty()).map(str::to_string)
+}
+
+/// Keep beside `auth.json` the workspace the sign-in text `auth` names, or none when it names none.
+pub(crate) fn keep_codex_workspace(dir: &Path, auth: &str) {
+    let file = dir.join(WORKSPACE_FILE);
+    let _ = match serde_json::from_str::<Value>(auth).ok().and_then(|a| codex_account_id_of(&a)) {
+        Some(workspace) => std::fs::write(&file, workspace),
+        None => std::fs::remove_file(&file),
+    };
+}
+
 fn codex_account_id_of(auth: &Value) -> Option<String> {
     if let Some(id) = auth.get("tokens").and_then(|t| text(t, "account_id")) {
         return Some(id.to_string());

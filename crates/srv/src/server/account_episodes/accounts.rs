@@ -213,17 +213,9 @@ pub(super) fn pick<'a>(
             .min_by_key(|a| (!signed_in(&a.status), a.created_at, a.id.clone()))
             .ok_or_else(|| SwitchError::new(SwitchRefusal::NoQuota, format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account has quota now; the accounts are: {}", list(false))));
     }
-    // Sign-ins of one provider account share the id and its quota: the one that can run wins, then the
-    // one `merge` keeps (the newest), so a switch never lands on the copy that is about to go.
-    if let Some(a) = accounts
-        .iter()
-        .filter(|a| stable_account_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
-        .min_by_key(|a| serves_best(a, &blocked))
-    {
-        return Ok(a);
-    }
     // A machine on a build before the workspace ids names a Codex account by its email alone: that names one of these only
     // while one workspace holds the email.
+    // Asked first: a login that never ran since has that id itself, and must not be taken for the only one.
     let older: Vec<&IdentityAccount> = accounts
         .iter()
         .filter(|a| provider == "codex" && email_form_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
@@ -236,6 +228,15 @@ pub(super) fn pick<'a>(
                 format!("AMBIGUOUS_ACCOUNT: {wanted} names an email that {} codex sign-ins of several workspaces hold; name one: {}", older.len(), list(false)),
             )),
         };
+    }
+    // Sign-ins of one provider account share the id and its quota: the one that can run wins, then the
+    // one `merge` keeps (the newest), so a switch never lands on the copy that is about to go.
+    if let Some(a) = accounts
+        .iter()
+        .filter(|a| stable_account_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
+        .min_by_key(|a| serves_best(a, &blocked))
+    {
+        return Ok(a);
     }
     // A bare email names the one account of it that has quota, even when several sign-ins share it.
     let same_email: Vec<&IdentityAccount> = accounts.iter().filter(|a| !email_of(a).is_empty() && email_of(a).eq_ignore_ascii_case(wanted)).collect();

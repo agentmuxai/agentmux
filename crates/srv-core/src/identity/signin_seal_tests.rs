@@ -244,3 +244,14 @@ fn an_empty_or_unreadable_file_keeps_the_sealed_record_and_the_row() {
     assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some(), "an empty file is not a sign-out");
     assert_eq!(store.signin_materialized_list().unwrap().len(), 1, "the row is kept for the next pass");
 }
+
+#[test]
+fn a_released_codex_sign_in_still_says_which_workspace_it_is_for() {
+    let store = store();
+    let dir = dir_with_auth(r#"{"tokens":{"account_id":"ws-one"}}"#);
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release(&store, "codex", "acct-1", dir.path()).unwrap();
+    assert!(!dir.path().join("auth.json").exists());
+    let workspace = crate::identity::account_identity_files::codex_workspace(dir.path().to_str().unwrap());
+    assert_eq!(workspace.as_deref(), Some("ws-one"));
+}

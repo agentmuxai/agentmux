@@ -134,6 +134,15 @@ fn the_account_env_takes_the_last_assignment_and_expands_references_as_dotenv_do
 }
 
 #[test]
+fn a_reference_reads_the_file_before_the_inherited_environment() {
+    let launch = |name: &str| (name == "MINE").then(|| "launch".to_string());
+    let inherited = |name: &str| Some(format!("inherited-{name}"));
+    let pairs = [("BASE", "file"), ("MINE", "file"), ("REF", "${BASE}-${MINE}-${ELSE}")].map(|(k, v)| (k.to_string(), v.to_string()));
+    let got = resolve_dotenv(pairs.to_vec(), &launch, &inherited);
+    assert_eq!(got[2].1, "file-launch-inherited-ELSE");
+}
+
+#[test]
 fn a_moved_home_that_holds_copies_of_the_sign_in_has_them_taken_out_once() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");

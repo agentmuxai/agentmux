@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use crate::backend::storage::identities::{IdentityAccount, SecretRef};
 
 use super::account_email::{email_from_oauth_dir, identity_key_from_oauth_dir};
-use super::account_identity_files::codex_account_id;
+use super::account_identity_files::codex_workspace;
 
 /// `<provider>:<16 hex>` for `a`, or `None` when it has neither a provider
 /// identity nor an email (an API key, say). The provider is the canonical one,
@@ -39,7 +39,7 @@ pub fn stable_account_id(a: &IdentityAccount) -> Option<String> {
         if let Some(key) = identity_key_from_oauth_dir(&a.provider, dir) {
             return Some(format!("{provider}:{key}"));
         }
-        if let Some(workspace) = (provider == "codex").then(|| codex_account_id(dir)).flatten() {
+        if let Some(workspace) = (provider == "codex").then(|| codex_workspace(dir)).flatten() {
             let email = email_from_oauth_dir(&provider, dir).or_else(|| recorded_email(a)).unwrap_or_default();
             let digest = Sha256::digest(format!("codex\0workspace\0{workspace}\0{}", email.trim().to_lowercase()).as_bytes());
             return Some(format!("{provider}:{}", &hex::encode(digest)[..16]));

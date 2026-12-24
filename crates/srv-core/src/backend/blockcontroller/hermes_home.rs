@@ -229,23 +229,21 @@ fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
 /// those the agent's launch has not set itself. A value is held by the process only; no file of the account's is copied.
 fn account_env(shared: &Path, env: &mut HashMap<String, String>) {
     let Ok(text) = std::fs::read_to_string(shared.join(".env")) else { return };
-    // What a reference reads outside the file: the launch's own, then what the child inherits of this process's.
-    let outer = |name: &str| {
-        let inherited = || (!crate::backend::pane_env::should_strip(name)).then(|| std::env::var(name).ok()).flatten();
-        env.get(name).cloned().or_else(inherited)
-    };
-    let values = resolve_dotenv(parse_dotenv(&text), &outer);
+    let launch = |name: &str| env.get(name).cloned();
+    // What the child inherits of this process's environment.
+    let inherited = |name: &str| (!crate::backend::pane_env::should_strip(name)).then(|| std::env::var(name).ok()).flatten();
+    let values = resolve_dotenv(parse_dotenv(&text), &launch, &inherited);
     for (key, value) in values {
         env.entry(key).or_insert(value);
     }
 }
 
-/// The pairs of [`parse_dotenv`] as python-dotenv resolves them: the last assignment of a key is its value, and a reference in
-/// it reads `outer` first, then what the file assigned above.
-fn resolve_dotenv(pairs: Vec<(String, String)>, outer: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+/// The pairs of [`parse_dotenv`]: the last assignment of a key is its value, and a reference in it reads what the child
+/// will have under that name: the `launch`'s own, else what the file assigned above, else what is `inherited`.
+fn resolve_dotenv(pairs: Vec<(String, String)>, launch: &dyn Fn(&str) -> Option<String>, inherited: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for (key, raw) in pairs {
-        let value = expand(&raw, &|name| outer(name).or_else(|| out.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())));
+        let value = expand(&raw, &|name| launch(name).or_else(|| out.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())).or_else(|| inherited(name)));
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = value,
             None => out.push((key, value)),

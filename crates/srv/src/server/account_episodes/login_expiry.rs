@@ -25,7 +25,7 @@ use crate::backend::agent_state::AgentState;
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::obj::Block;
 use crate::backend::storage::identities::IdentityAccount;
-use crate::identity::stable_account::stable_account_id;
+use crate::identity::stable_account::{email_form_id, stable_account_id};
 use crate::server::app_api::agent_spawn::{account_blocks, account_label_in};
 use crate::server::AppState;
 
@@ -83,9 +83,13 @@ pub(super) fn choose<'a>(
     };
     let oldest = |a: &&IdentityAccount| (a.created_at, a.id.clone());
     let same_account = stable_account_id(from);
+    // A Codex login signed out before its workspace was kept is known by its email alone: the same person's logins come
+    // before anyone else's.
+    let same_person = (provider == "codex").then(|| email_form_id(from)).flatten();
     same_account
         .as_ref()
         .and_then(|sid| accounts.iter().filter(usable).filter(|a| stable_account_id(a).as_ref() == Some(sid)).min_by_key(oldest))
+        .or_else(|| same_person.as_ref().and_then(|id| accounts.iter().filter(usable).filter(|a| email_form_id(a).as_ref() == Some(id)).min_by_key(oldest)))
         .or_else(|| accounts.iter().filter(usable).min_by_key(oldest))
 }
 

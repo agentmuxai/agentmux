@@ -436,7 +436,11 @@ pub fn confirmation_error(project: &str) -> Option<String> {
         let settings = config.get_settings();
         confirmed_for(|key| settings.extra.get(key), project)
     });
-    (!confirmed).then(|| ReserveError::OwnerConfirmationRequired.to_string())
+    (!confirmed).then(|| unconfirmed(project))
+}
+
+fn unconfirmed(project: &str) -> String {
+    format!("{} (the project is {project})", ReserveError::OwnerConfirmationRequired)
 }
 
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
@@ -460,7 +464,7 @@ pub fn reserve_prompt(
         .filter(|cap| cap.is_finite() && *cap >= 0.0)
         .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
     if !confirmed_for(|key| settings.extra.get(key), project) {
-        return Err(ReserveError::OwnerConfirmationRequired.to_string());
+        return Err(unconfirmed(project));
     }
     let table = PriceTable::google_vertex_global();
     let estimate = preflight_estimate(

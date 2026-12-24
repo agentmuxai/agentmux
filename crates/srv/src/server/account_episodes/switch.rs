@@ -257,12 +257,20 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         }
     }
     if super::failover::is_actor(actor) && result.restarted > 0 {
-        super::failover::notify(state, def_id, &label, blocks, expired, &interrupted);
-        super::login_expiry::resume(&interrupted, &label, expired);
+        let (moved, cut_off) = restarted_only(blocks, interrupted, &restarted_ok);
+        super::failover::notify(state, def_id, &label, &moved, expired, &cut_off);
+        super::login_expiry::resume(&cut_off, &label, expired);
     }
     tracing::info!(agent = %actor, def_id = %def_id, restarted = result.restarted, failed = result.failed.len(), "agent.account.switch: switched an agent's account");
     super::refresh_soon();
     result
+}
+
+/// Of `blocks` and the `interrupted` ones among them, those in `restarted`. A pane that didn't restart still runs the
+/// old process on the account that is out: it is neither told it moved nor given a turn there.
+pub(super) fn restarted_only(blocks: &[Block], interrupted: Vec<String>, restarted: &[&str]) -> (Vec<Block>, Vec<String>) {
+    let did = |id: &str| restarted.contains(&id);
+    (blocks.iter().filter(|b| did(&b.oid)).cloned().collect(), interrupted.into_iter().filter(|id| did(id)).collect())
 }
 
 /// Tell the panes of `signed_out` (whose last turn failed on the login the move left) that they are signed in, now

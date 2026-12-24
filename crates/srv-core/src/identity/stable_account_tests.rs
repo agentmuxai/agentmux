@@ -98,3 +98,16 @@ fn two_codex_workspaces_of_one_email_are_two_accounts() {
     // What an older build sends for either of them: the email alone.
     assert_eq!(email_form_id(&of(&one, "me@example.com")), email_form_id(&of(&two, "me@example.com")));
 }
+
+#[test]
+fn a_sealed_codex_sign_in_keeps_the_id_it_had_while_running() {
+    let auth = json!({ "tokens": { "account_id": "ws-one" } }).to_string();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("auth.json"), &auth).unwrap();
+    let a = account("x", "codex", dir.path(), "me@example.com");
+    let running = stable_account_id(&a);
+    crate::identity::account_identity_files::keep_codex_workspace(dir.path(), &auth);
+    std::fs::remove_file(dir.path().join("auth.json")).unwrap();
+    std::fs::write(dir.path().join("auth.json.sealed"), "{\"sealed\":true}").unwrap();
+    assert_eq!(stable_account_id(&a), running);
+}

@@ -1330,6 +1330,20 @@ async fn an_older_builds_codex_id_names_an_account_only_while_one_workspace_hold
     assert_eq!(one.id, "older-a");
     let refused = accounts::pick(&state, &both, &sent, &[], "codex").expect_err("two workspaces hold it");
     assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
+    // A login with no workspace recorded has the email id itself; with another of that email it is no answer either.
+    let mut unrun = account("older-c", "codex", "valid");
+    unrun.context = json!({ "email": "me@example.com" });
+    let refused = accounts::pick(&state, &[both[0].clone(), unrun], &sent, &[], "codex").expect_err("still two");
+    assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
+}
+
+/// A pane whose restart failed still runs on the account that is out: it is neither told it moved nor given a turn.
+#[test]
+fn only_the_panes_that_restarted_are_told_they_moved_and_carry_on() {
+    let block = |id: &str| Block { oid: id.to_string(), ..Default::default() };
+    let (moved, cut_off) = switch::restarted_only(&[block("ok"), block("refused")], vec!["ok".to_string(), "refused".to_string()], &["ok"]);
+    assert_eq!(moved.iter().map(|b| b.oid.as_str()).collect::<Vec<_>>(), ["ok"]);
+    assert_eq!(cut_off, ["ok"]);
 }
 
 /// Adding an Antigravity account is not asking to move the agents on the computer's own sign-in onto it.

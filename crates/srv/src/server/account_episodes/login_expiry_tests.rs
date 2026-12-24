@@ -251,3 +251,25 @@ fn turns_to_carry_on_are_spaced() {
     assert_eq!(waits, [std::time::Duration::ZERO, step, step * 2]);
     assert_eq!(login_expiry::resume_delay(&mut next, now + step * 9), std::time::Duration::ZERO);
 }
+
+/// A Codex login signed out before its workspace was kept has only its email: that person's other login comes before
+/// an older one of someone else.
+#[test]
+fn a_signed_out_codex_login_goes_to_the_same_persons_login_first() {
+    let codex = |id: &str, status: &str, email: &str| {
+        let mut a = mail(id, status, email);
+        a.provider = "codex".to_string();
+        a
+    };
+    let from = codex("cx-gone", "expired", "me@x.com");
+    let mut other = codex("cx-other", "valid", "you@x.com");
+    other.created_at = 1;
+    let mut same = codex("cx-same", "valid", "me@x.com");
+    same.created_at = 9;
+    let dir = std::env::temp_dir().join(format!("am-episodes-tests-{}", std::process::id())).join("cx-same-ws");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("auth.json"), json!({ "tokens": { "account_id": "ws-a" } }).to_string()).unwrap();
+    same.secret_ref = SecretRef::OAuthConfigDir { dir: dir.to_string_lossy().into_owned() };
+    let all = [from.clone(), other, same];
+    assert_eq!(login_expiry::choose(&all, &HashMap::new(), &|_| false, &from).map(|a| a.id.as_str()), Some("cx-same"));
+}
