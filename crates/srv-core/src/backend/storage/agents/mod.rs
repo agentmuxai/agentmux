@@ -255,6 +255,12 @@ pub fn default_agent_working_dir(agent_name: &str) -> String {
     format!("~/.agentmux/agents/{}", agentmux_common::slug::path_slug(agent_name))
 }
 
+/// Whether an agent's stored working folder is that fallback: none stored, or a name's fallback written out, as a rename
+/// does. Every launch under the name uses such a folder, unlike one the person chose or a launch allocated.
+pub fn is_default_agent_working_dir(stored: &str) -> bool {
+    stored.is_empty() || stored.strip_prefix("~/.agentmux/agents/").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '\\']))
+}
+
 /// Derive a filesystem-safe slug from a display name
 /// (`agentmux_common::slug::definition_slug`).
 pub fn derive_slug(name: &str) -> String {

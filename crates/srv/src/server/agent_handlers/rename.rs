@@ -167,7 +167,7 @@ fn show_new_name(mstore: &Store, event_bus: &crate::backend::eventbus::EventBus,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::storage::agents::{default_agent_working_dir, test_agent_def};
+    use crate::backend::storage::agents::{default_agent_working_dir, is_default_agent_working_dir, test_agent_def};
     use crate::server::tests::test_state;
 
     #[tokio::test]
@@ -179,6 +179,9 @@ mod tests {
         let (updated, _) = rename_title(&state, "rename-folder", "Pulp", false).await.unwrap();
 
         assert_eq!(updated.working_directory, default_agent_working_dir("Winny"));
+        // Stored, it is still the folder every launch under the name shares; one the person chose is not.
+        assert!(is_default_agent_working_dir(&updated.working_directory));
+        assert!(!is_default_agent_working_dir("~/.agentmux/agents/winny/repo") && !is_default_agent_working_dir("/home/u/winny"));
         let stored = state.mstore.agent_def_list().unwrap().into_iter().find(|a| a.id == "rename-folder").unwrap();
         assert_eq!(stored.working_directory, default_agent_working_dir("Winny"));
     }
