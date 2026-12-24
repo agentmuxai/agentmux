@@ -477,3 +477,17 @@ describe("the history of changes refused for their date", () => {
         ]);
     });
 });
+
+describe("a computer removed here that is let back in elsewhere", () => {
+    it("is said with Remove beside it, and is a line of the history", () => {
+        const let_back = [{ id: "3fa91c27d0aa", machine: "studio-pc", by: "maple-laptop" }];
+        const history = [{ kind: "letBack", machine: "studio-pc", by: "maple-laptop", at: Date.now() - 5 * 60_000 }];
+        setVaults([{ ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false, let_back, history } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="let_back"]')?.textContent).toBe("studio-pc (3fa91c27) was let back in on maple-laptop, after you removed it here.");
+        expect(Array.from(document.querySelectorAll("button")).map((b) => b.textContent)).toContain("Remove studio-pc (3fa91c27)");
+        expect(Array.from(document.querySelectorAll(".vault-machine-history li")).map((li) => li.textContent)).toEqual([
+            "studio-pc was let back in on maple-laptop, after you removed it here, 5 min ago",
+        ]);
+    });
+});

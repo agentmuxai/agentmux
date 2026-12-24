@@ -1287,6 +1287,34 @@ fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settl
 }
 
 #[test]
+fn a_removed_machine_that_another_lets_back_in_is_said_with_the_history_of_it() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    let key = seal::test_key();
+    // a and b each remove c, neither having heard of the other's removal, and a lets c back in on top of its own.
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &c.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 3).unwrap();
+    a.step(false, |ctx| {
+        let member = ctx.chains[&collection].subject_of(&c.id).unwrap().clone();
+        ops::change(ctx, &collection, Change::Add { member }).map(drop)
+    })
+    .unwrap();
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    b.pass(NOW + 4);
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let said = listed(&b, &on_b).let_back.unwrap_or_default();
+    assert_eq!(said.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), [c.id.as_str()]);
+    assert!(listed(&a, WORK).let_back.is_none(), "a's own removal was not passed over");
+    let noted = |m: &Machine, vault: &str| listed(m, vault).history.unwrap_or_default().iter().filter(|l| l.kind == "letBack").count();
+    assert_eq!(noted(&b, &on_b), 1);
+
+    // Removed again from there: the line goes, the history of it stays.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 5).unwrap();
+    assert!(listed(&b, &on_b).let_back.is_none());
+    assert_eq!(noted(&b, &on_b), 1);
+}
+
+#[test]
 fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer() {
     let (a, b, c, collection, on_b, on_c) = three_in_work();
     let key = seal::test_key();

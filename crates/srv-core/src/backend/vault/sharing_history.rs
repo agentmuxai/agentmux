@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::sharing::{self, clean_label};
 use super::sync_capture;
-use crate::backend::user_sync::members::{Change, Kind};
+use crate::backend::user_sync::members::{Chain, Change, Kind};
 use crate::backend::user_sync::status::{self, Block, Line};
 use crate::backend::user_sync::{chain_store, log, reseal};
 
@@ -95,6 +95,41 @@ pub struct ForkLine {
     pub count: u32,
 }
 
+/// A machine this machine removed that is in the Vault again: another had removed it too and let it in without this removal.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct LetBackLine {
+    // The install id of the machine that is back, which the person can remove again.
+    pub id: String,
+    // What it calls itself.
+    pub machine: String,
+    // The machine that let it in, by name.
+    pub by: String,
+}
+
+/// The machines this machine (`me`) removed from the Vault `collection` that are listed again ([`Verdict::passed`]), for
+/// as long as they are.
+///
+/// [`Verdict::passed`]: crate::backend::user_sync::resolve::Verdict::passed
+pub fn let_back_lines(conn: &Connection, collection: &str, me: &str) -> Vec<LetBackLine> {
+    let Ok(Some(chain)) = chain_store::load(conn, collection) else { return Vec::new() };
+    let name = |id: &str| name_in(&chain, id);
+    chain.verdict(collection, me).passed.iter().map(|(id, by)| LetBackLine { id: id.clone(), machine: name(id), by: name(by) }).collect()
+}
+
+/// What `chain` calls the machine `id`; its id's first characters when it says nothing of it.
+fn name_in(chain: &Chain, id: &str) -> String {
+    chain.subject_of(id).map(|m| clean_label(&m.sealed_label)).unwrap_or_else(|| id.chars().take(8).collect())
+}
+
+/// Notes each of [`let_back_lines`] for the history, which keeps it after the line is gone.
+pub fn note_let_back(conn: &Connection, chain: &Chain, collection: &str, me: &str, now_ms: i64) -> rusqlite::Result<()> {
+    for (machine, by) in chain.verdict(collection, me).passed {
+        sharing::note_let_back(conn, collection, &machine, &by, now_ms)?;
+    }
+    Ok(())
+}
+
 /// The machines that sent records that were refused, named from `names` (the machines the Vault lists, by id).
 pub fn fork_lines(conn: &Connection, collection: &str, names: &[(String, String)]) -> Vec<ForkLine> {
     name_forks(log::fork_counts(conn, collection).unwrap_or_default(), names)
@@ -145,6 +180,9 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
     for (machine, at) in sharing::kept_lines(conn, collection).unwrap_or_default() {
         let name = names.get(&machine).cloned().unwrap_or_else(|| machine.chars().take(8).collect());
         out.push(HistoryLine { kind: "kept".into(), machine: name, by: String::new(), at });
+    }
+    for (machine, by, at) in sharing::let_back_noted(conn, collection).unwrap_or_default() {
+        out.push(HistoryLine { kind: "letBack".into(), machine: name_in(&chain, &machine), by: name_in(&chain, &by), at });
     }
     out
 }

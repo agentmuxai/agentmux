@@ -76,6 +76,15 @@ pub(super) const SCHEMA: &str = "
         seen_ms    INTEGER NOT NULL,
         PRIMARY KEY (collection, machine)
     );
+    -- The machines this machine removed from a shared Vault that were let in again without its removal, by whom, and when
+    -- first seen (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_let_back (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        by_machine TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine, by_machine)
+    );
     -- The shared Vaults this machine was removed from and has asked to join again, until it is let in.
     CREATE TABLE IF NOT EXISTS db_vault_rejoin (
         collection TEXT PRIMARY KEY,
@@ -402,6 +411,25 @@ pub fn kept_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(
     init(conn)?;
     let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_kept WHERE collection = ?1 ORDER BY seen_ms, machine")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+/// Notes that `machine`, which this machine removed from the Vault `collection`, was let in again by `by`: one line for each
+/// pair, at the first time it was seen.
+pub fn note_let_back(conn: &Connection, collection: &str, machine: &str, by: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO db_vault_sync_let_back (collection, machine, by_machine, seen_ms) VALUES (?1, ?2, ?3, ?4)",
+        params![collection, machine, by, now_ms],
+    )?;
+    Ok(())
+}
+
+/// What [`note_let_back`] noted for `collection`: the machine, who let it in and when, oldest first.
+pub fn let_back_noted(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, by_machine, seen_ms FROM db_vault_sync_let_back WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     rows.collect()
 }
 

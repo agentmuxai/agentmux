@@ -12,6 +12,7 @@ import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import type { JoinAsk } from "@/types/rpc/JoinAsk";
+import type { LetBackLine } from "@/types/rpc/LetBackLine";
 import type { MachineLine } from "@/types/rpc/MachineLine";
 import type { HistoryLine } from "@/types/rpc/HistoryLine";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
@@ -246,6 +247,54 @@ function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemove
     );
 }
 
+/** A computer this one removed is in the Vault again, let in by another that had removed it too: said, with Remove beside it. */
+function LetBackLines(props: { vault: VaultInfo; sharing: VaultSharing; onRemoved: (done: MachineRemoved) => void }): JSX.Element {
+    return <For each={props.sharing.let_back ?? []}>{(line) => <LetBack vault={props.vault} line={line} onRemoved={props.onRemoved} />}</For>;
+}
+
+function LetBack(props: { vault: VaultInfo; line: LetBackLine; onRemoved: (done: MachineRemoved) => void }): JSX.Element {
+    const [asking, setAsking] = createSignal(false);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
+    const machine = () => machineName({ id: props.line.id, name: props.line.machine, here: false });
+    const words = () => ({ machine: machine(), name: arrivedName(props.vault.name) });
+    const remove = async () => {
+        await run(async () => {
+            const done = await removeMachine(props.vault.id, props.line.id);
+            setAsking(false);
+            props.onRemoved({ ...done, machine: machine() });
+        });
+    };
+    return (
+        <>
+            <p class="vault-sync-line warden-manager-dim" data-state="let_back">
+                {t("vault.sharing.letBack", { machine: machine(), by: props.line.by || t("vault.sharing.machineUnnamed") })}
+            </p>
+            <div class="vault-machine-row">
+                <Button density="compact" disabled={busy() || asking()} onClick={() => setAsking(true)}>
+                    {t("vault.sharing.stuckRemove", words())}
+                </Button>
+            </div>
+            <Show when={asking()}>
+                <ConfirmPanel
+                    title={t("vault.sharing.removeTitle", words())}
+                    confirmLabel={t("vault.sharing.removeConfirm")}
+                    cancelLabel={t("vault.sharing.cancel")}
+                    destructive
+                    onConfirm={remove}
+                    onCancel={() => setAsking(false)}
+                >
+                    <p>{t("vault.sharing.removeBody", words())}</p>
+                </ConfirmPanel>
+            </Show>
+            <Show when={error()}>
+                <div class="warden-manager-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
+        </>
+    );
+}
+
 /** Which machines sent records this computer refused, and how many: a record for a place it already holds another record for. */
 function RefusedLines(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
     return (
@@ -300,6 +349,7 @@ const historyText = (l: HistoryLine): string => {
     if (l.kind === "clockHere") return t("vault.sharing.historyClockHere", { when: formatWhen(l.at) });
     if (l.kind === "kept") return t("vault.sharing.historyKept", { machine, when: formatWhen(l.at) });
     if (l.kind === "leftOut") return t("vault.sharing.historyLeftOut", { machine });
+    if (l.kind === "letBack") return t("vault.sharing.historyLetBack", { machine, by: l.by || t("vault.sharing.machineUnnamed"), when: formatWhen(l.at) });
     return l.kind === "removed" ? t("vault.sharing.historyRemoved", { machine, by: l.by || t("vault.sharing.machineUnnamed") }) : t("vault.sharing.historyJoined", { machine, when: formatWhen(l.at) });
 };
 
@@ -359,6 +409,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
                         <StuckRemoval vault={props.vault} sharing={sharing()} onRemoved={setDone} />
+                        <LetBackLines vault={props.vault} sharing={sharing()} onRemoved={setDone} />
                         <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
                         <RestoredLine vault={props.vault} sharing={sharing()} />
