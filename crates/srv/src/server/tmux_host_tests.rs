@@ -172,6 +172,28 @@ async fn a_mirrored_tab_refuses_the_browser_agent_and_widget_panes_but_takes_ter
 }
 
 #[tokio::test]
+async fn a_tmux_layout_change_keeps_a_tab_the_person_stacked_on_a_tmux_pane() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+    let tab_id = host.create_tab("build".into(), meta(&[("tmux:session", "work")])).await.unwrap();
+    let pane = host.create_block(tab_id.clone(), meta(&[("tmux:pane", "%1")])).await.unwrap();
+    let own = host.create_block(tab_id.clone(), meta(&[("view", "term")])).await.unwrap();
+    let mut stacked = leaf("a", &own);
+    if let Some(data) = stacked.data.as_mut() {
+        data.block_stack = vec![pane.clone(), own.clone()];
+        data.active_block_id = own.clone();
+    }
+    host.set_layout(tab_id.clone(), stacked).await.unwrap();
+
+    host.set_layout(tab_id.clone(), leaf("c", &pane)).await.unwrap();
+
+    let root = state.srv_state.lock().await.tabs.get(&tab_id).and_then(|t| t.rootnode.clone()).expect("a tree");
+    let data = root.data.as_ref().expect("one pane still");
+    assert_eq!(data.block_stack, [pane.as_str(), own.as_str()], "{root:?}");
+    assert_eq!(data.block_id, own, "the tab shown stays shown");
+}
+
+#[tokio::test]
 async fn a_tmux_layout_change_keeps_a_pane_the_person_put_beside_tmuxs() {
     let state = test_state();
     let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);

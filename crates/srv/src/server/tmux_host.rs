@@ -6,7 +6,7 @@
 //! block's terminal output appended to its `term` file as a shell's would be.
 
 use agentmux_common::ipc::{Command, Event};
-use agentmux_common::layout_types::LayoutNode;
+use agentmux_common::layout_types::{LayoutNode, LayoutNodeData};
 
 use super::service::reducer_helpers::seed_layout_via_reducer;
 use super::service::{dispatch_to_reducer, publish_events};
@@ -77,9 +77,58 @@ fn leaves(node: &LayoutNode) -> Vec<&LayoutNode> {
     node.children.iter().flat_map(leaves).collect()
 }
 
+/// Tabs the person stacked onto a pane that also holds one of tmux's.
+struct Stacked {
+    /// The tmux blocks of that pane.
+    on: Vec<String>,
+    own: Vec<String>,
+    /// The tab shown, when it is one of theirs.
+    active: Option<String>,
+}
+
+fn stacked_tabs(current: &LayoutNode, own: &dyn Fn(&str) -> bool) -> Vec<Stacked> {
+    leaves(current)
+        .into_iter()
+        .filter_map(|leaf| {
+            let data = leaf.data.as_ref()?;
+            let (mine, on): (Vec<String>, Vec<String>) = data.block_stack.iter().cloned().partition(|id| own(id));
+            let active = mine.contains(&data.active_block_id).then(|| data.active_block_id.clone());
+            (!mine.is_empty() && !on.is_empty()).then(|| Stacked { on, own: mine, active })
+        })
+        .collect()
+}
+
+/// Puts each entry of `tabs` back on its tmux pane's leaf in `node`, and takes the entry out.
+fn restack(node: &mut LayoutNode, tabs: &mut Vec<Stacked>) {
+    for child in &mut node.children {
+        restack(child, tabs);
+    }
+    let Some(data) = node.data.as_mut() else { return };
+    let Some(at) = tabs.iter().position(|stacked| stacked.on.contains(&data.block_id)) else { return };
+    let stacked = tabs.remove(at);
+    data.block_stack = std::iter::once(data.block_id.clone()).chain(stacked.own).collect();
+    data.active_block_id = stacked.active.unwrap_or_else(|| data.block_id.clone());
+    data.block_id = data.active_block_id.clone();
+}
+
+/// A pane of its own for tabs whose tmux pane is gone.
+fn leaf_of(stacked: Stacked) -> Option<LayoutNode> {
+    let shown = stacked.active.or_else(|| stacked.own.first().cloned())?;
+    let block_stack = if stacked.own.len() > 1 { stacked.own } else { Vec::new() };
+    let active_block_id = if block_stack.is_empty() { String::new() } else { shown.clone() };
+    Some(LayoutNode {
+        id: uuid::Uuid::new_v4().to_string(),
+        size: crate::backend::layout::DEFAULT_NODE_SIZE,
+        data: Some(LayoutNodeData { block_id: shown, block_stack, active_block_id, ..Default::default() }),
+        ..Default::default()
+    })
+}
+
 /// `mirror` alone, or a node holding it and the parts of `current` whose blocks are all `own`, each on the side of
 /// the tmux panes it was on and at its size. From a part that holds both, the own leaves come after the mirror.
-fn keep_own_panes(mirror: LayoutNode, current: &LayoutNode, own: &dyn Fn(&str) -> bool, root_id: String) -> LayoutNode {
+fn keep_own_panes(mut mirror: LayoutNode, current: &LayoutNode, own: &dyn Fn(&str) -> bool, root_id: String) -> LayoutNode {
+    let mut stacked = stacked_tabs(current, own);
+    restack(&mut mirror, &mut stacked);
     let is_own = |leaf: &LayoutNode| {
         leaf.data.as_ref().is_some_and(|data| own(&data.block_id) && data.block_stack.iter().all(|id| own(id)))
     };
@@ -95,6 +144,7 @@ fn keep_own_panes(mirror: LayoutNode, current: &LayoutNode, own: &dyn Fn(&str) -
             after.extend(leaves(part).into_iter().filter(|leaf| is_own(leaf)).cloned());
         }
     }
+    after.extend(stacked.into_iter().filter_map(leaf_of));
     if before.is_empty() && after.is_empty() {
         return mirror;
     }
