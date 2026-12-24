@@ -221,6 +221,12 @@
 
 .setting-text {
     width: 200px;
+
+    // A web address (a model server's: http://127.0.0.1:11434) shown whole, not cut at its port.
+    &--address {
+        width: 280px;
+        max-width: 100%;
+    }
 }
 
 // Terminal → Default shell (sections/default-shell.tsx).
@@ -1294,6 +1300,13 @@
     }
 
     // The recorder opens under its line: a field to press the shortcut in, what it collides with, and the choices.
+    // Reset's confirm takes a line of its own, as the recorder does: without the basis it grows as wide as its sentence
+    // and pushes its buttons off a narrow pane.
+    .kb-row > .ui-confirm-panel {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
     .kb-recorder {
         display: flex;
         flex: 1 0 100%;

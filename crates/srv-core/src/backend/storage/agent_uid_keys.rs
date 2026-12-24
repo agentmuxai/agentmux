@@ -197,6 +197,14 @@ impl Store {
         Ok(removed > 0)
     }
 
+    /// This channel's stored LAN public key for `uid`: nothing is opened, and the host table is not asked.
+    pub(crate) fn agent_uid_lan_public_key_stored(&self, uid: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row("SELECT public_key FROM db_agent_lan_keys_by_uid WHERE uid = ?1", params![uid.trim()], |r| r.get(0))
+            .optional()?)
+    }
+
     /// The UID's LAN public key, if it has one; never creates one. The host's key when it has one for a
     /// UID this channel knows (a channel row that lags it is brought level by `agent_uid_keys_ensure`).
     pub fn agent_uid_lan_public_key_load(&self, uid: &str) -> Result<Option<String>, StoreError> {

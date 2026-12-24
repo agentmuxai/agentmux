@@ -27,7 +27,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_gates::{
-    effective, mark_state, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
+    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
 };
 
 use super::AppState;
@@ -71,7 +71,8 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
                 None => !tracked && who != GateWho::Computed,
             };
             let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs })
+            let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by })
         })
         .collect()
 }
@@ -244,6 +245,11 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         ));
     }
 
+    // A gate that names its agents takes no other agent's mark.
+    if rule.who == GateWho::Agent && !rule.by.is_empty() && !rule.by.iter().any(|a| a.eq_ignore_ascii_case(who.1) || a == who.0) {
+        return Err(format!("FORBIDDEN: gate `{}` is marked only by {}", rule.id, rule.by.join(", ")));
+    }
+
     // A person's words: the number of a message the person typed to this agent; this machine copies the words from its own record.
     let quote_of = text(body, "quote_of");
     let (mut quote_person, mut quote_text, mut quote_at) = (String::new(), String::new(), None);
@@ -256,24 +262,37 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
     }
 
     let head = head_key(&task);
-    let mark = store
-        .factory_gate_mark(
-            &NewMark {
-                board: board.id.clone(),
-                gate: rule.id.clone(),
-                work_id: task.item.id.clone(),
-                state: state.clone(),
-                by: who.1.to_string(),
-                note: text(body, "note"),
-                evidence: text(body, "evidence"),
-                head_key: head.clone(),
-                quote_person,
-                quote_text,
-                quote_at,
-            },
-            now,
-        )
-        .map_err(|e| format!("factory: {e}"))?;
+    let new = NewMark {
+        board: board.id.clone(),
+        gate: rule.id.clone(),
+        work_id: task.item.id.clone(),
+        state: state.clone(),
+        by: who.1.to_string(),
+        note: text(body, "note"),
+        evidence: text(body, "evidence"),
+        head_key: head.clone(),
+        quote_person,
+        quote_text,
+        quote_at,
+    };
+    // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
+    if state == mark_state::PASSED {
+        if let Some(first) = store.factory_quote_use(&new, now).map_err(|e| format!("factory: {e}"))? {
+            if first.board != new.board || first.gate != new.gate || first.work_id != new.work_id {
+                let other = store.work_board_get(&first.work_id).ok().flatten().map_or_else(|| "another task".to_string(), |t| t.card.task_ref);
+                return Err(format!(
+                    "INVALID_ARG: quote_of: those words already passed gate `{}` of {other}. One message passes one gate of one task: ask the person again",
+                    first.gate
+                ));
+            }
+            // The same gate again: only while nothing moved under it since the words first passed.
+            let moved = rule.resets_on == GateResets::NewHead && !same_heads(&first.head_key, &head_key_since(&task, Some(first.at)));
+            if first.spent || moved {
+                return Err("INVALID_ARG: quote_of: those words were typed before the task was sent back or its pull request moved: ask the person again".into());
+            }
+        }
+    }
+    let mark = store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;
     let effect = effective(&mark, &rule, &head);
     let task_ref = task.card.task_ref.clone();
     let mut answer = json!({

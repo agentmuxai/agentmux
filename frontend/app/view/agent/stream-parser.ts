@@ -80,8 +80,8 @@ const BROADCAST_HEADER_RE = /^\[BROADCAST:([^\]\n]+)\]\r?\n([\s\S]*)$/;
 
 /**
  * Splits a broadcast header off a user message. Only the exact shape srv writes
- * counts (`FROM=user VIA=swarm`); anything else falls through to plain text, so a
- * malformed or lookalike header is shown as written rather than dressed up.
+ * counts (`FROM=user VIA=swarm`, or `VIA=fleet`, the pane's coming name); anything else falls through
+ * to plain text, so a malformed or lookalike header is shown as written rather than dressed up.
  */
 function parseBroadcastHeader(
     message: string,
@@ -89,7 +89,7 @@ function parseBroadcastHeader(
     const match = BROADCAST_HEADER_RE.exec(message.trim());
     if (!match) return null;
     const fields = parseJektTagFields(match[1]);
-    if (fields.FROM !== "user" || fields.VIA !== "swarm") return null;
+    if (fields.FROM !== "user" || (fields.VIA !== "swarm" && fields.VIA !== "fleet")) return null;
     const recipients = Number.parseInt(fields.RECIPIENTS ?? "", 10);
     return {
         body: match[2],
@@ -727,6 +727,7 @@ export class ClaudeCodeStreamParser {
                         type: "ask_user_question",
                         tool_use_id: event.id,
                         questions: questions as import("../../agent-model/types").AskUserQuestionItem[],
+                        ...(this.isReplay ? {} : { live: true }),
                     },
                 };
             }

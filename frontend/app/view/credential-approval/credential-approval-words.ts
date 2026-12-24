@@ -1,10 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** The longest realm or site the window shows; the server chose the realm, so it is bounded. */
 import { t } from "@/app/i18n/i18n";
 
+/** The longest realm or site the window shows; the server chose the realm, so it is bounded. */
 const SHOWN_MAX = 80;
+
+/** How much of a shortened site name's start stays: the scheme and the first of the name. */
+const SITE_START = 24;
 
 /**
  * Server-chosen text as one plain, bounded line: no control or format characters (direction overrides and isolates,
@@ -14,6 +17,26 @@ export function plainText(text: string, max: number = SHOWN_MAX): string {
     return Array.from(text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ""))
         .slice(0, max)
         .join("");
+}
+
+/** The host's last labels, with the port: up to three, while each is no longer than DNS allows a label to be. */
+function lastLabels(site: string): string {
+    const labels = site.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(".");
+    const kept: string[] = [];
+    while (kept.length < 3 && labels.length > 0 && labels[labels.length - 1].length <= 63) kept.unshift(labels.pop()!);
+    return kept.join(".");
+}
+
+/**
+ * A site as the window shows it: filtered like `plainText`, and when too long shortened in the middle, never at the end,
+ * so the host's last labels and the port are always shown.
+ */
+function siteText(origin: string): string {
+    const site = plainText(origin, Infinity);
+    const chars = Array.from(site);
+    const end = Math.max(SHOWN_MAX - SITE_START - 1, Array.from(lastLabels(site)).length);
+    if (chars.length <= SHOWN_MAX || SITE_START + end >= chars.length) return site;
+    return `${chars.slice(0, SITE_START).join("")}…${chars.slice(-end).join("")}`;
 }
 
 /** What the saved sign-in question asks, and what its buttons say. */
@@ -48,7 +71,7 @@ type Asked = {
  */
 export function approvalWords(a: Asked): ApprovalWords {
     const who = plainText(a.maskedUsername, 40) || t("credentialApproval.thisAccount");
-    const origin = plainText(a.origin);
+    const origin = siteText(a.origin);
     const shownRealm = plainText(a.realm);
     const named = origin || t("credentialApproval.thisSite");
     const siteLine = shownRealm ? t("credentialApproval.siteSays", { site: named, realm: shownRealm }) : named;

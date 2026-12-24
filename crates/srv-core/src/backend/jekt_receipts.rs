@@ -39,8 +39,12 @@ struct Sent {
     from: String,
     /// The agent it was sent to, lower case.
     agent: String,
-    /// The install it was sent to, when the route names one (a LAN peer).
-    install: Option<String>,
+    /// Every install it was sent to by a route that names one (a LAN peer), as `hashes` keeps every attempt: a receipt from any of
+    /// them is good. Empty when none is known.
+    installs: Vec<String>,
+    /// A copy went by a route that names no install (the relay without a sealed key): which install answers is then not known, so the
+    /// install check does not apply to this message.
+    open: bool,
     at: i64,
     /// Attempts made (1 once the first was sent), and the most this peer is sent: one that advertises `resend` takes 24, any other 1.
     attempts: u32,
@@ -55,6 +59,8 @@ struct Sent {
     /// The outbox ended it with no receipt that settled it (`gave up`, or expired): told to its sender, no more attempts. It keeps
     /// `expires`, so its status still reads as it ended; it is only no longer pending.
     ended: bool,
+    /// The sending agent cancelled it (`cancel`): no more attempts. A copy already on its way may still be delivered, and a receipt that says so is kept.
+    cancelled: bool,
 }
 
 /// The latest state of a message, from the receipts that checked.
@@ -115,7 +121,57 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
     if l.sent.len() >= MAX_SENT {
         make_room(&mut l.sent, &mut l.kept, now);
     }
-    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, cancelled: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), installs: install.map(str::to_string).into_iter().collect(), open: false, at: now });
+}
+
+/// The most installs one message keeps (a message is tried on a handful of copies at most).
+const MAX_INSTALLS: usize = 16;
+
+/// An install a recorded message was sent to, noted where it leaves for a peer (each attempt, as the envelope is made before the peer is
+/// chosen): a receipt is then taken only from an install the message went to, any one of them (a copy that did not answer may still
+/// have taken it). A message that has gone to more installs than are kept stops being checked by install (as [`note_route_without_install`]),
+/// so a good receipt is never the one left out. Nothing for a message this machine did not send, or an empty id. The outbox row is kept
+/// again at once, so a restart cannot bring back a row without it.
+pub fn note_install(msg: &str, install: &str) {
+    if install.is_empty() {
+        return;
+    }
+    let changed = match ledger().sent.get_mut(msg) {
+        Some(sent) if sent.installs.iter().any(|i| i == install) => false,
+        Some(sent) if sent.installs.len() < MAX_INSTALLS => {
+            sent.installs.push(install.to_string());
+            true
+        }
+        Some(sent) => !std::mem::replace(&mut sent.open, true),
+        None => false,
+    };
+    if changed {
+        crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs());
+    }
+}
+
+/// A copy of a recorded message went by a route that names no install (the relay): the install check no longer applies to it, as it
+/// does not for a message no install was noted for. The hash and the receipt's own signature still tie a receipt to its message. The outbox
+/// row is kept again at once (see [`note_install`]).
+pub fn note_route_without_install(msg: &str) {
+    let changed = ledger().sent.get_mut(msg).is_some_and(|sent| !std::mem::replace(&mut sent.open, true));
+    if changed {
+        crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs());
+    }
+}
+
+/// Whether the install check no longer applies to `msg` ([`note_route_without_install`]). `None` for a message this machine did not send.
+pub fn install_check_lifted(msg: &str) -> Option<bool> {
+    ledger().sent.get(msg).map(|sent| sent.open)
+}
+
+/// A copy of a recorded message leaves for a LAN peer: the install it goes to is noted ([`note_install`]). A peer whose install is not known
+/// is a route that names none ([`note_route_without_install`]): a receipt from it could not be told from another install's.
+pub fn note_lan_copy(msg: &str, install: Option<&str>) {
+    match install.filter(|i| !i.is_empty()) {
+        Some(install) => note_install(msg, install),
+        None => note_route_without_install(msg),
+    }
 }
 
 /// Whether a sent message is still pending in the outbox: kept there (`expires` set), not settled by a final receipt, and not
@@ -143,7 +199,22 @@ pub fn make(seed: &[u8; 32], msg: &str, env: &str, state: State, refusal: Option
     let key = ed25519_dalek::SigningKey::from_bytes(seed);
     let by = jekt_core::keys::instance_id(&key.verifying_key().to_bytes());
     let signed = receipt::sign(&receipt::Receipt::new(msg, env, state, refusal, at, &by), &key).ok()?;
-    Some(format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?))
+    let line = format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if made.len() >= MADE_CAP {
+        made.pop_front();
+    }
+    made.push_back(line.clone());
+    Some(line)
+}
+
+/// The receipt lines made here of late: what tells a receipt of this machine's own from words shaped like one.
+static MADE: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collections::VecDeque::new());
+const MADE_CAP: usize = 1024;
+
+/// Whether `line` is a receipt this process made.
+pub fn made_here(line: &str) -> bool {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|made| made == line)
 }
 
 /// The message that carries a receipt `line` from the agent the message was for (`from`) to the agent that sent it (`to`). It
@@ -258,9 +329,13 @@ pub fn take_waiting(request_id: &str) -> Vec<Owed> {
     }
 }
 
-/// The message `request_id` was delivered to its agent: the senders of the held copies it replaced are told `delivered`.
-pub fn resend_landed(request_id: Option<&str>) {
+/// The message `request_id` was delivered to its agent: the held copies it replaced are removed from `store`, and their senders
+/// are told `delivered`.
+pub fn resend_landed(store: &crate::backend::storage::store::Store, request_id: Option<&str>) {
     let Some(id) = request_id.filter(|id| !id.is_empty()) else { return };
+    if let Err(error) = store.jekt_held_drop_replaced(id) {
+        tracing::warn!(%error, "a held copy an urgent resend replaced could not be removed");
+    }
     take_waiting(id).iter().for_each(|o| o.send(State::Delivered));
 }
 
@@ -296,7 +371,7 @@ pub fn state_of(msg: &str) -> Option<Kept> {
 /// Where a message sent from here stands, as the agent that sent it is told (`Message` with action `receipt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired` or `gave up`.
+    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired`, `gave up` or `cancelled`.
     pub state: &'static str,
     /// The refusal code, with `refused`.
     pub reason: Option<String>,
@@ -324,6 +399,9 @@ fn status_at(from: &str, msg: &str, now: i64) -> Option<Status> {
     let next_at = reliable::next_attempt_at(&entry, chance);
     let phase = |label: &'static str| Status { state: label, reason: None, at: None, to: sent.agent.clone(), attempts: sent.attempts, next_at };
     let Some(k) = kept.filter(|k| k.state.is_terminal()) else {
+        if sent.cancelled {
+            return Some(phase("cancelled"));
+        }
         return Some(match sent.expires {
             Some(_) => match reliable::phase(&entry, now, chance) {
                 reliable::Phase::Resending { .. } => phase("resending"),
@@ -355,7 +433,7 @@ impl Sent {
             hop_life_secs: self.hop_life_secs,
             expires: self.expires.unwrap_or(i64::MAX),
             accepted: kept.is_some_and(|k| k.state == State::Accepted),
-            terminal: kept.is_some_and(|k| k.state.is_terminal()),
+            terminal: self.cancelled || kept.is_some_and(|k| k.state.is_terminal()),
         }
     }
 }
@@ -385,7 +463,12 @@ pub struct Restored {
     pub hashes: Vec<String>,
     pub from: String,
     pub agent: String,
-    pub install: Option<String>,
+    /// The installs it was sent to (`Sent::installs`). A row kept before this named at most one, in `install`, never set.
+    #[serde(default)]
+    pub installs: Vec<String>,
+    /// A copy went by a route that names no install (`Sent::open`).
+    #[serde(default)]
+    pub open: bool,
     pub at: i64,
     pub attempts: u32,
     pub max_attempts: u32,
@@ -398,6 +481,9 @@ pub struct Restored {
     /// The outbox ended it with no receipt that settled it: no longer pending (see `Sent::ended`).
     #[serde(default)]
     pub ended: bool,
+    /// The sending agent cancelled it (see `Sent::cancelled`).
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Put a message the outbox kept back in the ledger, so a receipt that arrives after a restart checks.
@@ -412,7 +498,8 @@ pub fn restore(r: Restored) {
             hashes: r.hashes,
             from: r.from,
             agent: r.agent,
-            install: r.install,
+            installs: r.installs,
+            open: r.open,
             at: r.at,
             attempts: r.attempts,
             max_attempts: r.max_attempts,
@@ -421,6 +508,7 @@ pub fn restore(r: Restored) {
             expires: Some(r.expires),
             resend: r.resend,
             ended: r.ended,
+            cancelled: r.cancelled,
         },
     );
 }
@@ -432,6 +520,25 @@ pub fn note_ended(msg: &str) {
     if let Some(sent) = ledger().sent.get_mut(msg) {
         sent.ended = true;
     }
+}
+
+/// The agent `from` cancels its message `msg` (Jekt 2.1, section 4.1): it is sent no more, and its state reads `cancelled` unless a receipt had
+/// settled it. Only a message still on its way in the outbox (kept for resending, not ended by the outbox and not past its time) is cancelled,
+/// and only by the agent that sent it; for any other the state is returned as it is, so `gave up` and `expired` still say that the receiver
+/// may have it. A copy already on its way may still be delivered, and a receipt that says so is kept (`status` then reads `delivered`).
+pub fn cancel(from: &str, msg: &str) -> Option<Status> {
+    {
+        let mut guard = ledger();
+        let l = &mut *guard;
+        let sent = l.sent.get_mut(msg).filter(|s| s.from == from.to_lowercase())?;
+        let entry = sent.entry(l.kept.get(msg));
+        let phase = reliable::phase(&entry, agentmux_common::time::now_secs(), crate::backend::jekt_outbox::jitter(msg, entry.attempts));
+        if sent.expires.is_some() && !sent.ended && !matches!(phase, reliable::Phase::Done | reliable::Phase::GaveUp | reliable::Phase::Expired) {
+            sent.cancelled = true;
+            sent.ended = true;
+        }
+    }
+    status(from, msg)
 }
 
 /// The message as the schedule sees it now: its attempts, and what the receipts gave it.
@@ -449,7 +556,8 @@ pub fn to_keep(msg: &str) -> Option<Restored> {
         hashes: s.hashes.clone(),
         from: s.from.clone(),
         agent: s.agent.clone(),
-        install: s.install.clone(),
+        installs: s.installs.clone(),
+        open: s.open,
         at: s.at,
         attempts: s.attempts,
         max_attempts: s.max_attempts,
@@ -459,6 +567,7 @@ pub fn to_keep(msg: &str) -> Option<Restored> {
         resend: s.resend,
         kept: l.kept.get(msg).cloned(),
         ended: s.ended,
+        cancelled: s.cancelled,
     })
 }
 
@@ -489,8 +598,8 @@ pub fn take(text: &str, proof: &Proof<'_>) -> Taken {
     if !proof.agent.eq_ignore_ascii_case(&sent.agent) {
         return Taken::Dropped("not from the agent the message went to");
     }
-    if let (Some(expected), Some(got)) = (&sent.install, proof.install) {
-        if expected != got {
+    if let (false, true, Some(got)) = (sent.open, !sent.installs.is_empty(), proof.install) {
+        if !sent.installs.iter().any(|i| i == got) {
             return Taken::Dropped("not from the install the message went to");
         }
     }
@@ -517,6 +626,7 @@ pub fn take(text: &str, proof: &Proof<'_>) -> Taken {
     };
     l.kept.insert(msg.to_string(), kept.clone());
     drop(l);
+    crate::muxbus::relay_watch::receipted(msg); // a receipt is word of the message: nothing is left to report about it
     crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs()); // the outbox keeps what the receipt said
     Taken::Kept(kept)
 }
@@ -788,7 +898,22 @@ mod tests {
     }
 
     fn sent_at(at: i64, expires: Option<i64>, ended: bool) -> Sent {
-        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended }
+        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), installs: vec![], open: false, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended, cancelled: false }
+    }
+
+    #[test]
+    fn a_message_the_outbox_has_ended_or_whose_time_is_past_is_not_cancelled() {
+        let now = agentmux_common::time::now_secs();
+        for (msg, ended_by_the_outbox) in [("cancel-ended-1", true), ("cancel-late-1", false)] {
+            record(msg, &hash(), "beeb", "parlo", None, now - 700);
+            put_in_outbox(msg, now - 60, false, 0);
+            if ended_by_the_outbox {
+                note_ended(msg);
+            }
+            let after = cancel("beeb", msg).unwrap().state;
+            assert!(matches!(after, "gave up" | "expired"), "{msg}: {after}");
+            assert_eq!(status("beeb", msg).unwrap().state, after, "{msg}: and it still says so");
+        }
     }
 
     #[test]
@@ -893,6 +1018,54 @@ mod tests {
         assert!(matches!(take(&line("never-sent-1", State::Delivered, None, &instance()), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert!(matches!(take(&format!("{PREFIX}not json"), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert_eq!(state_of("ledger-msg-2"), None, "nothing of it was kept");
+    }
+
+    #[test]
+    fn a_message_noted_as_sent_to_an_install_is_settled_only_by_a_receipt_from_one_it_went_to() {
+        // Recorded where the envelope is made (no install yet), then noted where it leaves for a peer.
+        record("ledger-msg-install-1", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-1", "install-a");
+        let text = line("ledger-msg-install-1", State::Delivered, None, &instance());
+        let key = Some(instance().verifying_key().to_bytes());
+        let other = Proof { agent: "parlo", install: Some("install-b"), key };
+        assert_eq!(take(&text, &other), Taken::Dropped("not from the install the message went to"), "LAN only: a third install, right hash and key");
+        assert_eq!(state_of("ledger-msg-install-1"), None);
+        let right = Proof { agent: "parlo", install: Some("install-a"), key };
+        assert!(matches!(take(&text, &right), Taken::Kept(Kept { state: State::Delivered, .. })));
+        // A copy that did not answer (a) and then another on the same machine that said "not mine" (b): a's late receipt is good.
+        record("ledger-msg-install-3", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-3", "install-a");
+        note_install("ledger-msg-install-3", "install-b");
+        note_install("ledger-msg-install-3", "install-b");
+        let text = line("ledger-msg-install-3", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)), "a third install is not one it went to");
+        assert!(matches!(take(&text, &right), Taken::Kept(_)), "the first copy's receipt is kept though a second was tried");
+        // Past the installs kept, the check lifts rather than leave a later install out.
+        record("ledger-msg-install-5", &hash(), "beeb", "parlo", None, NOW);
+        for i in 0..=MAX_INSTALLS {
+            note_install("ledger-msg-install-5", &format!("install-many-{i}"));
+        }
+        let text = line("ledger-msg-install-5", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // LAN, then a copy by a route that names no install (the relay): the agent may run on any install, so a third install's receipt is good.
+        record("ledger-msg-install-4", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-4", "install-a");
+        note_route_without_install("ledger-msg-install-4");
+        let text = line("ledger-msg-install-4", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // LAN to a known install, then a LAN copy to a peer whose install is not known: where it went is no longer known, so the same.
+        record("ledger-msg-install-6", &hash(), "beeb", "parlo", None, NOW);
+        note_lan_copy("ledger-msg-install-6", Some("install-a"));
+        let text = line("ledger-msg-install-6", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)));
+        note_lan_copy("ledger-msg-install-6", None);
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // An empty id names nothing, and a message that was never sent here gets nothing.
+        record("ledger-msg-install-2", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-2", "");
+        note_install("never-sent-install", "install-a");
+        let text = line("ledger-msg-install-2", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &other), Taken::Kept(_)), "with no install known the check is as before");
     }
 
     #[test]

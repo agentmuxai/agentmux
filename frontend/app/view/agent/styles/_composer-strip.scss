@@ -606,8 +606,11 @@
 // the badge's only source.) reagentx/Codex P2, PR #2408 — estimated,
 // not measured; confirm against real rendered widths in `task dev` and
 // adjust, same caveat as every breakpoint in this section.
+// The jump arrow goes with the badge. The width the badge and then the account free would otherwise let the
+// arrow back into a strip it had already left (`composer-forms.ts`). Its keyboard shortcut stays.
 @container agent-pane (max-width: 260px) {
-    .agent-composer-strip .runtime-badge {
+    .agent-composer-strip .runtime-badge,
+    .agent-composer-strip .agent-jump-last-message {
         display: none;
     }
 }

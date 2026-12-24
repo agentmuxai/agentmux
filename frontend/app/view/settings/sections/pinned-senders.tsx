@@ -59,6 +59,9 @@ function LanPinDetails(props: { pin: LanPinInfo; now: number }): JSX.Element {
     const pinned = () => props.pin.key_fp !== "";
     return (
         <>
+            <Show when={props.pin.review_id}>
+                <div class="setting-pin-refused" role="status">{t("settings.pins.underReview")}</div>
+            </Show>
             <Show when={pinned()} fallback={<div>{t("settings.pins.lan.notPinned")}</div>}>
                 <div>
                     {t("settings.pins.lan.pinned", { fp: props.pin.key_fp, ago: ago(props.pin.pinned_at, props.now) })}
@@ -96,6 +99,9 @@ function WanPinDetails(props: { pin: WanPinInfo; now: number }): JSX.Element {
                 <span class="setting-devices-muted">{t("settings.pins.wan.through", { channel: props.pin.channel })}</span>
             </div>
             <div>{t("settings.pins.wan.pinned", { instance: props.pin.instance, ago: ago(props.pin.pinned_at, props.now) })}</div>
+            <Show when={props.pin.review_id}>
+                <div class="setting-pin-refused" role="status">{t("settings.pins.underReview")}</div>
+            </Show>
             <Show when={props.pin.refused}>
                 {(r) => (
                     <div class="setting-pin-refused" role="status">

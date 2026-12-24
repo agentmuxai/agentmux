@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
     launchMount: false,
     reduceMotion: false,
     registered: [] as any[],
+    covers: [] as Array<() => HTMLElement | null | undefined>,
     rect: undefined as any,
     drag: undefined as any,
 }));
@@ -43,8 +44,9 @@ vi.mock("@/app/platform/pane-overlay", () => ({
         state.log.push(`hole cut at ${JSON.stringify(rect())}`);
         onCleanup(() => state.log.push("hole released"));
     },
-    // The blank page's mark registers its box; jsdom has no layout, so the hole itself is not a test subject here.
-    usePaneOverlay: () => {},
+    // The covers (blank mark, loading cover, sleep card) register their boxes; jsdom has no layout, so only the
+    // registration is a test subject here, not the hole.
+    usePaneOverlay: (getEl: () => HTMLElement | null | undefined) => void state.covers.push(getEl),
 }));
 vi.mock("@/app/motion/motion", () => ({ scaledMs: (ms: number) => ms, shouldReduceMotion: () => state.reduceMotion }));
 vi.mock("./use-pane-rect-sync", () => ({
@@ -62,7 +64,7 @@ vi.mock("./use-drag-snapshot", () => ({
         return { take: async () => (globalThis as any).__dragSnapshot() };
     },
 }));
-vi.mock("./use-browser-auth", () => ({ useBrowserAuth: () => {} }));
+vi.mock("./browser-signin-area", () => ({ BrowserSignInArea: (p: { children: unknown }) => p.children }));
 vi.mock("./browser-nav-bar", () => ({
     BrowserNavBar: (p: { windowLabel: string }) => <div class="stub-nav" data-window-label={p.windowLabel} />,
 }));
@@ -231,6 +233,7 @@ const reset = () => {
 beforeEach(() => {
     state.log.length = 0;
     state.registered.length = 0;
+    state.covers.length = 0;
     state.settings = {};
     state.launchMount = false;
     state.reduceMotion = false;
@@ -949,6 +952,24 @@ describe("the loading overlay", () => {
 });
 
 describe("the pane's markup", () => {
+    // The `data-pane-overlay` tag cuts the page away on Windows alone; elsewhere an unregistered cover is under it.
+    it("registers the loading cover as a pane overlay on every platform", async () => {
+        const v = mount({ paneCreated: true });
+        expect(state.covers).toHaveLength(0);
+        v.setLoading(true);
+        await v.settle();
+        expect(state.covers).toHaveLength(1);
+        expect(state.covers[0]()).toBe(v.container.querySelector(".browser-loading-overlay"));
+    });
+
+    it("registers the sleep card as a pane overlay on every platform", async () => {
+        const v = mount({ paneCreated: true, sleep: {} });
+        await v.settle(600);
+        const card = v.container.querySelector(".browser-sleep-card");
+        expect(card).not.toBeNull();
+        expect(state.covers.map((get) => get())).toContain(card);
+    });
+
     it("draws the empty state, the error, the freeze snapshot and the drag catcher", async () => {
         const v = mount({ visible: true, url: "" });
         const frames: string[] = [];

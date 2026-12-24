@@ -283,6 +283,9 @@ async fn trying_the_reopen_again_leaves_the_agents_that_are_back_in_place() {
 
     close(state, &t.other.oid).await;
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
+    // A second take while it opens is refused; the host that could not open the window releases it first.
+    assert!(!rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "already opening");
+    assert!(rpc(state, "ReleaseClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "tried again");
 
     assert_eq!(in_tab(state, &t.agent).await.as_deref(), Some(t.tab.as_str()));
@@ -334,6 +337,52 @@ async fn switching_workspace_parks_its_agents_and_switching_back_puts_them_back(
     assert!(block_ids(&state, &main.workspaceid).contains(&agent), "on the same block");
     assert!(!parked_meta(&state, &agent).0, "no longer parked");
     assert!(blockcontroller::get_controller(&agent).is_some(), "still running");
+}
+
+/// A window that holds nothing but an agent: its tab is empty while the agent is parked, and it is still the window that comes back.
+#[tokio::test]
+async fn switching_back_to_a_window_with_only_an_agent_brings_back_that_window() {
+    use crate::server::service::user_workspace_switch::{tests::workspace_rpc, wait_for_switch};
+    let state = fresh_state().await;
+    set_always_available(&state, true);
+    let main = open_window(&state, "main", false).await;
+    let tab = first_tab(&state, &main.workspaceid);
+    let agent = seed_agent_block(&state, &tab, "ag-alone").await;
+    for block in block_ids(&state, &main.workspaceid).into_iter().filter(|b| *b != agent) {
+        crate::sagas::park_agents_tests::dispatch_apply(&state, Command::DeleteBlock { tab_id: tab.clone(), block_id: block }).await;
+    }
+    assert_eq!(block_ids(&state, &main.workspaceid), vec![agent.clone()], "nothing but the agent");
+    register_stub(&agent, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
+    let default_id = user_workspace::current_id(&state.mstore).unwrap();
+
+    let ret = workspace_rpc(&state, "CreateUserWorkspace", vec![json!("Workspace 2"), json!(main.oid)]).await;
+    assert!(ret.success, "{:?}", ret.error);
+    wait_for_switch().await;
+    assert_eq!(parked_meta(&state, &agent), (true, tab.clone()));
+
+    let ret = workspace_rpc(&state, "SwitchUserWorkspace", vec![json!(default_id), json!(main.oid)]).await;
+    assert!(ret.success, "{:?}", ret.error);
+    wait_for_switch().await;
+
+    assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(tab.as_str()), "back in its tab");
+    assert!(!parked_meta(&state, &agent).0, "no longer parked");
+    let shown = state.mstore.get::<crate::backend::obj::Window>(&main.oid).unwrap().unwrap().workspaceid;
+    assert_eq!(shown, main.workspaceid, "the window shows what it showed before, not a copy");
+}
+
+/// The parked agent of such a window is gone: nothing can go back into its tabs, so they are not reused.
+#[tokio::test]
+async fn a_window_whose_only_agent_is_gone_has_nothing_to_go_back() {
+    use crate::sagas::park_agents::any_can_go_back;
+    let t = window_with_an_agent("ag-gone", false).await;
+    let ws = &t.other.workspaceid;
+    let parked = vec![t.agent.clone()];
+    assert!(!any_can_go_back(&t.state.mstore, ws, &parked), "it is in its tab, not parked");
+    close(&t.state, &t.other.oid).await;
+    assert!(any_can_go_back(&t.state.mstore, ws, &parked));
+    assert!(!any_can_go_back(&t.state.mstore, "another-workspace", &parked));
+    t.state.mstore.delete::<Block>(&t.agent).unwrap();
+    assert!(!any_can_go_back(&t.state.mstore, ws, &parked));
 }
 
 /// With the setting off a switch parks nothing, as before.

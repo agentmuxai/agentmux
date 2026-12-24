@@ -173,12 +173,41 @@ fn a_line_the_copy_holds_twice_must_be_in_the_store_twice() {
 }
 
 #[test]
-fn another_agents_conversation_does_not_vouch_for_a_copy() {
+fn lines_in_another_agents_history_are_not_put_in_this_ones() {
     let s = stores();
-    put(&s.own, BLOCK, &lines(0..2));
+    // Another agent's lines, which its history holds, then two that no history holds.
+    put(&s.own, BLOCK, &lines(0..4));
     put(&s.global, &agent_current_zone("def-other"), &lines(0..2));
     let report = reconcile(&s, opts());
     assert_eq!((report.missing, report.placed), (2, Placed::Current), "{report:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), lines(2..4));
+    assert_eq!(text(&s.global, &agent_current_zone("def-other")), lines(0..2));
+}
+
+#[test]
+fn a_pane_two_agents_used_gives_the_second_no_line_of_the_first() {
+    let s = stores();
+    put(&s.own, BLOCK, &lines(0..4));
+    put(&s.global, &agent_current_zone("def-other"), &lines(0..2));
+    put(&s.global, &agent_current_zone(DEF), &lines(2..4));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (0, Placed::No), "{report:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), lines(2..4));
+    assert!(s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap().is_empty());
+}
+
+#[test]
+fn a_line_no_history_holds_is_placed_once_for_two_agents_panes() {
+    let s = stores();
+    put(&s.own, BLOCK, &lines(0..2));
+    put(&s.own, "block-two", &lines(0..2));
+    let stop = never();
+    let run = Run { own: &s.own, global: &s.global, opts: opts(), stop: &stop };
+    let reports = run.reconcile_all(vec![(BLOCK.to_string(), DEF.to_string()), ("block-two".to_string(), "def-other".to_string())]);
+    assert!(reports.iter().all(|r| r.outcome == Outcome::Deleted), "{reports:?}");
+    assert_eq!(reports.iter().map(|r| r.missing).sum::<usize>(), 2, "{reports:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), lines(0..2));
+    assert!(s.global.zone_ids_with_prefix("agent:def-other:").unwrap().is_empty());
 }
 
 #[test]

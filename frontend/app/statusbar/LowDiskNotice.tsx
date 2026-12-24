@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
 import { openMemory } from "@/app/store/section-panes";
-import { type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import { lowDiskText, type DiskReading } from "./low-disk";
 
 export interface LowDiskNoticeData {
@@ -21,6 +21,8 @@ export interface LowDiskNoticeData {
     reading: DiskReading;
     /** The watched volume as the Disk readout names it ("C:", "/home"). */
     label?: string;
+    /** Whether the watched volume holds AgentMux's data; the notice says so of it only then. Absent: it does. */
+    onDataVolume?: boolean;
 }
 
 interface LowDiskNoticeProps {
@@ -31,7 +33,7 @@ interface LowDiskNoticeProps {
 }
 
 export const LowDiskNotice = (props: LowDiskNoticeProps): JSX.Element => {
-    const text = () => lowDiskText(props.notice.level, props.notice.reading, props.notice.label);
+    const text = () => lowDiskText(props.notice.level, props.notice.reading, props.notice.label, props.notice.onDataVolume);
     return (
         <AnchoredPopover
             anchor={props.anchor}
@@ -51,7 +53,9 @@ export const LowDiskNotice = (props: LowDiskNoticeProps): JSX.Element => {
                 <div class="low-disk-notice-free">{text().free}</div>
                 <div class="low-disk-notice-line">{text().why}</div>
                 <div class="low-disk-notice-line">{text().how}</div>
-                <div class="low-disk-notice-line">{text().space}</div>
+                <Show when={text().space}>
+                    <div class="low-disk-notice-line">{text().space}</div>
+                </Show>
                 <div class="low-disk-notice-actions">
                     <Button
                         tone="quiet"

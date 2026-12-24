@@ -760,7 +760,7 @@ export const TIPS: TipRow[] = [
         get label() {
             return t("tips.row.atlasPan");
         },
-        source: { file: "frontend/app/view/atlas/atlas-pan-zoom.ts", anchor: "viewport?.setPointerCapture(e.pointerId)" },
+        source: { file: "frontend/app/view/atlas/atlas-pan-zoom.ts", anchor: "el.setPointerCapture(e.pointerId)" },
     },
 
     // ── Drone ──

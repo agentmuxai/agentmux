@@ -199,6 +199,31 @@ describe("ShareFaces", () => {
         await waitFor(() => expect(container.querySelectorAll(".share-face").length).toBe(1));
     });
 
+    it("offers no Undo on another board when the pane moved before the revoke landed", async () => {
+        const t = makeApi([sam], ["acct:sam"]);
+        let land = () => {};
+        const landed = new Promise<void>((resolve) => (land = resolve));
+        const revoke = t.api.revoke.getMockImplementation()!;
+        t.api.revoke.mockImplementation(async (id, target) => {
+            await landed;
+            return revoke(id, target);
+        });
+        setShareApi(t.api);
+        const [id, setId] = createSignal("board-1");
+        render(() => <ShareFaces kind="kanban_board" thingRef={id()} title="Release" />);
+        await openPanel();
+        const sw = await screen.findByRole("switch", { name: "Share with Sam Rivera" });
+        await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
+        fireEvent.click(sw);
+        setId("board-2");
+        const reads = t.api.sharedWith.mock.calls.length;
+        land();
+        // The read that follows the revoke shows it has landed.
+        await waitFor(() => expect(t.api.sharedWith.mock.calls.length).toBeGreaterThan(reads));
+        expect(screen.queryByText("Stopped sharing with Sam Rivera.")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
     it("says there is no one yet when you have no people", async () => {
         setShareApi(makeApi([]).api);
         render(board);

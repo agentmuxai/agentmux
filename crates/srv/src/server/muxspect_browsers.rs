@@ -64,7 +64,7 @@ fn wants_detail(detail: Option<&str>) -> bool {
 /// One call to the window host; `None` when it cannot be asked (an older host has no `page_probe`).
 async fn ask_host(state: &AppState, route: &str, body: Value) -> Option<Value> {
     let host = state.host_ipc.lock().await.clone()?;
-    match super::host_http::post_to_host(&state.http_client, &host, route, body, Some(HOST_WAIT)).await {
+    match super::host_http::post_to_host(&state.local_http_client, &host, route, body, Some(HOST_WAIT)).await {
         Ok(answer) => Some(answer),
         Err(e) => {
             tracing::debug!(route, error = %e, "[muxspect] the window host could not answer");

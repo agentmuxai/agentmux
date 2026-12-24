@@ -75,8 +75,8 @@ pub trait Env {
     fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
     /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
-    /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it, and only that one: a mark carried from it to
-    /// another agent stays. Whether it was lifted.
+    /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
+    /// that mark: one carried from it to another agent stays. Whether it was lifted.
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
 }
 
@@ -252,7 +252,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
         who(&row.sender)
     );
     env.tell(Some(&row.block_id), &row.target, &text);
-    Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "Its agent had no mark from this message." }))
+    Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "No mark was lifted: its agent had none from this message, or another message still holds it." }))
 }
 
 fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, to: WaitState, now: i64) -> Result<String, String> {
@@ -359,8 +359,7 @@ impl Env for Live<'_> {
     }
 
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {
-        // Only the mark this very message set, and never one carried from another agent; and what was carried from it stays.
-        mark_is_of(crate::backend::turn_gate::mark_of(block_id).as_ref(), msg_id) && crate::backend::turn_gate::clear_own(block_id)
+        crate::backend::turn_gate::confirm_message(block_id, msg_id)
     }
 }
 
@@ -383,11 +382,6 @@ fn drone_run_sent_it(store: &Store, row: &WaitingRow, defs: &[crate::backend::st
 /// the key of an agent that is not running) to the machine that holds the name; it does not say which agent of that machine sent it.
 fn pinned_install_sent_it(store: &Store, row: &WaitingRow) -> bool {
     !row.origin.is_empty() && store.lan_pin_installed(&row.sender).ok().flatten().is_some_and(|pin| pin.instance_id == row.origin)
-}
-
-/// Whether `mark` is the one the message `msg_id` set itself: not another message's, and not one carried from another agent.
-fn mark_is_of(mark: Option<&crate::backend::turn_gate::Mark>, msg_id: &str) -> bool {
-    mark.is_some_and(|mark| mark.msg_id == msg_id && mark.root.is_empty())
 }
 
 /// What a delivered message that needs the person tells: the facts of its delivery, none of its words.

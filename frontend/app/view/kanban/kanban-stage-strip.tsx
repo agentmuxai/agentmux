@@ -14,7 +14,7 @@ import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
-import { stageNameBreaks } from "./kanban-stage-name";
+import { stageStripNameBreaks } from "./kanban-stage-name";
 import type { KanbanStage } from "./kanban-stages";
 import type { KanbanStageCounts } from "./kanban-types";
 
@@ -79,7 +79,7 @@ export function KanbanStageStrip(props: StageStripProps): JSX.Element {
                             >
                                 <span
                                     class="kanban-stage-strip__name"
-                                    classList={{ "kanban-stage-strip__name--break": stageNameBreaks(stage.name) }}
+                                    classList={{ "kanban-stage-strip__name--break": stageStripNameBreaks(stage.name) }}
                                 >
                                     {stage.name}
                                 </span>

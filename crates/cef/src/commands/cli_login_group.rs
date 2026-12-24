@@ -32,11 +32,45 @@ pub(super) fn claim_lock() -> std::sync::MutexGuard<'static, ()> {
     CLAIM.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// The id a sign-in was asked for under, or the one a cancel names.
+pub(super) fn login_id(args: &serde_json::Value) -> Option<String> {
+    args.get("loginId").or_else(|| args.get("login_id")).and_then(|v| v.as_str()).map(str::to_string)
+}
+
+/// A cancel ends the running sign-in when it names that one, or names none. One that names another sign-in is from a
+/// surface whose own sign-in is over (a pane that closed, a clean-up that came late).
+pub(super) fn cancel_applies(named: Option<&str>, running: Option<&str>) -> bool {
+    named.is_none() || named == running
+}
+
+/// The message of an attempt that was cancelled or superseded before it could take the login slot.
+pub(super) const REPLACED: &str = "the sign-in was cancelled or replaced before its CLI started";
+
+/// Whether attempt `generation` may still put its CLI in the login slot: no newer attempt has claimed it and no cancel
+/// has ended it. Ask with the claim lock held.
+pub(super) fn still_wanted(state: &crate::state::AppState, generation: u64) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    state.cli_login.generation.load(SeqCst) == generation && state.cli_login.cancelled.load(SeqCst) != generation
+}
+
+/// The login slot is taken only by the attempt that is still wanted: `put` puts its handles in, with the way to cancel it,
+/// under the claim lock. A slower, older attempt must neither take the slot back nor be left without a cancel.
+pub(super) fn take_slot(state: &crate::state::AppState, generation: u64, put: impl FnOnce()) -> bool {
+    let _claim = claim_lock();
+    let wanted = still_wanted(state, generation);
+    if wanted {
+        put();
+        state.cli_login_active.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    wanted
+}
+
 /// Take the next attempt number: the attempt in progress is ended first, and this one is marked as waiting to start.
-fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>) -> u64 {
+fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>, id: Option<String>) -> u64 {
     let _claim = claim_lock();
     let _ = super::cli_login::cancel_cli_login_locked(state);
-    let generation = state.cli_login_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let generation = state.cli_login.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    *state.cli_login.id.lock() = id;
     mark_starting(&STARTING, generation);
     generation
 }
@@ -72,14 +106,14 @@ pub(super) async fn begin_attempt(
     state: &std::sync::Arc<crate::state::AppState>,
     args: &serde_json::Value,
 ) -> Option<(u64, std::collections::HashMap<String, String>)> {
-    let generation = claim_attempt(state);
+    let generation = claim_attempt(state, login_id(args));
     let env = login_env(args).await;
     if take_starting(&STARTING, generation) {
         return Some((generation, env));
     }
     // Cancelled while it waited: the login this attempt replaced left its slots marked live, and its own reaper skips
     // them now that the number moved on. When no newer attempt has taken over, nothing is running, so clear them.
-    if state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
+    if state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
         *state.cli_login_stdin.lock() = None;
         state.cli_login_active.store(false, std::sync::atomic::Ordering::SeqCst);
     }
@@ -137,7 +171,7 @@ pub(super) async fn stop_login_child(child: &mut tokio::process::Child) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_starting, mark_starting, take_starting, wants_login_path};
+    use super::{cancel_applies, clear_starting, mark_starting, take_starting, wants_login_path};
     use std::collections::HashMap;
     use std::sync::atomic::AtomicU64;
 
@@ -177,6 +211,15 @@ mod tests {
         mark_starting(&starting, 4);
         assert!(!take_starting(&starting, 3), "the older start must not launch, nor end the newer one");
         assert!(take_starting(&starting, 4));
+    }
+
+    #[test]
+    fn a_cancel_ends_only_the_sign_in_it_names() {
+        assert!(cancel_applies(Some("b"), Some("b")));
+        assert!(cancel_applies(None, Some("b")), "a cancel that names none ends whatever runs");
+        assert!(!cancel_applies(Some("a"), Some("b")), "a late cancel of an older sign-in leaves the newer one");
+        assert!(!cancel_applies(Some(""), Some("b")), "a surface with no sign-in of its own ends none");
+        assert!(!cancel_applies(Some("a"), None));
     }
 
     #[test]

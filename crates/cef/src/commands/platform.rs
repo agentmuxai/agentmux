@@ -413,7 +413,7 @@ pub async fn open_external_blocking(args: &serde_json::Value) -> Result<serde_js
 #[cfg(target_os = "linux")]
 fn open_url_checked(url: &str) -> Result<(), String> {
     if !external_url_allowed(url) {
-        return Err(format!("Refusing to open URL with unsupported scheme: {}", url));
+        return Err(format!("Refusing to open URL with unsupported scheme: {}", link_for_log(url)));
     }
     let shown = link_for_log(url);
     tracing::info!(link = %shown, "open link: asking the system to open it");
@@ -423,7 +423,7 @@ fn open_url_checked(url: &str) -> Result<(), String> {
             Ok(())
         }
         Err(failure) => {
-            tracing::warn!(link = %shown, error = %failure, "open link: could not open the link");
+            tracing::warn!(link = %shown, error = %failure.to_string().replace(url, &shown), "open link: could not open the link");
             Err(format!("Could not open the link in a browser: {failure}"))
         }
     }
@@ -460,12 +460,17 @@ fn external_url_allowed(url: &str) -> bool {
 /// Validates the scheme first — defends against command injection and unexpected
 /// protocol handlers.
 pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
+    open_url_in_default_browser_as(url, &link_for_log(url))
+}
+
+/// [`open_url_in_default_browser`] for a caller that says what the log may hold of the link (a browser pane's popup).
+pub fn open_url_in_default_browser_as(url: &str, shown: &str) -> Result<(), String> {
     // Allow safe URL schemes. vscode:// is included so that file-path links
     // with a :line suffix can open the file at the correct line in VS Code.
     if !external_url_allowed(url) {
-        return Err(format!("Refusing to open URL with unsupported scheme: {}", url));
+        return Err(format!("Refusing to open URL with unsupported scheme: {shown}"));
     }
-    tracing::info!(link = %link_for_log(url), "open link: asking the system to open it");
+    tracing::info!(link = %shown, "open link: asking the system to open it");
 
     #[cfg(target_os = "windows")]
     {
@@ -493,13 +498,13 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     {
         // Omarchy's own launcher, `xdg-open`, then `gio open`, with AgentMux's AppImage environment taken out and the way each
         // ended in the host log (agentmux_common::open_url). Off this thread: a launcher is given a few seconds to fail.
-        agentmux_common::open_url::open_url_in_background(url, agentmux_common::open_url::default_prepare);
+        agentmux_common::open_url::open_url_in_background_as(url, shown.to_string(), agentmux_common::open_url::default_prepare);
     }
 
     Ok(())
 }
 
-/// A link for the log: scheme, host and path, never the query or fragment (a sign-in link's query carries its state).
+/// A link for the log: scheme, host and port.
 fn link_for_log(url: &str) -> String {
     agentmux_common::open_url::link_for_log(url)
 }
@@ -1283,9 +1288,9 @@ mod file_manager_tests {
     fn a_link_for_the_log_has_no_query_or_fragment() {
         assert_eq!(
             link_for_log("https://claude.ai/oauth/authorize?code_challenge=abc&state=xyz#frag"),
-            "https://claude.ai/oauth/authorize"
+            "https://claude.ai"
         );
-        assert_eq!(link_for_log("https://docs.agentmux.ai/a/b"), "https://docs.agentmux.ai/a/b");
-        assert_eq!(link_for_log("https://x.test/?only=query"), "https://x.test/");
+        assert_eq!(link_for_log("https://docs.agentmux.ai/a/b"), "https://docs.agentmux.ai");
+        assert_eq!(link_for_log("https://x.test/?only=query"), "https://x.test");
     }
 }

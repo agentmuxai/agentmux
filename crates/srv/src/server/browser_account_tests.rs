@@ -16,6 +16,8 @@ use crate::backend::vault::uses::{self, Decision, UseAnswer};
 
 /// What the stand-in host was asked, and what it says the field is.
 struct Host {
+    /// What `signup_fill` answers; `null` for the usual success.
+    fill: StdMutex<Value>,
     seen: StdMutex<Vec<(String, Value)>>,
     probe: StdMutex<Value>,
 }
@@ -24,7 +26,7 @@ async fn host_route(AxState(h): AxState<Arc<Host>>, Path(route): Path<String>, J
     h.seen.lock().unwrap().push((route.clone(), body));
     match route.as_str() {
         "signup_probe" => Json(json!({ "ok": true, "data": h.probe.lock().unwrap().clone() })),
-        "signup_fill" => Json(json!({ "ok": true, "data": { "fields": 2 } })),
+        "signup_fill" => Json(Some(h.fill.lock().unwrap().clone()).filter(|v| !v.is_null()).unwrap_or_else(|| json!({ "ok": true, "data": { "fields": 2 } }))),
         _ => Json(json!({ "ok": false, "error": "unknown" })),
     }
 }
@@ -47,7 +49,7 @@ async fn setup(identity: Option<&str>) -> Setup {
     seal::use_test_key();
     let state = crate::server::tests::test_state();
     let site = site();
-    let host = Arc::new(Host { seen: StdMutex::new(Vec::new()), probe: StdMutex::new(json!({ "origin": site, "field": "t-1", "change": false, "minlength": 12 })) });
+    let host = Arc::new(Host { fill: StdMutex::new(Value::Null), seen: StdMutex::new(Vec::new()), probe: StdMutex::new(json!({ "origin": site, "field": "t-1", "change": false, "minlength": 12 })) });
     let app = Router::new().route("/agentmux/browser/:route", post(host_route)).with_state(host.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -173,6 +175,22 @@ async fn a_no_makes_no_password_and_types_nothing() {
     assert!(activity.contains(&s.auth.agent_id) && activity.contains("denied"), "the refusal is recorded as the agent's: {activity}");
 }
 
+#[tokio::test]
+async fn a_site_with_a_saved_sign_in_asks_about_a_new_account_every_time() {
+    use crate::server::browser_site_permissions as perms;
+    let s = setup(None).await;
+    let space = crate::backend::vault::signins::Space { profile: "personal".into(), origin: s.site.clone(), realm: String::new(), proxy: false };
+    crate::backend::vault::signins::save(&s.state.identity_store, &space, "sam@example.com", "the one that works").unwrap();
+    perms::add_kind(&s.state, &s.auth.agent_id, &s.site, perms::ACCOUNTS).unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    let (status, body) = generate(&s).await;
+    let asked = ask.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(asked.account && !asked.offer_always && asked.silence_is_no, "asked again, with no Always, and silence is a no");
+    assert!(asked.reason.contains("already saved"), "{}", asked.reason);
+    assert!(asked_of(&s, "signup_fill").is_empty(), "nothing typed");
+}
+
 /// A password-change form on the site: the saved sign-in it changes, and a host that says the form is one.
 fn change_form(s: &Setup, saved_as: &str, saved_password: &str) -> String {
     let space = crate::backend::vault::signins::Space { profile: "personal".into(), origin: s.site.clone(), realm: String::new(), proxy: false };
@@ -184,6 +202,11 @@ fn change_form(s: &Setup, saved_as: &str, saved_password: &str) -> String {
 fn password_of(s: &Setup, id: &str) -> String {
     let row = s.state.identity_store.vault_get(id).unwrap().unwrap();
     seal::open(&seal::key(false).unwrap(), &row.id, &row.sealed).unwrap().get("password").unwrap_or("").to_string()
+}
+
+fn send_change(s: &Setup, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text("alex@example.com"), text(password));
 }
 
 #[tokio::test]
@@ -204,10 +227,15 @@ async fn a_password_change_asks_every_time_and_keeps_the_new_password_beside_the
     assert_eq!(kept(&s).len(), 1, "no second entry");
     assert_eq!(password_of(&s, &saved), "the one that works", "the saved password is the one that works until the form is sent");
     let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
-    assert_eq!((versions.len(), versions[0].state.as_str(), versions[0].how.as_str()), (1, "pending", "password change"));
+    // Typed into the page: kept until a change is taken or the person settles it, seen sent or not.
+    assert_eq!((versions.len(), versions[0].state.as_str(), versions[0].how.as_str()), (1, crate::backend::vault::versions::SENT, "password change"));
 
-    // The form is sent with it: the new password is the sign-in's, the old one kept 7 days.
-    super::super::browser_change::sent(&s.state, &s.block, &s.site, zeroize::Zeroizing::new("alex@example.com".into()), zeroize::Zeroizing::new(new.clone()));
+    // The form is sent with it: nothing changes until the site takes it.
+    send_change(&s, &new);
+    assert_eq!(password_of(&s, &saved), "the one that works", "sending alone changes nothing");
+    // The form posts, and the site answers with no change form: the new password is the sign-in's, the old one kept 7 days.
+    super::super::browser_change::posted(&s.block);
+    super::super::browser_change::landed(&s.state, &s.block, false, true);
     assert_eq!(password_of(&s, &saved), new);
     let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
     assert_eq!((versions.len(), versions[0].state.as_str()), (1, "previous"));
@@ -215,6 +243,127 @@ async fn a_password_change_asks_every_time_and_keeps_the_new_password_beside_the
     let activity = serde_json::to_string(&crate::backend::vault::activity(&s.state.identity_store, 50).unwrap()).unwrap();
     assert!(activity.contains("filled on password change") && activity.contains("changed password") && activity.contains(&s.auth.agent_id), "{activity}");
     assert!(!activity.contains(&new) && !activity.contains("the one that works"), "{activity}");
+}
+
+/// A change an agent made, typed and sent: the sign-in's id and the new password.
+async fn sent_change(s: &Setup) -> (String, String) {
+    let saved = change_form(s, "alex@example.com", "the one that works");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = generate(s).await;
+    ask.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["change"], true, "{body}");
+    let new = asked_of(s, "signup_fill")[0]["password"].as_str().unwrap().to_string();
+    send_change(s, &new);
+    (saved, new)
+}
+
+/// The saved password is as it was, the pane asks the person, and the sent one is still there to take.
+fn assert_asked(s: &Setup, saved: &str) {
+    assert_eq!(password_of(s, saved), "the one that works");
+    let block = s.state.mstore.get::<crate::backend::obj::Block>(&s.block).unwrap().unwrap();
+    let strip = &block.meta["browser:signin_offer"];
+    assert_eq!((strip["unconfirmed"].as_bool(), strip["update"].as_bool(), strip["saved"].as_bool()), (Some(true), Some(true), Some(false)), "{strip}");
+    let versions = crate::backend::vault::versions::list(&s.state.identity_store, saved).unwrap();
+    assert_eq!((versions.len(), versions[0].state.as_str()), (1, "sent, not confirmed"));
+}
+
+#[tokio::test]
+async fn a_change_form_that_comes_back_leaves_the_saved_password_and_asks_the_person() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, _) = sent_change(&s).await;
+    // The same form with an error, at this address or any other.
+    change::posted(&s.block);
+    change::landed(&s.state, &s.block, true, true);
+    assert_asked(&s, &saved);
+    // Nothing that happens later answers for the person.
+    change::landed(&s.state, &s.block, false, true);
+    change::form_gone(&s.state, &s.block);
+    super::super::browser_signin_offer::settled(&s.state, &s.block);
+    assert_asked(&s, &saved);
+}
+
+#[tokio::test]
+async fn an_answer_with_an_error_or_a_page_the_form_did_not_post_to_asks_the_person() {
+    use super::super::browser_change as change;
+    for (posted, ok) in [(true, false), (false, true)] {
+        let s = setup(None).await;
+        let (saved, _) = sent_change(&s).await;
+        if posted {
+            change::posted(&s.block);
+        }
+        change::landed(&s.state, &s.block, false, ok);
+        assert_asked(&s, &saved);
+    }
+}
+
+#[tokio::test]
+async fn a_slow_answer_to_a_posted_form_still_takes_the_new_password() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    change::posted(&s.block);
+    // The page hides its form while it waits: that says nothing yet.
+    change::form_gone(&s.state, &s.block);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(password_of(&s, &saved), "the one that works");
+    change::landed(&s.state, &s.block, false, true);
+    assert_eq!(password_of(&s, &saved), new);
+}
+
+#[tokio::test]
+async fn a_form_that_returns_after_it_was_taken_for_gone_takes_the_change_back_and_asks() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    // Hidden behind a spinner long enough to count as gone, then drawn again with an error.
+    change::form_gone(&s.state, &s.block);
+    assert_eq!(password_of(&s, &saved), new);
+    change::form_back(&s.state, &s.block);
+    assert_asked(&s, &saved);
+    let lines = s.state.identity_store.vault_activity_all().unwrap();
+    let took_back: Vec<String> = lines.into_iter().filter(|l| l.entry_id == saved && l.action == "took back a changed password").map(|l| l.actor).collect();
+    assert_eq!(took_back, ["AgentMux"], "the app took it back, not the agent");
+}
+
+#[tokio::test]
+async fn a_form_that_returns_after_the_watch_has_ended_takes_no_change_back() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    change::form_gone(&s.state, &s.block);
+    change::end_watch(&s.block);
+    change::form_back(&s.state, &s.block);
+    assert_eq!(password_of(&s, &saved), new);
+}
+
+#[tokio::test]
+async fn a_form_a_script_sends_is_taken_once_it_has_gone() {
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    super::super::browser_change::form_gone(&s.state, &s.block);
+    assert_eq!(password_of(&s, &saved), new);
+}
+
+/// A fill that failed: the value is dropped only when the host says nothing went into the page.
+#[tokio::test]
+async fn a_change_the_page_may_have_is_kept_and_one_it_never_had_is_not() {
+    for (error, kept_versions) in [
+        ("the field didn't take the value, so nothing more was typed".to_string(), 1),
+        (format!("no field was offered for this password {}", agentmux_common::browser_control_types::NOTHING_TYPED), 0),
+    ] {
+        let s = setup(None).await;
+        let saved = change_form(&s, "alex@example.com", "the one that works");
+        *s.host.fill.lock().unwrap() = json!({ "ok": false, "error": error });
+        let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+        let (status, body) = generate(&s).await;
+        ask.await.unwrap();
+        assert_ne!(status, StatusCode::OK, "{body}");
+        let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
+        assert_eq!(versions.len(), kept_versions, "{error}: {body}");
+        assert_eq!(password_of(&s, &saved), "the one that works");
+    }
 }
 
 #[tokio::test]

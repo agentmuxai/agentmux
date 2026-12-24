@@ -51,8 +51,8 @@ pub(super) async fn handle_takeover(
 }
 
 /// Why a `register` request is refused, if it is: `pane_uid` is the agent the pane belongs to (`None`
-/// for a pane with no agent, which the window may register under any name and no agent's token may),
-/// `sent` the name as sent and `routed` after sanitising. A pane for an agent another live pane of this
+/// for a pane with no agent, which the window may register under a name that is no agent's and no
+/// agent's token may), `sent` the name as sent and `routed` after sanitising. A pane for an agent another live pane of this
 /// AgentMux already holds is refused too.
 pub(super) async fn register_refusal(
     state: &AppState,
@@ -63,7 +63,12 @@ pub(super) async fn register_refusal(
     routed: &str,
 ) -> Option<Response> {
     let Some(uid) = pane_uid else {
-        return caller.and_then(Caller::uid).map(|_| forbidden(NOT_YOUR_PANE));
+        if caller.and_then(Caller::uid).is_some() {
+            return Some(forbidden(NOT_YOUR_PANE));
+        }
+        let (mstore, sent, routed) = (state.mstore.clone(), sent.to_string(), routed.to_string());
+        let taken = tokio::task::spawn_blocking(move || mstore.name_is_an_agents(&sent) || mstore.name_is_an_agents(&routed)).await.unwrap_or(true);
+        return taken.then(|| forbidden("FORBIDDEN: an agent's name registers only that agent's own pane"));
     };
     let (mstore, uid_owned, sent, routed) = (state.mstore.clone(), uid.to_string(), sent.to_string(), routed.to_string());
     let own = tokio::task::spawn_blocking(move || {
@@ -202,6 +207,30 @@ mod tests {
         }
         assert!(state.reactive_handler.get_agent_by_block("pb-block-plain").is_some(), "nothing was torn down");
         let _ = state.reactive_handler.unregister_block("pb-block-plain");
+    }
+
+    #[tokio::test]
+    async fn a_pane_with_no_agent_does_not_register_under_an_agents_name() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let (state, _token) = world();
+        let mut fork = test_agent_def("uid-pb-fork", "pb-loap-3", "claude", "agent", 1, "");
+        fork.name = "PB Loap #3".to_string();
+        fork.slug = "pb-loap-3".to_string();
+        state.mstore.agent_def_insert(&mut fork).unwrap();
+        let mut plain = crate::backend::obj::Block { oid: "pb-block-shell".to_string(), ..Default::default() };
+        state.mstore.insert(&mut plain).unwrap();
+        let register = "/agentmux/reactive/register";
+
+        for name in ["pb-beta", "PB-Beta", "uid-pb-beta", "PB Loap #3", "PB-Loap-3", "pb-loap-3"] {
+            let (status, v) = post(&state, None, register, json!({ "agent_id": name, "block_id": "pb-block-shell" })).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {v}");
+        }
+        assert!(state.reactive_handler.get_agent_by_block("pb-block-shell").is_none(), "nothing was registered");
+
+        let (status, v) = post(&state, None, register, json!({ "agent_id": "pb-scratch", "block_id": "pb-block-shell" })).await;
+        assert_eq!(status, StatusCode::OK, "a name that is no agent's: {v}");
+        let _ = state.reactive_handler.unregister_block("pb-block-shell");
     }
 
     #[test]

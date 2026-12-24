@@ -38,7 +38,7 @@ fn add(s: &Store, id: &str) {
 }
 
 fn rule(who: GateWho, resets: GateResets) -> GateRule {
-    GateRule { id: "look-check".into(), after: "merged".into(), who, resets_on: resets, needs_marks: true, window_secs: DEFAULT_QUOTE_WINDOW_SECS }
+    GateRule { id: "look-check".into(), after: "merged".into(), who, resets_on: resets, needs_marks: true, window_secs: DEFAULT_QUOTE_WINDOW_SECS, by: Vec::new() }
 }
 
 fn new_mark(work: &str, state: &str) -> NewMark {

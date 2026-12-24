@@ -29,7 +29,7 @@ describe("summary text", () => {
         expect(rowButtonLabel({ to: "vault", id: "u" }, "Clare", false)).toBe("Answer Clare");
         expect(rowButtonLabel({ to: "kanban" }, "Kanban", false)).toBe("Open the Kanban");
         expect(rowButton({ to: "swarm" }, false)).toBe("Open");
-        expect(rowButtonLabel({ to: "swarm" }, "Clare", false)).toBe("Open Clare in the Swarm");
+        expect(rowButtonLabel({ to: "swarm" }, "Clare", false)).toBe("Open Clare in Fleet");
     });
 
     it("counts a countdown down to zero", () => {

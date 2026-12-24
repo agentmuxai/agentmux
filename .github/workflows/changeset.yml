@@ -39,7 +39,7 @@ jobs:
           RELEASE_FILES: "VERSION_HISTORY.md package.json"
         run: |
           set -euo pipefail
-          if printf '%s' "$LABELS" | grep -q '"no-changeset"'; then
+          if grep -q '"no-changeset"' <<< "$LABELS"; then
             echo "Skipped: the PR has the no-changeset label."; exit 0
           fi
           case "$AUTHOR" in

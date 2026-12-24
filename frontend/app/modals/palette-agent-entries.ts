@@ -13,6 +13,7 @@ import { seatBadgeText } from "@/app/agent-model/seat-format";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
+import { makeIconClass } from "@/util/util";
 
 const AGENT_CATEGORY = "Agent";
 
@@ -38,8 +39,8 @@ export function seatText(seat: Pick<AgentSeat, "role" | "qualifier" | "area"> | 
     return area ? `${badge} · ${area}` : badge;
 }
 
-/** An icon-font name ("robot", "shield"), as against a text glyph a provider's definition carries ("✖", "X", "✦"). */
-const isIconName = (icon: string | undefined): icon is string => !!icon && /^[a-z0-9-]+$/i.test(icon) && icon.length > 1;
+/** An icon name makeIconClass draws (plain or solid@/regular@/brands@/custom@), as against a text glyph ("✖", "X", "✦"). */
+const isIconName = (icon: string | undefined): icon is string => !!icon && icon.length > 1 && makeIconClass(icon, false) !== null;
 
 /** What the palette shows after an agent's name: its seat and area, then its state. */
 export function agentDetail(row: Pick<AgentRuntime, "state">, seat: AgentSeat | undefined): string {

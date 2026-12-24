@@ -5,6 +5,7 @@
 //! budgets, gated memory-pause recovery, and HTTP-basic auth registry.
 //! Extracted verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use super::host_page::data_url;
 use super::frontend_stalled::take_marked_hung;
 use super::recovery_pages::{
     crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, recovery_navigation_url,
+    web_page_crash_page,
 };
 use super::{AgentMuxHandler, CRASH_BUDGET, CRASH_BUDGET_WINDOW, MEMORY_PAUSE_WINDOW, RESUME_FLOOR_MB};
 
@@ -115,6 +117,10 @@ impl AgentMuxHandler {
         #[cfg(not(target_os = "windows"))]
         crate::commands::orphan_reconcile::reconcile_and_drain(&self.state);
 
+        if browser.as_deref().is_some_and(|b| self.recover_web_page(b, reason, error_code)) {
+            return;
+        }
+
         // ── Gated renderer recovery (SPEC_GATED_RENDERER_RECOVERY §6.B) ──
         // A renderer OOM while the system commit limit is exhausted is
         // transient OS pressure, NOT a broken renderer — no amount of retrying
@@ -204,15 +210,8 @@ impl AgentMuxHandler {
         // overhead from this block.
         let browser_id = browser.as_ref().map(|b| b.identifier());
         if let Some(bid) = browser_id {
-            let now = Instant::now();
-            let history = self.crash_history.entry(bid).or_default();
-            // Prune entries outside the window before counting.
-            while history.front().is_some_and(|t| now.duration_since(*t) > CRASH_BUDGET_WINDOW) {
-                history.pop_front();
-            }
-            history.push_back(now);
-            if history.len() > CRASH_BUDGET {
-                let crashes_in_window = history.len();
+            let crashes_in_window = self.count_crash(bid);
+            if crashes_in_window > CRASH_BUDGET {
                 tracing::error!(
                     target: "crash",
                     kind = "crash_loop_aborted",
@@ -288,6 +287,41 @@ impl AgentMuxHandler {
         }
     }
 
+    /// Records a crash of browser `id` and answers how many it has had within `CRASH_BUDGET_WINDOW`.
+    fn count_crash(&mut self, id: i32) -> usize {
+        let now = Instant::now();
+        let history = self.crash_history.entry(id).or_default();
+        // Prune entries outside the window before counting.
+        while history.front().is_some_and(|t| now.duration_since(*t) > CRASH_BUDGET_WINDOW) {
+            history.pop_front();
+        }
+        history.push_back(now);
+        history.len()
+    }
+
+    /// A browser pane or a popup shows someone else's page, and AgentMux's own pages can't load there. Its crash page
+    /// reloads the address it was on and carries it (`failed_url_fragment`), so the pane goes on showing and saving that
+    /// address. False for any other browser, which the recovery below brings back to the app.
+    fn recover_web_page(&mut self, browser: &Browser, reason: &str, error_code: i32) -> bool {
+        let id = browser.identifier();
+        let pane = crate::browser_pane::callbacks::resolve_pane_block_id(&self.state, browser).is_some();
+        if !pane && !self.popup_browser_ids.contains(&id) {
+            return false;
+        }
+        // Once past the budget the crash page is loaded; past that, it is what keeps dying, so it isn't loaded again.
+        let crashes = self.count_crash(id);
+        if crashes > CRASH_BUDGET + 1 {
+            tracing::error!(target: "crash", kind = "crash_loop_aborted", browser_id = id, crashes, "web page keeps crashing — left as it is");
+            return true;
+        }
+        let address = crate::browser_pane::callbacks::main_frame_url(browser);
+        if let Some(mut frame) = browser.main_frame() {
+            let html = web_page_crash_page(reason, error_code, &address);
+            super::navigation::load_html_page(&mut frame, &html, &address);
+        }
+        true
+    }
+
     /// [DIAG] Top-of-`on_auth_credentials` entry log — fires unconditionally before every early-return
     /// so we can confirm whether CEF is invoking the callback at all for a given URL. The reagent-merged
     /// browser-pane auth flow (#906) appeared to fail silently for some sites in dev mode (e.g.
@@ -296,21 +330,10 @@ impl AgentMuxHandler {
     ///   - Visible → CEF is calling the callback; early return below OR downstream path is the problem.
     ///   - Not visible → CEF is suppressing the call entirely (caching, security policy, missing vtable
     ///     wire-up).
-    fn log_auth_entry(
-        origin_url: Option<&CefString>,
-        host: Option<&CefString>,
-        port: ::std::os::raw::c_int,
-        realm: Option<&CefString>,
-        is_proxy: bool,
-        has_browser: bool,
-        has_callback: bool,
-    ) {
-        let origin_dbg = origin_url.map(CefString::to_string).unwrap_or_default();
-        let host_dbg = host.map(CefString::to_string).unwrap_or_default();
-        let realm_dbg = realm.map(CefString::to_string).unwrap_or_default();
+    fn log_auth_entry(port: ::std::os::raw::c_int, is_proxy: bool, has_browser: bool, has_callback: bool) {
         tracing::info!(
-            "[browser-pane-auth][ENTRY] origin={:?} host={:?}:{} realm={:?} is_proxy={} has_browser={} has_callback={}",
-            origin_dbg, host_dbg, port, realm_dbg, is_proxy, has_browser, has_callback,
+            "[browser-pane-auth][ENTRY] port={} is_proxy={} has_browser={} has_callback={}",
+            port, is_proxy, has_browser, has_callback,
         );
     }
 
@@ -337,7 +360,7 @@ impl AgentMuxHandler {
         _scheme: Option<&CefString>,
         callback: Option<&mut AuthCallback>,
     ) -> ::std::os::raw::c_int {
-        Self::log_auth_entry(origin_url, host, port, realm, is_proxy != 0, browser.is_some(), callback.is_some());
+        Self::log_auth_entry(port, is_proxy != 0, browser.is_some(), callback.is_some());
 
         // Resolve the pane block_id from the browser ref. If this isn't
         // a browser-pane browser (i.e. it's the host frontend's browser),
@@ -376,8 +399,8 @@ impl AgentMuxHandler {
 
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
-            "[browser-pane-auth][{}] auth-required origin={:?} host={:?}:{} realm={:?} is_proxy={} request_id={}",
-            block_id_short, origin, host_str, port, realm_str, is_proxy_bool, request_id,
+            "[browser-pane-auth][{}] auth-required origin={:?} is_proxy={} request_id={}",
+            block_id_short, address_for_log(&block_id, &origin), is_proxy_bool, request_id,
         );
 
         // Park the callback so the renderer's submit/cancel IPC can
@@ -389,13 +412,23 @@ impl AgentMuxHandler {
             request_id.clone(),
             block_id.clone(),
             cb.clone(),
-            super::agent_notice::on_auth_expired(&self.state, &block_id, &host_str),
+            {
+                let told = super::agent_notice::on_auth_expired(&self.state, &block_id, &host_str);
+                let (state, expired) = (self.state.clone(), request_id.clone());
+                Box::new(move || {
+                    crate::credential_broker::boxes_settled(&state, &[expired]);
+                    told();
+                })
+            },
         );
 
         // A subresource is classified here, while the browser is still valid.
         let main_url = b.main_frame().map(|frame| CefString::from(&frame.url()).to_string());
         let page = crate::credential_broker::challenge_kind::page_for(b.identifier(), &host_str, main_url.as_deref());
         let subresource = crate::credential_broker::challenge_kind::is_subresource(is_proxy_bool, &host_str, &page);
+        if !is_proxy_bool && page.own_document {
+            crate::credential_broker::challenge_kind::note_page_challenge(&request_id);
+        }
         crate::credential_broker::on_auth_challenge(
             self.state.clone(),
             request_id,

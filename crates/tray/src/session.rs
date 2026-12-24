@@ -41,6 +41,45 @@ pub fn should_show_tray(headless: bool, container: bool, desktop: bool) -> bool 
     headless && !container && desktop
 }
 
+/// What the Headless tray helper does when it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnStart {
+    Show,
+    /// Linux: started with the service, maybe before the desktop: wait for the desktop's display.
+    WaitForDesktop,
+    Quit,
+}
+
+/// `desktop`: [`desktop_session`]. `login_start`: the server was started by its service at boot or login.
+pub fn on_start(container: bool, desktop: bool, login_start: bool, linux: bool) -> OnStart {
+    if should_show_tray(true, container, desktop) {
+        OnStart::Show
+    } else if login_start && linux && !container {
+        OnStart::WaitForDesktop
+    } else {
+        OnStart::Quit
+    }
+}
+
+/// The variables a desktop session hands its programs, which a service started before it doesn't have.
+const DESKTOP_VARIABLES: &[&str] = &[
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+    "DESKTOP_SESSION",
+];
+
+/// The desktop's variables in what `systemctl --user show-environment` answered, once they and `have` (this
+/// process's own) make a session that can show the icon.
+pub fn desktop_environment(shown: &str, have: impl Fn(&str) -> Option<String>) -> Option<Vec<(String, String)>> {
+    let found: Vec<(String, String)> = shown
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(name, value)| DESKTOP_VARIABLES.contains(name) && !value.is_empty())
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let set = |wanted: &str| found.iter().any(|(name, _)| name == wanted) || have(wanted).is_some_and(|v| !v.is_empty());
+    linux_session_ok(set("DISPLAY"), set("WAYLAND_DISPLAY"), set("DBUS_SESSION_BUS_ADDRESS")).then_some(found)
+}
+
 /// The tray helper's own container check: the AgentMux container marker or, on Linux, Docker's or
 /// Podman's root markers.
 pub fn in_container() -> bool {
@@ -175,5 +214,24 @@ mod tests {
         assert!(!should_show_tray(false, false, true), "Desktop and Web have no Headless tray");
         assert!(!should_show_tray(true, true, true), "a container");
         assert!(!should_show_tray(true, false, false), "no desktop session");
+    }
+
+    #[test]
+    fn a_login_start_before_the_desktop_waits_for_it_on_linux() {
+        assert_eq!(on_start(false, false, true, true), OnStart::WaitForDesktop, "the service came up before the display");
+        assert_eq!(on_start(false, true, true, true), OnStart::Show);
+        assert_eq!(on_start(false, false, false, true), OnStart::Quit, "started by hand with no desktop");
+        assert_eq!(on_start(false, false, true, false), OnStart::Quit, "only Linux hands the display over late");
+        assert_eq!(on_start(true, false, true, true), OnStart::Quit, "a container");
+    }
+
+    #[test]
+    fn the_desktop_is_there_once_the_service_manager_has_a_display_and_a_bus() {
+        let bus = |name: &str| (name == "DBUS_SESSION_BUS_ADDRESS").then(|| "unix:path=/run/user/1000/bus".to_string());
+        assert_eq!(desktop_environment("HOME=/home/x\nPATH=/usr/bin\n", bus), None, "no display yet");
+        let found = desktop_environment("HOME=/home/x\nWAYLAND_DISPLAY=wayland-1\nDISPLAY=:0\n", bus).expect("a session");
+        assert_eq!(found, [("WAYLAND_DISPLAY".to_string(), "wayland-1".to_string()), ("DISPLAY".to_string(), ":0".to_string())]);
+        assert_eq!(desktop_environment("DISPLAY=:0\n", |_| None), None, "no session bus");
+        assert!(desktop_environment("DISPLAY=:0\nDBUS_SESSION_BUS_ADDRESS=unix:path=/b\n", |_| None).is_some());
     }
 }

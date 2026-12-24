@@ -663,6 +663,8 @@ const ALIASES: &[Alias] = &[
     Alias { from: &["warden", "jobs"], to: &["drone", "runs"] },
     Alias { from: &["drone", "jobs"], to: &["drone", "runs"] },
     Alias { from: &["drone", "job", "{job}"], to: &["drone", "run", "{job}"] },
+    Alias { from: &["fleet"], to: &["swarm"] },
+    Alias { from: &["fleet", "{section}"], to: &["swarm", "{section}"] },
 ];
 
 const UNLINKED: &[Unlinked] = &[

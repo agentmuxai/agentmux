@@ -212,6 +212,8 @@ export interface AskUserQuestionRequest {
     /** The AskUserQuestion tool_use id; echoed in the tool_result reply. */
     tool_use_id: string;
     questions: AskUserQuestionItem[];
+    /** The live stream parsed it: asked in this window's session, not read back from history. */
+    live?: boolean;
 }
 
 /** One question's answer. `selected` are chosen option labels (length 1 for

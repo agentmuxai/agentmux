@@ -75,6 +75,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 png = "0.18"
 windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
+    # GetCommandLineW: the launcher started again without Redirection Guard gets the same command line (redirection_guard.rs).
+    "Win32_System_Environment",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
     # RegisterApplicationRestart: a Store install is opened again after an update (src/store_restart.rs).

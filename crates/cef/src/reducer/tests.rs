@@ -477,6 +477,7 @@ fn drag_session(id: &str) -> DragSession {
         payload: crate::state::DragPayload {
             block_id: None,
             tab_id: Some("tab1".to_string()),
+            members: None,
         },
         started_at: 0,
     }
