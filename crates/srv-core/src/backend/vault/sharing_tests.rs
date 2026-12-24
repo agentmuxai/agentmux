@@ -1475,6 +1475,60 @@ fn answering_differently_on_two_computers_shows_each_the_other_as_left() {
     assert!(shown(&a, WORK).question.is_none() && shown(&b, &on_b).question.is_none());
 }
 
+/// A round of `m`'s with each of `peers` has just finished, as the loop notes it, and left nothing behind.
+fn reached(collection: &str, peers: &[&Machine]) {
+    for peer in peers {
+        status::note(collection, &peer.id, agentmux_common::time::now_ms(), &Ended::Synced, 0);
+    }
+}
+
+fn line_of(m: &Machine, vault: &str) -> String {
+    shown(m, vault).sync.expect("a line").state
+}
+
+#[test]
+fn a_vault_is_not_in_sync_until_every_computer_in_it_has_been_reached() {
+    let (a, b, c, collection, _, on_c) = three_in_work();
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&c, &on_c), "not_reached");
+    reached(&collection, &[&b]);
+    assert_eq!(line_of(&c, &on_c), "in_sync");
+}
+
+#[test]
+fn a_vault_with_a_change_not_applied_or_writes_held_here_is_not_in_sync() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&b, &on_b), "in_sync");
+
+    // Tried once and not taken.
+    b.store.conn().lock().unwrap().execute("INSERT INTO db_sync_vault_retries (vault, record, tries) VALUES (?1, 'r', 1)", [&collection]).unwrap();
+    assert_eq!(line_of(&b, &on_b), "waiting");
+    b.store.conn().lock().unwrap().execute("DELETE FROM db_sync_vault_retries", []).unwrap();
+
+    // Held after a restore.
+    log::hold(&b.store.conn().lock().unwrap(), &collection, NOW + 2, 99).unwrap();
+    assert_eq!(line_of(&b, &on_b), "holding");
+}
+
+#[test]
+fn a_change_a_removal_left_to_be_written_again_is_not_in_sync() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 3).unwrap();
+    // b hears of the removal from a, before a round of its own writes the change again.
+    let _ = round(&a, &b, &collection);
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&b, &on_b), "unsent");
+}
+
 #[test]
 fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer() {
     let (a, b, c, collection, on_b, on_c) = three_in_work();
