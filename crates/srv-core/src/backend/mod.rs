@@ -216,6 +216,7 @@ pub mod audit_activity;
 pub mod session_total;
 pub mod audit_live;
 pub mod audit_query;
+pub mod learned_skills;
 pub mod memory;
 pub mod agent_bundle_sidecar;
 pub mod continuity_state;
