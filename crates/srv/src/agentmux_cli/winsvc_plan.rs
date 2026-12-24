@@ -73,6 +73,14 @@ pub fn key_file(data_root: &Path, channel: &str, version: &str) -> PathBuf {
     data_root.join("channels").join(channel).join("versions").join(version).join("data").join("srv-auth-key")
 }
 
+/// The file, beside the key, where the service says that a first start is still preparing its data.
+pub const PROGRESS_FILE: &str = "start-progress";
+
+/// [`PROGRESS_FILE`] of the version whose key this is.
+pub fn progress_file(key_file: &Path) -> PathBuf {
+    key_file.with_file_name(PROGRESS_FILE)
+}
+
 /// The file the server writes its web port to, beside its key.
 pub fn port_file(key_file: &Path) -> PathBuf {
     let mut name = key_file.file_name().unwrap_or_default().to_os_string();

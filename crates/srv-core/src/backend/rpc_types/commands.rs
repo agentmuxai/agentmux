@@ -196,6 +196,8 @@ pub const COMMAND_EVENT_READ_HISTORY: &str = "eventreadhistory";
 
 // Config commands
 pub const COMMAND_SET_CONFIG: &str = "setconfig";
+/// The DeepSeek key from a page with no host (`server::vault_person_key`): the person's window only.
+pub const COMMAND_VAULT_DEEPSEEK_KEY: &str = "vault.deepseek_key";
 pub const COMMAND_GET_FULL_CONFIG: &str = "getfullconfig";
 
 // Remote commands
@@ -744,6 +746,9 @@ pub const COMMAND_HISTORY_RECLAIM: &str = "history.reclaim";
 // agent's sessions from its record. The window's, not agent APIs.
 pub const COMMAND_HISTORY_AGENTS: &str = "history.agents";
 pub const COMMAND_HISTORY_AGENT_SESSIONS: &str = "history.agent_sessions";
+// Where an entry of Memory → History opens in the record: the zone and the
+// byte just past its last message. The window's, not an agent API.
+pub const COMMAND_HISTORY_ENTRY_LOCATION: &str = "history.entry_location";
 // The line the Agent History view loads up to for a time or a session's end.
 pub const COMMAND_HISTORY_LOCATE: &str = "history.locate";
 // The Audit view's merged list of jekts, actions, registrations and agent starts and ends (backend::audit_query). The window's, not an agent API.

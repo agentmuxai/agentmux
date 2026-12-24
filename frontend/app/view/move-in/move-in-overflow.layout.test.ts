@@ -98,8 +98,7 @@ interface Measured {
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const hosts = CASES.map(
         (c) => `<div id="host-${c.width}-${c.zoom}" style="width:${c.width}px"><div class="move-in" style="--pane-zoom:${c.zoom}">${PANEL}</div></div>`,
     ).join("");

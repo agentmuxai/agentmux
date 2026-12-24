@@ -118,8 +118,7 @@ interface Measured {
 
 let measured: Measured = { tiles: [] };
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const elk = new ELK();
     const nodes = TILES.map((_, i) => ({ id: `n${i}` }));
     const edges = nodes.slice(1).map((_, i) => ({ id: `e${i}`, source: `n${i}`, target: `n${i + 1}` }));

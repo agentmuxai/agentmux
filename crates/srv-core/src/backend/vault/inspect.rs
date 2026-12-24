@@ -509,6 +509,7 @@ fn update_inner(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Op
     if !changed.is_empty() {
         let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
         let kept = DetailsKept {
+            id: 0,
             entry_id: row.id.clone(),
             entry_created_at: row.created_at,
             label: row.label.clone(),

@@ -86,7 +86,13 @@ pub(crate) async fn handle_hook(
         source: event_source::WEBHOOK_LOCAL.to_string(),
         input: json!({ "body": object, "received_ms": agentmux_common::time::now_ms() }),
     };
+    let heard_as = event.id.clone();
     let fired = state.cron_scheduler.fire_event(&job, event).await;
+    // A call that the policy, a limit or Pause all refused was not kept: say so, so its sender can send it again.
+    let heard = state.cron_scheduler.runs().is_some_and(|l| l.store().job_event_heard(&job.id, &heard_as).unwrap_or(true));
+    if fired.run_id.is_none() && !heard {
+        return refuse(StatusCode::TOO_MANY_REQUESTS, "the trigger isn't starting a run now; send it again later");
+    }
     let status = match (&fired.outcome, &fired.waiting, &fired.run_id) {
         (Some(FireOutcome::Delivered { .. }), _, _) => "started",
         (_, Some(_), Some(_)) => "waiting",

@@ -29,8 +29,8 @@ const current = Array.from({ length: TOTAL }, (_, i) => text(`current ${i}`));
 /** Records that are nodes of their own: one on the newest page, one on the page
  *  before it (which would shift a count-based id when that page is loaded). */
 const MARKER_LINE = TOTAL - 200;
-current[MARKER_LINE] = ev({ type: "user_message", message: "marker" });
-current[TOTAL - PAGE - 100] = ev({ type: "user_message", message: "earlier" });
+current[MARKER_LINE] = ev({ type: "user", message: { role: "user", content: "marker" }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
+current[TOTAL - PAGE - 100] = ev({ type: "user", message: { role: "user", content: "earlier" }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 const archived = [text("archived 0"), text("archived 1")];
 const reads: Array<{ offset: number; limit: number; archive_zone?: string }> = [];
 
