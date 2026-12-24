@@ -1030,6 +1030,32 @@ async fn words_waiting_for_a_processs_echo_go_when_that_process_ends() {
     assert!(lines[1].get("amx").is_none(), "{}", lines[1]);
 }
 
+#[tokio::test]
+async fn the_words_of_a_refused_turn_stop_waiting() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-refused";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, mut stdin) = mpsc::channel(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+    }
+    c.send_message("go on".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap();
+    let request = id_of(&stdin.try_recv().unwrap());
+    {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": request, "error": {"code": -32000, "message": "no"}}));
+        write_to_host(block, &mut inner, &fx);
+    }
+    // The same words from another source later are that source's, not the person's.
+    c.send_message("go on".into(), None, Some(&RecordOrigin::new(MessageOrigin::from_sender("agent1")))).unwrap();
+    c.outlet().write(&echo("go on"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    assert_eq!(parse(String::from_utf8(stored).unwrap().trim())["amx"]["origin"]["from"], "agent1");
+}
+
 #[test]
 fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
     use crate::backend::message_origin::MessageOrigin;
@@ -1042,6 +1068,7 @@ fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
         let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
         let start = id_of(&fx.send[1]);
         let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
-        assert_eq!(fx.expect, kept.then(|| ("one\n\ntwo".to_string(), person.clone())));
+        let noted = fx.expect.as_ref().map(|w| (w.text.clone(), w.source.clone()));
+        assert_eq!(noted, kept.then(|| ("one\n\ntwo".to_string(), person.clone())));
     }
 }

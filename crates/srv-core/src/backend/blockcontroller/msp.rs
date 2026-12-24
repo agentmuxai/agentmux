@@ -47,6 +47,8 @@ struct MspInner {
     stderr_tail: VecDeque<String>,
     /// Sessions `Agents fresh` ended: a launch built from a pane meta read before the id was cleared must not resume one.
     retired_sessions: Vec<String>,
+    /// Unanswered `turn/start` requests whose words wait for their echo: request id to `origin_ledger` entry.
+    noted: HashMap<u64, u64>,
     /// The sign-in folder the running process was started with (the provider's config-folder variable in the pane's `cmd:env`).
     launch_auth_dir: Option<String>,
 }
@@ -84,7 +86,15 @@ impl MspInner {
 
     /// The process that was to echo them is gone: words still waiting for it go.
     fn drop_unechoed(&mut self, block_id: &str) {
+        self.noted.clear();
         crate::backend::transcript::origin_ledger::forget(block_id);
+    }
+
+    /// `request` will get no echo: its words stop waiting.
+    fn unnote(&mut self, request: u64) {
+        if let Some(entry) = self.noted.remove(&request) {
+            crate::backend::transcript::origin_ledger::retract(entry);
+        }
     }
 }
 
@@ -279,6 +289,7 @@ impl MspController {
                 session: MspSession::new(),
                 stderr_tail: VecDeque::new(),
                 retired_sessions: Vec::new(),
+                noted: HashMap::new(),
                 launch_auth_dir: None,
             })),
             broker,
@@ -545,9 +556,7 @@ impl MspController {
                 let fx = {
                     let mut inner = outlet.inner.lock().unwrap();
                     let fx = inner.session.on_message(&json);
-                    if let Some(ref tx) = inner.stdin_tx {
-                        write_to_host(&outlet.block_id, tx, &fx);
-                    }
+                    write_to_host(&outlet.block_id, &mut inner, &fx);
                     if let Some(active) = fx.turn_active {
                         outlet.set_turn(&inner, active);
                     }
@@ -631,11 +640,12 @@ impl MspController {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
                 self.set_turn(&inner, true);
-                let noted = record.map(|record| origin_ledger::expect(&self.block_id, &message, record.clone()));
+                if let Some(record) = record {
+                    let entry = origin_ledger::expect(&self.block_id, &message, record.clone());
+                    inner.noted.insert(id, entry);
+                }
                 if let Err(e) = tx.try_send(line) {
-                    if let Some(noted) = noted {
-                        origin_ledger::retract(noted);
-                    }
+                    inner.unnote(id);
                     if inner.session.prompt_unsent(id) {
                         self.set_turn(&inner, false);
                     }
@@ -654,14 +664,26 @@ impl MspController {
 }
 
 /// Queue what a line from the host asked to be written to it. Waiting words with a known source are noted first, so
-/// their echo cannot come before.
-fn write_to_host(block_id: &str, tx: &mpsc::Sender<String>, fx: &Effects) {
-    if let Some((text, source)) = &fx.expect {
-        crate::backend::transcript::origin_ledger::expect(block_id, text, source.clone());
+/// their echo cannot come before; a turn the host refused is not echoed, so its words stop waiting.
+fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
+    match fx.turn_answered {
+        Some((request, true)) => inner.unnote(request),
+        Some((request, false)) => {
+            inner.noted.remove(&request);
+        }
+        None => {}
     }
-    for msg in &fx.send {
+    let Some(tx) = inner.stdin_tx.clone() else { return };
+    if let Some(waited) = &fx.expect {
+        let entry = crate::backend::transcript::origin_ledger::expect(block_id, &waited.text, waited.source.clone());
+        inner.noted.insert(waited.request, entry);
+    }
+    for (line, msg) in fx.send.iter().enumerate() {
         if tx.try_send(msg.clone()).is_err() {
             tracing::warn!(block_id = %block_id, "[msp] a message to muse serve was dropped — channel full or closed");
+            if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
+                inner.unnote(waited.request);
+            }
         }
     }
 }

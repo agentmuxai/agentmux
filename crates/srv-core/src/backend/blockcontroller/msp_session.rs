@@ -47,8 +47,20 @@ pub(super) struct Effects {
     /// A turn failed on the plan's quota (the host's `quota` object on its error): the host's words and when the window
     /// resets (unix ms). The account is out of quota, not signed out.
     pub quota_refused: Option<(String, Option<u64>)>,
-    /// A `turn/start` among `send` carries waiting words of one known source: the words, and where they came from.
-    pub expect: Option<(String, RecordOrigin)>,
+    /// A `turn/start` among `send` carries waiting words of one known source.
+    pub expect: Option<Expect>,
+    /// The host answered a `turn/start`: the request's id, and whether it refused it.
+    pub turn_answered: Option<(u64, bool)>,
+}
+
+/// Waiting words to note before the line that sends them is written (`origin_ledger`).
+#[derive(Debug, PartialEq)]
+pub(super) struct Expect {
+    pub text: String,
+    pub source: RecordOrigin,
+    /// The `turn/start` that carries them, and its place in `Effects::send`.
+    pub request: u64,
+    pub line: usize,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -358,8 +370,8 @@ impl MspSession {
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some((text, source)) = self.pending.take() {
                         let sid = sid.to_string();
-                        let (_, line) = self.turn_start(&sid, &text);
-                        fx.expect = source.map(|source| (text, source));
+                        let (request, line) = self.turn_start(&sid, &text);
+                        fx.expect = source.map(|source| Expect { text, source, request, line: fx.send.len() });
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
@@ -395,6 +407,7 @@ impl MspSession {
                 _ => self.fail(fx),
             }
         } else if self.turn_requests.remove(&id) {
+            fx.turn_answered = Some((id, error.is_some()));
             if let Some(r) = result {
                 let disposition = r.get("disposition").and_then(Value::as_str).unwrap_or("started");
                 let turn = r.get("turnId").and_then(Value::as_str).filter(|t| !t.is_empty());
