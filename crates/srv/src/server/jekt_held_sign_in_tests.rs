@@ -187,6 +187,8 @@ async fn scenario() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(received(&got, "MSGID=req-renewing"), 1, "the held message arrived once");
     assert_eq!(received(&got, "a note during the renewal"), 1, "the note arrived once");
+    let said = std::fs::read_to_string(&got).unwrap();
+    assert!(said.find("MSGID=req-renewing") < said.find("a note during the renewal"), "the note arrived after the message that was there first: {said}");
 
     crate::sagas::agent_teardown::stop_now(&block_id, false).unwrap();
     blockcontroller::delete_controller(&block_id);

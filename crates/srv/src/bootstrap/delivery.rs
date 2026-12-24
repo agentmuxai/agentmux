@@ -176,8 +176,13 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
                 Ok(()) => Ok(reactive::SenderDelivery::Delivered),
                 Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
-                    // AgentMux's own note: most of its senders do not send it again.
-                    start_after_sign_in(&handle, deps, block_id_owned, message, from);
+                    // AgentMux's own note: most of its senders do not send it again. A message already held for
+                    // the agent was there first, so the note goes behind it rather than starting ahead of it.
+                    if message_held_for(&deps, &block_id_owned) {
+                        reactive::held_notes::hold(&block_id_owned, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &message);
+                    } else {
+                        start_after_sign_in(&handle, deps, block_id_owned, message, from);
+                    }
                     Ok(reactive::SenderDelivery::Deferred)
                 }
                 Err(e) if reactive::is_sign_in_renewing(&e) => {
@@ -194,6 +199,15 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 }
             }
         }));
+}
+
+/// Whether a message waits, held, for the agent of `block_id`.
+fn message_held_for(deps: &crate::server::agent_handlers::AgentTurnDeps, block_id: &str) -> bool {
+    let Ok(Some(block)) = deps.mstore.get::<backend::obj::Block>(block_id) else {
+        return false;
+    };
+    let uid = backend::obj::meta_get_string(&block.meta, "agentId", "");
+    !uid.is_empty() && deps.mstore.jekt_held_unread_for_target(&uid, 1, agentmux_common::time::now_ms()).is_ok_and(|held| !held.is_empty())
 }
 
 /// Starts a note's turn from a task of its own, where it can wait for the sign-in without the handler's lock. A start
