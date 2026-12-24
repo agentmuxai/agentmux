@@ -24,10 +24,7 @@ const asking: VaultSharing = {
             { id: "a", name: "maple-laptop", here: true, by: ["birch-desktop"], heard_at: 1_800_000_000_000 },
             { id: "b", name: "birch-desktop", here: false, by: ["maple-laptop"], heard_at: 0 },
         ],
-        choices: [
-            { out: ["a"], names: ["maple-laptop"], here: true },
-            { out: ["b"], names: ["birch-desktop"], here: false },
-        ],
+        choices: [{ out: ["b"], names: ["birch-desktop"] }],
     },
 };
 
@@ -41,9 +38,32 @@ describe("which computer leaves", () => {
         for (const said of ["maple-laptop", "birch-desktop", "change the values that matter", "each of your computers"]) {
             expect(card.textContent).toContain(said);
         }
-        expect(screen.getByRole("button", { name: "This computer leaves" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "This computer leaves" })).toBeNull();
         expect(screen.getByRole("button", { name: "birch-desktop leaves" })).toBeTruthy();
         expect(answerQuestion).not.toHaveBeenCalled();
+    });
+
+    it("says how to take this computer out, which is not one of the answers", () => {
+        const maker = render(() => <VaultQuestion vault={vault} sharing={asking} />);
+        expect(maker.container.textContent).toContain("To take this computer out, turn sharing off here.");
+        maker.unmount();
+        const copy = render(() => <VaultQuestion vault={vault} sharing={{ ...asking, role: "replica" }} />);
+        expect(copy.container.textContent).toContain("To take this computer out, choose Stop syncing on this computer.");
+    });
+
+    it("names everyone who would leave with an answer", () => {
+        const question = { ...asking.question!, choices: [{ out: ["b"], names: ["birch-desktop", "cedar-mini"] }] };
+        render(() => <VaultQuestion vault={vault} sharing={{ ...asking, question }} />);
+        expect(screen.getByRole("button", { name: "All of these leave: birch-desktop, cedar-mini" })).toBeTruthy();
+    });
+
+    it("says, with two computers, that the one answered out may still ask, and what to do there", () => {
+        for (const [maker, there] of [[false, "choose Stop syncing there"], [true, "turn sharing off there"]] as const) {
+            const answered = { ...sharing, answered: { waiting: [], differing: [], may_ask: { machine: "birch-desktop", maker } } };
+            const { container, unmount } = render(() => <VaultQuestion vault={vault} sharing={answered} />);
+            expect(container.textContent).toContain(`birch-desktop may still ask which computer leaves. If it is the one to go, ${there}.`);
+            unmount();
+        }
     });
 
     it("sends the choice only after it is confirmed", async () => {

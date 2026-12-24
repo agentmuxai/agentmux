@@ -1807,3 +1807,69 @@ fn the_removal_call_gives_a_removed_computer_its_own_removal_and_a_stranger_noth
     assert_eq!(a.step(true, |ctx| ops::members(ctx, &stranger.id, &ask)), Err(OpError::NotMember));
     assert!(a.step(true, |ctx| ops::hello(ctx, &stranger.id, std::slice::from_ref(&collection))).unwrap().is_empty());
 }
+
+/// What the loop does between each two of `computers`, a few times over.
+fn all_hear(computers: &[(Machine, String)], collection: &str) {
+    for _ in 0..3 {
+        for (x, _) in computers {
+            for (y, _) in computers.iter().filter(|(y, _)| y.id != x.id) {
+                let _ = round(x, y, collection);
+            }
+        }
+    }
+}
+
+/// Two computers that removed each other apart, each with the Vault's id there.
+fn two_apart_asked() -> Vec<(Machine, String)> {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+/// Three computers: `b` removed both others, and `a`, not having heard, removed `b`.
+fn one_removed_both_others() -> Vec<(Machine, String)> {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 4).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b), (c, on_c)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+/// Presses each answer each computer of `setup` offers, on a fresh set of them each time.
+fn every_offered_answer_is_taken(setup: fn() -> Vec<(Machine, String)>) {
+    let mut pressed = 0;
+    for computer in 0..setup().len() {
+        for choice in 0.. {
+            let computers = setup();
+            let (m, vault) = &computers[computer];
+            let Some(question) = shown(m, vault).question else { break };
+            let Some(out) = question.choices.get(choice).map(|c| c.out.clone()) else { break };
+            assert!(!out.contains(&m.id), "computer {computer}: taking itself out is no answer to give there");
+            let taken = sharing_question::answer(&m.store, &identity(m), &seal::test_key(), vault, &question.asked, &out, NOW + 10);
+            assert_eq!(taken, Ok(()), "computer {computer}, choice {choice}");
+            assert!(shown(m, vault).question.is_none(), "computer {computer}, choice {choice} leaves it asked");
+            pressed += 1;
+        }
+    }
+    assert!(pressed > 1);
+}
+
+#[test]
+fn every_answer_two_computers_are_offered_is_taken() {
+    every_offered_answer_is_taken(two_apart_asked);
+}
+
+#[test]
+fn every_answer_three_computers_are_offered_is_taken_when_one_removed_both_others() {
+    every_offered_answer_is_taken(one_removed_both_others);
+}
