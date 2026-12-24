@@ -71,16 +71,16 @@ function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => 
     };
     return (
         <form class="swarm-initiative-editor" onSubmit={(e) => void save(e)}>
-            <Field layout="compact" label={t("swarm.initiatives.name")}>
+            <Field layout="stacked" label={t("swarm.initiatives.name")}>
                 <TextInput autofocus maxLength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
-            <Field layout="compact" label={t("swarm.initiatives.aim")} description={t("swarm.initiatives.aimHelp")}>
+            <Field layout="stacked" label={t("swarm.initiatives.aim")} description={t("swarm.initiatives.aimHelp")}>
                 <TextArea rows={2} maxLength={300} value={aim()} onInput={(e) => setAim(e.currentTarget.value)} />
             </Field>
-            <Field layout="compact" label={t("swarm.initiatives.signs")} description={t("swarm.initiatives.signsHelp")}>
+            <Field layout="stacked" label={t("swarm.initiatives.signs")} description={t("swarm.initiatives.signsHelp")}>
                 <TextArea rows={2} maxLength={300} value={signs()} onInput={(e) => setSigns(e.currentTarget.value)} />
             </Field>
-            <Field layout="compact" label={t("swarm.initiatives.until")}>
+            <Field layout="stacked" label={t("swarm.initiatives.until")}>
                 <TextInput type="date" value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
             </Field>
             <div class="swarm-initiative-actions">

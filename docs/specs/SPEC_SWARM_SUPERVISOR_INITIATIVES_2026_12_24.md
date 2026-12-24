@@ -74,14 +74,14 @@ One short note, delivered the way the quiet watch's note is, which starts a turn
 The Fleet pane's Supervisor chip menu gets **Initiatives**, which opens a panel inside the agent's card (no window modal):
 
 ```
- builder        idle 2h        [Steady · 2 aims]
+ builder        idle 2h        [Steady · 2 initiatives]
  ├─ Initiatives
  │   ● Nightly build green        set by you, 22 Dec       on course 10:05     [pause] [edit]
  │   ◐ Test machines healthy      set by its lead, today   reminded 09:40      [pause] [edit]
  │   + Add an initiative
 ```
 
-The chip shows the count, and "slipped" while a reminder is unanswered. The editor has name, aim, signs and an optional end date.
+The chip shows the count, and "slipped" while a reminder is unanswered; in a narrow pane it is its icon and the number. The editor has name, aim, signs and an optional end date.
 
 **MuxAPI:** the `Supervisor` tool gains `initiatives` (list, for yourself or an agent you lead), `initiative_add` and `initiative_set` (change, pause, resume, end). Each is recorded as the caller.
 

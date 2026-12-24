@@ -170,6 +170,8 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
       return t ? +t.getBoundingClientRect().height.toFixed(1) : 0;
     })(),
     seatVisible: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
+    // The Supervisor button, whole enough to press and inside the row.
+    supervisor: (() => { const c = q('.swarm-supervisor-chip').getBoundingClientRect(); return c.width >= 14 && c.height > 0 && c.left >= rr.left - 0.5 && c.right <= rr.right + 0.5; })(),
     note: fits(q('.swarm-quiet'), q('.swarm-quiet')) && q('.swarm-quiet').scrollWidth <= q('.swarm-quiet').clientWidth + 0.5,
     mark: fits(q('.swarm-nopane-slot .ui-tag'), q('.swarm-nopane-slot')),
     markVisibleWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'), s = q('.swarm-nopane-slot'); if (!t) return 0; const a = t.getBoundingClientRect(), b = s.getBoundingClientRect(); const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right), top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom); return right > left && bottom > top ? Math.round(right - left) : 0; })(),
@@ -200,6 +202,7 @@ interface Measured {
     badgeBox: { top: number; bottom: number; h: number; slotH: number } | null;
     lanH: number;
     seatVisible: boolean;
+    supervisor: boolean;
     note: boolean;
     mark: boolean;
     markVisibleWidth: number;
@@ -315,6 +318,19 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         for (const w of [240, 300, 440]) {
             expect(measured[`l32-${w}`].status, `state word cut at ${w}px`).toBe(true);
             expect(measured[`l32-${w}`].seatVisible && measured[`l32-${w}`].modelWhole, `a chip cut at ${w}px`).toBe(true);
+        }
+    });
+
+    it("keeps the Supervisor button at every width, since it is the way to its menu and the initiatives", () => {
+        for (const w of WIDTHS) {
+            for (const key of [`plain-${w}`, `parked-${w}`]) {
+                expect(measured[key].supervisor, `no Supervisor button at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
+            }
+        }
+        for (const w of UNAVAILABLE_WIDTHS) {
+            for (const kind of UNAVAILABLE_KINDS) {
+                expect(measured[`${kind}-${w}`].supervisor, `no Supervisor button at ${kind}-${w}`).toBe(true);
+            }
         }
     });
 

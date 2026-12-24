@@ -81,11 +81,17 @@
     .swarm-supervisor-chip:not(.swarm-supervisor-chip--not-judged) .swarm-supervisor-detail {
         display: none;
     }
+
+    // The initiatives' words give way to their number.
+    .swarm-tree .swarm-agent-row .swarm-supervisor-aims {
+        display: none;
+    }
+
+    .swarm-tree .swarm-agent-row .swarm-supervisor-aims-count {
+        display: inline;
+    }
 }
 
-// Narrower, where the row's fixed parts leave no line wide enough for a whole chip: the Supervisor chip goes (its
-// colour and tooltip still say the mode where it is shown, and the Agents list says it there), so the name's chip
-// group keeps room for a whole chip instead of cutting one to a stub (Kanban #49711).
 // Below 280 px the fixed parts (a long state word, the marks) can leave the chip group narrower than one chip, so
 // the row wraps and the group takes a line of its own, full width, with the state word below it. From 300 px up
 // the row stays one line as before; the group shrinks and its chips wrap inside it, never the row's other parts
@@ -101,8 +107,10 @@
     }
 }
 
+// Narrower, the Supervisor chip is its icon and the number of initiatives. It stays, since it is the way to the mode menu
+// and the initiatives; the row wraps by now, so it takes room from no other part (Kanban #49711).
 @container swarm-tree (max-width: 240px) {
-    .swarm-tree .swarm-agent-row .swarm-supervisor-chip {
+    .swarm-tree .swarm-agent-row .swarm-supervisor-chip .swarm-supervisor-detail {
         display: none;
     }
 }
@@ -1143,6 +1151,11 @@
 .swarm-supervisor-aims {
     font-variant-numeric: tabular-nums;
     opacity: 0.7;
+}
+
+// Shown in a narrow pane only, in place of the words (the container rules above).
+.swarm-supervisor-aims-count {
+    display: none;
 }
 
 .swarm-supervisor-chip--slipped .swarm-supervisor-aims {

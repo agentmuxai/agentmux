@@ -120,7 +120,8 @@ export function SupervisorChip(props: {
         const a = aims();
         if (!a || !on()) return "";
         const paused = a.paused ? `\n${t("swarm.initiatives.looksPaused", { why: a.paused })}` : "";
-        return `\n${t("swarm.initiatives.title")}: ${aimsWords()}${paused}`;
+        const what = a.slipped || a.stopped ? `${t("swarm.initiatives.title")}: ${aimsWords()}` : aimsWords();
+        return `\n${what}${paused}`;
     };
     const [error, setError] = createSignal<string | null>(null);
     // The pane keeps the account's id alone; its name is read here, from the accounts the app holds.
@@ -183,6 +184,8 @@ export function SupervisorChip(props: {
                 </Show>
                 <Show when={aims() && on()}>
                     <span class="swarm-supervisor-aims">{aimsWords()}</span>
+                    {/* In a narrow pane the number stands beside the icon instead; the tooltip has the words. */}
+                    <span class="swarm-supervisor-aims-count">{aims()?.active}</span>
                 </Show>
             </Button>
         </Show>

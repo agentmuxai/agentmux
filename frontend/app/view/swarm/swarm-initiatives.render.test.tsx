@@ -64,7 +64,7 @@ afterEach(() => {
 describe("what a row says", () => {
     it("names who set it, never the person for an agent", () => {
         expect(initiativeSetBy(initiative())).toContain("set by its lead builder");
-        expect(initiativeSetBy(initiative({ set_by: "self" }))).toContain("set by itself");
+        expect(initiativeSetBy(initiative({ set_by: "self" }))).toContain("set by the agent");
         expect(initiativeSetBy(initiative({ set_by: "person", set_by_name: "" }))).toContain("set by you");
     });
 
@@ -100,6 +100,17 @@ describe("InitiativesPanel", () => {
         expect(rpc.save.mock.calls[0][1]).toEqual({ block_id: "pane-1", id: undefined, name: "Machines healthy", aim: "Every machine answers.", signs: "", until_ms: 0 });
     });
 
+    it("names every box of the form with a label that stays", async () => {
+        rpc.list.mockResolvedValue(listed());
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("No initiatives."));
+        fireEvent.click(button(container, "Add an initiative"));
+        const labels = [...container.querySelectorAll("form label")];
+        expect(labels.map((l) => l.textContent?.trim())).toEqual(["Name", "What should stay true", "Signs it is on course (optional)", "Ends on (optional)"]);
+        expect(labels.some((l) => l.classList.contains("ui-field-label--sr"))).toBe(false);
+        expect(container.querySelector("form .ui-field--ghosted")).toBeNull();
+    });
+
     it("ends one only after it is confirmed in the panel", async () => {
         const { container } = panel();
         await waitFor(() => expect(container.textContent).toContain("Nightly build green"));
@@ -125,8 +136,13 @@ describe("the chip", () => {
             ".swarm-supervisor-chip"
         )!;
 
-    it("counts the aims, and says when one has slipped", () => {
-        expect(chip({ active: 2, slipped: false }).textContent).toContain("2 aims");
+    it("counts the initiatives, in words and as a number for a narrow pane, and says when one has slipped", () => {
+        const two = chip({ active: 2, slipped: false });
+        expect(two.querySelector(".swarm-supervisor-aims")?.textContent).toBe("2 initiatives");
+        expect(two.querySelector(".swarm-supervisor-aims-count")?.textContent).toBe("2");
+        expect(two.title).toContain("2 initiatives");
+        cleanup();
+        expect(chip({ active: 1, slipped: false }).querySelector(".swarm-supervisor-aims")?.textContent).toBe("1 initiative");
         cleanup();
         const slipped = chip({ active: 1, slipped: true });
         expect(slipped.textContent).toContain("slipped");
