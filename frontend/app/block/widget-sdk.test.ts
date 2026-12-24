@@ -83,7 +83,7 @@ function startHost(p: WidgetPackageInfo) {
     const handOver = () =>
         window.dispatchEvent(new MessageEvent("message", { data: { type: "agentmux:connect", protocols: [1] }, source: fakeParent as never, ports: [channel.port2] }));
     const notify = (method: string, params: unknown) => channel.port1.postMessage({ jsonrpc: "2.0", method, params });
-    return { handOver, notify, setTitle, setStatusItem, meta: () => meta };
+    return { host, handOver, notify, setTitle, setStatusItem, meta: () => meta };
 }
 
 describe("@agentmuxai/widget-sdk v1", () => {
@@ -163,6 +163,39 @@ describe("@agentmuxai/widget-sdk v1", () => {
         await expect(connect({ timeoutMs: 50 })).rejects.toThrow(/isn't running inside AgentMux/);
         Object.defineProperty(window, "parent", { value: fakeParent, configurable: true });
         await expect(connect({ timeoutMs: 50 })).rejects.toThrow(/didn't connect within 50 ms/);
+    });
+
+    // What the README's "When a call doesn't go through" and the doc comments in v1.d.ts tell a widget's author.
+    it("answers Cancel as the README says: pick rejects with `cancelled`, save resolves to false", async () => {
+        const h = startHost(pkg(["files"]));
+        Object.assign(h.host, { pickFiles: async () => null, saveFile: async () => false });
+        const pending = connect();
+        h.handOver();
+        const am = await pending;
+        const err = (await am.files.pick().catch((e: unknown) => e)) as AgentMuxError;
+        expect(err).toBeInstanceOf(AgentMuxError);
+        expect(err.name).toBe("cancelled");
+        expect(await am.files.save("a.txt", "hi")).toBe(false);
+    });
+
+    it("answers a limit as the README says", async () => {
+        const big = { size: 25 * 1024 * 1024 + 1 } as File;
+        const h = startHost(pkg(["files", "clipboard:write"]));
+        Object.assign(h.host, { pickFiles: async () => [big], writeClipboard: async () => {} });
+        const pending = connect();
+        h.handOver();
+        const am = await pending;
+        const refusal = (call: Promise<unknown>) =>
+            call.then(
+                () => null,
+                (e: AgentMuxError) => [e.name, e.data]
+            );
+        expect(await refusal(am.files.pick())).toEqual(["limit_exceeded", { limit: "files" }]);
+        expect(await refusal(am.meta.set({ big: "x".repeat(64 * 1024) }))).toEqual(["limit_exceeded", { limit: "meta" }]);
+        expect(await am.meta.get()).toEqual({ clicks: 4 });
+        expect(await refusal(am.clipboard.writeText("x".repeat(1024 * 1024)))).toBeNull();
+        expect(await refusal(am.clipboard.writeText("x".repeat(1024 * 1024 + 1)))).toEqual(["invalid_params", null]);
+        expect(await refusal(am.net.fetch("/relative"))).toEqual(["permission_denied", { permission: "net:" }]);
     });
 
     it("encodes and decodes base64 for binary data", () => {

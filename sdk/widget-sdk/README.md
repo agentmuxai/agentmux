@@ -52,6 +52,52 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 
 `links:open` is new: an AgentMux older than this change refuses a manifest that lists it, and one that has it refuses `am.ui.openUrl` to a widget that doesn't list it. A method a widget wasn't granted rejects with `AgentMuxError` named `permission_denied`; `err.data.permission` names what it needs.
 
+## When a call doesn't go through
+
+Every call returns a promise. When AgentMux refuses a call or can't do it, the promise rejects with an `AgentMuxError`; tell the cases apart by `err.name`.
+
+**The user cancels a dialog.** The two file calls differ: `am.files.pick()` rejects with an error named `cancelled`, and `am.files.save()` resolves to `false`. Cancel is a choice, so don't show it as an error:
+
+```js
+try {
+  const [file] = await am.files.pick({ accept: [".json"] });
+  load(file.bytes());
+} catch (err) {
+  if (err.name !== "cancelled") throw err;
+}
+
+const saved = await am.files.save("notes.json", text); // false: the user cancelled
+```
+
+**A permission is missing.** The user approves everything `widget.json` lists when they install the widget, or the widget doesn't run. No call asks them for more, so `permission_denied` means the manifest doesn't list the permission in `err.data.permission`. `am.net.fetch` also answers it to an address that isn't absolute, and to a host that turns out to be a private or local address the manifest doesn't name.
+
+**A limit is hit.** `limit_exceeded` names the limit in `err.data.limit`. Some limits answer `invalid_params` or `internal` instead:
+
+| Call | Limit | The error |
+|---|---|---|
+| any | 64 calls of one pane waiting for their answer | `limit_exceeded`, `inFlight` |
+| `am.files.pick` | 25 MB for all picked files together, checked after the user picks | `limit_exceeded`, `files` |
+| `am.files.save` | 25 MB | `limit_exceeded`, `files` |
+| `am.meta.set`, `am.panes.open` | 64 KB of meta in a pane | `limit_exceeded`, `meta` |
+| `am.storage.set` | 1 MB for a value, 5 MB for the widget, as JSON | `limit_exceeded`, `storageValue` or `storage` |
+| `am.storage.get`, `set`, `delete` | a key of 1 to 256 bytes | `invalid_params` |
+| `am.net.fetch` | 10 MB for the response's body | `limit_exceeded`, `responseBody` |
+| `am.net.fetch` | 5 MB for the whole request: about 3.7 MB of binary body, which travels as base64 | `internal` |
+| `am.agents.send` | 8 KB for a message; 10 messages a minute from the widget, all its panes together | `limit_exceeded`, `message` or `rate` |
+| `am.clipboard.writeText` | 1,048,576 characters | `invalid_params` |
+| `am.ui.*` | 4 header actions, 20 menu items, 200 characters in a title, 500 in a toast, 40 in a status item | `invalid_params` |
+| `am.tasks.list` | the 500 tasks changed last | none: older ones are left out |
+
+**Other answers worth handling:**
+
+- `unavailable`: `am.files.pick` and `am.files.save` open a dialog only from a user's click, so call them straight from the click's handler. The storage, network, agent and task calls answer it once the widget was changed, turned off or uninstalled while its pane is open.
+- `network_error`: `am.net.fetch` got no response: no such host, a refused connection, the timeout, or a redirect to an origin the manifest doesn't list. A response with an error status (404, 500) is not an error: it resolves with `ok: false`, as `fetch` does.
+- `not_found`: `am.agents.send` to an agent that isn't running on this computer, or `am.ui.setStatusItem` for an item the manifest doesn't declare. A storage key that isn't there is no error: `am.storage.get` resolves to `null`.
+- `not_ready`: the pane has closed.
+- `internal`: AgentMux failed; `err.message` says how.
+
+`connect()` itself rejects with a plain `Error` when the page isn't inside AgentMux, or when AgentMux doesn't connect within `timeoutMs` (10 seconds unless you say otherwise).
+
 ## Commands and status bar items
 
 A widget can add entries to the command palette and items to the status bar, declared in its `widget.json` (an AgentMux older than 0.59.19 ignores them):
