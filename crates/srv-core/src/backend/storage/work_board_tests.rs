@@ -73,6 +73,39 @@ fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
 }
 
 #[test]
+fn a_matching_read_filters_before_it_cuts() {
+    let (s, _d) = store();
+    for (id, at) in [("old", 1000), ("new-1", 5000), ("new-2", 6000), ("new-3", 7000)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>, limit: usize| -> Vec<String> {
+        s.work_board_match(&wanted, 0, limit, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = TaskMatch { updated_at_most: Some(2000), ..Default::default() };
+    assert_eq!(ids(idle, 1), ["old"], "newer tasks do not use up the limit");
+    assert_eq!(ids(TaskMatch::default(), 2), ["new-3", "new-2"]);
+    assert!(ids(TaskMatch { state: "claimed", ..Default::default() }, 10).is_empty());
+    assert_eq!(claim(&s, "masty", "uid-m").unwrap().id, "old");
+    assert_eq!(ids(TaskMatch { claimed_by: "masty", state: "claimed", ..Default::default() }, 1), ["old"]);
+}
+
+#[test]
+fn an_idle_read_with_more_matches_than_its_limit_keeps_the_longest_untouched() {
+    let (s, _d) = store();
+    for n in 0..250i64 {
+        s.work_queue_enqueue(&item(&format!("t{n:03}"), 1000 + n)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>| -> Vec<String> {
+        s.work_board_match(&wanted, 0, 200, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = ids(TaskMatch { updated_at_most: Some(2000), ..Default::default() });
+    assert_eq!((idle.len(), idle[0].as_str(), idle[199].as_str()), (200, "t000", "t199"));
+    // Without an idle filter the order stays newest first.
+    let newest = ids(TaskMatch::default());
+    assert_eq!((newest[0].as_str(), newest[199].as_str()), ("t249", "t050"));
+}
+
+#[test]
 fn cards_get_increasing_numbers_and_older_tasks_get_one_when_listed() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("a", 1000)).unwrap();

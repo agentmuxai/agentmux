@@ -328,7 +328,7 @@
         },
         {
           "choices": [],
-          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
+          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
           "fixed": false,
           "name": "idle_days",
           "required": false,

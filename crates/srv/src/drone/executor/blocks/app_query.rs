@@ -65,7 +65,7 @@ use serde_json::{json, Value};
 use crate::backend::rpc_types::{MuxBusDeliveryState, MuxBusDeliveryStatus};
 use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::store::Store;
-use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_board::{BoardTask, TaskMatch};
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
 
@@ -73,8 +73,6 @@ use crate::drone::types::FlowNode;
 const DEFAULT_LIMIT: usize = 50;
 /// The most tasks one query returns.
 const MAX_LIMIT: usize = 200;
-/// How many board tasks are read before filtering: every open task and the recently finished ones.
-const SCAN_LIMIT: usize = 2_000;
 /// Finished tasks changed within this many days are still seen by a query.
 const FINISHED_WINDOW_DAYS: i64 = 30;
 /// Job runs returned when the node gives no `limit`, and the most one query returns.
@@ -143,6 +141,19 @@ pub(crate) struct TaskFilter {
     pub limit: usize,
 }
 
+impl TaskFilter {
+    /// The newest change a task may have to count as idle long enough, or `None` when idleness is not asked.
+    fn idle_since(&self, now_ms: i64) -> Option<i64> {
+        let days = i64::try_from(self.idle_days).unwrap_or(i64::MAX);
+        (self.idle_days > 0).then(|| now_ms.saturating_sub(days.saturating_mul(24 * 3_600_000)))
+    }
+
+    /// The filters as the store applies them, before it cuts to the limit.
+    fn matching(&self, now_ms: i64) -> TaskMatch<'_> {
+        TaskMatch { state: &self.state, claimed_by: &self.holder, pr_url: &self.pr, updated_at_most: self.idle_since(now_ms) }
+    }
+}
+
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     match plan(node, scope)? {
         Query::MuxBus => Ok(muxbus_answer(&crate::muxbus::delivery_status::status())),
@@ -197,11 +208,13 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
             let store = crate::server::cron::work_store(state);
             let now = agentmux_common::time::now_ms() as i64;
             let since = now - FINISHED_WINDOW_DAYS * 24 * 3_600_000;
-            let all = tokio::task::spawn_blocking(move || store.work_board_list(since, SCAN_LIMIT, now))
-                .await
-                .map_err(|e| format!("app query: {e}"))?
-                .map_err(|e| format!("app query: couldn't read the tasks: {e}"))?;
-            Ok(tasks_answer(&all, &filter, now))
+            tokio::task::spawn_blocking(move || {
+                let found = store.work_board_match(&filter.matching(now), since, filter.limit, now);
+                found.map(|tasks| tasks_answer(&tasks, &filter, now))
+            })
+            .await
+            .map_err(|e| format!("app query: {e}"))?
+            .map_err(|e| format!("app query: couldn't read the tasks: {e}"))
         }
     }
 }
@@ -378,18 +391,19 @@ pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRu
 /// The most characters of a task's last note that a `tasks` answer carries.
 const NOTE_CHARS: usize = 300;
 
-/// `tasks`: the tasks that match, newest first as the board lists them, cut to the limit. Each says its board
+/// `tasks`: the tasks that match, in the order the store gave them (newest first as the board lists them, or the
+/// longest-untouched first when idle days are asked), cut to the limit. Each says its board
 /// and the agent it is for as well as who holds it, the head of the holder's last note, and what srv has
 /// learned of its pull request (when it merged, and the release that holds it), so a sweep can tell a task
 /// whose agent quit or whose PR merged without asking GitHub.
 pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter, now_ms: i64) -> Value {
-    let idle_since = now_ms.saturating_sub(i64::try_from(f.idle_days).unwrap_or(i64::MAX).saturating_mul(24 * 3_600_000));
+    let idle_since = f.idle_since(now_ms);
     let hits: Vec<Value> = all
         .iter()
         .filter(|t| f.holder.is_empty() || t.item.claimed_by == f.holder)
         .filter(|t| f.state.is_empty() || t.item.state == f.state)
         .filter(|t| f.pr.is_empty() || t.card.pr_url == f.pr)
-        .filter(|t| f.idle_days == 0 || t.item.updated_at <= idle_since)
+        .filter(|t| idle_since.is_none_or(|at| t.item.updated_at <= at))
         .take(f.limit)
         .map(|t| {
             json!({
