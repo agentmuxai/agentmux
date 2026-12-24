@@ -486,6 +486,11 @@ describe("opening a task and an agent", () => {
         expect(onOpenHandled).toHaveBeenCalledTimes(2);
         expect(view.container.querySelector(".stub-drawer")).toBeNull();
         expect(view.container.textContent).toContain("no such task");
+        // Another card opens fine: the failed open's red line goes with it.
+        fireEvent.click(q(view.container, ".stub-board-open"));
+        await settle();
+        expect(q(view.container, ".stub-drawer")).not.toBeNull();
+        expect(view.container.textContent).not.toContain("no such task");
     });
 
     it("opens a card's drawer, and an agent through the pane's handler or by revealing it", async () => {
