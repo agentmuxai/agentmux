@@ -39,6 +39,7 @@ vi.mock("@/app/store/global", () => ({ settingsAtom: () => (settingsVersion(), {
 
 import { makeTestHostApi } from "@/app/host/test-host";
 import { NotificationsSection } from "./notifications-section";
+import { setPlatform } from "@/util/platformutil";
 
 /** The desktop host: has a tray and login entries. */
 function useHost(caps: Partial<HostCaps> = { tray: true, autostart: true }) {
@@ -333,6 +334,8 @@ describe("Notifications in AgentMux Web", () => {
     });
 
     it("has no taskbar badge row: a tab has no taskbar button", () => {
+        // On Windows, where the app has the row: the browser is what leaves it out.
+        setPlatform("win32");
         useBrowser("granted");
         render(() => <NotificationsSection />);
         expect(labels()).toContain("Desktop notifications");

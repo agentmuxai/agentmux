@@ -9,7 +9,7 @@
               "Default shell"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "The shell new local terminals open with. Agents' shells and SSH or WSL terminals keep their own."
+            "The shell new local terminals open with. Agents' shells and SSH terminals keep their own."
         <div class="ui-field-control">
           <div data-stand="DefaultShellSetting">
     <div class="setting-row" id="setting-terminal.font_size">
@@ -192,7 +192,7 @@
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Lets you attach a tmux session (3.2 or newer, on this computer, in WSL or over SSH): each of its windows becomes a tab and each pane a terminal. Typing, output and resizing go through tmux, and the session keeps running when you detach or close AgentMux. Off by default while it is new."
+          "Lets you attach a tmux session (3.2 or newer, on this computer or over SSH): each of its windows becomes a tab and each pane a terminal. Typing, output and resizing go through tmux, and the session keeps running when you detach or close AgentMux. Off by default while it is new."
     <div class="setting-row" id="setting-terminal.helper_install">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

@@ -16,6 +16,7 @@ import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-contr
 import { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
 import { isValidQuietHours } from "./notifications-quiet-hours";
 import { s, type AutostartState, type HostNotifications } from "./notifications-section-state";
+import { shownHere } from "../settings-model";
 
 const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
     <SettingRow
@@ -176,8 +177,7 @@ export function OsNotificationsGroup({ browser }: { browser: HostNotifications }
                 {kindRow(NOTIFICATIONS_SETTINGS.osJobFailed, "notify:os:jobfailed")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osVaultExpiring, "notify:os:vaultexpiring")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osSummary, "notify:os:summary")}
-                {/* A tab has no taskbar button of its own to badge. */}
-                {!browser && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
+                {shownHere(NOTIFICATIONS_SETTINGS.taskbarAttention) && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
                 <QuietRows />
                 <SettingRow
                     settingKey="notify:os:preview"

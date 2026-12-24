@@ -425,6 +425,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
     const START = "a start-at-login entry, if you switch it on";
     const SERVICE = "a background service that starts AgentMux for you, if setup added one";
     const PATH = "the agentmux command on your PATH";
+    const PACKAGE = "the agentmux command on your PATH, with a package install";
     const BREW = "the agentmux command on your PATH, with a Homebrew install";
     const PAIR = "optional pairing with your other computers";
     const PAIR_ASKS = `${PAIR} (your system may ask about it)`;
@@ -433,7 +434,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         ["a server that has not said", null, null, [START, PAIR]],
         ["the desktop app on Windows", "win32", "desktop", [START, PAIR_ASKS]],
         ["the desktop app on macOS", "darwin", "desktop", [BREW, START, PAIR_ASKS]],
-        ["the desktop app on Linux", "linux", "desktop", [PATH, START, PAIR]],
+        ["the desktop app on Linux", "linux", "desktop", [PACKAGE, START, PAIR]],
         ["Headless on Windows", "win32", "headless", [PATH, SERVICE, PAIR_ASKS]],
         ["Headless on macOS", "darwin", "headless", [PATH, SERVICE, PAIR_ASKS]],
         ["Headless on Linux", "linux", "headless", [PATH, SERVICE, PAIR]],

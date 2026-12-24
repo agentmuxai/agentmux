@@ -1,6 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { keyForSystem } from "@/app/store/system-words";
+import { getApi } from "@/util/app-api";
+import { getPlatform, isWindows } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
@@ -9,7 +12,11 @@ export const NOTIFICATIONS_SETTINGS = {
     showTray: settingEntry({
         id: "notifications.show_tray",
         labelKey: "settings.notifications.showTray.label",
-        descriptionKey: "settings.notifications.showTray.description",
+        descriptionKey: () =>
+            keyForSystem(getPlatform(), "settings.notifications.showTray.description", {
+                win32: "settings.notifications.showTray.description.win32",
+                darwin: "settings.notifications.showTray.description.darwin",
+            }),
         section: "notifications",
         groupKey: "settings.notifications.group.systemTray",
         keywords: ["system tray", "tray icon", "menu bar", "notification area", "app:showtray"],
@@ -130,6 +137,8 @@ export const NOTIFICATIONS_SETTINGS = {
         descriptionKey: "settings.notifications.taskbarAttention.description",
         section: "notifications",
         keywords: ["taskbar", "badge", "flash", "overlay", "notify:taskbar:attention"],
+        // The dot is drawn on the Windows app's taskbar button; a browser tab has no button of its own to badge.
+        when: () => isWindows() && typeof getApi()?.systemNotifications?.state !== "function",
     }),
     quietHours: settingEntry({
         id: "notifications.quiet_hours",

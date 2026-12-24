@@ -47,6 +47,13 @@ export interface SettingsIndexEntry {
     opens?: () => void;
     /** A developer option: the row, and so the search result, exist only while dev mode is on. */
     devOnly?: boolean;
+    /** Absent: everywhere. A row that does nothing on this system is left out of its section and both searches. */
+    when?: () => boolean;
+}
+
+/** Whether a setting's row is there on this system (`when`). */
+export function shownHere(entry: Pick<SettingsIndexEntry, "when">): boolean {
+    return entry.when?.() ?? true;
 }
 
 /** What a registry names about a row: the dictionary keys of its label, its description and the heading it sits
@@ -55,15 +62,17 @@ interface SettingEntrySpec {
     id: string;
     section: SettingsSection;
     labelKey: string;
-    descriptionKey?: string;
+    /** A function where the words differ by system (system-words.ts): the key to use now. */
+    descriptionKey?: string | (() => string);
     groupKey?: string;
     keywords: string[];
     opens?: () => void;
     devOnly?: boolean;
+    when?: () => boolean;
 }
 
 /** Each setting's description key, by the setting's id: SettingRow draws a description's place links from it. */
-export const DESCRIPTION_KEYS = new Map<string, string>();
+export const DESCRIPTION_KEYS = new Map<string, () => string>();
 
 /**
  * A `SettingsIndexEntry` whose label, description and group are read from the dictionary each time they are read,
@@ -72,7 +81,8 @@ export const DESCRIPTION_KEYS = new Map<string, string>();
  */
 export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
     const { labelKey, descriptionKey, groupKey, ...rest } = spec;
-    if (descriptionKey) DESCRIPTION_KEYS.set(spec.id, descriptionKey);
+    const keyNow = typeof descriptionKey === "string" ? () => descriptionKey : descriptionKey;
+    if (keyNow) DESCRIPTION_KEYS.set(spec.id, keyNow);
     return {
         ...rest,
         get label() {
@@ -80,7 +90,7 @@ export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
         },
         get description() {
             // A place in it is its words here, for the search; the row draws it as a link (SettingRow).
-            return descriptionKey ? plainSettingText(placeText(descriptionKey)) : undefined;
+            return keyNow ? plainSettingText(placeText(keyNow())) : undefined;
         },
         get group() {
             return groupKey ? t(groupKey) : undefined;
