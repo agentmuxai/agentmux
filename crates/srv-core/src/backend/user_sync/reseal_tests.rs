@@ -622,7 +622,7 @@ fn members_that_remove_each_other_apart_wait_for_a_persons_answer() {
     assert!(c.with(|ctx| ops::paused(ctx, C)));
     assert!(a.with(|ctx| ops::paused(ctx, C)), "it was offered b's removal of it");
     c.write("task.1", "written on c");
-    assert_eq!(round(&mut c, &mut a).ended, super::round::Ended::Paused);
+    waits(&mut c, &mut a);
     assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
     let asked = c.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
     let out = std::collections::BTreeSet::from([b.id.clone()]);
