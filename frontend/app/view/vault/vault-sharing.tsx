@@ -6,7 +6,7 @@
 // Vault that arrived came from, and the card that tells the person a Vault arrived and that agents here cannot use it yet. Every
 // question is a panel inside the element that asked, never a window over the pane.
 
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createResource, createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -20,7 +20,7 @@ import type { VaultSharing } from "@/types/rpc/VaultSharing";
 import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { VaultQuestion } from "./vault-question";
-import { allowJoin, askRejoin, keepMachine, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
+import { allowJoin, askRejoin, keepMachine, removeMachine, shareLan, stopPreview, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
@@ -37,6 +37,11 @@ const live = (id: string): VaultInfo | undefined => vaultList().find((v) => v.id
 function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null>; onDone: () => void }): JSX.Element {
     const { error, run } = createAsyncAction({ keepError: true });
     const name = () => props.vault.name;
+    // Asked when the question opens. One that can't be answered leaves the question without the count.
+    const [preview] = createResource(
+        () => (props.asking === "stop" ? props.vault.id : undefined),
+        (id) => stopPreview(id).catch(() => undefined),
+    );
     const text = () => {
         switch (props.asking) {
             case "share":
@@ -58,6 +63,7 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
         <>
             <ConfirmPanel operatorOnly title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop"} onConfirm={confirm} onCancel={props.onDone}>
                 <p>{text().body}</p>
+                <Show when={preview()}>{(p) => <p>{t("vault.sharing.stopStays", { stay: String(p().stay), count: p().entries })}</p>}</Show>
                 <Show when={props.asking !== "share"}>
                     <p>{t("vault.sharing.stopNot", { name: name() })}</p>
                 </Show>

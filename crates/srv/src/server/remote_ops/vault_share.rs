@@ -67,6 +67,17 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
     sharing_stop::stop(&state.identity_store, &id, key.as_ref(), &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
 }
 
+/// How many entries the shared Vault `vault_id` has and how many would stay here if this machine stopped now (`sharing_stop`):
+/// what its question says. Nothing is changed.
+pub(crate) fn stop_preview(state: &AppState, vault_id: &str) -> Result<(usize, usize), String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let profiles = person_profiles();
+    sharing_stop::preview(&state.identity_store, &id, &key, &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+}
+
 /// This machine's browser profiles, which a sign-in's entry names by name.
 fn person_profiles() -> Vec<crate::backend::browser_profiles_store::BrowserProfile> {
     crate::backend::browser_profiles_store::profiles_file_path().and_then(|p| crate::backend::browser_profiles_store::read_profiles(&p).ok()).unwrap_or_default()

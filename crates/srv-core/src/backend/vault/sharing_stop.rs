@@ -176,6 +176,25 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
     Ok((deleted, kept))
 }
 
+/// What stopping would do to the Vault `vault_id` as things stand: how many entries it has, and how many of them would stay
+/// here. Nothing is changed. A Vault made here keeps them all.
+pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, vault_id: &str, now_ms: i64) -> Result<(usize, usize), ShareError> {
+    // Read before the step, which holds the store.
+    let entries = held_now(store, entries_of(store, vault_id)?, key, profiles)?;
+    within(store, me, false, now_ms, |ctx| {
+        if !ctx.active {
+            return Err(ShareError::NotActive);
+        }
+        let Some(s) = sharing::get(ctx.conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
+        let stay = match s.role {
+            Role::Replica => only_here(ctx.conn, ctx.me.id, &s.collection, &entries, ctx.now_ms).map_err(db)?.len(),
+            Role::Origin => entries.len(),
+        };
+        Ok((entries.len(), stay))
+    })
+    .map_err(ShareError::Layer)?
+}
+
 /// Stops this machine taking part in the shared Vault `vault_id`. Refused by an install that does not hold the computer's sync lock,
 /// for a Vault that is not shared, and for a Vault that arrived while the Vault `key` is not open here: what this machine
 /// holds alone cannot be told then.
