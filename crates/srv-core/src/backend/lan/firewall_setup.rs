@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 
 use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 
-use super::firewall::FirewallStatus;
-use super::firewall_gate::Reading;
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
 /// How long the helper may take: Windows' own prompt waits for the person, and a prompt left alone is not waited on forever.
@@ -88,26 +86,6 @@ pub fn result_for(code: Option<i32>, reason: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome, message }
 }
 
-/// The helper's success, told as the firewall stands after it (`None`: it could not be read). The helper only makes rules,
-/// so it can succeed while other computers still cannot connect; then nothing says they can.
-fn judged(result: LanFirewallSetupResult, after: Option<Reading>) -> LanFirewallSetupResult {
-    if result.outcome != SetupOutcome::Done {
-        return result;
-    }
-    let message = match after {
-        Some(Reading { status: FirewallStatus::Ok, .. }) => return result,
-        Some(Reading { status: FirewallStatus::Blocked, block_all: true }) => {
-            "The rules are in place, but Windows is set to block all incoming connections, so other computers still cannot reach AgentMux. To let them in, turn off \"Block all incoming connections\" for this network's profile in Windows Security."
-        }
-        Some(Reading { status: FirewallStatus::PublicNetwork, .. }) => {
-            "The rules are in place. This network is marked Public, so other computers still cannot reach AgentMux on it."
-        }
-        Some(_) => "The rules are in place, but Windows Firewall does not show that other computers can reach AgentMux yet.",
-        None => "The rules are in place, but the firewall could not be read again, so it cannot be said that other computers can reach AgentMux.",
-    };
-    LanFirewallSetupResult { outcome: SetupOutcome::Unverified, message: message.to_string() }
-}
-
 /// Said when this copy has no helper to run.
 fn unavailable(why: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome: SetupOutcome::Unavailable, message: why.to_string() }
@@ -123,11 +101,7 @@ pub fn run_blocking() -> LanFirewallSetupResult {
             "This copy of AgentMux has no setup program next to it. Run \"Allow LAN access\" from the installer, or `agentmux.exe --configure-lan-firewall` from an installed copy, once.",
         );
     };
-    let result = run_helper(&helper);
-    if result.outcome != SetupOutcome::Done {
-        return result;
-    }
-    judged(result, super::firewall_gate::read_now())
+    run_helper(&helper)
 }
 
 fn run_helper(helper: &Path) -> LanFirewallSetupResult {
@@ -188,23 +162,6 @@ mod tests {
         assert_eq!(result_for(None, "").outcome, SetupOutcome::Failed, "ended by something else");
         let all: std::collections::HashSet<String> = [EXIT_OK, EXIT_CANCELLED, EXIT_MANAGED, EXIT_UNVERIFIED].iter().map(|c| words(*c).message).collect();
         assert_eq!(all.len(), 4, "each outcome says its own thing");
-    }
-
-    #[test]
-    fn success_is_not_told_as_connected_unless_the_firewall_says_so_afterwards() {
-        let after = |status, block_all| judged(result_for(Some(EXIT_OK), ""), Some(Reading { status, block_all }));
-        let ok = after(FirewallStatus::Ok, false);
-        assert_eq!((ok.outcome, ok.message), (SetupOutcome::Done, result_for(Some(EXIT_OK), "").message));
-        let shut = after(FirewallStatus::Blocked, true);
-        assert_eq!(shut.outcome, SetupOutcome::Unverified);
-        assert!(shut.message.contains("Block all incoming connections") && shut.message.contains("still cannot reach"), "{}", shut.message);
-        let other = after(FirewallStatus::Blocked, false);
-        assert!(!other.message.contains("Block all incoming") && other.message.starts_with("The rules are in place"), "{}", other.message);
-        assert!(after(FirewallStatus::PublicNetwork, false).message.contains("marked Public"));
-        let unread = judged(result_for(Some(EXIT_OK), ""), None);
-        assert_eq!(unread.outcome, SetupOutcome::Unverified);
-        let cancelled = judged(result_for(Some(EXIT_CANCELLED), ""), None);
-        assert_eq!(cancelled.outcome, SetupOutcome::Cancelled, "only a success is judged");
     }
 
     #[test]

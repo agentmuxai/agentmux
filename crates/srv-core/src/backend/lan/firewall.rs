@@ -805,7 +805,6 @@ pub fn spawn_watcher(
             // tick. The gate asks only for the ports the LAN listeners bind.
             let report_needs = lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port());
             let report = report(&snapshot, &exe, &report_needs);
-            super::firewall_gate::note_needs(&report_needs);
             super::firewall_gate::note_verdict(Some(report.status));
             // The listener gate follows the same verdict the status bar shows, except that a host
             // whose setup is merely outstanding keeps the addresses its last proven read served: an
