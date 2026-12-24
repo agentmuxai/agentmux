@@ -186,9 +186,14 @@ fn pending_answer() -> Outcome {
     Ok(json!({ "requests": pending_key_requests() }))
 }
 
+/// Whether a request for `kind` and `label` is the DeepSeek key's: the one a page with no host can answer.
+pub(super) fn is_the_key(kind: &str, label: &str) -> bool {
+    kind == "api-key" && label == crate::backend::dsh_balance::KEY_LABEL
+}
+
 /// The agent's request this route may answer: the DeepSeek key's, and no other.
 fn is_the_key_request(request: &requests::VaultRequest) -> bool {
-    request.kind == "api-key" && request.label == crate::backend::dsh_balance::KEY_LABEL
+    is_the_key(&request.kind, &request.label)
 }
 
 /// Every DeepSeek key request still waiting, one per agent. All of them, not the first: two DeepSeek agents on the same

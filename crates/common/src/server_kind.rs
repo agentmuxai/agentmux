@@ -183,6 +183,11 @@ cap_enum!(
     SecretStore { Keychain => "keychain", FilesByDefault => "files-by-default", WorkspaceFiles => "workspace-files" }
 );
 cap_enum!(
+    /// `vault.requests`: what an agent may ask the person to add to the Vault: anything, or only the one entry a page
+    /// with no desktop host can give (the DeepSeek key), so that nothing else is left waiting for a form no one can see.
+    VaultRequests { Any => "any", KeyOnly => "key-only" }
+);
+cap_enum!(
     /// `browser.panes`: what browser a page can show.
     BrowserPanes { RealPanes => "real-panes", StreamedWhenAsked => "streamed-when-asked", StreamedAndAddon => "streamed-and-addon" }
 );
@@ -233,6 +238,7 @@ pub struct ServerCaps {
     pub update_self_apply: bool,
     pub secrets_store: SecretStore,
     pub vault: bool,
+    pub vault_requests: VaultRequests,
     pub browser_panes: BrowserPanes,
     pub host_open_in_os: OpenInOs,
     pub host_commands: HostCommands,
@@ -267,6 +273,7 @@ impl ServerCaps {
             ("update.self_apply", flag(self.update_self_apply)),
             ("secrets.store", self.secrets_store.name()),
             ("vault", flag(self.vault)),
+            ("vault.requests", self.vault_requests.name()),
             ("browser.panes", self.browser_panes.name()),
             ("host.open_in_os", self.host_open_in_os.name()),
             ("host.commands", self.host_commands.name()),
@@ -300,6 +307,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         update_self_apply: true,
         secrets_store: SecretStore::Keychain,
         vault: true,
+        vault_requests: VaultRequests::Any,
         browser_panes: BrowserPanes::RealPanes,
         host_open_in_os: OpenInOs::Yes,
         host_commands: HostCommands::ThisComputer,
@@ -358,6 +366,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             agents_provider_login: ProviderLogin::UrlAndCode,
             crash_reports: false,
             lifecycle_stop: Lifecycle::CloudStops,
+            vault_requests: VaultRequests::KeyOnly,
             time_zone: TimeZone::Page,
             version_install_kind: InstallLabels::Workspace,
             ..desktop
