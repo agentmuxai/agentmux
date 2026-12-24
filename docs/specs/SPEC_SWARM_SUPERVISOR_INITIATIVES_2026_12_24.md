@@ -86,11 +86,11 @@ The chip shows the count, and "slipped" while a reminder is unanswered. The edit
 ## I6. Limits
 
 - **3 active initiatives** per agent. More than a few and none of them is a course.
-- **24 initiative looks a day** per agent (idle and busy ones), inside the existing daily caps and hourly budget. With the back-off a quiet day is about 8 calls, under one US cent at the judge model's list price.
+- **24 initiative looks a day** per agent (idle and busy ones; a turn-end look is the verdict's own call and is not one), inside the existing daily caps and hourly budget. With the back-off a quiet day is about 8 calls, under one US cent at the judge model's list price.
 - At a cap: no look; the chip says looks are paused and why.
 - **Compaction:** nothing is lost, since the record is not in the conversation; the note that follows a compaction names the active initiatives, one line each.
 - **Restart and upgrade:** records and last-look times are stored. No burst at start: the first idle look comes a full quiet time later.
-- **Moving an agent** to another computer takes its initiatives with its definition.
+- **Moving an agent** to another computer takes its initiatives with its definition. Each says who set it, so they are taken only from a move whose file that computer, or one it pins, signed.
 - A stopped agent is never started for an initiative.
 
 ## I7. How we will know it works

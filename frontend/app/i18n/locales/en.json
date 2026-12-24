@@ -2689,6 +2689,7 @@
     "swarm.initiatives.chipOne": "1 aim",
     "swarm.initiatives.chipMany": "{{n}} aims",
     "swarm.initiatives.chipSlipped": "slipped",
+    "swarm.initiatives.chipStopped": "reminders stopped",
     "swarm.initiatives.none": "No initiatives. An initiative is a lasting aim; the Supervisor reminds the agent when it has slipped.",
     "swarm.initiatives.add": "Add an initiative",
     "swarm.initiatives.full": "At most 3 can be active. Pause or end one first.",

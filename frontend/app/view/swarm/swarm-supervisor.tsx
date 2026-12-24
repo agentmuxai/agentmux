@@ -108,11 +108,12 @@ export function SupervisorChip(props: {
     const state = createMemo(() => readSupervisorState(props.meta));
     const detail = createMemo(() => supervisorChipDetail(state(), mode(), props.live));
     const aims = createMemo(() => readInitiativeSummary(props.meta));
-    // How many initiatives the agent keeps to, or that one has slipped and the reminder is unanswered.
+    // How many initiatives the agent keeps to; that one has slipped and the reminder is unanswered; or that reminders of one stopped.
     const aimsWords = () => {
         const a = aims();
         if (!a) return "";
         if (a.slipped) return t("swarm.initiatives.chipSlipped");
+        if (a.stopped) return t("swarm.initiatives.chipStopped");
         return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
     };
     const aimsTitle = () => {
@@ -166,7 +167,7 @@ export function SupervisorChip(props: {
                     detail() === "paused" && "swarm-supervisor-chip--paused",
                     detail() === "stuck" && "swarm-supervisor-chip--stuck",
                     detail() === "not judged" && "swarm-supervisor-chip--not-judged",
-                    aims()?.slipped && on() && "swarm-supervisor-chip--slipped",
+                    (aims()?.slipped || aims()?.stopped) && on() && "swarm-supervisor-chip--slipped",
                     !!error() && "swarm-supervisor-chip--error"
                 )}
                 title={error() ?? supervisorChipTitle(mode(), state(), on(), accountName()) + aimsTitle()}

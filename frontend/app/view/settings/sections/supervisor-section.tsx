@@ -102,7 +102,7 @@ const ENABLED = settingEntry({
     keywords: ["supervisor", "master switch", "autopilot", "keep going", "continue", "continuation", "steady", "drive", "swarm", "supervisor:enabled"],
 });
 
-const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge", more: string[]): SettingsIndexEntry =>
+const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge" | "initiatives", more: string[]): SettingsIndexEntry =>
     settingEntry({
         id: rowId(item.key),
         labelKey: `settings.supervisor.${item.textKey}.label`,

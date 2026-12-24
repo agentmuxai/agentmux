@@ -392,6 +392,10 @@ impl Supervisor {
             if !clock.paused.is_empty() {
                 summary["paused"] = json!(clock.paused);
             }
+            // With no lead to tell, the chip is where the person hears that reminders of one have stopped.
+            if kept.iter().any(|i| i.live(now_ms) && i.reminders_paused()) {
+                summary["stopped"] = json!(true);
+            }
             summary
         });
         if block.meta.get(META_INITIATIVES) == summary.as_ref() {

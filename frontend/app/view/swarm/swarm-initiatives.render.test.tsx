@@ -1,0 +1,145 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * An agent's initiatives in its Fleet card, and what its Supervisor chip says of them.
+ * docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I5.
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SupervisorInitiative } from "@/types/rpc/SupervisorInitiative";
+
+const rpc = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }));
+vi.mock("@/app/store/rpc-api", async (original) => {
+    const real = await original<typeof import("@/app/store/rpc-api")>();
+    return { ...real, RpcApi: { ...real.RpcApi, SupervisorInitiativesCommand: rpc.list, SupervisorSaveInitiativeCommand: rpc.save } };
+});
+const menu = vi.hoisted(() => ({ show: vi.fn() }));
+vi.mock("@/app/element/ui/open-menu-at", async (original) => ({ ...(await original<typeof import("@/app/element/ui/open-menu-at")>()), openMenuAt: menu.show }));
+vi.mock("@/app/store/global", async (original) => ({
+    ...(await original<typeof import("@/app/store/global")>()),
+    settingsAtom: () => ({ "supervisor:enabled": true }),
+}));
+
+import { initiativeSetBy, initiativeStanding, InitiativesPanel } from "./swarm-initiatives";
+import { SupervisorChip } from "./swarm-supervisor";
+
+const initiative = (over: Partial<SupervisorInitiative> = {}): SupervisorInitiative => ({
+    id: "i1",
+    name: "Nightly build green",
+    aim: "The nightly build stays green.",
+    signs: "",
+    until_ms: 0,
+    state: "active",
+    set_by: "lead",
+    set_by_name: "builder",
+    set_at_ms: Date.UTC(2026, 11, 22, 12),
+    finding_why: "",
+    finding_at_ms: 0,
+    reminded_at_ms: 0,
+    reminders_paused: false,
+    ...over,
+});
+
+const listed = (...initiatives: SupervisorInitiative[]) => ({ initiatives, paused: "" });
+
+const panel = () => render(() => <InitiativesPanel blockId="pane-1" meta={{}} onClose={vi.fn()} />);
+
+const button = (container: HTMLElement, words: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === words)!;
+
+beforeEach(() => {
+    rpc.list.mockResolvedValue(listed(initiative()));
+    rpc.save.mockResolvedValue(listed());
+});
+
+afterEach(() => {
+    cleanup();
+    rpc.list.mockReset();
+    rpc.save.mockReset();
+    menu.show.mockClear();
+});
+
+describe("what a row says", () => {
+    it("names who set it, never the person for an agent", () => {
+        expect(initiativeSetBy(initiative())).toContain("set by its lead builder");
+        expect(initiativeSetBy(initiative({ set_by: "self" }))).toContain("set by itself");
+        expect(initiativeSetBy(initiative({ set_by: "person", set_by_name: "" }))).toContain("set by you");
+    });
+
+    it("says where it stands", () => {
+        expect(initiativeStanding(initiative())).toBe("not looked at yet");
+        expect(initiativeStanding(initiative({ state: "paused", finding: "slipped" }))).toBe("paused");
+        expect(initiativeStanding(initiative({ reminders_paused: true }))).toContain("reminders stopped");
+        expect(initiativeStanding(initiative({ finding: "on_course", finding_at_ms: 1 }))).toContain("on course");
+        expect(initiativeStanding(initiative({ finding: "slipped", finding_at_ms: 1 }))).toContain("slipped");
+        expect(initiativeStanding(initiative({ finding: "slipped", finding_at_ms: 1, reminded_at_ms: 1 }))).toContain("reminded");
+    });
+});
+
+describe("InitiativesPanel", () => {
+    it("lists the agent's initiatives and pauses one", async () => {
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("Nightly build green"));
+        expect(rpc.list.mock.calls[0][1]).toEqual({ block_id: "pane-1" });
+        fireEvent.click(button(container, "Pause"));
+        expect(rpc.save.mock.calls[0][1]).toEqual({ block_id: "pane-1", id: "i1", state: "paused" });
+    });
+
+    it("adds one only with a name and an aim", async () => {
+        rpc.list.mockResolvedValue(listed());
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("No initiatives."));
+        fireEvent.click(button(container, "Add an initiative"));
+        expect(button(container, "Save").disabled).toBe(true);
+        fireEvent.input(container.querySelector("input")!, { target: { value: "Machines healthy" } });
+        fireEvent.input(container.querySelector("textarea")!, { target: { value: "Every machine answers." } });
+        fireEvent.submit(container.querySelector("form")!);
+        await waitFor(() => expect(rpc.save).toHaveBeenCalled());
+        expect(rpc.save.mock.calls[0][1]).toEqual({ block_id: "pane-1", id: undefined, name: "Machines healthy", aim: "Every machine answers.", signs: "", until_ms: 0 });
+    });
+
+    it("ends one only after it is confirmed in the panel", async () => {
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("Nightly build green"));
+        fireEvent.click(button(container, "End"));
+        expect(rpc.save).not.toHaveBeenCalled();
+        fireEvent.click(button(container, "End initiative"));
+        expect(rpc.save.mock.calls[0][1]).toEqual({ block_id: "pane-1", id: "i1", state: "ended" });
+    });
+
+    it("shows why a change was refused", async () => {
+        rpc.save.mockRejectedValue(new Error("LIMIT: an agent has at most 3 active initiatives"));
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("Nightly build green"));
+        fireEvent.click(button(container, "Pause"));
+        await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("at most 3"));
+    });
+});
+
+describe("the chip", () => {
+    const meta = (summary: unknown) => ({ agentProvider: "claude", "supervisor:aims": summary });
+    const chip = (summary: unknown, onInitiatives?: () => void) =>
+        render(() => <SupervisorChip meta={meta(summary)} live={false} onSet={vi.fn()} onInitiatives={onInitiatives} />).container.querySelector<HTMLElement>(
+            ".swarm-supervisor-chip"
+        )!;
+
+    it("counts the aims, and says when one has slipped", () => {
+        expect(chip({ active: 2, slipped: false }).textContent).toContain("2 aims");
+        cleanup();
+        const slipped = chip({ active: 1, slipped: true });
+        expect(slipped.textContent).toContain("slipped");
+        expect(slipped.classList.contains("swarm-supervisor-chip--slipped")).toBe(true);
+        cleanup();
+        expect(chip({ active: 1, slipped: false, stopped: true }).textContent).toContain("reminders stopped");
+    });
+
+    it("offers the initiatives in its menu where a card can show them", () => {
+        const open = vi.fn();
+        fireEvent.click(chip(undefined, open));
+        const items = menu.show.mock.calls[0][0] as { label?: string; click?: () => void }[];
+        items.find((i) => i.label === "Initiatives…")!.click!();
+        expect(open).toHaveBeenCalled();
+    });
+});

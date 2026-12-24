@@ -57,6 +57,8 @@ describe("the Supervisor section", () => {
             "setting-supervisor.stuck_minutes",
             "setting-supervisor.stuck_toolminutes",
             "setting-supervisor.stuck_overlong",
+            "setting-supervisor.initiatives_quiet",
+            "setting-supervisor.initiatives_busy",
             "setting-supervisor.notify_needsyou",
             "setting-supervisor.notify_limit",
             "setting-supervisor.notify_failed",
@@ -94,7 +96,7 @@ describe("the Supervisor section", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
         const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input.setting-number:not(.setting-number--wide)")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 2000, 200, 20, 60, 45]);
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 2000, 200, 20, 60, 45, 60, 180]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -182,7 +184,7 @@ describe("the Supervisor section", () => {
 describe("the Supervisor settings in the search", () => {
     it("has one entry per row, all in the Supervisor section, and finds them by their words", () => {
         const entries = Object.values(SUPERVISOR_SETTINGS);
-        expect(entries).toHaveLength(24);
+        expect(entries).toHaveLength(26);
         expect(entries.every((e) => e.section === "supervisor" && !e.opens)).toBe(true);
         for (const e of entries) expect(SETTINGS_INDEX).toContain(e);
         for (const [q, id] of [
@@ -192,6 +194,7 @@ describe("the Supervisor settings in the search", () => {
             ["least wait after a continuation", "supervisor.cooldown"],
             ["who runs the judge", "supervisor.judge"],
             ["stuck", "supervisor.stuck_minutes"],
+            ["idle before a look", "supervisor.initiatives_quiet"],
             ["supervisor:notify:done", "supervisor.notify_done"],
         ] as const) {
             expect(searchSettings(SETTINGS_INDEX, q).map((e) => e.id), q).toContain(id);

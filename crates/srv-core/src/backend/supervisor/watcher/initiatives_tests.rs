@@ -107,6 +107,16 @@ fn what_is_free_to_know_stops_a_look() {
     assert!(sup.aims_beside(&block(&store, &pane), now).is_empty(), "nor beside a verdict");
 }
 
+#[test]
+fn a_background_command_holds_a_look_back_for_one_quiet_time_at_most() {
+    let (store, sup, pane) = idle("agent-watching");
+    let now = agentmux_common::time::now_ms_u64();
+    let why = |sup: &Supervisor, at: u64| sup.aims_blocker(&block(&store, &pane), "agent-watching", at, 60);
+    store.background_task_observe("call-1", &pane, "watch the build", now as i64, now as i64).unwrap();
+    assert_eq!(why(&sup, now), Some("a background command is running"));
+    assert_eq!(why(&sup, now + HOUR), None, "a watcher can run for hours");
+}
+
 #[tokio::test]
 async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     let (store, sup, pane) = idle("agent-remind");
@@ -121,6 +131,7 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     assert_eq!(log, ["aims", "reminded", "aims"]);
 
     sup.aims_turn_ended(&pane);
+    assert_eq!(initiative::clock(&store, "agent-remind").backoff, 0, "a turn starts the waits again");
     let after = initiative::list(&store, "agent-remind");
     assert_eq!((after[0].ran_since_reminder, after[0].unproductive), (true, 1), "its turn did no work");
     assert_eq!(block(&store, &pane).meta[META_INITIATIVES]["slipped"], json!(false));
@@ -140,6 +151,20 @@ async fn nothing_is_sent_beside_another_note_and_one_reminder_a_look() {
     assert_eq!(initiative::list(&store, "agent-two")[0].finding, Some(Finding::Slipped), "what was found is kept");
     sup.take_findings(&pane, "agent-two", &asked, &both, 11 * HOUR, true).await;
     assert_eq!(reminders(&sup), 1);
+}
+
+#[test]
+fn the_chip_is_told_when_reminders_of_one_have_stopped() {
+    let (store, sup, pane) = idle("agent-unmoved");
+    aim(&store, "agent-unmoved", "a");
+    let mut one = initiative::list(&store, "agent-unmoved").remove(0);
+    for at in [1, 2] {
+        one.note_reminded(at);
+        one.note_turn(0);
+    }
+    initiative::keep(&store, &one);
+    sup.show_aims(&pane, "agent-unmoved");
+    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false, "stopped": true }));
 }
 
 #[tokio::test]

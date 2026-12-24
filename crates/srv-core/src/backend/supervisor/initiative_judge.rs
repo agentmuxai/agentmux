@@ -117,6 +117,15 @@ mod tests {
     }
 
     #[test]
+    fn a_look_tells_the_judge_how_long_it_was_and_that_a_question_waits() {
+        let idle = prompt("1. a: b", "[assistant] Which one?", 75, true);
+        assert!(idle.contains("75 minutes ago") && idle.contains("waiting for the person to answer a question"), "{idle}");
+        assert!(idle.contains("<initiatives>\n1. a: b\n</initiatives>"), "{idle}");
+        let busy = prompt("1. a: b", "[assistant] Done.", 0, false);
+        assert!(busy.contains("has just ended") && !busy.contains("answer a question"), "{busy}");
+    }
+
+    #[test]
     fn what_is_not_an_entry_about_a_listed_aim_is_left_out() {
         assert_eq!(parse("1=on course; 1=slipped; 4=slipped; 2=maybe", 2).unwrap(), [said(1, Finding::OnCourse, "")]);
         assert_eq!(parse("all good", 2), None);

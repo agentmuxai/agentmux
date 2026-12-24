@@ -48,10 +48,11 @@ export function readSupervisorMode(meta: Meta): SupervisorMode {
 }
 
 /** The run state srv wrote, or null. */
-export function readInitiativeSummary(meta: Meta): { active: number; slipped: boolean; paused?: string } | null {
-    const v = meta?.["supervisor:aims"] as { active?: unknown; slipped?: unknown; paused?: unknown } | null | undefined;
+export function readInitiativeSummary(meta: Meta): { active: number; slipped: boolean; stopped: boolean; paused?: string } | null {
+    const v = meta?.["supervisor:aims"] as { active?: unknown; slipped?: unknown; stopped?: unknown; paused?: unknown } | null | undefined;
     if (!v || typeof v !== "object" || typeof v.active !== "number") return null;
-    return { active: v.active, slipped: v.slipped === true, ...(typeof v.paused === "string" ? { paused: v.paused } : {}) };
+    const paused = typeof v.paused === "string" ? { paused: v.paused } : {};
+    return { active: v.active, slipped: v.slipped === true, stopped: v.stopped === true, ...paused };
 }
 
 export function readSupervisorState(meta: Meta): SupervisorState | null {
