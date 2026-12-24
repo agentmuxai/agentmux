@@ -38,12 +38,16 @@
  * The browser reports the row as entered, but nobody pointed at it. The
  * peek opens once the pointer moves on the row, as the tooltips do
  * (tooltip-state.ts, title-tooltip.ts).
+ *
+ * It also gives way to a menu (`openMenuAt`): a peek goes, or does not come, as one is open, and stays away until
+ * the pointer has left the row and come back.
  */
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { PEEK_ENTER_DELAY_MS } from "../components/hover-anchor";
 import { peekBridgeRow, peekPanelOpenAfterLeaveRow } from "../components/peek-bridge";
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
+import { isMenuAtOpen } from "@/app/util/menu-at-open";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 
 export interface NodePeek {
@@ -100,6 +104,31 @@ function resyncAfterDragMode(pointerIsOnRow: () => boolean, enter: () => void): 
     createEffect(on(hoverPanelMayOpen, (mayOpen) => mayOpen && pointerIsOnRow() && enter(), { defer: true }));
 }
 
+/**
+ * A menu over the row the pointer is on: `drop` takes the peek and its timer away, and `keeps` says to leave the row
+ * without one until the pointer has left (`left`) and entered again.
+ */
+function createMenuGivesWay(drop: () => void) {
+    let pointerOn = false;
+    let sentAway = false;
+    const sendAway = () => {
+        sentAway = true;
+        drop();
+    };
+    createEffect(on(isMenuAtOpen, (open) => open && pointerOn && sendAway(), { defer: true }));
+    return {
+        keeps: (): boolean => {
+            pointerOn = true;
+            if (!sentAway && isMenuAtOpen()) sendAway();
+            return sentAway;
+        },
+        left: () => {
+            pointerOn = false;
+            sentAway = false;
+        },
+    };
+}
+
 export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
     const [isPeeking, setIsPeeking] = createSignal(false);
     const [rowEl, setRowEl] = createSignal<HTMLElement>();
@@ -111,7 +140,15 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
     // The row came under a pointer resting where it pressed: a move on the row is then its enter.
     const moveWait = createMoveWait(rowEl, (e) => handlePeekEnter(e));
 
+    const menu = createMenuGivesWay(() => {
+        moveWait.cancel();
+        clearTimeout(timer);
+        waitingForBridge = false;
+        setIsPeeking(false);
+    });
+
     const handlePeekEnter = (e?: PointerPlace) => {
+        if (menu.keeps()) return;
         if (e && isRestingAtPress(e)) {
             clearTimeout(timer);
             moveWait.start();
@@ -135,6 +172,7 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
         }, delayMs);
     };
     const handlePeekLeave = () => {
+        menu.left();
         moveWait.cancel();
         clearTimeout(timer);
         waitingForBridge = false;

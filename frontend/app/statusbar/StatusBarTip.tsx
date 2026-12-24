@@ -27,7 +27,8 @@
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { splitTip } from "@/app/element/tip-text";
-import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { isMenuAtOpen, tipHeldByMenu } from "@/app/util/menu-at-open";
+import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import "./StatusBarTip.scss";
 
 /** How often a showing tip checks that its item is still on the page and still says the same. */
@@ -107,6 +108,32 @@ function hideOnLeavingTheWindow(hide: () => void): void {
     });
 }
 
+/**
+ * It gives way to a menu (`openMenuAt`): a balloon goes, or does not come, as one is open, and its item stays without
+ * one until the pointer has left it. Call inside the component.
+ */
+function giveWayToMenus(activeEl: () => HTMLElement | null, hide: () => void) {
+    let sentAway: HTMLElement | null = null;
+    const sendAway = (el: HTMLElement) => {
+        sentAway = el;
+        hide();
+    };
+    const onMenu = () => {
+        const el = activeEl();
+        if (el && tipHeldByMenu(el)) sendAway(el);
+    };
+    createEffect(on(isMenuAtOpen, onMenu, { defer: true }));
+    return {
+        keeps: (el: HTMLElement): boolean => {
+            if (tipHeldByMenu(el)) sendAway(el);
+            return el === sentAway;
+        },
+        left: (el: HTMLElement) => {
+            if (el === sentAway) sentAway = null;
+        },
+    };
+}
+
 export const StatusBarTip = (): JSX.Element => {
     const [activeEl, setActiveEl] = createSignal<HTMLElement | null>(null);
     const [text, setText] = createSignal("");
@@ -115,6 +142,7 @@ export const StatusBarTip = (): JSX.Element => {
         setActiveEl(el);
     };
     const hide = () => setActiveEl(null);
+    const menu = giveWayToMenus(activeEl, hide);
 
     const findTipEl = (t: EventTarget | null): HTMLElement | null => {
         if (!(t instanceof Element)) return null;
@@ -135,17 +163,18 @@ export const StatusBarTip = (): JSX.Element => {
 
     const onMouseOver = (e: MouseEvent) => {
         const el = findTipEl(e.target);
-        if (el && el !== activeEl() && hoverPanelMayOpen()) show(el);
+        if (el && el !== activeEl() && hoverPanelMayOpen() && !menu.keeps(el)) show(el);
     };
     const onMouseOut = (e: MouseEvent) => {
         const el = findTipEl(e.target);
-        if (!el || el !== activeEl()) return;
+        if (!el) return;
         // Moving to a descendant of the same tip element isn't a real
         // "leave" — mouseout/mouseover fire on every inner boundary
         // crossing too (they bubble, unlike mouseenter/mouseleave).
         const related = e.relatedTarget;
         if (related instanceof Node && el.contains(related)) return;
-        hide();
+        menu.left(el);
+        if (el === activeEl()) hide();
     };
     // A click on the item ends its tip: the popover the click opens (the agent list, the token breakdown) opens
     // where the balloon is, and the pointer stays on the item, so no mouseout would take it away.
@@ -157,11 +186,13 @@ export const StatusBarTip = (): JSX.Element => {
     // onto a status-bar control shows its tip too, not just hover.
     const onFocusIn = (e: FocusEvent) => {
         const el = findTipEl(e.target);
-        if (el && el.matches(":focus-visible") && hoverPanelMayOpen()) show(el);
+        if (el && el.matches(":focus-visible") && hoverPanelMayOpen() && !menu.keeps(el)) show(el);
     };
     const onFocusOut = (e: FocusEvent) => {
         const el = findTipEl(e.target);
-        if (el && el === activeEl()) hide();
+        if (!el) return;
+        menu.left(el);
+        if (el === activeEl()) hide();
     };
 
     // A pane or a tab is dragged (drag-session.ts): the balloon goes now (a drag delivers no mouseout).
