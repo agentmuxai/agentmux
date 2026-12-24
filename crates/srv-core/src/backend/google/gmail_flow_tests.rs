@@ -579,7 +579,14 @@ async fn an_agent_updates_the_draft_it_wrote_while_nobody_else_has_saved_it() {
 async fn a_draft_the_person_edited_is_left_alone_and_shown_to_the_agent() {
     let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
     let theirs = draft_as("r-edited", "m-person", "Hi, and my own line");
-    let google = StubGoogle::new(vec![(200, saved("r-edited", "m1")), (200, theirs.clone()), (200, theirs), (200, saved("r-edited", "m2"))]);
+    let google = StubGoogle::new(vec![
+        (200, saved("r-edited", "m1")),
+        (200, theirs.clone()),
+        (200, theirs.clone()),
+        (200, theirs.clone()),
+        (200, theirs),
+        (200, saved("r-edited", "m2")),
+    ]);
     let person = Person::says(Answer::No);
     run(&w, &google, &person, "create_draft", json!({ "to": ["bob@example.com"], "body": "Hi" })).await.unwrap();
     let out = run(&w, &google, &person, "update_draft", update("r-edited", "Hey")).await.unwrap();
@@ -590,9 +597,22 @@ async fn a_draft_the_person_edited_is_left_alone_and_shown_to_the_agent() {
     let refused = lines.iter().find(|l| l.action == "update_draft").unwrap();
     assert!(refused.outcome.starts_with("error: not updated"), "{}", refused.outcome);
     assert!(!format!("{lines:?}").contains("my own line"), "the mail stays out of the log");
-    // Having been shown it, the agent may replace it with text that keeps their line.
-    run(&w, &google, &person, "update_draft", update("r-edited", "Hey, and my own line")).await.unwrap();
-    assert_eq!(methods(&google), ["POST", "GET", "GET", "PUT"]);
+    // The same call sent again, or one that was already waiting, has merged nothing: refused again.
+    let again = run(&w, &google, &person, "update_draft", update("r-edited", "Hey")).await.unwrap();
+    assert_eq!(again["result"]["updated"], false, "{again}");
+    let with_version = |version: &str| {
+        let mut args = update("r-edited", "Hey, and my own line");
+        args["draft_version"] = json!(version);
+        args
+    };
+    let stale = run(&w, &google, &person, "update_draft", with_version("m1")).await.unwrap();
+    assert_eq!(stale["result"]["updated"], false, "{stale}");
+    assert_eq!(methods(&google), ["POST", "GET", "GET", "GET"]);
+    // With the version the answer gave, the agent replaces what it was shown.
+    let version = out["result"]["draft_version"].as_str().unwrap().to_string();
+    assert_eq!(version, "m-person");
+    run(&w, &google, &person, "update_draft", with_version(&version)).await.unwrap();
+    assert_eq!(methods(&google), ["POST", "GET", "GET", "GET", "GET", "PUT"]);
 }
 
 #[tokio::test]

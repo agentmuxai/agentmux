@@ -192,7 +192,7 @@ type SeenKey = (usize, String, String, String);
 /// The most drafts whose stored message is remembered; past it they are forgotten together.
 const DRAFTS_REMEMBERED: usize = 1000;
 
-/// The stored message each agent last wrote, or was shown, for a draft. Kept while srv runs: a
+/// The stored message each agent last wrote for a draft. Kept while srv runs: a
 /// draft that isn't here counts as changed.
 fn drafts_seen() -> MutexGuard<'static, HashMap<SeenKey, String>> {
     static SEEN: OnceLock<Mutex<HashMap<SeenKey, String>>> = OnceLock::new();
@@ -215,10 +215,11 @@ fn remember_draft(key: SeenKey, message_id: &str) {
 }
 
 const HAS_FILES: &str = "not updated: the draft has files or pictures in it, which update_draft would remove. Ask the person to make the change, or write a new draft with create_draft";
-const CHANGED: &str = "not updated: the draft is not as you last wrote or saw it (the person may have edited it). What it holds is below: keep their changes in your text, then call update_draft again";
+const CHANGED: &str = "not updated: the draft is not as you last wrote it (the person may have edited it). What it holds is below: put their changes (recipients, subject and text) into yours, then call update_draft again with this draft_version";
 
-/// `update_draft` replaces the whole draft, so it goes ahead only on a draft that is still what this
-/// agent last wrote or saw and has no files. Otherwise: why not, with the draft as it is.
+/// `update_draft` replaces the whole draft, so it goes ahead only on a draft with no files that is still
+/// what this agent last wrote, or whose `draft_version` it sends back from a refusal: the same call sent
+/// again must not pass. Otherwise: why not, with the draft as it is.
 /// Gmail has no conditional write, so a save between this read and that one is still lost.
 async fn refuse_changed_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets>(
     deps: &CallDeps<'_, G, O, S>,
@@ -228,19 +229,19 @@ async fn refuse_changed_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets>(
 ) -> Result<Option<Value>, String> {
     let view = read_draft(deps, access, &write::draft_fetch_plan(args)?).await?;
     let key = seen_key(deps, access, def, &view.id);
+    let shown = args.draft_version.as_deref().map(str::trim).filter(|v| !v.is_empty());
     let why = if !view.attachments.is_empty() {
         HAS_FILES
-    } else if drafts_seen().get(&key).is_some_and(|m| m == view.message_id()) {
+    } else if shown == Some(view.message_id()) || drafts_seen().get(&key).is_some_and(|m| m == view.message_id()) {
         return Ok(None);
     } else {
-        // Shown below, so the next update is made knowing it.
-        remember_draft(key, view.message_id());
         CHANGED
     };
     Ok(Some(json!({
         "updated": false,
         "refused": why,
         "draft_id": view.id,
+        "draft_version": view.message_id(),
         "now": { "to": view.to, "cc": view.cc, "bcc": view.bcc, "subject": view.subject, "body": view.body, "html_version": view.html, "attachments": view.attachments },
     })))
 }
