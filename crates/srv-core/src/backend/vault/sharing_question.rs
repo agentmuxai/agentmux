@@ -133,7 +133,7 @@ pub fn question(conn: &Connection, collection: &str, me: &str) -> Option<Questio
     // Two that removed each other: either of them leaves, or, where one removed several, everyone but this computer does.
     // Otherwise the removed one stays out, alone or with those it removed.
     let outs: Vec<BTreeSet<String>> = if open.mutual {
-        let others = concerned.iter().filter(|id| *id != me).cloned().collect();
+        let others: BTreeSet<String> = concerned.iter().filter(|id| *id != me).cloned().collect();
         concerned.iter().map(|id| BTreeSet::from([id.clone()])).chain([others]).collect()
     } else {
         vec![open.asked.clone(), concerned]
