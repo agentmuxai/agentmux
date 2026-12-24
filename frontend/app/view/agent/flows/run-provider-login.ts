@@ -88,6 +88,7 @@ import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
 import { companionCliEnv } from "../providers/companion-env";
 import { accountLoginArgs, mintsAccountDir, withAccountEnv } from "./agy-account";
+import { geminiCheckEnv } from "./gemini-sign-in";
 
 export interface RunProviderLoginParams extends ForceLoginParams {
     provider: ForceLoginParams["provider"] & {
@@ -311,10 +312,12 @@ export async function persistAndLinkAccount(
  *  start. */
 async function linkWithoutSignIn(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
     const { minted, authEnvForTiers } = await prepareLoginAuthEnv(p);
+    // Gemini CLI is the one such harness: its check is told the agent's folder too, so that a project's `.env` is seen.
+    const checkEnv = geminiCheckEnv(p.linkTarget?.blockId, authEnvForTiers);
     try {
         const result = await RpcApi.CheckCliAuthCommand(
             TabRpcClient,
-            { cli_path: p.cliPath, auth_check_args: p.provider.authCheckCommand, auth_env: authEnvForTiers },
+            { cli_path: p.cliPath, auth_check_args: p.provider.authCheckCommand, auth_env: checkEnv },
             { timeout: 10000 },
         );
         if (!result.authenticated) return "no-sign-in";

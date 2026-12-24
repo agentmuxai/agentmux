@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, test, expect } from "vitest";
+import { hasSignInCheck } from "./sign-in-check";
 import { PROVIDERS, getProvider, getProviderList } from "./index";
 import type { ProviderDefinition } from "./index";
 
@@ -135,6 +136,14 @@ describe("gemini provider", () => {
         expect(gemini.authLoginCommand).toEqual([]);
         expect(gemini.signInHelp).toContain("GEMINI_API_KEY");
         expect(gemini.signInHelp).toContain("Antigravity CLI");
+    });
+
+    // srv still answers for it, so a turn that runs does show the agent signed in.
+    test("still has a sign-in check, which Muse does not", () => {
+        expect(hasSignInCheck(gemini)).toBe(true);
+        expect(hasSignInCheck(PROVIDERS.claude)).toBe(true);
+        expect(hasSignInCheck(PROVIDERS.muse)).toBe(false);
+        expect(hasSignInCheck(undefined)).toBe(false);
     });
 
     test("has correct npm package", () => {
