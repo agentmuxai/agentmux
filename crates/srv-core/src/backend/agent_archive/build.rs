@@ -11,7 +11,7 @@ use std::io::{Seek, Write};
 
 use serde_json::Value;
 
-use super::definition::{PortableDefinition, RouteChoice};
+use super::definition::{LeftOut, PortableDefinition, RouteChoice, MAX_INSTRUCTIONS_BYTES};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
@@ -118,6 +118,7 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
+    add_instructions(&mut portable, def, inputs, opts, &mut warnings);
     w.add_bytes("agent.json", &portable.to_json()?)?;
     add_initiatives(&mut w, def, inputs, opts)?;
     if let Some(to) = &opts.hand_over_to {
@@ -144,6 +145,37 @@ fn add_initiatives<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinit
     }
     w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
     Ok(())
+}
+
+/// Puts the agent's own instructions into its definition, and names what it has that the file does not carry: an
+/// agent that arrives without them no longer behaves as it did, and nobody would be told.
+fn add_instructions(portable: &mut PortableDefinition, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) {
+    match inputs.mstore.agent_content_get_all(&def.id) {
+        Err(e) => warnings.push(format!("its own instructions could not be read and are not carried: {e}")),
+        Ok(contents) => {
+            for content in contents.iter().filter(|c| !c.content.trim().is_empty()) {
+                let slot = match content.content_type.as_str() {
+                    "soul" => &mut portable.soul,
+                    "agentmd" => &mut portable.agentmd,
+                    _ => continue,
+                };
+                let text = clean(&content.content, opts);
+                if text.len() > MAX_INSTRUCTIONS_BYTES {
+                    warnings.push(format!("its {} instructions are larger than 256 KiB and are not carried", content.content_type));
+                } else {
+                    *slot = Some(text);
+                }
+            }
+        }
+    }
+    let left = LeftOut {
+        skills: inputs.mstore.agent_skill_list(&def.id).map_or(0, |s| s.len()),
+        instruction_sets: inputs.mstore.agent_bundle_ids(&def.id).map_or(0, |s| s.len()),
+    };
+    if let Some(what) = left.words() {
+        warnings.push(format!("not carried: its {what}; add them again where it arrives"));
+        portable.left_out = Some(left);
+    }
 }
 
 fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
