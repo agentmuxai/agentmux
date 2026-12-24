@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createChannel, createFilestore, putFile, PART, TRIGGERS, TABLES, transcript } from "./fixture.mjs";
@@ -87,8 +88,14 @@ beforeAll(() => {
 
     // Corrupt fff on disk: an overflow page from the middle of its part 3 is lost (read back as zeros).
     // dbstat names a cell's overflow pages "<leaf path><cell, 3 digits>+<overflow index, 6 digits>".
-    // -list: macOS's sqlite3 prints boxed tables by default, which do not split on the "|" separator.
-    const q = (sql) => spawnSync(cli.path, ["-readonly", "-list", "-separator", "|", store, sql], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+    // -list: macOS's sqlite3 prints boxed tables by default, which do not split on the "|" separator. An immutable URI
+    // lets -readonly open the WAL store on macOS without creating -shm/-wal beside the copied file.
+    const storeUri = `${pathToFileURL(store).href}?immutable=1`;
+    const q = (sql) => {
+        const r = spawnSync(cli.path, ["-readonly", "-list", "-separator", "|", storeUri, sql], { encoding: "utf8" });
+        if (r.status !== 0) throw new Error(`sqlite3 query failed (${r.status}): ${r.stderr || r.stdout}`);
+        return r.stdout.trim().split("\n").filter(Boolean);
+    };
     const rowid = Number(q("SELECT rowid FROM db_file_data WHERE zoneid = 'agent:fff:current' AND name = 'output' AND partidx = 3;")[0]);
     let before = Number(q(`SELECT COUNT(*) FROM db_file_data WHERE rowid < ${rowid};`)[0]);
     let leaf = null;
