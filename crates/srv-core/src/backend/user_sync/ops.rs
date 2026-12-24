@@ -24,6 +24,7 @@ use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::seal::{self, KeyRing};
+use crate::backend::vault::seal::Key;
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
 pub const MAX_NAMES: usize = 64;
@@ -147,7 +148,20 @@ pub trait KeyDelivery {
     fn take(&self, _collection: &str, _keys: &[(u32, String)]) -> usize {
         0
     }
-    /// Forgets the key this machine made for an epoch whose removal lost a fork to another entry.
+    /// Sets aside the key of an epoch whose removal lost a fork to another entry ([`super::keys::KeyStore::set_aside`]);
+    /// a delivery that cannot keep it forgets it.
+    fn set_aside(&self, collection: &str, epoch: u32, _removal: &str) {
+        self.discard(collection, epoch);
+    }
+    /// Puts the key set aside under `removal` back ([`super::keys::KeyStore::restore`]).
+    fn restore(&self, _collection: &str, _epoch: u32, _removal: &str) {}
+    /// The keys set aside, each with its epoch.
+    fn aside(&self, _collection: &str) -> Vec<(u32, Key)> {
+        Vec::new()
+    }
+    /// Drops the keys set aside under a removal that is not in `held`.
+    fn keep_aside(&self, _collection: &str, _held: &[String]) {}
+    /// Forgets the key this machine made for an epoch: one whose removal was not signed after all.
     fn discard(&self, _collection: &str, _epoch: u32) {}
     /// The epochs this machine holds a key for.
     fn held(&self, _collection: &str) -> Vec<u32> {
@@ -471,12 +485,12 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
     counts
 }
 
-/// The key epochs of the removals one taken entry displaced. A removal that lost a fork to another entry leaves no key
-/// behind for its epoch, whichever machine signed it or made the key: the winner's key is the one that counts, and is taken
-/// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
+/// The key epochs of the removals one taken entry displaced, each with the removal's hash. A removal that lost a fork to
+/// another entry keeps no key as its epoch's, whichever machine signed it or made the key: the winner's key is the one that
+/// counts, and is taken when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
 /// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
 /// branch started at is the one that chain had there, whatever later entries of the same batch replace.
-pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<u32> {
+pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<(u32, String)> {
     let Ok(Taken::Replaced(lost)) = taken else {
         return Vec::new();
     };
@@ -486,16 +500,25 @@ pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) ->
     let mut out = Vec::new();
     for e in lost.iter().filter(|e| matches!(e.change, Change::Remove { .. })) {
         epoch += 1;
-        out.push(epoch);
+        out.push((epoch, e.hash()));
     }
     out
 }
 
-/// Forgets the keys of the epochs `lost_epochs` named, once the chain they came from is stored.
-pub(super) fn discard_lost_keys(keys: &dyn KeyDelivery, collection: &str, epochs: &[u32]) {
-    for epoch in epochs {
-        keys.discard(collection, *epoch);
+/// Puts the keys where the chain now stored says they are, after entries were taken: the key of a removal that
+/// `lost_epochs` named is set aside, one whose removal is in the chain (won after all) comes back, and one whose removal the
+/// chain no longer holds at all is dropped. Three members removing one another can make each removal win in turn.
+pub(super) fn settle_keys(keys: &dyn KeyDelivery, collection: &str, lost: &[(u32, String)], chain: &Chain) {
+    // In the order they were displaced: an epoch's key belongs to the first, and the later ones then find none.
+    for (epoch, removal) in lost {
+        keys.set_aside(collection, *epoch, removal);
     }
+    let removals = chain.entries.iter().filter(|e| matches!(e.change, Change::Remove { .. }));
+    for (epoch, removal) in (1u32..).zip(removals) {
+        keys.restore(collection, epoch, &removal.hash());
+    }
+    let held: Vec<String> = chain.entries.iter().chain(chain.side()).map(Entry::hash).collect();
+    keys.keep_aside(collection, &held);
 }
 
 /// A former member is told how it was removed and nothing that came after.
@@ -517,7 +540,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         Standing::Stranger => return Err(OpError::NotMember),
     };
     let mut taken = Vec::new();
-    let mut lost: Vec<u32> = Vec::new();
+    let mut lost: Vec<(u32, String)> = Vec::new();
     if was_current {
         let chain = ctx.chains.get_mut(&req.collection).ok_or(OpError::NotMember)?;
         let before = chain.clone();
@@ -536,7 +559,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             *chain = before;
             return Err(e);
         }
-        discard_lost_keys(ctx.keys, &req.collection, &lost);
+        settle_keys(ctx.keys, &req.collection, &lost, chain);
     }
     // What the caller may read is decided after its offers are taken: one that removes the caller itself ends what it sees.
     let still_current = matches!(standing(ctx, &req.collection, caller), Standing::Current(_));

@@ -28,6 +28,13 @@ pub(crate) const SCHEMA: &str = "
         epoch      INTEGER NOT NULL,
         key        BLOB NOT NULL,
         PRIMARY KEY (collection, epoch)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_keys_aside (
+        collection TEXT NOT NULL,
+        epoch      INTEGER NOT NULL,
+        removal    TEXT NOT NULL,
+        key        BLOB NOT NULL,
+        PRIMARY KEY (collection, epoch, removal)
     );";
 
 /// Where a machine keeps the keys of the collections it is a member of.
@@ -39,6 +46,15 @@ pub trait KeyStore {
     fn epochs(&self, collection: &str) -> Vec<u32>;
     /// Forgets the key of an epoch.
     fn forget(&self, collection: &str, epoch: u32);
+    /// Sets the key of an epoch aside under the removal it was made for, which lost a fork: the epoch has no key, so the
+    /// winner's can be taken, and this one is still here should that removal win after all.
+    fn set_aside(&self, collection: &str, epoch: u32, removal: &str);
+    /// Puts the key set aside under `removal` back as its epoch's key; nothing when there is none.
+    fn restore(&self, collection: &str, epoch: u32, removal: &str);
+    /// The keys set aside, each with its epoch.
+    fn aside(&self, collection: &str) -> Vec<(u32, Key)>;
+    /// Drops the keys set aside under a removal that is not in `held`: it can no longer win.
+    fn keep_aside(&self, collection: &str, held: &[String]);
 }
 
 /// Keys kept in the shared store, for collections whose data is in that store anyway.
@@ -62,11 +78,54 @@ impl KeyStore for SqlKeys<'_> {
         let _ = self.0.execute("DELETE FROM db_sync_keys WHERE collection = ?1 AND epoch = ?2", params![collection, epoch]);
     }
 
+    fn set_aside(&self, collection: &str, epoch: u32, removal: &str) {
+        let kept = self.0.execute(
+            "INSERT OR REPLACE INTO db_sync_keys_aside (collection, epoch, removal, key)
+             SELECT collection, epoch, ?3, key FROM db_sync_keys WHERE collection = ?1 AND epoch = ?2",
+            params![collection, epoch, removal],
+        );
+        // A key that could not be set aside stays where it is rather than be lost.
+        if kept.is_ok() {
+            self.forget(collection, epoch);
+        }
+    }
+
+    fn restore(&self, collection: &str, epoch: u32, removal: &str) {
+        let back = self.0.execute(
+            "INSERT OR REPLACE INTO db_sync_keys (collection, epoch, key)
+             SELECT collection, epoch, key FROM db_sync_keys_aside WHERE collection = ?1 AND epoch = ?2 AND removal = ?3",
+            params![collection, epoch, removal],
+        );
+        if back.is_ok() {
+            let _ = self.0.execute("DELETE FROM db_sync_keys_aside WHERE collection = ?1 AND epoch = ?2 AND removal = ?3", params![collection, epoch, removal]);
+        }
+    }
+
+    fn aside(&self, collection: &str) -> Vec<(u32, Key)> {
+        aside_blobs(self.0, collection).into_iter().filter_map(|(epoch, bytes)| Some((epoch, Zeroizing::new(<[u8; 32]>::try_from(bytes).ok()?)))).collect()
+    }
+
+    fn keep_aside(&self, collection: &str, held: &[String]) {
+        let Ok(mut stmt) = self.0.prepare("SELECT DISTINCT removal FROM db_sync_keys_aside WHERE collection = ?1") else { return };
+        let Ok(rows) = stmt.query_map(params![collection], |r| r.get::<_, String>(0)) else { return };
+        let gone: Vec<String> = rows.filter_map(Result::ok).filter(|removal| !held.contains(removal)).collect();
+        for removal in gone {
+            let _ = self.0.execute("DELETE FROM db_sync_keys_aside WHERE collection = ?1 AND removal = ?2", params![collection, removal]);
+        }
+    }
+
     fn epochs(&self, collection: &str) -> Vec<u32> {
         let Ok(mut stmt) = self.0.prepare("SELECT epoch FROM db_sync_keys WHERE collection = ?1 ORDER BY epoch") else { return Vec::new() };
         let rows = stmt.query_map(params![collection], |r| r.get::<_, u32>(0));
         rows.map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
+}
+
+/// The keys set aside for a collection as they are stored, each with its epoch.
+pub(super) fn aside_blobs(conn: &Connection, collection: &str) -> Vec<(u32, Vec<u8>)> {
+    let Ok(mut stmt) = conn.prepare("SELECT epoch, key FROM db_sync_keys_aside WHERE collection = ?1 ORDER BY epoch") else { return Vec::new() };
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Vec<u8>>(1)?)));
+    rows.map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
 }
 
 /// The keys a machine holds for a collection, one per epoch, to seal and open records with.
@@ -156,6 +215,22 @@ impl KeyDelivery for StoreKeys<'_> {
 
     fn discard(&self, collection: &str, epoch: u32) {
         self.store.forget(collection, epoch);
+    }
+
+    fn set_aside(&self, collection: &str, epoch: u32, removal: &str) {
+        self.store.set_aside(collection, epoch, removal);
+    }
+
+    fn restore(&self, collection: &str, epoch: u32, removal: &str) {
+        self.store.restore(collection, epoch, removal);
+    }
+
+    fn aside(&self, collection: &str) -> Vec<(u32, Key)> {
+        self.store.aside(collection)
+    }
+
+    fn keep_aside(&self, collection: &str, held: &[String]) {
+        self.store.keep_aside(collection, held);
     }
 
     fn held(&self, collection: &str) -> Vec<u32> {

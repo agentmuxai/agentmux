@@ -8,7 +8,7 @@
 use rusqlite::{params, Connection};
 
 /// The layer's tables and the column that names the collection in each.
-const TABLES: [(&str, &str); 15] = [
+const TABLES: [(&str, &str); 16] = [
     ("db_sync_log", "collection"),
     ("db_sync_state", "collection"),
     ("db_sync_epoch_cut", "collection"),
@@ -18,6 +18,7 @@ const TABLES: [(&str, &str); 15] = [
     ("db_sync_chain_head", "collection"),
     ("db_sync_pending", "collection"),
     ("db_sync_keys", "collection"),
+    ("db_sync_keys_aside", "collection"),
     ("db_sync_hold", "collection"),
     ("db_sync_hold_peer", "collection"),
     ("db_sync_fork", "collection"),

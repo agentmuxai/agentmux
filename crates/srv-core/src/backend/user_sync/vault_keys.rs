@@ -11,7 +11,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
-use super::keys::{KeyStore, SqlKeys};
+use super::keys::{aside_blobs, KeyStore, SqlKeys};
 use crate::backend::vault::seal::{self, Key};
 use crate::backend::vault::{sharing, sync_capture};
 
@@ -50,6 +50,15 @@ impl<'a> VaultKeys<'a> {
     pub fn new(conn: &'a Connection, vault_key: Option<Key>) -> Self {
         Self { conn, vault_key }
     }
+
+    /// A Vault's key as stored: sealed under the Vault key, or still clear from before the clean-up ran on this database
+    /// (it needs the Vault key).
+    fn opened(&self, collection: &str, epoch: u32, blob: &[u8]) -> Option<Key> {
+        if blob.len() == CLEAR_LEN {
+            return array(blob);
+        }
+        array(&seal::open_bytes(self.vault_key.as_ref()?, &context(collection, epoch), blob)?)
+    }
 }
 
 fn array(bytes: &[u8]) -> Option<Key> {
@@ -63,11 +72,27 @@ impl KeyStore for VaultKeys<'_> {
             return SqlKeys(self.conn).get(collection, epoch);
         }
         let blob: Vec<u8> = self.conn.query_row("SELECT key FROM db_sync_keys WHERE collection = ?1 AND epoch = ?2", params![collection, epoch], |r| r.get(0)).optional().ok()??;
-        if blob.len() == CLEAR_LEN {
-            // Not sealed yet: the clean-up has not run on this database (it needs the Vault key).
-            return array(&blob);
+        self.opened(collection, epoch, &blob)
+    }
+
+    // A key set aside stays as it was stored, sealed for the same collection and epoch, so it moves without the Vault key.
+    fn set_aside(&self, collection: &str, epoch: u32, removal: &str) {
+        SqlKeys(self.conn).set_aside(collection, epoch, removal);
+    }
+
+    fn restore(&self, collection: &str, epoch: u32, removal: &str) {
+        SqlKeys(self.conn).restore(collection, epoch, removal);
+    }
+
+    fn aside(&self, collection: &str) -> Vec<(u32, Key)> {
+        if !is_vaults(self.conn, collection) {
+            return SqlKeys(self.conn).aside(collection);
         }
-        array(&seal::open_bytes(self.vault_key.as_ref()?, &context(collection, epoch), &blob)?)
+        aside_blobs(self.conn, collection).into_iter().filter_map(|(epoch, blob)| Some((epoch, self.opened(collection, epoch, &blob)?))).collect()
+    }
+
+    fn keep_aside(&self, collection: &str, held: &[String]) {
+        SqlKeys(self.conn).keep_aside(collection, held);
     }
 
     fn put(&self, collection: &str, epoch: u32, key: &Key) -> bool {
@@ -109,15 +134,20 @@ fn truncate_log(conn: &Connection) -> rusqlite::Result<()> {
 
 /// Seals every Vault collection key that is still kept in the clear, and returns how many there were.
 fn seal_clear_keys(conn: &Connection, vault_key: &Key) -> rusqlite::Result<usize> {
-    let mut stmt = conn.prepare("SELECT collection, epoch, key FROM db_sync_keys WHERE length(key) = ?1")?;
-    let rows: Vec<(String, u32, Vec<u8>)> = stmt.query_map(params![CLEAR_LEN as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
     let mut sealed_n = 0;
-    for (collection, epoch, clear) in rows {
-        if !is_vaults(conn, &collection) {
+    for table in ["db_sync_keys", "db_sync_keys_aside"] {
+        if !table_made(conn, table) {
             continue;
         }
-        let Ok(sealed) = seal::seal_bytes(vault_key, &context(&collection, epoch), &clear) else { continue };
-        sealed_n += conn.execute("UPDATE db_sync_keys SET key = ?3 WHERE collection = ?1 AND epoch = ?2 AND length(key) = ?4", params![collection, epoch, sealed, CLEAR_LEN as i64])?;
+        let mut stmt = conn.prepare(&format!("SELECT collection, epoch, key FROM {table} WHERE length(key) = ?1"))?;
+        let rows: Vec<(String, u32, Vec<u8>)> = stmt.query_map(params![CLEAR_LEN as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        for (collection, epoch, clear) in rows {
+            if !is_vaults(conn, &collection) {
+                continue;
+            }
+            let Ok(sealed) = seal::seal_bytes(vault_key, &context(&collection, epoch), &clear) else { continue };
+            sealed_n += conn.execute(&format!("UPDATE {table} SET key = ?3 WHERE collection = ?1 AND epoch = ?2 AND key = ?4"), params![collection, epoch, sealed, clear])?;
+        }
     }
     Ok(sealed_n)
 }

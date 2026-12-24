@@ -376,3 +376,34 @@ fn a_recovery_member_is_given_the_keys_though_it_has_no_signing_key() {
     a.found("kanban", Policy::Approve);
     assert_eq!(a.with(|ctx| ctx.keys.keys_for(C, &recovery)).len(), 1);
 }
+
+#[test]
+fn a_lost_removals_key_comes_back_when_that_removal_wins_again() {
+    // f founds; b, a and c join in that order, so b is the earliest of the three.
+    let (mut f, mut b, mut a, mut c) = (n(1), n(2), n(3), n(4));
+    f.found("kanban", Policy::AutoProven);
+    join(&mut f, &mut b, "kanban");
+    join(&mut f, &mut a, "kanban");
+    join(&mut f, &mut c, "kanban");
+    catch_up(&mut b, &mut f);
+    catch_up(&mut a, &mut f);
+    let gone = ended(&[(&f, 0)]);
+    let (aid, bid, cid) = (a.id.clone(), b.id.clone(), c.id.clone());
+    // Each removes another at the same position.
+    let by_b = b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: gone.clone() })).unwrap();
+    let by_a = a.with(|ctx| ops::change(ctx, C, Change::Remove { id: bid, ended: gone.clone() })).unwrap();
+    let by_c = c.with(|ctx| ops::change(ctx, C, Change::Remove { id: aid.clone(), ended: gone.clone() })).unwrap();
+    let written = b.write("card", "under b's removal");
+    assert_eq!(b.chains[C].entries.last(), Some(&by_b));
+    // a's removal takes b out, so b's own no longer stands.
+    let offer = |entry| MembersReq { collection: C.into(), have_n: 4, offered: vec![entry] };
+    b.with(|ctx| ops::members(ctx, &aid, &offer(by_a.clone()))).unwrap();
+    assert_eq!(b.chains[C].entries.last(), Some(&by_a));
+    assert_eq!(b.epochs(), vec![0], "the lost removal's key is not the epoch's");
+    assert_eq!(b.open(&written), None);
+    // c's takes a out: every one of the three is now removed by another, and the earliest, b, wins.
+    b.with(|ctx| ops::members(ctx, &aid, &offer(by_c))).unwrap();
+    assert_eq!(b.chains[C].entries.last(), Some(&by_b));
+    assert_eq!(b.epochs(), vec![0, 1]);
+    assert_eq!(b.open(&written).as_deref(), Some(&b"under b's removal"[..]));
+}
