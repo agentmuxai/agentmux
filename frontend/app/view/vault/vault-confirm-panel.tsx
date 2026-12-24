@@ -77,6 +77,20 @@ function setIntroKey(use: ConfirmAction): string {
     return use === "exported" ? "vault.confirm.setIntroExport" : "vault.confirm.setIntro";
 }
 
+/** The panel opens low in a card that scrolls: once it is laid out, the whole of it is brought into view, its top
+ *  staying in sight. Answers the ref of an element inside the panel. */
+function useBroughtIntoView(): (el: HTMLElement) => void {
+    let inside: HTMLElement | undefined;
+    onMount(() => {
+        const frame = requestAnimationFrame(() => {
+            const panel = inside?.closest<HTMLElement>(".ui-confirm-panel");
+            if (panel) revealDetail(panel, panel);
+        });
+        onCleanup(() => cancelAnimationFrame(frame));
+    });
+    return (el) => (inside = el);
+}
+
 export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [typed, setTyped] = createSignal("");
     const [again, setAgain] = createSignal("");
@@ -85,15 +99,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [waiting, setWaiting] = createSignal(props.waitSecs > 0);
     const password = () => props.way === "password";
     const [systemLine, forgetLine] = useSystemLine(props.way === "password");
-    // It opens low in a card that scrolls: once it is laid out, bring the whole of it into view, its top staying in sight.
-    let intro: HTMLParagraphElement | undefined;
-    onMount(() => {
-        const frame = requestAnimationFrame(() => {
-            const panel = intro?.closest<HTMLElement>(".ui-confirm-panel");
-            if (panel) revealDetail(panel, panel);
-        });
-        onCleanup(() => cancelAnimationFrame(frame));
-    });
+    const intro = useBroughtIntoView();
 
     // Enter sends the answer without the panel's Cancel waiting for it, so the panel can be left while the host is
     // still checking. What comes back then is for a question the person took back.
