@@ -1361,7 +1361,7 @@ fn create_popup(
     // A cold floater is shown cloaked until its page paints (no white frame
     // before the browser's first one); see `reveal`.
     if cloak_until_painted {
-        reveal::cloak_until_painted(window_label, hwnd as isize);
+        reveal::before_first_show(window_label, hwnd as isize);
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
