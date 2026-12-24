@@ -8,6 +8,7 @@ import type { JSX } from "solid-js";
 import { Show } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { canWriteBack } from "./editor-disk-conflict";
 import type { EditorViewModel } from "./editor-model";
 
 export function EditorDiskConflictPanel(props: { model: EditorViewModel }): JSX.Element {
@@ -20,7 +21,7 @@ export function EditorDiskConflictPanel(props: { model: EditorViewModel }): JSX.
                 <div class="editor-disk-conflict" role="alert" data-zoom-scope="chrome">
                     <Show
                         when={!model.diskConflicts.isGone(tb().id)}
-                        fallback={<span class="editor-disk-conflict-text">{t("editor.diskConflict.deleted", { name: name(tb()) })}</span>}
+                        fallback={<span class="editor-disk-conflict-text">{t(canWriteBack(tb()) ? "editor.diskConflict.deleted" : "editor.diskConflict.gone", { name: name(tb()) })}</span>}
                     >
                         <span class="editor-disk-conflict-text">{t("editor.diskConflict.message", { name: name(tb()) })}</span>
                         <span class="editor-disk-conflict-actions">

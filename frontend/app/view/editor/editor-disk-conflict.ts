@@ -25,7 +25,14 @@ export interface DiskConflictTab {
     filePath: string;
     contentHash?: string;
     isScratch?: boolean;
+    viewer?: string;
+    readOnly?: boolean;
+    contentLoaded?: boolean;
 }
+
+/** Whether a save of the tab writes its file: only the text viewer has a buffer, and only one that was read. */
+export const canWriteBack = (tab: DiskConflictTab): boolean =>
+    !tab.readOnly && (!tab.viewer || tab.viewer === "text") && tab.contentLoaded !== false;
 
 /** What the Editor's model supplies. */
 interface DiskConflictHost {
@@ -72,6 +79,7 @@ export class DiskConflicts {
         const saved = !this.host.current(tab.id)?.dirty;
         this.forget(tab.id);
         setMember(this.gone, tab.id, true);
+        if (!canWriteBack(tab)) return;
         if (saved) this.wasSaved.add(tab.id);
         this.host.markUnsaved(tab.id);
     }

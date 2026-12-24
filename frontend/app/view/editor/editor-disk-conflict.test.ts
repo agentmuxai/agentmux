@@ -31,7 +31,7 @@ function setup() {
         current: (id) => live.get(id),
         reload: async (t) => void calls.push(`reload:${t.id}`),
         overwrite: async (t) => void calls.push(`overwrite:${t.id}`),
-        markUnsaved: () => {},
+        markUnsaved: (id) => void calls.push(`unsaved:${id}`),
         markSavedIfUnchanged: async () => {},
     });
     return { conflicts, calls };
@@ -219,5 +219,22 @@ describe("DiskConflicts", () => {
         await conflicts.noteChange(await tabOf());
         conflicts.forget("t1");
         expect(conflicts.has("t1")).toBe(false);
+    });
+});
+
+describe("a removed file whose tab cannot write it back", () => {
+    it("is marked deleted but never counts as unsaved: there is no save for an image or a read-only tab", () => {
+        const { conflicts, calls } = setup();
+        for (const tab of [
+            { id: "img", filePath: "/a.png", viewer: "image" },
+            { id: "ro", filePath: "/a.txt", readOnly: true },
+            { id: "none", filePath: "/b.txt", contentLoaded: false },
+        ]) {
+            conflicts.noteGone(tab);
+            expect(conflicts.isGone(tab.id)).toBe(true);
+        }
+        expect(calls).toEqual([]);
+        conflicts.noteGone({ id: "text", filePath: "/c.txt", viewer: "text", contentLoaded: true });
+        expect(calls).toEqual(["unsaved:text"]);
     });
 });

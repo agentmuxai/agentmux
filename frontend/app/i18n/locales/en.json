@@ -5158,6 +5158,7 @@
     "connectors.control.howToNamed": "How to connect {{name}}",
     "connectors.control.reconnectNamed": "Reconnect {{name}}",
     "editor.diskConflict.deleted": "{{name}} was deleted or moved on disk. Its text is still here; saving writes it again.",
+    "editor.diskConflict.gone": "{{name}} was deleted or moved on disk.",
     "editor.diskConflict.message": "{{name}} changed on disk. Reload loses your unsaved edits; Keep mine keeps them.",
     "editor.diskConflict.reload": "Reload",
     "editor.diskConflict.keepMine": "Keep mine",
