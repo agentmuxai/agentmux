@@ -492,14 +492,14 @@ wrap_browser_view_delegate! {
             } else {
                 RuntimeStyle::ALLOY
             };
-            // OAuth sign-in popup (non-DevTools): a tall, centered window suits a
-            // sign-in form. This Views-delegate path only sizes an **Alloy/Views-hosted**
-            // popup. Under the **Chrome runtime** CEF creates and owns the popup window
-            // itself and this callback does not fire for it: that window's place is given
-            // in `on_before_popup` (`client/popup_size.rs`), with the same geometry. Linux
-            // returns None from get_monitor_work_area (stub) → default sizing.
+            // A popup of a page (non-DevTools): the place `on_before_popup` found for a sign-in
+            // popup, at the size its page asked for, else a tall, centered window
+            // (`client/popup_size.rs`). This Views-delegate path runs for a pane that is a view
+            // (macOS). For a pane that is a window of its own (Windows) CEF creates the popup's
+            // window itself, at the place given in `on_before_popup`, and this doesn't fire.
+            // Linux returns None from get_monitor_work_area (stub) → default sizing.
             let initial_bounds = if is_devtools == 0 {
-                get_monitor_work_area(0, 0).map(|work| crate::client::popup_size::sign_in_bounds(work, (None, None)))
+                crate::client::popup_size::for_views_window(get_monitor_work_area(0, 0))
             } else {
                 None
             };
@@ -507,7 +507,7 @@ wrap_browser_view_delegate! {
                 tracing::info!(
                     target: "oauth-popup",
                     ?initial_bounds,
-                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating tall frameless popup window",
+                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating frameless popup window",
                 );
             }
             let mut window_delegate = AgentMuxWindowDelegate::new(

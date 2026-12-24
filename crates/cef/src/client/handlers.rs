@@ -817,6 +817,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let mut inner = self.inner.lock();
+            super::popup_size::begin();
             let window = super::popup_size::NewWindow { features: popup_features, info: window_info };
             if inner.on_before_popup(browser, frame, target_url, target_disposition, user_gesture != 0, window) {
                 1

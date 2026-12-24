@@ -1,8 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The size of a sign-in popup's window. CEF makes that window itself and asks nothing about it, so left alone it comes up
-//! at the browser's default size; `on_before_popup` is where its place can be given.
+//! The size of a sign-in popup's window. Where CEF makes that window itself (Windows) it asks nothing about it, so left
+//! alone it comes up at the browser's default size; `on_before_popup` is where its place can be given. Where a pane is a
+//! view (macOS), the app makes the window right after that (`on_popup_browser_view_created`), where nobody says any more
+//! what the page asked for: the place found first is handed over ([`for_views_window`]).
+
+use std::cell::Cell;
 
 use cef::{Browser, PopupFeatures, Rect, WindowInfo};
 
@@ -26,6 +30,23 @@ pub(crate) fn sign_in_bounds(work: Area, asked: (Option<i32>, Option<i32>)) -> A
     (wx + (ww - w) / 2, wy + (wh - h - TITLE_BAR) / 2, w, h)
 }
 
+thread_local! {
+    /// The place of the sign-in popup being made, from `on_before_popup` until its window is. Both are called on the CEF
+    /// UI thread, one popup after the other.
+    static PLACED: Cell<Option<Area>> = const { Cell::new(None) };
+}
+
+/// Another popup is asked for: a place whose window was never made isn't this one's.
+pub(crate) fn begin() {
+    PLACED.set(None);
+}
+
+/// Where the app opens the window of a popup it makes itself: at the place found for it, else as a sign-in form in the
+/// `main` screen's work area. `None` where that isn't known.
+pub(crate) fn for_views_window(main: Option<Area>) -> Option<Area> {
+    PLACED.take().or_else(|| main.map(|work| sign_in_bounds(work, (None, None))))
+}
+
 /// The window CEF is about to make for a popup: what its page asked for, and what CEF was told.
 pub(crate) struct NewWindow<'a> {
     pub features: Option<&'a PopupFeatures>,
@@ -40,7 +61,9 @@ impl NewWindow<'_> {
         let asked = self.features.map_or((None, None), |f| (side(f.width_set, f.width), side(f.height_set, f.height)));
         let at = opener.and_then(middle_of);
         let work = at.and_then(|(x, y)| crate::app::get_monitor_work_area(x, y));
-        let place = at.zip(work).map(|(at, work)| in_window_units(sign_in_bounds(work, asked), scale_at(at)));
+        let bounds = work.map(|work| sign_in_bounds(work, asked));
+        PLACED.set(bounds);
+        let place = at.zip(bounds).map(|(at, bounds)| in_window_units(bounds, scale_at(at)));
         if let (Some((x, y, width, height)), Some(info)) = (place, self.info) {
             info.bounds = Rect { x, y, width, height };
         }
@@ -97,6 +120,20 @@ mod tests {
         let place = sign_in_bounds((0, 0, 2048, 1104), (Some(520), Some(640)));
         assert_eq!(in_window_units(place, 1.25), (955, 265, 650, 800));
         assert_eq!(in_window_units(place, 1.0), place);
+    }
+
+    #[test]
+    fn a_window_the_app_makes_opens_at_the_place_found_for_it_and_no_other_popup_gets_that_place() {
+        let asked = sign_in_bounds(SCREEN, (Some(500), Some(640)));
+        let tall = Some(sign_in_bounds(SCREEN, (None, None)));
+        PLACED.set(Some(asked));
+        assert_eq!(for_views_window(Some(SCREEN)), Some(asked));
+        assert_eq!(for_views_window(Some(SCREEN)), tall, "it is given once");
+        // Its window was never made, and another popup is asked for.
+        PLACED.set(Some(asked));
+        begin();
+        assert_eq!(for_views_window(Some(SCREEN)), tall);
+        assert_eq!(for_views_window(None), None);
     }
 
     #[test]
