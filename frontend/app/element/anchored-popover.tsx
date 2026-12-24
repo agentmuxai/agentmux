@@ -212,6 +212,21 @@ function usePaneScope(props: AnchoredPopoverProps, shell: () => HTMLElement | un
     return () => stop?.();
 }
 
+/**
+ * What autoUpdate does not see, watched so the panel is placed again: a resize of its container, and content arriving in
+ * a capped body, which does not grow with it. Returns the function that stops watching.
+ */
+function watchRoom(container: HTMLElement | undefined, body: HTMLElement | undefined, capped: boolean, update: () => Promise<void>): () => void {
+    const resized = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
+    if (container) resized?.observe(container);
+    const content = capped && body && typeof MutationObserver !== "undefined" ? new MutationObserver(() => void update()) : undefined;
+    if (body) content?.observe(body, { childList: true, subtree: true, characterData: true });
+    return () => {
+        resized?.disconnect();
+        content?.disconnect();
+    };
+}
+
 export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     // Portal-mounted: drop its pane hole while its window tab is hidden (pane-overlay.ts).
     const hiddenTab = useHiddenTabMarker();
@@ -271,17 +286,10 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
             };
             stopAutoUpdate?.();
             const stopFloating = autoUpdate(reference, el, update);
-            // autoUpdate watches the anchor and the panel, not the container: a pane resized under an open panel moves it.
-            const observer = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
-            if (container) observer?.observe(container);
-            // Nor does a capped body grow with its content, so content that arrives after a placement is watched for.
-            const capped = container || untrack(() => props.fitHeight);
-            const content = capped && body && typeof MutationObserver !== "undefined" ? new MutationObserver(() => void update()) : undefined;
-            if (body) content?.observe(body, { childList: true, subtree: true, characterData: true });
+            const stopRoom = watchRoom(container, body, !!(container || untrack(() => props.fitHeight)), update);
             stopAutoUpdate = () => {
                 stopFloating();
-                observer?.disconnect();
-                content?.disconnect();
+                stopRoom();
             };
         });
     };
