@@ -18,6 +18,9 @@
  * just because it mounted. A pane whose view doesn't track its content is
  * never settled, so a tab holding one keeps its first reveal gated.
  *
+ * A pane that is shown again may also cover itself while it redraws
+ * (`holdPaneShow`): only a wait that asks for it counts those.
+ *
  * Plain counters, read by polling (tab-content-settled.ts): nothing renders
  * off them.
  */
@@ -25,6 +28,7 @@
 const mountedCount = new Map<string, number>();
 const trackedCount = new Map<string, number>();
 const holdCount = new Map<string, number>();
+let showHolds = 0;
 
 const bump = (m: Map<string, number>, id: string, by: number) => {
     const n = (m.get(id) ?? 0) + by;
@@ -66,6 +70,31 @@ export function holdPaneContent(blockId: string): () => void {
         released = true;
         bump(holdCount, blockId, -1);
     };
+}
+
+/** A pane is covered while it redraws after being shown again; the returned release is idempotent. */
+export function holdPaneShow(): () => void {
+    showHolds++;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        showHolds--;
+    };
+}
+
+/**
+ * Whether what a cover waits for is in place: the tab's panes (`expected`, null while its layout is not loaded) are
+ * all mounted, none that reports its own loading still holds its content, and, with `waitShows`, none is redrawing
+ * behind a cover of its own.
+ */
+export function tabContentReady(expected: string[] | null, mounted: ReadonlySet<string>, waitShows: boolean): boolean {
+    return (
+        expected != null &&
+        !(waitShows && showHolds > 0) &&
+        expected.every((id) => mounted.has(id)) &&
+        expected.every((id) => !paneContentTracked(id) || paneContentSettled(id))
+    );
 }
 
 /** Mounted, tracked by its view, and with nothing still holding its content. */

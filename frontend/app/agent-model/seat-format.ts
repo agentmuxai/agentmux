@@ -18,6 +18,7 @@ export type SeatRole = AgentSeat["role"];
 
 /** The roles, in the order the Seat tab offers them, with their labels. */
 export const SEAT_ROLES: { value: SeatRole; label: string }[] = [
+    { value: "foreman", get label() { return t("seatFormat.role.foreman"); } },
     { value: "leader", get label() { return t("seatFormat.role.leader"); } },
     { value: "worker", get label() { return t("seatFormat.role.worker"); } },
     { value: "specialist", get label() { return t("seatFormat.role.specialist"); } },
@@ -39,12 +40,13 @@ export function isSeatRole(role: unknown): role is SeatRole {
     return SEAT_ROLES.some((r) => r.value === role);
 }
 
-/** "Platform tester"; a role this build doesn't know shows as written. */
+/** "Tester"; a role this build doesn't know shows as written. */
 export function roleLabel(role: string): string {
     return SEAT_ROLES.find((r) => r.value === role)?.label ?? role;
 }
 
 const SEAT_HUE: Record<SeatRole, SeatHue> = {
+    foreman: "seat-foreman",
     leader: "seat-leader",
     worker: "seat-worker",
     specialist: "seat-specialist",

@@ -188,6 +188,35 @@ pub struct HistoryAgentSessions {
     pub problems: Vec<String>,
 }
 
+/// `history.entry_location`'s request: the inclusive message range an entry
+/// of Memory → History stands on, in one session of an agent's record.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryEntryLocationReq {
+    pub definition_id: String,
+    pub session_id: String,
+    pub first_pos: u32,
+    pub last_pos: u32,
+}
+
+/// What `history.entry_location` answers: where the range ends, as the Agent
+/// History view's position (`HistoryAt`): the record zone and the byte just
+/// past the last message's line, so a reader opening up to it shows the whole
+/// range.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryEntryLocation {
+    /// The zone holding the last message: `agent:<definition_id>:archive:<digits>` for an
+    /// archived conversation, or empty when the last message is in the agent's current
+    /// conversation (the History view's own zone). When a session spans an archive and the
+    /// current conversation, this is the zone of the last message; a single location can't
+    /// name both.
+    pub zone: String,
+    /// Byte offset just past the last message's line.
+    #[ts(type = "number")]
+    pub at_byte: u64,
+}
+
 /// `history.locate`'s request: the line the Agent History view loads up to,
 /// for a time (`at_ms`) or a byte (`at_byte`, from a session's `end_byte`) in
 /// the block's transcript, or in its agent's archived conversation `archive_zone`.

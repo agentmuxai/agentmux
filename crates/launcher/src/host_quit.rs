@@ -19,7 +19,11 @@
 //! pipe refuses the request, or the host does not exit in time, the launcher
 //! stops the app itself: the supervisor ends its loop, srv closes the agents
 //! and exits through its own stop path, and the job takes the host with it.
+//!
+//! On macOS the quit can start in the host (the app menu, ⌘Q, the Dock, logout).
+//! It sends `QuitApp` up the same pipe and is answered as the tray is.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -34,6 +38,8 @@ struct Installed {
     pipe: Arc<HostPipe>,
     state: Arc<Mutex<State>>,
     runtime: tokio::runtime::Handle,
+    data_dir: PathBuf,
+    dir_hash: String,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
@@ -58,8 +64,32 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// Called by the supervisor once it has the host pipe and the launcher state,
 /// from inside its runtime.
-pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>) {
-    let _ = INSTALLED.set(Installed { pipe, state, runtime: tokio::runtime::Handle::current() });
+pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>, data_dir: &Path, dir_hash: &str) {
+    let (data_dir, dir_hash) = (data_dir.to_path_buf(), dir_hash.to_string());
+    let _ = INSTALLED.set(Installed {
+        pipe,
+        state,
+        runtime: tokio::runtime::Handle::current(),
+        data_dir,
+        dir_hash,
+    });
+}
+
+/// Whether `cmd`, from a client registered as `from`, is the host saying a quit was asked for.
+pub fn host_asks_to_quit(from: Option<ClientKind>, cmd: &Command) -> bool {
+    from == Some(ClientKind::Host) && matches!(cmd, Command::QuitApp)
+}
+
+/// Carries out a quit the host asked for. The flag is set here, on the thread that read the request, so the host's
+/// exit cannot be judged before it; the rest runs on a thread of its own, as the tray's does.
+pub fn quit_asked_by_host() {
+    crate::log("quit: asked from the window");
+    QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    let Some(ctx) = INSTALLED.get() else { return };
+    let (dir, hash) = (ctx.data_dir.clone(), ctx.dir_hash.clone());
+    let _ = std::thread::Builder::new()
+        .name("agentmux-quit".into())
+        .spawn(move || quit_host(&dir, &hash));
 }
 
 /// Whether a quit has been asked for. A host that exits after one has quit as asked.
@@ -395,6 +425,14 @@ mod tests {
         assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn only_the_host_asks_for_a_quit_and_only_with_quit_app() {
+        assert!(host_asks_to_quit(Some(ClientKind::Host), &Command::QuitApp));
+        assert!(!host_asks_to_quit(Some(ClientKind::Srv), &Command::QuitApp));
+        assert!(!host_asks_to_quit(None, &Command::QuitApp), "not before it has registered");
+        assert!(!host_asks_to_quit(Some(ClientKind::Host), &Command::Goodbye));
     }
 
     #[test]

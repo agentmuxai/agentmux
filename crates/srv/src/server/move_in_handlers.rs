@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
 use crate::backend::move_in::{
-    create, domains, dream, environment, ingest, inventory, manifest, plan, stores, team, vault_store,
+    create, domains, dream, environment, ingest, inventory, manifest, never_read, plan, stores, team, vault_store,
 };
 use crate::backend::storage::dreams::{state as dstate, verdict, Dream};
 use crate::server::app_api::dream_run;
@@ -166,7 +166,7 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
-static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
 pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
@@ -226,6 +226,9 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
             return fail(StatusCode::BAD_REQUEST, &format!("the folder does not exist: {folder}"));
         }
         extra_folders.push(path);
+    }
+    if let Some(entry) = never_read::unreadable(&body.exclusions) {
+        return fail(StatusCode::BAD_REQUEST, &format!("never read: {entry:?} can't be read as a pattern; use a path, or *, ** and ?"));
     }
     let request = inventory::Request {
         home: stores::Home::current(),
@@ -642,6 +645,9 @@ fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
 
 /// Why a job may not start a pass now, as the panel shows it.
 fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<String> {
+    if job.agent_removed {
+        return Some("Undo removed this agent: its memory pass can only be undone".to_string());
+    }
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
@@ -716,7 +722,7 @@ fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bo
         "checks": checks,
         "reason": reason,
         "canRun": consent_model && block.is_none(),
-        "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
+        "canApply": !job.agent_removed && dream.as_ref().is_some_and(|d| d.state == dstate::READY),
         "canRevert": dream.as_ref().is_some_and(|d| {
             dstate::is_applied(&d.state) || super::app_api::dream_exec::stopped_part_way(d, &state.id_store.dream_ops(&d.id).unwrap_or_default())
         }),
@@ -976,6 +982,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
     // naming the changed files, instead of answering ok for a decision that did not happen.
     let stale = match body.action.trim() {
+        "apply" if job.agent_removed => return fail(StatusCode::BAD_REQUEST, "Undo removed this agent, so its pass is not applied"),
         "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
             Ok(ran) => ran_stale(ran),
             Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
@@ -1028,6 +1035,7 @@ type PlanStatus = (
     Vec<vault_store::VaultRequestRecord>,
     Value,
     Vec<plan::EarlierPlan>,
+    Option<Value>,
 );
 
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
@@ -1068,11 +1076,14 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
         let ongoing = super::move_in_ongoing::status_json(&data_dir);
         let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier)))
+        // An undone plan says how many imported sessions it still holds (kept with their agents).
+        let undone = manifest::read(&data_dir, &inventory.plan_id).ok().flatten().and_then(|m| m.undone_ms);
+        let import_undone = undone.map(|_| json!({ "kept": ingest::written(&data_dir, &inventory.plan_id).len() }));
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier)))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1091,6 +1102,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "vaultRequests": vault_requests,
                 "ongoing": ongoing,
                 "earlier": earlier,
+                "importUndone": import_undone,
             }))
             .into_response()
         }
@@ -1346,6 +1358,7 @@ mod tests {
                 }],
                 created_ms: 1,
             }],
+            removed: Vec::new(),
         };
         plan::write_ready(&data_dir, &ready).unwrap();
 

@@ -645,6 +645,26 @@ mod tests {
         crate::registry::AgentSeat { role: role.to_string(), qualifier: Some("product".into()), set_at_ms: 5, ..Default::default() }
     }
 
+    /// A build that does not know a role (an older one, given "foreman") keeps it: a definition save and a content
+    /// write leave the seat, role and all, as they found it.
+    #[test]
+    fn a_seat_with_a_role_this_build_does_not_know_survives_its_writes() {
+        let store = Store::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        store.set_def_registry(Arc::new(DefinitionStore::open(tmp.path().join("definitions")).unwrap()));
+        let mut def = local_def("agent-1", "Seated");
+        store.agent_def_insert(&mut def).unwrap();
+        store.agent_seat_set("agent-1", Some(&seat("a-newer-role"))).unwrap();
+
+        let mut edited = store.agent_def_list().unwrap().into_iter().find(|d| d.id == "agent-1").unwrap();
+        edited.name = "Renamed".into();
+        assert!(store.agent_def_update(&mut edited).unwrap());
+        store
+            .agent_content_set(&AgentContent { agent_id: "agent-1".into(), content_type: "ui:zoom".into(), content: "1.2".into(), updated_at: 2 })
+            .unwrap();
+        assert_eq!(store.agent_seat_get("agent-1"), Some(seat("a-newer-role")));
+    }
+
     /// The seat lives on the shared record: `agent_def_list`'s overlay reads
     /// it for a local agent (whose row has none) and a cross-channel one, and
     /// a definition save (`agent_def_update`, a content write) keeps it.

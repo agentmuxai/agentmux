@@ -82,6 +82,13 @@ describe("Run", () => {
         expect(h.input.mock.calls[0][1]).toEqual({ blockid: "blk-lead", message: factoryRunBrief("docs", "guides") });
     });
 
+    it("preselects the foreman over a leader, being the agent the person works with", async () => {
+        h.defs.mockResolvedValue([{ id: "lead", seat: { role: "leader" } }, { id: "boss", seat: { role: "foreman" } }]);
+        h.rows = [agent("lead"), agent("boss")];
+        const { view } = panel();
+        await vi.waitFor(() => expect(view.container.textContent).toContain("boss is asked to make an agent for each empty seat"));
+    });
+
     it("never takes the first agent by itself, nor one that is busy or has no pane", async () => {
         h.rows = [agent("worker"), agent("lead", "working"), agent("parked", "idle", "")];
         const { view, run } = panel();
