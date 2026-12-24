@@ -1,5 +1,4 @@
 ---
 type: patch
 ---
-
-An agent no longer says it moved to its fallback model, or starts its retries over, when the harness refuses the switch
+An agent says it moved to its fallback model, and starts its retries over, only when the harness shows the new model, and at most once a turn

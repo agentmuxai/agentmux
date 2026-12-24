@@ -212,9 +212,12 @@ impl AcpStdoutReader {
 
     fn retry_busy_turn(&self, said: &str, retry_after: Option<u64>) -> Busy {
         if std::mem::take(&mut self.inner_clone.lock().unwrap().busy_retry_dropped) {
-            self.watch.lock().unwrap().busy_attempts = 0;
+            self.watch.lock().unwrap().end_busy_turn();
         }
-        let sends = self.watch.lock().unwrap().busy_attempts;
+        let (sends, moved) = {
+            let watch = self.watch.lock().unwrap();
+            (watch.busy_attempts, watch.busy_moved)
+        };
         // The ordinary next wait: what follows with no fallback model, and when the harness refuses one.
         let step = backoff(sends, retry_after).map(|w| with_jitter(w, unit_random()));
         // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
@@ -224,11 +227,11 @@ impl AcpStdoutReader {
             inner.last_prompt.clone().filter(|_| !superseded)
         };
         // A pool that stayed busy through the first sends: the agent is moved to its fallback model, and the ladder starts
-        // again there once the harness has taken the switch.
-        let switch = (prompt.is_some() && sends >= FALLBACK_AFTER).then(|| self.fall_back_model()).flatten();
+        // again there once the harness shows the new model. One move a turn.
+        let switch = (prompt.is_some() && !moved && sends >= FALLBACK_AFTER).then(|| self.fall_back_model()).flatten();
         if switch.is_none() && step.is_none() {
             // The next turn gets the whole ladder again.
-            self.watch.lock().unwrap().busy_attempts = 0;
+            self.watch.lock().unwrap().end_busy_turn();
             return Busy::Spent;
         }
         let Some(prompt) = prompt else { return Busy::Superseded };
@@ -316,9 +319,13 @@ impl BusyWait {
         // Dropped by the person, or a later wait took its place: nothing more is shown for this turn.
         let ours = self.inner.lock().unwrap().busy_retry == Some(self.ticket);
         let why = match answered {
-            Ok(Ok(Ok(()))) => {
+            Ok(Ok(Ok(()))) if self.runs(&switch.value) => {
                 // The model moved, whatever became of the turn: say so, and give it the whole ladder there.
-                self.watch.lock().unwrap().busy_attempts = 1;
+                {
+                    let mut watch = self.watch.lock().unwrap();
+                    watch.busy_attempts = 1;
+                    watch.busy_moved = true;
+                }
                 tracing::info!(block_id = %self.block_id, to = %switch.value, sends = self.sends, "[acp] the provider stayed busy; the agent moved to its fallback model");
                 self.say_moved(&switch.from_name, &switch.to_name);
                 let pause = Duration::from_secs(FALLBACK_PAUSE_SECS);
@@ -327,6 +334,7 @@ impl BusyWait {
                 }
                 return Some(pause);
             }
+            Ok(Ok(Ok(()))) => "its answer does not show the new model".to_string(),
             Ok(Ok(Err(refusal))) => refusal,
             Ok(Err(_)) => "the agent stopped before it answered".to_string(),
             Err(_) => "it did not answer".to_string(),
@@ -336,6 +344,11 @@ impl BusyWait {
             show_wait(self.broker.as_deref(), &self.block_id, self.sends + 1, step);
         }
         self.step
+    }
+
+    /// Whether the harness shows `model` as the one it runs.
+    fn runs(&self, model: &str) -> bool {
+        self.inner.lock().unwrap().harness.model.as_ref().is_some_and(|select| select.current == model)
     }
 
     /// Say in the pane that the agent moved from one model to another.
@@ -381,7 +394,7 @@ impl BusyWait {
 
     /// Store the provider-busy failure, as a spent ladder does.
     fn give_up(&self) {
-        self.watch.lock().unwrap().busy_attempts = 0;
+        self.watch.lock().unwrap().end_busy_turn();
         let failure = spent_failure(&self.said, agentmux_common::time::now_ms_u64());
         crate::backend::blockcontroller::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
     }
