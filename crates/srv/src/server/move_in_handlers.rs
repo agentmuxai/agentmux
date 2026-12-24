@@ -645,8 +645,8 @@ fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
-    if job.all_marked {
-        return Some("this agent's work is marked private or skipped".to_string());
+    if job.all_left_out {
+        return Some("this agent's work is marked private or skipped, or could not be checked".to_string());
     }
     if job.sessions.is_empty() {
         return Some("none of this agent's sessions are in the import yet".to_string());
