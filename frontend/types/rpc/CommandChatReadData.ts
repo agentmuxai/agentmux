@@ -2,7 +2,7 @@
 
 /**
  * `chat.read`: a page of messages, oldest first. With neither cursor, the newest `limit`; `before` is the page of
- * older messages ending just before that message id; `after` the page of newer ones starting just after it.
+ * older messages ending just before that message id; `after` the page of those that arrived after it.
  */
 export type CommandChatReadData = { conversation: string, before: string | null, after: string | null, 
 /**
