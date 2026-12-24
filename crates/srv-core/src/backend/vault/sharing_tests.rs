@@ -1889,3 +1889,54 @@ fn once_answered_with_two_computers_the_one_answered_out_is_named_as_maybe_still
     assert!(vaults::list_for(&b.store, Some(&b.id)).unwrap().iter().all(|v| v.sharing.is_none()), "nothing is shared on b, nor asked");
     assert!(shown(a, on_a).question.is_none());
 }
+
+#[test]
+fn an_entry_is_kept_when_the_computer_that_made_the_vault_was_not_reached_lately() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+
+    let stopped = stop(&b, &on_b, NOW + 20 * 60_000).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn what_the_computer_that_made_the_vault_wrote_stays_after_it_stopped_and_deleted_it() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    stop(&a, WORK, NOW + 2).unwrap();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    // b asks once more, as the loop would, and is not answered as a member.
+    assert!(!matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_vault_this_computer_is_alone_in_does_not_say_in_sync() {
+    let computers = two_apart_asked();
+    let ((a, on_a), (b, _)) = (&computers[0], &computers[1]);
+    let collection = sharing::get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    status::note(&collection, &b.id, agentmux_common::time::now_ms(), &Ended::Paused, 0);
+    say(a, on_a, &[b], NOW + 4).unwrap();
+    assert_ne!(shown(a, on_a).sync.map(|line| line.state).as_deref(), Some("in_sync"));
+}
+
+#[test]
+fn remove_pressed_again_after_something_was_written_says_it_did_not_take() {
+    let (a, b, c, collection, _, _) = two_removed_each_other();
+    // a hears what b did, and writes something before its person presses Remove again.
+    let _ = round(&a, &c, &collection);
+    a.add_entry("entry-2", "Mail login", WORK);
+    a.pass(NOW + 4);
+    let again = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 5);
+    assert_eq!(again.map(|_| ()), Err(ShareError::NotTaken));
+}

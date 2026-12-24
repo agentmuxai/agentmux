@@ -24,10 +24,12 @@ vi.mock("@/app/store/global", async (importOriginal) => ({
 }));
 const updateVault = vi.fn<(id: string, name: string, agents: unknown) => Promise<unknown>>();
 const allowJoin = vi.fn<(id: string, machine: string) => Promise<unknown>>();
+const stopPreview = vi.fn<(id: string) => Promise<{ entries: number; stay: number }>>();
 vi.mock("./vault-store", () => ({
     vaultList: () => vaults(),
     shareLan: (id: string) => shareLan(id),
     stopSync: (id: string) => stopSync(id),
+    stopPreview: (id: string) => stopPreview(id),
     allowJoin: (id: string, machine: string) => allowJoin(id, machine),
     removeMachine: (id: string, machine: string) => removeMachine(id, machine),
     askRejoin: (id: string) => askRejoin(id),
@@ -48,6 +50,7 @@ const arrived: VaultInfo = {
     sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false, rejoining: false },
 };beforeEach(() => {
     for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin, keepMachine]) f.mockReset().mockResolvedValue({});
+    stopPreview.mockReset().mockResolvedValue({ entries: 2, stay: 0 });
     setVaults([]);
     setSharingSetting(true);
 });
@@ -225,6 +228,18 @@ describe("the cards that give a Vault or agents something", () => {
         render(() => <VaultJoinCards />);
         expect(persons("Allow")).not.toBeNull();
         expect(persons("Don't allow")).not.toBeNull();
+    });
+});
+
+describe("the question before stopping on a computer that has a copy", () => {
+    it("says how many entries would stay as things stand, and that one not heard from keeps them", async () => {
+        stopPreview.mockResolvedValue({ entries: 5, stay: 3 });
+        setVaults([arrived]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        fireEvent.click(screen.getByRole("button", { name: "Stop syncing on this computer" }));
+        await waitFor(() => expect(document.body.textContent).toContain("As things stand, 3 of its 5 entries would stay here."));
+        expect(document.body.textContent).toContain("in the last 15 minutes");
+        expect(stopPreview).toHaveBeenCalledWith("vault-r");
     });
 });
 

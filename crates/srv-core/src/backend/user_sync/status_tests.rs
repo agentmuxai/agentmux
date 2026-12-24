@@ -104,3 +104,10 @@ fn a_round_with_a_refused_change_is_not_in_sync() {
     assert_eq!(line(c, NOW + 8), Some(Line::Refused { clock: false, at_ms: NOW + 7 }), "an answer this machine will not take is not in sync either");
     forget(c);
 }
+
+#[test]
+fn a_round_that_waited_for_a_person_reached_nobody() {
+    let collection = "collection-paused-round";
+    note(collection, "machine-b", 1_000, &Ended::Paused, 0);
+    assert!(reached(collection, 1_000).is_empty());
+}
