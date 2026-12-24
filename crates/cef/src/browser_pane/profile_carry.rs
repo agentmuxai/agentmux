@@ -276,6 +276,18 @@ mod tests {
     }
 
     #[test]
+    fn when_the_version_that_ran_last_has_no_browser_profile_the_newest_older_one_is_used() {
+        let root = tempfile::tempdir().unwrap();
+        let versions = root.path().join("versions");
+        used_cache(&versions, "0.59.31", "31");
+        // 0.59.30 ran last, and never opened a browser pane.
+        file(&root.path().join(agentmux_common::data_paths::LAST_VERSION_FILE), r#"{"version":"0.59.30","at":1}"#);
+        let new = versions.join("0.59.32").join("cef-cache");
+        let from = from_previous_version(&new).unwrap();
+        assert!(from.parent().unwrap().ends_with("0.59.31"), "{}", from.display());
+    }
+
+    #[test]
     fn nothing_is_copied_without_an_older_used_version() {
         let root = tempfile::tempdir().unwrap();
         let versions = root.path().join("versions");
