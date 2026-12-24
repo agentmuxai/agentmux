@@ -11,7 +11,7 @@
 3037 crates/srv-core/src/backend/agent_config.rs
 2644 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs
 1598 crates/srv-core/src/backend/blockcontroller/persistent/mod.rs
-1882 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs
+1875 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs
 2291 crates/srv-core/src/backend/history/index.rs
 1817 crates/srv-core/src/backend/history/mod.rs
 3076 crates/srv-core/src/backend/lan/discovery.rs
