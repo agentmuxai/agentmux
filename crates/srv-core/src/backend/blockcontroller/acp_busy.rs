@@ -236,106 +236,154 @@ impl AcpStdoutReader {
         self.inner_clone.lock().unwrap().busy_retry = Some(ticket);
         self.watch.lock().unwrap().busy_attempts = sends + 1;
         let pause = Duration::from_secs(FALLBACK_PAUSE_SECS);
-        let block_id = self.block_id_stdout.clone();
-        let broker = self.broker_clone.clone();
-        show_wait(broker.as_deref(), &block_id, sends + 1, if switch.is_some() { pause } else { step.unwrap_or(pause) });
-        let inner = self.inner_clone.clone();
-        let watch = self.watch.clone();
-        let rpc_id = self.rpc_id_clone.clone();
-        let outstanding = self.outstanding_prompt_ids_clone.clone();
-        let health = self.health_clone.clone();
-        let filestore = self.filestore_clone.clone();
-        let global_output_zone = self.global_output_zone.clone();
-        let mstore = self.mstore_clone.clone();
-        let event_bus = self.event_bus_clone.clone();
-        let said = said.to_string();
-        tokio::spawn(async move {
-            let wait = match switch {
-                None => step,
-                Some(switch) => {
-                    let answered = tokio::time::timeout(Duration::from_secs(SWITCH_ANSWER_SECS), switch.answer).await;
-                    // Dropped by the person, or a later wait took its place: the turn is not ours to send any more.
-                    let ours = inner.lock().unwrap().busy_retry == Some(ticket);
-                    match answered {
-                        Ok(Ok(Ok(()))) => {
-                            // The model moved, whatever became of the turn: say so, and give it the whole ladder there.
-                            watch.lock().unwrap().busy_attempts = 1;
-                            tracing::info!(block_id = %block_id, to = %switch.value, sends, "[acp] the provider stayed busy; the agent moved to its fallback model");
-                            if let Some(broker) = broker.as_ref() {
-                                let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(&switch.from_name, &switch.to_name, sends) } });
-                                crate::backend::blockcontroller::shell::handle_append_block_file(
-                                    broker,
-                                    &block_id,
-                                    ACP_OUTPUT_SUBJECT,
-                                    format!("{error}\n").as_bytes(),
-                                    filestore.as_ref(),
-                                    global_output_zone.as_deref(),
-                                );
-                            }
-                            if ours {
-                                show_wait(broker.as_deref(), &block_id, 1, pause);
-                            }
-                            Some(pause)
-                        }
-                        not_moved => {
-                            let why = match not_moved {
-                                Ok(Ok(Err(refusal))) => refusal,
-                                Ok(_) => "the agent stopped before it answered".to_string(),
-                                Err(_) => "it did not answer".to_string(),
-                            };
-                            tracing::warn!(block_id = %block_id, to = %switch.value, why = %why, "[acp] the harness did not take the fallback model; the ladder goes on");
-                            if let (true, Some(step)) = (ours, step) {
-                                show_wait(broker.as_deref(), &block_id, sends + 1, step);
-                            }
-                            step
-                        }
-                    }
-                }
-            };
-            // `None`: the switch was refused with every wait already spent.
-            if let Some(wait) = wait {
-                tokio::time::sleep(wait).await;
-            }
-            {
-                let mut inner = inner.lock().unwrap();
-                // Dropped by the person, or a later wait took its place.
-                if inner.busy_retry != Some(ticket) {
-                    return;
-                }
-                inner.busy_retry = None;
-            }
-            crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
-            if wait.is_none() {
-                watch.lock().unwrap().busy_attempts = 0;
-                let failure = spent_failure(&said, agentmux_common::time::now_ms_u64());
-                crate::backend::blockcontroller::persistent::surface_failure(&block_id, &failure, broker.as_deref(), &mstore, &event_bus);
-                return;
-            }
-            let mut inner = inner.lock().unwrap();
-            // Still the turn that was busy: no prompt in flight, nothing queued, and the last thing sent is the one waiting
-            // (a newer message the person sent in the wait changed it), on a process that is still there.
-            if inner.stdin_tx.is_none() || inner.pending_prompt.is_some() || inner.last_prompt.as_deref() != Some(prompt.as_str()) {
-                return;
-            }
-            if !outstanding.lock().unwrap().is_empty() {
-                return;
-            }
-            let Some(sid) = inner.session_id.clone() else { return };
-            inner.pending_prompt = Some(prompt);
-            inner.pending_failed_write = false;
-            flush_held_prompt(
-                &block_id,
-                &rpc_id,
-                &outstanding,
-                &health,
-                broker.as_ref(),
-                filestore.as_ref(),
-                global_output_zone.as_deref(),
-                &mut inner,
-                &sid,
-            );
-        });
+        show_wait(self.broker_clone.as_deref(), &self.block_id_stdout, sends + 1, if switch.is_some() { pause } else { step.unwrap_or(pause) });
+        let waiting = BusyWait {
+            block_id: self.block_id_stdout.clone(),
+            broker: self.broker_clone.clone(),
+            filestore: self.filestore_clone.clone(),
+            global_output_zone: self.global_output_zone.clone(),
+            inner: self.inner_clone.clone(),
+            watch: self.watch.clone(),
+            rpc_id: self.rpc_id_clone.clone(),
+            outstanding: self.outstanding_prompt_ids_clone.clone(),
+            health: self.health_clone.clone(),
+            mstore: self.mstore_clone.clone(),
+            event_bus: self.event_bus_clone.clone(),
+            ticket,
+            sends,
+            step,
+            prompt,
+            said: said.to_string(),
+        };
+        tokio::spawn(waiting.run(switch));
         Busy::Retrying
+    }
+}
+
+/// One busy turn's wait: what it needs to send the turn again, or to give it up.
+struct BusyWait {
+    block_id: String,
+    broker: Option<Arc<mps::Broker>>,
+    filestore: Option<Arc<FileStore>>,
+    global_output_zone: Option<String>,
+    inner: Arc<Mutex<AcpInner>>,
+    watch: Arc<Mutex<Brakes>>,
+    rpc_id: Arc<AtomicU64>,
+    outstanding: Arc<Mutex<HashSet<u64>>>,
+    health: Arc<TurnActivityTracker>,
+    mstore: Option<Arc<Store>>,
+    event_bus: Option<Arc<EventBus>>,
+    /// This wait's own mark in `AcpInner::busy_retry`: gone or changed, the turn is no longer this wait's to send.
+    ticket: u64,
+    /// How many sends had been made again when the provider answered busy.
+    sends: usize,
+    /// The ladder's ordinary next wait, `None` when every wait is spent.
+    step: Option<Duration>,
+    prompt: String,
+    /// The busy answer, stored as the failure if the turn is given up.
+    said: String,
+}
+
+impl BusyWait {
+    /// Settle the fallback switch if one was asked for, wait, then send the turn again or give it up.
+    async fn run(self, switch: Option<Switch>) {
+        let wait = match switch {
+            None => self.step,
+            Some(switch) => self.settle(switch).await,
+        };
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
+        }
+        {
+            let mut inner = self.inner.lock().unwrap();
+            // Dropped by the person, or a later wait took its place.
+            if inner.busy_retry != Some(self.ticket) {
+                return;
+            }
+            inner.busy_retry = None;
+        }
+        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+        match wait {
+            Some(_) => self.send_again(),
+            // The switch was refused with every wait already spent.
+            None => self.give_up(),
+        }
+    }
+
+    /// What the harness answered to the switch: the wait that follows, `None` when the ladder is spent.
+    async fn settle(&self, switch: Switch) -> Option<Duration> {
+        let answered = tokio::time::timeout(Duration::from_secs(SWITCH_ANSWER_SECS), switch.answer).await;
+        // Dropped by the person, or a later wait took its place: nothing more is shown for this turn.
+        let ours = self.inner.lock().unwrap().busy_retry == Some(self.ticket);
+        let why = match answered {
+            Ok(Ok(Ok(()))) => {
+                // The model moved, whatever became of the turn: say so, and give it the whole ladder there.
+                self.watch.lock().unwrap().busy_attempts = 1;
+                tracing::info!(block_id = %self.block_id, to = %switch.value, sends = self.sends, "[acp] the provider stayed busy; the agent moved to its fallback model");
+                self.say_moved(&switch.from_name, &switch.to_name);
+                let pause = Duration::from_secs(FALLBACK_PAUSE_SECS);
+                if ours {
+                    show_wait(self.broker.as_deref(), &self.block_id, 1, pause);
+                }
+                return Some(pause);
+            }
+            Ok(Ok(Err(refusal))) => refusal,
+            Ok(Err(_)) => "the agent stopped before it answered".to_string(),
+            Err(_) => "it did not answer".to_string(),
+        };
+        tracing::warn!(block_id = %self.block_id, to = %switch.value, why = %why, "[acp] the harness did not take the fallback model; the ladder goes on");
+        if let (true, Some(step)) = (ours, self.step) {
+            show_wait(self.broker.as_deref(), &self.block_id, self.sends + 1, step);
+        }
+        self.step
+    }
+
+    /// Say in the pane that the agent moved from one model to another.
+    fn say_moved(&self, from: &str, to: &str) {
+        let Some(broker) = self.broker.as_ref() else { return };
+        let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(from, to, self.sends) } });
+        crate::backend::blockcontroller::shell::handle_append_block_file(
+            broker,
+            &self.block_id,
+            ACP_OUTPUT_SUBJECT,
+            format!("{error}\n").as_bytes(),
+            self.filestore.as_ref(),
+            self.global_output_zone.as_deref(),
+        );
+    }
+
+    /// Send the same prompt again, when the turn is still the one that was busy.
+    fn send_again(self) {
+        let mut inner = self.inner.lock().unwrap();
+        // No prompt in flight, nothing queued, and the last thing sent is the one waiting (a newer message the person sent
+        // in the wait changed it), on a process that is still there.
+        if inner.stdin_tx.is_none() || inner.pending_prompt.is_some() || inner.last_prompt.as_deref() != Some(self.prompt.as_str()) {
+            return;
+        }
+        if !self.outstanding.lock().unwrap().is_empty() {
+            return;
+        }
+        let Some(sid) = inner.session_id.clone() else { return };
+        inner.pending_prompt = Some(self.prompt.clone());
+        inner.pending_failed_write = false;
+        flush_held_prompt(
+            &self.block_id,
+            &self.rpc_id,
+            &self.outstanding,
+            &self.health,
+            self.broker.as_ref(),
+            self.filestore.as_ref(),
+            self.global_output_zone.as_deref(),
+            &mut inner,
+            &sid,
+        );
+    }
+
+    /// Store the provider-busy failure, as a spent ladder does.
+    fn give_up(&self) {
+        self.watch.lock().unwrap().busy_attempts = 0;
+        let failure = spent_failure(&self.said, agentmux_common::time::now_ms_u64());
+        crate::backend::blockcontroller::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
     }
 }
 
