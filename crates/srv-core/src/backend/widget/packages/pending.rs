@@ -101,6 +101,18 @@ impl WidgetPackages {
         }
     }
 
+    /// A version put straight where the installed one is supersedes one still waiting: the waiting copy goes, and the
+    /// question about it, so the older files are never offered over the newer ones. Returns whether a question was closed.
+    pub fn supersede_waiting(&self, id: &str) -> bool {
+        if !valid_id(id) || !held(&self.widgets_dir, id).exists() {
+            return false;
+        }
+        // The very files now installed: the question still fits them.
+        let same = same_package(&self.widgets_dir.join(id), &held(&self.widgets_dir, id));
+        self.drop_waiting(id);
+        !same && requests().decline_all(id)
+    }
+
     /// The person said no to `hash`: a waiting version with those files goes, and the installed one stays as it was.
     pub fn decline_waiting(&self, id: &str, hash: &str) {
         if self.waiting(id).is_some_and(|w| w.hash == hash) {

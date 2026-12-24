@@ -583,6 +583,46 @@ fn an_update_still_waiting_is_asked_about_again_after_a_restart() {
     assert_eq!(said, [(second.as_str(), "", "", Some(super::super::requests::WidgetAskSource::Waiting))]);
 }
 
+/// An approved widget turned off, with an update still waiting: what the catalog then puts in its place is the version
+/// that counts, so the older one is neither kept nor asked about.
+#[test]
+fn a_version_put_in_place_supersedes_the_one_that_was_waiting() {
+    use super::super::requests::{requests, WidgetAskSource, WidgetInstallRequest};
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.superseded");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    let asked = || requests().list().into_iter().filter(|r| r.id == "acme.superseded").count();
+    let ask = || {
+        let pkg = svc.waiting("acme.superseded").unwrap();
+        drop(requests().ask(WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting)));
+    };
+    offer();
+    let first = svc.rescan(&HashMap::new()).remove(0);
+    svc.approve("acme.superseded", &first.hash, "").unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    ask();
+    svc.set_enabled("acme.superseded", false).unwrap();
+
+    std::fs::write(built.join("index.html"), "<p>three</p>").unwrap();
+    crate::backend::widget::catalog::place(&svc.widgets_dir, &built, false).unwrap();
+    assert!(svc.supersede_waiting("acme.superseded"), "the question about the older version is closed");
+    assert_eq!(std::fs::read_to_string(svc.widgets_dir.join("acme.superseded/index.html")).unwrap(), "<p>three</p>");
+    assert!(svc.waiting("acme.superseded").is_none());
+    assert_eq!(asked(), 0);
+    assert!(!svc.supersede_waiting("acme.superseded"), "nothing left to supersede");
+
+    // The waiting files themselves put in place: the question still fits them.
+    std::fs::write(built.join("index.html"), "<p>four</p>").unwrap();
+    offer();
+    ask();
+    crate::backend::widget::catalog::place(&svc.widgets_dir, &built, false).unwrap();
+    assert!(!svc.supersede_waiting("acme.superseded"));
+    assert!(svc.waiting("acme.superseded").is_none());
+    assert_eq!(asked(), 1);
+}
+
 #[test]
 fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
     let tmp = tempfile::tempdir().unwrap();
