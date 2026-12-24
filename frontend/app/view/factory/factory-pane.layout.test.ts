@@ -15,7 +15,7 @@ import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "../agent/compone
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const css = ["../../block/block.scss", "../../element/ui/ui.scss", "factory.scss", "factory-flow.scss"]
+const css = ["../../block/block.scss", "../../element/ui/ui.scss", "factory.scss"]
     .map((sheet) => sass.compile(join(__dirname, sheet)).css)
     .join("\n");
 
@@ -24,6 +24,8 @@ const TOKENS = `:root{--space-1:4px;--space-2:8px;--space-3:12px;--radius-sm:0;-
 
 const PANES = { wide: 1200, narrow: 440 };
 const HEIGHT = 500;
+/** The laid-out chart, taller than the pane, as the graph sizes its stage. */
+const CHART = { wide: 600, narrow: 360, height: 1500 };
 
 /** As BlockFrame nests a view: the content box is a flex row and the view's own place has no box. */
 const pane = (name: string, width: number) => `<div style="width:${width}px;height:${HEIGHT}px"><div class="block">
@@ -31,7 +33,9 @@ const pane = (name: string, width: number) => `<div style="width:${width}px;heig
     <div class="factory${name === "narrow" ? " factory--narrow" : ""}" id="${name}">
       <div class="factory-toolbar">Factory</div>
       <div class="factory-main">
-        <div class="factory-graph factory-flow"><ol class="factory-flow__line">${'<li class="factory-flow__step">Stage</li>'.repeat(30)}</ol></div>
+        <div class="factory-graph${name === "narrow" ? " factory-graph--narrow" : ""}"><div class="factory-graph__canvas">
+          <div class="factory-graph__stage" style="width:${CHART[name as keyof typeof PANES]}px;height:${CHART.height}px"></div>
+        </div></div>
         <aside class="factory-detail">The rule</aside>
       </div>
     </div>
