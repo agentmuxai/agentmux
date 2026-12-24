@@ -47,8 +47,7 @@ pub async fn build_persistent_spawn_env(
     // gate, SPEC_ACCOUNT_DELETE_DEAUTH_LAYERS_2_4_2026_07_14.md §2.2).
     // Kept for the identity-M0 slug lookup below; `mstore` itself moves into
     // the identity injector.
-    let mstore_for_slug = mstore.clone();
-    let id_store_for_route = id_store.clone();
+    let (mstore_for_slug, id_store_for_route) = (mstore.clone(), id_store.clone());
     let mut env_vars =
         super::endpoint::inject_identity(mstore, id_store, identity_store, broker, block_meta, block_id, base_env_vars).await?;
 
