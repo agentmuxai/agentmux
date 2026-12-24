@@ -8,7 +8,10 @@
 //! Git Bash cannot do this itself: it sees no CPU time for native programs and reports pid 1 for a
 //! parent that is one. So the script records its Windows process id (`winpid` in the owner file)
 //! and srv, once a minute while a slot is held, adds up the CPU of that process and everything
-//! below it. When it has not moved, srv
+//! below it. Windows alone does not lead there: it loses a parent link when the process between
+//! ends, as happens each time Git Bash runs a program, so the script also writes Git Bash's links
+//! (`<slot>/links`). With none, srv says it can't see the whole run, not that it used no CPU.
+//! When the CPU has not moved, srv
 //!
 //! - writes `<slot>/idle` (`build-slot status` prints "idle for N min, no CPU"), and
 //! - tells the holder's agent once, then at most once an hour while it stays idle.
@@ -21,7 +24,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::time::Duration;
 
-use agentmux_common::build_slot::{self as slot, SlotHolder};
+use agentmux_common::build_slot::{self as slot, SlotHolder, TreeLinks};
 
 use crate::backend::reactive::ReactiveHandler;
 
@@ -45,8 +48,9 @@ pub struct Proc {
     pub cpu_ms: u64,
 }
 
-/// The CPU time of `root` and every process below it, or `None` when `root` is not running.
-pub fn tree_cpu_ms(procs: &[Proc], root: u32) -> Option<u64> {
+/// The CPU time of `root` and every process below it, by the system's parent links and by
+/// `links`, leaving out the one to skip. `None` when `root` is not running.
+pub fn tree_cpu_ms(procs: &[Proc], root: u32, links: &TreeLinks) -> Option<u64> {
     procs.iter().find(|p| p.pid == root)?;
     let mut seen: HashSet<u32> = HashSet::from([root]);
     let mut queue = vec![root];
@@ -57,7 +61,8 @@ pub fn tree_cpu_ms(procs: &[Proc], root: u32) -> Option<u64> {
                 total = total.saturating_add(p.cpu_ms);
             }
             // A parent link can be stale (a reused pid): `seen` keeps it from looping.
-            if p.parent == Some(pid) && seen.insert(p.pid) {
+            let below = p.parent == Some(pid) || links.links.contains(&(p.pid, pid));
+            if below && links.skip != Some(p.pid) && seen.insert(p.pid) {
                 queue.push(p.pid);
             }
         }
@@ -129,6 +134,8 @@ pub struct Idle {
     pub holder: SlotHolder,
     pub since: u64,
     pub notify: bool,
+    /// Not every process of the run could be looked at.
+    pub partial: bool,
 }
 
 /// One look at the slot under `root` at `now` (epoch seconds). `processes` lists the machine's
@@ -145,17 +152,20 @@ pub fn check(root: &Path, watch: &mut Watch, now: u64, processes: impl FnOnce() 
         watch.forget();
         return None;
     };
-    let cpu = tree_cpu_ms(&processes(), pid);
+    let links = slot::read_tree_links(root);
+    // A Windows id with no links is Git Bash: what a script of the run started can't all be found.
+    let partial = holder.winpid.is_some() && links.is_none();
+    let cpu = tree_cpu_ms(&processes(), pid, &links.unwrap_or_default());
     match watch.observe(&holder.token, cpu, now) {
         Step::Busy => {
             slot::clear_idle(root);
             None
         }
         Step::Idle { since, notify } => {
-            if let Err(e) = slot::write_idle(root, &holder.token, since) {
+            if let Err(e) = slot::write_idle(root, &holder.token, since, partial) {
                 tracing::debug!(error = %e, "build slot: could not write the idle note");
             }
-            Some(Idle { holder, since, notify })
+            Some(Idle { holder, since, notify, partial })
         }
     }
 }
@@ -168,6 +178,13 @@ pub fn note_text(idle: &Idle, now: u64) -> String {
         None => "by its process id, which `BUILD_SLOT_VERBOSE=1 build-slot status` shows".to_string(),
     };
     let command: String = idle.holder.command.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if idle.partial {
+        return format!(
+            "AgentMux can't see every process of the build you started in the build slot, so it can't tell whether it has been working for the last {minutes} min: {command}\n\
+             It may well be. If it prints nothing and its log does not grow, it may be stuck, and anyone queued behind it is waiting. \
+             AgentMux has not stopped it: if it is stuck, end it ({process}) so the slot is free. You hear of it again at most once an hour."
+        );
+    }
     format!(
         "The build you started in the build slot has used no CPU for {minutes} min: {command}\n\
          It may be stuck (a hung test, a prompt waiting for input, a lost network call), and anyone queued behind it is waiting. \
@@ -235,10 +252,21 @@ mod tests {
     #[test]
     fn the_tree_adds_the_root_and_everything_below_it_and_nothing_else() {
         let procs = [p(1, None, 5), p(10, Some(1), 100), p(11, Some(10), 200), p(12, Some(10), 300), p(20, Some(1), 7000)];
-        assert_eq!(tree_cpu_ms(&procs, 10), Some(600), "the root, a child and a grandchild; not its sibling or parent");
-        assert_eq!(tree_cpu_ms(&procs, 99), None, "a root that is not running");
+        let none = TreeLinks::default();
+        assert_eq!(tree_cpu_ms(&procs, 10, &none), Some(600), "the root, a child and a grandchild; not its sibling or parent");
+        assert_eq!(tree_cpu_ms(&procs, 99, &none), None, "a root that is not running");
         let looped = [p(1, Some(2), 1), p(2, Some(1), 2)];
-        assert_eq!(tree_cpu_ms(&looped, 1), Some(3), "a parent cycle (a reused pid) does not loop");
+        assert_eq!(tree_cpu_ms(&looped, 1, &none), Some(3), "a parent cycle (a reused pid) does not loop");
+    }
+
+    /// The shape of a build under Git Bash: the script the holder ran hangs from a process that has
+    /// ended (90), so only Git Bash's link leads to it, and to the compiler below it.
+    #[test]
+    fn git_bashs_links_lead_past_a_process_that_has_ended() {
+        let procs = [p(10, Some(1), 100), p(11, Some(90), 200), p(12, Some(11), 40_000), p(13, Some(10), 7), p(14, Some(13), 9)];
+        assert_eq!(tree_cpu_ms(&procs, 10, &TreeLinks::default()), Some(116), "the compile is not seen");
+        let links = TreeLinks { links: vec![(11, 10)], skip: Some(13) };
+        assert_eq!(tree_cpu_ms(&procs, 10, &links), Some(40_300), "the script and its compiler; not the heartbeat or what it runs");
     }
 
     const T0: u64 = 1_000_000;
@@ -313,6 +341,7 @@ mod tests {
         let root = dir.path();
         let t0 = agentmux_common::time::now_secs_u64();
         holder_slot(root, OWNER, t0 + 30 * 60);
+        std::fs::write(root.join("slot").join("links"), "skip 999\n").unwrap();
         let idle_file = root.join("slot").join("idle");
         let mut w = Watch::default();
         let quiet = || vec![p(700, None, 100), p(701, Some(700), 4000)];
@@ -325,6 +354,23 @@ mod tests {
         let busy = || vec![p(700, None, 100), p(701, Some(700), 90_000)];
         assert_eq!(check(root, &mut w, t0 + 12 * 60, busy), None);
         assert!(!idle_file.exists(), "work removes the note");
+    }
+
+    #[test]
+    fn a_git_bash_run_with_no_links_is_not_said_to_use_no_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let t0 = agentmux_common::time::now_secs_u64();
+        holder_slot(root, OWNER, t0 + 30 * 60);
+        let mut w = Watch::default();
+        let quiet = || vec![p(700, None, 100)];
+        assert_eq!(check(root, &mut w, t0, quiet), None, "the first look");
+        let idle = check(root, &mut w, t0 + 11 * 60, quiet).expect("nothing seen for 11 minutes");
+        assert!(idle.partial);
+        let text = note_text(&idle, t0 + 11 * 60);
+        assert!(text.contains("can't see every process") && !text.contains("no CPU"), "got {text}");
+        let file = std::fs::read_to_string(root.join("slot").join("idle")).unwrap();
+        assert_eq!(file, format!("token=tok\nidle_since={t0}\npartial=1\n"));
     }
 
     #[test]
@@ -342,7 +388,7 @@ mod tests {
     #[test]
     fn the_note_names_the_command_and_says_nothing_was_stopped() {
         let holder = SlotHolder { agent: "lazo".into(), command: "cargo test -p srv\nsecond line".into(), pid: Some(4321), winpid: Some(4321), ..Default::default() };
-        let text = note_text(&Idle { holder, since: T0, notify: true }, T0 + 12 * 60 + 5);
+        let text = note_text(&Idle { holder, since: T0, notify: true, partial: false }, T0 + 12 * 60 + 5);
         assert!(text.contains("12 min") && text.contains("cargo test -p srv second line"), "got {text}");
         assert!(text.contains("has not stopped it"));
         assert!(text.contains("process id is 4321"), "the note gives the id to end: {text}");
@@ -356,7 +402,7 @@ mod tests {
     /// What the watch finds: `lazo`'s build idle since `T0`, to be told now.
     fn idle_lazo() -> Idle {
         let holder = SlotHolder { agent: "lazo".into(), command: "cargo test -p srv".into(), pid: Some(700), winpid: Some(700), ..Default::default() };
-        Idle { holder, since: T0, notify: true }
+        Idle { holder, since: T0, notify: true, partial: false }
     }
 
     /// A handler with `lazo` registered whose sender does what starting a turn does: spawn a task (the status heartbeat).
