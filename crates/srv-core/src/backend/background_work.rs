@@ -370,6 +370,12 @@ fn remember(state: &State, work: &[Work]) {
     }
 }
 
+/// `told` are in their agent's hands: take them from what this run has to tell. Only those, since a window close
+/// may have added newer work of the same agent while the note was on its way.
+fn drop_told(state: &State, told: &[Work]) {
+    state.items.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| !told.iter().any(|t| same(t, w)));
+}
+
 /// A quit is about to close every pane (`SaveSessionSnapshot` with
 /// `for_quit`): [`record_stopping`], and on Windows tell another AgentMux
 /// among it that the session is ending, so it saves its windows before its
@@ -552,7 +558,7 @@ pub fn on_registered(block_id: &str) {
                     unread.retain(|(b, _)| *b != block_id);
                     unread.push((block_id.clone(), items.clone()));
                 }
-                state.items.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.key != key);
+                drop_told(state, &items);
                 forget(&state.dir, &items);
             }
             Err(e) => {

@@ -209,3 +209,12 @@ fn a_note_names_the_day_when_the_stop_was_not_today() {
     let today = note_text(&[item], now);
     assert!(today.starts_with("[AgentMux] When AgentMux quit at "), "{today}");
 }
+
+#[test]
+fn work_stopped_while_a_note_was_on_its_way_is_still_to_be_told() {
+    let state = State { dir: PathBuf::new(), items: Mutex::new(vec![one("Korp", "a")]), telling: Default::default() };
+    remember(&state, &[one("Korp", "b")]);
+    drop_told(&state, &[one("Korp", "a")]);
+    let left = state.items.lock().unwrap();
+    assert_eq!(labels(&left), vec!["b"]);
+}
