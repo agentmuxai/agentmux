@@ -342,6 +342,15 @@ impl Store {
             let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
             rows.iter().filter_map(|json| owed_in(json)).collect()
         };
+        // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
+        conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
+             SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
+              WHERE target_uid LIKE 'peer:%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND (hold_reason NOT IN (?2, ?4) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
+            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA],
+        )?;
         let dropped = conn.execute(
             "DELETE FROM db_jekt_held
               WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)

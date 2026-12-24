@@ -96,11 +96,26 @@ pub(crate) async fn handle_message_cancel(State(state): State<AppState>, caller:
     }
 }
 
+/// [`answer`], and what is known of a message held here for another computer's agent: one that never went as Jekt v2 has no
+/// receipt, and one that went before being held has no later one.
+pub(crate) fn answer_for(store: &crate::backend::storage::store::Store, sender: &str, msgid: &str) -> Result<Value, Refusal> {
+    let told = answer(sender, msgid)?;
+    let open = told["state"] == "unknown";
+    if !open && told["state"] != "sent" {
+        return Ok(told);
+    }
+    let msgid = msgid.trim();
+    match store.jekt_peer_message(sender, msgid) {
+        Ok(Some((to, state, at))) if open || state != "held" => Ok(json!({ "msgid": msgid, "to": to, "state": state, "at": at.map(|ms| ms / 1000) })),
+        _ => Ok(told),
+    }
+}
+
 pub(crate) async fn handle_message_receipt(State(state): State<AppState>, caller: Option<Extension<Caller>>, Query(q): Query<ReceiptQuery>) -> Response {
     let caller = caller.map(|Extension(c)| c);
     let run = || -> Result<Value, Refusal> {
         let asker = asker_named(&state, caller.as_ref(), "no agent token: Message receipt tells an agent where its own message stands")?;
-        answer(&asker.slug, &q.msgid)
+        answer_for(&state.mstore, &asker.slug, &q.msgid)
     };
     match run() {
         Ok(body) => Json(body).into_response(),

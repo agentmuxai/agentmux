@@ -21,6 +21,7 @@ use crate::backend::lan::discovery::LanInstance;
 use crate::backend::lan::seen_agents::{self, SeenAgent};
 use crate::backend::reactive::types::InjectionResponse;
 use crate::backend::storage::jekt_held::{HeldJekt, HoldOutcome};
+use crate::backend::storage::jekt_peer_ends::PeerEnd;
 
 /// The target key of a message held for a peer's agent.
 const PEER_KEY_PREFIX: &str = "peer:";
@@ -31,6 +32,8 @@ const POLL_FRESH_SECS: u64 = 90;
 const LOOKUPS_PER_PASS: usize = 32;
 const AGENTS_PER_PASS: usize = 8;
 const ROWS_PER_AGENT: usize = 16;
+/// Endings told to their senders in one pass.
+const ENDS_PER_PASS: usize = 64;
 /// Refusals by a peer that has the agent, before a held message is dropped (as for a local agent).
 const MAX_REFUSALS: i64 = 20;
 
@@ -250,8 +253,12 @@ fn sent_again_answer(req: &InjectionRequest, resp: &InjectionResponse, host: &st
 /// What one held message came to on a replay pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sent {
-    /// Taken (or kept by the peer, or queued at the relay): the row goes.
+    /// Handed on (kept by the peer, or queued at the relay): the row goes.
     Gone,
+    /// The agent's computer, or the relay for it, says it arrived: the row goes.
+    Delivered,
+    /// Its time ran out before it could be sent: the row goes.
+    Expired,
     /// Not now: the row stays for the next pass.
     Later,
     /// The peer has the agent and refused it: counted, and dropped after [`MAX_REFUSALS`].
@@ -286,7 +293,7 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None },
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
-        ForwardOutcome::Delivered(_) => Sent::Gone,
+        ForwardOutcome::Delivered(_) => Sent::Delivered,
         // The peer kept it itself (it holds for an agent that cannot work): ours is a second copy.
         ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => Sent::Gone,
         ForwardOutcome::Refused(_) => Sent::Refused,
@@ -307,7 +314,7 @@ fn spent(row: &HeldJekt, now_ms: i64) -> bool {
 /// asking where its agent is or sending the ones before it. The peer that receives it cannot tell.
 async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String)>) -> Sent {
     if spent(row, agentmux_common::time::now_ms()) {
-        return Sent::Gone;
+        return Sent::Expired;
     }
     match lan {
         Some((url, auth_key)) => send_over_lan(state, row, url, auth_key).await,
@@ -322,7 +329,7 @@ async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
         super::CloudVerdict::Accepted(_) => Sent::Gone,
         // The relay holds the copy sent at once under this message's id: what became of that one decides.
         super::CloudVerdict::KeyUsed => match first_copy(row, req.request_id.as_deref().unwrap_or_default()).await {
-            UsedKey::Gone => Sent::Gone,
+            UsedKey::Gone => Sent::Delivered,
             UsedKey::Later => Sent::Later,
             UsedKey::SendAnew => {
                 req.request_id = Some(format!("{}-again", row.request_id));
@@ -377,18 +384,57 @@ async fn first_copy(row: &HeldJekt, msg: &str) -> UsedKey {
 async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
-    let _ = tokio::task::spawn_blocking(move || match sent {
-        Sent::Gone => {
-            let _ = mstore.jekt_held_delete(&id);
-        }
-        Sent::Refused => {
-            if mstore.jekt_held_record_failure(&id, "refused by the peer").unwrap_or(0) >= MAX_REFUSALS {
-                let _ = mstore.jekt_held_delete(&id);
+    let _ = tokio::task::spawn_blocking(move || {
+        // The ending is noted before the row goes: its sender is owed it (`tell_ends`), and `Message` `receipt` answers from it.
+        let end = |state: &str| {
+            if let Err(e) = mstore.jekt_peer_end_record(&id, state, agentmux_common::time::now_ms()) {
+                tracing::warn!(error = %e, "peer jekt: how a held message ended was not kept");
             }
+            let _ = mstore.jekt_held_delete(&id);
+        };
+        match sent {
+            Sent::Gone => end("passed on"),
+            Sent::Delivered => end("delivered"),
+            Sent::Expired => end("expired"),
+            Sent::Refused => {
+                if mstore.jekt_held_record_failure(&id, "refused by the peer").unwrap_or(0) >= MAX_REFUSALS {
+                    end("refused");
+                }
+            }
+            Sent::Later => {}
         }
-        Sent::Later => {}
     })
     .await;
+}
+
+/// The note a sender gets about one held message.
+fn end_note(end: &PeerEnd) -> String {
+    let what = match end.state.as_str() {
+        "delivered" => "was delivered",
+        "expired" => "expired before it could be delivered",
+        "refused" => "was refused by its computer each time, and is dropped",
+        _ => "was handed on, and is no longer held here",
+    };
+    format!(
+        "{} Your message {} to {}, held while its computer was not answering, {what}. `Message` with action `receipt` shows this again.",
+        crate::muxbus::delivery_status::notes::NOTE_MARKER,
+        end.request_id,
+        end.to
+    )
+}
+
+/// Tell each sender how its held messages ended, on its next turn. One that is not running now is told at a later pass.
+async fn tell_ends(state: &AppState) {
+    let mstore = state.mstore.clone();
+    let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_PASS)).await.ok().and_then(Result::ok).unwrap_or_default();
+    let handler = crate::backend::reactive::get_global_handler();
+    for end in ends {
+        if handler.hold_system_note(&end.from, &format!("jekt-held:{}", end.request_id), &end_note(&end)).is_err() {
+            continue;
+        }
+        let mstore = state.mstore.clone();
+        let _ = tokio::task::spawn_blocking(move || mstore.jekt_peer_end_told(&end.request_id)).await;
+    }
 }
 
 /// `keys` starting at the `by`-th, so each pass looks first at a different agent.
@@ -404,6 +450,12 @@ fn rotated(mut keys: Vec<String>, by: usize) -> Vec<String> {
 /// oldest first; one the relay has (another install runs it) goes there. Run beside the replay for
 /// local agents, whose pass also drops what expired.
 pub(crate) async fn replay_pass(state: &AppState) {
+    send_held(state).await;
+    tell_ends(state).await;
+}
+
+/// The sending half of [`replay_pass`].
+async fn send_held(state: &AppState) {
     let mstore = state.mstore.clone();
     let keys: Vec<String> = tokio::task::spawn_blocking(move || mstore.jekt_held_targets().unwrap_or_default())
         .await

@@ -289,7 +289,7 @@ async fn a_row_that_ran_out_is_dropped_not_sent_and_a_live_one_waits() {
     // The same row once its 24 h ran out is settled as gone without any send being tried.
     row.expires_at_ms = agentmux_common::time::now_ms() - 1;
     let sent = send_row(&state, &row, &None).await;
-    assert_eq!(sent, Sent::Gone);
+    assert_eq!(sent, Sent::Expired);
     settle(&state, &row, sent).await;
     assert!(state.mstore.jekt_held_for_target("peer:pspenttwo", 10).unwrap().is_empty());
 }
