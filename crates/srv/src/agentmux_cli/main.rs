@@ -25,6 +25,7 @@ mod channel;
 mod vault_key;
 mod keyring_probe;
 mod launchd_app;
+mod manager_program;
 mod prepare_child;
 mod process;
 mod reach;
