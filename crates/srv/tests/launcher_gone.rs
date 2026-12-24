@@ -32,6 +32,7 @@ fn srv_exits_on_stdin_eof_after_its_stderr_reader_is_gone() {
         .env("AGENTMUX_DATA_DIR", data_dir.path())
         .env("AGENTMUX_SHARED_DIR", data_dir.path().join("shared"))
         .env("AGENTMUX_HOME_OVERRIDE", data_dir.path())
+        .env("HOME", data_dir.path())
         .env_remove("AGENTMUX_DATA_HOME")
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
         .stdin(Stdio::piped())
