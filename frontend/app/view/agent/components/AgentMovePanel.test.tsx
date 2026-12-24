@@ -139,7 +139,7 @@ describe("AgentMovePanel", () => {
     });
 
     it("offers Bring back anyway for a handed-over agent only after the plain bring back was refused", async () => {
-        h.back.mockRejectedValueOnce(new Error("the other computer could not confirm the move was stopped; bring back with force"));
+        h.back.mockRejectedValueOnce(new Error("that computer did not confirm the move ended: bring_back with force: true only if it is not there."));
         mount({ to: "charlie", state: "handed_over" });
         expect(screen.queryByTestId("agent-move-bring-back-force")).toBeNull();
         fireEvent.click(screen.getByTestId("agent-move-bring-back"));
@@ -148,6 +148,14 @@ describe("AgentMovePanel", () => {
         h.back.mockResolvedValueOnce({ answer: { brought_back: true } });
         fireEvent.click(screen.getByTestId("agent-move-bring-back-force"));
         await waitFor(() => expect(h.back).toHaveBeenLastCalledWith({}, { agent: "uid-x", force: true }, { timeout: 120000 }));
+    });
+
+    it("does not offer force when the bring back only failed to get an answer", async () => {
+        h.back.mockRejectedValueOnce(new Error("the request timed out"));
+        mount({ to: "charlie", state: "handed_over" });
+        fireEvent.click(screen.getByTestId("agent-move-bring-back"));
+        await waitFor(() => expect(screen.getByTestId("agent-move-error")).toBeTruthy());
+        expect(screen.queryByTestId("agent-move-bring-back-force")).toBeNull();
     });
 
     it("offers Resume, not force, after a move that stopped, and resumes to that computer", async () => {

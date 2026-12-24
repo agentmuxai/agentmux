@@ -48,7 +48,8 @@ function createMove(props: AgentMovePanelProps) {
     const [done, setDone] = createSignal<string | null>(null);
     // Where a move that is out stands.
     const [stands, setStands] = createSignal("");
-    // Only a refused plain Bring back offers to force it: the error of the move that stopped does not.
+    // Only a plain Bring back that srv refused, saying force would do it, offers to force it: not a timeout or a
+    // lost connection, and not the error of the move that stopped.
     const [backRefused, setBackRefused] = createSignal(false);
     let unwatch = (): void => {};
     onCleanup(() => unwatch());
@@ -91,7 +92,7 @@ function createMove(props: AgentMovePanelProps) {
                 const r = await RpcApi.AgentBringBackCommand(TabRpcClient, { agent: props.agentId, force }, { timeout: BRING_BACK_TIMEOUT_MS });
                 return broughtBackLine(r.answer);
             } catch (e) {
-                if (!force) setBackRefused(true);
+                if (!force && errorText(e).includes("force: true")) setBackRefused(true);
                 throw e;
             }
         }, t("agentMove.bringBackFailed", { name: props.agentName }));
