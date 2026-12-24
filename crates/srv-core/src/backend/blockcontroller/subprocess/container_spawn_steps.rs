@@ -608,6 +608,7 @@ impl Turn {
             }
             (Some("system"), Some("task_notification")) => {
                 self.health_monitor.note_cli_task_notification(frame.get("summary").and_then(|v| v.as_str()));
+                crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id, &frame);
                 false
             }
             (Some("system"), Some("init")) if read.pass_over && self.health_monitor.mark_turn_active_from_cli() => {

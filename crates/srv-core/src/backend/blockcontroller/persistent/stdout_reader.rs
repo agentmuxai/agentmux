@@ -503,6 +503,8 @@ impl StdoutReader {
                 now_ms,
             );
         }
+        // A helper that ended leaves the pane now, not at the end of this turn.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id_read, parsed);
         // A pass the CLI starts by itself: a finished background
         // task's `task_notification`, then a fresh `system/init` with
         // no input from srv (turn-model spec §4.2). Recorded so the
