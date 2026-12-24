@@ -190,11 +190,11 @@ describe.skipIf(!BROWSER)("Kanban text on a pane backdrop", () => {
         for (const c of CASES) {
             const m = measured[c.id];
             const bg = parseColor(`rgb(${m.bg.join(",")})`)!;
-            for (const [name, rgb] of [
-                ["What's a factory?", m.docs],
-                ["Share panel title", m.share],
+            for (const [name, rgb, bgRgb] of [
+                ["What's a factory?", m.docs, m.bg],
+                ["Share panel title", m.share, m.shareBg],
             ] as const) {
-                const ratio = contrast(parseColor(`rgb(${rgb.join(",")})`)!, bg);
+                const ratio = contrast(parseColor(`rgb(${rgb.join(",")})`)!, parseColor(`rgb(${bgRgb.join(",")})`)!);
                 if (ratio < 4.5) failures.push(`${c.id} ${name}: ${ratio.toFixed(2)}:1`);
             }
             for (const [name, hintRgb, typedRgb] of [
@@ -206,10 +206,12 @@ describe.skipIf(!BROWSER)("Kanban text on a pane backdrop", () => {
                 const hint = parseColor(`rgb(${hintRgb.join(",")})`)!;
                 const typed = parseColor(`rgb(${typedRgb.join(",")})`)!;
                 const hintRatio = contrast(hint, bg);
-                const typedRatio = contrast(typed, bg);
-                const gap = contrast(hint, typed);
-                console.info(`${c.id} ${name}: hint ${hintRatio.toFixed(2)}:1, typed ${typedRatio.toFixed(2)}:1, gap ${gap.toFixed(2)}:1`);
-                if (hintRatio < 4.5) failures.push(`${c.id} ${name} hint: ${hintRatio.toFixed(2)}:1`);
+                if (hintRatio < 4.5) {
+                    const gap = contrast(hint, typed);
+                    failures.push(
+                        `${c.id} ${name} hint: ${hintRatio.toFixed(2)}:1 vs typed ${contrast(typed, bg).toFixed(2)}:1, gap ${gap.toFixed(2)}:1`
+                    );
+                }
             }
         }
         expect(failures).toEqual([]);
