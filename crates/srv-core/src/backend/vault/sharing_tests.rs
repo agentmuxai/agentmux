@@ -530,7 +530,7 @@ fn an_entry_that_cannot_be_opened_is_left_out_and_the_rest_is_shared() {
 
     let pass = a.pass(NOW + 2);
     assert_eq!((pass.captured.written, pass.captured.tombstoned, pass.unreadable), (1, 0, 1));
-    let line = crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, NOW + 2).unwrap();
+    let line = crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, false, NOW + 2).unwrap();
     assert_eq!((line.state.as_str(), line.behind), ("unreadable", 1));
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     b.pass(NOW + 3);
@@ -548,7 +548,7 @@ fn two_passes_in_a_row_that_do_not_finish_are_not_in_sync() {
     a.store.conn().lock().unwrap().execute_batch("CREATE TRIGGER no_log BEFORE INSERT ON db_sync_log BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
     change_value(&a, "entry-1", "changed", NOW + 1);
     let run = || sync_pass::run(&a.store, &identity(&a), &seal::test_key(), &Known(&[]), NOW + 1, true, None);
-    let state = || crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, NOW + 1).map(|l| l.state);
+    let state = || crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, false, NOW + 1).map(|l| l.state);
     assert!(run().is_err());
     assert_ne!(state().as_deref(), Some("stalled"), "one alone may pass");
     assert!(run().is_err());
@@ -1495,4 +1495,24 @@ fn refusing_a_machine_where_the_list_is_full_says_why_it_cannot_be_done() {
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &d.id, NOW + 11);
     assert!(refused.is_err_and(|e| e.to_string().contains("full")));
+}
+
+#[test]
+fn a_vault_with_no_key_for_its_change_waits_alone() {
+    use crate::backend::user_sync::keys::{KeyStore, SqlKeys};
+    let a = machine(1);
+    let work = shared_work_on_a(&a);
+    a.add_vault("home", "Home");
+    a.add_entry("entry-home", "Home key", "home");
+    let home = a.share("home", "maple-laptop");
+    a.pass(NOW);
+    SqlKeys(&a.store.conn().lock().unwrap()).forget(&work, 0);
+    change_value(&a, "entry-1", "changed", NOW + 1);
+    change_value(&a, "entry-home", "changed too", NOW + 1);
+
+    let pass = a.pass(NOW + 1);
+    assert_eq!(pass.captured.written, 1, "the other Vault goes on");
+    let state = |collection: &str| crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), collection, false, NOW + 1).map(|l| l.state);
+    assert_eq!(state(&work).as_deref(), Some("stalled"));
+    assert_ne!(state(&home).as_deref(), Some("stalled"));
 }

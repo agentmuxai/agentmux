@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::backend::user_sync::keys::{KeyStore, SqlKeys};
+use crate::backend::user_sync::members::Entry;
 
 #[test]
 fn an_answer_that_stops_short_of_what_is_held_here_is_not_taken() {
@@ -42,4 +43,53 @@ fn a_join_that_fails_after_its_keys_keeps_none() {
 
     assert!(b.step(false, |ctx| arrive(ctx, &a.id, "maple-laptop", &offer, entries, keys, sigs)).is_err());
     assert!(SqlKeys(&b.store.conn().lock().unwrap()).epochs(&collection).is_empty());
+}
+
+/// `b` was removed by `a`, asked to join again and was allowed: the collection, the Vault on `b`, and what `a` answers
+/// the ask with.
+fn allowed_again(a: &Machine, b: &Machine) -> (String, String, Vec<Entry>, Vec<(u32, String)>, Vec<String>) {
+    let collection = shared_work_on_a(a);
+    a.pass(NOW);
+    let on_b = b_joins(a, b, "maple-laptop").vault_id;
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(a), &seal::test_key(), WORK, &b.id, NOW + 5).unwrap();
+    tell_removed(&mut Mine(a), &mut Link { asker: a.id.clone(), host: b }, &collection);
+    sharing_rejoin::ask(&b.store, &identity(b), &on_b, NOW + 6).unwrap();
+    let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let join = JoinReq { collection: collection.clone(), subject };
+    assert_eq!(a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap(), Joined::Pending);
+    a.step(true, |ctx| ops::approve(ctx, &collection, &b.id)).unwrap();
+    let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap() else { panic!("allowed") };
+    (collection, on_b, entries, keys, sigs)
+}
+
+/// What the pane says of the Vault `on_b`: removed, asking, and the state of the sync line.
+fn pane(b: &Machine, on_b: &str) -> (bool, bool, Option<String>) {
+    let s = vaults::list_for(&b.store, Some(&b.id)).unwrap().into_iter().find(|v| v.id == on_b).unwrap().sharing.unwrap();
+    (s.removed, s.rejoining, s.sync.map(|l| l.state))
+}
+
+#[test]
+fn an_ask_is_over_when_a_members_round_has_let_the_machine_in() {
+    let (a, b) = (machine(1), machine(2));
+    let (collection, on_b, ..) = allowed_again(&a, &b);
+    round(&a, &b, &collection);
+
+    assert!(b.step(false, |ctx| sharing_rejoin::still_asking(ctx)).is_empty());
+    let (removed, rejoining, state) = pane(&b, &on_b);
+    assert!(!removed && !rejoining);
+    assert_ne!(state.as_deref(), Some("rejoin_short"));
+}
+
+#[test]
+fn an_answer_that_comes_after_a_members_round_ends_the_ask_and_is_not_called_short() {
+    let (a, b) = (machine(1), machine(2));
+    let (collection, on_b, entries, keys, sigs) = allowed_again(&a, &b);
+    round(&a, &b, &collection);
+
+    b.step(false, |ctx| sharing_rejoin::rejoined(ctx, &a.id, &collection, entries, keys, sigs)).unwrap();
+    assert!(!sharing_rejoin::is_asking(&b.store.conn().lock().unwrap(), &collection));
+    let (removed, rejoining, state) = pane(&b, &on_b);
+    assert!(!removed && !rejoining);
+    assert_ne!(state.as_deref(), Some("rejoin_short"));
 }
