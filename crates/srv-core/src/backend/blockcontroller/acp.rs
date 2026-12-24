@@ -354,19 +354,25 @@ pub(super) struct AnnouncedCommand {
 }
 
 impl AcpInner {
-    /// `message` waits in the queue (`pending_prompt`) behind what is already there.
-    fn queue(&mut self, message: String) {
+    /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
+    /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
+    /// the message is queued with, so the process or a model choice cannot change between the two.
+    fn queue(&mut self, message: String) -> Result<(), String> {
+        if is_compact_command(&message) {
+            return Err(SESSION_NOT_OPEN.to_string());
+        }
         self.pending_prompt = Some(self.joined_with_queue(message));
+        Ok(())
     }
 
     /// Queue `message` and answer true while a local→hosted model choice is held: nothing is sent until the person
     /// picks (#49491).
-    fn hold_for_model_choice(&mut self, message: &str) -> bool {
+    fn hold_for_model_choice(&mut self, message: &str) -> Result<bool, String> {
         if self.pending_model_choice.is_none() {
-            return false;
+            return Ok(false);
         }
-        self.queue(message.to_string());
-        true
+        self.queue(message.to_string())?;
+        Ok(true)
     }
 
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
@@ -676,16 +682,10 @@ impl AcpController {
                 return Ok(SendOutcome::Sent);
             }
 
-            // A command is never queued, for the next start or behind a model choice: what waits is joined, and the
-            // person's `/compact` carries no mark.
-            if is_compact_command(&message) && (!self.is_running() || self.inner.lock().unwrap().pending_model_choice.is_some()) {
-                return Err(SESSION_NOT_OPEN.to_string());
-            }
-
             if !self.is_running() {
                 // Process not running — stash as pending so start() picks it up.
                 let mut inner = self.inner.lock().unwrap();
-                inner.queue(message);
+                inner.queue(message)?;
                 return Err("ACP process not running — message queued for next start()".to_string());
             }
 
@@ -696,7 +696,7 @@ impl AcpController {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
-                        if inner.hold_for_model_choice(&message) {
+                        if inner.hold_for_model_choice(&message)? {
                             return Ok(SendOutcome::Deferred);
                         }
                         // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
@@ -707,7 +707,7 @@ impl AcpController {
                                 if is_compact_command(&message) {
                                     return Err(TURN_RUNNING.to_string());
                                 }
-                                inner.queue(message);
+                                inner.queue(message)?;
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
@@ -745,7 +745,7 @@ impl AcpController {
                         if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
                             return Err(error);
                         }
-                        inner.queue(message);
+                        inner.queue(message)?;
                         return Ok(SendOutcome::Deferred);
                     }
                 }

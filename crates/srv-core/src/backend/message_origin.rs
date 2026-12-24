@@ -335,21 +335,35 @@ impl MessageOrigin {
 pub enum HarnessCommands {
     /// Claude Code, persistent or per turn: [`is_cli_command`].
     Claude,
-    /// ACP and Muse: what `acp::is_compact_command` accepts, which their controllers send alone.
+    /// Muse, and an ACP harness whose `compact` takes input: what `acp::is_compact_command` accepts, sent alone.
     Compact,
-    /// Codex: exactly `/compact`; with words after it, it is an ordinary message.
+    /// Codex, and an ACP harness whose `compact` takes none: exactly `/compact`. With words after it, it is an ordinary
+    /// message.
     BareCompact,
     /// None of the person's.
     NoCommands,
 }
 
 impl HarnessCommands {
-    /// For a pane's controller type and its harness (`agentProvider`, which only a per-turn controller needs).
+    /// For a pane's controller and its harness. An ACP harness has only the `compact` it announced.
+    pub fn for_controller(ctrl: &dyn crate::backend::blockcontroller::Controller, provider: &str) -> Self {
+        match ctrl.as_any().downcast_ref::<crate::backend::blockcontroller::acp::AcpController>() {
+            Some(acp) => match acp.compaction_request() {
+                Ok(true) => Self::Compact,
+                Ok(false) => Self::BareCompact,
+                Err(_) => Self::NoCommands,
+            },
+            None => Self::of(ctrl.controller_type(), provider),
+        }
+    }
+
+    /// For a controller type and its harness (`agentProvider`, which only a per-turn controller needs). ACP is not
+    /// here: what it runs depends on what the harness announced ([`Self::for_controller`]).
     pub fn of(controller_type: &str, provider: &str) -> Self {
-        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
+        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
         match (controller_type, provider) {
             (BLOCK_CONTROLLER_PERSISTENT, _) | (BLOCK_CONTROLLER_SUBPROCESS, "claude") => Self::Claude,
-            (BLOCK_CONTROLLER_ACP | BLOCK_CONTROLLER_MSP, _) => Self::Compact,
+            (BLOCK_CONTROLLER_MSP, _) => Self::Compact,
             (BLOCK_CONTROLLER_SUBPROCESS, "codex") => Self::BareCompact,
             _ => Self::NoCommands,
         }
@@ -595,7 +609,7 @@ mod tests {
             ("subprocess", "codex", BareCompact),
             ("subprocess", "gemini", NoCommands),
             ("app-server", "codex", NoCommands),
-            ("acp", "copilot", Compact),
+            ("acp", "copilot", NoCommands),
             ("msp", "muse", Compact),
             ("cmd", "claude", NoCommands),
         ] {

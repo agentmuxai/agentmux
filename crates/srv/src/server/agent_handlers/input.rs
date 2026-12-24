@@ -235,7 +235,7 @@ pub async fn run_agent_turn_joining(
     let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
     let harness = crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "");
-    let commands = crate::backend::message_origin::HarnessCommands::of(ctrl.controller_type(), &harness);
+    let commands = crate::backend::message_origin::HarnessCommands::for_controller(ctrl.as_ref(), &harness);
     let message = marked_and_noted(&from, message, commands, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach(&block_id, &message);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };

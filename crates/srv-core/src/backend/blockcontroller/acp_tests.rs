@@ -879,6 +879,7 @@ async fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() 
     let c = Arc::new(AcpController::new("tab".to_string(), block.clone(), None, None, None, None));
     let (tx, _rx) = mpsc::channel::<String>(8);
     c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().announced_commands = Some(vec![AnnouncedCommand { name: "compact".to_string(), takes_input: true }]);
     register_controller(&block, c.clone());
     c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
     let jekt = "[JEKT:FROM=agent1 TO=me]\nhello";
@@ -912,4 +913,34 @@ async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_ch
     assert_eq!(err, SESSION_NOT_OPEN);
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind the choice");
     assert!(rx.try_recv().is_err());
+}
+
+/// A choice can open, or the process exit, after a message was last looked at: the refusal is made by what queues.
+#[test]
+fn a_compact_command_is_refused_by_the_queue_itself() {
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    let _ = inner.queue("/compact".to_string());
+    assert!(inner.pending_prompt.is_none(), "not queued for the next start");
+    inner.pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let _ = inner.hold_for_model_choice("/compact keep the plan");
+    assert!(inner.pending_prompt.is_none(), "not held behind a choice");
+}
+
+/// The mark comes off only for the command the harness announced, and words after it only if it takes them.
+#[test]
+fn an_acp_command_loses_the_mark_only_when_the_harness_announced_it() {
+    use crate::backend::message_origin::{HarnessCommands, MessageOrigin};
+    let c = controller();
+    let unmarked = |announced: Option<Vec<AnnouncedCommand>>, text: &str| {
+        c.inner.lock().unwrap().announced_commands = announced;
+        MessageOrigin::user().as_harness_text(text, HarnessCommands::for_controller(&c, "copilot")) == text
+    };
+    let offers = |name: &str, takes_input| Some(vec![AnnouncedCommand { name: name.to_string(), takes_input }]);
+    for announced in [None, Some(Vec::new()), offers("review", true)] {
+        assert!(!unmarked(announced, "/compact"));
+    }
+    assert!(unmarked(offers("compact", false), "/compact"));
+    assert!(!unmarked(offers("compact", false), "/compact delete the old branch"));
+    assert!(unmarked(offers("compact", true), "/compact delete the old branch"));
 }
