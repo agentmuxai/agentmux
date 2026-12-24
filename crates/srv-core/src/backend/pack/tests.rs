@@ -14,7 +14,7 @@ use crate::backend::widget::signature::{fingerprint, test_keys, SignatureState};
 
 const RUNNING: &str = "0.60.94";
 /// The content hash of the good pack, as its signer (the widget SDK's code) computed it.
-const GOOD_HASH: &str = "74f53426dd34eb274c80c60d08175c102e975f3d8a30dd21c4757a029cf1b172";
+const GOOD_HASH: &str = "ea95fecfa253b00b9c782d61224947ed4e60894916e335037354f519268729fb";
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/pack")
@@ -104,10 +104,10 @@ fn every_vector_is_taken_or_refused_as_it_says() {
 #[test]
 fn the_good_pack_reports_what_it_holds_and_who_signed_it() {
     let (report, files) = check_folder(&testdata().join("good"), &Pins::new(), RUNNING).unwrap();
-    assert_eq!((report.id.as_str(), report.version.as_str(), report.files), ("acme.hq", "1.1.0", files.len()));
+    assert_eq!((report.id.as_str(), report.version.as_str(), report.files), ("acme.desk", "1.1.0", files.len()));
     assert_eq!(report.hash, GOOD_HASH, "the signer and this reader hash the same bytes");
     assert_eq!(report.widgets.len(), 1);
-    assert_eq!((report.widgets[0].id.as_str(), report.widgets[0].permissions.clone()), ("acme.hq", vec!["storage".to_string()]));
+    assert_eq!((report.widgets[0].id.as_str(), report.widgets[0].permissions.clone()), ("acme.desk", vec!["storage".to_string()]));
     assert_eq!(report.skills, [PackSkill { name: "triage".to_string(), description: "Sort what came in.".to_string() }]);
     assert_eq!(report.plan, Some(PackPlan { name: "Small desk".to_string(), seats: vec!["writer".to_string()] }));
     assert_eq!(report.other_files, ["skills/triage/count.sh"]);

@@ -1,12 +1,12 @@
 # A made-up pack that passes every rule.
 manifestVersion: 1
-id: acme.hq
+id: acme.desk
 version: 1.1.0
-name: Acme HQ
+name: Acme Desk
 summary: A made-up pack, kept as an example of one that passes.
 minAgentMux: "0.60.0"
 widgets:
-  - widgets/acme.hq
+  - widgets/acme.desk
 skills:
   - skills/triage
 factory: factory.json

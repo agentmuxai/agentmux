@@ -109,7 +109,7 @@ mod tests {
     fn a_pack_that_passes_is_said_whole() {
         let (report, _) = pack::check_folder(&good(), &Pins::new(), env!("CARGO_PKG_VERSION")).unwrap();
         let said = describe(&report);
-        for line in ["acme.hq 1.1.0: Acme HQ", "widget acme.hq 1.0.0: asks for storage", "skill triage: Sort what came in.", "skills/triage/count.sh"] {
+        for line in ["acme.desk 1.1.0: Acme Desk", "widget acme.desk 1.0.0: asks for storage", "skill triage: Sort what came in.", "skills/triage/count.sh"] {
             assert!(said.contains(line), "{line}: {said}");
         }
         assert!(said.contains("signed by "), "{said}");

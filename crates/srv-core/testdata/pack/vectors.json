@@ -13,9 +13,9 @@
       "name": "a widget with the pack's own id",
       "refusal": null,
       "files": {
-        "pack.yaml": "manifestVersion: 1\nid: acme.hq\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/acme.hq\n",
-        "widgets/acme.hq/widget.json": "{\n  \"manifestVersion\": 1,\n  \"id\": \"acme.hq\",\n  \"name\": \"Panel\",\n  \"version\": \"1.0.0\",\n  \"contributes\": {\n    \"panes\": [\n      {\n        \"name\": \"main\",\n        \"label\": \"Panel\"\n      }\n    ]\n  }\n}\n",
-        "widgets/acme.hq/index.html": "<!doctype html>\n<p>Panel</p>\n"
+        "pack.yaml": "manifestVersion: 1\nid: acme.desk\nversion: 1.0.0\nname: Kit\nsummary: A made-up pack.\nwidgets:\n  - widgets/acme.desk\n",
+        "widgets/acme.desk/widget.json": "{\n  \"manifestVersion\": 1,\n  \"id\": \"acme.desk\",\n  \"name\": \"Panel\",\n  \"version\": \"1.0.0\",\n  \"contributes\": {\n    \"panes\": [\n      {\n        \"name\": \"main\",\n        \"label\": \"Panel\"\n      }\n    ]\n  }\n}\n",
+        "widgets/acme.desk/index.html": "<!doctype html>\n<p>Panel</p>\n"
       }
     },
     {
