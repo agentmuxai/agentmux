@@ -331,6 +331,27 @@ describe("on a host without multiWindow", () => {
     });
 });
 
+// With "Keep running" on, closing the last window leaves AgentMux running, so the item that closes this window
+// must not say "Exit".
+describe("the menu's last item", () => {
+    afterEach(() => {
+        h.settings.read = () => ({});
+        cleanup();
+    });
+    const last = () => h.menu.items[h.menu.items.length - 1];
+
+    it("is Exit", () => {
+        render(() => <LogoMenu />);
+        expect(last().label).toBe("Exit");
+    });
+
+    it("says Close Window when AgentMux keeps running after its windows close", () => {
+        h.settings.read = () => ({ "app:runinbackground": true });
+        render(() => <LogoMenu />);
+        expect(last().label).toBe("Close Window");
+    });
+});
+
 // SPEC_WORKSPACES_2026_10_23.md §3.2: ☰ → Workspaces replaces Layouts, in
 // its place after Opacity.
 describe("Workspaces entry", () => {

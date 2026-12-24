@@ -124,6 +124,24 @@ fn row_to_op(r: &rusqlite::Row) -> rusqlite::Result<StageOp> {
 }
 
 impl Store {
+    /// The hold on the stage a task currently sits in, as `(stage, reason)`: the stage is derived by the same
+    /// SQL as [`hold_exclusion_sql`], so a refusal names the hold that actually kept a claim from taking it.
+    pub fn work_hold_of(&self, work_id: &str) -> Result<Option<(String, String)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT hop.stage, hop.held_reason
+               FROM db_work_queue q
+               JOIN db_work_cards hc ON hc.work_id = q.id
+               JOIN db_factory_stage_ops hop
+                 ON hop.board = hc.board_id AND hop.held_reason <> ''
+                AND hop.stage = {stage}
+              WHERE q.id = ?1
+              LIMIT 1",
+            stage = stage_id_sql("q"),
+        );
+        Ok(conn.query_row(&sql, params![work_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
     /// The seat and limits the factory's plan gives a stage: none for a board with no factory.
     fn factory_stage_planned(&self, board: &str, stage: &str) -> Result<StageRules, StoreError> {
         let Some(record) = self.factory_record_get(board)? else { return Ok(StageRules::default()) };

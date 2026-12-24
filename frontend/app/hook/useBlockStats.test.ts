@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+// @vitest-environment jsdom
+
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,6 +18,7 @@ vi.mock("@/app/store/mps", () => ({
 vi.mock("@/app/store/mps-events", () => ({ WpsEvent: { BlockStats: "blockstats" } }));
 
 import { useBlockStats } from "./useBlockStats";
+import { saveReloadMemory } from "@/app/util/reload-memory";
 
 const send = (i: number, values: Record<string, number>) => subs[i].handler({ values });
 
@@ -72,5 +75,24 @@ describe("useBlockStats", () => {
             expect(again()).toBeNull();
             dispose();
         });
+    });
+
+    it("starts from the figures the window showed just before it reloaded, until the next sample", () => {
+        subs.length = 0;
+        sessionStorage.clear();
+        createRoot((dispose) => {
+            useBlockStats("kept");
+            send(0, { cpu: 7, mem: 64, pids: 2 });
+            saveReloadMemory();
+            dispose();
+        });
+        createRoot((dispose) => {
+            const after = useBlockStats("kept");
+            expect(after()).toEqual({ cpu: 7, mem: 64, peak: 64, pids: 2 });
+            send(1, { cpu: 9, mem: 65, pids: 2 });
+            expect(after()?.cpu).toBe(9);
+            dispose();
+        });
+        sessionStorage.clear();
     });
 });

@@ -40,6 +40,10 @@ vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: (id: string) => () => blocks[id.replace(/^block:/, "")] },
 }));
 
+import { deriveBuiltin } from "@/app/backdrop/builtins";
+import type { ResolvedBackdrop } from "@/app/backdrop/meta";
+import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
+import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { AgentChip, agentStateWords, agentTone, KanbanCard, UntrackedCard } from "./kanban-card";
 import type { KanbanAgent, KanbanAgentState, KanbanCardFields, KanbanTask } from "./kanban-types";
@@ -169,6 +173,19 @@ describe("agent state words and tones", () => {
 });
 
 describe("KanbanCard: the card", () => {
+    it("moves its agent's edge to read on the pane's backdrop", () => {
+        colorOf.mockReturnValue("#fde047");
+        const derived = deriveBuiltin("yellow", "light")!;
+        const claimed = task(5, "claimed", { claimed_by: "Naki-2" });
+        const { container } = render(() => (
+            <PaneBackdropContext.Provider value={() => ({ id: "yellow", derived }) as unknown as ResolvedBackdrop}>
+                <KanbanCard task={claimed} now={NOW} agents={[]} onOpen={() => {}} />
+            </PaneBackdropContext.Provider>
+        ));
+        const edge = container.querySelector<HTMLElement>(".kanban-card")!.style.getPropertyValue("--kanban-agent-color");
+        for (const layer of Object.values(derived.surfaces)) expect(contrastRatio(edge, layer)).toBeGreaterThanOrEqual(4.5);
+    });
+
     it("is a button named for its task, with its number and title", () => {
         const { card } = mount(task(5, "open"));
         expect(card.getAttribute("role")).toBe("button");

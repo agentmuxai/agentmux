@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { runPageScript, stopPageScripts } from "./run_page_script.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NOTICE = readFileSync(join(here, "signin_notice.js"), "utf8");
@@ -19,6 +20,7 @@ beforeAll(() => {
     };
 });
 afterEach(() => {
+    stopPageScripts();
     document.body.innerHTML = "";
 });
 
@@ -35,7 +37,7 @@ function click(html) {
         get: (target, key) => (key in extra ? extra[key] : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
         set: (target, key, value) => ((extra[key] = value), true),
     });
-    new Function("window", NOTICE)(win);
+    runPageScript(NOTICE, win);
     const e = { isTrusted: true, target: document.getElementById("go"), preventDefault: () => {}, stopImmediatePropagation: () => {} };
     for (const fn of handlers.click || []) fn(e);
     return reports.filter((r) => ["change", "signup", "signin"].includes(r.kind)).map((r) => r.kind);
