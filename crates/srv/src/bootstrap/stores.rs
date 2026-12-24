@@ -150,6 +150,8 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     tracing::info!(withheld_keys, "withhold: the stored agent keys are registered");
     let (work_store, cron_store) = open_work_store(&identity_store, shared_store.clone(), &db_dir);
     backend::work_store_handle::attach(work_store.clone());
+    // Uses of learned skills are counted beside the skills themselves.
+    backend::learned_skills::usage::attach_store(identity_store.clone());
     // Which folders a container agent can write is read from the panes here: named before anything asks.
     backend::fs_ops::container_folders::install(&mstore);
     // #3603: memory resolution finds the account an agent is linked to (the

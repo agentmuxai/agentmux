@@ -437,6 +437,8 @@ fn append_lines_run(
             crate::backend::audit_activity::note_records(block_id, zone, &records, at);
             // What its calls used, against the task it held (the per-task token ledger).
             crate::backend::token_ledger::note_records(zone, &records);
+            // Which learned skills it used, for when an unused one goes stale.
+            crate::backend::learned_skills::usage::note_records(zone, &records);
         } else {
             // A prompt srv delivered: its origin is the cause of the call that answers it.
             crate::backend::token_ledger::note_prompt(zone, &records);

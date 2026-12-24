@@ -410,6 +410,9 @@ impl Store {
         // bundle-referenced skills still appear in the final list, they
         // just never trigger the "discard legacy" path on their own.
         self.managed_union_bundle_refs(catalog, agent_id, &mut visible_skills);
+        // An archived learned skill leaves every index, whoever is bound to it.
+        let archived = catalog.learned_skill_archived_ids().unwrap_or_default();
+        visible_skills.retain(|skill| !archived.contains(&skill.id));
         if has_own_skill_refs {
             crate::backend::agent_config::skills_to_agent_skills(&visible_skills, agent_id)
         } else {

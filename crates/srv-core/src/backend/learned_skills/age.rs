@@ -27,7 +27,7 @@ pub fn state_at(record: &Record, use_measured: bool, now_ms: i64, ages: Ages) ->
     if matches!(record.state, State::Pinned | State::Archived) {
         return record.state;
     }
-    let since = record.last_used_ms.unwrap_or(record.created_ms);
+    let since = record.last_used_ms.unwrap_or(record.created_ms).max(record.restored_ms.unwrap_or(0));
     let idle_days = (now_ms - since) / DAY_MS;
     if use_measured && idle_days >= ages.archive_days {
         State::Archived
@@ -64,6 +64,11 @@ mod tests {
     fn a_skill_never_used_ages_from_when_it_was_written() {
         let new = Record { created_ms: NOW - 40 * DAY_MS, ..Record::default() };
         assert_eq!(at(&new, true), State::Stale);
+    }
+
+    #[test]
+    fn a_restored_skill_ages_from_when_it_was_brought_back() {
+        assert_eq!(at(&Record { restored_ms: Some(NOW - DAY_MS), ..used(400) }, true), State::Active);
     }
 
     #[test]
