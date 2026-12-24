@@ -209,6 +209,27 @@ async fn each_step_leaves_an_audit_row_naming_who_did_it() {
     assert_eq!(rows.len(), 3, "{rows:?}");
 }
 
+/// Its facts leave the request when it ends, and the audit row of the step that ended it still names the dialog and the answer.
+#[tokio::test]
+async fn the_audit_row_of_a_step_that_ends_a_request_still_has_the_dialog_the_answer_and_the_level() {
+    let f = fixture();
+    let (asker, boss) = (f.agent("asker"), f.agent("boss"));
+    f.make_super(&boss.0);
+    for (action, who) in [("deny", &boss), ("cancel", &asker)] {
+        let prompt = format!("Allow {action} {}?", f.tag);
+        let facts: BTreeMap<String, String> = [("agent", "asker"), ("app", "Installer"), ("window", "Setup"), ("prompt", prompt.as_str()), ("answer", "Yes"), ("level", "low"), ("reason", "to go on")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let id = requests::registry().request(&asker.0, &asker.1, "os_prompt_answer", &facts, "", now_ms()).unwrap().id;
+        f.call(who, action, json!({ "id": id })).await.unwrap();
+        let rows: Vec<_> = f.state.reactive_handler.get_audit_log(1000).into_iter().filter(|e| e.request_id == id).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!((rows[0].prompt.as_deref(), rows[0].answer.as_deref(), rows[0].level.as_deref()), (Some(prompt.as_str()), Some("Yes"), Some("low")), "{action}");
+        assert!(requests::registry().get(&id).unwrap().facts.is_empty(), "{action}");
+    }
+}
+
 #[tokio::test]
 async fn an_unknown_request_is_not_found() {
     let f = fixture();

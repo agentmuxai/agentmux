@@ -96,6 +96,8 @@ pub(super) fn read_status(phase: Phase, answer: &RemoteOpResult, version: &str) 
         "cancelled" => Step::End(Ended::Cancelled),
         "expired" => Step::End(Ended::Expired),
         "failed" => Step::End(Ended::Failed),
+        // It restarted with the upgrade under way and can't say how that went: its version can.
+        "unknown" => Step::CheckVersion,
         "done" => {
             let restart = &r["restart"];
             let this_release = restart["version"].as_str() == Some(version);

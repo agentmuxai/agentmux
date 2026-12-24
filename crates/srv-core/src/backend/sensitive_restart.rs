@@ -67,9 +67,10 @@ pub fn start(store: Arc<Store>) {
     tell_all();
 }
 
-/// A request ended while AgentMux runs, because its row is not what AgentMux wrote. Called with nothing known about the locks
-/// the caller holds, so the work is done in a task of its own.
-pub(crate) fn ended_unreadable(request: &Request) {
+/// A request ended while AgentMux runs, and not by an answer: its row is not what AgentMux wrote, or the last run left it open
+/// and it could not be ended at the start. Called with nothing known about the locks the caller holds, so the work is done in a
+/// task of its own.
+pub(crate) fn ended_late(request: &Request) {
     if !STARTED.load(Ordering::SeqCst) {
         return;
     }

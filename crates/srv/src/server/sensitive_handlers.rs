@@ -84,17 +84,23 @@ fn facts_of(body: &Value) -> Result<BTreeMap<String, String>, String> {
 /// Do `action` for the agent, and leave an audit row for the steps of a request: the row names the
 /// agent that did it, a refused approval or denial included.
 async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value) -> Result<Value, String> {
+    let answers = matches!(action, "approve" | "deny" | "cancel");
+    // Read first: a request that ends here no longer has its facts afterwards, and the audit row names some of them.
+    let before = if answers { requests::registry().get(&text(body, "id")) } else { None };
     let result = act_inner(state, uid, slug, action, body).await;
-    if matches!(action, "approve" | "deny" | "cancel") {
-        audit_result(state, slug, action, &text(body, "id"), &result);
+    if answers {
+        audit_result(state, slug, action, &text(body, "id"), before, &result);
     }
     result
 }
 
 /// An audit row for what `slug` did to the request `id`. A step refused before any request
-/// existed has nothing to attach a row to.
-fn audit_result(state: &AppState, slug: &str, action: &str, id: &str, result: &Result<Value, String>) {
-    let Some(request) = requests::registry().get(id) else { return };
+/// existed has nothing to attach a row to. `before` is the request as it was before the step.
+fn audit_result(state: &AppState, slug: &str, action: &str, id: &str, before: Option<requests::Request>, result: &Result<Value, String>) {
+    let Some(mut request) = requests::registry().get(id) else { return };
+    if let (true, Some(before)) = (request.facts.is_empty(), before) {
+        request.facts = before.facts;
+    }
     let outcome = match result {
         Ok(v) if action == "request" && v["joined"] == true => "joined".to_string(),
         Ok(_) => serde_json::to_value(request.status).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
@@ -121,7 +127,7 @@ pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, o
         ask_the_super_agent(state, &request, evidence)
     };
     let result = Ok(json!({ "id": filed.id, "joined": filed.joined, "status": request.status, "summary": request.summary, "review": review }));
-    audit_result(state, slug, "request", &filed.id, &result);
+    audit_result(state, slug, "request", &filed.id, None, &result);
     result
 }
 

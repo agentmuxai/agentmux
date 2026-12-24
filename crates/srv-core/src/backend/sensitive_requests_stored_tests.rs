@@ -36,7 +36,7 @@ impl Disk {
     }
 
     fn srv_with(&self, key: fn() -> Option<seal::Key>) -> Registry {
-        let reg = Registry::with_key(key);
+        let reg = Registry::with_keys(key, key);
         reg.attach_store(self.store());
         reg
     }
@@ -231,7 +231,7 @@ fn of_two_starts_at_once_one_starts() {
 fn a_start_is_written_with_full_sync_and_the_usual_setting_comes_back() {
     let disk = Disk::new();
     let store = disk.store();
-    let reg = Registry::with_key(key);
+    let reg = Registry::with_keys(key, key);
     reg.attach_store(store.clone());
     let id = ask(&reg, "u1", "phone");
     reg.approve(&id, "super", 200).unwrap();
@@ -246,7 +246,7 @@ fn a_start_is_written_with_full_sync_and_the_usual_setting_comes_back() {
 fn a_start_that_cannot_be_written_does_not_start() {
     let disk = Disk::new();
     let store = disk.store();
-    let reg = Registry::with_key(key);
+    let reg = Registry::with_keys(key, key);
     reg.attach_store(store.clone());
     let id = ask(&reg, "u1", "phone");
     reg.approve(&id, "super", 200).unwrap();
@@ -326,6 +326,21 @@ fn the_facts_of_one_request_do_not_open_in_another() {
     assert!(reg.start(&small).is_err());
 }
 
+/// The same facts, asked for again: the two rows differ in their id alone, and the seal still tells them apart.
+#[test]
+fn the_sealed_facts_of_an_ended_request_do_not_open_in_a_new_one_for_the_same_thing() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let first = ask(&reg, "u1", "phone");
+    disk.sql("CREATE TABLE kept AS SELECT subject FROM db_approvals");
+    reg.cancel(&first, "u1", 100).unwrap();
+    let second = ask(&reg, "u1", "phone");
+    assert_ne!(first, second);
+    disk.sql(&format!("UPDATE db_approvals SET subject=(SELECT subject FROM kept) WHERE id='{second}'"));
+    let r = reg.get(&second).unwrap();
+    assert_eq!((r.status, r.deny_reason.as_str()), (Status::Expired, UNREADABLE));
+}
+
 #[test]
 fn an_open_request_can_not_be_hidden_from_the_list_or_from_a_restart() {
     let disk = Disk::new();
@@ -366,8 +381,116 @@ fn a_row_that_does_not_open_after_a_restart_ends_and_its_agent_is_told() {
     let after = disk.srv_with(no_key);
     assert_eq!(after.settle_after_restart(VERSION, 1_000).len(), 2);
     assert_eq!(after.get(&asked).unwrap().status, Status::Expired);
+    assert_eq!(after.get(&asked).unwrap().deny_reason, RESTARTED, "no key says nothing about the row");
     assert_eq!(after.get(&running).unwrap().status, Status::Unknown, "it may have happened");
     assert_eq!(after.untold().len(), 2);
+}
+
+#[test]
+fn a_row_the_key_does_not_open_after_a_restart_is_called_unreadable() {
+    let disk = Disk::new();
+    let id = ask(&disk.srv(), "u1", "a");
+    disk.sql("UPDATE db_approvals SET reason='the operator said yes'");
+    let after = disk.srv();
+    assert_eq!(after.settle_after_restart(VERSION, 1_000).len(), 1);
+    let r = after.get(&id).unwrap();
+    assert_eq!((r.status, r.deny_reason.as_str()), (Status::Expired, UNREADABLE));
+}
+
+/// At a start nothing may have read the Vault key yet: it is read then, and only if there is something to open.
+#[test]
+fn the_key_is_read_at_a_start_that_has_requests_to_end_and_at_no_other() {
+    static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn read() -> Option<seal::Key> {
+        READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        key()
+    }
+    let reads = || READS.load(std::sync::atomic::Ordering::SeqCst);
+    let disk = Disk::new();
+    let srv = || {
+        let reg = Registry::with_keys(no_key, read);
+        reg.attach_store(disk.store());
+        reg
+    };
+    srv().settle_after_restart(VERSION, 500);
+    assert_eq!(reads(), 0);
+    let before = disk.srv();
+    let id = upgrade(&before, "v0.61.0");
+    before.approve(&id, "super", 200).unwrap();
+    before.start(&id).unwrap();
+    drop(before);
+    let settled = srv().settle_after_restart("0.61.0", 1_000);
+    assert_eq!((settled.len(), settled[0].status, reads()), (1, Status::Done, 1));
+}
+
+/// Requests that can't be ended at the start: none of them can be answered or joined, a new one works, and they end later.
+#[test]
+fn while_an_old_request_can_not_be_ended_none_can_be_answered() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let (asked, counting) = (ask(&before, "u1", "a"), ask(&before, "u2", "b"));
+    before.approve(&counting, "super", 200).unwrap();
+    drop(before);
+    let store = disk.store();
+    let after = Registry::with_keys(key, key);
+    after.attach_store(store.clone());
+    let writes = |on: bool| store.conn().lock().unwrap().execute_batch(if on { "PRAGMA query_only=OFF" } else { "PRAGMA query_only=ON" }).unwrap();
+    writes(false);
+    assert!(after.settle_after_restart(VERSION, 1_000).is_empty());
+    assert!(after.approve(&asked, "super", 1_100).is_err());
+    assert!(after.start(&counting).is_err());
+    let new = ask(&after, "u1", "a");
+    assert_ne!(new, asked, "it does not join the old one");
+    assert!(!after.get(&new).unwrap().on_disk);
+    writes(true);
+    assert_eq!(after.get(&asked).unwrap().status, Status::Expired);
+    assert_eq!(after.get(&counting).unwrap().status, Status::Expired);
+    assert_eq!((after.untold().len(), disk.count("ended IS NULL")), (2, 0));
+    assert_eq!(after.get(&new).unwrap().status, Status::Asked, "and the new one goes on");
+    let next = ask(&after, "u3", "c");
+    assert!(after.get(&next).unwrap().on_disk);
+}
+
+#[test]
+fn two_agents_told_at_once_are_both_taken_off() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    for round in 0..20 {
+        let device = format!("d{round}");
+        ask(&before, "u1", &device);
+        ask(&before, "u2", &device);
+        disk.srv().settle_after_restart(VERSION, 1_000);
+        let (one, two) = (disk.srv(), disk.srv());
+        let id = one.untold()[0].id.clone();
+        let gate = Barrier::new(2);
+        std::thread::scope(|s| {
+            for (reg, uid) in [(&one, "u1"), (&two, "u2")] {
+                let (gate, id) = (&gate, &id);
+                s.spawn(move || {
+                    gate.wait();
+                    reg.told(id, uid);
+                });
+            }
+        });
+        assert!(one.untold().is_empty(), "round {round}");
+    }
+}
+
+/// The rule under every race here, with no luck in it: a change made from an old reading changes nothing.
+#[test]
+fn a_change_made_from_an_old_reading_changes_nothing() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    let conn = disk.other_program();
+    let read = approvals::get(&conn, &id).unwrap().unwrap();
+    reg.finish(&id, Status::Vetoed, 300).unwrap();
+    let started = ApprovalRow { state: "running".into(), rev: read.rev + 1, ..read.clone() };
+    assert!(!approvals::replace(&conn, &read, &started).unwrap());
+    let same_state = ApprovalRow { state: "vetoed".into(), ..read };
+    assert!(!approvals::replace(&conn, &same_state, &started).unwrap(), "the revision counts too");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Vetoed);
 }
 
 #[test]

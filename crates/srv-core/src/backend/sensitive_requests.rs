@@ -158,14 +158,33 @@ pub struct Registry {
     disk: OnceLock<Arc<Store>>,
     /// The Vault key, if this process has it already. It never asks the keychain.
     key: fn() -> Option<seal::Key>,
+    /// The same at a start, when there are requests to end: read from where it is stored, if that can't wait on a person.
+    key_at_start: fn() -> Option<seal::Key>,
+    /// The version to settle by, while requests the last run left open could not all be ended. Until they are, the database
+    /// is left alone, so none of them can be answered or joined.
+    unsettled: Mutex<Option<String>>,
     /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
     filing: Mutex<()>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
-        Self::with_key(seal::cached)
+        Self::with_keys(seal::cached, stored_key)
     }
+}
+
+/// The stored Vault key, where a start may read it (`storage::may_run_boot_pass`).
+fn stored_key() -> Option<seal::Key> {
+    if let Some(key) = seal::cached() {
+        return Some(key);
+    }
+    if !crate::backend::storage::may_run_boot_pass() {
+        return None;
+    }
+    seal::stored_key().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "sensitive requests: the Vault key could not be read at start");
+        None
+    })
 }
 
 static GLOBAL: LazyLock<Registry> = LazyLock::new(Registry::default);
@@ -180,10 +199,10 @@ impl Registry {
         Self::default()
     }
 
-    fn with_key(key: fn() -> Option<seal::Key>) -> Self {
+    fn with_keys(key: fn() -> Option<seal::Key>, key_at_start: fn() -> Option<seal::Key>) -> Self {
         let memory = Connection::open_in_memory().expect("an in-memory database");
         memory.execute_batch(approvals::SCHEMA).expect("the approvals table");
-        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, filing: Mutex::new(()) }
+        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, key_at_start, unsettled: Mutex::new(None), filing: Mutex::new(()) }
     }
 
     /// Keep requests in `store` (`objects.db`) from now on. Until this is called they live in memory.
@@ -191,8 +210,9 @@ impl Registry {
         let _ = self.disk.set(store);
     }
 
+    /// Where requests are kept now: the database once there is one, and nothing the last run left open is still in it.
     fn places(&self) -> Vec<Place> {
-        if self.disk.get().is_some() {
+        if self.disk.get().is_some() && self.settled() {
             vec![Place::Disk, Place::Memory]
         } else {
             vec![Place::Memory]
@@ -246,7 +266,7 @@ impl Registry {
             Some(facts) if status.is_some() => request_of(place, row, facts),
             _ => {
                 let ended = self.end_unreadable(place, row, Status::Expired, UNREADABLE, agentmux_common::time::now_ms());
-                crate::backend::sensitive_restart::ended_unreadable(&ended);
+                crate::backend::sensitive_restart::ended_late(&ended);
                 ended
             }
         }
@@ -254,18 +274,10 @@ impl Registry {
 
     /// What an open row asks for, if the row is exactly what was written.
     fn facts_of(&self, place: Place, row: &ApprovalRow) -> Option<BTreeMap<String, String>> {
-        let kept = row.subject.as_deref()?;
-        let plain = match place {
-            Place::Memory => kept.to_vec(),
-            Place::Disk => {
-                let key = (self.key)()?;
-                seal::open_bytes(&key, &context(row), kept)?.to_vec()
-            }
-        };
-        if row.op_version != OP_VERSION || digest(&row.op, &plain, &row.card) != row.digest {
-            return None;
+        match place {
+            Place::Memory => facts_in(row, row.subject.as_deref()?),
+            Place::Disk => opened(&(self.key)()?, row),
         }
-        serde_json::from_slice(&plain).ok()
     }
 
     /// End a request whose row doesn't open. The agents told are the ones the row names: all they hear is that it ended.
@@ -313,7 +325,7 @@ impl Registry {
 
     /// Write a new request: on disk if it can be sealed and written there, else in memory.
     fn insert(&self, mut row: ApprovalRow, plain: &str) -> Result<(), String> {
-        if self.disk.get().is_some() {
+        if self.places().contains(&Place::Disk) {
             let written = match self.subject(Place::Disk, &row, plain) {
                 Ok(sealed) => {
                     row.subject = Some(sealed);
@@ -563,20 +575,55 @@ impl Registry {
     /// Those stay answerable for a while. One that had ended before, and an upgrade that this start completed, is not
     /// answered for any more: another machine that asked for an upgrade takes that as "it restarted" and then reads the
     /// version (`remote_ops::upgrade_watch`).
+    ///
+    /// If one can't be ended (the database is busy or can't be written), this is tried again before the database is next used.
     pub fn settle_after_restart(&self, running_version: &str, now_ms: i64) -> Vec<Request> {
-        self.prune(now_ms, now_ms);
         if self.disk.get().is_none() {
             return Vec::new();
         }
-        let rows = self.with(Place::Disk, approvals::open).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "sensitive requests: the stored requests could not be read at start");
-            Vec::new()
-        });
+        let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
+        let (settled, all) = self.end_left_open(running_version, now_ms);
+        *unsettled = (!all).then(|| running_version.to_string());
+        settled
+    }
+
+    /// Whether nothing the last run left open is still open. What could not be ended at the start is tried again here.
+    fn settled(&self) -> bool {
+        let mut unsettled = self.unsettled.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(version) = unsettled.clone() else { return true };
+        let (ended, all) = self.end_left_open(&version, agentmux_common::time::now_ms());
+        if all {
+            *unsettled = None;
+        }
+        drop(unsettled);
+        ended.iter().for_each(crate::backend::sensitive_restart::ended_late);
+        all
+    }
+
+    /// End what is open in the database: the requests that ended, and whether none is left. It uses the database directly,
+    /// never through `places`, which waits for this.
+    fn end_left_open(&self, running_version: &str, now_ms: i64) -> (Vec<Request>, bool) {
+        if let Err(e) = self.with(Place::Disk, |c| approvals::prune(c, now_ms, now_ms - KEEP_ROW_MS)) {
+            tracing::warn!(error = %e, "sensitive requests: old ones could not be cleared at start");
+        }
+        let rows = match self.with(Place::Disk, approvals::open) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(error = %e, "sensitive requests: the stored requests could not be read at start");
+                return (Vec::new(), false);
+            }
+        };
+        if rows.is_empty() {
+            return (Vec::new(), true);
+        }
+        let key = (self.key_at_start)();
         let mut settled = Vec::new();
         for row in rows {
             let was_running = status_of(&row.state) == Some(Status::Running);
-            let Some(facts) = self.facts_of(Place::Disk, &row) else {
-                let (outcome, why) = if was_running { (Status::Unknown, CUT_OFF) } else { (Status::Expired, UNREADABLE) };
+            let Some(facts) = key.as_ref().and_then(|k| opened(k, &row)) else {
+                // With no key to open it, nothing is known to be wrong with the row: it ends as any other.
+                let undecided = if key.is_some() { UNREADABLE } else { RESTARTED };
+                let (outcome, why) = if was_running { (Status::Unknown, CUT_OFF) } else { (Status::Expired, undecided) };
                 settled.push(self.end_unreadable(Place::Disk, &row, outcome, why, now_ms));
                 continue;
             };
@@ -601,7 +648,9 @@ impl Registry {
                 Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: the end of one left open could not be written"),
             }
         }
-        settled
+        let Ok(left) = self.with(Place::Disk, approvals::open) else { return (Vec::new(), false) };
+        settled.retain(|r| left.iter().all(|l| l.id != r.id));
+        (settled, left.is_empty())
     }
 
     /// The ended requests whose agents still have to be told.
@@ -618,11 +667,18 @@ impl Registry {
 
     /// The agent `uid` was told how the request `id` ended.
     pub fn told(&self, id: &str, uid: &str) {
-        for (place, row) in self.rows(approvals::untold).into_iter().filter(|(_, r)| r.id == id) {
+        for _ in 0..TRIES {
+            let Some((place, row)) = self.rows(approvals::untold).into_iter().find(|(_, r)| r.id == id) else { return };
             let mut uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
             uids.retain(|u| u != uid);
-            if let Err(e) = self.with(place, |c| approvals::set_to_tell(c, id, &row.to_tell, &to_json(&uids))) {
-                tracing::warn!(id, error = %e, "sensitive request: that its agent was told could not be written");
+            match self.with(place, |c| approvals::set_to_tell(c, id, &row.to_tell, &to_json(&uids))) {
+                Ok(true) => return,
+                // Another agent of the same request was told just now: read who is left again.
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(id, error = %e, "sensitive request: that its agent was told could not be written");
+                    return;
+                }
             }
         }
     }
@@ -635,6 +691,19 @@ impl Registry {
             }
         }
     }
+}
+
+/// What a sealed row asks for, if `key` opens it and it is exactly what was written.
+fn opened(key: &seal::Key, row: &ApprovalRow) -> Option<BTreeMap<String, String>> {
+    facts_in(row, &seal::open_bytes(key, &context(row), row.subject.as_deref()?)?)
+}
+
+/// The facts in `plain`, if they are the ones `row` was filed with.
+fn facts_in(row: &ApprovalRow, plain: &[u8]) -> Option<BTreeMap<String, String>> {
+    if row.op_version != OP_VERSION || digest(&row.op, plain, &row.card) != row.digest {
+        return None;
+    }
+    serde_json::from_slice(plain).ok()
 }
 
 impl Request {
