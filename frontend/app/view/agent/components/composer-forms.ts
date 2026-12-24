@@ -23,6 +23,9 @@
  */
 import { API_MARK } from "../failure/key-accounts";
 
+/** The agent's role tag. It is not in `COMPACT_ORDER`: it never shrinks another slot (`chooseForms`). */
+export const SEAT_KEY = "seat";
+
 
 /** The NATIVE / CONTAINER tag's key: drawn inside Shell, with a short form of its own. */
 export const LABEL_KEY = "label";
@@ -161,6 +164,26 @@ function keptWords(
  * which freed room for a form that the wider one, collapsing only the slot, did not have.
  */
 export function chooseForms(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): { keys: Set<string>; budget: number | undefined } {
+    if (!((full[SEAT_KEY] ?? 0) > 0)) return chooseRest(order, full, compact, rowCount, ranked);
+    // The seat is fitted into what the others leave: they take the forms they would have without it, and it drops
+    // its area only where that saves a row. With no room beside them it has a row of its own.
+    const forms = chooseRest(order, { ...full, [SEAT_KEY]: 0 }, compact, rowCount, ranked);
+    const widths = { ...full };
+    for (const k of forms.keys) widths[k] = compact[k] ?? full[k];
+    if (ranked && forms.budget !== undefined) widths[ranked.key] = ranked.middle[forms.budget]!;
+    const narrow = compact[SEAT_KEY];
+    if (narrow !== undefined && rowCount({ ...widths, [SEAT_KEY]: narrow }) < rowCount(widths)) forms.keys.add(SEAT_KEY);
+    return forms;
+}
+
+/** `chooseForms` for every slot but the seat. */
+function chooseRest(
     order: readonly string[],
     full: Record<string, number>,
     compact: Record<string, number>,
