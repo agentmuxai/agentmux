@@ -16,6 +16,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import {
     MODE_DESCRIPTIONS,
     MODE_LABELS,
+    readInitiativeSummary,
     readSupervisorState,
     supervisorChipDetail,
     supervisorEnabled,
@@ -44,7 +45,8 @@ type Meta = Record<string, unknown> | undefined;
 export function supervisorMenuItems(
     current: SupervisorMode | null,
     pick: (mode: SupervisorMode) => void,
-    enabled = true
+    enabled = true,
+    initiatives?: () => void
 ): ContextMenuItem[] {
     return [
         ...SUPERVISOR_MODES.map((mode) => ({
@@ -55,6 +57,7 @@ export function supervisorMenuItems(
             click: () => pick(mode),
         })),
         { type: "separator" as const },
+        ...(initiatives ? [{ label: t("swarm.initiatives.menu"), icon: "bullseye", click: initiatives }] : []),
         { label: SUPERVISOR_SETTINGS_LABEL, icon: "gear", click: () => void openSettingsAt("supervisor") },
     ];
 }
@@ -98,10 +101,26 @@ export function SupervisorChip(props: {
     meta: Meta;
     live: boolean;
     onSet: (mode: SupervisorMode) => Promise<string | null>;
+    /** Opens the agent's initiatives in its card; with none the menu has no entry for them. */
+    onInitiatives?: () => void;
 }): JSX.Element {
     const mode = createMemo(() => supervisorModeInForce(props.meta));
     const state = createMemo(() => readSupervisorState(props.meta));
     const detail = createMemo(() => supervisorChipDetail(state(), mode(), props.live));
+    const aims = createMemo(() => readInitiativeSummary(props.meta));
+    // How many initiatives the agent keeps to, or that one has slipped and the reminder is unanswered.
+    const aimsWords = () => {
+        const a = aims();
+        if (!a) return "";
+        if (a.slipped) return t("swarm.initiatives.chipSlipped");
+        return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
+    };
+    const aimsTitle = () => {
+        const a = aims();
+        if (!a || !on()) return "";
+        const paused = a.paused ? `\n${t("swarm.initiatives.looksPaused", { why: a.paused })}` : "";
+        return `\n${t("swarm.initiatives.title")}: ${aimsWords()}${paused}`;
+    };
     const [error, setError] = createSignal<string | null>(null);
     // The pane keeps the account's id alone; its name is read here, from the accounts the app holds.
     const [accounts, setAccounts] = createSignal(loadAccounts());
@@ -126,7 +145,8 @@ export function SupervisorChip(props: {
                     setError(null);
                     void props.onSet(next).then(setError);
                 },
-                on()
+                on(),
+                props.onInitiatives
             ),
             e,
             { header: supervisorMenuHeader(on()) }
@@ -146,9 +166,10 @@ export function SupervisorChip(props: {
                     detail() === "paused" && "swarm-supervisor-chip--paused",
                     detail() === "stuck" && "swarm-supervisor-chip--stuck",
                     detail() === "not judged" && "swarm-supervisor-chip--not-judged",
+                    aims()?.slipped && on() && "swarm-supervisor-chip--slipped",
                     !!error() && "swarm-supervisor-chip--error"
                 )}
-                title={error() ?? supervisorChipTitle(mode(), state(), on(), accountName())}
+                title={error() ?? supervisorChipTitle(mode(), state(), on(), accountName()) + aimsTitle()}
                 aria-label={on() ? t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode()] }) : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
                 onClick={open}
                 onContextMenu={open}
@@ -158,6 +179,9 @@ export function SupervisorChip(props: {
                 </Show>
                 <Show when={detail() && on()}>
                     <span class="swarm-supervisor-detail">{detail()}</span>
+                </Show>
+                <Show when={aims() && on()}>
+                    <span class="swarm-supervisor-aims">{aimsWords()}</span>
                 </Show>
             </Button>
         </Show>

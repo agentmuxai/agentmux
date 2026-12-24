@@ -857,11 +857,11 @@ pub(crate) const NOTIFY_TOOL: &str = r#"{
 /// (docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 6).
 pub(crate) const SUPERVISOR_TOOL: &str = r#"{
   "name": "Supervisor",
-  "description": "Read and set the Supervisor, which judges an agent's finished turns and continues it on its own (Steady: when it stops short or checks in; Drive: it pushes on). Every call takes an action. status: the agent's mode, who set it (self, lead or person), its run, its last decisions, a mute, its limits, and the fleet's caps; for yourself, or for an agent you lead (agent). set_mode: off, steady or drive, for yourself or an agent you lead; what your lead or the person set can't be changed by a lower rank (SET_BY_HIGHER), and a lead can't override the person. decisions: the durable decision log, newest first (limit up to 200, since_ms). mute: no judging or nudging for minutes (1 to 240; 0 lifts it), for yourself or an agent you lead. limits: its lead only; continuations, minutes (how long a run may last) and daily (judge calls a day), each lower than the fleet's; 0 clears one, clear: true clears all. health: over the last 24 hours, for each agent you lead, the turns judged continue, waiting, done, needs_user or blocked and the turns it could not judge (no_verdict), with the share of no_verdict (a normal day stays under 5%). The Supervisor never approves a prompt waiting for the person. The fleet's default mode and budgets are the person's settings. Everything you do here is recorded as you.",
+  "description": "Read and set the Supervisor, which judges an agent's finished turns and continues it on its own (Steady: when it stops short or checks in; Drive: it pushes on). Every call takes an action. status: the agent's mode, who set it (self, lead or person), its run, its last decisions, a mute, its limits, and the fleet's caps; for yourself, or for an agent you lead (agent). set_mode: off, steady or drive, for yourself or an agent you lead; what your lead or the person set can't be changed by a lower rank (SET_BY_HIGHER), and a lead can't override the person. decisions: the durable decision log, newest first (limit up to 200, since_ms). mute: no judging or nudging for minutes (1 to 240; 0 lifts it), for yourself or an agent you lead. limits: its lead only; continuations, minutes (how long a run may last) and daily (judge calls a day), each lower than the fleet's; 0 clears one, clear: true clears all. health: over the last 24 hours, for each agent you lead, the turns judged continue, waiting, done, needs_user or blocked and the turns it could not judge (no_verdict), with the share of no_verdict (a normal day stays under 5%). initiatives: an agent's lasting aims, which the Supervisor reminds it of when one has slipped, for yourself or an agent you lead. initiative_add: name (up to 60 characters), aim (what should stay true and why, up to 300), signs (how one can tell, optional) and until_ms (optional); at most 3 active. initiative_set: id, and any of name, aim, signs, until_ms or state (active, paused, ended); what a higher rank set can't be changed by a lower one. The Supervisor never approves a prompt waiting for the person. The fleet's default mode and budgets are the person's settings. Everything you do here is recorded as you.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action":        { "type": "string", "enum": ["status", "set_mode", "decisions", "mute", "limits", "health"], "description": "What to do" },
+      "action":        { "type": "string", "enum": ["status", "set_mode", "decisions", "mute", "limits", "health", "initiatives", "initiative_add", "initiative_set"], "description": "What to do" },
       "agent":         { "type": "string", "description": "An agent you lead, by id or slug (default yourself)" },
       "mode":          { "type": "string", "enum": ["off", "steady", "drive"], "description": "set_mode: the mode" },
       "minutes":       { "type": "integer", "description": "mute: how long, 1 to 240 (0 lifts it). limits: the longest a run may last (0 clears)" },
@@ -870,7 +870,13 @@ pub(crate) const SUPERVISOR_TOOL: &str = r#"{
       "since_ms":      { "type": "integer", "description": "decisions: only those at or after this time (unix ms)" },
       "continuations": { "type": "integer", "description": "limits: continuations in a row, 1 to 100 (0 clears)" },
       "daily":         { "type": "integer", "description": "limits: judge calls about it in a day (0 clears)" },
-      "clear":         { "type": "boolean", "description": "limits: clear all of its own limits" }
+      "clear":         { "type": "boolean", "description": "limits: clear all of its own limits" },
+      "id":            { "type": "string", "description": "initiative_set: the initiative's id, from initiatives" },
+      "name":          { "type": "string", "description": "initiative_add, initiative_set: how it is shown" },
+      "aim":           { "type": "string", "description": "initiative_add, initiative_set: what should stay true, and why" },
+      "signs":         { "type": "string", "description": "initiative_add, initiative_set: how one can tell it is on course" },
+      "until_ms":      { "type": "integer", "description": "initiative_add, initiative_set: when it ends by itself (unix ms; 0 never)" },
+      "state":         { "type": "string", "enum": ["active", "paused", "ended"], "description": "initiative_set: pause, resume or end it" }
     },
     "required": ["action"]
   }

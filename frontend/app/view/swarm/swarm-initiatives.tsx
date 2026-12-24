@@ -1,0 +1,223 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * An agent's initiatives, in its Fleet card: the lasting aims the Supervisor reminds it of when one has slipped. The
+ * panel lists them with who set each and what the last look found, and adds, changes, pauses, resumes and ends them.
+ * docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I5.
+ */
+
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { Button, CloseButton, ConfirmPanel, Field, TextArea, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { SupervisorInitiative } from "@/types/rpc/SupervisorInitiative";
+import type { SupervisorInitiatives } from "@/types/rpc/SupervisorInitiatives";
+
+const ACTIVE_MAX = 3;
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const day = (ms: number) => new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" });
+
+/** Who added it, as the person reads it. */
+export function initiativeSetBy(i: SupervisorInitiative): string {
+    const date = day(i.set_at_ms);
+    if (i.set_by === "person") return t("swarm.initiatives.setByYou", { date });
+    if (i.set_by === "lead") return t("swarm.initiatives.setByLead", { name: i.set_by_name, date });
+    return t("swarm.initiatives.setBySelf", { date });
+}
+
+/** Where it stands: paused, reminders stopped, or what the last look found. */
+export function initiativeStanding(i: SupervisorInitiative): string {
+    if (i.state === "paused") return t("swarm.initiatives.paused");
+    if (i.reminders_paused) return t("swarm.initiatives.remindersStopped");
+    if (!i.finding) return t("swarm.initiatives.notLooked");
+    if (i.finding === "on_course") return t("swarm.initiatives.onCourse", { time: clock(i.finding_at_ms) });
+    if (i.finding === "unknown") return t("swarm.initiatives.unknown", { time: clock(i.finding_at_ms) });
+    if (i.reminded_at_ms > 0 && i.reminded_at_ms >= i.finding_at_ms) return t("swarm.initiatives.reminded", { time: clock(i.reminded_at_ms) });
+    return t("swarm.initiatives.slipped", { time: clock(i.finding_at_ms) });
+}
+
+/** A date field's value for a time, in the person's zone, and the end of that day for a value. */
+const dateValue = (ms: number) => {
+    if (!ms) return "";
+    const d = new Date(ms);
+    const two = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
+const endOfDay = (value: string) => (value ? new Date(`${value}T23:59:59`).getTime() : 0);
+
+type Words = { name: string; aim: string; signs: string; until: string };
+
+function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => Promise<void>; onCancel: () => void }): JSX.Element {
+    const [name, setName] = createSignal(props.from?.name ?? "");
+    const [aim, setAim] = createSignal(props.from?.aim ?? "");
+    const [signs, setSigns] = createSignal(props.from?.signs ?? "");
+    const [until, setUntil] = createSignal(dateValue(props.from?.until_ms ?? 0));
+    const [busy, setBusy] = createSignal(false);
+    const ready = () => name().trim() !== "" && aim().trim() !== "";
+    const save = async (e: Event) => {
+        e.preventDefault();
+        if (!ready() || busy()) return;
+        setBusy(true);
+        try {
+            await props.onSave({ name: name(), aim: aim(), signs: signs(), until: until() });
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <form class="swarm-initiative-editor" onSubmit={(e) => void save(e)}>
+            <Field layout="compact" label={t("swarm.initiatives.name")}>
+                <TextInput autofocus maxLength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </Field>
+            <Field layout="compact" label={t("swarm.initiatives.aim")} description={t("swarm.initiatives.aimHelp")}>
+                <TextArea rows={2} maxLength={300} value={aim()} onInput={(e) => setAim(e.currentTarget.value)} />
+            </Field>
+            <Field layout="compact" label={t("swarm.initiatives.signs")} description={t("swarm.initiatives.signsHelp")}>
+                <TextArea rows={2} maxLength={300} value={signs()} onInput={(e) => setSigns(e.currentTarget.value)} />
+            </Field>
+            <Field layout="compact" label={t("swarm.initiatives.until")}>
+                <TextInput type="date" value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
+            </Field>
+            <div class="swarm-initiative-actions">
+                <Button density="compact" onClick={() => props.onCancel()}>
+                    {t("swarm.initiatives.cancel")}
+                </Button>
+                <Button density="compact" tone="accent" type="submit" busy={busy()} disabled={!ready()}>
+                    {t("swarm.initiatives.save")}
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export function InitiativesPanel(props: {
+    blockId: string;
+    meta: Record<string, unknown> | undefined;
+    onClose: () => void;
+}): JSX.Element {
+    const [list, setList] = createSignal<SupervisorInitiatives | null>(null);
+    const [error, setError] = createSignal<string | null>(null);
+    /** The initiative being edited, "new" for one being added, null for neither. */
+    const [editing, setEditing] = createSignal<string | null>(null);
+    const [ending, setEnding] = createSignal<string | null>(null);
+
+    const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    const load = async () => {
+        try {
+            setList(await RpcApi.SupervisorInitiativesCommand(TabRpcClient, { block_id: props.blockId }));
+            setError(null);
+        } catch (e) {
+            setError(words(e));
+        }
+    };
+    // srv writes a summary to the pane when a look or a change moves something: the list is read again then.
+    createEffect(on(() => `${props.blockId} ${JSON.stringify(props.meta?.["supervisor:aims"] ?? null)}`, () => void load()));
+
+    /** Send a change; whether it was taken. */
+    const send = async (change: Omit<Parameters<typeof RpcApi.SupervisorSaveInitiativeCommand>[1], "block_id">) => {
+        try {
+            setList(await RpcApi.SupervisorSaveInitiativeCommand(TabRpcClient, { block_id: props.blockId, ...change }));
+            setError(null);
+            return true;
+        } catch (e) {
+            setError(words(e));
+            return false;
+        }
+    };
+    const save = async (id: string | undefined, w: Words) => {
+        const taken = await send({ id, name: w.name, aim: w.aim, signs: w.signs, until_ms: endOfDay(w.until) });
+        if (taken) setEditing(null);
+    };
+
+    const items = () => list()?.initiatives ?? [];
+    const full = () => items().filter((i) => i.state === "active").length >= ACTIVE_MAX;
+
+    return (
+        <div
+            class="swarm-initiatives"
+            role="group"
+            aria-label={t("swarm.initiatives.title")}
+            onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                if (editing()) setEditing(null);
+                else props.onClose();
+            }}
+        >
+            <div class="swarm-initiatives-head">
+                <span class="swarm-initiatives-title">{t("swarm.initiatives.title")}</span>
+                <CloseButton size="sm" onClick={() => props.onClose()} />
+            </div>
+            <Show when={error()}>
+                {(why) => (
+                    <div class="swarm-initiatives-error" role="alert">
+                        {why()}
+                    </div>
+                )}
+            </Show>
+            <Show when={list()?.paused}>
+                {(why) => <div class="swarm-initiatives-note">{t("swarm.initiatives.looksPaused", { why: why() })}</div>}
+            </Show>
+            <Show when={list() && items().length === 0 && editing() !== "new"}>
+                <div class="swarm-initiatives-note">{t("swarm.initiatives.none")}</div>
+            </Show>
+            <For each={items()}>
+                {(i) => (
+                    <Show when={editing() !== i.id} fallback={<Editor from={i} onSave={(w) => save(i.id, w)} onCancel={() => setEditing(null)} />}>
+                        <div class="swarm-initiative" data-state={i.state} title={i.finding_why || i.aim}>
+                            <span class="swarm-initiative-name">{i.name}</span>
+                            <span class="swarm-initiative-by">{initiativeSetBy(i)}</span>
+                            <span class="swarm-initiative-standing" data-finding={i.finding}>
+                                {initiativeStanding(i)}
+                            </span>
+                            <span class="swarm-initiative-buttons">
+                                <Button density="compact" onClick={() => void send({ id: i.id, state: i.state === "paused" ? "active" : "paused" })}>
+                                    {t(i.state === "paused" ? "swarm.initiatives.resume" : "swarm.initiatives.pause")}
+                                </Button>
+                                <Button density="compact" onClick={() => setEditing(i.id)}>
+                                    {t("swarm.initiatives.edit")}
+                                </Button>
+                                <Button density="compact" onClick={() => setEnding(i.id)}>
+                                    {t("swarm.initiatives.end")}
+                                </Button>
+                            </span>
+                        </div>
+                        <Show when={ending() === i.id}>
+                            <ConfirmPanel
+                                title={t("swarm.initiatives.endTitle", { name: i.name })}
+                                confirmLabel={t("swarm.initiatives.endConfirm")}
+                                cancelLabel={t("swarm.initiatives.cancel")}
+                                destructive
+                                onConfirm={async () => {
+                                    if (await send({ id: i.id, state: "ended" })) setEnding(null);
+                                }}
+                                onCancel={() => setEnding(null)}
+                            >
+                                {t("swarm.initiatives.endBody")}
+                            </ConfirmPanel>
+                        </Show>
+                    </Show>
+                )}
+            </For>
+            <Show
+                when={editing() === "new"}
+                fallback={
+                    <Button
+                        density="compact"
+                        icon="plus"
+                        disabled={full()}
+                        title={full() ? t("swarm.initiatives.full") : undefined}
+                        onClick={() => setEditing("new")}
+                    >
+                        {t("swarm.initiatives.add")}
+                    </Button>
+                }
+            >
+                <Editor onSave={(w) => save(undefined, w)} onCancel={() => setEditing(null)} />
+            </Show>
+        </div>
+    );
+}

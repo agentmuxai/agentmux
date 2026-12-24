@@ -44,7 +44,7 @@ pub enum InitiativeState {
 
 /// What a look found about one initiative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[ts(export, export_to = "../../../frontend/types/rpc/", rename = "InitiativeFinding")]
 #[serde(rename_all = "snake_case")]
 pub enum Finding {
     OnCourse,
@@ -173,10 +173,72 @@ impl Initiative {
     }
 }
 
+/// One initiative as the app and the Supervisor tool show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SupervisorInitiative {
+    pub id: String,
+    pub name: String,
+    pub aim: String,
+    pub signs: String,
+    #[ts(type = "number")]
+    pub until_ms: u64,
+    pub state: InitiativeState,
+    pub set_by: String,
+    pub set_by_name: String,
+    #[ts(type = "number")]
+    pub set_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub finding: Option<Finding>,
+    pub finding_why: String,
+    #[ts(type = "number")]
+    pub finding_at_ms: u64,
+    #[ts(type = "number")]
+    pub reminded_at_ms: u64,
+    pub reminders_paused: bool,
+}
+
+/// An agent's initiatives that have not ended, and why it is not being looked at (empty when it is).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SupervisorInitiatives {
+    pub initiatives: Vec<SupervisorInitiative>,
+    pub paused: String,
+}
+
+impl From<Initiative> for SupervisorInitiative {
+    fn from(i: Initiative) -> Self {
+        let reminders_paused = i.reminders_paused();
+        SupervisorInitiative {
+            id: i.id,
+            name: i.name,
+            aim: i.aim,
+            signs: i.signs,
+            until_ms: i.until_ms,
+            state: i.state,
+            set_by: i.set_by.rank.name().to_string(),
+            set_by_name: i.set_by.by,
+            set_at_ms: i.set_by.at_ms,
+            finding: i.finding,
+            finding_why: i.finding_why,
+            finding_at_ms: i.finding_at_ms,
+            reminded_at_ms: i.reminded_at_ms,
+            reminders_paused,
+        }
+    }
+}
+
+/// What is shown of an agent's initiatives at `now_ms`.
+pub fn view(store: &Store, agent_id: &str, now_ms: u64) -> SupervisorInitiatives {
+    let shown = list(store, agent_id).into_iter().filter(|i| i.state != InitiativeState::Ended && (i.until_ms == 0 || i.until_ms > now_ms));
+    SupervisorInitiatives { initiatives: shown.map(SupervisorInitiative::from).collect(), paused: clock(store, agent_id).paused }
+}
+
 /// The line per active initiative that follows a compaction, or `None` when there is none.
 pub fn standing_lines(initiatives: &[Initiative], now_ms: u64) -> Option<String> {
     let lines: Vec<String> = initiatives.iter().filter(|i| i.live(now_ms)).map(|i| format!("- {} ({}): {}", i.name, i.set_by_words(), i.aim)).collect();
-    (!lines.is_empty()).then(|| format!("Your initiatives, the lasting aims you keep to:\n{}", lines.join("\n")))
+    (!lines.is_empty()).then(|| format!("The lasting aims you keep to:\n{}", lines.join("\n")))
 }
 
 /// The wait before the next idle look, doubling with each look since the agent last ran a turn.

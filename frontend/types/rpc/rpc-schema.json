@@ -9996,6 +9996,44 @@
     }
   },
   {
+    "command": "supervisor.initiatives",
+    "request": "agentmux_srv_core::backend::rpc_types::fleet::CommandSupervisorInitiativesData",
+    "requestName": "CommandSupervisorInitiativesData",
+    "requestTs": {
+      "imports": [
+        "CommandSupervisorInitiativesData"
+      ],
+      "name": "CommandSupervisorInitiativesData"
+    },
+    "response": "agentmux_srv_core::backend::supervisor::initiative::SupervisorInitiatives",
+    "responseName": "SupervisorInitiatives",
+    "responseTs": {
+      "imports": [
+        "SupervisorInitiatives"
+      ],
+      "name": "SupervisorInitiatives"
+    }
+  },
+  {
+    "command": "supervisor.save-initiative",
+    "request": "agentmux_srv_core::backend::rpc_types::fleet::CommandSupervisorSaveInitiativeData",
+    "requestName": "CommandSupervisorSaveInitiativeData",
+    "requestTs": {
+      "imports": [
+        "CommandSupervisorSaveInitiativeData"
+      ],
+      "name": "CommandSupervisorSaveInitiativeData"
+    },
+    "response": "agentmux_srv_core::backend::supervisor::initiative::SupervisorInitiatives",
+    "responseName": "SupervisorInitiatives",
+    "responseTs": {
+      "imports": [
+        "SupervisorInitiatives"
+      ],
+      "name": "SupervisorInitiatives"
+    }
+  },
+  {
     "command": "supervisor.set-mode",
     "request": "agentmux_srv_core::backend::rpc_types::fleet::CommandSupervisorSetModeData",
     "requestName": "CommandSupervisorSetModeData",

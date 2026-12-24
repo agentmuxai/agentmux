@@ -210,6 +210,17 @@ pub struct CronScheduler {
 }
 
 impl CronScheduler {
+    /// When a job of this computer's next wakes the agent `target_uid` after `now_ms` (unix ms); `None` when none will.
+    pub fn next_wake_ms(&self, target_uid: &str, now_ms: u64) -> Option<u64> {
+        let jobs = self.jobs_store.as_ref()?.cron_list_enabled().ok()?;
+        let after = i64::try_from(now_ms).ok()?;
+        jobs.iter()
+            .filter(|job| job.target_uid == target_uid)
+            .filter_map(|job| crate::backend::jobs::next_slot_after(job, after))
+            .filter_map(|at| u64::try_from(at).ok())
+            .min()
+    }
+
     pub fn new(
         jobs_store: Option<Arc<Store>>,
         http_client: reqwest::Client,

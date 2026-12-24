@@ -522,6 +522,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "skill.unbind",
     "skill.upsert",
     "subprocessspawn",
+    "supervisor.initiatives",
+    "supervisor.save-initiative",
     "supervisor.set-mode",
     "swarm.other-instances",
     "tmux.attach",

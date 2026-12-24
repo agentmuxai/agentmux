@@ -116,6 +116,8 @@ describe("the Supervisor section", () => {
             ["supervisor:stuck:minutes", 20, 0, 1440],
             ["supervisor:stuck:toolminutes", 60, 1, 1440],
             ["supervisor:stuck:overlong", 45, 1, 1440],
+            ["supervisor:initiatives:quiet", 60, 0, 1440],
+            ["supervisor:initiatives:busy", 180, 0, 1440],
         ]);
         expect(SUPERVISOR_NOTICES.map((n) => n.key)).toEqual([
             "supervisor:notify:needsyou",

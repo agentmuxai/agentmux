@@ -1140,6 +1140,93 @@
     opacity: 0.85;
 }
 
+.swarm-supervisor-aims {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+}
+
+.swarm-supervisor-chip--slipped .swarm-supervisor-aims {
+    color: var(--warning-color);
+    opacity: 1;
+}
+
+// An agent's initiatives, under its card's lines.
+.swarm-initiatives {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 4px 0 2px 24px;
+    padding: 6px 8px;
+    border-left: 2px solid var(--border-color);
+    cursor: default;
+
+    > .ui-button {
+        align-self: flex-start;
+    }
+}
+
+.swarm-initiatives-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+}
+
+.swarm-initiatives-note {
+    opacity: 0.7;
+}
+
+.swarm-initiatives-error {
+    color: var(--error-color);
+}
+
+// Wraps in a narrow pane: the name first, then who set it and where it stands, then the buttons.
+.swarm-initiative {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+
+    &[data-state="paused"] .swarm-initiative-name {
+        opacity: 0.6;
+    }
+}
+
+.swarm-initiative-name {
+    font-weight: 500;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.swarm-initiative-by,
+.swarm-initiative-standing {
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+.swarm-initiative-standing[data-finding="slipped"] {
+    color: var(--warning-color);
+    opacity: 1;
+}
+
+.swarm-initiative-buttons {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
+}
+
+.swarm-initiative-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.swarm-initiative-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
 .swarm-bucket--supervisor .swarm-bucket-label {
     color: var(--accent-color);
 }

@@ -305,17 +305,38 @@ pub fn with_state_after_compaction(mstore: &Store, block_id: &str, message: Stri
     if !(crate::ambient::digest::is_hidden_reinjection_text(&message) && message.contains(COMPACTION_CLAUSE)) {
         return message;
     }
-    match latest_state_for_block(mstore, block_id) {
+    let mut message = match latest_state_for_block(mstore, block_id) {
         Some(state) => append_state_to_reinjection(message, &state),
         None => message,
+    };
+    // The record of them is not in the conversation, so the compaction lost none: it is told what they are again.
+    if let Some(section) = initiatives_section(mstore, block_id) {
+        message = append_section_to_reinjection(message, &section);
     }
+    message
+}
+
+/// The agent's active initiatives, one line each, under their heading.
+fn initiatives_section(mstore: &Store, block_id: &str) -> Option<String> {
+    use crate::backend::supervisor::initiative;
+    let block = mstore.get::<Block>(block_id).ok().flatten()?;
+    let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    if agent_id.is_empty() {
+        return None;
+    }
+    let lines = initiative::standing_lines(&initiative::list(mstore, &agent_id), agentmux_common::time::now_ms_u64())?;
+    Some(format!("# Your initiatives\n{}\n", defuse_delimiters(&lines)))
 }
 
 /// The agent's running summary as the section a compaction delivery carries
 /// last — the `SessionStart` hook's (`memory_delivery`), formatted exactly as
 /// the hidden reinjection's. `None` when the agent has no summary yet.
 pub fn running_summary_section(mstore: &Store, block_id: &str) -> Option<String> {
-    latest_state_for_block(mstore, block_id).map(|state| summary_section(&state))
+    let summary = latest_state_for_block(mstore, block_id).map(|state| summary_section(&state));
+    match (summary, initiatives_section(mstore, block_id)) {
+        (Some(summary), Some(initiatives)) => Some(format!("{summary}\n{initiatives}")),
+        (summary, initiatives) => summary.or(initiatives),
+    }
 }
 
 fn latest_state_for_block(mstore: &Store, block_id: &str) -> Option<StateVersion> {
@@ -343,6 +364,11 @@ fn summary_section(state: &StateVersion) -> String {
 /// Inserts the summary as the reinjection's last section: before the
 /// catch-up block of a catch-up turn's message, so the instruction stays last.
 fn append_state_to_reinjection(message: String, state: &StateVersion) -> String {
+    append_section_to_reinjection(message, &summary_section(state))
+}
+
+/// `section` as one more section of the reinjection, before a catch-up block; a message with neither mark is left alone.
+fn append_section_to_reinjection(message: String, section: &str) -> String {
     const CLOSE: &str = "</system-reminder>";
     let catch_up = format!("\n{}", crate::backend::memory::delivery::CATCH_UP_SIGNATURE);
     let Some(at) = message.rfind(&catch_up).map(|i| i + 1).or_else(|| message.rfind(CLOSE)) else {
@@ -350,7 +376,7 @@ fn append_state_to_reinjection(message: String, state: &StateVersion) -> String 
     };
     let before = &message[..at];
     let separator = if before.ends_with('\n') { "" } else { "\n" };
-    format!("{before}{separator}{}{}", summary_section(state), &message[at..])
+    format!("{before}{separator}{section}{}", &message[at..])
 }
 
 /// Called when a turn ends successfully. Returns at once; any update runs in
