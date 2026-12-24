@@ -800,6 +800,36 @@ async fn a_mount_in_a_version_reached_through_two_pinned_calls_still_counts() {
 }
 
 #[tokio::test]
+async fn the_card_of_a_step_on_this_computer_also_says_what_else_reaches_outside() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "n.txt");
+    let mut changed = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    // Short paths, so that everything fits on the card whatever the temporary folder is called.
+    let (program, cwd) = if cfg!(windows) { ("C:\\t\\say.exe", "C:\\t") } else { ("/t/say", "/t") };
+    changed.graph.nodes[0].data["command"] = json!([program]);
+    changed.graph.nodes[0].data["cwd"] = json!(cwd);
+    let writes = |path: &str| node("m", json!({ "kind": "run", "command": ["ls"], "mounts": [{ "path": path, "to": "/work", "write": true }] }));
+    let more = [
+        writes("/elsewhere"),
+        node("p", json!({ "kind": "api", "method": "POST", "url": "https://example.com/hook" })),
+        node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "some-entry", "as": "bearer" } })),
+        node("c", json!({ "kind": "drone", "drone": "other" })),
+    ];
+    changed.graph.nodes.extend(more.into_iter().map(|n| serde_json::from_value(n).unwrap()));
+    let card = crate::server::drone_host_run::notice(&changed).unwrap().unwrap();
+    assert!(card.starts_with("outside AgentMux: this computer runs "), "{card}");
+    for said in ["m: writes /elsewhere", "p: POST https://example.com/hook", "Vault credential", "calls another drone"] {
+        assert!(card.contains(said), "{said}: {card}");
+    }
+    // What can't all be read can't be let run.
+    changed.graph.nodes.push(serde_json::from_value(writes(&"/long".repeat(100))).unwrap());
+    let err = crate::server::drone_host_run::notice(&changed).unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("too long to be shown"), "{err}");
+}
+
+#[tokio::test]
 async fn a_command_the_card_would_change_is_not_asked_for() {
     let me = korp("uid-host-card");
     let state = crate::server::tests::test_state();
