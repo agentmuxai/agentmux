@@ -115,6 +115,27 @@ fn a_gemini_echo_of_a_delivered_message_is_read_back_with_its_origin_and_nothing
 }
 
 #[test]
+fn a_gemini_echo_of_the_persons_message_is_stored_as_typed() {
+    let (fs, ms) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(Store::open_in_memory().unwrap()));
+    let broker = mps::Broker::new();
+    let blk = block("mark");
+    let marked = MessageOrigin::user().as_model_text("typed by the human").into_owned();
+    assert!(marked.starts_with("[USER:"), "{marked}");
+    expect(&blk, &marked, RecordOrigin::new(MessageOrigin::user()));
+    crate::backend::transcript::append::append_output_line(&broker, &blk, &echo(&marked), Some(&fs), None);
+
+    let mut line = read(&fs, &ms, &blk).remove(0);
+    assert_eq!(line["content"], "typed by the human");
+    assert!(line.get("message").is_none(), "no field the provider did not write: {line}");
+    assert_eq!(line["amx"]["origin"]["kind"], "user");
+    // Signed over the words as stored.
+    let mut lines = vec![line.to_string()];
+    crate::backend::transcript::origin_sig::vet_lines(&blk, &mut lines);
+    line = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(line["amx"]["verified"], true, "{line}");
+}
+
+#[test]
 fn an_agents_output_lines_are_stored_with_the_runtime_that_wrote_them_and_an_echo_keeps_its_origin() {
     use crate::backend::transcript::origin_sig::WriterRuntime;
     let (fs, ms) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(Store::open_in_memory().unwrap()));

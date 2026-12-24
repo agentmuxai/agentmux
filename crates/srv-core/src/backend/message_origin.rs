@@ -369,7 +369,9 @@ fn strip_user_mark_in_record(record: &mut serde_json::Value) {
         }
         return;
     }
-    let content = &mut record["message"]["content"];
+    // Gemini's echo of the prompt holds its words at the top, srv's own record under `message`.
+    let top = record.get("type").and_then(serde_json::Value::as_str) == Some("message");
+    let Some(content) = record.pointer_mut(if top { "/content" } else { "/message/content" }) else { return };
     let text = match content {
         serde_json::Value::String(s) => Some(s),
         serde_json::Value::Array(blocks) => blocks
