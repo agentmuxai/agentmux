@@ -106,6 +106,22 @@ fn an_idle_read_with_more_matches_than_its_limit_keeps_the_longest_untouched() {
 }
 
 #[test]
+fn an_idle_read_pages_from_the_last_task_seen() {
+    let (s, _d) = store();
+    // Three of them changed in the same millisecond.
+    for (id, at) in [("a", 1000), ("b", 1100), ("c", 1100), ("d", 1100), ("e", 1200)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let page = |after: Option<(i64, &str)>| -> Vec<String> {
+        let wanted = TaskMatch { updated_at_most: Some(2000), after, ..Default::default() };
+        s.work_board_match(&wanted, 0, 2, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    assert_eq!(page(None), ["a", "b"]);
+    assert_eq!(page(Some((1100, "b"))), ["c", "d"]);
+    assert_eq!(page(Some((1100, "d"))), ["e"]);
+}
+
+#[test]
 fn cards_get_increasing_numbers_and_older_tasks_get_one_when_listed() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("a", 1000)).unwrap();
