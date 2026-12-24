@@ -45,6 +45,7 @@
 pub mod cli_sign_in_files;
 pub mod effective_links;
 pub mod errors;
+pub mod gemini_sign_in;
 pub mod inject;
 pub mod oauth_probe;
 pub mod provider;

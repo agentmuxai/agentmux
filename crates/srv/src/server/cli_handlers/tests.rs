@@ -691,6 +691,24 @@ async fn checkcliauth_for_claude_looks_at_the_provider_dir_before_the_cli() {
     assert!(ran.exists(), "tokens present: the CLI validates them");
 }
 
+/// Gemini has no status command and takes `auth status` as a prompt, so the check never runs it.
+#[cfg(unix)]
+#[tokio::test]
+async fn checkcliauth_reads_geminis_sign_in_and_never_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let gemini = script(dir.path(), "gemini", &format!("touch {}", ran.display()));
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    std::fs::write(home.join(".gemini").join("oauth_creds.json"), "opaque").unwrap();
+    let check = serde_json::json!({
+        "cli_path": gemini, "auth_check_args": ["auth", "status"],
+        "auth_env": { "GEMINI_CLI_HOME": home.to_string_lossy() },
+    });
+    let r: CheckCliAuthResult = answer(&call(COMMAND_CHECK_CLI_AUTH, check).await);
+    assert!(r.authenticated && !ran.exists(), "signed in by its file, and not run");
+}
+
 /// `resolvecli` for a tool that is not in the provider registry and names no package:
 /// its own install dir, else the PATH; neither is a refusal that says how to install it.
 #[cfg(unix)]

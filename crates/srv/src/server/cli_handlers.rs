@@ -867,6 +867,10 @@ async fn run_auth_check(
             }
         }
     }
+    // Gemini CLI takes `auth status` as a prompt for the model: its sign-in is read, never asked.
+    if let Some(signed_in) = crate::identity::resolver::gemini_sign_in::signed_in(cli_path, auth_env) {
+        return Ok((signed_in, None, Some("credential file".to_string()), String::new()));
+    }
     // No check command must never read as signed in: a bare CLI with null
     // stdin often just exits 0 (pi-acp does).
     if auth_check_args.is_empty() {
