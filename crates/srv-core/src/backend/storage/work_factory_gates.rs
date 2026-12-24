@@ -114,6 +114,8 @@ pub struct GateMark {
     pub hash: String,
     /// The card's evidence hash now; empty for none.
     pub card_hash: String,
+    /// The drone and graph version whose run made the mark, as a gate's `by` names it; empty for an agent's.
+    pub drone: String,
 }
 
 /// What a mark is worth now.
@@ -156,6 +158,10 @@ pub fn effective(mark: &GateMark, rule: &GateRule, head_key: &str) -> Effect {
     if rule.resets_on == GateResets::NewEvidence && (mark.hash.is_empty() || mark.hash != mark.card_hash) {
         return Effect::Reset;
     }
+    // A drone's pass is that version's: it counts while the gate names it.
+    if !mark.drone.is_empty() && !rule.by.contains(&mark.drone) {
+        return Effect::Reset;
+    }
     if rule.who == GateWho::Person {
         let Some(quote_at) = mark.quote_at.filter(|_| !mark.quote_text.is_empty()) else { return Effect::PassedUnattested };
         if mark.at / 1000 - quote_at > rule.window_secs {
@@ -194,6 +200,8 @@ pub struct NewMark {
     pub quote_at: Option<i64>,
     /// The evidence hash the caller checked, or empty. It has to be the card's hash when the mark is written.
     pub hash: String,
+    /// The drone and graph version whose run makes the mark ([`GateMark::drone`]), or empty.
+    pub drone: String,
 }
 
 /// Where a person's quote first passed a gate.
@@ -246,13 +254,14 @@ fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
         quote_at: r.get("quote_at")?,
         hash: r.get("hash")?,
         card_hash: r.get("card_hash")?,
+        drone: r.get("drone")?,
     })
 }
 
-/// The marks, each with the hash it was given for and the hash its card has now. A hash kept for an earlier mark (an
-/// older build replaced it) does not join.
+/// The marks, each with the hash it was given for, the drone whose run made it and the hash its card has now. What
+/// was kept for an earlier mark (an older build replaced it) does not join.
 const MARKS: &str = "SELECT m.board, m.gate, m.work_id, m.state, m.by_agent, m.at, m.note, m.evidence, m.head_key, m.quote_person,
-       m.quote_text, m.quote_at, IFNULL(h.hash, '') AS hash, IFNULL(c.hash, '') AS card_hash
+       m.quote_text, m.quote_at, IFNULL(h.hash, '') AS hash, IFNULL(c.hash, '') AS card_hash, IFNULL(h.drone, '') AS drone
   FROM db_factory_gate_marks m
   LEFT JOIN db_factory_mark_hashes h ON h.board = m.board AND h.gate = m.gate AND h.work_id = m.work_id AND h.mark_at = m.at
   LEFT JOIN db_factory_evidence c ON c.work_id = m.work_id";
@@ -276,6 +285,7 @@ impl Store {
             quote_at: m.quote_at.filter(|_| !m.quote_text.trim().is_empty()),
             hash: m.hash.clone(),
             card_hash: String::new(),
+            drone: m.drone.clone(),
         };
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
@@ -295,7 +305,7 @@ impl Store {
                 mark.quote_person, mark.quote_text, mark.quote_at
             ],
         )?;
-        keep_mark_hash(&tx, &mark.board, &mark.gate, &mark.work_id, mark.at, &mark.hash)?;
+        keep_mark_hash(&tx, &mark)?;
         tx.execute(
             "INSERT INTO db_factory_gate_history (board, gate, work_id, event, by_agent, at, note, evidence, attested)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",

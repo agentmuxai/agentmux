@@ -516,6 +516,18 @@ fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
 }
 
 #[test]
+fn a_drones_pass_stops_counting_when_the_gate_names_another_version() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
+    let stored = s.factory_gate_marks(None, Some("parity")).unwrap().remove(0);
+    let mut rule = rules_of(&names_a_drone(&Board::default())).into_iter().find(|r| r.id == "parity").unwrap();
+    assert_eq!(effective(&stored, &rule, ""), Effect::Passed);
+    rule.by = vec![crate::backend::factory::plan::drone_name("d1", &"d".repeat(64))];
+    assert_eq!(effective(&stored, &rule, ""), Effect::Reset);
+}
+
+#[test]
 fn a_run_of_another_drone_or_another_version_marks_nothing() {
     let (s, _d) = store();
     add(&s, "t1");

@@ -293,6 +293,7 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
                 quote_text: String::new(),
                 quote_at: None,
                 hash: String::new(),
+                drone: String::new(),
             },
             now,
         )

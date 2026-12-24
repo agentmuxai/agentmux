@@ -334,6 +334,7 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         quote_text,
         quote_at,
         hash,
+        drone: String::new(),
     };
     // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
     if state == mark_state::PASSED {
@@ -431,6 +432,7 @@ pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run:
         note: text(body, "note"),
         head_key: head_key(&task),
         hash,
+        drone: name,
         ..NewMark::default()
     };
     record_mark(store, &new, &task, &board, &graph, &rule, now)

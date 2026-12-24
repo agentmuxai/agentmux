@@ -190,6 +190,7 @@ A Drone step, **Mark a gate**, records `passed` or `failed` for a task, as the r
 
 - It counts only when the gate's `by` names the drone at one version: `drone:<id>@<graph hash>`, which `Drone get`
   gives as `gate_name`. A gate that names no one takes no drone's mark.
+- A pass belongs to the version that gave it: once the gate's `by` no longer names that version, it stops counting.
 - The hash compared is the one of the graph the run **started** on. A run whose drone was edited since it started
   marks nothing, whichever version the gate names.
 - Never a gate that needs a person's own words, never a computed gate.

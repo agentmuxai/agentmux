@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
 use super::store::Store;
-use super::work_factory_gates::mark_state;
+use super::work_factory_gates::{mark_state, GateMark};
 use super::StoreError;
 
 pub(crate) const SCHEMA: &str = "
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS db_factory_mark_hashes (
     work_id TEXT NOT NULL,
     mark_at INTEGER NOT NULL,
     hash    TEXT NOT NULL,
+    drone   TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (board, gate, work_id)
 );
 ";
@@ -66,15 +67,15 @@ pub(super) fn current_hash(conn: &Connection, work_id: &str) -> rusqlite::Result
     Ok(found.unwrap_or_default())
 }
 
-/// Keep the hash a mark was given for beside it; a mark with none keeps none.
-pub(super) fn keep_mark_hash(tx: &Transaction, board: &str, gate: &str, work_id: &str, mark_at: i64, hash: &str) -> rusqlite::Result<()> {
-    if hash.is_empty() {
-        return drop_mark_hash(tx, board, gate, work_id);
+/// Keep beside a mark the hash it was given for and the drone whose run made it; a mark with neither keeps neither.
+pub(super) fn keep_mark_hash(tx: &Transaction, mark: &GateMark) -> rusqlite::Result<()> {
+    if mark.hash.is_empty() && mark.drone.is_empty() {
+        return drop_mark_hash(tx, &mark.board, &mark.gate, &mark.work_id);
     }
     tx.execute(
-        "INSERT INTO db_factory_mark_hashes (board, gate, work_id, mark_at, hash) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(board, gate, work_id) DO UPDATE SET mark_at = excluded.mark_at, hash = excluded.hash",
-        params![board, gate, work_id, mark_at, hash],
+        "INSERT INTO db_factory_mark_hashes (board, gate, work_id, mark_at, hash, drone) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(board, gate, work_id) DO UPDATE SET mark_at = excluded.mark_at, hash = excluded.hash, drone = excluded.drone",
+        params![mark.board, mark.gate, mark.work_id, mark.at, mark.hash, mark.drone],
     )?;
     Ok(())
 }
