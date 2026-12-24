@@ -50,8 +50,9 @@
     font-weight: 600;
 }
 
-// Its border is a pixel wider, which would set the line above it a pixel to the right of the others.
-.factory-flow__step--person::before {
+// Its border is a pixel wider, which would set the line above it a pixel to the right of the others, and a pixel into it.
+.factory-flow__step + .factory-flow__step--person::before {
+    bottom: calc(100% + 2px);
     margin-left: -1px;
 }
 

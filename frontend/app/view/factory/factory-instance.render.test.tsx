@@ -95,13 +95,13 @@ describe("the open factory's chart", () => {
     const fnode = (id: string, name: string, drone: string | null = null): FactoryNode =>
         ({ id, sources: [id], stage: { id, name }, drone }) as unknown as FactoryNode;
 
-    const chart = (props: { chain: FactoryNode[]; gates: FactoryGate[]; needs?: FactoryNode | null; onPickNode?: (id: string) => void; onPickGate?: (id: string) => void }) =>
+    const chart = (props: { chain: FactoryNode[]; gates: FactoryGate[]; needs?: FactoryNode | null; onPickNode?: (id: string) => void; onPickGate?: (id: string) => void; selected?: string }) =>
         render(() => (
             <FactoryGraph
                 chain={props.chain}
                 gates={props.gates}
                 needs={props.needs ?? null}
-                selected={null}
+                selected={props.selected ? { kind: "gate", id: props.selected } : null}
                 onPickNode={props.onPickNode ?? (() => undefined)}
                 onPickGate={props.onPickGate ?? (() => undefined)}
             />
@@ -131,6 +131,16 @@ describe("the open factory's chart", () => {
         expect([...view.container.querySelectorAll("button")].map((b) => b.getAttribute("data-factory-gate"))).toEqual(["spec-approval", "review", "operator-word"]);
         fireEvent.click(view.container.querySelector("[data-factory-gate='review']")!);
         expect(onPickGate).toHaveBeenCalledWith("review");
+    });
+
+    it("picks a stop for you when it is pressed, and keeps it marked as a stop while it shows as selected", () => {
+        const onPickGate = vi.fn();
+        const view = chart({ chain: [fnode("specd", "Spec approved")], gates: [gate("spec-approval")], selected: "spec-approval", onPickGate });
+        const stop = view.container.querySelector<HTMLButtonElement>("button[data-factory-gate='spec-approval']")!;
+        fireEvent.click(stop);
+        expect(onPickGate).toHaveBeenCalledWith("spec-approval");
+        expect(stop.getAttribute("aria-pressed")).toBe("true");
+        expect(stop.closest(".factory-flow__step")?.classList.contains("factory-flow__step--person")).toBe(true);
     });
 
     it("makes a stage that a Drone runs a button, in the line and beside it", () => {
@@ -202,12 +212,12 @@ describe("the narrow-width observer", () => {
 });
 
 describe("a step pressed in a narrow pane", () => {
-    it("is scrolled clear of the rule when pressed or reached by keyboard", () => {
+    it.each(["checks", "spec-approval"])("is scrolled clear of the rule when pressed or reached by keyboard (%s)", (id) => {
         const scrolled = vi.fn();
         Element.prototype.scrollIntoView = scrolled;
         const view = render(() => (
             <div class="factory--narrow">
-                <FactoryGraph chain={[node()]} gates={[gate("checks", { afterNodeId: "waiting" })]} needs={null} selected={null} onPickNode={() => undefined} onPickGate={() => undefined} />
+                <FactoryGraph chain={[node()]} gates={[gate(id, { afterNodeId: "waiting" })]} needs={null} selected={null} onPickNode={() => undefined} onPickGate={() => undefined} />
                 <aside class="factory-detail" />
             </div>
         ));
