@@ -7011,6 +7011,7 @@
     "termView.drop.noWorkdir": "No working directory for this terminal",
     "termView.drop.paneKind": "terminal pane",
     "termView.start.failed": "The terminal couldn't start: {{error}}",
+    "termView.start.failedLabel": "Not started",
     "termView.start.slow": "The terminal hasn't started yet.",
     "termView.start.retry": "Retry",
     "termView.startCommand": "Click to Start Command",

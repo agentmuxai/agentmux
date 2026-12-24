@@ -63,6 +63,25 @@
         bottom: var(--space-2);
         left: var(--space-2);
         z-index: var(--z-xterm-overlay);
+        container-type: inline-size;
+        flex-wrap: wrap;
+
+        // A long message must not take a row by its length: only the narrow case moves it.
+        .ui-notice-body {
+            flex-basis: 0;
+        }
+
+        // In a narrow pane the message gets a row of its own, under the label and Retry.
+        @container (max-width: 420px) {
+            .ui-notice-body {
+                order: 1;
+                flex-basis: 100%;
+            }
+
+            .ui-notice-actions {
+                margin-left: auto;
+            }
+        }
     }
 
     &.term-mode-term {
