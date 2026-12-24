@@ -389,7 +389,7 @@ pub(crate) async fn activity_summary(state: &AppState, cmd: CommandActivitySumma
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no Claude Code CLI in meta");
         return Ok(empty_summary_result());
     };
 
@@ -549,7 +549,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no Claude Code CLI in meta");
         return Ok(empty_suggestion_result());
     };
 
