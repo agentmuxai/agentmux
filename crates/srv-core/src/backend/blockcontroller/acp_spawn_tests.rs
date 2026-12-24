@@ -498,7 +498,9 @@ async fn a_note_on_a_queued_acp_message_is_delivered_when_the_queue_is_written()
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
     }
-    let r = reader_of(&c);
+    // The reader has to be this pane's: it is what says a prompt was written for the notes that wait on it.
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block.into();
     c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
     let (first_id, _) = prompt_sent(&mut rx);
     held_notes::hold(block, "queued-note", "[AgentMux] a bulletin");
