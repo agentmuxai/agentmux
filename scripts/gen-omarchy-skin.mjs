@@ -171,7 +171,7 @@ export function settled(hex, others, surfaces, light, apartBar = 9.5, bar = 3.05
 }
 
 /** The Swarm's seat and model hues, as theme.scss derives them: from the base colours and the palette's own accent and bright yellow. */
-const SEATS = ["leader", "super", "specialist", "platform-tester", "analyst", "worker"];
+const SEATS = ["foreman", "leader", "super", "specialist", "platform-tester", "analyst", "worker"];
 const MODELS = ["fable", "opus", "sonnet", "haiku", "gpt", "gemini", "other"];
 
 // ---- the palette layer --------------------------------------------------------------------------------------------
@@ -212,6 +212,19 @@ export function tokensFor(name, p) {
         ? rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.background), 0.7))
         : p.foreground;
     const secondaryText = textOnAll("--secondary-text-color", secondaryBase, [selectedRow]);
+    // Placeholders: the muted ink pulled toward the window background as far as it still reads at the floor on every
+    // surface a field sits on, so a hint is quieter than typed text. A palette whose muted ink is already near the
+    // floor keeps it (readable wins).
+    const placeholderSurfaces = [...surfaces, hexToRgb(menu)];
+    const placeholderReads = (rgb) => placeholderSurfaces.every((sf) => contrast(rgb, sf) >= MIN_CONTRAST);
+    let placeholderText = secondaryText;
+    for (let step = 50; step <= 100; step++) {
+        const candHex = rgbToHex(over(hexToRgb(secondaryText), hexToRgb(p.background), step / 100));
+        if (placeholderReads(hexToRgb(candHex))) {
+            placeholderText = candHex;
+            break;
+        }
+    }
     const greyText = textOnAll("--grey-text-color", p.dark_foreground);
     const errorText = text("--error-text-color", p.red);
     const link = text("--link-color", p.cyan);
@@ -242,6 +255,7 @@ export function tokensFor(name, p) {
         ["--menu-edge-color", p.muted],
         ["--main-text-color", mainText],
         ["--secondary-text-color", secondaryText],
+        ["--placeholder-text-color", placeholderText],
         ["--grey-text-color", greyText],
         ["--accent-color", p.accent],
         ...(greenAccent ? [["--sysinfo-mem-color", p.cyan]] : []),
@@ -322,7 +336,7 @@ export function tokensFor(name, p) {
     );
     const attention = light ? "#c4009b" : "#ff2bd6";
     const hueBase = {
-        "seat-leader": p.accent, "seat-super": attention, "seat-specialist": "#ef476f", "seat-platform-tester": p.bright_yellow,
+        "seat-foreman": "#fda7fd", "seat-leader": p.accent, "seat-super": attention, "seat-specialist": "#ef476f", "seat-platform-tester": p.bright_yellow,
         "seat-analyst": "#9b6ce0", "seat-worker": "#58c142",
         "model-fable": "#fda7fd", "model-opus": "#ffa24e", "model-sonnet": "#497bf8", "model-haiku": "#dbde52",
         "model-gpt": "#58c142", "model-gemini": "#aa67ff", "model-other": secondaryText,
