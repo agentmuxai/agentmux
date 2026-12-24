@@ -108,6 +108,10 @@ describe("findBrowser", () => {
         expect(findBrowser(lookup({ platform: "darwin", files: [CHROME_APP] }))).toBeNull();
     });
 
+    it("in CI, no browser is a failure, not a skip", () => {
+        expect(() => findBrowser(lookup({ env: { CI: "true" }, platform: "linux" }))).toThrow(/no headless browser/);
+    });
+
     it("falls back to an installed Chrome elsewhere (CI's Linux runner)", () => {
         expect(findBrowser(lookup({ platform: "linux", files: ["/usr/bin/google-chrome"] }))).toBe(
             "/usr/bin/google-chrome"

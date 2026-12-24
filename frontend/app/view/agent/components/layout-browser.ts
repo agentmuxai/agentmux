@@ -100,37 +100,45 @@ function findHeadlessShell(l: BrowserLookup): string | null {
     return null;
 }
 
+/** Why layout tests skip on a machine with no usable browser. */
+export const NO_BROWSER_HINT =
+    "layout tests skipped: no headless browser. Install Chrome's headless shell with " +
+    "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
+
 /**
  * The browser layout tests run in, or null (they then skip). In order:
  * `AGENTMUX_TEST_BROWSER`; Chrome's headless shell, which has no app bundle and
  * so never gets a Dock tile; then, anywhere but macOS, an installed Chrome or
  * Edge. On macOS the Chrome app is never launched: a direct launch with its
  * own profile gets a Dock tile and is kept in the Dock's recent apps
- * (docs/specs/SPEC_LAYOUT_TESTS_HEADLESS_SHELL_2026_10_09.md).
+ * (docs/specs/SPEC_LAYOUT_TESTS_HEADLESS_SHELL_2026_10_09.md). In CI
+ * (`CI=true`) a missing browser throws instead of returning null: the layout
+ * tests must not quietly pass or skip in CI.
  */
 export function findBrowser(lookup: BrowserLookup = realLookup()): string | null {
     const forced = lookup.env.AGENTMUX_TEST_BROWSER;
     if (forced && lookup.exists(forced)) return forced;
     const shell = findHeadlessShell(lookup);
     if (shell) return shell;
-    if (lookup.platform === "darwin") return null;
-    const apps = [
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "/usr/bin/google-chrome",
-        "/usr/bin/google-chrome-stable",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-    ];
-    return apps.find((c) => lookup.exists(c)) ?? null;
+    if (lookup.platform !== "darwin") {
+        const apps = [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+        ];
+        const found = apps.find((c) => lookup.exists(c));
+        if (found) return found;
+    }
+    if (lookup.env.CI === "true") {
+        throw new Error(`${NO_BROWSER_HINT} In CI, a missing browser is a failure, not a skip.`);
+    }
+    return null;
 }
-
-/** Why layout tests skip on a machine with no usable browser. */
-export const NO_BROWSER_HINT =
-    "layout tests skipped: no headless browser. Install Chrome's headless shell with " +
-    "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
 
 /** What a failed measurement can say: what the browser did, its stderr, and the page it did not measure. */
 async function failureReason(send: Send | undefined, child: ChildProcess, stderr: () => string): Promise<string> {
