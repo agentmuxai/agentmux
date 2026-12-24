@@ -79,6 +79,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: Event) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: Event) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;
@@ -193,6 +194,7 @@ describe("the usual open", () => {
         const model = {
             blockId: "blk-1",
             disposed: false,
+            document: () => [],
             dispatchPane: (cmd: Event) => (events.push(cmd.type), []),
             dispatchDoc: () => [],
         } as unknown as AgentPaneModel;

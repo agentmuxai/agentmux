@@ -31,7 +31,7 @@
  *                       user scrolls near the top
  */
 
-import { batch, createSignal, onCleanup, onMount, type Accessor, type Setter } from "solid-js";
+import { batch, createSignal, onCleanup, onMount, type Accessor, type Setter, untrack } from "solid-js";
 import { hasScrolledUpMemo, noteOlderHistoryLoaded } from "../virtualization/scroll-memo";
 import { msSinceLastInput } from "@/app/store/last-input";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -46,7 +46,7 @@ import { endHistoryLoad } from "@/app/store/agent-document-store";
 import { logAgentOpenRest, markAgentOpen } from "../open-trace";
 import { hiddenFill } from "./hidden-fill";
 import { linesBytes, planFill, runHistoryFill } from "./history-fill";
-import { findEarlierCalls, type EarlierLines } from "./call-lookback";
+import { findEarlierCalls, isUnnamedRow, type EarlierLines } from "./call-lookback";
 import { HUGE_TRANSCRIPT_BYTES, OPEN_TAIL_BYTES, readOpenTail, startsAtTurn, type OpenTailResult } from "./open-tail";
 import type { RemotePage, RemotePaneSource } from "../remote-pane-source";
 
@@ -281,6 +281,10 @@ interface HistoryState {
     contextSeeded: boolean;
     /** False once the pane has closed: nothing is dispatched after that. */
     mounted: boolean;
+    /** The background fill is running: it reads the lines a look back would. */
+    filling: boolean;
+    /** Calls looked for below a read and not found (or being looked for), in the transcript generation `gen`. */
+    sought: { gen?: string; ids: Set<string> };
 }
 
 function createHistoryState(): HistoryState {
@@ -300,6 +304,8 @@ function createHistoryState(): HistoryState {
         pageChain: Promise.resolve(),
         contextSeeded: true,
         mounted: true,
+        filling: false,
+        sought: { ids: new Set() },
     };
 }
 
@@ -340,16 +346,32 @@ async function linesBelow(opts: UseHistoryPaginationOptions, gen: string | undef
 
 /** Names the rows of a read that started under their calls (call-lookback.ts). Adds no rows and moves no offset. */
 function nameRowsFromBelow(opts: UseHistoryPaginationOptions, s: HistoryState, nodes: ParsedHistory["nodes"], readStart: number, gen?: string): void {
+    // While the fill runs, what it leaves unnamed is looked for when it stops.
+    if (s.filling || readStart <= 0) return;
+    if (s.sought.gen !== gen) s.sought = { gen, ids: new Set() };
+    const sought = s.sought.ids;
+    const ids = nodes.filter((n) => isUnnamedRow(n) && !sought.has(n.id)).map((n) => n.id);
+    if (ids.length === 0) return;
+    for (const id of ids) sought.add(id);
     void findEarlierCalls(
-        nodes,
+        ids,
         readStart,
         (before, max) => (s.mounted ? linesBelow(opts, gen, before, max) : Promise.resolve(null)),
         (lines) => parseHistoryLines(lines, opts.outputFormat(), opts.agentName?.()).nodes,
     )
         .then((calls) => {
+            for (const call of calls) sought.delete(call.id);
             if (s.mounted && calls.length > 0) batch(() => opts.model.dispatchDoc({ type: "ToolCallsFound", calls }));
         })
-        .catch((err) => opts.log("history", `reading back for a tool's name failed: ${err?.message ?? String(err)}`, "warn"));
+        .catch((err) => {
+            for (const id of ids) sought.delete(id);
+            opts.log("history", `reading back for a tool's name failed: ${err?.message ?? String(err)}`, "warn");
+        });
+}
+
+/** With no fill, or after it: the rows still unnamed, looked for below the lowest line loaded. */
+function nameRowsStillUnnamed(opts: UseHistoryPaginationOptions, s: HistoryState): void {
+    if (s.mounted) nameRowsFromBelow(opts, s, untrack(opts.model.document), s.historyOffset(), s.gen);
 }
 
 function exclusive<T>(s: HistoryState, fn: () => Promise<T>): Promise<T> {
@@ -523,7 +545,7 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
         s.setHistoryOffset(page.from_line);
         s.setHistoryTotal(next);
-        nameRowsFromBelow(opts, s, parsed.nodes, page.from_line);
+        nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
         opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
         opts.onHistoryReady?.();
@@ -546,7 +568,7 @@ async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: Histor
         seedContextFromHistory(opts.model, parsed);
     }
     s.setHistoryOffset(page.from_line);
-    nameRowsFromBelow(opts, s, parsed.nodes, page.from_line);
+    nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
     return { lines: page.lines.length, bytes: linesBytes(page.lines), nodes: parsed.nodes.length, trimmed: false };
 }
 
@@ -700,7 +722,6 @@ function paintFirstScreen(
                 (tail.start_line > 0 ? ` (${tail.start_line} older lines to fill)` : ""),
         );
         markAgentOpen(opts.blockId, "first_screen");
-        nameRowsFromBelow(opts, s, parsed.nodes, tail.start_line, tail.gen);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now(), historyDamaged: tail.history_damaged });
         opts.onHistoryReady?.();
 
@@ -745,10 +766,12 @@ async function fillRest(opts: UseHistoryPaginationOptions, s: HistoryState, gen:
     if (!plan || turnCapped) {
         markAgentOpen(opts.blockId, "rest_loaded", { rest_pages: 0 });
         endHistoryLoad(opts.blockId);
+        nameRowsStillUnnamed(opts, s);
         return;
     }
     let fillBytes = 0;
     const holding = () => opts.fillPaused?.() === true || msSinceLastInput() < FILL_QUIET_MS;
+    s.filling = true;
     const out = await runHistoryFill({
         plan,
         pageLines: OLDER_PAGE_LINES,
@@ -781,12 +804,14 @@ async function fillRest(opts: UseHistoryPaginationOptions, s: HistoryState, gen:
         idle: whenIdle,
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
+    s.filling = false;
     const took = Math.round(performance.now() - began);
     opts.log("history", `background fill ${out.outcome}: ${out.pages} pages, ${out.lines} lines, ${out.bytes} bytes in ${took} ms`);
     markAgentOpen(opts.blockId, "rest_loaded", { rest_pages: out.pages, rest_lines: out.lines });
     logAgentOpenRest(opts.blockId, out.outcome, { pages: out.pages, lines: out.lines, bytes: out.bytes, ms: took });
     // The history is as loaded as it will be: tool chunks the pane held for tools it still lacks are dropped.
     endHistoryLoad(opts.blockId);
+    nameRowsStillUnnamed(opts, s);
 }
 
 /** Restore from the agent's saved snapshot; true when that finished the open (or the pane closed), false to read the transcript. */

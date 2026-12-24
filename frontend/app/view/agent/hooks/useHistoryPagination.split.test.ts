@@ -9,22 +9,27 @@
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const hub = vi.hoisted(() => ({ openTail: vi.fn(), scrolledUp: { value: true } }));
+
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentSessionReadCommand: vi.fn(),
         BlockfileLineCountCommand: vi.fn(),
         BlockfileReadRangeCommand: vi.fn(),
         BlockfileReadStateCommand: vi.fn(),
+        AgentOpenTailCommand: hub.openTail,
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("../virtualization/scroll-memo", () => ({ hasScrolledUpMemo: () => true, noteOlderHistoryLoaded: vi.fn() }));
+vi.mock("../virtualization/scroll-memo", () => ({ hasScrolledUpMemo: () => hub.scrolledUp.value, noteOlderHistoryLoaded: vi.fn() }));
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { update } from "@/app/store/agent-document/reducer";
 import { initialState, type AgentDocumentCommand } from "@/app/store/agent-document/types";
+import { setLastInputForTests } from "@/app/store/last-input";
 import { sleep } from "@/util/util";
 import type { ToolNode } from "../../../agent-model/types";
+import { __resetOpenTailForTests } from "./open-tail";
 import { useHistoryPagination } from "./useHistoryPagination";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
@@ -58,6 +63,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     let state = initialState();
     const model = {
         blockId: "blk-1",
+        document: () => state.nodes,
         disposed: false,
         dispatchPane: () => [],
         dispatchDoc: (cmd: AgentDocumentCommand) => {
@@ -78,6 +84,10 @@ const mount = (over: Record<string, unknown> = {}) => {
 
 beforeEach(async () => {
     vi.clearAllMocks();
+    hub.openTail.mockReset();
+    hub.scrolledUp.value = true; // the first screen only where a test wants it
+    __resetOpenTailForTests();
+    setLastInputForTests(0);
     ({ RpcApi } = await import("@/app/store/rpc-api"));
 });
 
@@ -150,5 +160,59 @@ describe("a read that starts below a tool's call", () => {
         expect(m.rows()).toEqual([["Unknown", undefined, "success"]]);
         // The open, then 200 lines back, then the rest down to the first line.
         expect(reads()).toBe(3);
+    });
+
+    it("searches once for an id with no call, however many pages bring it", async () => {
+        // The same orphan result is in the newest page and again in the older one.
+        transcript([...filler(1999), result("gone"), ...filler(100), result("gone"), ...filler(199)]);
+        const m = mount();
+        await flush();
+        const afterOpen = reads();
+        await m.hook.loadOlder();
+        await flush();
+
+        expect(reads()).toBe(afterOpen + 1); // the older page's own read
+    });
+
+    /** A first screen of the lines from `start`; a fill's read is cut at `budgetCut`. */
+    const firstScreen = (lines: string[], start: number, over: Record<string, unknown> = {}, budgetCut = 0) => {
+        transcript(lines, budgetCut);
+        hub.scrolledUp.value = false;
+        hub.openTail.mockResolvedValue({
+            lines: lines.slice(start),
+            stream: "b:blk-1",
+            gen: "g1",
+            start_line: start,
+            end_line: lines.length,
+            total_lines: lines.length,
+        });
+        return mount(over);
+    };
+    const filled = () => vi.waitFor(() => expect(vi.mocked(RpcApi.BlockfileReadRangeCommand)).toHaveBeenCalled(), { timeout: 6000 });
+
+    it("starts no search from a first screen while the fill is about to read the call's line", async () => {
+        const m = firstScreen([user("go"), call("t1", "/a.ts"), ...filler(20), user("next"), result("t1")], 22);
+        await filled();
+        await flush();
+
+        expect(m.rows()).toEqual([["Read", "/a.ts", "success"]]);
+        expect(reads()).toBe(1); // the fill's page, and no look back
+    });
+
+    it("searches after the fill for what it left unnamed", async () => {
+        const lines = [call("t1", "/a.ts"), ...filler(5), user("cut"), ...filler(20), user("next"), result("t1")];
+        // The fill's page is cut by the byte budget above the call, so it ends with the row still unnamed.
+        const m = firstScreen(lines, 27, { restoreBytes: () => 1_000_000 }, 6);
+        await vi.waitFor(() => expect(m.rows()).toEqual([["Read", "/a.ts", "success"]]), { timeout: 6000 });
+
+        expect(reads()).toBe(2); // the fill's page, then the look back
+    });
+
+    it("looks back at once when no fill follows a first screen", async () => {
+        const m = firstScreen([call("t1", "/a.ts"), user("next"), result("t1")], 1, { restoreTurns: () => 4 });
+        await flush();
+
+        expect(m.rows()).toEqual([["Read", "/a.ts", "success"]]);
+        expect(reads()).toBe(1);
     });
 });
