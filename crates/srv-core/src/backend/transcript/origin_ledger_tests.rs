@@ -124,14 +124,11 @@ fn a_gemini_echo_of_the_persons_message_is_stored_as_typed() {
     expect(&blk, &marked, RecordOrigin::new(MessageOrigin::user()));
     crate::backend::transcript::append::append_output_line(&broker, &blk, &echo(&marked), Some(&fs), None);
 
-    let mut line = read(&fs, &ms, &blk).remove(0);
+    let line = read(&fs, &ms, &blk).remove(0);
     assert_eq!(line["content"], "typed by the human");
     assert!(line.get("message").is_none(), "no field the provider did not write: {line}");
     assert_eq!(line["amx"]["origin"]["kind"], "user");
-    // Signed over the words as stored.
-    let mut lines = vec![line.to_string()];
-    crate::backend::transcript::origin_sig::vet_lines(&blk, &mut lines);
-    line = serde_json::from_str(&lines[0]).unwrap();
+    // Signed over the words as stored: reading has checked it, and a second check would find no signature.
     assert_eq!(line["amx"]["verified"], true, "{line}");
 }
 
