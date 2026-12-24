@@ -1470,8 +1470,16 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               dist-flat/*
           fi
+          # GitHub makes a newly published release the latest one, which the install scripts and the update check follow. A
+          # re-run of an older release's failed jobs, after a newer version has shipped, must not take that from the newer one.
+          newest="$({ gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[] | select(.draft or .prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; echo "$TAG"; } | sort -V | tail -n 1)"
+          latest=()
+          if [ "$newest" != "$TAG" ]; then
+            echo "::warning::${newest} is already published: ${TAG} is published without becoming the latest release"
+            latest=(--latest=false)
+          fi
           if [ "$publish" = yes ]; then
-            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false ${latest[@]+"${latest[@]}"} --repo "$GITHUB_REPOSITORY"
           fi
 
       # Replaces LANDING_DEPLOY_TOKEN, which fingerprinted as an `a5af`
@@ -1513,6 +1521,66 @@ jobs:
             /repos/agentmuxai/agentmux-landing/dispatches \
             -f event_type=release \
             -F client_payload[version]="${VERSION}"
+
+  # After the release is out: the container agent image's shared tags (`latest`, `developer`, `X.Y`) move to this
+  # release's images. The image job above pushes only the version tags, so a release that is held, fails or is cancelled
+  # leaves them where they were. It moves them forward only, and running it again changes nothing
+  # (scripts/promote-image-tags.mjs).
+  promote-image-tags:
+    name: Move the shared image tags
+    needs: [gate, container-image, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.container-image.outputs.digest != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # One at a time: of two releases published close together, the later run must see what the earlier one published.
+    concurrency:
+      group: promote-image-tags
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Move the shared tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          DIGEST: ${{ needs.container-image.outputs.digest }}
+          DEVELOPER_DIGEST: ${{ needs.container-image.outputs.developer_digest }}
+        run: node scripts/promote-image-tags.mjs --repo "$GITHUB_REPOSITORY" --image agentmuxai/agent-base --version "$VERSION" --digest "$DIGEST" --developer-digest "$DEVELOPER_DIGEST"
 
   # After the release is out: the previous release's .deb and .rpm upgrade to this one in containers
   # (scripts/linux-upgrade-harness). It only reports (an error annotation and the job summary on a failure); the release is already published.

@@ -20,6 +20,8 @@
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
+    // The card draws its own surface, so it carries its own ink (a white pane backdrop in a dark app theme).
+    color: var(--main-text-color);
     overflow: hidden;
 }
 
@@ -95,7 +97,8 @@
 }
 
 .factory-offer__docs {
-    color: var(--accent-color);
+    // The accent as text, held to 4.5:1 in every theme (--accent-color itself is 4.3:1 on a light theme's surface).
+    color: var(--accent-fg-color);
     min-width: 0;
 }
 

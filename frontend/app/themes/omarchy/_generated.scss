@@ -16,6 +16,7 @@
     --menu-edge-color: #4d4f52;
     --main-text-color: #efeeea;
     --secondary-text-color: #aaaaa7;
+    --placeholder-text-color: #949491;
     --grey-text-color: #a3a4a6;
     --accent-color: #3d7bff;
     --accent-fg-color: #578fff;
@@ -122,6 +123,7 @@
     --menu-edge-color: #585b70;
     --main-text-color: #dfe7ff;
     --secondary-text-color: #c3cae5;
+    --placeholder-text-color: #a5abc4;
     --grey-text-color: #bcc1d9;
     --accent-color: #89b4fa;
     --accent-fg-color: #89b4fa;
@@ -228,6 +230,7 @@
     --menu-edge-color: #acb0be;
     --main-text-color: #3c3f58;
     --secondary-text-color: #4c4e60;
+    --placeholder-text-color: #57596a;
     --grey-text-color: #4e515f;
     --accent-color: #1e66f5;
     --accent-fg-color: #0044c6;
@@ -336,6 +339,7 @@
     --menu-edge-color: #6d7db6;
     --main-text-color: #ffcead;
     --secondary-text-color: #c1a08e;
+    --placeholder-text-color: #a98d7f;
     --grey-text-color: #8fa0dc;
     --accent-color: #7d82d9;
     --accent-fg-color: #868be3;
@@ -443,6 +447,7 @@
     --menu-edge-color: #475258;
     --main-text-color: #fffdf9;
     --secondary-text-color: #d5cfbc;
+    --placeholder-text-color: #bab6a7;
     --grey-text-color: #c7d1d8;
     --accent-color: #7fbbb3;
     --accent-fg-color: #8fcbc3;
@@ -549,6 +554,7 @@
     --menu-edge-color: #b7b5ac;
     --main-text-color: #100f0f;
     --secondary-text-color: #504e4b;
+    --placeholder-text-color: #5c5a57;
     --grey-text-color: #52504c;
     --accent-color: #205ea6;
     --accent-fg-color: #1958a0;
@@ -657,6 +663,7 @@
     --menu-edge-color: #665c54;
     --main-text-color: #fce5be;
     --secondary-text-color: #dccdb0;
+    --placeholder-text-color: #bcaf98;
     --grey-text-color: #d3c5b8;
     --accent-color: #7daea3;
     --accent-fg-color: #91c3b7;
@@ -763,6 +770,7 @@
     --menu-edge-color: #2d3450;
     --main-text-color: #ddf7ff;
     --secondary-text-color: #9eb0b9;
+    --placeholder-text-color: #85949d;
     --grey-text-color: #9ba0c9;
     --accent-color: #82fb9c;
     --sysinfo-mem-color: #7cf8f7;
@@ -870,6 +878,7 @@
     --menu-edge-color: #64887b;
     --main-text-color: #f0faf4;
     --secondary-text-color: #c4d0ca;
+    --placeholder-text-color: #a8b5af;
     --grey-text-color: #b3d0c2;
     --accent-color: #8bcbb1;
     --accent-fg-color: #8bcbb1;
@@ -976,6 +985,7 @@
     --menu-edge-color: #54546d;
     --main-text-color: #ffffff;
     --secondary-text-color: #c2bfad;
+    --placeholder-text-color: #aba99a;
     --grey-text-color: #c0bfb6;
     --accent-color: #dcd7ba;
     --accent-fg-color: #dcd7ba;
@@ -1083,6 +1093,7 @@
     --menu-edge-color: #584e51;
     --main-text-color: #e2dddc;
     --secondary-text-color: #d6d2d2;
+    --placeholder-text-color: #878485;
     --grey-text-color: #9a8f92;
     --accent-color: #b59790;
     --accent-fg-color: #b59790;
@@ -1189,6 +1200,7 @@
     --menu-edge-color: #304860;
     --main-text-color: #f2fcff;
     --secondary-text-color: #b0bbc0;
+    --placeholder-text-color: #9ca7ad;
     --grey-text-color: #85c0ec;
     --accent-color: #8bc9eb;
     --accent-fg-color: #8bc9eb;
@@ -1296,6 +1308,7 @@
     --menu-edge-color: #9e9e9e;
     --main-text-color: #000000;
     --secondary-text-color: #4b4b4b;
+    --placeholder-text-color: #606060;
     --grey-text-color: #565656;
     --accent-color: #3264eb;
     --accent-fg-color: #1b46cc;
@@ -1404,6 +1417,7 @@
     --menu-edge-color: #333333;
     --main-text-color: #cccccc;
     --secondary-text-color: #a2a2a2;
+    --placeholder-text-color: #919191;
     --grey-text-color: #a3a3a3;
     --accent-color: #e68e0d;
     --accent-fg-color: #e68e0d;
@@ -1510,6 +1524,7 @@
     --menu-edge-color: #666666;
     --main-text-color: #cacab8;
     --secondary-text-color: #b6b6a8;
+    --placeholder-text-color: #a3a397;
     --grey-text-color: #b5b5b5;
     --accent-color: #78824b;
     --accent-fg-color: #a0ab73;
@@ -1616,6 +1631,7 @@
     --menu-edge-color: #4c566a;
     --main-text-color: #ecf2fd;
     --secondary-text-color: #d3d9e5;
+    --placeholder-text-color: #bac0cc;
     --grey-text-color: #cfdbed;
     --accent-color: #81a1c1;
     --accent-fg-color: #a9caec;
@@ -1722,6 +1738,7 @@
     --menu-edge-color: #2a6b78;
     --main-text-color: #f8deae;
     --secondary-text-color: #d1c4a8;
+    --placeholder-text-color: #9e998a;
     --grey-text-color: #6ab9b4;
     --accent-color: #faa968;
     --accent-fg-color: #faa968;
@@ -1828,6 +1845,7 @@
     --menu-edge-color: #72696a;
     --main-text-color: #f2e4e6;
     --secondary-text-color: #c9bebf;
+    --placeholder-text-color: #b3a9a9;
     --grey-text-color: #c8bebf;
     --accent-color: #f38d70;
     --accent-fg-color: #fa9376;
@@ -1934,6 +1952,7 @@
     --menu-edge-color: #cecacd;
     --main-text-color: #4c476d;
     --secondary-text-color: #575269;
+    --placeholder-text-color: #615c71;
     --grey-text-color: #585363;
     --accent-color: #56949f;
     --accent-fg-color: #1c5d68;
@@ -2042,6 +2061,7 @@
     --menu-edge-color: #4b4e55;
     --main-text-color: #b3bcc2;
     --secondary-text-color: #b0b9bd;
+    --placeholder-text-color: #80878b;
     --grey-text-color: #91959d;
     --accent-color: #798186;
     --accent-fg-color: #828a8f;
@@ -2148,6 +2168,7 @@
     --menu-edge-color: #8e8e93;
     --main-text-color: #ffffff;
     --secondary-text-color: #bdbdbe;
+    --placeholder-text-color: #a8a8a9;
     --grey-text-color: #bcbcc1;
     --accent-color: #ff9f0a;
     --accent-fg-color: #ff9f0a;
@@ -2254,6 +2275,7 @@
     --menu-edge-color: #414868;
     --main-text-color: #d0d9ff;
     --secondary-text-color: #aab1d4;
+    --placeholder-text-color: #969cbc;
     --grey-text-color: #a5b0df;
     --accent-color: #7aa2f7;
     --accent-fg-color: #7aa2f7;
@@ -2360,6 +2382,7 @@
     --menu-edge-color: #7a7a7a;
     --main-text-color: #ffffff;
     --secondary-text-color: #b3b3b3;
+    --placeholder-text-color: #939393;
     --grey-text-color: #a3a3a3;
     --accent-color: #8d8d8d;
     --accent-fg-color: #909090;
@@ -2466,6 +2489,7 @@
     --menu-edge-color: #808080;
     --main-text-color: #000000;
     --secondary-text-color: #393939;
+    --placeholder-text-color: #434343;
     --grey-text-color: #393939;
     --accent-color: #6e6e6e;
     --accent-fg-color: #434343;

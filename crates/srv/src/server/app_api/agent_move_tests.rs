@@ -490,6 +490,32 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
     }
 }
 
+#[test]
+fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
+    let cut = "memory file notes.md could not be read and was left out: access denied";
+    let contents = contents_of(&json!({ "memory_files": 1, "sessions": 1, "warnings": [cut] }));
+    assert!(contents.iter().any(|line| line.contains("notes.md")), "the offer names it: {contents:?}");
+
+    let answer = warnings_of(&contents, &json!({ "warnings": ["one session was opened read-only"] }));
+    assert_eq!(answer, vec![json!(cut), json!("one session was opened read-only")]);
+
+    let many: Vec<String> = (0..25).map(|i| format!("memory file {i}.md was cut")).collect();
+    let contents = contents_of(&json!({ "warnings": many }));
+    assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
+}
+
+#[tokio::test]
+async fn a_move_goes_on_when_its_caller_stops_waiting() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _ = done.send(());
+        Ok(json!({}))
+    };
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), to_completion(work)).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished).await.expect("still running").expect("it finished");
+}
+
 /// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
 /// so the destination keeps the route.
 #[tokio::test]

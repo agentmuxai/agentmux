@@ -20,6 +20,14 @@ fn seeded() -> (tempfile::TempDir, AppState) {
         ..crate::backend::storage::agents::test_agent_def(AGENT, AGENT, "claude", "host", 0, "")
     };
     state.mstore.agent_def_insert(&mut def).unwrap();
+    // Its notes go to a Claude folder of its own, not to the machine's.
+    let env = crate::backend::storage::AgentContent {
+        agent_id: AGENT.into(),
+        content_type: "env".into(),
+        content: format!("CLAUDE_CONFIG_DIR={}\n", tmp.path().display()),
+        updated_at: 0,
+    };
+    state.mstore.agent_content_set(&env).unwrap();
     memory_write_impl(&state, AGENT, "MEMORY.md", "- [Tests](tests.md)", None).unwrap();
     memory_write_impl(&state, AGENT, "tests.md", "Run cargo tests one at a time.", None).unwrap();
     (tmp, state)
