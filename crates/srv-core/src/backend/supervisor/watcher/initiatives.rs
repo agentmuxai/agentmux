@@ -311,14 +311,23 @@ impl Supervisor {
             .filter(|(_, i)| i.finding == Some(Finding::Slipped) && i.may_remind(now_ms))
             .min_by_key(|(_, i)| i.reminded_at_ms)
             .map(|(at, _)| at);
+        let mut reminded = None;
         if let Some(at) = remind.filter(|_| call != Call::Verdict { continued: true } && self.may_speak(block_id, agent_id)) {
             if self.send_reminder(block_id, found[at].reminder()).await {
-                found[at].note_reminded(now_ms);
+                reminded = Some(at);
                 self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why));
             }
         }
-        for initiative in &found {
-            initiative::keep(&self.mstore, initiative);
+        // Onto each as it is now: it may have been ended, paused or rewritten while the reminder went.
+        for (at, was) in found.iter().enumerate() {
+            initiative::update(&self.mstore, &was.id, |stored| {
+                if let (true, Some(finding)) = (stored.aim == was.aim, was.finding) {
+                    stored.note_finding(finding, &was.finding_why, now_ms);
+                }
+                if reminded == Some(at) {
+                    stored.note_reminded(now_ms);
+                }
+            });
         }
         self.show_aims(block_id, agent_id);
     }
@@ -345,6 +354,11 @@ impl Supervisor {
     #[cfg(test)]
     async fn send_reminder(&self, block_id: &str, text: String) -> bool {
         self.sent_reminders.lock().unwrap_or_else(|e| e.into_inner()).push((block_id.to_string(), text));
+        // What a test does while the note is on its way.
+        let during = self.during_delivery.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(during) = during {
+            during();
+        }
         true
     }
 
@@ -355,7 +369,7 @@ impl Supervisor {
         self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), now_ms);
         let Some(block) = self.block(block_id) else { return };
         let agent_id = agent_of(&block);
-        let mut all = if agent_id.is_empty() { Vec::new() } else { initiative::list(&self.mstore, &agent_id) };
+        let all = if agent_id.is_empty() { Vec::new() } else { initiative::list(&self.mstore, &agent_id) };
         if all.is_empty() {
             return;
         }
@@ -365,15 +379,19 @@ impl Supervisor {
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
         let answers = |i: &Initiative| i.reminded_at_ms > 0 && !i.ran_since_reminder;
         if all.iter().any(answers) {
-            let work = self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text));
-            for initiative in all.iter_mut().filter(|i| answers(i)) {
-                let stopped_now = initiative.note_turn(work);
-                initiative::keep(&self.mstore, initiative);
-                if stopped_now {
-                    self.tell_reminders_stopped(&block, &initiative.name);
+            // A turn the person stopped shows nothing about what reminders lead to.
+            let work = (!stopped).then(|| self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text)));
+            for one in all.iter().filter(|i| answers(i)) {
+                let mut reminders_stopped = false;
+                initiative::update(&self.mstore, &one.id, |stored| match work {
+                    Some(work) => reminders_stopped = stored.note_turn(work),
+                    None => stored.note_stopped(),
+                });
+                if reminders_stopped {
+                    self.tell_reminders_stopped(&block, &one.name);
                 }
             }
-            if let Err(e) = self.mstore.supervisor_log_followed_reminder(block_id, work) {
+            if let Some(Err(e)) = work.map(|work| self.mstore.supervisor_log_followed_reminder(block_id, work)) {
                 tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not record what followed a reminder");
             }
         }

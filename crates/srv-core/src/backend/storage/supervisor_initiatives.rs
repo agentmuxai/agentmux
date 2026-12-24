@@ -36,6 +36,19 @@ impl Store {
         Ok(())
     }
 
+    /// Rewrite the row `id` with what `edit` makes of it, in one step. Nothing for a row that is gone or that `edit` leaves.
+    pub fn supervisor_initiative_update(&self, id: &str, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let body = conn
+            .query_row("SELECT body FROM db_supervisor_initiative WHERE id = ?1", params![id], |r| r.get::<_, String>(0))
+            .optional()?;
+        if let Some(next) = body.and_then(|body| edit(&body)) {
+            conn.execute("UPDATE db_supervisor_initiative SET body = ?2 WHERE id = ?1", params![id, next])?;
+        }
+        Ok(())
+    }
+
     /// The initiatives of one agent, oldest first.
     pub fn supervisor_initiative_list(&self, agent_id: &str) -> Result<Vec<String>, StoreError> {
         let conn = self.conn.lock().unwrap();

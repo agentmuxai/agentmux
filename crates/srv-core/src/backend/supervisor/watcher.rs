@@ -192,6 +192,8 @@ pub struct Supervisor {
     /// The reminders sent, for the tests: nothing delivers them there.
     #[cfg(test)]
     sent_reminders: Mutex<Vec<(String, String)>>,
+    #[cfg(test)]
+    during_delivery: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The notices sent, for the tests: the router that carries them out does not exist there.
     #[cfg(test)]
     sent_notices: Mutex<Vec<(String, NotifyKind)>>,
@@ -231,6 +233,8 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         turn_ended: Mutex::default(),
         #[cfg(test)]
         sent_reminders: Mutex::default(),
+        #[cfg(test)]
+        during_delivery: Mutex::default(),
         #[cfg(test)]
         sent_notices: Mutex::default(),
     });
@@ -1325,6 +1329,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         started_ms: agentmux_common::time::now_ms_u64(),
         turn_ended: Mutex::default(),
         sent_reminders: Mutex::default(),
+        during_delivery: Mutex::default(),
         sent_notices: Mutex::default(),
     })
 }

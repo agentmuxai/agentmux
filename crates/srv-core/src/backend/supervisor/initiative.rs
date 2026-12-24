@@ -151,6 +151,11 @@ impl Initiative {
         self.unproductive == UNPRODUCTIVE_MAX
     }
 
+    /// The person stopped the turn: it answers a reminder, and says nothing of whether reminders lead to work.
+    pub fn note_stopped(&mut self) {
+        self.ran_since_reminder = true;
+    }
+
     /// Without what looks and reminders found: what another computer is given, and starts from.
     fn forgetting_looks(mut self) -> Self {
         (self.finding, self.finding_at_ms, self.reminded_at_ms, self.ran_since_reminder, self.unproductive) = (None, 0, 0, false, 0);
@@ -354,7 +359,20 @@ fn save(store: &Store, initiative: &Initiative) -> Result<(), String> {
     store.supervisor_initiative_put(&initiative.id, &initiative.agent_id, &body).map_err(|e| e.to_string())
 }
 
-/// Keep what a look or a reminder found out about an initiative.
+/// Change the stored initiative `id` as it is now, in one step: what another writer did in the meantime is kept. What a
+/// look or a turn found out is written this way, since the person or an agent may end or rewrite one while it is looked at.
+pub fn update(store: &Store, id: &str, edit: impl FnOnce(&mut Initiative)) {
+    let done = store.supervisor_initiative_update(id, |body| {
+        let mut initiative: Initiative = serde_json::from_str(body).ok()?;
+        edit(&mut initiative);
+        serde_json::to_string(&initiative).ok()
+    });
+    if let Err(e) = done {
+        tracing::warn!(id = %id, error = %e, "supervisor: could not update an initiative");
+    }
+}
+
+/// Store an initiative whole, over what is stored.
 pub fn keep(store: &Store, initiative: &Initiative) {
     if let Err(e) = save(store, initiative) {
         tracing::warn!(agent = %initiative.agent_id, error = %e, "supervisor: could not store an initiative");

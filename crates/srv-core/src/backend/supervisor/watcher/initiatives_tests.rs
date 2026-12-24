@@ -12,7 +12,7 @@ use crate::backend::obj::Block;
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::control::{self, Mute, Rank, SetBy};
-use crate::backend::supervisor::initiative::{self, Change, Finding};
+use crate::backend::supervisor::initiative::{self, Change, Finding, InitiativeState};
 use crate::backend::supervisor::initiative_judge::Said;
 use crate::backend::supervisor::settings::{self, JudgeChoice, JudgeSettings, SupervisorSettings};
 use crate::backend::supervisor::{SupervisorMode, META_INITIATIVES, META_MODE};
@@ -100,11 +100,12 @@ async fn judge_that(during: impl std::future::Future<Output = ()> + Send + 'stat
 
 #[tokio::test]
 async fn what_changes_while_the_judge_reads_stops_the_reminder() {
-    for case in ["nothing", "muted", "switched off", "a turn ended"] {
+    for case in ["nothing", "muted", "switched off", "a turn ended", "ended", "paused", "edited"] {
         let agent = format!("agent-during-{}", case.replace(' ', "-"));
         let (store, sup, pane) = idle(&agent);
-        aim(&store, &agent, "Nightly build");
+        let aim_id = aim(&store, &agent, "Nightly build");
         let (during, id) = (sup.clone(), pane.clone());
+        let (theirs, whose) = (store.clone(), agent.clone());
         judge_that(async move {
             match case {
                 "muted" => {
@@ -115,6 +116,7 @@ async fn what_changes_while_the_judge_reads_stops_the_reminder() {
                 "a turn ended" => {
                     during.new_generation_for_test(&id);
                 }
+                "ended" | "paused" | "edited" => person_changes(&theirs, &whose, &aim_id, case),
                 _ => {}
             }
         })
@@ -123,6 +125,49 @@ async fn what_changes_while_the_judge_reads_stops_the_reminder() {
         assert_eq!(initiative::clock(&store, &agent).looks, 1, "{case}: the judge was asked");
         assert_eq!(reminders(&sup), usize::from(case == "nothing"), "{case}");
     }
+}
+
+/// The person ends, pauses or rewrites the initiative `id`.
+fn person_changes(store: &Store, agent: &str, id: &str, what: &str) {
+    let change = match what {
+        "ended" => Change { state: Some(InitiativeState::Ended), ..Change::default() },
+        "paused" => Change { state: Some(InitiativeState::Paused), ..Change::default() },
+        _ => Change { aim: Some("Something else.".to_string()), ..Change::default() },
+    };
+    initiative::change(store, agent, id, &SetBy { rank: Rank::Person, by: String::new(), at_ms: 2 }, change).unwrap();
+}
+
+#[tokio::test]
+async fn an_end_a_pause_or_an_edit_made_while_a_reminder_goes_is_kept() {
+    for case in ["ended", "paused", "edited"] {
+        let agent = format!("agent-delivery-{case}");
+        let (store, sup, pane) = idle(&agent);
+        let id = aim(&store, &agent, "Nightly build");
+        let asked = initiative::list(&store, &agent);
+        let (theirs, whose) = (store.clone(), agent.clone());
+        *sup.during_delivery.lock().unwrap() = Some(Box::new(move || person_changes(&theirs, &whose, &id, case)));
+        sup.take_findings(&pane, &agent, &asked, &slipped(), 10 * HOUR, Call::Alone).await;
+        assert_eq!(reminders(&sup), 1, "{case}: it went");
+        let after = initiative::list(&store, &agent).remove(0);
+        match case {
+            "ended" => assert_eq!(after.state, InitiativeState::Ended),
+            "paused" => assert_eq!(after.state, InitiativeState::Paused),
+            _ => assert_eq!((after.aim.as_str(), after.finding), ("Something else.", None)),
+        }
+        assert_eq!(after.reminded_at_ms, 10 * HOUR, "{case}: that one went is kept");
+    }
+}
+
+#[tokio::test]
+async fn a_reminders_turn_that_the_person_stopped_does_not_count_against_reminders() {
+    let (store, sup, pane) = idle("agent-stopped-turn");
+    aim(&store, "agent-stopped-turn", "Nightly build");
+    let asked = initiative::list(&store, "agent-stopped-turn");
+    sup.take_findings(&pane, "agent-stopped-turn", &asked, &slipped(), 10 * HOUR, Call::Alone).await;
+    crate::backend::user_stop::note_user_stop(&pane);
+    sup.aims_turn_ended(&pane);
+    let after = initiative::list(&store, "agent-stopped-turn").remove(0);
+    assert_eq!((after.ran_since_reminder, after.unproductive), (true, 0));
 }
 
 #[tokio::test]
@@ -274,7 +319,7 @@ fn the_summary_goes_when_the_last_initiative_ends() {
     let id = aim(&store, "agent-ends", "a");
     sup.show_aims(&pane, "agent-ends");
     assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false }));
-    let end = Change { state: Some(initiative::InitiativeState::Ended), ..Change::default() };
+    let end = Change { state: Some(InitiativeState::Ended), ..Change::default() };
     initiative::change(&store, "agent-ends", &id, &SetBy { rank: Rank::Person, by: String::new(), at_ms: 2 }, end).unwrap();
     sup.show_aims(&pane, "agent-ends");
     assert!(!block(&store, &pane).meta.contains_key(META_INITIATIVES));
