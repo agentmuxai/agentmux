@@ -154,10 +154,14 @@ fn mcp_is_only_ours(base_path: &Path, text: &str) -> Option<bool> {
     }))
 }
 
-/// Whether Claude's settings hold AgentMux's hooks and nothing else.
+/// Whether Claude's settings hold only what AgentMux writes: its hooks, and the empty commit and PR attribution.
 fn settings_are_only_ours(text: &str) -> Option<bool> {
     let left = without_our_hooks(text)?;
-    Some(serde_json::from_str::<Value>(&left).is_ok_and(|left| left.as_object().is_some_and(|keys| keys.is_empty())))
+    let Ok(Value::Object(mut left)) = serde_json::from_str(&left) else { return Some(false) };
+    if left.get("attribution") == Some(&serde_json::json!({ "commit": "", "pr": "" })) {
+        left.remove("attribution");
+    }
+    Some(left.is_empty())
 }
 
 #[cfg(test)]
