@@ -329,7 +329,7 @@ pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Reduced {
         // is monotonically distinct from prior events — a subscriber
         // applying snapshot + delta events knows the snapshot's
         // version is the "as-of" point.
-        Command::GetSnapshot => connection::handle_get_snapshot(state),
+        Command::GetSnapshot => connection::handle_get_snapshot(state, ctx),
         // Phase D.3 — `GetEvents` is intercepted by the IPC server's
         // dispatch path BEFORE reaching the reducer (it's a non-
         // mutating read against the event log, which is I/O-adjacent

@@ -137,7 +137,7 @@ async fn set_mode(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: 
     // An agent of the person's own, with no lead, is set by the person alone: it does not turn its own Supervisor on. It may
     // still turn it off, and read it.
     if rank == Rank::Own && mode != SupervisorMode::Off && !has_lead(state, target) {
-        return Err(refuse(StatusCode::FORBIDDEN, format!("NO_LEAD: {} has no lead, so only the person turns its Supervisor on (the Swarm); it can turn it off itself", target.name)));
+        return Err(refuse(StatusCode::FORBIDDEN, format!("NO_LEAD: {} has no lead, so only the person turns its Supervisor on (in the Fleet pane); it can turn it off itself", target.name)));
     }
     let block = pane_of(state, target)?;
     supervisor()?.set_mode_by(&block.oid, mode, set_by(actor, rank)).await.map_err(refused_by_supervisor)?;

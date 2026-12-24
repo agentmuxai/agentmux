@@ -431,7 +431,7 @@ pub(crate) async fn run_windows(
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, job_handle, &startup_sink, None)
     );
     let (saga_coord, ipc_handle, host_pipe) = setup_result;
-    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state));
+    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state), &paths.data_dir, &dir_hash);
     // `mut`: SPEC_SRV_SUPERVISION_RECYCLE — an srv respawn rebinds this to
     // the new endpoints; the subsequent (deliberate) host restart then picks
     // them up through the existing `spawn_host_supervised(..., &srv_result,

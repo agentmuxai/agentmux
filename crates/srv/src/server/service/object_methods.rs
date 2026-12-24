@@ -314,6 +314,9 @@ pub(super) async fn update_object_meta_patch(state: &AppState, args: &[serde_jso
     if let Err(e) = crate::server::browser_owner::guard_client_meta_write(&oref_str, &meta_update) {
         return Err(WebReturnType::error(e));
     }
+    if let Some(key) = meta_update.keys().find(|key| crate::backend::storage::person_text::is_key(key)) {
+        return Err(WebReturnType::error(format!("{key} is stored only for the AgentMux window, which writes it with setmeta")));
+    }
     let meta_value = serde_json::to_value(&meta_update).unwrap_or(serde_json::Value::Null);
     let Some(cmd) = meta_command(&oref, meta_value) else {
         // Remaining otypes (Layout, Client, Temp) aren't
