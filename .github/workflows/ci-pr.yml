@@ -1279,6 +1279,10 @@ jobs:
         run: cargo machete
       - name: Name-resolver callers (identity M3, spec §9.3)
         run: bash scripts/check-name-resolver-callers.sh
+      # crates/common/tests/spawn_sites.json: the one list of the places that start a program. The two Rust tests that
+      # read it run much later, so a missing row is named here, with the row to add.
+      - name: Every start of a program is on the list
+        run: node scripts/check-spawn-inventory.mjs
       - name: No new hand-rolled epoch time (use agentmux_common::time)
         run: node scripts/check-time-helpers.mjs
       - name: No new untyped RPC handlers (use register_typed)
