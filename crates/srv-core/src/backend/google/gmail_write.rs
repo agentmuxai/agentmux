@@ -340,6 +340,18 @@ fn without_attachment_ids(v: &Value) -> Value {
     }
 }
 
+/// Adds the parts of `part` that have no file name and aren't the mail's text, such as a picture pasted into it.
+fn unnamed_parts(part: &Value, out: &mut Vec<String>) {
+    if let Some(parts) = part.get("parts").and_then(Value::as_array) {
+        parts.iter().for_each(|p| unnamed_parts(p, out));
+        return;
+    }
+    let mime = s(part, "/mimeType").to_ascii_lowercase();
+    if s(part, "/filename").is_empty() && !matches!(mime.as_str(), "" | "text/plain" | "text/html") && !mime.starts_with("multipart/") {
+        out.push(format!("{} ({} bytes)", line(&mime, 100), part.pointer("/body/size").and_then(Value::as_u64).unwrap_or(0)));
+    }
+}
+
 impl DraftView {
     /// The stored message's id, which Gmail replaces whenever the draft is saved.
     pub fn message_id(&self) -> &str {
@@ -355,10 +367,11 @@ impl DraftView {
         let body = tidy(&body_text(p));
         let html = tidy(&html_alternative(p));
         let html = if html.is_empty() || normalized(&html) == normalized(&body) { String::new() } else { html };
-        let attachments = attachments(p)
+        let mut attachments: Vec<String> = attachments(p)
             .iter()
             .map(|a| format!("{} ({} bytes)", s(a, "/filename"), a.get("size").and_then(Value::as_u64).unwrap_or(0)))
             .collect();
+        unnamed_parts(p, &mut attachments);
         let mut hash = Sha256::new();
         hash.update(without_attachment_ids(p).to_string().as_bytes());
         let version = format!("{}:{}", s(msg, "/id"), hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>());

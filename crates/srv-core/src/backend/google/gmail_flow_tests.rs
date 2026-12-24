@@ -627,6 +627,22 @@ async fn a_draft_with_files_is_never_replaced() {
 }
 
 #[tokio::test]
+async fn a_draft_with_a_pasted_picture_that_has_no_file_name_is_not_replaced() {
+    let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
+    let mut pictured = draft_as("r-picture", "m1", "Hi");
+    let text = pictured["message"]["payload"]["body"].clone();
+    pictured["message"]["payload"] = json!({ "mimeType": "multipart/related", "headers": [{ "name": "To", "value": "bob@example.com" }], "parts": [
+        { "mimeType": "text/plain", "body": text },
+        { "mimeType": "image/png", "filename": "", "body": { "attachmentId": "A1", "size": 10 } },
+    ] });
+    let google = StubGoogle::new(vec![(200, pictured)]);
+    let out = run(&w, &google, &Person::says(Answer::No), "update_draft", update("r-picture", "Hey")).await.unwrap();
+    assert!(out["result"]["refused"].as_str().unwrap().contains("files or pictures"), "{out}");
+    assert!(out["result"]["now"]["attachments"][0].as_str().unwrap().starts_with("image/png"), "{out}");
+    assert_eq!(methods(&google), ["GET"]);
+}
+
+#[tokio::test]
 async fn only_calls_that_put_a_question_to_the_person_count_toward_the_hourly_limit() {
     let w = world(WRITE_SCOPES, Some(GrantLevel::Write));
     let now = chrono::Utc::now().timestamp_millis();

@@ -214,11 +214,12 @@ fn remember_draft(key: SeenKey, message_id: &str) {
     seen.insert(key, message_id.to_string());
 }
 
-const HAS_FILES: &str = "not updated: the draft has files attached, which update_draft would remove. Ask the person to make the change, or write a new draft with create_draft";
+const HAS_FILES: &str = "not updated: the draft has files or pictures in it, which update_draft would remove. Ask the person to make the change, or write a new draft with create_draft";
 const CHANGED: &str = "not updated: the draft is not as you last wrote or saw it (the person may have edited it). What it holds is below: keep their changes in your text, then call update_draft again";
 
 /// `update_draft` replaces the whole draft, so it goes ahead only on a draft that is still what this
 /// agent last wrote or saw and has no files. Otherwise: why not, with the draft as it is.
+/// Gmail has no conditional write, so a save between this read and that one is still lost.
 async fn refuse_changed_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets>(
     deps: &CallDeps<'_, G, O, S>,
     access: &Access,
