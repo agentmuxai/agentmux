@@ -10,7 +10,8 @@
 //! and srv, once a minute while a slot is held, adds up the CPU of that process and everything
 //! below it. Git Bash can break that chain (a native program it starts may not be its child), so
 //! the script also gives the command `BUILD_SLOT_RUN=<token>`, which everything it starts
-//! inherits: those processes are counted too. When the sum has not moved, srv
+//! inherits: those processes are counted too, and so is an sccache server, which compiles for the
+//! run although an earlier one may have started it. When the sum has not moved, srv
 //!
 //! - writes `<slot>/idle` (`build-slot status` prints "idle for N min, no CPU"), and
 //! - tells the holder's agent once, then at most once an hour while it stays idle.
@@ -48,20 +49,33 @@ pub struct Proc {
     pub parent: Option<u32>,
     /// CPU time used since it started, user plus kernel, in milliseconds.
     pub cpu_ms: u64,
+    /// When it started, in epoch seconds.
+    pub started: u64,
     pub name: String,
     /// The build-slot run it was started by, from its environment.
     pub run: Option<String>,
 }
 
-/// The processes of the run `token` whose script is `root`: `root`, those that carry the token, and everything below
-/// either. Empty when none of them is running.
+/// Whether `p` is sccache: its server compiles outside any run's tree.
+fn is_sccache(p: &Proc) -> bool {
+    let name = p.name.to_ascii_lowercase();
+    name == "sccache" || name == "sccache.exe"
+}
+
+/// The processes of the run `token` whose script is `root`: `root`, those that carry the token, sccache when the run has
+/// any process, and everything below those. Empty when the run has none.
 pub fn run_processes<'a>(procs: &'a [Proc], root: u32, token: &str) -> Vec<&'a Proc> {
     let mut seen: HashSet<u32> = procs.iter().filter(|p| p.pid == root || p.run.as_deref() == Some(token)).map(|p| p.pid).collect();
+    if !seen.is_empty() {
+        seen.extend(procs.iter().filter(|p| is_sccache(p)).map(|p| p.pid));
+    }
     let mut queue: Vec<u32> = seen.iter().copied().collect();
     while let Some(pid) = queue.pop() {
+        let Some(parent_started) = procs.iter().find(|p| p.pid == pid).map(|p| p.started) else { continue };
         for p in procs {
-            // A parent link can be stale (a reused pid): `seen` keeps it from looping.
-            if p.parent == Some(pid) && seen.insert(p.pid) {
+            // A parent id can name a process that reused it: a child is never older than its parent. `seen` keeps a
+            // cycle from looping.
+            if p.parent == Some(pid) && p.started >= parent_started && seen.insert(p.pid) {
                 queue.push(p.pid);
             }
         }
@@ -203,9 +217,11 @@ pub fn note_text(idle: &Idle, now: u64) -> String {
     )
 }
 
-fn snapshot(sys: &mut sysinfo::System) -> Vec<Proc> {
-    // A process's environment does not change, so it is read once.
-    let wanted = sysinfo::ProcessRefreshKind::nothing().with_cpu().with_environ(sysinfo::UpdateKind::OnlyIfNotSet);
+/// The machine's processes now. Nothing read is kept after the call: the environments it looks through hold other
+/// programs' secrets. Threads are left out, which Linux would otherwise list as processes.
+fn snapshot() -> Vec<Proc> {
+    let mut sys = sysinfo::System::new();
+    let wanted = sysinfo::ProcessRefreshKind::nothing().with_cpu().with_environ(sysinfo::UpdateKind::Always).without_tasks();
     sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, wanted);
     sys.processes()
         .iter()
@@ -213,6 +229,7 @@ fn snapshot(sys: &mut sysinfo::System) -> Vec<Proc> {
             pid: pid.as_u32(),
             parent: p.parent().map(|p| p.as_u32()),
             cpu_ms: p.accumulated_cpu_time(),
+            started: p.start_time(),
             name: p.name().to_string_lossy().into_owned(),
             run: p.environ().iter().find_map(|e| e.to_str()?.strip_prefix(RUN_VAR)).map(str::to_string),
         })
@@ -245,12 +262,12 @@ pub fn install() {
         return;
     };
     let spawned = std::thread::Builder::new().name("build-slot-idle".into()).spawn(move || {
-        let (mut watch, mut sys) = (Watch::default(), sysinfo::System::new());
+        let mut watch = Watch::default();
         loop {
             std::thread::sleep(CHECK_EVERY);
             let Some(root) = slot::lock_dir() else { return };
             let now = agentmux_common::time::now_secs_u64();
-            let Some(idle) = check(&root, &mut watch, now, || snapshot(&mut sys)).filter(|i| i.notify) else { continue };
+            let Some(idle) = check(&root, &mut watch, now, snapshot).filter(|i| i.notify) else { continue };
             tell_holder(&runtime, crate::backend::reactive::get_global_handler(), &idle, now);
         }
     });
@@ -264,11 +281,11 @@ mod tests {
     use super::*;
 
     fn p(pid: u32, parent: Option<u32>, cpu_ms: u64) -> Proc {
-        Proc { pid, parent, cpu_ms, name: format!("p{pid}.exe"), run: None }
+        Proc { pid, parent, cpu_ms, started: 0, name: format!("p{pid}.exe"), run: None }
     }
 
     fn of_run(token: &str, name: &str, pid: u32, parent: Option<u32>, cpu_ms: u64) -> Proc {
-        Proc { pid, parent, cpu_ms, name: name.into(), run: Some(token.into()) }
+        Proc { pid, parent, cpu_ms, started: 0, name: name.into(), run: Some(token.into()) }
     }
 
     fn cpu_of(procs: &[Proc], root: u32) -> u64 {
@@ -296,6 +313,22 @@ mod tests {
         ];
         assert_eq!(cpu_of(&procs, 10), 14_800);
         assert_eq!(measured_text(&run_processes(&procs, 10, "tok")), "cargo.exe, p10.exe, p31.exe, rustc.exe");
+    }
+
+    #[test]
+    fn a_process_older_than_its_parent_id_is_not_that_processes_child() {
+        let at = |started: u64, pid: u32, parent: Option<u32>| Proc { started, ..p(pid, parent, 1000) };
+        // 30 reused the id of 20's long-gone parent.
+        let procs = [at(500, 10, None), at(600, 30, Some(10)), at(100, 20, Some(30)), at(700, 31, Some(30))];
+        assert_eq!(cpu_of(&procs, 10), 3000, "20 and what is below it are not counted");
+    }
+
+    #[test]
+    fn an_sccache_server_counts_while_the_run_has_a_process() {
+        let server = Proc { name: "sccache.exe".into(), ..p(50, None, 8000) };
+        let procs = [p(10, None, 100), server, p(51, Some(50), 900)];
+        assert_eq!(cpu_of(&procs, 10), 9000, "the server and the compiler it runs");
+        assert!(run_processes(&procs, 99, "tok").is_empty(), "not on its own, once the run is gone");
     }
 
     #[test]
