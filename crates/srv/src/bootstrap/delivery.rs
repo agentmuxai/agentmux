@@ -176,8 +176,8 @@ pub fn install_agent_turn_delivery(state: &AppState) {
         }));
 }
 
-/// What a delivery answers for the turn it started, or could not start. AgentMux's own note refused for a sign-in
-/// renewal is kept here, as most of its senders do not send it again.
+/// What a delivery answers for the turn it started, or could not start. AgentMux's own note refused only for now
+/// (a sign-in renewal, another start in its pane) is kept here, as most of its senders do not send it again.
 fn answer_for_start(
     started: Result<(), String>,
     queued_behind_turn: bool,
@@ -187,20 +187,24 @@ fn answer_for_start(
     message: String,
     from: backend::message_origin::MessageOrigin,
 ) -> Result<reactive::SenderDelivery, String> {
+    let for_now = |e: &str| reactive::is_sign_in_renewing(e) || backend::start_queue::is_refusal(e);
     match started {
         Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
         Ok(()) => Ok(reactive::SenderDelivery::Delivered),
-        Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
+        Err(e) if for_now(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
             // A message already held for the agent was there first, so the note goes behind it rather than starting
-            // ahead of it.
-            if message_held_for(&deps, &block_id) {
-                reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &message);
+            // ahead of it. After a failed start or a stop it does not try a start of its own either.
+            if message_held_for(&deps, &block_id)
+                || backend::start_queue::backing_off(&block_id)
+                || backend::start_queue::left_stopped(&block_id)
+            {
+                keep_for_next_turn(&block_id, &message);
             } else {
-                start_after_sign_in(handle, deps, block_id, message, from);
+                start_later(handle, deps, block_id, message, from);
             }
             Ok(reactive::SenderDelivery::Deferred)
         }
-        Err(e) if reactive::is_sign_in_renewing(&e) => {
+        Err(e) if for_now(&e) => {
             tracing::info!(block_id = %block_id, "reactive delivery: not started yet: {e}");
             Err(e)
         }
@@ -231,16 +235,24 @@ fn message_held_for(deps: &crate::server::agent_handlers::AgentTurnDeps, block_i
     held.is_ok_and(|rows| rows.iter().any(|row| row.sender_expires_at_ms.is_none_or(|at| at > now)))
 }
 
-/// Starts a note's turn from a task of its own, where it can wait for the sign-in without the handler's lock. A start
-/// that fails then keeps the note for the agent's next turn.
-fn start_after_sign_in(
+fn keep_for_next_turn(block_id: &str, note: &str) {
+    reactive::held_notes::hold(block_id, &format!("start-wait:{}", uuid::Uuid::new_v4()), note);
+}
+
+/// Starts a note's turn from a task of its own, where it can wait for its place and the sign-in without the handler's
+/// lock. A start that fails then keeps the note for the agent's next turn, as does a stop made before the task ran.
+fn start_later(
     handle: &tokio::runtime::Handle,
     deps: crate::server::agent_handlers::AgentTurnDeps,
     block_id: String,
     note: String,
     from: backend::message_origin::MessageOrigin,
 ) {
+    let stops = backend::start_queue::stops(&block_id);
     handle.spawn(async move {
+        if backend::start_queue::stops(&block_id) != stops {
+            return keep_for_next_turn(&block_id, &note);
+        }
         let started = crate::server::agent_handlers::run_agent_turn(
             &deps,
             block_id.clone(),
@@ -252,8 +264,8 @@ fn start_after_sign_in(
         )
         .await;
         if let Err(e) = started {
-            tracing::warn!(block_id = %block_id, error = %e, "reactive delivery: note not started after the sign-in wait, kept for the next turn");
-            reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &note);
+            tracing::warn!(block_id = %block_id, error = %e, "reactive delivery: note not started after its wait, kept for the next turn");
+            keep_for_next_turn(&block_id, &note);
         }
     });
 }

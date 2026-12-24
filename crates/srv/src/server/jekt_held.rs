@@ -117,6 +117,17 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     true
 }
 
+/// Whether the pane of `uid` is one to leave alone this pass, with nothing tried or counted. Its pane registered it but
+/// its controller is not there yet (every resumed pane, for seconds, when AgentMux starts; the controller registering
+/// wakes the loop, `controller_wait`). Or it was stopped and nothing new was sent or started since: what is held does
+/// not start it again (`start_queue`).
+fn pane_not_to_be_tried(state: &AppState, uid: &str) -> bool {
+    state.reactive_handler.block_for_uid(uid).is_some_and(|block_id| {
+        crate::backend::reactive::controller_wait::awaits_controller(&block_id)
+            || crate::backend::start_queue::left_stopped(&block_id)
+    })
+}
+
 /// [`decide`] for a routine message to an agent in `status`. The offline model API is asked apart from the
 /// cold-session rule: a cold session's verdict is `Wait Cold`, which would otherwise hide it, and the
 /// replay would inject what was held for the API into a turn that fails.
@@ -251,10 +262,7 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
         if !state.reactive_handler.has_uid_registration(&uid) {
             continue;
         }
-        // Its pane registered it, but its controller is not there yet (every resumed pane, for
-        // seconds, when AgentMux starts): as absent as an unregistered one, so nothing is tried or
-        // counted. The controller registering wakes this loop (`controller_wait`).
-        if state.reactive_handler.block_for_uid(&uid).is_some_and(|b| crate::backend::reactive::controller_wait::awaits_controller(&b)) {
+        if pane_not_to_be_tried(state, &uid) {
             continue;
         }
         if still_needs_login(state, &uid).await {

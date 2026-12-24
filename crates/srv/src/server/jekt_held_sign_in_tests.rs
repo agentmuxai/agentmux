@@ -284,3 +284,113 @@ async fn a_note_whose_start_fails_after_the_wait_is_kept_once() {
     assert_eq!(kept(), 1);
     blockcontroller::delete_controller(&t.block_id);
 }
+
+/// A typed message, started as the pane's `agentinput` starts it, in a task of its own.
+fn typed(t: &Renewing, words: &str) -> tokio::task::JoinHandle<Result<(), String>> {
+    use crate::server::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+    let (deps, block_id, words) = (AgentTurnDeps::from_state(&t.state), t.block_id.clone(), words.to_string());
+    let from = crate::backend::message_origin::MessageOrigin::user();
+    tokio::spawn(async move { run_agent_turn(&deps, block_id, words, None, TurnRegistration::Skip, from, Vec::new()).await })
+}
+
+/// Sends an urgent jekt to the agent, as a local sender does.
+async fn jekt(t: &Renewing, id: &str, words: &str) -> serde_json::Value {
+    let req = InjectionRequest {
+        target_agent: t.slug.clone(),
+        message: words.to_string(),
+        source_agent: Some("sender".to_string()),
+        request_id: Some(id.to_string()),
+        priority: Some("urgent".to_string()),
+        delivery_tier: Some("host".to_string()),
+        ..Default::default()
+    };
+    crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", req).await
+}
+
+/// A typed message whose start waits keeps its place: a jekt that arrives meanwhile is held, and follows it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_jekt_that_arrives_while_a_typed_start_waits_follows_it() {
+    if !has_node() {
+        eprintln!("jekt_held_sign_in_tests: `node` not on PATH, skipping");
+        return;
+    }
+    let t = renewing_agent("node");
+    let got = t.dir.path().join("stub.js.received");
+    let first = crate::identity::token_warmup::ambient_gate(Some(&t.dir.path().to_string_lossy())).await;
+    let person = typed(&t, "typed first");
+    until("the typed start to take its place", || crate::backend::start_queue::holds_new(&t.block_id)).await;
+
+    let answer = jekt(&t, "req-behind", "the jekt behind").await;
+    assert_eq!(answer["held"], true, "{answer}");
+
+    drop(first);
+    person.await.unwrap().expect("the typed message starts the agent");
+    replay_pass(&t.state).await;
+    until("both messages to reach the CLI", || received(&got, "typed first") > 0 && received(&got, "the jekt behind") > 0).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((received(&got, "typed first"), received(&got, "MSGID=req-behind")), (1, 1));
+    let said = std::fs::read_to_string(&got).unwrap();
+    assert!(said.find("typed first") < said.find("the jekt behind"), "out of order: {said}");
+
+    crate::sagas::agent_teardown::stop_now(&t.block_id, false).unwrap();
+    blockcontroller::delete_controller(&t.block_id);
+}
+
+/// A stop while starts wait: none of them starts the agent. What was held waits until something new is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_while_a_start_waits_leaves_the_agent_stopped() {
+    if !has_node() {
+        eprintln!("jekt_held_sign_in_tests: `node` not on PATH, skipping");
+        return;
+    }
+    let t = renewing_agent("node");
+    let got = t.dir.path().join("stub.js.received");
+    let first = crate::identity::token_warmup::ambient_gate(Some(&t.dir.path().to_string_lossy())).await;
+    let person = typed(&t, "typed then stopped");
+    until("the typed start to take its place", || crate::backend::start_queue::holds_new(&t.block_id)).await;
+    let answer = jekt(&t, "req-stopped", "held across the stop").await;
+    assert_eq!(answer["held"], true, "{answer}");
+
+    crate::sagas::agent_teardown::stop(&t.state, &t.block_id, false, Some(false)).await.unwrap();
+    drop(first);
+    let refused = person.await.unwrap().expect_err("the stopped start does not go on");
+    assert!(crate::backend::start_queue::is_refusal(&refused), "{refused}");
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.iter().all(|(id, _)| id != "req-stopped"), "the held message was tried: {outcomes:?}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!got.exists(), "nothing started the agent again");
+
+    // Something new starts it, and what was held follows.
+    typed(&t, "after the stop").await.unwrap().expect("starts again");
+    replay_pass(&t.state).await;
+    until("both messages to reach the CLI", || received(&got, "after the stop") > 0 && received(&got, "held across the stop") > 0).await;
+    assert_eq!(received(&got, "typed then stopped"), 0);
+
+    crate::sagas::agent_teardown::stop_now(&t.block_id, false).unwrap();
+    blockcontroller::delete_controller(&t.block_id);
+}
+
+/// A start that fails: the one behind it does not try, and a jekt is held until a retry is due.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_start_holds_what_is_behind_it() {
+    let t = renewing_agent("definitely-not-a-real-binary-xyz");
+    let first = crate::identity::token_warmup::ambient_gate(Some(&t.dir.path().to_string_lossy())).await;
+    let one = typed(&t, "the one that fails");
+    until("the first start to take its place", || crate::backend::start_queue::holds_new(&t.block_id)).await;
+    let two = typed(&t, "the one behind it");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    drop(first);
+    let failed = one.await.unwrap().expect_err("no such program");
+    assert!(!crate::backend::start_queue::is_refusal(&failed), "{failed}");
+    let behind = two.await.unwrap().expect_err("not tried");
+    assert!(crate::backend::start_queue::is_refusal(&behind), "{behind}");
+
+    let answer = jekt(&t, "req-after-failure", "waits for the retry").await;
+    assert_eq!(answer["held"], true, "{answer}");
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-after-failure".to_string(), ReplayOutcome::Deferred)), "{outcomes:?}");
+    let held = t.state.mstore.jekt_held_for_target(&t.uid, 10).unwrap();
+    assert_eq!(held.iter().map(|row| row.attempts).collect::<Vec<_>>(), vec![0], "waiting is not a failed try");
+    blockcontroller::delete_controller(&t.block_id);
+}

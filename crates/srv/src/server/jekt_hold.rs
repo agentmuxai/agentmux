@@ -95,8 +95,12 @@ pub(in crate::server) async fn hold_for_refusal_here(
         }
         return Some(held.unwrap_or_else(|| needs_login_refusal(serde_json::to_value(resp).unwrap_or_default())));
     }
-    // Its sign-in is being renewed by another spawn: it is starting, and the replay loop tries again.
-    if crate::backend::reactive::controller_wait::is_no_controller(error) || crate::backend::reactive::is_sign_in_renewing(error) {
+    // Its sign-in is being renewed by another spawn, or another start has its pane: it is starting, and the replay loop
+    // tries again.
+    if crate::backend::reactive::controller_wait::is_no_controller(error)
+        || crate::backend::reactive::is_sign_in_renewing(error)
+        || crate::backend::start_queue::is_refusal(error)
+    {
         return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
     }
     None
@@ -195,7 +199,57 @@ pub(super) async fn hold_before_delivery(
     if let Some(held) = hold_if_api_offline(state, auth_via, req, replay).await {
         return Some(held);
     }
+    if let Some(held) = hold_behind_a_start(state, auth_via, req, replay).await {
+        return Some(held);
+    }
     super::jekt_cold::hold_if_cold(state, auth_via, req, replay).await
+}
+
+/// A new message for an agent whose start is under way, or that has messages waiting for one, goes behind them
+/// (`backend::start_queue`). `None` delivers, as does a message the hold doesn't apply to.
+async fn hold_behind_a_start(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    use crate::backend::reactive::handler::LookupOutcome;
+    use crate::backend::start_queue;
+    let route = crate::backend::reactive::sanitize::route_name(&req.target_agent)?;
+    let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else {
+        return None;
+    };
+    let (mstore, block_id) = (state.mstore.clone(), reg.block_id.clone());
+    let waiting = tokio::task::spawn_blocking(move || {
+        let block = mstore.get::<crate::backend::obj::Block>(&block_id).ok().flatten()?;
+        let uid = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+        mstore.jekt_held_waits(&uid, HoldReason::Starting.as_str(), agentmux_common::time::now_ms()).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false);
+    // Something new for a stopped agent: what was held for it goes first, then this.
+    if waiting {
+        start_queue::resume(&reg.block_id);
+    }
+    if !start_queue::holds_new(&reg.block_id) && !waiting {
+        return None;
+    }
+    let target = &req.target_agent;
+    let resp = crate::backend::reactive::types::InjectionResponse {
+        deferred: None,
+        success: false,
+        request_id: req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        block_id: None,
+        error: Some(format!("agent {target} is starting, try again shortly")),
+        timestamp: agentmux_common::time::now_ms_u64(),
+        effective_tier: None,
+        requires_stop: None,
+        channel_verified: None,
+    };
+    tracing::info!(target = %target, "reactive inject: a start is ahead of this message, holding it");
+    hold_with_reason(state, auth_via, req, &resp, HoldReason::Starting, None, replay).await
 }
 
 /// Whether a message to the agent on `block_id` would start a turn its offline model API fails

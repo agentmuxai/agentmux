@@ -715,3 +715,19 @@ pub(super) fn dispatch_session_agent(
 #[cfg(test)]
 #[path = "turn_steps_tests.rs"]
 mod turn_steps_tests;
+
+/// Hands the prepared turn to the block's controller, whichever kind it is.
+pub(super) async fn dispatch(turn: Turn<'_>, ctrl: &Arc<dyn blockcontroller::Controller>) -> Result<(), String> {
+    let any = ctrl.as_any();
+    if let Some(app_server_ctrl) = any.downcast_ref::<blockcontroller::app_server_controller::AppServerController>() {
+        dispatch_app_server(turn, app_server_ctrl, ctrl.turn_tracker())
+    } else if let Some(persistent_ctrl) = any.downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>() {
+        dispatch_persistent(turn, persistent_ctrl)
+    } else if let Some(subprocess_ctrl) = any.downcast_ref::<blockcontroller::subprocess::SubprocessController>() {
+        dispatch_subprocess(turn, subprocess_ctrl, ctrl.turn_tracker()).await
+    } else if let Some(acp_ctrl) = blockcontroller::session_agent::session_agent(ctrl.as_ref()) {
+        dispatch_session_agent(turn, acp_ctrl, ctrl.turn_tracker())
+    } else {
+        Err("controller is not a SubprocessController, PersistentSubprocessController or session agent".to_string())
+    }
+}

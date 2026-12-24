@@ -204,6 +204,8 @@ pub async fn run_agent_turn_joining(
     resend: bool,
 ) -> Result<(), String> {
     let origin = from.turn_origin();
+    // One start at a time in this pane, in the order they came (`backend::start_queue`).
+    let start = crate::backend::start_queue::enter(&block_id).await?;
 
     let ctrl = blockcontroller::get_controller(&block_id)
         .ok_or_else(|| format!("no controller for block {}", block_id))?;
@@ -218,7 +220,13 @@ pub async fn run_agent_turn_joining(
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
-    let env_vars = env_result.map_err(|gate| refused_turn(deps, &block_id, &gate))?;
+    let env_vars = env_result.map_err(|gate| {
+        let refusal = refused_turn(deps, &block_id, &gate);
+        if !crate::backend::reactive::is_sign_in_renewing(&refusal) {
+            start.failed(&refusal);
+        }
+        refusal
+    })?;
     // Identity M2: the UID this turn's spawn env carries (M1a), kept for the
     // Register-tail below so registration is keyed by identity without a
     // second store read (spec §4.4.1 row 2). `None` when the block has no
@@ -245,33 +253,21 @@ pub async fn run_agent_turn_joining(
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
 
-    if let Some(app_server_ctrl) =
-        ctrl.as_any()
-            .downcast_ref::<blockcontroller::app_server_controller::AppServerController>()
-    {
-        steps::dispatch_app_server(turn, app_server_ctrl, ctrl.turn_tracker())?;
+    start.check_stopped()?;
+    let sent = steps::dispatch(turn, &ctrl).await;
+    // A full queue is a running agent's answer, not a start that failed.
+    if let Some(e) = sent.as_ref().err().filter(|e| !e.contains("queue is full")) {
+        start.failed(e);
     }
-    // Try persistent controller first, fall back to subprocess
-    else if let Some(persistent_ctrl) =
-        ctrl.as_any()
-            .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
-    {
-        steps::dispatch_persistent(turn, persistent_ctrl)?;
-    } else if let Some(subprocess_ctrl) =
-        ctrl.as_any()
-            .downcast_ref::<blockcontroller::subprocess::SubprocessController>()
-    {
-        steps::dispatch_subprocess(turn, subprocess_ctrl, ctrl.turn_tracker()).await?;
-    } else if let Some(acp_ctrl) =
-        blockcontroller::session_agent::session_agent(ctrl.as_ref())
-    {
-        steps::dispatch_session_agent(turn, acp_ctrl, ctrl.turn_tracker())?;
-    } else {
-        return Err(
-            "controller is not a SubprocessController, PersistentSubprocessController or session agent"
-                .to_string(),
-        );
+    sent?;
+    // Stopped while the process was starting: stop it again, and the message was not delivered.
+    if let Err(stopped) = start.check_stopped() {
+        let _ = crate::sagas::agent_teardown::stop_now(&block_id, false);
+        return Err(stopped);
     }
+    start.started();
+    // Before registering, which takes the handler's lock.
+    drop(start);
     held_notes.delivered();
 
     // Registration is skipped on the reactive-delivery path — see
@@ -476,6 +472,7 @@ pub(crate) fn agent_stop(cmd: CommandAgentStopData) -> Result<(), String> {
     tracing::info!(block_id = %cmd.blockid, force = cmd.force, "AgentStop");
     match blockcontroller::get_controller(&cmd.blockid) {
         Some(_) => {
+            crate::backend::start_queue::stop(&cmd.blockid);
             // The one teardown path, Stop policy (SPEC_AGENT_TEARDOWN_SINGLE_PATH §5).
             crate::sagas::agent_teardown::stop_now(&cmd.blockid, !cmd.force)?;
             // Deregister: unregister_block cleans up both agent_to_block and

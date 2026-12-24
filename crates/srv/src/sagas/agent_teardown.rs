@@ -223,6 +223,8 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
 /// ([`SETTING_STOP_KEEPS_BACKGROUND`]). Errors with `NOT_RUNNING` when the
 /// block has no controller, as `agent.stop` always has.
 pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
+    // Somebody chose this stop: starts that wait for the pane end with it. Before it, so a start under way sees it.
+    crate::backend::start_queue::stop(block_id);
     let report = end_run(state, block_id, graceful, stop_background).await?;
     // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
     use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
@@ -397,6 +399,11 @@ pub(crate) fn without_sub_blocks(state: &AppState, ids: Vec<String>) -> Vec<Stri
 
 async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std::time::Instant) -> TeardownReport {
     let started = std::time::Instant::now();
+    // A closing pane ends the starts that wait for it. A replacement does not (they go to the new controller), and a
+    // stop is marked by whoever chose it, which AgentMux's own are not.
+    if matches!(policy.cli, CliStop::Graceful) {
+        crate::backend::start_queue::stop(block_id);
+    }
     // Identity and inventory while the block is still registered (step 2).
     let who = AgentIdentity::of(state, block_id);
     // Store reads (SQLite) off the async workers: a bulk close runs this

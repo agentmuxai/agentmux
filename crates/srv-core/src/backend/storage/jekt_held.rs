@@ -587,6 +587,17 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
     }
 
+    /// Whether a message for `target_uid` is held for `reason` and still to be delivered, one a replay has claimed included.
+    pub fn jekt_held_waits(&self, target_uid: &str, reason: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM db_jekt_held WHERE target_uid = ?1 AND hold_reason = ?2 AND read_at_ms = 0
+                AND expires_at_ms > ?3 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?3))",
+            params![target_uid, reason, now_ms],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Count a failed replay; returns the new attempt count.
     pub fn jekt_held_record_failure(&self, request_id: &str, error: &str) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();

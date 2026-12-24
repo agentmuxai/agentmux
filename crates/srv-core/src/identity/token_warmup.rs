@@ -71,6 +71,11 @@ pub async fn without_waiting<F: std::future::Future>(turn: F) -> F::Output {
     NO_WAIT.scope((), turn).await
 }
 
+/// Whether the start running here may wait: false inside [`without_waiting`].
+pub fn may_wait() -> bool {
+    NO_WAIT.try_with(|_| ()).is_err()
+}
+
 struct Entry {
     owner: String,
     deadline: Instant,
@@ -141,7 +146,7 @@ impl Warmup {
 
     /// `false` when `owner` would have to wait and may not ([`without_waiting`]); it then holds nothing.
     async fn enter(&self, dir: &Path, owner: &str, ambient: bool, is_stale: impl Fn() -> bool) -> bool {
-        let may_wait = NO_WAIT.try_with(|_| ()).is_err();
+        let may_wait = may_wait();
         // A caller dropped while it waited out its stagger must not leave the dir it took held.
         let mut undo = ReleaseOnDrop { warmup: self, owner, armed: true };
         let mut waited = false;

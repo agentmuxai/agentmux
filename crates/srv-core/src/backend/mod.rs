@@ -142,6 +142,7 @@ pub mod cli_uninstall;
 #[cfg(test)]
 pub(crate) mod cli_test_fixtures_tests;
 pub mod cli_notice;
+pub mod start_queue;
 pub mod startup_files;
 pub mod confined_read;
 pub mod workdir_fs;
