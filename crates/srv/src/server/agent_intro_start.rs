@@ -10,14 +10,17 @@
 //! short grace (the turns above start within a second or two), if nothing has started a turn, AgentMux starts one itself.
 //! The turn is one short line; the held introduction goes with it, so the agent speaks first with no typing from the person.
 //! A refused start is tried again only where waiting can help, so one refusal is not written into the pane over and over.
+//! The watch ends when its agent is stopped or gone from the pane; while no container runtime answers it waits for one.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use super::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+use super::app_api::agent_attach::{desired_of, DESIRED_STOPPED};
 use super::AppState;
 use crate::backend::blockcontroller::acp::{SESSION_NOT_OPEN, TURN_RUNNING};
+use crate::backend::obj::Block;
 use crate::backend::runtime_adapter::RuntimeKind;
 
 /// What the turn says. The introduction note is attached after it.
@@ -27,7 +30,8 @@ const START_MESSAGE: &str = "Your first session has started. Nothing has been as
 /// turn within this time, and then there is nothing to do.
 const GRACE: Duration = Duration::from_secs(8);
 const POLL: Duration = Duration::from_secs(3);
-/// Give up after this many looks: the agent is introduced with the first turn that does come.
+/// Give up after this many looks: the agent is introduced with the first turn that does come. A look at which no container
+/// runtime answers is not one of them (`looks_left_after`).
 const LOOKS: u32 = 60;
 
 /// What to do at one look.
@@ -50,6 +54,25 @@ pub(super) fn step(owed: bool, turn_active: bool, waited: Duration) -> Step {
         Step::Wait
     } else {
         Step::Start
+    }
+}
+
+/// Whether there is still an agent to start: its pane is there and still on it, it is registered (a stop, and closing the
+/// pane, take the registration down) and it is not recorded as stopped.
+pub(super) fn still_wanted(block: Option<&Block>, agent_id: &str, registered: bool) -> bool {
+    registered
+        && block.is_some_and(|b| {
+            crate::backend::obj::meta_get_string(&b.meta, "agentId", "") == agent_id && desired_of(b).as_deref() != Some(DESIRED_STOPPED)
+        })
+}
+
+/// The looks left after one. `blocked`: no runtime answered, so nothing could have been started and the look is free:
+/// Docker may stay down far longer than the looks last.
+pub(super) fn looks_left_after(left: u32, blocked: bool) -> u32 {
+    if blocked {
+        left
+    } else {
+        left.saturating_sub(1)
     }
 }
 
@@ -133,7 +156,14 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     let started = tokio::time::Instant::now();
     let mut awaiting_runtime = false;
-    for _ in 0..LOOKS {
+    let mut looks_left = LOOKS;
+    while looks_left > 0 {
+        let block = state.mstore.get::<Block>(block_id).ok().flatten();
+        let registered = !state.reactive_handler.names_for_block(block_id).is_empty();
+        // Docker coming back must not start a turn, and a container, for an agent that was stopped meanwhile.
+        if !still_wanted(block.as_ref(), agent_id, registered) {
+            return;
+        }
         // Owed: still on the list, or taken off it by a turn that did not go (its introduction is held again).
         let owed = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false)
             || crate::backend::reactive::held_notes::holds(block_id, crate::backend::agent_intro::NOTE_KEY);
@@ -172,6 +202,7 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
                 }
             }
         }
+        looks_left = looks_left_after(looks_left, blocked);
         tokio::time::sleep(POLL).await;
     }
     tracing::info!(block_id, "agent intro: no first turn was started; the introduction goes with the next one");
@@ -215,6 +246,34 @@ mod tests {
     #[test]
     fn a_stopped_container_runtime_is_waited_for() {
         assert_eq!(after_refusal("Container agents need Docker or Podman, and none answered.", true), AfterRefusal::AwaitRuntime);
+    }
+
+    fn block(meta: &[(&str, &str)]) -> Block {
+        let mut block = Block::default();
+        for (key, value) in meta {
+            block.meta.insert(key.to_string(), serde_json::json!(value));
+        }
+        block
+    }
+
+    #[test]
+    fn an_agent_stopped_or_gone_from_its_pane_is_not_started() {
+        let running = block(&[("agentId", "a1")]);
+        assert!(still_wanted(Some(&running), "a1", true));
+        // The pane's Stop takes the registration down; `Agents stop` also records the agent as stopped.
+        assert!(!still_wanted(Some(&running), "a1", false));
+        assert!(!still_wanted(Some(&block(&[("agentId", "a1"), ("agent:desired", DESIRED_STOPPED)])), "a1", true));
+        // Back to the picker, another agent in the pane, or the pane closed.
+        assert!(!still_wanted(Some(&block(&[])), "a1", true));
+        assert!(!still_wanted(Some(&block(&[("agentId", "a2")])), "a1", true));
+        assert!(!still_wanted(None, "a1", true));
+    }
+
+    #[test]
+    fn waiting_for_the_runtime_uses_up_no_looks() {
+        let after_an_hour_without_it = (0..1200).fold(LOOKS, |left, _| looks_left_after(left, true));
+        assert_eq!(after_an_hour_without_it, LOOKS);
+        assert_eq!((0..LOOKS + 1).fold(LOOKS, |left, _| looks_left_after(left, false)), 0);
     }
 
     #[test]
