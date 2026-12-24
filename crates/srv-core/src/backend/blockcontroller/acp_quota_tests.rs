@@ -261,8 +261,12 @@ impl Pane {
                 answer["id"] = sent["id"].clone();
                 self.reader.handle_line(answer.to_string());
             }
-            self.past_the_wait().await;
+            // What is sent at once (a switch) is answered before the clock moves, or it times out unanswered.
             next = self.sent.try_recv().ok();
+            if next.is_none() {
+                self.past_the_wait().await;
+                next = self.sent.try_recv().ok();
+            }
         }
         (prompts, switches)
     }
