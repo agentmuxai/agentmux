@@ -14,7 +14,8 @@ export type TermStartProblem = { kind: "slow" } | { kind: "failed"; message: str
 export class TermStartWatch {
     private latest = 0;
     private timer: ReturnType<typeof setTimeout> | null = null;
-    private saidSlow = false;
+    /** What the pane shows now. */
+    problem: TermStartProblem | null = null;
 
     constructor(public report: (problem: TermStartProblem | null) => void = () => {}) {}
 
@@ -42,7 +43,7 @@ export class TermStartWatch {
                 const message = e instanceof Error ? e.message : String(e);
                 // A shell left ended says nothing new, so a failure already shown stays, with its Retry.
                 if (!message.includes(ALREADY_EXITED)) this.say({ kind: "failed", message });
-                else if (this.saidSlow) this.say(null);
+                else if (this.problem?.kind === "slow") this.say(null);
             }
             throw e;
         }
@@ -53,7 +54,7 @@ export class TermStartWatch {
     }
 
     private say(problem: TermStartProblem | null): void {
-        this.saidSlow = problem?.kind === "slow";
+        this.problem = problem;
         this.report(problem);
     }
 

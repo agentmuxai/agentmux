@@ -115,11 +115,24 @@ fn canonical(value: &Value) -> String {
     }
 }
 
+/// Muse Code's `userMessage` item, from its finished-item notification. A line with a `type` is some other record.
+fn muse_user_item(record: &Value) -> Option<&Value> {
+    if record.get("type").is_some() || record.get("method").and_then(Value::as_str) != Some("item/completed") {
+        return None;
+    }
+    record.pointer("/params/item").filter(|item| item.get("kind").and_then(Value::as_str) == Some("userMessage"))
+}
+
 /// The words of a user record srv signs: its own `{"type":"user","message":{"content":…}}`, or a
 /// provider's echo of the prompt in its output, `{"type":"message","role":"user","content":…}`
-/// (Gemini), which [`append_output_line`](super::append::append_output_line) signs when srv
-/// delivered those words. `None` for any other record.
+/// (Gemini) or a `userMessage` item (Muse Code), which
+/// [`append_output_line`](super::append::append_output_line) signs when srv delivered those words.
+/// For Muse the whole item is bound: a pane shows its `displayText` over its `text`. `None` for any
+/// other record.
 fn content_of(record: &Value) -> Option<&Value> {
+    if let Some(item) = muse_user_item(record) {
+        return Some(item);
+    }
     match record.get("type").and_then(Value::as_str)? {
         "user" => record.pointer("/message/content"),
         "message" if record.get("role").and_then(Value::as_str) == Some("user") => record.get("content"),
@@ -136,10 +149,13 @@ fn is_user_record(record: &Value) -> bool {
 /// the prompt (see [`content_of`]); `None` for anything else, a user record srv wrote included.
 pub fn echoed_prompt(line: &str) -> Option<String> {
     // The cheap test first: every output line passes through here.
-    if !line.contains("\"user\"") {
+    if !line.contains("\"user\"") && !line.contains("\"userMessage\"") {
         return None;
     }
     let record: Value = serde_json::from_str(line).ok()?;
+    if let Some(item) = muse_user_item(&record) {
+        return item.get("text").and_then(Value::as_str).map(str::to_string);
+    }
     if record.get("type").and_then(Value::as_str) != Some("message") {
         return None;
     }
@@ -409,6 +425,15 @@ pub fn vet_line<'a>(owner: &str, line: &'a [u8]) -> Cow<'a, [u8]> {
         out.push(b'\n');
     }
     Cow::Owned(out)
+}
+
+/// `lines` of `owner`'s transcript as its open panes are told of them: each as [`vet_line`] gives it to a reader. A pane
+/// can't check a signature, so a message says who it is from only once it is marked `verified` here.
+pub(crate) fn shown_live<'a>(owner: &str, lines: &'a [u8]) -> Cow<'a, [u8]> {
+    if !may_carry_amx(lines) {
+        return Cow::Borrowed(lines);
+    }
+    Cow::Owned(lines.split_inclusive(|b| *b == b'\n').map(|line| vet_line(owner, line)).collect::<Vec<_>>().concat())
 }
 
 /// `data`, lines about to be written to a transcript and announced to its open panes, with every `amx` srv did not

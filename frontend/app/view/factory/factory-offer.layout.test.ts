@@ -18,6 +18,7 @@ if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const offerCss = sass.compile(join(__dirname, "factory-offer.scss")).css;
 const optionsCss = sass.compile(join(__dirname, "factory-template-options.scss")).css;
+const kanbanCss = sass.compile(join(__dirname, "../kanban/kanban.scss")).css;
 
 const TOKENS = `:root{
   --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;
@@ -267,4 +268,48 @@ describe.skipIf(!BROWSER)("the factory offer inside its pane", () => {
             expect(m.linksOverflowX, `${name} links overflow`).toBeLessThanOrEqual(1);
         }
     });
+});
+
+// The app's dark theme keeps light body text; on a white pane backdrop the offer's own surface is white, so text
+// that inherits the body's colour is nearly invisible. It must take the pane's ink instead, on a Kanban pane and
+// wherever else the offer is drawn.
+const WHITE_PANE = "--main-bg-color:#fff;--main-text-color:#111;--secondary-text-color:#444;--border-color:#bbb";
+
+function whitePaneCases(): string {
+    return `<div class="kanban-pane" id="in-kanban" style="${WHITE_PANE}">${cardMarkup()}<div class="kanban-card"><div class="kanban-card__title"><span class="kanban-card__text">Research and reports</span></div></div><p id="plain">plain</p></div>
+<div id="on-own" style="${WHITE_PANE}">${cardMarkup()}<div id="look" style="${WHITE_PANE}">${lookMarkup()}</div></div>`;
+}
+
+const WHITE_MEASURE = `
+const colour = (root, sel) => getComputedStyle(document.querySelector(root + " " + sel)).color;
+const result = {
+  inKanbanTitle: colour("#in-kanban", ".factory-offer__title"),
+  inKanbanName: colour("#in-kanban", ".factory-template-option__name"),
+  inKanbanCardText: colour("#in-kanban", ".kanban-card__text"),
+  inKanbanPlain: colour("#in-kanban", "#plain"),
+  ownTitle: colour("#on-own", ".factory-offer__title"),
+  ownName: colour("#on-own", ".factory-template-option__name"),
+  lookName: colour("#look", ".factory-look__name"),
+};
+const out = document.createElement("pre");
+out.id = "result";
+out.textContent = JSON.stringify(result);
+document.body.appendChild(out);
+`;
+
+describe.skipIf(!BROWSER)("the factory offer's text on a light pane in a dark app theme", () => {
+    it("takes its ink from the surface it is drawn on, not the app theme", async () => {
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${kanbanCss}\n${offerCss}\n${optionsCss}</style>${whitePaneCases()}<script>window.addEventListener("load",()=>{${WHITE_MEASURE}})</script>`;
+        const colours = await measureInBrowser<Record<string, string>>(BROWSER!, html, { width: 900, height: 1000 });
+        const paneInk = "rgb(17, 17, 17)";
+        expect(colours).toEqual({
+            inKanbanTitle: paneInk,
+            inKanbanName: paneInk,
+            inKanbanCardText: paneInk,
+            inKanbanPlain: paneInk,
+            ownTitle: paneInk,
+            ownName: paneInk,
+            lookName: paneInk,
+        });
+    }, 90_000);
 });

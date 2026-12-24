@@ -70,7 +70,10 @@ else
     # The branch as it is in the working tree (committed, staged and edited), so the answer is the same
     # before and after the commit: scripts/lib/branch-changes.mjs prints git's --name-status rows, deletions left out.
     changes=$(node "$(dirname "${BASH_SOURCE[0]}")/lib/branch-changes.mjs" --ref "$ref" 2>/dev/null || true)
-    mapfile -t files < <(printf '%s
+    files=()
+    while IFS= read -r line; do
+        files+=("$line")
+    done < <(printf '%s
 ' "$changes" | awk '
         $1 == "R100" { next }
         $1 ~ /^R/    { p = $3 }

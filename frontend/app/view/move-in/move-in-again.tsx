@@ -68,22 +68,67 @@ export function RunAgain(props: { asks: boolean; onAgain: () => void }): JSX.Ele
 }
 
 export function UndoNote(props: {
-    result: { undone: boolean; removed: string[]; workspaces: string[]; notes: string[] };
+    result: {
+        undone: boolean;
+        removed: string[];
+        workspaces: string[];
+        notes: string[];
+        imported?: number;
+        importsKept?: number;
+        keptAgents?: boolean;
+    };
 }): JSX.Element {
+    // What went depends on the choice: keeping the agents keeps their imported sessions.
+    const said = () => {
+        const result = props.result;
+        if (!result.undone) return t("moveIn.ready.notUndone");
+        if (result.keptAgents) return t("moveIn.ready.kept", { count: result.importsKept ?? 0 });
+        if (result.removed.length === 0 && (result.imported ?? 0) > 0) return t("moveIn.import.removed", { count: result.imported ?? 0 });
+        const agents = t("moveIn.ready.agentCount", { count: result.removed.length });
+        const folders = t("moveIn.ready.folderCount", { count: result.workspaces.length });
+        return t("moveIn.ready.removed", { agents, folders });
+    };
     return (
         <p class="move-in-muted">
-            {props.result.undone
-                ? t("moveIn.ready.removed", {
-                      agents: String(props.result.removed.length),
-                      folders: String(props.result.workspaces.length),
-                  })
-                : t("moveIn.ready.notUndone")}
+            {said()}
             <For each={props.result.notes}>{(note) => <span class="move-in-muted"> · {note}</span>}</For>
         </p>
     );
 }
 
+/** The imported sessions kept with the agents, and the way to remove them after all. */
+export function RemoveKept(props: { busy: boolean; onRemove: () => void }): JSX.Element {
+    const [asking, setAsking] = createSignal(false);
+    return (
+        <Show
+            when={asking()}
+            fallback={
+                <div class="move-in-actions">
+                    <Button disabled={props.busy} onClick={() => setAsking(true)} data-testid="move-in-remove-kept">
+                        {t("moveIn.import.undoRemove")}
+                    </Button>
+                </div>
+            }
+        >
+            <ConfirmPanel
+                title={t("moveIn.ready.removeKeptTitle")}
+                confirmLabel={t("moveIn.import.undoRemove")}
+                cancelLabel={t("moveIn.ready.cancel")}
+                onConfirm={() => {
+                    setAsking(false);
+                    props.onRemove();
+                }}
+                onCancel={() => setAsking(false)}
+            >
+                {t("moveIn.ready.removeKeptAsk")}
+            </ConfirmPanel>
+        </Show>
+    );
+}
+
 export function ReadyUndo(props: {
+    /** An import with no agent made: there is nothing to keep, and the words are about the sessions only. */
+    importOnly?: boolean;
     ready: {
         confirming: () => boolean;
         setConfirming: (value: boolean) => void;
@@ -98,23 +143,25 @@ export function ReadyUndo(props: {
             fallback={
                 <div class="move-in-actions">
                     <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)} data-testid="move-in-undo">
-                        {t("moveIn.ready.undo")}
+                        {props.importOnly ? t("moveIn.import.undo") : t("moveIn.ready.undo")}
                     </Button>
                 </div>
             }
         >
-            <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
+            <p class="move-in-muted">{props.importOnly ? t("moveIn.import.undoHint") : t("moveIn.ready.undoHint")}</p>
             <label class="move-in-summary__confirm">
                 <input type="checkbox" checked={keepRecord()} onChange={(e) => setKeepRecord(e.currentTarget.checked)} />
                 <span>{t("moveIn.ready.undoKeepRecord")}</span>
             </label>
             <div class="move-in-actions">
                 <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())} data-testid="move-in-undo-confirm-remove">
-                    {t("moveIn.ready.undoRemove")}
+                    {props.importOnly ? t("moveIn.import.undoRemove") : t("moveIn.ready.undoRemove")}
                 </Button>
-                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
-                    {t("moveIn.ready.undoKeep")}
-                </Button>
+                <Show when={!props.importOnly}>
+                    <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
+                        {t("moveIn.ready.undoKeep")}
+                    </Button>
+                </Show>
                 <Button tone="quiet" onClick={() => props.ready.setConfirming(false)} data-testid="move-in-undo-cancel">
                     {t("moveIn.ready.cancel")}
                 </Button>
