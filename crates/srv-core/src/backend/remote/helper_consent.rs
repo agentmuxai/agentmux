@@ -13,6 +13,10 @@
 //! setting: letting an agent use a host is not letting it install software
 //! there.
 //!
+//! The one install that asks nothing new is an upgrade for a session already
+//! waiting on a host, held by an older helper ([`upgrade_without_asking`]).
+//! Removing the helper takes back every earlier yes ([`take_back_yes`]).
+//!
 //! The server installs the window and the settings ([`install`]) once srv is
 //! up; until then (and in tests) there is no one to ask, so nothing installs.
 
@@ -239,6 +243,25 @@ pub fn forget_answers(connection: &str) {
     not_installed_hosts().remove(&key);
 }
 
+/// The person confirmed removing the helper from `connection`: every earlier yes is taken back, so nothing installs it
+/// there again until they say yes again. What was answered since srv started is forgotten, and a stored Always (the
+/// host's, or the global one) is outweighed by this host's own Ask, which holds across a restart.
+pub fn take_back_yes(connection: &str) {
+    forget_answers(connection);
+    if let Some(deps) = DEPS.get() {
+        take_back_stored_yes(deps, connection);
+    }
+}
+
+fn take_back_stored_yes(deps: &Deps, connection: &str) {
+    let (host, global) = (deps.settings)(connection);
+    if Policy::resolve(&host, &global) == Policy::Always {
+        if let Err(e) = (deps.remember)(connection, "ask") {
+            tracing::warn!(connection = %connection, error = %e, "removing the helper: could not set the host back to Ask");
+        }
+    }
+}
+
 /// Remember an answer until srv restarts: "Not now" for [`plain_instead`],
 /// Install so the host isn't asked again; each undoes the other. A closed
 /// window is no answer.
@@ -355,16 +378,19 @@ pub async fn allow_install(connection: &str, block_id: Option<&str>, need: Need)
     let deps = DEPS
         .get()
         .ok_or_else(|| "AgentMux could not ask whether to install its helper".to_string())?;
-    let ran_here = super::helper_hosts::known(connection);
-    if upgrade_install_allowed(deps, connection, block_id, need, ran_here) {
-        return Ok(());
-    }
     allow_install_with(deps, connection, block_id, need).await
 }
 
-/// On a host the helper already ran on (`ran_here`), installing this AgentMux's version for a terminal is the
-/// upgrade's doing and not a new question: a session may be waiting there. Not when the setting is Never, the person
-/// said Not now since srv started, a try already failed for an offered pane, or the pane is an agent's.
+/// Whether a terminal may bring a host's helper up to this AgentMux's version without a new question. Only for a
+/// session waiting there, held by an older helper (the caller's to check), on a host the helper was installed on.
+pub fn upgrade_without_asking(connection: &str, block_id: Option<&str>, need: Need) -> bool {
+    let ran_here = super::helper_hosts::known(connection);
+    DEPS.get().is_some_and(|deps| upgrade_install_allowed(deps, connection, block_id, need, ran_here))
+}
+
+/// [`upgrade_without_asking`] with its dependencies given. No on a host the helper never ran on (`ran_here`), when the
+/// setting is Never, the person said Not now since srv started, a try already failed for an offered pane, or the pane
+/// is an agent's.
 fn upgrade_install_allowed(deps: &Deps, connection: &str, block_id: Option<&str>, need: Need, ran_here: bool) -> bool {
     let Need::Terminal { by_default } = need else { return false };
     let key = host_key(connection);
@@ -539,6 +565,35 @@ mod tests {
         assert!(!allowed("", terminal, true, None), "no pane counts as an agent's");
         note_answer("upgrade-declined@box", Answer { answered: true, approve: false, remember: false });
         assert!(!upgrade_install_allowed(&deps(""), "upgrade-declined@box", Some("upgrade-pane"), terminal, true));
+    }
+
+    /// Removing the helper takes back a stored Always, the host's or the global one, and leaves Ask and Never be.
+    #[test]
+    fn removing_the_helper_takes_back_a_stored_yes() {
+        use std::sync::{Arc, Mutex};
+        let stored = |host: &'static str, global: &'static str| {
+            let written: Arc<Mutex<Vec<String>>> = Default::default();
+            let seen = written.clone();
+            let deps = Deps {
+                ask: Box::new(|_, _| Box::pin(async { panic!("nothing is asked") })),
+                settings: Box::new(move |_| (host.to_string(), global.to_string())),
+                remember: Box::new(move |_, value| {
+                    seen.lock().unwrap().push(value.to_string());
+                    Ok(())
+                }),
+            };
+            take_back_stored_yes(&deps, "removed@box");
+            let written = written.lock().unwrap().clone();
+            written
+        };
+        assert_eq!(stored("always", ""), ["ask"]);
+        assert_eq!(stored("", "always"), ["ask"], "the host's own Ask outweighs a global Always");
+        assert!(stored("", "").is_empty());
+        assert!(stored("never", "always").is_empty(), "Never is not a yes, and stays");
+
+        note_answer("removed@box", Answer { answered: true, approve: true, remember: false });
+        take_back_yes("removed@box");
+        assert!(!approved().contains(&host_key("removed@box")), "an Install said since srv started goes too");
     }
 
     /// A restart brings back all of a host's terminals at once: they share

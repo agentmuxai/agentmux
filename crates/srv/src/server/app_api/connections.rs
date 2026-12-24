@@ -339,7 +339,7 @@ async fn test_remote(state: &AppState, connection: &str, block: &str) -> Result<
 /// SPEC_REMOTES_PANE_2026_10_05.md), once the user confirms in pane `block`,
 /// naming the sessions that will end.
 async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Result<(), String> {
-    use crate::backend::remote::{files, helper_hosts, helper_install, host::HostSsh};
+    use crate::backend::remote::{files, helper_consent, helper_hosts, helper_install, host::HostSsh};
     let name = ssh_host(connection, "has no AgentMux helper to remove")?;
     if block.is_empty() {
         return Err("removing the helper needs the pane asking, to ask the user in".into());
@@ -350,7 +350,7 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     // more can still be removed, told that what runs there is unknown.
     let count = || async {
         match sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await {
-            Ok(running) => Ok(Some(running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count())),
+            Ok(running) => Ok(Some(running.into_iter().filter(|s| s.backend == sessions::BACKEND_HELPER).map(|s| s.id).collect())),
             Err(e) if e == sessions::UNCOUNTED => Ok(None),
             Err(e) => Err(e),
         }
@@ -375,6 +375,13 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
         }
     };
     let ending = sessions::confirm_removal(count, confirm).await?;
+    // The yes to removing takes back every earlier yes to installing, at once and under every name of the machine: a
+    // pane that reconnects from here on asks rather than installs.
+    helper_consent::take_back_yes(&name);
+    let mut names = vec![name.clone()];
+    names.extend(helper_hosts::same_machine(&name).await);
+    names.iter().skip(1).for_each(|other| helper_consent::take_back_yes(other));
+    let _no_installs = helper_install::hold_installs(&names).await;
     let mut host = HostSsh::for_connection(&name)?;
     let _grant = host.ask_user_in(block, &name, &state.auth_key);
     let out = host
@@ -390,7 +397,7 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
         tracing::warn!(connection = %name, error = %e, "could not forget the removed helper");
     }
     // Its next need asks again (spec §4.9), whatever was answered before.
-    crate::backend::remote::helper_consent::forget_answers(&name);
+    names.iter().for_each(|n| helper_consent::forget_answers(n));
     remotes::note_sessions(&name, 0);
     remotes::publish_change(&state.broker);
     tracing::info!(connection = %name, sessions = ?ending, "removed the helper");

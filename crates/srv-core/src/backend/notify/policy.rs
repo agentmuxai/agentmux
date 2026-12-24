@@ -58,6 +58,10 @@ pub enum NotifyKind {
     /// the block's own title stands where an agent's name would. Follows the master switch,
     /// quiet hours and pause only: it has no per-kind setting yet.
     DroneNote,
+    /// A closed pane's session may still be running on its host: the helper there did not end it
+    /// (`blockcontroller::durable_ssh`). Its key is `session:<id>`; the host's name stands where an agent's would.
+    /// Follows the master switch, quiet hours and pause only.
+    SessionLeftRunning,
 }
 
 impl NotifyKind {
@@ -73,7 +77,7 @@ impl NotifyKind {
             NotifyKind::AccountUnavailable => Some("accountunavailable"),
             NotifyKind::JobFailed => Some("jobfailed"),
             NotifyKind::VaultExpiring => Some("vaultexpiring"),
-            NotifyKind::DroneNote => None,
+            NotifyKind::DroneNote | NotifyKind::SessionLeftRunning => None,
             // Follows the master switch only: a shutdown the user can still
             // stop must not be silenceable per kind.
             NotifyKind::ShutdownPending => None,
@@ -92,7 +96,7 @@ impl NotifyKind {
             NotifyKind::MessageNeedsReview => 2_000,
             // The window is short: tell the user at once.
             // The episode's scan already waited for the failure to settle.
-            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote => 0,
+            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::SessionLeftRunning => 0,
             NotifyKind::Summary | NotifyKind::Test => 0,
         }
     }
@@ -106,6 +110,8 @@ impl NotifyKind {
             | NotifyKind::CloudSignedOut
             | NotifyKind::AccountUnavailable
             | NotifyKind::JobFailed
+            // Told while the person is in the app, closing the pane.
+            | NotifyKind::SessionLeftRunning
             // Recorded as sent when it is emitted, so it must not be gated out.
             | NotifyKind::VaultExpiring => Priority::Attention,
             _ => Priority::Normal,
@@ -126,7 +132,11 @@ impl NotifyKind {
             NotifyKind::Test => "test".to_string(),
             NotifyKind::CloudSignedOut => "cloud".to_string(),
             // One per account, or per job: the key already names it.
-            NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote => block_id.to_string(),
+            NotifyKind::AccountUnavailable
+            | NotifyKind::JobFailed
+            | NotifyKind::VaultExpiring
+            | NotifyKind::DroneNote
+            | NotifyKind::SessionLeftRunning => block_id.to_string(),
         }
     }
 
@@ -142,6 +152,7 @@ impl NotifyKind {
                 | NotifyKind::JobFailed
                 | NotifyKind::VaultExpiring
                 | NotifyKind::DroneNote
+                | NotifyKind::SessionLeftRunning
         )
     }
 
@@ -466,6 +477,7 @@ pub fn title_for(kind: NotifyKind, agent_name: &str) -> String {
         NotifyKind::JobFailed => format!("Job failed: {agent_name}"),
         NotifyKind::VaultExpiring => format!("Expiring in the Vault: {agent_name}"),
         NotifyKind::DroneNote => agent_name.to_string(),
+        NotifyKind::SessionLeftRunning => format!("A session may still be running on {agent_name}"),
     }
 }
 

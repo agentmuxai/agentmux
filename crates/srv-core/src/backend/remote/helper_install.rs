@@ -164,6 +164,52 @@ pub fn remove_command() -> String {
         rm -rf \"$HOME/.agentmux-remote\" && echo ok")
 }
 
+/// One host's installs and removals.
+#[derive(Default)]
+struct Turns {
+    /// How many times a removal was confirmed since srv started.
+    removals: std::sync::atomic::AtomicU64,
+    lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+fn turns(connection: &str) -> std::sync::Arc<Turns> {
+    static ALL: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Turns>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = super::ConnTarget::parse(connection).map(|t| t.name()).unwrap_or_else(|_| connection.trim().to_string());
+    ALL.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_default().clone()
+}
+
+fn removals(connection: &str) -> u64 {
+    turns(connection).removals.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Wait to upload to `connection`, for an install that saw `before` removals when it began. `Err` when the person has
+/// confirmed removing the helper since: that install no longer has their yes.
+async fn install_turn(connection: &str, before: u64) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let turn = turns(connection).lock.clone().lock_owned().await;
+    if removals(connection) != before {
+        return Err("the helper was just removed from this host".to_string());
+    }
+    Ok(turn)
+}
+
+/// The person confirmed removing the helper from the machine `names` reach. An install still waiting gives up, one
+/// under way finishes first, and none starts until the returned turns are dropped.
+pub async fn hold_installs(names: &[String]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    let mut names: Vec<&String> = names.iter().collect();
+    // Always in the same order, so two removals of one machine under two names can't each hold what the other wants.
+    names.sort();
+    names.dedup();
+    for name in &names {
+        turns(name).removals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    let mut held = Vec::with_capacity(names.len());
+    for name in &names {
+        held.push(turns(name).lock.clone().lock_owned().await);
+    }
+    held
+}
+
 /// What a probe found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Probe {
@@ -252,6 +298,7 @@ where
             .ok()
     };
     let version = env!("CARGO_PKG_VERSION");
+    let before = removals(connection);
     let probe = parse_probe(&run(probe_command(version), None).await?, version);
     // Connectors → Remotes shows the host's platform (SPEC_REMOTES_PANE_2026_10_05.md §4.6).
     super::helper_hosts::record_uname(connection, &probe.uname);
@@ -265,6 +312,7 @@ where
         )
     })?;
     let (bytes, hash) = local_build(version, target)?;
+    let _turn = install_turn(connection, before).await?;
     announce(bytes.len()).await;
     run(upload_command(version, tag), Some(bytes)).await?;
     let out = run(install_command(version, tag, &hash), None).await?;
@@ -280,6 +328,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_install_that_began_before_a_removal_gives_up() {
+        let names = vec!["turns@box".to_string()];
+        let began = removals("turns@box");
+        let held = hold_installs(&names).await;
+        let waiting = tokio::spawn(async move { install_turn(" turns@box ", began).await.map(|_| ()) });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "no upload while the helper is being removed");
+        drop(held);
+        assert!(waiting.await.unwrap().is_err(), "it began before the removal");
+        let after = removals("turns@box");
+        assert!(install_turn("turns@box", after).await.is_ok(), "one that begins after has a new yes");
+    }
 
     #[test]
     fn each_supported_platform_has_its_build() {

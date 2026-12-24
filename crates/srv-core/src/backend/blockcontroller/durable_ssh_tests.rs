@@ -145,6 +145,7 @@ fn test_run(state: &crate::test_support::CoreParts, block: &str, conn: &str, ses
         by_default: false,
         backend_hint: crate::backend::blockcontroller::durable_mode::Backend::Helper,
         recorded_tmux: false,
+        had_session: AtomicBool::new(false),
         tmux_allowed: false,
         tmux_path: None,
         mstore: Some(state.mstore.clone()),
@@ -1027,4 +1028,70 @@ async fn a_new_pane_the_helper_never_answers_becomes_a_plain_terminal() {
         let note = String::from_utf8_lossy(&state.filestore.read_file(block, "term").unwrap().unwrap()).into_owned();
         assert!(note.contains("plain SSH terminal") && note.contains(reason), "{note:?}");
     }
+}
+
+/// This version's helper is not on the host. An installed older one ends `amx-ends`, and lists `amx-left` as held.
+const FAKE_SSH_OLDER_HELPER: &str = r#"
+import sys
+remote = ' '.join(sys.argv[1:])
+if 'for p in' in remote:
+    if 'list' in remote:
+        sys.stdout.write('amx-left 14 -\n')
+    elif 'amx-ends' in remote:
+        sys.stdout.write('ok\n')
+    sys.exit(0)
+sys.exit(127)
+"#;
+
+/// A pane for a test that has had output from its session (`had`), or has not yet.
+async fn pane_on(state: &crate::test_support::CoreParts, block: &str, conn: &str, session: &str, ssh: &std::path::Path, had: bool) -> Run {
+    let run = test_run(state, block, conn, session, ssh.to_path_buf());
+    if had {
+        assert!(run.append(b"earlier output".to_vec()).await);
+        run.write_offset(14);
+    }
+    run
+}
+
+/// A new terminal, and a session no older helper holds, are asked about although the helper ran on the host before.
+#[tokio::test]
+async fn only_a_waiting_session_an_older_helper_holds_is_upgraded_without_asking() {
+    use crate::backend::remote::helper_consent::{install_answering_yes, Need};
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh) = fake_ssh(dir.path(), "fake_ssh_older_holds", FAKE_SSH_OLDER_HELPER) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    install_answering_yes();
+    crate::backend::remote::helper_hosts::remember("upgrade-known-host");
+    let state = crate::test_support::core_parts();
+    let need = Need::Terminal { by_default: true };
+    for (block, conn, session, had, silent, why) in [
+        ("up-waiting", "upgrade-known-host", "amx-left", true, true, "its session waits there"),
+        ("up-new", "upgrade-known-host", "amx-left", false, false, "a new terminal"),
+        ("up-gone", "upgrade-known-host", "amx-gone", true, false, "no older helper holds its session"),
+        ("up-never", "upgrade-unknown-host", "amx-left", true, false, "nobody said yes for this host"),
+    ] {
+        let run = pane_on(&state, block, conn, session, &ssh, had).await;
+        assert_eq!(run.upgrades_a_waiting_session(need).await, silent, "{why}");
+    }
+}
+
+/// A pane closed before this version's helper is on the host ends its session through the one that holds it, and says
+/// so when that can't be done.
+#[tokio::test]
+async fn closing_without_this_versions_helper_ends_the_session_or_says_it_is_still_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh) = fake_ssh(dir.path(), "fake_ssh_older_ends", FAKE_SSH_OLDER_HELPER) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    let state = crate::test_support::core_parts();
+    let ends = pane_on(&state, "end-ends", "endhost", "amx-ends", &ssh, true).await;
+    assert_eq!(ends.end_or_say_why().await, None);
+    let left = pane_on(&state, "end-left", "endhost", "amx-left", &ssh, true).await;
+    let told = left.end_or_say_why().await.expect("still listed there");
+    assert!(told.contains("may still be running") && told.contains("endhost"), "{told:?}");
+    let never = pane_on(&state, "end-never", "endhost", "amx-left", &ssh, false).await;
+    assert_eq!(never.end_or_say_why().await, None, "it never had a session to warn about");
 }

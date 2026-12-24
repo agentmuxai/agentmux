@@ -279,7 +279,7 @@ async fn machine(connection: &str) -> Option<String> {
 
 /// The other names AgentMux knows (the user's ssh config hosts, and the
 /// hosts recorded here) for the account and machine `connection` logs in to.
-async fn same_machine(connection: &str) -> Vec<String> {
+pub async fn same_machine(connection: &str) -> Vec<String> {
     let Some(name) = canonical(connection) else {
         return Vec::new();
     };
@@ -331,6 +331,8 @@ pub async fn remember_on_machine(connection: &str) {
 
 /// [`forget_helper`], for every name of `connection`'s machine.
 pub async fn forget_helper_on_machine(connection: &str) -> std::io::Result<()> {
+    // At once: finding the other names takes an `ssh -G` each.
+    forget_helper(connection)?;
     let same = same_machine(connection).await;
     forget_on_machine_in(&crate::backend::base::get_mux_config_dir(), connection, &same)
 }

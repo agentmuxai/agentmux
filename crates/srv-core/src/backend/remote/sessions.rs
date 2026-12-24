@@ -171,6 +171,44 @@ async fn helper_sessions<F: std::future::Future<Output = Result<HostOutput, Stri
     Ok(sessions)
 }
 
+/// Whether an older helper on the host holds session `id`: one waiting there for an upgraded pane. `false` when that
+/// can't be told, so the person is asked rather than not.
+pub async fn older_helper_holds(host: &HostSsh, id: &str) -> bool {
+    holds(|cmd| async move { host.run(&cmd, None, LIMIT).await }, id).await
+}
+
+async fn holds<F: std::future::Future<Output = Result<HostOutput, String>>>(
+    mut run: impl FnMut(String) -> F,
+    id: &str,
+) -> bool {
+    let Ok(out) = run(any_list_command()).await else { return false };
+    out.ok().is_ok_and(|text| parse_list(&text).iter().any(|s| s.id == id))
+}
+
+/// End session `id` through whichever installed helper holds it, this version's first: a pane closed before this
+/// version was installed must not leave its shell running. `Ok(false)` when the host's helpers say they hold no such
+/// session, `Err` when it may still be running there.
+pub async fn end_held<F: std::future::Future<Output = Result<HostOutput, String>>>(
+    mut run: impl FnMut(String) -> F,
+    id: &str,
+) -> Result<bool, String> {
+    let out = run(format!("{} end --session {id}", helper_path())).await?;
+    if out.code != Some(EXIT_COMMAND_NOT_FOUND) {
+        return out.ok().map(|text| text.trim() == "ok");
+    }
+    if run(any_end_command(id)).await?.ok()?.trim() == "ok" {
+        return Ok(true);
+    }
+    let listed = run(any_list_command()).await?;
+    if listed.code == Some(NO_HELPER_ANSWERED) {
+        return Err(UNCOUNTED.to_string());
+    }
+    match parse_list(&listed.ok()?).iter().any(|s| s.id == id) {
+        true => Err("the helper holding it did not end it".to_string()),
+        false => Ok(false),
+    }
+}
+
 /// What "Remove helper" says ends with it, for `running` helper sessions (`None`: they can't be counted).
 fn ends_line(running: Option<usize>) -> String {
     match running {
@@ -181,32 +219,32 @@ fn ends_line(running: Option<usize>) -> String {
     }
 }
 
-/// Ask to remove a helper until the person's yes covers what runs there now: the sessions are counted
-/// again after the answer, and it asks again when there are more than it named. `ask` shows the line
+/// Ask to remove a helper until the person's yes covers what runs there now: the sessions (`count` gives their ids)
+/// are read again after the answer, and it asks again when one is there that it had not counted. `ask` shows the line
 /// about what ends and answers yes or no. The answer is the count the person agreed to.
 pub async fn confirm_removal<C, A>(
     mut count: impl FnMut() -> C,
     mut ask: impl FnMut(String) -> A,
 ) -> Result<Option<usize>, String>
 where
-    C: std::future::Future<Output = Result<Option<usize>, String>>,
+    C: std::future::Future<Output = Result<Option<Vec<String>>, String>>,
     A: std::future::Future<Output = Result<bool, String>>,
 {
     let mut told = count().await?;
     let mut since = "";
     loop {
-        if !ask(format!("{since}{}", ends_line(told))).await? {
+        if !ask(format!("{since}{}", ends_line(told.as_ref().map(Vec::len)))).await? {
             return Err("kept: the user chose not to remove it".to_string());
         }
         let now = count().await?;
         // Told that they can't be counted, the person agreed to whatever runs there.
-        let grew = match (told, now) {
+        let started = match (&told, &now) {
             (None, _) => false,
             (Some(_), None) => true,
-            (Some(told), Some(now)) => now > told,
+            (Some(told), Some(now)) => now.iter().any(|id| !told.contains(id)),
         };
-        if !grew {
-            return Ok(told);
+        if !started {
+            return Ok(told.map(|t| t.len()));
         }
         told = now;
         since = "More sessions started since you were asked. ";
@@ -233,12 +271,6 @@ pub async fn list(
     Ok(sessions)
 }
 
-/// Whether a helper `end` exit code is the helper's own failure (so the person sees it), rather
-/// than "no helper here" (127, tmux may hold the session) or "the helper does not hold it" (0).
-fn helper_failed(code: Option<i32>) -> bool {
-    code != Some(0) && code != Some(EXIT_COMMAND_NOT_FOUND)
-}
-
 /// End session `id` on `conn`'s host: its shell and everything it started. `false` if the host
 /// had no such session. The helper is asked first; a session that is not the helper's (or a host
 /// without this version's helper) may be one of tmux's, which is ended on AgentMux's own socket
@@ -253,36 +285,22 @@ pub async fn end(
         return Err(format!("{id:?} is not a session id"));
     }
     let (host, _grant) = host_for(conn, ask)?;
-    let out = host
-        .run(
-            &format!("{} end --session {id}", helper_path()),
-            None,
-            LIMIT,
-        )
-        .await?;
-    if helper_failed(out.code) {
-        // The helper answered and failed: its reason is the answer, not "already gone".
-        return out.ok().map(|_| false);
-    }
-    if out.code == Some(EXIT_COMMAND_NOT_FOUND) {
-        // This version's helper is not there: an older one may hold the session.
-        let older = host.run(&any_end_command(id), None, LIMIT).await?;
-        if older.ok()?.trim() == "ok" {
-            return Ok(true);
-        }
-    } else if out.code == Some(0) && out.ok()?.trim() == "ok" {
+    let run = |cmd: String| {
+        let host = &host;
+        async move { host.run(&cmd, None, LIMIT).await }
+    };
+    let held = end_held(run, id).await;
+    if matches!(held, Ok(true)) || end_tmux(conn, id, path_override).await {
         return Ok(true);
     }
-    let Ok(probe) = tmux::probe_cached(conn, path_override).await else {
-        return Ok(false);
-    };
-    let Ok(out) = probe
-        .run(&Socket::agentmux(), &["kill-session", "-t", id])
-        .await
-    else {
-        return Ok(false);
-    };
-    Ok(out.success())
+    // A helper that failed: its reason is the answer, not "already gone".
+    held
+}
+
+/// End tmux session `id` on AgentMux's own socket there. `false` when there is none to end.
+async fn end_tmux(conn: &str, id: &str, path_override: Option<&str>) -> bool {
+    let Ok(probe) = tmux::probe_cached(conn, path_override).await else { return false };
+    probe.run(&Socket::agentmux(), &["kill-session", "-t", id]).await.is_ok_and(|out| out.success())
 }
 
 #[cfg(test)]
@@ -309,7 +327,8 @@ mod tests {
     /// [`confirm_removal`] with the counts the host gives in turn and a person who always says yes:
     /// what it returned and what it asked.
     async fn confirmed(counts: &[Result<Option<usize>, &str>]) -> (Result<Option<usize>, String>, Vec<String>) {
-        let mut counts = counts.iter().map(|c| c.map_err(str::to_string));
+        let ids = |n: usize| (1..=n).map(|i| format!("amx-{i}")).collect::<Vec<_>>();
+        let mut counts = counts.iter().map(|c| c.map(|n| n.map(ids)).map_err(str::to_string));
         let asked = std::cell::RefCell::new(Vec::new());
         let got = confirm_removal(
             || std::future::ready(counts.next().expect("another count")),
@@ -328,6 +347,21 @@ mod tests {
         assert_eq!(got.unwrap(), Some(2));
         assert_eq!(asked.len(), 2);
         assert!(asked[1].starts_with("More sessions started") && asked[1].contains("The 2 sessions"), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_session_that_replaces_another_during_the_question_is_asked_about() {
+        let mut reads = ["amx-old", "amx-new", "amx-new"].into_iter().map(|id| Ok(Some(vec![id.to_string()])));
+        let asked = std::cell::Cell::new(0);
+        let got = confirm_removal(
+            || std::future::ready(reads.next().expect("another read")),
+            |_| {
+                asked.set(asked.get() + 1);
+                std::future::ready(Ok(true))
+            },
+        )
+        .await;
+        assert_eq!((got, asked.get()), (Ok(Some(1)), 2));
     }
 
     #[tokio::test]
@@ -390,13 +424,47 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_a_helper_that_answered_with_a_failure_is_an_error() {
-        assert!(helper_failed(Some(1)), "a helper failure keeps its own reason");
-        assert!(helper_failed(Some(255)), "ssh's own failure is the reason End failed");
-        assert!(helper_failed(None), "a helper killed by a signal is not 'already gone'");
-        assert!(!helper_failed(Some(0)), "an answer (ok or not) lets tmux be asked");
-        assert!(!helper_failed(Some(EXIT_COMMAND_NOT_FOUND)), "no helper here: tmux may hold it");
+    /// A host answering this version's `end`, `any_end_command` and `any_list_command` as given.
+    fn answers(
+        this: (i32, &'static str),
+        any_end: &'static str,
+        any_list: (i32, &'static str),
+    ) -> impl FnMut(String) -> std::future::Ready<Result<HostOutput, String>> {
+        move |cmd| {
+            let (code, stdout) = if cmd == format!("{} end --session amx-1", helper_path()) {
+                this
+            } else if cmd == any_end_command("amx-1") {
+                (0, any_end)
+            } else {
+                assert_eq!(cmd, any_list_command());
+                any_list
+            };
+            std::future::ready(Ok(HostOutput { code: Some(code), stdout: stdout.to_string(), stderr: String::new() }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_is_ended_through_whichever_helper_holds_it_or_reported_still_running() {
+        let none = (0, "");
+        let held = (0, "amx-1 10 -\n");
+        assert_eq!(end_held(answers((0, "ok\n"), "", none), "amx-1").await, Ok(true));
+        assert_eq!(end_held(answers((0, ""), "", none), "amx-1").await, Ok(false), "this version holds no such session");
+        assert!(end_held(answers((1, ""), "", none), "amx-1").await.is_err(), "a helper failure keeps its own reason");
+        assert!(end_held(answers((255, ""), "", none), "amx-1").await.is_err(), "ssh's own failure is not 'gone'");
+        let missing = (EXIT_COMMAND_NOT_FOUND, "");
+        assert_eq!(end_held(answers(missing, "ok\n", none), "amx-1").await, Ok(true), "an older helper ended it");
+        assert_eq!(end_held(answers(missing, "", none), "amx-1").await, Ok(false));
+        assert!(end_held(answers(missing, "", held), "amx-1").await.is_err(), "still listed: still running");
+        let silent = (NO_HELPER_ANSWERED, "");
+        assert_eq!(end_held(answers(missing, "", silent), "amx-1").await, Err(UNCOUNTED.to_string()));
+    }
+
+    #[tokio::test]
+    async fn only_a_listed_session_counts_as_held_by_an_older_helper() {
+        let listed = (0, "amx-1 10 -\n");
+        assert!(holds(answers(listed, "", listed), "amx-1").await);
+        assert!(!holds(answers(listed, "", (0, "amx-2 10 -\n")), "amx-1").await);
+        assert!(!holds(answers(listed, "", (NO_HELPER_ANSWERED, "")), "amx-1").await, "unknown is not held");
     }
 
     #[test]

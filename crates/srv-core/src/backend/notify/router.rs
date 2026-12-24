@@ -999,6 +999,19 @@ impl Router {
         }));
     }
 
+    /// A closed pane's session may still be running on `host`. `key` is the session's (`session:<id>`); the body is
+    /// srv's own text saying why and where to end it.
+    pub fn session_left_running(&self, key: &str, host: &str, body: String) {
+        self.step(Input::Emit(Request {
+            kind: NotifyKind::SessionLeftRunning,
+            block_id: key.to_string(),
+            agent_name: sanitize_name(host),
+            body: Some(body),
+            summary: None,
+            shutdown: None,
+        }));
+    }
+
     /// This channel's MuxBus sign-in stopped working
     /// (`muxbus::delivery_status`). Fixed text; about no agent. Taken down
     /// with `resolve("", Family::Cloud)`.

@@ -429,6 +429,7 @@ impl Controller for DurableSshController {
                 Backend::Helper
             },
             recorded_tmux,
+            had_session: AtomicBool::new(false),
             tmux_allowed: tmux_fallback_on(&block_meta, full.as_deref()),
             tmux_path,
             mstore: self.mstore.clone(),
@@ -660,6 +661,8 @@ struct Run {
     /// the tmux session is still on the host, rather than attaching the helper with the same id
     /// and leaving the tmux shell detached with work in it (§4.5).
     recorded_tmux: bool,
+    /// The pane has had a session's output, kept here because a closing pane's stored offset may already be gone.
+    had_session: AtomicBool,
     /// `term:tmuxfallback` for this connection (§4.5): on unless the person
     /// turned it off. False also on a host found to be Windows.
     tmux_allowed: bool,
@@ -1196,20 +1199,6 @@ impl Run {
         }
     }
 
-    /// End the session on the host with one short `ssh` (`agentmux-remote
-    /// end`): a pane closed while disconnected must not leave its shell
-    /// running there with nothing able to reach it. Best effort, bounded.
-    async fn end_remote(&self) {
-        let remote = format!("{} end --session {}", helper_path(), self.session);
-        let mut cmd = self.ssh_command(&remote);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if let Ok(mut child) = cmd.spawn() {
-            let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-        }
-    }
-
     /// Whether the host is Windows, asked in a way no language changes: from
     /// `cmd` or PowerShell, `cmd /c echo %OS%` prints `Windows_NT`; a POSIX
     /// host has no `cmd`. `None` when there was no answer from the host
@@ -1227,36 +1216,19 @@ impl Run {
         self.host.command(remote)
     }
 
-    /// Put this version's helper on the host (`helper_install::ensure`),
-    /// saying so in the pane, once the user has said yes
-    /// (`helper_consent`). `Err` says why not.
-    async fn install_helper(&self) -> Result<(), InstallFailed> {
-        // After another pane's Not now, or (durable only by default) its
-        // failed try, this asks nothing and installs nothing (`Need`).
-        let need = crate::backend::remote::helper_consent::Need::Terminal { by_default: self.by_default };
-        crate::backend::remote::helper_consent::allow_install(&self.conn, Some(&self.block_id), need)
-            .await
-            .map_err(|why| InstallFailed { refused: true, why })?;
-        crate::backend::remote::helper_install::ensure(&self.host, &self.conn, &self.session, |size| {
-            self.note_owned(format!(
-                "Installing AgentMux's helper on {} ({} KB, in ~/.agentmux-remote) so this pane can stay alive…",
-                self.conn,
-                size / 1024
-            ))
-        })
-        .await
-        .map_err(|e| InstallFailed { refused: false, why: format!("installing it failed: {e}") })
-    }
-
     fn read_offset(&self) -> u64 {
-        self.filestore
+        let offset = self
+            .filestore
             .as_ref()
             .and_then(|fs| fs.stat(&self.block_id, "term").ok().flatten())
             .and_then(|f| f.meta.get(FILE_META_REMOTE_OFFSET).and_then(|v| v.as_u64()))
-            .unwrap_or(0)
+            .unwrap_or(0);
+        self.had_session.fetch_or(offset > 0, Ordering::SeqCst);
+        offset
     }
 
     fn write_offset(&self, offset: u64) {
+        self.had_session.fetch_or(offset > 0, Ordering::SeqCst);
         let Some(fs) = &self.filestore else { return };
         let mut meta = crate::backend::storage::filestore::FileMeta::new();
         meta.insert(
@@ -1433,7 +1405,7 @@ pub(super) fn save_block_meta(
 
 #[path = "durable_ssh_install.rs"]
 mod install;
-use install::{frames_of, with_host_line, InstallFailed, Missing};
+use install::{frames_of, with_host_line, Missing};
 
 #[cfg(test)]
 #[path = "durable_ssh_tests.rs"]
