@@ -100,8 +100,10 @@ pub(super) fn mark_grant(store: &Store, vault: &str, record: &str, entry_id: &st
     )
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM db_sync_vault_grants_waiting WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
-    // It is granted here now: an end of this record that a capture had still to write is not written.
-    conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
+    // It is granted here now: an end that a capture had still to write, of any of its records, is not written.
+    for id in ids {
+        conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![vault, id]).map_err(|e| e.to_string())?;
+    }
     note_grant_ids(&conn, vault, entry_id, origin, ids)
 }
 

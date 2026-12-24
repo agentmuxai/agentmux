@@ -1267,3 +1267,98 @@ fn an_ending_is_not_let_go_while_an_older_row_of_its_record_is_held() {
     let on_c = c.entry_of(&a.link("entry-a")).expect("c has the entry");
     assert!(!c.store.vault_grant_check(&on_c, SITE).unwrap());
 }
+
+/// What `ship` sends, with the ends of grant records held back to the last: a new grant made after them is taken first.
+/// They are the last things their origin wrote, so each origin's records still arrive in its own order.
+fn ship_grant_ends_last(from: &Machine, to: &mut Machine, pins: &Pins, at: i64) {
+    let vector: Vector = log::vector(&to.store.conn().lock().unwrap(), VAULT).unwrap();
+    let mut records = log::since(&from.store.conn().lock().unwrap(), VAULT, &vector, 100).unwrap();
+    records.sort_by_key(|r| r.header.tombstone && sync_grant::is_record_id(&r.header.record));
+    let own = key();
+    let taker = Taker { machine: &to.id, store: &to.store, ring: &to.ring, key: &own, profiles: &Known(&[]) };
+    for r in &records {
+        taker.receive(r, pins, &mut to.clock, at).unwrap();
+    }
+}
+
+fn pins_of(machines: &[&Machine]) -> Pins {
+    machines.iter().map(|m| (m.id.clone(), m.public)).collect()
+}
+
+/// Whether the site is granted on `m` for the entry it has under `P_A`.
+fn granted(m: &Machine) -> bool {
+    let entry = m.entry_of(P_A).expect("the entry is here");
+    m.store.vault_grant_check(&entry, SITE).unwrap()
+}
+
+#[test]
+fn a_site_granted_again_after_a_withdrawal_stays_granted_whichever_of_the_two_is_taken_first() {
+    for ends_last in [false, true] {
+        let deliver = |from: &Machine, to: &mut Machine, pins: &Pins, at: i64| {
+            if ends_last {
+                ship_grant_ends_last(from, to, pins, at);
+            } else {
+                ship(from, to, pins, at);
+            }
+        };
+        let (mut a, mut b, p) = diverged("sk_test_invented_0001");
+        b.store.vault_grant_add("entry-b", SITE, NOW + 2, 1).unwrap();
+        b.capture(VAULT, NOW + 3);
+        a_round(&mut a, &mut b, &p, NOW + 10);
+        a_round(&mut a, &mut b, &p, NOW + 20);
+        let (mut away, mut joiner) = (machine("d", 4), machine("c", 3));
+        let all = pins_of(&[&a, &b, &away, &joiner]);
+        ship(&a, &mut away, &all, NOW + 30);
+        assert!(granted(&away), "it holds the first grant");
+        // Withdrawn on b, under both ids; a, having heard, grants the site again. The away member hears none of it yet.
+        b.store.vault_grant_revoke("entry-b", SITE).unwrap();
+        b.capture(VAULT, NOW + 40);
+        ship(&b, &mut a, &p, NOW + 50);
+        assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap());
+        a.store.vault_grant_add("entry-a", SITE, NOW + 60, 1).unwrap();
+        a.capture(VAULT, NOW + 70);
+        deliver(&a, &mut away, &all, NOW + 80);
+        assert!(granted(&away), "a member that was away, ends last: {ends_last}");
+        deliver(&a, &mut joiner, &all, NOW + 80);
+        assert!(granted(&joiner), "a machine that joins, ends last: {ends_last}");
+        // And the one that joined withdraws it from nobody.
+        joiner.capture(VAULT, NOW + 90);
+        ship(&joiner, &mut a, &all, NOW + 100);
+        assert!(a.store.vault_grant_check("entry-a", SITE).unwrap(), "ends last: {ends_last}");
+    }
+}
+
+#[test]
+fn a_grant_taken_drops_the_end_still_to_be_written_for_any_of_its_records() {
+    let (mut a, mut b, p) = diverged("sk_test_invented_0001");
+    let (mut e, mut joiner, mut later) = (machine("e", 5), machine("c", 3), machine("d", 4));
+    let all = pins_of(&[&a, &b, &e, &joiner, &later]);
+    ship(&a, &mut e, &all, NOW + 2);
+    // b grants under its own id; a grants and withdraws without having heard of that; e hears a's withdrawal and grants again.
+    b.store.vault_grant_add("entry-b", SITE, NOW + 3, 1).unwrap();
+    b.capture(VAULT, NOW + 4);
+    a.store.vault_grant_add("entry-a", SITE, NOW + 5, 1).unwrap();
+    a.capture(VAULT, NOW + 6);
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 8);
+    ship(&a, &mut e, &all, NOW + 10);
+    let on_e = e.entry_of(P_A).expect("e has the entry");
+    e.store.vault_grant_add(&on_e, SITE, NOW + 20, 1).unwrap();
+    e.capture(VAULT, NOW + 21);
+    // In one pass a takes b's older grant, which it refuses, and then e's.
+    ship(&b, &mut a, &p, NOW + 25);
+    ship(&e, &mut a, &all, NOW + 26);
+    assert!(a.store.vault_grant_check("entry-a", SITE).unwrap(), "e's grant is taken");
+    a.capture(VAULT, NOW + 30);
+    ship(&a, &mut joiner, &all, NOW + 40);
+    assert!(granted(&joiner), "nothing withdraws it");
+    // Withdrawn now, it ends under every id.
+    a.store.vault_grant_revoke("entry-a", SITE).unwrap();
+    a.capture(VAULT, NOW + 50);
+    for id in [P_A, P_B] {
+        let now = log::current(&a.store.conn().lock().unwrap(), VAULT, &sync_grant::record_id(id, SITE)).unwrap();
+        assert!(now.expect("written").header.tombstone, "the record under {id} is ended");
+    }
+    ship(&a, &mut later, &all, NOW + 60);
+    assert!(!granted(&later));
+}

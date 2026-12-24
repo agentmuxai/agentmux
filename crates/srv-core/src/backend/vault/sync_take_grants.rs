@@ -88,11 +88,15 @@ impl Taker<'_> {
             if !kinds::is_site(&origin) {
                 continue;
             }
-            let in_vault = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == local_vault);
+            let made = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.filter(|r| r.vault_id == local_vault).map(|r| r.created_at);
             let records: Vec<String> = links_of(self.store, &entry)?.ids().iter().map(|id| sync_grant::record_id(id, &origin)).collect();
-            if in_vault && records.contains(&h.record) {
+            if let Some(created_at) = made.filter(|_| records.contains(&h.record)) {
                 for record in &records {
                     kinds::note_withdrawn(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, record, at)?;
+                }
+                // Granted again by a machine that had heard of this ending: its list says so, whichever of the two came first.
+                if self.granted_knowing(&h.collection, &records, created_at, at)? {
+                    continue;
                 }
                 self.store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())?;
                 ended = Some(entry);
@@ -103,6 +107,21 @@ impl Taker<'_> {
             Some(entry) => Effect::Revoked { entry },
             None => Effect::None,
         })
+    }
+
+    /// Whether a grant now current under one of `records`, for the entry made at `created_at`, lists the ending at `at`.
+    fn granted_knowing(&self, vault: &str, records: &[String], created_at: i64, at: i64) -> Result<bool, String> {
+        let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        for record in records {
+            let current = log::current(&conn, vault, record).map_err(|e| e.to_string())?;
+            let Some(rec) = current.filter(|r| !r.header.tombstone) else { continue };
+            // One that does not open lists nothing.
+            let Ok(body) = open_body::<GrantBody>(self.ring, &rec) else { continue };
+            if body.record_id() == *record && body.applies_to(Some(created_at)) && body.after.contains(&at) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The grants and merged tags that were waiting for `entry_id`, now that it is here.
