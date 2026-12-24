@@ -376,10 +376,10 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg of a PR gets 75 (the nextest step's two attempts are limited to 40 + 15 minutes and end it by
-    # themselves, and the single-process step after it to 15): the job's own limit used to come first and, on a runner
-    # that had stopped answering, was only enforced after the service's grace period (2026-11-12: a 35-minute job was
-    # cancelled after 40).
+    # The ubuntu leg of a PR gets 140, over everything that limits itself inside it: the nextest step (two attempts of 52
+    # and 45 minutes, its own limit 100), the single-process step after it, and the setup. The job's own limit used to
+    # come first and, on a runner that had stopped answering, was only enforced after the service's grace period
+    # (2026-11-12: a 35-minute job was cancelled after 40).
     #
     # The 2026-11-30 re-measure (the leg's last 430 PR and queue runs, and a sample from 11-10 to 11-23): a healthy PR run
     # of the nextest step is about 33 minutes (about 20 compiling in three steps, about 13 running 19,990 tests), up
@@ -388,9 +388,14 @@ jobs:
     # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which with the single-process
     # step left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
     # seven finished within seconds of the limit, which a slower runner turns into a cancelled required check). The
-    # first attempt now gets 40:
-    # about 20% over a healthy 33. Re-measure when it again comes near a stall limit; a stall ends the attempt, the
-    # retry reuses the build and takes 8 to 13 minutes.
+    # first attempt got 40.
+    #
+    # 2026-12-24 re-measure (31 recent runs of the step): a healthy full PR run now takes up to 39 minutes (18 to 28
+    # compiling, 9 to 13 running 27,333 tests), so 40 had no room left. Two runs hit it: one compiled for 27 minutes and
+    # was ended with 1 of 27,229 tests to go; one runner starved while compiling, and its retry compiled for 14m44s of
+    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt now
+    # gets 52, a third over the slowest healthy run, and the retry 45, a whole run again. A starved runner does not wait
+    # for those: the script ends an attempt once its sampler has been silent for 5 minutes.
     #
     # In the merge queue the Ubuntu leg gets 45 (it had 32; 2026-12-16 a slow runner ran past 32 and the queue took the
     # pull request out, which costs a re-queue of 10 to 35 minutes, more than the 13 extra minutes of waiting). The nextest step below keeps
@@ -405,7 +410,7 @@ jobs:
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
     # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
     # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 140) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -440,39 +445,9 @@ jobs:
       # the machine and get the runner shut down (exit 143). Twelve more GB of swap turns that spike
       # into a short slowdown. This is the margin; the real fix is a smaller srv test crate or a
       # larger runner.
-      #
-      # The runners are not all alike: most have 70+ GB free on / and 14 GB on /mnt, but some have
-      # ~14 GB free on /, where a 12 GB swapfile on / left 272 MB and the build died with "No space
-      # left on device" (rust-cache restore, then `cargo metadata`). So: free the preinstalled
-      # toolchains we never use when / is short, put the swapfile on /mnt when it has room, and on /
-      # size it to what is left, keeping 25 GB for the build.
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
-          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
-          if [ "$(avail /)" -lt 40000 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
-          fi
-          swapfile=/extra.swap
-          gb=12
-          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
-            swapfile=/mnt/extra.swap
-          else
-            gb=$(( ($(avail /) - 25000) / 1024 ))
-            [ "$gb" -gt 12 ] && gb=12
-          fi
-          if [ "$gb" -ge 2 ]; then
-            sudo fallocate -l "${gb}G" "$swapfile"
-            sudo chmod 600 "$swapfile"
-            sudo mkswap "$swapfile"
-            sudo swapon "$swapfile"
-          else
-            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
-          fi
-          free -m
-          echo "free now: / $(avail /) MB"
+        run: bash scripts/ci-linux-swap.sh
 
       # Kept byte-for-byte in sync with the identical step in
       # ci-nightly-build.yml — the nightly has had this since it was added;
@@ -629,18 +604,18 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # The attempt limits: a PR run takes about 33 minutes (the 2026-11-30 measure, in the job's comment above);
-          # the first attempt of a PR is ended at 40, about 20% over a healthy run, and tried once more, which reuses
-          # what it built and takes 8 to 13 minutes (15 allowed). In the merge queue (147 runs of 2026-12-21 and 22) the
+          # The attempt limits: a full PR run takes up to 39 minutes (the 2026-12-24 measure, in the job's comment
+          # above); the first attempt of a PR is ended at 52 and tried once more, with 45: the retry reuses the crates
+          # that finished, but compiles again whatever was being compiled, then runs all the tests. In the merge queue (147 runs of 2026-12-21 and 22) the
           # step's median is 14.7 minutes, p95 18.2: about 8.5 for the server layer's harness, 1.3 for the check and 8 for
           # the core's harness, the tests themselves seconds. The first attempt gets 25, about a quarter over the slowest
           # healthy runs (18 to 20). A retry compiles the core's harness again from nothing (one crate, one rustc, and no
           # incremental build in CI, so a killed compile keeps nothing): 7.3 to 7.9 minutes measured, 13 allowed. The
           # step's limit is over the two together and the job's (above) is over the step's, so a stall is ended by the
           # script and not by the job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 2400 }}
-          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 900 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 41 || 57 }}
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 3120 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 2700 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 41 || 100 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.

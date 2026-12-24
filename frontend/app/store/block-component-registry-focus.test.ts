@@ -20,6 +20,9 @@ const layout = vi.hoisted(() => ({
             return layout.magnified;
         },
         getNodeByBlockId: (blockId: string) => layout.nodes.get(blockId),
+        // The shown tab, with the maximized pane in its tree: what a restore's cover over the tab needs to go up.
+        treeState: { rootNode: { id: "root", children: [{ id: "node-big" }] } },
+        tabAtom: () => ({ oid: "tab-1" }),
         focusNode: (id: string) => void calls.push(`focus:${id}`),
         magnifyNodeToggle: (id: string, setState?: boolean, focused?: boolean) => {
             calls.push(`unmagnify:${id}:${setState}:${focused}`);
@@ -32,6 +35,7 @@ const showBlockInPane = vi.hoisted(() => vi.fn());
 const revealBlock = vi.hoisted(() => vi.fn(async (_id: string, _opts?: unknown) => ({ ok: true }) as { ok: boolean; reason?: string }));
 
 vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => layout.model }));
+vi.mock("@/app/store/global", () => ({ atoms: { activeTabId: () => "tab-1" } }));
 vi.mock("./block-layout-actions", () => ({ createBlock }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
 vi.mock("./block-meta", () => ({ setBlockMeta: vi.fn(async () => {}), setBlockMetaClaiming: vi.fn(async () => {}) }));
@@ -66,6 +70,7 @@ vi.mock("@/app/util/reveal-block", () => ({
 }));
 
 import { openOrFocusPaneIdByView, registerBlockComponentModel, unregisterBlockComponentModel } from "./block-component-registry";
+import { __resetTabSwitchCover, tabSwitchCover } from "./tab-switch-cover";
 
 const register = (blockId: string, viewType: string) =>
     registerBlockComponentModel(blockId, { viewModel: { viewType, blockId } } as any);
@@ -85,6 +90,7 @@ describe("openOrFocusPaneIdByView", () => {
         unmounted.clear();
         strays.clear();
         told.length = 0;
+        __resetTabSwitchCover();
         for (const id of ["warden-1", "mem-1", "settings-1", "drone-1", "drone-2"]) unregisterBlockComponentModel(id);
     });
 
@@ -238,6 +244,8 @@ describe("openOrFocusPaneIdByView", () => {
         layout.magnified = "node-big";
         expect(await openOrFocusPaneIdByView("memory")).toBe("new-block");
         expect(calls).toEqual(["unmagnify:node-big:true:false"]);
+        // Not a restore: the new pane shows its own loading, and no cover goes over the tab.
+        expect(tabSwitchCover().phase).toBe("hidden");
     });
 
     it("leaves a magnified pane alone when the pane asked for is one already open", async () => {

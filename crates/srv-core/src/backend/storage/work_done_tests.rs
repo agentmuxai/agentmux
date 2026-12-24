@@ -287,3 +287,12 @@ fn a_task_moved_to_another_board_keeps_its_points_and_their_rounds() {
     let points = s.work_done_set(&moved.id, &[evidence("c")], false).unwrap();
     assert!(!ids.contains(&points[0].id), "{points:?}");
 }
+
+#[test]
+fn the_board_list_carries_the_points() {
+    let (s, _d) = store();
+    claimed(&s, "t1");
+    s.work_done_set("t1", &[evidence("a")], false).unwrap();
+    let listed = s.work_board_list(0, 10, 2).unwrap();
+    assert_eq!(listed[0].card.done.as_ref().map(|d| d.points.len()), Some(1));
+}
