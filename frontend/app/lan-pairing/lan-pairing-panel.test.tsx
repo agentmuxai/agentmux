@@ -169,7 +169,7 @@ describe("the pairing section", () => {
         machine({ sessions: [session({ phase: "failed", failed: `couldn't reach that machine: ${SEND_ERROR}` })] });
         const line = await screen.findByTestId("lan-pair-failed");
         expect(line.textContent).toBe(
-            "Couldn't reach pats-laptop, so no pairing was made. A firewall is the likely cause: allow AgentMux on port 29700 there."
+            "Couldn't reach pats-laptop, so the pairing didn't finish. A firewall is the likely cause: allow AgentMux on port 29700 there."
         );
     });
 
@@ -177,7 +177,7 @@ describe("the pairing section", () => {
         machine({ sessions: [session({ phase: "failed", failed: "couldn't reach that machine: operation was canceled" })] });
         const line = await screen.findByTestId("lan-pair-failed");
         expect(line.textContent).toBe(
-            "Couldn't reach pats-laptop, so no pairing was made. A firewall is the likely cause: allow AgentMux through it there."
+            "Couldn't reach pats-laptop, so the pairing didn't finish. A firewall is the likely cause: allow AgentMux through it there."
         );
     });
 
