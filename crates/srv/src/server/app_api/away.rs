@@ -80,6 +80,10 @@ struct RelayPairing {
     computer_key: Option<String>,
     #[serde(rename = "computerNonce", default)]
     computer_nonce: Option<String>,
+    /// The cloud already knows this computer's person confirmed the browser. Never read as a confirmation: this computer's own
+    /// record is what lets a browser in.
+    #[serde(rename = "confirmed", default)]
+    cloud_knows_confirmed: bool,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +255,9 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     if let Some(key) = key.as_ref().filter(|_| allowed) {
         show_to_browsers(state, &computer, key, &mut listed).await;
     }
+    if allowed {
+        tell_confirmed(state, &computer, &listed).await;
+    }
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
     let code_of = |p: &RelayPairing| key.as_ref().and_then(|k| code_for(&store, k, p));
@@ -375,6 +382,30 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
             // No sign-in: nothing more can be shown for any pairing now.
             Err(PostError::NoSignIn(_)) => return,
             _ => tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again"),
+        }
+    }
+}
+
+/// The browser key to tell the cloud about, when this computer's person confirmed it and the cloud does not know yet: only a live
+/// pairing of this computer's, and only the very key this computer's own record names.
+fn confirmation_to_send(store: &Store, mine: &str, p: &RelayPairing) -> Option<String> {
+    if p.computer_id != mine || p.revoked || p.cloud_knows_confirmed || store.away_offer_ended(&p.pairing_id).unwrap_or(true) {
+        return None;
+    }
+    let confirmed = store.away_confirmed_jkt(&p.pairing_id).ok().flatten()?;
+    (p.jkt.as_deref() == Some(confirmed.as_str())).then_some(confirmed)
+}
+
+/// Tells the cloud which browsers the person confirmed, so their pages can say so. A failure is sent again at the next read of the
+/// list.
+async fn tell_confirmed(state: &AppState, mine: &str, listed: &[RelayPairing]) {
+    for p in listed {
+        let Some(jkt) = confirmation_to_send(&state.mstore, mine, p) else { continue };
+        let body = serde_json::json!({ "pairingId": p.pairing_id, "jkt": jkt });
+        match signed_post(state, away_install::CONFIRM_PATH, &[&p.pairing_id, &jkt], &body).await {
+            Err(PostError::NoSignIn(_)) => return,
+            Ok(r) if r.status().is_success() => {}
+            _ => tracing::debug!("away: AgentMux Cloud did not take a confirmation; it is sent again at the next read"),
         }
     }
 }
@@ -580,7 +611,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
-        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None }
+        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None, cloud_knows_confirmed: false }
     }
 
     #[test]
@@ -915,6 +946,7 @@ mod tests {
             revealed: p.revealed,
             computer_key: p.computer_key.clone(),
             computer_nonce: p.computer_nonce.clone(),
+            cloud_knows_confirmed: p.cloud_knows_confirmed,
         }
     }
 
@@ -998,6 +1030,28 @@ mod tests {
         // The nonce is deleted at confirmation or disconnect: no code after.
         store.away_commit_drop(&id).unwrap();
         assert_eq!(code_for(&store, &key, &pairing), None);
+    }
+
+    #[test]
+    fn the_cloud_is_told_of_a_confirmation_only_for_the_confirmed_key_of_a_live_pairing_of_this_computer() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "e".repeat(32);
+        made_here(&store, &id);
+        let (jkt, nonce) = ("t".repeat(43), URL_SAFE_NO_PAD.encode(new_nonce().unwrap()));
+        let pairing = listed(&id, &jkt, &nonce);
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), None, "not confirmed here");
+        assert!(store.away_confirm(&id, &jkt, 2).unwrap());
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), Some(jkt.clone()));
+        let mut knows = clone_of(&pairing);
+        knows.cloud_knows_confirmed = true;
+        assert_eq!(confirmation_to_send(&store, "me", &knows), None);
+        assert_eq!(confirmation_to_send(&store, "me", &listed(&id, &"u".repeat(43), &nonce)), None, "another key");
+        assert_eq!(confirmation_to_send(&store, "you", &pairing), None, "another computer's");
+        let mut revoked = clone_of(&pairing);
+        revoked.revoked = true;
+        assert_eq!(confirmation_to_send(&store, "me", &revoked), None);
+        store.away_offer_end(&id, 3).unwrap();
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), None, "disconnected here");
     }
 
     #[test]

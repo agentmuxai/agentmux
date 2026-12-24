@@ -110,7 +110,7 @@ describe("AgentMux Away in the host popover", () => {
         expect(screen.queryByTestId("away-matches")).not.toBeInTheDocument();
     });
 
-    it("keeps reading the list, slowly, while a pairing waits for the browser's key, and stops once it has one", async () => {
+    it("keeps reading the list, slowly, while a pairing is live, so the check code appears by itself", async () => {
         const id = "w".repeat(32);
         let answers = [pairing(id, 1_700_000_000_000)];
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: answers }));
@@ -127,23 +127,28 @@ describe("AgentMux Away in the host popover", () => {
             answers = [pairing(id, 1_700_000_000_000, false, { check_code: CODE })];
             await vi.advanceTimersByTimeAsync(1500);
             expect(await screen.findByTestId("away-check-code")).toHaveTextContent(CODE);
-            // With a code showing, nothing waits: no more reads.
-            const after = rpc.AwayPairingsCommand.mock.calls.length;
-            await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
-            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(after);
+            // Still live: still read, so the browser ending it shows here.
+            answers = [];
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
         } finally {
             vi.useRealTimers();
         }
     });
 
-    it("does not read the list in the background when no pairing waits for a key, or after the switch is turned off", async () => {
+    it("takes a confirmed pairing the browser ended off the list, and then reads no more", async () => {
         const id = "x".repeat(32);
-        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { confirmed: true })] }));
+        let answers = [pairing(id, 1_700_000_000_000, false, { confirmed: true })];
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: answers }));
         vi.useFakeTimers({ shouldAdvanceTime: true });
         try {
             setSettings({ "away:allow": true });
             render(() => <AwayRows />);
             await screen.findByTestId("away-paired");
+            // The browser ends it: the cloud lists it revoked, and the next read takes it off.
+            answers = [pairing(id, 1_700_000_000_000, true, { confirmed: true })];
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
             const n = rpc.AwayPairingsCommand.mock.calls.length;
             await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
             expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(n);

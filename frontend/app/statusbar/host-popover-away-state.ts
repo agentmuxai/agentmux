@@ -18,7 +18,7 @@ export const AWAY_SETTING = "away:allow";
 /** How often the list is read while a code is showing, so a browser that just paired appears without a click. */
 export const WATCH_MS = 4000;
 
-/** How often the list is read while a pairing waits for the browser's key and no code is showing: slower, and only while it waits. */
+/** How often the list is read while the panel shows a live pairing and no code is showing: slower than for a code. */
 export const WAITING_MS = 10000;
 
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
@@ -46,7 +46,7 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
     }
 }
 
-/** The slower read while some pairing waits for the browser's key: `sync` starts it when one does and ends it when none does; `stop` ends it. */
+/** The slower read while some pairing is live: `sync` starts it when one is and ends it when none is; `stop` ends it. */
 function createWaitingWatch(read: () => Promise<void>, anyWaiting: () => boolean) {
     let timer: ReturnType<typeof setInterval> | undefined;
     const stop = () => {
@@ -99,10 +99,11 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
-    // The slower read while a pairing waits for the browser's key: apart from the code's own timers, so a new code does not end it.
+    // The slower read while a pairing is live, apart from the code's own timers, so a new code does not end it. Confirmed ones
+    // count too: the browser can end its pairing, and the list should stop showing it.
     const waiting = createWaitingWatch(
         () => refresh(),
-        () => allowed() && pairings().some((p) => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code),
+        () => allowed() && pairings().some((p) => !p.revoked && !p.ended_here),
     );
 
     const stopTimers = () => {
