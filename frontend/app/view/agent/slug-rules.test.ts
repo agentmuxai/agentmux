@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { deriveSlug, jsAsciiSlug } from "./agent-slug";
+import { agentRouteName, deriveSlug, jsAsciiSlug } from "./agent-slug";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
@@ -35,5 +35,9 @@ describe("TS slug rules match the Rust table", () => {
 
     it.each(table)("jsAsciiSlug(%j) is js_ascii_slug", (input, _d, _p, _f, js) => {
         expect(jsAsciiSlug(input)).toBe(js);
+    });
+
+    it.each(table)("agentRouteName(%j) is agent_route_name", (input, _d, _p, _f, _js, route) => {
+        expect(agentRouteName(input)).toBe(route);
     });
 });

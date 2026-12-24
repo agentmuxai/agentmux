@@ -27,7 +27,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_gates::{
-    effective, mark_state, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
+    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
 };
 
 use super::AppState;
@@ -36,7 +36,7 @@ use super::AppState;
 pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
-const DEFAULT_WAITING_MINUTES: i64 = 60;
+pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;
 
 /// At most one note per stage or gate per hour per watcher (§1.4).
 const NOTE_SPACING_MS: i64 = 60 * 60 * 1000;
@@ -71,7 +71,8 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
                 None => !tracked && who != GateWho::Computed,
             };
             let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs })
+            let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by })
         })
         .collect()
 }
@@ -211,7 +212,7 @@ fn gate_of(graph: &Value, id: &str) -> Result<GateRule, String> {
     })
 }
 
-fn gate_label(graph: &Value, id: &str) -> String {
+pub(super) fn gate_label(graph: &Value, id: &str) -> String {
     graph
         .get("gates")
         .and_then(Value::as_array)
@@ -244,6 +245,11 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         ));
     }
 
+    // A gate that names its agents takes no other agent's mark.
+    if rule.who == GateWho::Agent && !rule.by.is_empty() && !rule.by.iter().any(|a| a.eq_ignore_ascii_case(who.1) || a == who.0) {
+        return Err(format!("FORBIDDEN: gate `{}` is marked only by {}", rule.id, rule.by.join(", ")));
+    }
+
     // A person's words: the number of a message the person typed to this agent; this machine copies the words from its own record.
     let quote_of = text(body, "quote_of");
     let (mut quote_person, mut quote_text, mut quote_at) = (String::new(), String::new(), None);
@@ -256,24 +262,37 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
     }
 
     let head = head_key(&task);
-    let mark = store
-        .factory_gate_mark(
-            &NewMark {
-                board: board.id.clone(),
-                gate: rule.id.clone(),
-                work_id: task.item.id.clone(),
-                state: state.clone(),
-                by: who.1.to_string(),
-                note: text(body, "note"),
-                evidence: text(body, "evidence"),
-                head_key: head.clone(),
-                quote_person,
-                quote_text,
-                quote_at,
-            },
-            now,
-        )
-        .map_err(|e| format!("factory: {e}"))?;
+    let new = NewMark {
+        board: board.id.clone(),
+        gate: rule.id.clone(),
+        work_id: task.item.id.clone(),
+        state: state.clone(),
+        by: who.1.to_string(),
+        note: text(body, "note"),
+        evidence: text(body, "evidence"),
+        head_key: head.clone(),
+        quote_person,
+        quote_text,
+        quote_at,
+    };
+    // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
+    if state == mark_state::PASSED {
+        if let Some(first) = store.factory_quote_use(&new, now).map_err(|e| format!("factory: {e}"))? {
+            if first.board != new.board || first.gate != new.gate || first.work_id != new.work_id {
+                let other = store.work_board_get(&first.work_id).ok().flatten().map_or_else(|| "another task".to_string(), |t| t.card.task_ref);
+                return Err(format!(
+                    "INVALID_ARG: quote_of: those words already passed gate `{}` of {other}. One message passes one gate of one task: ask the person again",
+                    first.gate
+                ));
+            }
+            // The same gate again: only while nothing moved under it since the words first passed.
+            let moved = rule.resets_on == GateResets::NewHead && !same_heads(&first.head_key, &head_key_since(&task, Some(first.at)));
+            if first.spent || moved {
+                return Err("INVALID_ARG: quote_of: those words were typed before the task was sent back or its pull request moved: ask the person again".into());
+            }
+        }
+    }
+    let mark = store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;
     let effect = effective(&mark, &rule, &head);
     let task_ref = task.card.task_ref.clone();
     let mut answer = json!({
@@ -422,7 +441,7 @@ pub(crate) trait NoteSink {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String>;
 }
 
-struct AgentNotes;
+pub(super) struct AgentNotes;
 
 impl NoteSink for AgentNotes {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String> {
@@ -454,27 +473,32 @@ pub(crate) fn tell_watchers(store: &Store, sink: &dyn NoteSink, t: &Telling<'_>,
     let Ok(watches) = store.factory_watches(t.board_id) else { return };
     let board = store.work_board_resolve(Some(t.board_id), now).ok();
     for w in watches.iter().filter(|w| w.agent != t.actor && w.on.iter().any(|o| o == t.kind)) {
-        // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
-        // its watch is dropped.
-        if board.as_ref().is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-            continue;
+        tell_one(store, sink, board.as_ref(), w, t, now);
+    }
+}
+
+/// [`tell_watchers`] for one watcher, for a note whose threshold is that watcher's own.
+pub(super) fn tell_one(store: &Store, sink: &dyn NoteSink, board: Option<&Board>, w: &FactoryWatch, t: &Telling<'_>, now: i64) {
+    // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
+    // its watch is dropped.
+    if board.is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
+        return;
+    }
+    let send = {
+        let mut c = coalescer();
+        if t.problem {
+            c.problem(t.board_id, &w.agent, t.key, now)
+        } else {
+            c.cleared(t.board_id, &w.agent, t.key)
         }
-        let send = {
-            let mut c = coalescer();
-            if t.problem {
-                c.problem(t.board_id, &w.agent, t.key, now)
-            } else {
-                c.cleared(t.board_id, &w.agent, t.key)
-            }
-        };
-        if !send {
-            continue;
-        }
-        if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
-            tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-        }
+    };
+    if !send {
+        return;
+    }
+    if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
+        tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
     }
 }
 

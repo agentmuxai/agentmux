@@ -10,6 +10,7 @@
 //! [`MAX_ARGON_ITERATIONS`] or [`MAX_AES_ROUNDS`] is refused before the password is
 //! ever tried (§8.7).
 
+use base64::Engine as _;
 use std::collections::BTreeMap;
 
 use keepass::db::GroupRef;
@@ -242,16 +243,18 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
     };
     let label = if label.is_empty() { "(unnamed)".to_string() } else { label };
     let mut made = Vec::new(); take_passkey(e, &label, site, &mut made, skipped);
+    let (code, code_lines) = code_key(e, &label, skipped);
     // A password is kept exactly as saved, spaces and all.
     let password = e.get("Password").unwrap_or("");
+    let mut unridden = None;
     if !password.is_empty() {
         let mut login = Incoming::new("login", &label).part("password", password).field("site", site).field("username", get("UserName"));
-        // KeePassXC's `otp` field, or KeePass's own TimeOtp fields.
-        let totp = e.get_raw_otp_value().map(str::trim).filter(|v| !v.is_empty());
-        if let Some(t) = totp {
+        if let Some(t) = &code {
             login = login.part("totp", t);
         }
         made.push(login);
+    } else if let Some(t) = &code {
+        unridden = code_alone(&label, get("UserName"), site, t, &mut made, skipped);
     }
     // Custom fields: one named like a kind's secret (SSN, Card number, API key, …) makes an entry of
     // that kind, with the fields that belong to it (a card's expiry, an owner); the rest are kept
@@ -294,7 +297,7 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
     }
     // An entry that is nothing but one typed secret keeps its own title; one with a password too (or
     // several secrets) names each by what it holds.
-    if typed.len() == 1 && password.is_empty() {
+    if typed.len() == 1 && password.is_empty() && made.iter().all(|m| m.kind != "login") {
         typed[0].label = label.clone();
     } else {
         for t in typed.iter_mut() {
@@ -313,15 +316,11 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
         }
         extra.push_str(&format!("{name}: {value}"));
     }
-    // A one-time-code seed with no password to go with it (a 2FA-only entry) has no
-    // login to ride on, so it is kept in the sealed note rather than dropped.
-    if password.is_empty() {
-        if let Some(t) = e.get_raw_otp_value().map(str::trim).filter(|v| !v.is_empty()) {
-            if !extra.is_empty() {
-                extra.push('\n');
-            }
-            extra.push_str(&format!("otp: {t}"));
+    for line in unridden.into_iter().chain(code_lines) {
+        if !extra.is_empty() {
+            extra.push('\n');
         }
+        extra.push_str(&line);
     }
     // Notes and the remaining custom fields, kept together and sealed.
     let notes = get("Notes");
@@ -341,6 +340,76 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
         return;
     }
     entries.extend(with_link(made, link).into_iter().map(|m| m.tag(tag)));
+}
+
+/// A code key with no password to go with it: the login it makes. One that can't make codes is listed, and the line
+/// returned keeps it in the entry's sealed note.
+fn code_alone(label: &str, username: &str, site: &str, code: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) -> Option<String> {
+    match super::shared::code_only_login(label, username, site, code) {
+        Ok(login) => {
+            made.push(login);
+            None
+        }
+        Err(why) => {
+            skipped.push((super::shared::code_label(label), why));
+            Some(format!("otp: {code}"))
+        }
+    }
+}
+
+/// The entry's one-time code key (KeePassXC's `otp` field, else KeePass 2's own `TimeOtp-*` fields), and the lines its
+/// note must keep so that nothing is lost: the `TimeOtp-*` fields when they did not become the key.
+fn code_key(e: &keepass::db::Entry, label: &str, skipped: &mut Vec<(String, String)>) -> (Option<String>, Vec<String>) {
+    let otp = e.get_raw_otp_value().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let timed = time_otp(e);
+    let kept = || {
+        let mut lines: Vec<String> = e.fields.keys().filter(|k| k.starts_with("TimeOtp-")).filter_map(|k| e.get(k).filter(|v| !v.is_empty()).map(|v| format!("{k}: {v}"))).collect();
+        lines.sort();
+        lines
+    };
+    match (otp, timed) {
+        (Some(otp), None) => (Some(otp), Vec::new()),
+        // Both: the two may hold different keys, so the one not taken stays in the note.
+        (Some(otp), Some(_)) => (Some(otp), kept()),
+        (None, Some(Ok(link))) => (Some(link), Vec::new()),
+        (None, Some(Err(why))) => {
+            skipped.push((super::shared::code_label(label), why));
+            (None, kept())
+        }
+        (None, None) => (None, Vec::new()),
+    }
+}
+
+/// KeePass 2's one-time code fields as the link a code key is kept as. `None` when the entry has no secret among them,
+/// an error when the secret can't be read or can't make codes.
+fn time_otp(e: &keepass::db::Entry) -> Option<Result<String, String>> {
+    let get = |k: &str| e.get(k).filter(|v| !v.trim().is_empty());
+    let unreadable = || "its KeePass one-time code secret can't be read".to_string();
+    // The secret is kept as text in one of four ways; a code key is base32.
+    let secret = if let Some(v) = get("TimeOtp-Secret-Base32") {
+        let text: String = v.chars().filter(|c| !c.is_whitespace() && *c != '=' && *c != '-').collect();
+        if text.chars().all(|c| c.is_ascii_alphanumeric()) { Ok(text) } else { Err(unreadable()) }
+    } else if let Some(v) = get("TimeOtp-Secret-Hex") {
+        let text: String = v.chars().filter(|c| !c.is_whitespace()).collect();
+        hex::decode(text).map(|bytes| super::super::totp::base32_of(&bytes)).map_err(|_| unreadable())
+    } else if let Some(v) = get("TimeOtp-Secret-Base64") {
+        base64::engine::general_purpose::STANDARD.decode(v.trim()).map(|bytes| super::super::totp::base32_of(&bytes)).map_err(|_| unreadable())
+    } else {
+        // As it is typed: the text's own bytes are the secret.
+        Ok(super::super::totp::base32_of(get("TimeOtp-Secret")?.as_bytes()))
+    };
+    let algorithm = match get("TimeOtp-Algorithm").map(str::trim) {
+        None | Some("HMAC-SHA-1") => Ok("SHA1"),
+        Some("HMAC-SHA-256") => Ok("SHA256"),
+        Some("HMAC-SHA-512") => Ok("SHA512"),
+        Some(_) => Err("its KeePass one-time code uses an algorithm that is not supported".to_string()),
+    };
+    let digits = get("TimeOtp-Length").map_or("6", str::trim);
+    let period = get("TimeOtp-Period").map_or("30", str::trim);
+    Some(secret.and_then(|secret| {
+        let link = format!("otpauth://totp/?secret={secret}&algorithm={}&digits={digits}&period={period}", algorithm?);
+        super::super::totp::Totp::parse(&link).map(|_| link)
+    }))
 }
 
 /// A KeePassXC passkey on the entry (its `KPEX_PASSKEY_*` attributes), as an entry of its own or as skipped with the reason. The

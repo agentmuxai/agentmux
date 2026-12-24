@@ -10,4 +10,10 @@ export type CommandNativeMemoryWriteFileData = { agent_id: string, filename: str
  * write behaves exactly as it always has (last writer wins). See
  * docs/specs/SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.4.
  */
-base_sha256?: string, };
+base_sha256?: string, 
+/**
+ * True for "make a new file": the write is REFUSED when a file of this
+ * name already exists, on this channel or in the mirror. The file system
+ * decides what the same name is, so capitals count only where it says so.
+ */
+create_only?: boolean, };

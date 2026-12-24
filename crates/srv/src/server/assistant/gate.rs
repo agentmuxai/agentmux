@@ -56,7 +56,7 @@ pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<bool, Stri
     state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| true).map_err(|e| format!("could not make the board: {e}"))
 }
 
-/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that lists it both
+/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that reads it both
 /// learn how it works from the board itself.
 pub(crate) fn first_task(entry: &Entry) -> (String, String) {
     let name = entry.label();
@@ -179,6 +179,17 @@ fn shown(item: &Value) -> Value {
     Value::Object(out)
 }
 
+/// A task as `list` shows it: without the two fields that can be any length, so the answer stays one an assistant can take
+/// in whole. `get` answers with them.
+fn listed(item: &Value) -> Value {
+    let mut out = shown(item);
+    if let Some(o) = out.as_object_mut() {
+        o.remove("payload");
+        o.remove("result");
+    }
+    out
+}
+
 fn items_of(state: &AppState, entry: &Entry, filter: &str, limit: usize) -> Result<Vec<Value>, String> {
     // The board is the entry's, passed by slug; the viewer is none, so the board's own agent list is not consulted: this
     // is the person's own computer answering for a board made for this connection.
@@ -191,8 +202,9 @@ fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     };
     match items_of(state, entry, filter, LIST_LIMIT) {
         Ok(items) => {
-            let tasks: Vec<Value> = items.iter().map(shown).collect();
-            Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", json!({ "board": entry.board_slug(), "count": tasks.len(), "tasks": tasks })))
+            let tasks: Vec<Value> = items.iter().map(listed).collect();
+            let answer = json!({ "board": entry.board_slug(), "count": tasks.len(), "tasks": tasks, "more": "get a task for its payload and result" });
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{answer}"))
         }
         Err(e) => Answer::refused(format!("could not read the board: {e}")),
     }

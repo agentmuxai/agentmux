@@ -575,14 +575,14 @@ fn what_the_running_store_deletes_after_the_adoption_does_not_come_back_and_only
     }
     let old = attach(&l, "0.60.59", ID_A, b"a file the history names");
     let root = l.versions_root.join("0.60.59").join("data").join("attachments");
-    for (folder, name) in [("named", "x/photo.png"), ("sessions", "s.json"), ("unread", ID_A), ("incoming", "y.part")] {
+    for (folder, name) in [("named", "x/photo.png"), ("sessions", "s.json"), ("incoming", "y.part")] {
         let file = root.join(folder).join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, b"state of the old store").unwrap();
     }
     adopt_attachments(&l);
     let now = l.versions_root.join("0.60.63").join("data").join("attachments");
-    for folder in ["named", "sessions", "unread", "incoming"] {
+    for folder in ["named", "sessions", "incoming"] {
         assert!(!now.join(folder).exists(), "{folder} is the running store's own");
     }
     // The running store's retention sweep removes the file; the next start must not copy it back.
@@ -593,6 +593,49 @@ fn what_the_running_store_deletes_after_the_adoption_does_not_come_back_and_only
     assert_eq!(next.folders, 0);
     assert!(!blob.exists(), "a deleted file stays deleted");
     assert!(old.exists(), "and the older folder is as it was");
+}
+
+/// A version's store with one original that nothing has been derived from, marked as not opened.
+fn attach_unread(l: &Layout, v: &str, id: &str) {
+    let root = l.versions_root.join(v).join("data").join("attachments");
+    let blob = root.join("blobs").join(&id[..2]).join(format!("{id}.bin"));
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, b"not opened").unwrap();
+    std::fs::create_dir_all(root.join("unread")).unwrap();
+    std::fs::write(root.join("unread").join(id), b"").unwrap();
+}
+
+#[test]
+fn a_file_not_opened_before_the_upgrade_is_still_not_opened_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    attach_unread(&l, "0.60.59", ID_A);
+    attach(&l, "0.60.59", ID_B, b"opened");
+    adopt_attachments(&l);
+    let store = crate::backend::attachments::store::Store::new(l.versions_root.join("0.60.63").join("data").join("attachments"));
+    assert!(store.has_blob(ID_A));
+    assert!(store.is_unread(ID_A), "the mark came with the file");
+    assert!(!store.is_unread(ID_B), "an opened file gets no mark");
+}
+
+#[test]
+fn the_marks_are_carried_before_the_originals() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    attach_unread(&l, "0.60.59", ID_A);
+    // A file where the originals' folder belongs: the copy of the originals fails.
+    let now = l.versions_root.join("0.60.63").join("data").join("attachments");
+    std::fs::create_dir_all(&now).unwrap();
+    std::fs::write(now.join("blobs"), b"in the way").unwrap();
+    let adopted = adopt_attachments(&l);
+    assert_eq!(adopted.failed.len(), 1, "{adopted:?}");
+    assert!(now.join("unread").join(ID_A).is_file(), "the mark is there before any original");
 }
 
 #[test]
@@ -641,4 +684,21 @@ fn a_symlink_in_one_folder_stops_that_folder_and_not_the_others() {
     let adopted = adopt_attachments(&l);
     assert_eq!((adopted.folders, adopted.failed.len()), (1, 1), "{adopted:?}");
     assert!(l.versions_root.join("0.60.63").join("data").join("attachments").join("blobs").join("aa").join(format!("{ID_A}.png")).exists());
+}
+
+#[test]
+fn a_copy_left_by_a_failed_update_does_not_take_the_way_backs_place() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.92");
+    for v in ["0.60.89", "0.60.90", "0.60.92"] {
+        version(&l, v);
+    }
+    let db = version(&l, "0.60.91").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join(crate::migrations::carry_forward::UNFINISHED_FILE), "0.60.90").unwrap();
+
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.60.91"), Some(Keep::Rollback), "nothing is removed for it");
+    assert_eq!(kept_as(&p, "0.60.90"), Some(Keep::Rollback), "the version used before it stays the way back");
+    assert_eq!(removable(&p), ["0.60.89"]);
 }

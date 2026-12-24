@@ -20,7 +20,7 @@ use crate::server::AppState;
 /// How long a held task stays the assistant's without any sign of life.
 const LEASE_MS: i64 = 2 * 60 * 60 * 1000;
 /// The most tasks one connection holds at once.
-const MAX_HELD: usize = 2;
+pub(super) const MAX_HELD: usize = 2;
 
 /// The task on the connection's board that `id` names: its work id, or why not. Another board's task and a task that
 /// does not exist answer the same.
@@ -57,7 +57,7 @@ pub(super) fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) ->
 }
 
 /// How many tasks this connection holds: those it works on and those waiting for an answer.
-fn held_count(state: &AppState, entry: &Entry) -> usize {
+pub(super) fn held_count(state: &AppState, entry: &Entry) -> usize {
     let holder = entry.holder();
     [work_state::CLAIMED, work_state::BLOCKED]
         .into_iter()

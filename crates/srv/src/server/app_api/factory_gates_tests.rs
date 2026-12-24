@@ -206,6 +206,62 @@ fn a_quote_on_an_agent_gate_is_not_needed_and_not_stored() {
 }
 
 #[test]
+fn one_message_of_the_person_passes_one_gate_of_one_task_even_after_a_clear() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    add(&s, "t2");
+    let at = NOW / 1000 - 6137;
+    jekt_quotes::record("agent-a", "the-person", "yes, approve that one", at);
+    let quoted = || json!({ "quote_of": at.to_string() });
+    mark(&s, "t1", "operator-word", "passed", quoted()).unwrap();
+    mark(&s, "t1", "operator-word", "passed", quoted()).expect("the same gate of the same task again");
+
+    let refused = mark(&s, "t2", "operator-word", "passed", quoted()).err().unwrap();
+    assert!(refused.starts_with("INVALID_ARG: quote_of:") && refused.contains("already passed"), "{refused}");
+    let task = s.work_board_get("t2").unwrap().unwrap();
+    assert!(s.factory_gate_mark_get(&task.card.board_id, "operator-word", "t2").unwrap().is_none(), "nothing was written");
+
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
+    assert!(mark(&s, "t2", "operator-word", "passed", quoted()).is_err(), "a clear does not free the words");
+    mark(&s, "t1", "operator-word", "passed", quoted()).expect("still its own gate and task");
+
+    // Sent back, with no mark left on the task: the words typed before it pass it no more.
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
+    s.factory_gate_reset_task("t1", NOW).unwrap();
+    let spent = mark(&s, "t1", "operator-word", "passed", quoted()).err().unwrap();
+    assert!(spent.contains("sent back"), "{spent}");
+    jekt_quotes::record("agent-a", "the-person", "yes, the reworked one too", at + 1);
+    mark(&s, "t1", "operator-word", "passed", json!({ "quote_of": (at + 1).to_string() })).expect("new words");
+}
+
+#[test]
+fn a_new_head_spends_the_words_on_a_person_gate_that_resets_on_one() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
+    let resets = |_: &Board| json!({ "gates": [{ "id": "ship", "after": "merged", "who": "person", "needs": "marks", "resets_on": "new_head" }] });
+    let at = NOW / 1000 - 4211;
+    jekt_quotes::record("agent-a", "the-person", "ship that build", at);
+    let body = json!({ "task": "t1", "gate": "ship", "state": "passed", "quote_of": at.to_string() });
+    gate_mark(&s, &resets, me(), &body, NOW).unwrap();
+    gate_mark(&s, &resets, me(), &body, NOW).expect("nothing moved");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
+    let refused = gate_mark(&s, &resets, me(), &body, NOW).err().unwrap();
+    assert!(refused.contains("moved"), "{refused}");
+}
+
+#[test]
+fn a_gate_that_names_its_agents_takes_no_other_agents_mark() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let named = |_: &Board| json!({ "gates": [{ "id": "look-check", "after": "merged", "who": "agent", "needs": "marks", "by": ["Checker"] }] });
+    let body = json!({ "task": "t1", "gate": "look-check", "state": "passed" });
+    let refused = gate_mark(&s, &named, ("uid-a", "agent-a"), &body, NOW).err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("Checker"), "{refused}");
+    gate_mark(&s, &named, ("uid-c", "checker"), &body, NOW).expect("the named agent");
+}
+
+#[test]
 fn a_new_head_undoes_a_mark_of_a_gate_that_resets_on_one() {
     let (s, _d) = store();
     add(&s, "t1");

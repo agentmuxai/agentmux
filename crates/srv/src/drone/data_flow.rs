@@ -45,6 +45,8 @@ pub struct ExecutionScope {
     /// Each block's output bits `(tainted, derived)`, set by the scheduler and
     /// by the blocks that compute one. A block with none is clean.
     pub bits: HashMap<String, (bool, bool)>,
+    /// What a block's agent runs that failed had spent, by block, until the block ends: `None` when the CLI did not say.
+    pub failed_spend: HashMap<String, Option<f64>>,
     /// `{{item}}` and `{{index}}` while a for-each runs its body, and the bits
     /// of the item.
     pub locals: HashMap<String, Value>,
@@ -60,6 +62,15 @@ pub struct ExecutionScope {
 impl ExecutionScope {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Block `id` ran an agent and failed: what that cost was still spent. A retried block adds up.
+    pub fn note_failed_spend(&mut self, id: &str, usd: Option<f64>) {
+        let kept = self.failed_spend.entry(id.to_string()).or_default();
+        *kept = match (*kept, usd) {
+            (Some(had), Some(more)) => Some(had + more),
+            (had, more) => had.or(more),
+        };
     }
 
     /// A scope for a run started by `trigger`.

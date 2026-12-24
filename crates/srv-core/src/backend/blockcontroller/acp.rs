@@ -236,6 +236,10 @@ struct AcpInner {
     pending_failed_write: bool,
     /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
     last_prompt: Option<String>,
+    /// The busy turn waiting to be sent again (`acp_busy`): the ticket its timer must still find here.
+    busy_retry: Option<u64>,
+    /// The person dropped that wait: the next busy turn starts its ladder over.
+    busy_retry_dropped: bool,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
     /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
     pending_model_choice: Option<PendingModelChoice>,
@@ -284,6 +288,27 @@ struct AcpInner {
     option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
     /// Conservative local Vertex reservations, keyed by ACP prompt id.
     vertex_reservations: HashMap<u64, u64>,
+    /// What the running turn has used so far, from the last `usage_update` (agy reports it there as the turn goes), so a turn
+    /// that is stopped before it answers settles with it and not with its estimate.
+    vertex_last_usage: Option<crate::backend::agy_vertex::usage::TurnUsage>,
+}
+
+/// Book `reservation` for prompt `prompt_id`. When no other prompt is open this one starts a new turn, so what the last turn
+/// reported is cleared: a `usage_update` that landed after that turn's answer must not be taken for this one's. A queued prompt
+/// behind a running turn leaves the running turn's numbers alone.
+fn register_vertex_reservation(inner: &mut AcpInner, prompt_id: u64, reservation: u64) {
+    if inner.vertex_reservations.is_empty() {
+        inner.vertex_last_usage = None;
+    }
+    inner.vertex_reservations.insert(prompt_id, reservation);
+}
+
+/// The booking the answer to `id` resolves, and with it the turn's last usage. An answer to anything else (a refused
+/// model or effort switch) resolves no booking, and the running turn keeps its numbers.
+fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<crate::backend::agy_vertex::usage::TurnUsage>) {
+    let reservation = inner.vertex_reservations.remove(&id);
+    let usage = reservation.and_then(|_| inner.vertex_last_usage.take());
+    (reservation, usage)
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
@@ -457,6 +482,8 @@ impl AcpController {
                 pending_prompt: None,
                 pending_failed_write: false,
                 last_prompt: None,
+                busy_retry: None,
+                busy_retry_dropped: false,
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
@@ -476,6 +503,7 @@ impl AcpController {
                 harness: Default::default(),
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
+                vertex_last_usage: None,
             })),
             broker,
             event_bus,
@@ -566,8 +594,8 @@ impl AcpController {
         }
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
-        self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
+        let stdout_reader = self.spawn_stdout_reader(stdout);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), stdout_reader, kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -720,12 +748,32 @@ impl AcpController {
         }
 
         if let Some(sig) = input.sig_name {
+            if sig == "SIGINT" && self.drop_waiting_retry() {
+                return Ok(SendOutcome::Sent);
+            }
             if sig == "SIGTERM" || sig == "SIGINT" {
                 return self.stop(true, STATUS_DONE).map(|()| SendOutcome::Sent);
             }
         }
 
         Ok(outcome)
+    }
+
+    /// Stop pressed while a busy turn waits to be sent again (`acp_busy`): the wait is dropped and the harness kept
+    /// running. `false` with no such wait, or once a newer prompt is in flight, so the signal does what it always did.
+    fn drop_waiting_retry(&self) -> bool {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.busy_retry.is_none() || inner.pending_prompt.is_some() || !self.outstanding_prompt_ids.lock().unwrap().is_empty() {
+                return false;
+            }
+            inner.busy_retry = None;
+            inner.busy_retry_dropped = true;
+        }
+        // Errs with no open session, after forgetting the prompt, which is all a waiting retry needs.
+        let _ = self.cancel_turn();
+        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+        true
     }
 
     /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
@@ -758,7 +806,7 @@ impl AcpController {
         let Some(reservation) = reserve_vertex_prompt(inner, &self.block_id, prompt)? else {
             return Ok(());
         };
-        inner.vertex_reservations.insert(prompt_id, reservation);
+        register_vertex_reservation(inner, prompt_id, reservation);
         Ok(())
     }
 
@@ -1014,6 +1062,8 @@ impl Controller for AcpController {
         if cmd.is_empty() && !in_container {
             return Err("ACP controller: no cmd specified in block meta".to_string());
         }
+        // A host harness runs the CLI this AgentMux pins, whatever the pane saved when it was opened.
+        let cmd = if in_container { cmd } else { crate::backend::cli_saved_path::cli_for_start(&cmd, crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id }) };
 
         // `cmd:args` / `cmd:env` as `agent.open` stores them (an array and an
         // object) or as a JSON string — before M4b-2 only the string form was
@@ -1040,10 +1090,11 @@ impl Controller for AcpController {
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
         // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let agent = crate::backend::mcp_config_file::agent_of(&block_meta);
         let mcp_json = if in_container {
-            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd), &agent)
         } else {
-            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd), &agent)
         };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {
@@ -1103,16 +1154,15 @@ impl Controller for AcpController {
         }
 
         // Kill the process
-        let (kill_tx, vertex_reservations) = {
+        let (kill_tx, vertex_reservations, vertex_usage) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
             inner.agy_vertex = None;
-            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
+            let usage = inner.vertex_last_usage.take();
+            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };
-        for reservation in vertex_reservations {
-            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
-        }
+        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
@@ -1175,3 +1225,7 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "acp_killed_tests.rs"]
+mod killed_tests;

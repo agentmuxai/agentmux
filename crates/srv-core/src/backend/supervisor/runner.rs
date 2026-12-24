@@ -53,8 +53,14 @@ pub async fn target_for(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
         JudgeChoice::Route => route_target(&chosen),
         JudgeChoice::Local => local_target(&chosen, false).await,
         JudgeChoice::Auto => {
-            if let Some(target) = claude_target(mstore, block).await {
-                return Some(target);
+            // A pane on a model server of its own is not judged through the Claude CLI under `auto`: its own CLI would only
+            // refuse (`ambient_env`), and a Claude sign-in is not its conversation's place. The route model or the local
+            // model the settings name still can judge it. `supervisor:judge` set to `claude` keeps the own target, whose
+            // call says why it cannot run.
+            if !kept_off_anthropic(block) {
+                if let Some(target) = claude_target(mstore, block).await {
+                    return Some(target);
+                }
             }
             match route_target(&chosen) {
                 Some(target) => Some(target),
@@ -76,11 +82,19 @@ async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     // A pane on a model route has no live Claude account of its own: what its config folder still holds is the sign-in it had
     // before it moved, which is expired or another person's, and a call on it only fails. A donor's account judges it, else
     // the route model the settings name.
-    if own && !crate::ambient::cli::on_model_route(&block.meta) && !own_account_unavailable(mstore, block) {
+    // Nor does a pane in a container run its own CLI on this computer, as a donor never is one (`pick_donor`).
+    let in_container = crate::backend::container::container_of_meta(&block.meta).is_some();
+    if own && !crate::ambient::cli::on_model_route(&block.meta) && !in_container && !own_account_unavailable(mstore, block) {
         let cli = CliTarget::from_meta(&block.meta)?;
         return Some(cli_target(cli, OWN_SIGN_IN.to_string()));
     }
     donor_target(mstore, Some(&block.oid)).await
+}
+
+/// Whether the pane is a Claude agent pointed at a model server of its own: its conversation was kept off Anthropic on
+/// purpose, so no Claude sign-in judges it, and its own CLI cannot make the call.
+fn kept_off_anthropic(block: &Block) -> bool {
+    obj::meta_get_string(&block.meta, "agentProvider", "") == "claude" && crate::ambient::cli::has_own_model_server(&block.meta)
 }
 
 /// Whether the pane's own Claude account is out of quota or signed out, so a call on it would only be refused.
@@ -268,6 +282,33 @@ mod tests {
         // A pane on a Claude account of its own still is judged on it.
         let plain = pane(&store, "p-plain", "kimo", "claude-kimo");
         assert_eq!(claude_target(&store, &plain).await.unwrap().account, OWN_SIGN_IN);
+    }
+
+    /// Under `auto`, a Claude pane on a model server of its own (`ANTHROPIC_BASE_URL`) is not judged through its own CLI, which
+    /// would only be refused: with no route model or local model named there is no judge, and nothing else is tried on its
+    /// conversation. A pane on the person's own sign-in still is judged on it.
+    #[tokio::test]
+    async fn under_auto_a_pane_on_its_own_model_server_skips_its_own_cli() {
+        let store = Store::open_in_memory().unwrap();
+        let mut served = pane(&store, "p-served", "deke", "claude-deke");
+        served.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        assert!(kept_off_anthropic(&served));
+        assert!(target_for(&store, &served).await.is_none(), "no donor judges it, and no route or local model is named");
+        let plain = pane(&store, "p-plain", "kimo", "claude-kimo");
+        assert!(!kept_off_anthropic(&plain));
+        assert_eq!(target_for(&store, &plain).await.expect("its own sign-in").account, OWN_SIGN_IN);
+    }
+
+    /// A pane in a container does not run its own CLI on this computer for the judge: a donor's sign-in judges it.
+    #[tokio::test]
+    async fn a_pane_in_a_container_is_judged_on_a_donor_not_its_own_cli() {
+        let store = Store::open_in_memory().unwrap();
+        let mut boxed = pane(&store, "p-boxed", "deke", "claude-deke");
+        boxed.meta.insert("agentMode".into(), json!("container"));
+        assert!(crate::backend::container::container_of_meta(&boxed.meta).is_some(), "a container pane");
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        assert_eq!(claude_target(&store, &boxed).await.expect("a donor").account, "loap-3");
     }
 
     #[test]

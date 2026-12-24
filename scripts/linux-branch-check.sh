@@ -42,7 +42,7 @@ marked_pids() {
   for pid in $(ls /proc | grep -E '^[0-9]+$'); do
     [ "$pid" = "$$" ] && continue
     [ -r "/proc/$pid/environ" ] || continue
-    { tr '\0' '\n' <"/proc/$pid/environ" | grep -qx "AGENTMUX_BRANCHCHECK_ID=$id"; } 2>/dev/null && echo "$pid"
+    grep -zqx "AGENTMUX_BRANCHCHECK_ID=$id" "/proc/$pid/environ" 2>/dev/null && echo "$pid"
   done
   return 0
 }
@@ -125,7 +125,7 @@ cmd_wait() {
       echo "up: debug port $port answers"
       # A window on the person's desktop is the failure to rule out: the launcher must have no Wayland and our display.
       local p; for p in $(marked_pids); do
-        if { tr '\0' '\n' <"/proc/$p/environ" | grep -q -e '^WAYLAND_DISPLAY=' -e '^DISPLAY=:0$'; } 2>/dev/null; then echo "WARNING: pid $p can reach the desktop (WAYLAND_DISPLAY or DISPLAY=:0)"; fi
+        if grep -zq -e '^WAYLAND_DISPLAY=' -e '^DISPLAY=:0$' "/proc/$p/environ" 2>/dev/null; then echo "WARNING: pid $p can reach the desktop (WAYLAND_DISPLAY or DISPLAY=:0)"; fi
       done
       grep -h 'test window mode' "$STATE/dev.log" 2>/dev/null | head -2 || true
       return 0

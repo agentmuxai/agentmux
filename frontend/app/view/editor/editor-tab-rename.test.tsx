@@ -118,6 +118,8 @@ vi.mock("@/app/drag/file-drop-actions", () => ({ notifyDrop: { cantOpen: () => {
 vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {} }));
 
 import { dispatch, snapshot } from "@/app/store/editor-pane-state-store";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
+import { RpcApi } from "@/app/store/rpc-api";
 import { trackSave } from "./editor-doc-tabs";
 import { EditorViewModel } from "./editor-model";
 import { createTabRename, forgetSaveFolder, renameOnDisk, untitledFolder } from "./editor-tab-rename";
@@ -551,5 +553,17 @@ describe("the name box of an Untitled document", () => {
         expect(tab.loadError ?? null).toBeNull();
         expect(m._contentByTab.get(id)).toBe("keep me\n");
         expect(h.files.get("c:/repo/b.ts")).toBe("const b = 2;\n");
+    });
+});
+
+describe("saving a file too large to send", () => {
+    it("says so and keeps the tab unsaved", async () => {
+        const model = mount();
+        await openLoaded(model, "c:/repo/a.ts");
+        vi.mocked(RpcApi.WriteEditorFileCommand).mockRejectedValueOnce(new Error(MessageTooLargeError));
+        model.onContentChange("const a = 2;\n");
+        await model.saveFile();
+        expect(model.errorAtom()).toBe("This file is too large to save here. Your changes are still in this tab.");
+        expect(model.dirtyAtom()).toBe(true);
     });
 });

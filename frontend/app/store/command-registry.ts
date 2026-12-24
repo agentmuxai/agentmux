@@ -257,6 +257,8 @@ function registerOpenViewCommands(): void {
     commandRegistry.register({
         id: "new:swarm",
         get label() { return t("cmd.new.swarm"); },
+        // The pane's old name still finds it.
+        keywords: "swarm",
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",

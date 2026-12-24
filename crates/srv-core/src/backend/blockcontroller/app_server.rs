@@ -962,41 +962,10 @@ impl AppServerProcess {
             let _ = task.await;
         }
     }
-
-    fn stderr_snapshot(&self) -> String {
-        self.stderr_tail.lock().unwrap().snapshot()
-    }
-
-    fn classify_exit(&self, status: ExitStatus) -> AppServerExit {
-        let stderr_tail = self.stderr_snapshot();
-        if let Some(AppServerError::Protocol(message)) = self.transport.failure() {
-            return AppServerExit::ProtocolViolation {
-                message,
-                stderr_tail,
-            };
-        }
-        if !self.transport.is_initialized() {
-            return AppServerExit::BeforeInitialize {
-                code: status.code(),
-                stderr_tail,
-            };
-        }
-        if !status.success() {
-            return AppServerExit::NonZero {
-                code: status.code(),
-                stderr_tail,
-            };
-        }
-        if self.shutdown_requested.load(Ordering::Acquire) {
-            AppServerExit::Clean {
-                code: status.code(),
-                stderr_tail,
-            }
-        } else {
-            AppServerExit::UnexpectedEof { stderr_tail }
-        }
-    }
 }
+
+#[path = "app_server_exit.rs"]
+mod exit;
 
 #[cfg(test)]
 mod tests {

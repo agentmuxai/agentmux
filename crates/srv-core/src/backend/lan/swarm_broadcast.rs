@@ -24,8 +24,12 @@ use crate::backend::swarm_remote::{PeerRoute, RemoteHost};
 /// (the frontend's `remoteAgentKey`).
 pub const REMOTE_KEY_PREFIX: &str = "remote:";
 
-/// How long a peer gets to take the message.
-const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a peer gets to take the message. Its own delivery can wait its turn, and the Swarm waits 90 s for the whole
+/// broadcast.
+const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A target's answer that starts with this is "kept, not sent yet", not a failure.
+pub const HELD_PREFIX: &str = "held: ";
 
 /// This instance's sender name on the LAN: `swarm-<host>-<hash>`, a valid agent
 /// id (letters, digits, `-`, at most 39 characters). The hash of the hostname and
@@ -83,7 +87,7 @@ pub fn route_for(hosts: &[RemoteHost], section_key: &str) -> Option<PeerRoute> {
 /// agent selected, then the message.
 pub fn broadcast_text(hostname: &str, recipients: usize, message: &str) -> String {
     let to = if recipients == 1 { "1 agent".to_string() } else { format!("{recipients} agents") };
-    format!("Swarm broadcast from {hostname}, sent by its operator to {to}:\n\n{message}")
+    format!("Fleet broadcast from {hostname}, sent by its operator to {to}:\n\n{message}")
 }
 
 /// The signed request for one agent. `None` when the private key is unusable.
@@ -113,13 +117,38 @@ pub async fn send(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequ
     let resp = super::envelope_send::attach(request, &route.url)
         .send()
         .await
-        .map_err(|e| format!("couldn't reach that machine: {e}"))?;
+        .map_err(|e| unanswered(&e))?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if status.is_success() && body.get("success").and_then(|v| v.as_bool()) == Some(true) {
         return Ok(());
     }
+    if body.get("held").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(held_words(body.get("held_reason").and_then(|v| v.as_str())));
+    }
     Err(refusal_words(status.as_u16(), body.get("error").and_then(|v| v.as_str())))
+}
+
+/// What a send with no answer says: a peer that was too slow may still deliver it.
+fn unanswered(e: &reqwest::Error) -> String {
+    if e.is_timeout() && !e.is_connect() {
+        format!("no answer from that machine within {} s: it may have arrived, so check before sending it again", SEND_TIMEOUT.as_secs())
+    } else {
+        format!("couldn't reach that machine: {e}")
+    }
+}
+
+/// What the operator reads when the peer kept the message for its agent. The peer's own words say how an agent would
+/// wake it, which the Swarm has no way to do.
+fn held_words(reason: Option<&str>) -> String {
+    let why = match reason {
+        Some("idle") => "its session has been idle",
+        Some("quota") => "quota mode is on there",
+        Some("usage_limit") => "its account is out of quota",
+        Some("needs_login") => "it needs to sign in again",
+        _ => "it can't take it yet",
+    };
+    format!("{HELD_PREFIX}that machine is keeping it and delivers it when the agent can take it ({why}). Don't send it again.")
 }
 
 /// What a peer's refusal of a send says: its own reason when it gave one. A machine too old to have the route says
@@ -296,6 +325,18 @@ mod tests {
         assert_eq!(send(&reqwest::Client::new(), &route, &request().0).await, Err("agent not found".to_string()));
     }
 
+    /// A peer that keeps the message for its agent: held, so the operator does not send it again.
+    #[tokio::test]
+    async fn a_message_the_peer_keeps_is_told_as_held_and_not_to_be_sent_again() {
+        for (reason, why) in [("idle", "idle"), ("usage_limit", "quota"), ("needs_login", "sign in"), ("something_new", "can't take it yet")] {
+            let body = serde_json::json!({ "success": false, "held": true, "held_reason": reason, "error": "send it again with urgent: true" });
+            let (route, _) = peer(body).await;
+            let e = send(&reqwest::Client::new(), &route, &request().0).await.unwrap_err();
+            let said = e.strip_prefix(HELD_PREFIX).unwrap_or_else(|| panic!("{reason}: {e}"));
+            assert!(said.contains(why) && said.contains("Don't send it again") && !said.contains("urgent"), "{reason}: {said}");
+        }
+    }
+
     #[tokio::test]
     async fn an_unreachable_peer_says_so() {
         let route = PeerRoute { url: "http://127.0.0.1:9".into(), auth_key: "k".into() };
@@ -307,7 +348,7 @@ mod tests {
     fn the_text_says_where_it_came_from_and_how_many_got_it() {
         assert_eq!(
             broadcast_text("Area54", 3, "stop and commit"),
-            "Swarm broadcast from Area54, sent by its operator to 3 agents:\n\nstop and commit"
+            "Fleet broadcast from Area54, sent by its operator to 3 agents:\n\nstop and commit"
         );
         assert!(broadcast_text("Area54", 1, "x").contains("to 1 agent:"));
     }

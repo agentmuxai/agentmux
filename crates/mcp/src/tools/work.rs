@@ -165,6 +165,31 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Tasks claim failed: HTTP {status} — {text}");
     }
     let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
+    // srv has marked these bulletins seen: this answer is the only one that shows them, whatever the claim came to.
+    let bulletins = claim_bulletins(&v);
+    match claim_answer(&v, named, &self_id, cx).await {
+        Ok(answer) => Ok(format!("{answer}{bulletins}")),
+        Err(e) => Err(anyhow::anyhow!("{e}{bulletins}")),
+    }
+}
+
+/// The bulletins srv added to a claim's answer, with its note on how to read them; empty when there are none.
+fn claim_bulletins(v: &Value) -> String {
+    let texts: Vec<&str> = v
+        .get("bulletins")
+        .and_then(|b| b.as_array())
+        .map(|list| list.iter().filter_map(|b| b.get("text").and_then(|t| t.as_str())).collect())
+        .unwrap_or_default();
+    if texts.is_empty() {
+        return String::new();
+    }
+    let note = v.get("bulletins_note").and_then(|n| n.as_str()).unwrap_or("");
+    format!("\n\nBulletins you had not seen, apart from any task above. {note}\n\n{}", texts.join("\n\n"))
+}
+
+/// What srv's answer to a claim tells the agent: the task, or why there is none.
+async fn claim_answer(v: &Value, named: Option<&str>, self_id: &str, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
     if !v.get("claimed").and_then(|x| x.as_bool()).unwrap_or(false) {
         return Ok(match (named, v.get("why").and_then(|w| w.as_str())) {
             (Some(_), Some(why)) => format!("Not claimed: {why}."),
@@ -200,7 +225,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
                 .await;
             anyhow::bail!(
                 "This AgentMux can't claim a task by id yet: it handed out {} instead, which was released again. Claim without id, or ask the operator to start task {n} on you.",
-                task_name(&v, id)
+                task_name(v, id)
             );
         }
     }
@@ -209,7 +234,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         Some(repo) => clone_behind::clone_line(repo, claim_workdir()).await,
         None => String::new(),
     };
-    Ok(claimed_text(&v, &item, id, attempt, &clone))
+    Ok(claimed_text(v, &item, id, attempt, &clone))
 }
 
 /// Where the agent's clones are looked for: its workspace (`AGENTMUX_AGENT_WORKDIR`), else this process's directory.

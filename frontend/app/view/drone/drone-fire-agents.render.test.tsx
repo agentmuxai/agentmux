@@ -26,6 +26,8 @@ vi.mock("@/app/view/agent/use-agent-list", () => ({
             { id: "opaz", name: "Opaz", is_seeded: false },
             { id: "korp", name: "Korp", is_seeded: false },
             { id: "clamk", name: "Clamk", is_seeded: false },
+            // An agent made in the app: its id is not its name.
+            { id: "7b0f2c1e-4a1d-4c3e-9a57-1f0e8d2b6c44", slug: "Pell", name: "Pell", is_seeded: false },
         ],
         () => null,
     ],
@@ -77,6 +79,20 @@ describe("the agents that may fire a drone", () => {
         await waitFor(() => expect(container.textContent).not.toContain("Stop korp firing it"));
         expect(get).toHaveBeenLastCalledWith({}, { drone_id: "d2" });
         get.mockImplementation((() => Promise.resolve({ owner: state.owner, agents: [...state.agents] })) as any);
+    });
+
+    it("gives the drone to an agent under the name its runs are checked against, not its id", async () => {
+        const { container } = render(() => <DroneFireAgents droneId={() => "d1"} />);
+        await waitFor(() => expect(container.querySelector(".drone-trigger-agents")).not.toBeNull());
+        const select = container.querySelector<HTMLSelectElement>(".drone-trigger-agents select")!;
+        const option = await waitFor(() => {
+            const found = [...select.options].find((o) => o.textContent === "Pell");
+            expect(found).toBeDefined();
+            return found!;
+        });
+        select.value = option.value;
+        fireEvent.change(select);
+        await waitFor(() => expect(set).toHaveBeenCalledWith({}, { drone_id: "d1", agents: ["korp", "pell"] }));
     });
 
     it("says an agent will ask first when nobody made the drone and no agent was given it", async () => {

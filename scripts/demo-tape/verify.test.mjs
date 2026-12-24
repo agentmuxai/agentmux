@@ -11,6 +11,7 @@ describe("the demo privacy scan", () => {
     it("accepts invented acme/demo hosts and the demo email domain", () => {
         const text = 'fetch("https://demo.example/acme-web/pull/142"); fetch("http://127.0.0.1:4710/shop.html"); // dev@acme.example';
         expect(dataProblems(text, "seed.ts")).toEqual([]);
+        expect(dataProblems('const v = __AGENTMUX_VERSION__;', "fake-transport.ts")).toEqual([]);
     });
 
     it("catches a real host, email, machine path, secret shape and deny-listed term", () => {

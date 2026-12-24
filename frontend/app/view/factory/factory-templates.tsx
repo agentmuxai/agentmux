@@ -15,8 +15,14 @@ import { createSignal, For, onMount, Show } from "solid-js";
 
 import { Button, CloseButton, Pill, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import english from "@/app/i18n/locales/en.json";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { TemplateArt } from "@/app/view/art/TemplateArt";
+import { focusOnOpen } from "@/util/focusutil";
+
+import { FactoryTemplateFlow } from "./factory-flow";
+import { chooseFactoryOffer } from "./factory-offer-state";
 
 import "./factory-template-options.scss";
 
@@ -51,14 +57,17 @@ export function FactoryTemplateOptions(props: { templates: FactoryTemplateOption
                         aria-label={`${template.name}. ${template.purpose}`}
                         onClick={() => props.onPick(template.id)}
                     >
-                        <span class="factory-template-option__name">
-                            {template.name}
-                            <Show when={template.preview}>
-                                <Pill>{t("factory.templatePreview")}</Pill>
-                            </Show>
+                        <TemplateArt id={template.id} />
+                        <span class="factory-template-option__text">
+                            <span class="factory-template-option__name">
+                                {template.name}
+                                <Show when={template.preview}>
+                                    <Pill>{t("factory.templatePreview")}</Pill>
+                                </Show>
+                            </span>
+                            <span class="factory-template-option__purpose">{template.purpose}</span>
+                            <span class="factory-template-option__meta">{templateMetaLine(template)}</span>
                         </span>
-                        <span class="factory-template-option__purpose">{template.purpose}</span>
-                        <span class="factory-template-option__meta">{templateMetaLine(template)}</span>
                     </Button>
                 )}
             </For>
@@ -79,41 +88,116 @@ export function useFactoryTemplates() {
     return { templates, failed };
 }
 
-/** Create a factory from a template, staffing nobody: a person's own click never starts agents (§3.2, §3.5). */
+/** Make a factory from a template, staffing nobody: making one never starts agents (§3.2, §3.5). */
 export async function createFactoryFromTemplate(templateId: string, name: string): Promise<{ slug: string; summary: string }> {
     const res = await RpcApi.FactoryCreateCommand(TabRpcClient, { template: templateId, name: name.trim() || undefined, staff: "none" });
+    // Wherever it was made from, the one-time card is done with: its board must not open under "Set up a factory".
+    chooseFactoryOffer();
     return { slug: res.board.slug, summary: res.summary };
 }
 
+/** What a person who never saw a factory needs about one template: the four answers, when the app has words for it. */
+function FactoryExplanation(props: { id: string }) {
+    const parts = () => (`factory.explain.${props.id}.in` in english ? (["in", "stages", "waits", "out"] as const) : []);
+    return (
+        <Show when={parts().length > 0}>
+            <dl class="factory-look__explain">
+                <For each={parts()}>
+                    {(part) => (
+                        <>
+                            <dt>{t(`factory.explain.${part}`)}</dt>
+                            <dd>{t(`factory.explain.${props.id}.${part}`)}</dd>
+                        </>
+                    )}
+                </For>
+            </dl>
+        </Show>
+    );
+}
+
+/** For this long after a template opens, "Create this factory" ignores a press: the second click of a double-click lands then. */
+export const MAKE_GUARD_MS = 600;
+
 /**
- * The pane's "New factory" flow: pick a type, name it, create it. Creating makes the board, its
- * stages and its gates from the template and records the change in the board's ledger; the caller
- * then shows the new board.
+ * One template, looked at before anything is made: its flow as a chart, then the question whether to create it. Nothing is sent
+ * or made until "Create this factory" is pressed, and creating starts no agent (the Drone pane's "New from a template" works
+ * this way).
+ */
+export function FactoryTemplateLook(props: { template: FactoryTemplateOption; onMade: (slug: string, summary: string) => void; onBack: () => void }) {
+    const opened = Date.now();
+    const [name, setName] = createSignal(props.template.name);
+    const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal<string | null>(null);
+
+    const make = () => {
+        if (busy() || Date.now() - opened < MAKE_GUARD_MS) return;
+        setBusy(true);
+        setError(null);
+        void createFactoryFromTemplate(props.template.id, name())
+            .then(({ slug, summary }) => props.onMade(slug, summary))
+            .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+            .finally(() => setBusy(false));
+    };
+
+    return (
+        <section
+            // The view takes the focus, not a button, so a held or repeated Enter makes nothing.
+            ref={(el) => focusOnOpen(el)}
+            class="factory-look"
+            tabIndex={-1}
+            aria-label={props.template.name}
+            onKeyDown={(e) => {
+                if (e.key !== "Escape" || busy()) return;
+                e.stopPropagation();
+                e.preventDefault();
+                props.onBack();
+            }}
+        >
+            <h4 class="factory-look__name">
+                {props.template.name}
+                <Show when={props.template.preview}>
+                    <Pill>{t("factory.templatePreview")}</Pill>
+                </Show>
+            </h4>
+            <p class="factory-look__text">{props.template.purpose}</p>
+            <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
+            <FactoryTemplateFlow id={props.template.id} stages={props.template.stages} />
+            <FactoryExplanation id={props.template.id} />
+            <div class="factory-look__ask">
+                <p class="factory-look__question">{t("factory.look.question", { name: props.template.name })}</p>
+                <TextInput
+                    density="compact"
+                    placeholder={t("factory.factoryName")}
+                    aria-label={t("factory.factoryName")}
+                    value={name()}
+                    onInput={(e) => setName(e.currentTarget.value)}
+                />
+                <div class="factory-look__actions">
+                    <Button tone="accent" density="compact" busy={busy()} disabled={busy()} onClick={make}>
+                        {busy() ? t("factory.creating") : t("factory.look.make")}
+                    </Button>
+                    <Button tone="quiet" density="compact" disabled={busy()} onClick={() => props.onBack()}>
+                        {t("factory.look.back")}
+                    </Button>
+                </div>
+                <Show when={error()}>
+                    <p class="factory-look__error" role="alert">
+                        {t("factory.createFailed", { error: error() ?? "" })}
+                    </p>
+                </Show>
+            </div>
+        </section>
+    );
+}
+
+/**
+ * The pane's "From a template" panel: look at a template, then make the factory from it. Making gives it a board, its stages and
+ * its checkpoints and records the change in the board's ledger; the caller then shows the new board.
  */
 export function FactoryNewPanel(props: { onCreated: (slug: string, summary: string) => void; onClose: () => void }) {
     const { templates, failed } = useFactoryTemplates();
     const [pickedId, setPickedId] = createSignal<string | null>(null);
-    const [name, setName] = createSignal("");
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
-
-    const pick = (id: string) => {
-        setPickedId(id);
-        setError(null);
-        const template = templates().find((next) => next.id === id);
-        if (template) setName(template.name);
-    };
-
-    const create = () => {
-        const id = pickedId();
-        if (!id || busy()) return;
-        setBusy(true);
-        setError(null);
-        void createFactoryFromTemplate(id, name())
-            .then(({ slug, summary }) => props.onCreated(slug, summary))
-            .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
-            .finally(() => setBusy(false));
-    };
+    const picked = () => templates().find((next) => next.id === pickedId());
 
     return (
         <section class="factory-new" aria-label={t("factory.newFactory")}>
@@ -121,32 +205,20 @@ export function FactoryNewPanel(props: { onCreated: (slug: string, summary: stri
                 <h3>{t("factory.newFactoryTitle")}</h3>
                 <CloseButton label={t("factory.closePicker")} onClick={props.onClose} />
             </div>
-            <p class="factory-new__hint">{t("factory.pickTemplateHint")}</p>
-            <Show when={failed()} fallback={<FactoryTemplateOptions templates={templates()} pickedId={pickedId()} onPick={pick} />}>
-                <p class="factory-new__error">{t("factory.templatesFailed")}</p>
-            </Show>
-            <Show when={pickedId()}>
-                <form
-                    class="factory-new__create"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        create();
-                    }}
-                >
-                    <TextInput
-                        density="compact"
-                        placeholder={t("factory.factoryName")}
-                        aria-label={t("factory.factoryName")}
-                        value={name()}
-                        onInput={(e) => setName(e.currentTarget.value)}
-                    />
-                    <Button type="submit" density="compact" icon="plus" busy={busy()} disabled={busy()}>
-                        {busy() ? t("factory.creating") : t("factory.createFactory")}
-                    </Button>
-                </form>
-            </Show>
-            <Show when={error()}>
-                <p class="factory-new__error">{t("factory.createFailed", { error: error() ?? "" })}</p>
+            <Show
+                when={picked()}
+                keyed
+                fallback={
+                    <>
+                        <p class="factory-new__hint">{t("factory.what")}</p>
+                        <p class="factory-new__hint">{t("factory.pickTemplateHint")}</p>
+                        <Show when={failed()} fallback={<FactoryTemplateOptions templates={templates()} onPick={setPickedId} />}>
+                            <p class="factory-new__error">{t("factory.templatesFailed")}</p>
+                        </Show>
+                    </>
+                }
+            >
+                {(template) => <FactoryTemplateLook template={template} onMade={props.onCreated} onBack={() => setPickedId(null)} />}
             </Show>
         </section>
     );

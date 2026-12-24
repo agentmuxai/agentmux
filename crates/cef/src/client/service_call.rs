@@ -107,14 +107,10 @@ pub(crate) fn hold_host_credential(secret: &str) {
     *HOST_CREDENTIAL.lock().unwrap_or_else(|e| e.into_inner()) = secret.to_string();
 }
 
-/// What the host shows the service route: the registration secret it holds, else `fallback` (the instance key, for a host started
-/// with no registration secret of its own).
-pub(crate) fn host_credential(fallback: &str) -> String {
-    credential_or(&HOST_CREDENTIAL.lock().unwrap_or_else(|e| e.into_inner()), fallback)
-}
-
-fn credential_or(held: &str, fallback: &str) -> String {
-    if held.is_empty() { fallback } else { held }.to_string()
+/// What the host shows the service route: the registration secret it holds, and nothing else. A host that holds none (it has not
+/// spawned or adopted a srv yet) shows an empty credential, which srv refuses: the instance key is not the host's credential.
+pub(crate) fn host_credential() -> String {
+    HOST_CREDENTIAL.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Build the `/agentmux/service` request body. `uicontext` is always
@@ -132,9 +128,12 @@ pub(crate) fn service_body(service: &str, method: &str, args: serde_json::Value)
 /// One blocking round-trip. Callers resolve `addr` first (see
 /// `helpers::parse_web_endpoint`) so an unparseable endpoint is reported
 /// by the caller's own message, as before.
+///
+/// The call shows the host's own credential ([`host_credential`]), never the instance key: `_instance_key` stays in the signature
+/// only so the callers that still carry the key for other routes do not change.
 pub(crate) fn service_call(
     addr: SocketAddr,
-    auth_key: &str,
+    _instance_key: &str,
     body: &str,
 ) -> Result<ServiceResponse, ServiceCallError> {
     // Auth via the X-AuthKey HEADER. The legacy `?authkey=` query param
@@ -150,7 +149,7 @@ pub(crate) fn service_call(
          Connection: close\r\n\
          \r\n\
          {}",
-        host_credential(auth_key),
+        host_credential(),
         body.len(),
         body
     );
@@ -187,9 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn the_host_shows_the_service_route_its_registration_secret_and_the_key_only_when_it_has_none() {
-        assert_eq!(credential_or("registration-secret", "instance-key"), "registration-secret");
-        assert_eq!(credential_or("", "instance-key"), "instance-key");
+    fn the_host_shows_the_service_route_its_registration_secret() {
+        hold_host_credential("host-secret");
+        assert_eq!(host_credential(), "host-secret");
     }
 
     #[test]
@@ -246,11 +245,13 @@ mod tests {
         });
 
         let body = service_body("client", "GetClientData", serde_json::json!([]));
-        let r = service_call(addr, "sekrit-key", &body).unwrap();
+        hold_host_credential("host-secret");
+        let r = service_call(addr, "instance-key", &body).unwrap();
         let req = server.join().unwrap();
 
         assert!(req.starts_with("POST /agentmux/service HTTP/1.1\r\n"), "{req}");
-        assert!(req.contains("X-AuthKey: sekrit-key\r\n"), "{req}");
+        assert!(req.contains("X-AuthKey: host-secret\r\n"), "{req}");
+        assert!(!req.contains("instance-key"), "the instance key is not the host's credential: {req}");
         assert!(req.contains(&format!("Content-Length: {}\r\n", body.len())), "{req}");
         assert!(req.ends_with(&body), "body must be the last thing on the wire: {req}");
         assert!(r.status_ok());

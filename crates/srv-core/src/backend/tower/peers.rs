@@ -198,11 +198,28 @@ impl Peers {
         self.dir.as_ref().map(|d| d.join(FILE))
     }
 
+    /// The kept peers: none when the file is missing (nothing was ever paired), an error when it is there and can't be read or
+    /// understood. An unreadable file is not an empty one: a save on top of it would write only the one new peer and lose the rest.
+    fn load_checked(&self) -> Result<Vec<Peer>, String> {
+        let Some(path) = self.path() else { return Ok(Vec::new()) };
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{} can't be understood ({e})", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("{} can't be read ({e})", path.display())),
+        }
+    }
+
+    /// [`Peers::load_checked`] for a display: an unreadable file lists nothing (and says why in the log); nothing is written.
     fn load(&self) -> Vec<Peer> {
-        self.path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        self.load_checked().unwrap_or_else(|why| {
+            tracing::warn!(error = %why, "tower: the paired computers could not be read; none are listed, and none is changed");
+            Vec::new()
+        })
+    }
+
+    /// The error for a change refused because the file could not be read, in words for the person.
+    fn unreadable(why: &str) -> String {
+        format!("The list of paired computers could not be read, so it was not changed: {why}")
     }
 
     fn save(&self, peers: &[Peer]) -> Result<(), String> {
@@ -236,7 +253,7 @@ impl Peers {
 
     fn put(&self, peer: Peer) -> Result<(), String> {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.load_checked().map_err(|why| Self::unreadable(&why))?;
         all.retain(|p| p.id != peer.id);
         all.push(peer);
         self.save(&all)
@@ -245,7 +262,11 @@ impl Peers {
     /// Forget a peer here (its token too). The other computer still lists
     /// this device until its user revokes it.
     pub fn forget(&self, id: &str) -> Result<(), String> {
-        let Some(peer) = self.get(id) else { return Ok(()) };
+        let found = {
+            let _g = self.lock.lock().unwrap();
+            self.load_checked().map_err(|why| Self::unreadable(&why))?.into_iter().find(|p| p.id == id)
+        };
+        let Some(peer) = found else { return Ok(()) };
         // The token first, with no lock held: a keychain delete may wait on
         // the OS asking the user, and must not stall every listing meanwhile.
         // If it fails the entry stays, so Forget can be tried again rather
@@ -258,7 +279,7 @@ impl Peers {
             removed(peer.signing_key_secret())?;
         }
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.load_checked().map_err(|why| Self::unreadable(&why))?;
         all.retain(|p| p.id != id);
         self.save(&all)
     }
@@ -268,7 +289,7 @@ impl Peers {
     /// flight: then nothing is written).
     fn moved_to(&self, id: &str, host: &str, port: u16) {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let Ok(mut all) = self.load_checked() else { return };
         let Some(peer) = all.iter_mut().find(|p| p.id == id) else { return };
         (peer.host, peer.port) = (host.to_string(), port);
         let _ = self.save(&all);
@@ -557,6 +578,40 @@ mod tests {
         // doesn't bring it back.
         peers.moved_to("p1", "198.51.100.30", 47901);
         assert!(peers.list().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over_but_a_missing_one_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = peers_in(dir.path());
+        let peer = |id: &str| Peer {
+            id: id.into(),
+            hostname: "studio".into(),
+            host: "2001:db8::1".into(),
+            port: 47900,
+            fingerprint: FP.into(),
+            device_id: "d1".into(),
+            paired_ms: 5,
+            computer: false,
+            channel: String::new(),
+        };
+        // Missing means nothing paired yet, and the first pairing is saved.
+        assert!(peers.list().is_empty());
+        peers.put(peer("p1")).unwrap();
+        // The file is damaged: every change is refused, the bytes stay, and the list shows none rather than guessing.
+        let path = dir.path().join(FILE);
+        std::fs::write(&path, b"[ {\"id\": \"p1\", not json").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(peers.put(peer("p2")).unwrap_err().contains("could not be read"));
+        assert!(peers.forget("p1").unwrap_err().contains("could not be read"));
+        peers.moved_to("p1", "198.51.100.30", 47901);
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the original bytes survive every call");
+        assert!(peers.list().is_empty() && peers.get("p1").is_none());
+        // A file that cannot be opened as a file (a folder in its place) is not an empty list either.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(peers.put(peer("p3")).is_err());
+        assert!(path.is_dir(), "nothing was written over it");
     }
 
     /// Nothing listening: an error that says so, and nothing kept.

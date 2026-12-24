@@ -5,6 +5,7 @@
 //! agent's permanent uid, whether its use of an entry is held, and the line in the entry's history when the person gives
 //! one. A use that goes ahead on one is recorded by the flow that ran it, as "done, under its standing grant".
 
+use crate::backend::browser_profiles_store::agent_profile_id;
 use crate::backend::vault::{self, agent_grants};
 
 use super::AppState;
@@ -23,10 +24,21 @@ pub(super) fn uid_for(state: &AppState, agent: &str, kind: &str) -> Option<Strin
     (!uid.is_empty() && !uid.contains('|')).then_some(uid)
 }
 
-/// Whether `uid` holds a standing grant of `what` on `scope` for `entry`.
-pub(super) async fn held(state: &AppState, entry: &str, uid: &str, what: &'static str, scope: &str) -> bool {
-    let (store, entry, uid, scope) = (state.identity_store.clone(), entry.to_string(), uid.to_string(), scope.to_string());
-    tokio::task::spawn_blocking(move || agent_grants::held(&store, &entry, &uid, what, &scope)).await.unwrap_or(false)
+/// Whether the agent (`name`, `uid`) holds a standing grant of `what` on `scope` for `entry` that still counts.
+pub(super) async fn held(state: &AppState, entry: &str, (name, uid): (&str, &str), what: &'static str, scope: &str) -> bool {
+    let (store, entry, name, uid, scope) = (state.identity_store.clone(), entry.to_string(), name.to_string(), uid.to_string(), scope.to_string());
+    tokio::task::spawn_blocking(move || agent_grants::held(&store, &entry, (&name, &uid), what, &scope)).await.unwrap_or(false)
+}
+
+/// The person turned `agent` off: ends what `vault::agent_off::turn_off` can't find from the name alone, the grants kept
+/// under the agent's uid and the remembered sign-ins of its own browser profile.
+pub(super) fn end_for_off_agent(state: &AppState, agent: &str, entry_id: &str) -> Result<(), String> {
+    let agent = vault::history::agent_of(agent.trim());
+    let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
+    let Some(def) = defs.into_iter().find(|d| d.slug == agent || d.id == agent) else { return Ok(()) };
+    vault::agent_off::forget_yeses(&state.identity_store, &[def.id.clone()], entry_id)?;
+    let profile = format!("profile:{}", agent_profile_id(&def.id));
+    vault::signins::forget_profile_uses(&state.identity_store, &profile, entry_id)
 }
 
 /// The entry a grant is for, as the person was asked about it.

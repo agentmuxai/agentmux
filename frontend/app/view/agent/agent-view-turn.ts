@@ -9,7 +9,7 @@
  */
 
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
-import { isAuthFailure, workingFromPhase } from "@/app/store/agent-pane-state/types";
+import { isAuthFailure, isStopping, workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { signInStateOf, type SignInState } from "@/app/store/agent-sign-in";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { createMemo, onMount } from "solid-js";
@@ -47,12 +47,17 @@ export function useTurnAndLaunch(p: {
         log,
     });
 
-    // AskUserQuestion queue and answers (hooks/useAgentQuestions.ts). `sendMessage` is a thunk: the follow-up
-    // fallback runs later, from the async catch.
-    const { pendingQuestions, handleAnswer, handleCancel } = useAgentQuestions({
+    // AskUserQuestion queue and answers (hooks/useAgentQuestions.ts). `sendNote` is a thunk: the follow-up
+    // fallback runs later, from the async catch. It sends with the `system` mark: AgentMux's words, not typed ones.
+    const { pendingQuestions, handleAnswer, handleCancel, mayAutoAnswer } = useAgentQuestions({
         blockId: model.blockId,
         getDocument,
-        sendMessage: (message: string) => late.commands.sendWithState(message),
+        sendNote: (note: string) => late.commands.sendWithState(note, [], true),
+        turnLive: () => workingFromPhase(paneModel.state.turnPhase) && !isStopping(paneModel.state.turnPhase),
+        turnStopped: () => {
+            const phase = paneModel.state.turnPhase;
+            return isStopping(phase) || (phase.kind === "Done" && phase.outcome === "stopped");
+        },
         log,
     });
 
@@ -113,5 +118,5 @@ export function useTurnAndLaunch(p: {
         if (!isRemotePane(model.blockId)) status.startLaunchFlow();
     });
 
-    return { pendingDecisions, handleDecide, pendingQuestions, handleAnswer, handleCancel, turnConfirmation, status, showingLaunchActivity, loginStatus };
+    return { pendingDecisions, handleDecide, pendingQuestions, handleAnswer, handleCancel, mayAutoAnswer, turnConfirmation, status, showingLaunchActivity, loginStatus };
 }

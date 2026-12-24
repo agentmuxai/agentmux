@@ -29,6 +29,7 @@
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
 import { loginBackend } from "../flows/login-backend";
+import { newLoginId, paneLoginId } from "../flows/login-owner";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { sleep } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -537,6 +538,7 @@ async function runLoginAndConfirm(
     let terminalOpen = skipTier1;
     return logInAndConfirm({
         provider: prov,
+        loginId: newLoginId(opts.blockId),
         cliPath,
         authEnv,
         setAuthUrl: (url) => setAuthUrl(c, url),
@@ -676,7 +678,8 @@ function cancelLogin(c: ControllerCtx) {
     setLoginSubject(c.opts.blockId, null);
     keyWaits.get(c.opts.blockId)?.();
     c.dispatch({ type: "CancelRequested" }, "user");
-    loginBackend().cancel({ closeTerminal: true }).catch(() => {});
+    // This pane's sign-in by name: the one slot may hold another pane's, which this Cancel is not about.
+    loginBackend().cancel({ closeTerminal: true, loginId: paneLoginId(c.opts.blockId) ?? "" }).catch(() => {});
     c.opts.log("auth", "login cancelled", "warn");
 }
 
@@ -822,13 +825,14 @@ export function useAgentControllerStatus(
     // Derived spinner state — caller wires this into the AgentFooter loading prop
     const isLoading = createMemo(() => store.mountRunning() || !store.agentReady());
 
-    // Pane closed: cancel unconditionally. The login CLI can already be
-    // spawned before loginWaiting() turns true, and the host cancel is
-    // idempotent, so gating on it could orphan the child.
+    // Pane closed: cancel the sign-in this pane asked for, if it asked for one. Its id is recorded before the CLI
+    // starts, so a CLI spawned before loginWaiting() turns true is not orphaned; and the cancel names it, so a sign-in
+    // running for another pane is left alone.
     onCleanup(() => {
         c.dispatch({ type: "Disposed" });
         keyWaits.get(c.opts.blockId)?.();
-        loginBackend().cancel().catch(() => {});
+        const mine = paneLoginId(c.opts.blockId);
+        if (mine !== undefined) loginBackend().cancel({ loginId: mine }).catch(() => {});
     });
 
     return {
