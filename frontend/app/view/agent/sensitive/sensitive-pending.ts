@@ -73,8 +73,9 @@ function isOver(c: SensitiveCountdown, now: number, grace = 0): boolean {
     return !c.recording && now - c.deadline_ms >= grace;
 }
 
+/** `list` with `c` in it. One that is there already keeps its place, so another row's buttons don't move under the person's mouse. */
 export function withCountdown(list: SensitiveCountdown[], c: SensitiveCountdown): SensitiveCountdown[] {
-    return [...list.filter((x) => x.request_id !== c.request_id), c];
+    return list.some((x) => x.request_id === c.request_id) ? list.map((x) => (x.request_id === c.request_id ? c : x)) : [...list, c];
 }
 
 export function withoutCountdown(list: SensitiveCountdown[], requestId: string): SensitiveCountdown[] {
@@ -96,9 +97,9 @@ export function replayCountdowns(pending: unknown[], cleared: unknown[], now: nu
     return list;
 }
 
-/** Whole seconds left, never negative. */
+/** Whole seconds left, never negative, and never more than the countdown has: a pane's `now` can be a moment older than its start. */
 export function secondsLeft(c: SensitiveCountdown, now: number): number {
-    return Math.max(0, Math.ceil((c.deadline_ms - now) / 1000));
+    return Math.max(0, Math.ceil((c.deadline_ms - Math.max(now, c.opened_ms)) / 1000));
 }
 
 /** "Parlo asked: install a widget (…). Approved by Y. Starts in 12 s." A vetoed one says that first. The words come from srv. */

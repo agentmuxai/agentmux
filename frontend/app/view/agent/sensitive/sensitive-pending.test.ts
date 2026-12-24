@@ -54,6 +54,13 @@ describe("sensitive countdowns", () => {
         expect(withoutCountdown(both, "r1").map((c) => c.request_id)).toEqual(["r2"]);
     });
 
+    it("a vetoed one keeps its place, so the other's buttons don't move", () => {
+        const a = parseCountdown(view())!;
+        const b = parseCountdown(view({ request_id: "r2" }))!;
+        const list = withCountdown([a, b], parseCountdown(view({ status: "vetoed" }))!);
+        expect(list.map((c) => [c.request_id, c.recording])).toEqual([["r1", true], ["r2", false]]);
+    });
+
     it("a replay shows every pending one not cleared since or past its deadline", () => {
         const a = view({ request_id: "a" });
         const b = view({ request_id: "b" });
@@ -77,5 +84,6 @@ describe("sensitive countdowns", () => {
         const c = parseCountdown(view())!;
         expect(secondsLeft(c, 99_100)).toBe(1);
         expect(secondsLeft(c, 200_000)).toBe(0);
+        expect(secondsLeft(c, 69_800)).toBe(30); // the pane's clock ticked just before the countdown began
     });
 });
