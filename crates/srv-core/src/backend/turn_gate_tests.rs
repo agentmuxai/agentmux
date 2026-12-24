@@ -310,3 +310,15 @@ fn an_old_mark_read_back_after_a_restart_still_ends() {
     assert_eq!(held_in(&after), vec!["one"], "a restart alone lifts nothing");
     assert_eq!(after.expire(1_000 + EXPIRE_MS).0, vec!["one".to_string()]);
 }
+
+#[test]
+fn a_carried_mark_another_message_holds_outlives_its_root() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "root", "m-1", 1_000, "");
+    marked_at(&mut marks, "carried", "m-2", 2_000, "root");
+    marks.hold("carried", Holder { from: "another".into(), trust: "host-verified".into(), msg_id: "m-3".into() }, 9_000);
+    assert_eq!(marks.expire(1_000 + EXPIRE_MS).0, vec!["root".to_string()]);
+    assert_eq!(held_in(&marks), vec!["carried"]);
+    assert!(marks.held["carried"].root.is_empty(), "it stands on its own now");
+    assert_eq!(marks.expire(9_000 + EXPIRE_MS).0, vec!["carried".to_string()]);
+}
