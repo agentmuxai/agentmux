@@ -27,6 +27,11 @@ export function installTitle(r: WidgetInstallRequest): string {
     return t("widgetInstall.title", { agent: r.agent, name: r.name });
 }
 
+/** What the title doesn't say: whoever offered an update before a restart, an agent included, isn't known any more. */
+export function InstallNote(props: { request: WidgetInstallRequest }): JSX.Element {
+    return props.request.source === "waiting" ? <p>{t("widgetInstall.waitingNote")}</p> : null;
+}
+
 export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide: (approve: boolean) => Promise<void> } & PaneRequestProps): JSX.Element {
     const r = props.request;
     // A widget signed by a different key than the publisher's usual one widens what the person trusts: a Confirm; otherwise an Allow.
@@ -47,6 +52,7 @@ export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide
                 {installTitle(r)}
             </h3>
             <div class="widget-install-card-body">
+                <InstallNote request={r} />
                 <WidgetApprovalDetails pkg={r} />
                 {error() && (
                     <div class="settings-config-error" role="alert">

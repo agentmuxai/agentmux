@@ -25,7 +25,7 @@ import type { WidgetInstallRequest } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
 import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
-import { installTitle, WidgetInstallCard } from "./widget-install-card";
+import { InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
 import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<WidgetInstallRequest[]>([]);
@@ -66,6 +66,7 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
             onConfirm={() => answer(true)}
             onCancel={() => void answer(false)}
         >
+            <InstallNote request={r} />
             <WidgetApprovalDetails pkg={r} />
             {error() && (
                 <div class="settings-config-error" role="alert">
