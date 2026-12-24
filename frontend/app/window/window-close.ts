@@ -20,6 +20,7 @@ import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { forgetUnsavedTextForClose } from "@/app/view/editor/editor-unsaved-text";
+import { confirmFloatingUnsaved } from "./floating-unsaved";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -148,6 +149,8 @@ async function leave(close: () => Promise<unknown>): Promise<void> {
 export async function requestCloseWindow(): Promise<void> {
     // Unsaved Editor text is asked about first, in the Editor that holds it.
     if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
+    // The floating panes go with the last window: each with unsaved text is asked too.
+    if (openWindowEntriesAtom().length <= 1 && !(await confirmFloatingUnsaved(unsavedIn))) return;
     const windowId = atoms.muxWindow()?.oid;
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;

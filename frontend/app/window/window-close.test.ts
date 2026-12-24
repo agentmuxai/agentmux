@@ -22,10 +22,17 @@ const h = vi.hoisted(() => ({
     openFails: false,
     open: [] as unknown[],
     windows: 2,
+    floating: [] as { label: string; windowId: string | null }[],
+    asks: [] as { oref: string; ask: number }[],
 }));
 
 vi.mock("@/app/store/services", () => ({
-    ObjectService: { GetObject: (oref: string) => h.windowRecord(oref) },
+    ObjectService: {
+        GetObject: (oref: string) => h.windowRecord(oref),
+        UpdateObjectMeta: async (oref: string, meta: Record<string, unknown>) => {
+            h.asks.push({ oref, ask: meta["window:closeask"] as number });
+        },
+    },
     WindowService: {
         WindowAgents: async (id: string) => {
             h.calls.push(`agents:${id}`);
@@ -58,6 +65,7 @@ vi.mock("@/store/global", () => ({
             h.calls.push(label ? `close:${label}` : "close");
             if (h.closeFails) throw new Error("the window would not close");
         },
+        focusWindow: async (label: string) => void h.calls.push(`focus:${label}`),
         openRestoredWindow: async (w: { workspaceid: string }) => {
             h.calls.push(`open:${w.workspaceid}`);
             if (h.openFails) throw new Error("no window");
@@ -65,6 +73,7 @@ vi.mock("@/store/global", () => ({
         },
     }),
     pushNotification: h.pushNotification,
+    openFloatingPaneEntriesAtom: () => h.floating,
 }));
 vi.mock("@/store/rpc-api", () => ({
     RpcApi: {
@@ -114,6 +123,8 @@ beforeEach(() => {
     h.openFails = false;
     h.open = [];
     h.windows = 2;
+    h.floating = [];
+    h.asks = [];
     h.pushNotification.mockReset();
 });
 
@@ -428,6 +439,91 @@ describe("closing a window with unsaved Editor text", () => {
 
     it("closes once the person says discard", async () => {
         await asked(true);
+        expect(h.calls).toContain("close");
+    });
+});
+
+describe("closing the last window while a floating pane holds unsaved Editor text", () => {
+    /** The pane's record: `unsaved` files, and `answer` to whatever was last asked of it (none: silent). */
+    function pane(unsaved: number, answer?: "asking" | "go" | "stay") {
+        h.windows = 1;
+        h.floating = [{ label: "float-1", windowId: "f1" }];
+        const reply = { answer };
+        h.windowRecord = async () => ({
+            meta: {
+                "window:unsavedfiles": unsaved,
+                "window:closeanswer": reply.answer ? { ask: h.asks.at(-1)?.ask, answer: reply.answer } : undefined,
+            },
+        });
+        return reply;
+    }
+
+    it("asks the pane, in front, and waits for the person", async () => {
+        const reply = pane(1, "asking");
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(h.calls).toContain("focus:float-1"));
+        expect(h.asks.map((a) => a.oref)).toEqual(["window:f1"]);
+        expect(h.calls).not.toContain("close");
+        reply.answer = "go";
+        await closing;
+        expect(h.calls).toContain("close");
+    });
+
+    it("stays open when the text is kept", async () => {
+        pane(1, "stay");
+        await requestCloseWindow();
+        expect(h.calls).not.toContain("close");
+    });
+
+    it("stays open, and says so, when the pane does not answer", async () => {
+        vi.useFakeTimers();
+        try {
+            pane(1);
+            const closing = requestCloseWindow();
+            await vi.advanceTimersByTimeAsync(10_000);
+            await closing;
+            expect(h.calls).not.toContain("close");
+            expect(h.pushNotification).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("asks again on a second close, so a pane that lost the question can't hold the window for good", async () => {
+        const reply = pane(1, "asking");
+        const first = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(1));
+        await new Promise((r) => setTimeout(r, 5));
+        const second = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(2));
+        await first;
+        expect(h.calls).not.toContain("close");
+        reply.answer = "go";
+        await second;
+        expect(h.calls.filter((c) => c === "close")).toHaveLength(1);
+    });
+
+    it("closes when the pane was closed while it was asked", async () => {
+        pane(1, "asking");
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(1));
+        h.floating = [];
+        await closing;
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask a pane with everything saved", async () => {
+        pane(0);
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask when another window stays, and the panes with it", async () => {
+        pane(1, "stay");
+        h.windows = 2;
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
         expect(h.calls).toContain("close");
     });
 });
