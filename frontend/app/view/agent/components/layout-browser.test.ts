@@ -7,7 +7,8 @@
  * app on macOS, where a direct launch gets a Dock tile.
  */
 
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
 
@@ -122,6 +123,36 @@ describe("findBrowser", () => {
         expect(findBrowser(lookup({ platform: "linux", files: ["/usr/bin/google-chrome-stable"] }))).toBe(
             "/usr/bin/google-chrome-stable"
         );
+    });
+});
+
+describe("layout test skip guard", () => {
+    const FRONTEND = join(__dirname, "..", "..", "..", "..");
+    const layoutTests = (dir: string, out: string[] = []): string[] => {
+        for (const name of readdirSync(dir)) {
+            const path = join(dir, name);
+            if (statSync(path).isDirectory()) {
+                if (name !== "node_modules") layoutTests(path, out);
+            } else if (/\.layout\.test\.(ts|tsx)$/.test(name)) out.push(path);
+        }
+        return out;
+    };
+
+    it("has no early return when no browser is found, and uses describe.skipIf(!BROWSER)", () => {
+        const files = layoutTests(FRONTEND);
+        expect(files.length).toBeGreaterThan(40);
+        const offenders: string[] = [];
+        for (const file of files) {
+            const text = readFileSync(file, "utf8");
+            const rel = relative(FRONTEND, file).split(sep).join("/");
+            if (/if\s*\([^)]*!\s*(?:BROWSER|findBrowser\s*\(\s*\))[^)]*\)\s*(?:\{\s*)?return\b/.test(text)) {
+                offenders.push(`${rel}: returns early instead of skipping`);
+            }
+            if (/findBrowser\s*\(/.test(text) && !/skipIf\(!BROWSER\)/.test(text)) {
+                offenders.push(`${rel}: uses findBrowser without describe.skipIf(!BROWSER)`);
+            }
+        }
+        expect(offenders).toEqual([]);
     });
 });
 
