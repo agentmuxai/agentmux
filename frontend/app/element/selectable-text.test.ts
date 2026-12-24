@@ -119,6 +119,12 @@ describe("the agent pane's cards, panels and banners", () => {
     });
 });
 
+describe("a chip's hidden description", () => {
+    it("is not copied by a drag across the card that carries the chip", () => {
+        expect(ownDeclarations(rule(read("element/ui/tag.scss"), ".ui-tag-sr {"))).toMatch(/user-select:\s*none/);
+    });
+});
+
 describe("the status bar's popovers and the other panels with copyable text", () => {
     it.each([
         ["element/popover-frame.scss", "@mixin readout-popover {"],

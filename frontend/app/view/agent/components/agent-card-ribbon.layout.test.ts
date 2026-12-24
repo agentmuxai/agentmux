@@ -7,7 +7,8 @@
  * and the caption. A 200px pane at 200% still shows the words. A card narrower than
  * that (80px, and a 168px pane at 200%) shows the icon alone, and the box stays inside.
  * At that same 168px pane the word "Local" is wider than the card, so the chips are hidden.
- * A 200px pane still shows them, inside the card.
+ * A 200px pane still shows them, inside the card. A selection across the chips holds only
+ * the words seen, not the description each chip carries for a screen reader.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -65,6 +66,16 @@ ${tags}
 </div>`;
     if (zoom === 1) return `<div class="pane" style="width:${width}px">${body}</div>`;
     return `<div class="pane" style="width:${width}px"><div class="agent-view" style="zoom:${zoom}"><div class="agent-picker">${body}</div></div></div>`;
+}
+
+/** A card whose chips carry their hidden description, as `Tag` draws them. */
+function describedCard(): string {
+    const chip = (word: string) =>
+        `<div class="ui-tag-anchor"><span class="ui-tag ui-tag--neutral ui-tag--xs">${word}</span><span class="ui-tag-sr">Unseen words about ${word}</span></div>`;
+    return `<div class="pane" style="width:420px"><div id="described" class="agent-card agent-card--has-tags" role="button">
+<span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span></span>
+<span class="ui-tag-list agent-card-tags">${chip("Free")}${chip("Local")}</span>
+</div></div>`;
 }
 
 const MEASURE = `
@@ -137,6 +148,10 @@ const result = {
   zoomed: measure("zoomed"),
   stretched: measure("stretched"),
 };
+const selection = window.getSelection();
+selection.selectAllChildren(document.getElementById("described"));
+result.selected = selection.toString();
+selection.removeAllRanges();
 const out = document.createElement("pre");
 out.id = "result";
 out.textContent = JSON.stringify(result);
@@ -177,6 +192,7 @@ let measured: {
     chipBare: Box;
     zoomed: Box;
     stretched: Box;
+    selected: string;
 };
 
 beforeAll(async () => {
@@ -193,6 +209,7 @@ beforeAll(async () => {
         card("chipBare", 168, true, true, 2, false, false),
         // A card in a grid row is as tall as the tallest one beside it.
         card("stretched", 250, true, false, 1, false, true, 300),
+        describedCard(),
     ].join("");
     const zoomed = card("zoomed", 168, true, false, 2, true);
     measured = await measureInBrowser(
@@ -251,6 +268,12 @@ describe("the install ribbon on a New Agent card", () => {
         expect(Math.abs(measured.stretched.gapRight - measured.wide.gapRight)).toBeLessThanOrEqual(1);
         // At its own height the ribbon keeps its distance from the caption.
         expect(-measured.pane250.overCaption).toBeGreaterThanOrEqual(15);
+    });
+
+    it("gives a selection across the chips only the words that are seen", () => {
+        if (!BROWSER) return;
+        for (const word of ["Antigravity CLI", "Free", "Local"]) expect(measured.selected).toContain(word);
+        expect(measured.selected).not.toContain("Unseen words");
     });
 
     it("stays clear of the chips on a narrow card", () => {
