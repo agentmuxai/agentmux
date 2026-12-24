@@ -376,6 +376,10 @@ pub struct FsPathReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<bool>,
+    /// For `fs.open`: the person has been asked and said yes to a file that opening would run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_confirmed: Option<bool>,
 }
 
 // ── Copy/move jobs (spec §7.1, §7.2) ─────────────────────────────────────
@@ -445,6 +449,8 @@ pub struct FsOpResolveReq {
     pub choice: FsOpChoice,
     /// Use the same answer for every later conflict of this op.
     pub apply_to_all: bool,
+    /// The `question` of the conflict being answered.
+    pub question: u32,
 }
 
 /// Request for `fs.op.cancel`. An unknown or finished op is not an error.
@@ -495,6 +501,8 @@ pub struct FsOpConflict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub dest_mtime: Option<u64>,
+    /// Which of the op's questions this is; `fs.op.resolve` answers it by this number.
+    pub question: u32,
 }
 
 /// Payload of the `files:op` event, scoped to `block:<block_id>`.

@@ -170,7 +170,7 @@ pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: Execut
             result = within(limit, dispatch_scoped(node, kind, &mut scope)) => result,
         };
         ran += 1;
-        if !retry::again(retry, kind, &result, ran) {
+        if !retry::again(retry, kind, &result, ran) || retry::repeats_work(node, kind, &result) {
             let result = match result {
                 Err(e) if ran > 1 => Err(format!("{e} (after {ran} tries)")),
                 Ok(Value::Object(mut out)) if ran > 1 => {

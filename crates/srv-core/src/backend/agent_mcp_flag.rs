@@ -27,14 +27,15 @@ pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, args: Vec<String>) -> Vec
     if work_dir.trim().is_empty() {
         return args;
     }
+    let agent = crate::backend::mcp_config_file::agent_of(meta);
     if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
-        return with_nothing_of_the_folder(args, &work_dir);
+        return with_nothing_of_the_folder(args, &work_dir, &agent);
     }
     let mut args = with_relocated_settings(meta, args, &work_dir);
     if crate::backend::agent_runtime::flag_value(&args, &["--mcp-config"]).is_some() {
         return args;
     }
-    let Some(path) = crate::backend::mcp_config_file::relocated_path(&work_dir) else {
+    let Some(path) = crate::backend::mcp_config_file::relocated_path(&work_dir, &agent) else {
         return args;
     };
     if !path.is_file() {
@@ -58,7 +59,7 @@ fn with_relocated_settings(meta: &MetaMapType, args: Vec<String>, work_dir: &str
     if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
         return args;
     }
-    let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(work_dir).filter(|p| p.is_file()) else {
+    let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(work_dir, &crate::backend::mcp_config_file::agent_of(meta)).filter(|p| p.is_file()) else {
         return args;
     };
     crate::backend::claude_project_settings::with_our_settings(args, work_dir, &path)
@@ -80,7 +81,7 @@ fn with_relocated_settings(meta: &MetaMapType, args: Vec<String>, work_dir: &str
 /// What the argv already had of these goes: a flag AgentMux sets itself (`--mcp-config`, `--settings`,
 /// `--setting-sources`), and any flag that names a file or folder a container agent can write, or one that is
 /// not written as an absolute path. Idempotent.
-fn with_nothing_of_the_folder(args: Vec<String>, work_dir: &str) -> Vec<String> {
+fn with_nothing_of_the_folder(args: Vec<String>, work_dir: &str, agent: &str) -> Vec<String> {
     use crate::backend::host_agent_files as own;
     const STRICT: &str = "--strict-mcp-config";
     const CONFIG: &str = "--mcp-config";
@@ -94,8 +95,8 @@ fn with_nothing_of_the_folder(args: Vec<String>, work_dir: &str) -> Vec<String> 
     /// can write.
     const NAMES_A_PATH: &[&str] = &[ADD_DIR, PLUGIN_DIR, "--append-system-prompt-file", "--system-prompt-file", "--agents"];
 
-    let config = crate::backend::mcp_config_file::host_config_path(work_dir);
-    let dir = own::dir_of(work_dir);
+    let config = crate::backend::mcp_config_file::host_config_path(work_dir, agent);
+    let dir = own::dir_of(work_dir, agent);
     let given = |path: std::path::PathBuf, there: bool| there.then(|| path.to_string_lossy().into_owned());
     // While the turn gate enforces, what is given also says hooks stay on: the user's own settings load there too.
     let kept = |path: std::path::PathBuf| crate::backend::claude_project_settings::gate_kept(&path).to_string_lossy().into_owned();
@@ -187,7 +188,7 @@ mod tests {
             let mut meta = meta_of("claude");
             meta.insert("cmd:cwd".to_string(), json!(dir));
             crate::backend::mcp_folder_rule::mark(&dir);
-            let config = crate::backend::mcp_config_file::host_config_path(&dir);
+            let config = crate::backend::mcp_config_file::host_config_path(&dir, "");
             let config_text = config.to_string_lossy().into_owned();
 
             // Before AgentMux's config is written: no servers at all, never the folder's.
@@ -242,8 +243,8 @@ mod tests {
             assert_eq!(after(&bare, "--setting-sources").as_deref(), Some("user"), "{bare:?}");
             assert!(!bare.iter().any(|a| a == "--settings" || a == "--add-dir" || a == "--plugin-dir"), "nothing is named that is not there: {bare:?}");
 
-            assert_eq!(crate::backend::host_agent_files::write(&dir, LAUNCH.iter().copied()), Ok(true));
-            let own = crate::backend::host_agent_files::dir_of(&dir).unwrap();
+            assert_eq!(crate::backend::host_agent_files::write(&dir, "", LAUNCH.iter().copied()), Ok(true));
+            let own = crate::backend::host_agent_files::dir_of(&dir, "").unwrap();
             let shown = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
             let out = with_runtime_flags(&meta, s(&["-p"]));
             assert_eq!(after(&out, "--setting-sources").as_deref(), Some("user"));
@@ -312,7 +313,7 @@ mod tests {
             // Before AgentMux's settings are written there is nothing to name.
             assert!(!with_runtime_flags(&meta, s(&["-p"])).iter().any(|a| a == "--settings"));
 
-            let settings = crate::backend::mcp_config_file::relocated_settings_path(&dir).expect("a user's project keeps them outside");
+            let settings = crate::backend::mcp_config_file::relocated_settings_path(&dir, "").expect("a user's project keeps them outside");
             crate::backend::mcp_config_file::write_relocated(&settings, "{\"hooks\":{}}").unwrap();
             let out = with_runtime_flags(&meta, s(&["-p"]));
             assert_eq!(after(&out, "--settings").as_deref(), Some(settings.to_string_lossy().as_ref()), "{out:?}");

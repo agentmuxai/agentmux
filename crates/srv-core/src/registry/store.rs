@@ -111,7 +111,7 @@ impl Registry {
     }
 
     /// [`Self::upsert`], except a `session_id` the record already holds
-    /// wins over `rec`'s. For a mirror that didn't capture a session — a
+    /// (also "", one cleared on purpose) wins over `rec`'s. For a mirror that didn't capture a session — a
     /// launch — whose local row may carry an older session id than the one
     /// another channel has since written here (#3586). A record without a
     /// session id still takes `rec`'s.
@@ -530,8 +530,7 @@ fn merge_for_write(
     let held_session = on_disk
         .get("data")
         .and_then(|d| d.get("session_id"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
+        .is_some_and(Value::is_string);
     if session == SessionWrite::KeepExisting && held_session {
         if let Some(data) = updates.get_mut("data").and_then(Value::as_object_mut) {
             data.remove("session_id");

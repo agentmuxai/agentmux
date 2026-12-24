@@ -1,5 +1,5 @@
 > questions, turn confirmation and the turn-end sweep
-commands.sendWithState("hello")
+commands.sendWithState("hello", [], true)
 dispatchPane({"type":"ReconcileTurnActive","at":1234,"active":true}, "system")
 commands.flushPendingControllerRefresh()
 turnEnded: same
@@ -172,6 +172,7 @@ pendingQuestions: same
 onDecide: same
 onAnswer: same
 onCancel: same
+mayAutoAnswer: same
 failureRow: same
 backgroundTasksAtom: same
 workingRowVisible: same

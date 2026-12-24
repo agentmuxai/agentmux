@@ -509,6 +509,65 @@ async fn drone_agents_reserve_shared_capacity_counting_other_unattended_jobs() {
     end(&rig, &other_run);
 }
 
+/// A drone job's run as it is while its graph runs: its row, linked to Drone run `drone_run`.
+fn open_drone_job(rig: &Rig, job_id: &str, drone_run: &str) -> String {
+    let job = make(rig, job_id, |j| j.action_kind = "drone".into());
+    let crate::backend::jobs::Begin::Run(run) = rig.ledger.begin_cron(&job, TRIGGER_MANUAL, None, BY_OPERATOR) else {
+        panic!("a drone row")
+    };
+    rig.ledger.drone_attached(&run, drone_run, &Value::Null, agentmux_common::time::now_ms());
+    run
+}
+
+/// Runs with no agent at work (at a Wait, or asking what to do) can't hold every agent slot between them.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_job_runs_with_no_agent_leave_a_slot_for_a_run_started_by_hand() {
+    let rig = rig();
+    for i in 0..3 {
+        open_drone_job(&rig, &format!("j-idle{i}"), &format!("drone-{i}"));
+    }
+    rig.ledger.drone_started("by-hand", "d-hand", "By hand", agentmux_common::time::now_ms(), &Value::Null);
+    let capacity = rig.ledger.agent_capacity();
+    let held = capacity.try_acquire("by-hand");
+    assert!(held.is_some(), "three runs that only wait don't take all three slots");
+    // Admission still counts every open run: the next job waits.
+    let next = make(&rig, "j-next", |_| {});
+    assert_eq!(rig.sched.fire(&next, slot(0)).await.waiting, Some(reason::GLOBAL_LIMIT));
+}
+
+/// Admission can let one more in than the limit (two instances, one place left): one of them must still get a slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_of_four_open_drone_runs_gets_an_agent_slot() {
+    let rig = rig();
+    for i in 0..4 {
+        open_drone_job(&rig, &format!("j-four{i}"), &format!("drone-{i}"));
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("drone-0").is_some(), "an open run that waits for its first agent gets one");
+}
+
+/// A run whose drone ended but whose message is still being worked on has an agent at work: it keeps its slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drone_run_that_follows_a_turn_keeps_its_slot() {
+    let rig = rig();
+    for i in 0..3 {
+        let run = open_drone_job(&rig, &format!("j-turn{i}"), &format!("drone-{i}"));
+        rig.ledger.follow_message_delivery(&run, "uid-y", &format!("block-{i}"), agentmux_common::time::now_ms());
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("by-hand").is_none(), "three agents are working");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_of_four_runs_started_by_hand_gets_an_agent_slot() {
+    let rig = rig();
+    for i in 0..4 {
+        rig.ledger.drone_started(&format!("hand-{i}"), &format!("d-{i}"), "By hand", agentmux_common::time::now_ms(), &Value::Null);
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("hand-0").is_some(), "a run started by hand holds no slot until its agent starts");
+}
+
 /// Two drone runs at once share the fleet's three agent slots: their reservations together stay at
 /// the limit, and a run waiting for a slot gets it when another releases one.
 #[tokio::test(flavor = "multi_thread")]

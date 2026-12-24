@@ -117,6 +117,7 @@ export function RequestStack(part: Part): JSX.Element {
                 <AgentQuestionPanel
                     blockId={p.blockId}
                     pending={p.pendingQuestions}
+                    mayAutoAnswer={p.mayAutoAnswer}
                     onAnswer={p.onAnswer}
                     onCancel={p.onCancel}
                 />

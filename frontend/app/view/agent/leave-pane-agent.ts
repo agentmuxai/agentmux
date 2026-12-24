@@ -12,8 +12,7 @@
  * the container image (so the pane showed a container's update banner), and was started natively with the previous
  * agent's credentials directory in its environment (#10823).
  *
- * `close-agent-tab.ts` already refused this for closing the last tab, because it "leaves the CLI running and stale
- * meta behind"; Back and Start a new session had no such guard.
+ * Closing a tab or a pane never had this: it deletes the block, CLI and meta together.
  */
 
 import { forgetRefusedSend } from "./failure/refused-send";

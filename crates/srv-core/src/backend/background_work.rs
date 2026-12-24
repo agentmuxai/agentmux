@@ -16,8 +16,10 @@
 //!   panel shows the list while an upgrade waits to restart, the launcher's
 //!   dialog (`updates/stopping.txt`, [`write_for_launcher`]) and an agent
 //!   asking for the upgrade are told.
-//! - **At the quit** ([`at_quit`], from the quit's session save): it is
-//!   recorded, and on Windows another AgentMux among it is told the session
+//! - **At a stop** ([`record_stopping`]): from the quit's session save
+//!   ([`at_quit`]) and from srv's own teardown, which is all a stop with no
+//!   window runs. It is recorded; at a quit on Windows another AgentMux
+//!   among it is also told the session
 //!   is ending (`WM_QUERYENDSESSION`), so it saves all its windows as at an
 //!   OS shutdown before its tracker stops it. Its windows aren't closed: a
 //!   close deletes the window's workspace, and stopped as it is, its windows
@@ -35,11 +37,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::process_tracker::TrackedProcess;
 
-/// The record of what the last quit stopped, in the channel folder (beside
+/// The record of what was stopped, in the channel folder (beside
 /// `upgrade_notice`'s): a version's own data folder is new after an upgrade.
 pub const RECORD_FILE: &str = "agentmux-stopped-at-quit.json";
-/// How long after a quit resumed agents are still told.
-const TELL_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long after a stop resumed agents are still told: AgentMux may not be
+/// started again for days.
+const TELL_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// The key the note waits under until the agent's next message.
+const NOTE_KEY: &str = "background-work";
 /// How long another AgentMux has to save its windows, within the host's
 /// 1.5 s for the whole quit save.
 const SAVE_WAIT_MS: u32 = 900;
@@ -68,6 +73,10 @@ pub struct Work {
     /// Its AgentMux host process, asked to save its windows at a quit.
     #[serde(skip)]
     pub hosts: Vec<u32>,
+    /// When it was recorded as stopped (unix ms). 0 until then, and in a
+    /// record from an older build, where the record's own time stands.
+    #[serde(default)]
+    pub stopped_at_ms: i64,
 }
 
 /// Lowercased executable name without directory or `.exe`.
@@ -133,6 +142,7 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
                     })
                     .map(|(p, _)| p.pid)
                     .collect(),
+                stopped_at_ms: 0,
             }
         })
         .collect();
@@ -197,7 +207,7 @@ pub fn write_for_launcher(lines: &[String]) {
     }
 }
 
-// ── At the quit ─────────────────────────────────────────────────────────────
+// ── At a stop ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Record {
@@ -225,7 +235,7 @@ fn write(dir: &Path, record: &Record) {
         .and_then(|b| std::fs::write(&tmp, b).map_err(|e| e.to_string()))
         .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
     if let Err(e) = written {
-        tracing::warn!(path = %path.display(), error = %e, "background work: couldn't save what the quit stopped");
+        tracing::warn!(path = %path.display(), error = %e, "background work: couldn't save what was stopped");
     }
 }
 
@@ -234,20 +244,97 @@ fn channel_dir() -> Option<PathBuf> {
     agentmux_common::DataPaths::from_env().map(|p| p.instance_dir)
 }
 
-/// A quit is about to close every pane (`SaveSessionSnapshot` with
-/// `for_quit`): record what agents left running, for their note after the
-/// next start, and on Windows tell another AgentMux among it that the
-/// session is ending, so it saves its windows before its tracker stops it.
-pub async fn at_quit() {
-    let work = tokio::task::spawn_blocking(running).await.unwrap_or_default();
-    if work.is_empty() {
+/// Serializes read-modify-write of the record.
+static RECORD_LOCK: Mutex<()> = Mutex::new(());
+
+/// Notes handed to an agent and not yet sent with a message, by the pane
+/// holding each. A held note lives in memory only.
+static TOLD_NOT_READ: Mutex<Vec<(String, Vec<Work>)>> = Mutex::new(Vec::new());
+
+/// Whether two items are the same piece of work.
+fn same(a: &Work, b: &Work) -> bool {
+    a.key == b.key && a.label == b.label && a.started_at_ms == b.started_at_ms
+}
+
+/// The recorded items still to be told at `now_ms`.
+fn pending(dir: &Path, now_ms: i64) -> Vec<Work> {
+    let Some(record) = read(dir) else { return Vec::new() };
+    let at_ms = record.at_ms;
+    record
+        .items
+        .into_iter()
+        .map(|mut w| {
+            if w.stopped_at_ms == 0 {
+                w.stopped_at_ms = at_ms;
+            }
+            w
+        })
+        .filter(|w| now_ms - w.stopped_at_ms < TELL_FOR.as_millis() as i64)
+        .collect()
+}
+
+/// Add `found` to the record. It only adds: a later stop that finds nothing
+/// running (closing the windows already stopped it all) leaves what the quit
+/// recorded.
+fn keep(dir: &Path, found: &[Work], now_ms: i64) {
+    if found.is_empty() {
         return;
     }
-    let now = agentmux_common::time::now_ms_u64();
-    tracing::info!(stopping = ?work.iter().map(|w| describe(w, now)).collect::<Vec<_>>(), "background work: the quit stops what agents left running");
-    if let Some(dir) = channel_dir() {
-        write(&dir, &Record { at_ms: now as i64, items: work.clone() });
+    let _guard = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = pending(dir, now_ms);
+    for w in found {
+        let mut w = w.clone();
+        if w.stopped_at_ms == 0 {
+            w.stopped_at_ms = now_ms;
+        }
+        items.retain(|old| !same(old, &w));
+        items.push(w);
     }
+    write(dir, &Record { at_ms: now_ms, items });
+}
+
+/// `told` have been handed to their agent: take them off the record.
+fn forget(dir: &Path, told: &[Work]) {
+    let _guard = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut record) = read(dir) else { return };
+    record.items.retain(|w| !told.iter().any(|t| same(t, w)));
+    write(dir, &record);
+}
+
+/// The items of notes still waiting for their agent's next message.
+fn still_unread() -> Vec<Work> {
+    TOLD_NOT_READ
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(block_id, _)| crate::backend::reactive::held_notes::holds(block_id, NOTE_KEY))
+        .flat_map(|(_, items)| items.iter().cloned())
+        .collect()
+}
+
+/// Every pane is about to close: record what agents left running, and what
+/// they were to be told of and haven't read yet, for their note after the
+/// next start. Returns what runs now.
+pub async fn record_stopping() -> Vec<Work> {
+    let work = tokio::task::spawn_blocking(running).await.unwrap_or_default();
+    let now = agentmux_common::time::now_ms_u64();
+    if !work.is_empty() {
+        tracing::info!(stopping = ?work.iter().map(|w| describe(w, now)).collect::<Vec<_>>(), "background work: stopping what agents left running");
+    }
+    if let Some(dir) = channel_dir() {
+        let mut found = still_unread();
+        found.extend(work.iter().cloned());
+        keep(&dir, &found, now as i64);
+    }
+    work
+}
+
+/// A quit is about to close every pane (`SaveSessionSnapshot` with
+/// `for_quit`): [`record_stopping`], and on Windows tell another AgentMux
+/// among it that the session is ending, so it saves its windows before its
+/// tracker stops it.
+pub async fn at_quit() {
+    let work = record_stopping().await;
     let hosts: Vec<u32> = work.iter().flat_map(|w| w.hosts.iter().copied()).collect();
     if !hosts.is_empty() {
         // All at once, so several instances still answer within the one wait.
@@ -310,37 +397,46 @@ fn save_windows_of(_pid: u32) {}
 
 struct State {
     dir: PathBuf,
-    record: Mutex<Record>,
+    items: Mutex<Vec<Work>>,
     /// Agents a note is on its way to.
     telling: Mutex<HashSet<String>>,
 }
 
 static STATE: OnceLock<Option<State>> = OnceLock::new();
 
-/// At srv start: what the last quit stopped, if it was recent.
+/// At srv start: what was stopped, if recently enough to still be told.
 pub fn init() {
     let state = channel_dir().and_then(|dir| {
-        let record = read(&dir)?;
-        let fresh = agentmux_common::time::now_ms() - record.at_ms < TELL_FOR.as_millis() as i64;
-        if !fresh {
-            write(&dir, &Record::default());
+        let items = pending(&dir, agentmux_common::time::now_ms());
+        if items.is_empty() {
+            let _ = std::fs::remove_file(record_path(&dir));
             return None;
         }
-        tracing::info!(items = record.items.len(), "background work: agents will be told what the last quit stopped");
-        Some(State { dir, record: Mutex::new(record), telling: Mutex::new(HashSet::new()) })
+        tracing::info!(items = items.len(), "background work: agents will be told what was stopped");
+        Some(State { dir, items: Mutex::new(items), telling: Mutex::new(HashSet::new()) })
     });
     let _ = STATE.set(state);
 }
 
+/// The time of day of `ms`, with the day when that isn't today.
+fn day_and_time(ms: i64, now_ms: i64) -> Option<(bool, String)> {
+    use crate::backend::person_zone::format;
+    let today = format(ms, "%F")? == format(now_ms, "%F")?;
+    Some((today, format(ms, if today { "%H:%M" } else { "%-d %b at %H:%M" })?))
+}
+
 /// The note for `items`, all of one agent's, stopped by the quit at `at_ms`.
 pub fn note_text(items: &[Work], at_ms: i64) -> String {
-    let at = crate::backend::person_zone::format(at_ms, " at %H:%M").unwrap_or_default();
+    let now = agentmux_common::time::now_ms();
+    let at = day_and_time(at_ms, now)
+        .map(|(today, t)| if today { format!(" at {t}") } else { format!(" on {t}") })
+        .unwrap_or_default();
     let list: Vec<String> = items
         .iter()
         .map(|w| {
-            let started = Some(w.started_at_ms as i64)
-                .filter(|ms| *ms > 0)
-                .and_then(|ms| crate::backend::person_zone::format(ms, ", started %H:%M"))
+            let started = day_and_time(w.started_at_ms as i64, now)
+                .filter(|_| w.started_at_ms > 0)
+                .map(|(_, t)| format!(", started {t}"))
                 .unwrap_or_default();
             if w.agentmux {
                 format!("an AgentMux instance (`{}`{started})", w.label)
@@ -355,17 +451,13 @@ pub fn note_text(items: &[Work], at_ms: i64) -> String {
     )
 }
 
-/// An agent registered in `block_id`: if the last quit stopped something of
+/// An agent registered in `block_id`: if a stop ended something of
 /// its own, tell it once. Called under the handler lock, so the agent is
 /// looked up, and told, from a task of its own.
 pub fn on_registered(block_id: &str) {
     let Some(Some(state)) = STATE.get() else { return };
-    {
-        let record = state.record.lock().unwrap_or_else(|e| e.into_inner());
-        // Told only within the hour after the quit, however long srv has run.
-        if record.items.is_empty() || agentmux_common::time::now_ms() - record.at_ms >= TELL_FOR.as_millis() as i64 {
-            return;
-        }
+    if state.items.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        return;
     }
     let block_id = block_id.to_string();
     tokio::spawn(async move {
@@ -379,10 +471,13 @@ pub fn on_registered(block_id: &str) {
         else {
             return;
         };
-        let (items, at_ms) = {
-            let record = state.record.lock().unwrap_or_else(|e| e.into_inner());
-            (record.items.iter().filter(|w| w.key == key).cloned().collect::<Vec<_>>(), record.at_ms)
+        let items: Vec<Work> = {
+            let now = agentmux_common::time::now_ms();
+            let all = state.items.lock().unwrap_or_else(|e| e.into_inner());
+            // However long srv has run since it started.
+            all.iter().filter(|w| w.key == key && now - w.stopped_at_ms < TELL_FOR.as_millis() as i64).cloned().collect()
         };
+        let at_ms = items.iter().map(|w| w.stopped_at_ms).max().unwrap_or_default();
         if items.is_empty() || !state.telling.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
             return;
         }
@@ -396,7 +491,7 @@ pub fn on_registered(block_id: &str) {
                     .find(|r| r.block_id == block_id)
                     .map(|r| r.uid.unwrap_or(r.agent_id))
                     .ok_or_else(|| Undelivered::Gone("not registered any more".into()))?;
-                handler.hold_system_note(&target, "background-work", &text).map_err(Undelivered::Retry)
+                handler.hold_system_note(&target, NOTE_KEY, &text).map_err(Undelivered::Retry)
             },
             RETRIES,
             RETRY_GAP,
@@ -405,10 +500,14 @@ pub fn on_registered(block_id: &str) {
         match delivered {
             Ok(()) => {
                 // Held, not sent: a note never starts a turn, it goes with the agent's next message.
-                tracing::info!(agent = %key, items = items.len(), "background work: the note on what the quit stopped is held for the agent's next message");
-                let mut record = state.record.lock().unwrap_or_else(|e| e.into_inner());
-                record.items.retain(|w| w.key != key);
-                write(&state.dir, &record);
+                tracing::info!(agent = %key, items = items.len(), "background work: the note on what was stopped is held for the agent's next message");
+                {
+                    let mut unread = TOLD_NOT_READ.lock().unwrap_or_else(|e| e.into_inner());
+                    unread.retain(|(b, _)| *b != block_id);
+                    unread.push((block_id.clone(), items.clone()));
+                }
+                state.items.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.key != key);
+                forget(&state.dir, &items);
             }
             Err(e) => {
                 tracing::info!(agent = %key, error = %e, "background work: note not delivered; the next registration tries again");

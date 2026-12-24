@@ -727,7 +727,7 @@ pub(crate) async fn handle_shutdown_status(
     // FleetBulkStop target): that instance holds the answer.
     if let Some(remote) = crate::sagas::pending_shutdown::remote_for(&request_id) {
         let url = format!("{}/api/v1/agent/shutdown/{request_id}", remote.local_url.trim_end_matches('/'));
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !remote.auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, &remote.auth_key);
         }

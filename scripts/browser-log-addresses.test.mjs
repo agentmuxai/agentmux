@@ -100,7 +100,11 @@ describe("page addresses and titles stay out of the logs", () => {
     });
 
     it("in the window", () => {
-        const paths = files(join(ROOT, "frontend/app/view/browser"), (name) => /\.tsx?$/.test(name) && !/\.test\./.test(name));
+        const paths = [
+            ...files(join(ROOT, "frontend/app/view/browser"), (name) => /\.tsx?$/.test(name) && !/\.test\./.test(name)),
+            // The pane header draws a browser pane's icon, and logs it.
+            join(ROOT, "frontend/app/block/blockframe.tsx"),
+        ];
         expect(offenders(paths, /(?<!function |private )\b(?:console\.(?:log|warn|error|info|debug)|Logger\.\w+|diag|this\.diag)\(/g, false)).toEqual([]);
     });
 });

@@ -47,6 +47,8 @@ mod memory;
 mod memory_tool;
 mod message_tool;
 mod move_in_tool;
+/// How long the `MoveIn` tool waits for srv; the loop's own deadline has to be longer.
+pub(crate) const MOVE_IN_WAIT: std::time::Duration = move_in_tool::WAIT;
 mod notify_tool;
 mod supervisor_tool;
 mod clone_behind;
@@ -203,6 +205,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("MemoryRead", "Memory with action \"read\""),
     ("MemoryWrite", "Memory with action \"write\""),
     ("MemoryHistory", "Memory with action \"history\""),
+    ("MemoryHistorySearch", "Memory with action \"history_search\""),
     ("MemoryDiff", "Memory with action \"diff\""),
     ("MemoryRevert", "Memory with action \"revert\" (version_id)"),
     ("GlobalMemoryList", "Memory with action \"list\" and scope \"global\""),

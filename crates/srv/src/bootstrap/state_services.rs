@@ -235,6 +235,12 @@ fn spawn_background_task_sweep(state: &AppState) {
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
 }
 
+/// What is finished on a timer: ended background tasks, and a board's delete when its countdown ends.
+fn spawn_sweeps(state: &AppState) {
+    spawn_background_task_sweep(state);
+    crate::server::work_boards::start_delete_timer(state.clone());
+}
+
 /// Starts the services that run beside the server and need the app state.
 /// The panes that watch messages are told as they happen: the Audit when a row is written, the Atlas map when
 /// a message goes between two agents.
@@ -317,14 +323,14 @@ pub fn spawn_state_services(state: &AppState) {
     spawn_spend_services(state);
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
-    spawn_background_task_sweep(state);
+    spawn_sweeps(state);
     // Overlap notes (an agent editing a file another agent is also changing
     // is told who): the progress watcher's edits are checked from here on.
     backend::work_facts::overlap_notes::install(
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
         Arc::clone(&state.config_watcher),
-        state.http_client.clone(),
+        state.local_http_client.clone(),
         state.local_web_url.clone(),
     );
     // The Kanban: idle agents are reminded of the tasks waiting for them,
@@ -499,6 +505,13 @@ pub fn announce_ready(
     );
 
     crate::boot_timing::log_summary();
+
+    // A Headless's copy of the previous version's data is its own once this version has served for a while.
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
+        let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
+    });
 
     // After ESTART, off the boot path: drop sagas that finished cleanly over
     // 30 days ago, so sagas.db stops growing.

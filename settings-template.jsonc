@@ -645,8 +645,10 @@
 
     // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
     // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
-    // model and queued dreams wait. A dream only proposes: nothing changes until you apply it
-    // in the Mind pane.
+    // model and queued dreams wait. A finished dream waits in the Mind pane until you apply it.
+    // With a key for the private cloud route in the Vault that changes: a second model checks
+    // each dream, and one that passes both checks is applied on its own, unless dreams:mode
+    // says otherwise. A dream that was applied can be undone.
     // "dreams:enabled": false,
 
     // The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it
@@ -687,11 +689,14 @@
     // names agent ids, a provider, a model (a leading ! means not), a seat word, a runtime
     // (native or container), a host, a privacy level (private, trusted, limited), or all. The
     // proposers and checkers are the runners the group's passes use, in the order they are
-    // tried; each is a harness or a route, a model and a credential, and a group with none
-    // keeps the pass's own runner. mode is autonomous, review or wait; order is fixed or quota.
-    // An agent goes to the group that names it most closely (ids, then any other clause, then
-    // all), and to the one listed first on a tie. Empty: every agent dreams. A dream you queue
-    // yourself ignores the groups.
+    // tried; each is a harness, a route or a connected assistant, with a model and a
+    // credential, and a group with none keeps the pass's own runner. A harness runner is called
+    // only as a proposer, and only the Claude harness on the agent's own sign-in; any other is
+    // recorded as skipped. mode is autonomous, review or wait. order is fixed or quota, and
+    // only fixed is used today: runners are tried in the listed order. An agent goes to the
+    // group that names it most closely (ids, then any other clause, then all), and to the one
+    // listed first on a tie. Empty: every agent dreams. A dream you queue yourself is not held
+    // back by who the groups cover, but it runs on its group's runners.
     // "dreams:groups": [],
 
     // The most Dreams passes one connected assistant is offered in 24 hours. A pass past that

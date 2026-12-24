@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -5,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ writes: [] as [string, unknown][], failNext: false }));
+const h = vi.hoisted(() => ({ writes: [] as [string, unknown][], failNext: false, gone: new Set<string>() }));
 
 vi.mock("@/app/store/services", () => ({
     ObjectService: {
@@ -18,7 +19,13 @@ vi.mock("@/app/store/services", () => ({
         },
     },
 }));
-vi.mock("@/app/store/mos", () => ({ makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({
+    makeORef: (t: string, id: string) => `${t}:${id}`,
+    reloadMuxObject: async (oref: string) => {
+        if (h.gone.has(oref)) throw new Error(`not found: ${oref}`);
+        return {};
+    },
+}));
 
 import { dispatch, registerEditorPane, resetAllSlots, snapshot, unregisterEditorPane } from "@/app/store/editor-pane-state-store";
 import { publishUnsavedFiles } from "./editor-unsaved-publish";
@@ -39,6 +46,8 @@ describe("publishUnsavedFiles", () => {
     beforeEach(() => {
         h.writes = [];
         h.failNext = false;
+        h.gone.clear();
+        sessionStorage.clear();
         resetAllSlots();
     });
     afterEach(() => {
@@ -79,5 +88,37 @@ describe("publishUnsavedFiles", () => {
         dispatch("ed-1", { type: "MarkDirty", tabId: a });
         await vi.advanceTimersByTimeAsync(5000);
         expect(counts()).toEqual([0, 1]);
+    });
+
+    it("forgets text kept for a pane that was closed before it was shown again, and stops counting it", async () => {
+        vi.useFakeTimers();
+        sessionStorage.setItem("agentmux:editor-unsaved:ed-1:/tmp/a.txt", JSON.stringify({ path: "/tmp/a.txt", text: "x", hash: "" }));
+        stop = publishUnsavedFiles("win-1");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(counts()).toEqual([1]);
+        // Closed by an agent or from another window: no Editor here says so.
+        h.gone.add("block:ed-1");
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect(counts()).toEqual([1, 0]);
+        expect(sessionStorage.length).toBe(0);
+    });
+
+    it("counts text a reload kept in a pane not shown since, then what its Editor holds once it is there", async () => {
+        const keep = (path: string) => sessionStorage.setItem(`agentmux:editor-unsaved:ed-1:${path}`, JSON.stringify({ path, text: "x", hash: "" }));
+        keep("/tmp/a.txt");
+        keep("C:\\b.txt");
+        stop = publishUnsavedFiles("win-1");
+        await settle();
+        expect(counts()).toEqual([2]);
+        // Shown: the Editor holds both files again, and the kept copies are not counted a second time.
+        const a = openFile("ed-1", "/tmp/a.txt");
+        dispatch("ed-1", { type: "MarkDirty", tabId: a });
+        const b = openFile("ed-1", "C:\\b.txt");
+        dispatch("ed-1", { type: "MarkDirty", tabId: b });
+        await settle();
+        expect(counts()).toEqual([2]);
+        dispatch("ed-1", { type: "ClearDirty", tabId: a });
+        await settle();
+        expect(counts()).toEqual([2, 1]);
     });
 });

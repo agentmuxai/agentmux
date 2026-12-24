@@ -5,14 +5,68 @@
 //! gateway's storage scope. `Store::muxbus_clear` clears the gateway in use; `muxbus_clear_bound` clears the gateway
 //! recorded in `cloud-gateway.json` when it differs, so signing out on a channel that belongs to another gateway
 //! leaves none of that gateway's sign-in behind to reconnect with on a later start there.
+//! `Store::muxbus_sign_ins_to_end` reads those sign-ins first, so a sign-out can end them at their sign-in services.
 
-use rusqlite::params;
+use std::time::Duration;
+
+use rusqlite::{params, OptionalExtension};
 
 use super::error::StoreError;
-use super::muxbus::{agent_credential_prefix_for, blob_key, delete_split_tokens, lock_namespace, namespace_for, row_id_for, store_is_channel_local};
-use super::muxbus_lock::{lock_keychain, LOCAL_LOCK_WAIT};
+use super::muxbus::{
+    agent_credential_prefix_for, blob_key, delete_split_tokens, lock_namespace, namespace_for, read_any_layout, read_split_settled, row_id_for, store_is_channel_local,
+    MuxBusCredentials, SplitRead, GLOBAL_KEYCHAIN_NS,
+};
+use super::muxbus_load::adopt_host_wide_session;
+use super::muxbus_lock::{lock_keychain, wait_out_busy, LOCAL_LOCK_WAIT};
 use super::store::Store;
 use crate::identity::secret_store;
+
+/// Why a token the installed release holds too is left valid.
+const SHARED_WITH_HOST: &str = "AgentMux's installed release on this computer uses the same sign-in, and revoking it would sign that one out too";
+/// Why a token is left valid when the installed release's own could not be read.
+const HOST_UNREAD: &str = "it could not be checked whether AgentMux's installed release on this computer uses the same sign-in";
+
+/// A stored sign-in that a sign-out clears, as ending it at its sign-in service needs it.
+pub struct SignInToEnd {
+    /// The recorded gateway's label, for a sign-in under a gateway other than the one in use.
+    pub other_gateway: Option<String>,
+    /// Its sign-in service, client and refresh token, or why they could not be read.
+    pub creds: Result<MuxBusCredentials, StoreError>,
+    /// Why its refresh token must not be revoked.
+    pub keep: Option<String>,
+}
+
+/// The refresh token stored under `ns`, in whichever layout; a torn set still gives it up when its own field is whole.
+fn stored_refresh_token(ns: &str) -> Result<Option<String>, StoreError> {
+    let split = read_split_settled(ns)?;
+    if let Some(tokens) = read_any_layout(ns).filter(|t| !t.refresh_token.is_empty()) {
+        return Ok(Some(tokens.refresh_token));
+    }
+    if let SplitRead::Torn { refresh: Some(refresh) } = split {
+        return Ok(Some(refresh));
+    }
+    // Nothing found: a blob that could not be read is an error, not an absent one.
+    secret_store::get_optional(&blob_key(ns)).map_err(|e| StoreError::Other(format!("muxbus: keychain read failed: {e}")))?;
+    Ok(None)
+}
+
+/// Why `token`, stored under a channel's own names, must not be revoked: the installed release holds the same one (a channel
+/// from before per-channel sign-in adopted it), and revoking it would sign that release out too.
+fn shared_with_host(scope: Option<&str>, token: &str) -> Option<String> {
+    let host = crate::muxbus::gateway::scoped_in(GLOBAL_KEYCHAIN_NS.to_string(), scope);
+    if token.is_empty() || namespace_for_scope(scope) == host {
+        return None;
+    }
+    let held = lock_namespace(&host).and_then(|_global| stored_refresh_token(&host));
+    match held {
+        Ok(Some(theirs)) if theirs == token => Some(SHARED_WITH_HOST.to_string()),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(error = %e, "muxbus: couldn't read the host-wide sign-in; not revoking this channel's");
+            Some(HOST_UNREAD.to_string())
+        }
+    }
+}
 
 fn channel() -> Option<String> {
     std::env::var("AGENTMUX_CHANNEL").ok()
@@ -38,6 +92,45 @@ impl Store {
         let Some((label, scope)) = crate::muxbus::gateway::bound_mismatch() else { return Ok(()) };
         tracing::info!(bound = %label, "muxbus_clear_bound: clearing the sign-in stored for the recorded gateway");
         self.muxbus_clear_scoped(scope.as_deref())
+    }
+
+    /// The sign-ins a sign-out here clears: the gateway in use's, and the recorded gateway's when it differs. To be read
+    /// before the clear. The binding is not consulted (a channel signed out by it still holds them) and nothing is written.
+    pub fn muxbus_sign_ins_to_end(&self, wait: Duration) -> Vec<SignInToEnd> {
+        let mut scopes = vec![(crate::muxbus::gateway::sign_in_scope(), None)];
+        if let Some((label, scope)) = crate::muxbus::gateway::bound_mismatch() {
+            scopes.push((scope, Some(label)));
+        }
+        let found = scopes.into_iter().filter_map(|(scope, other_gateway)| {
+            let creds = wait_out_busy(|| self.muxbus_stored_scoped(scope.as_deref()), wait).transpose()?;
+            let keep = creds.as_ref().ok().and_then(|c| shared_with_host(scope.as_deref(), &c.refresh_token));
+            Some(SignInToEnd { other_gateway, creds, keep })
+        });
+        found.collect()
+    }
+
+    /// What is stored under a gateway's scope: its sign-in service, client and refresh token. `None` with no row there.
+    fn muxbus_stored_scoped(&self, scope: Option<&str>) -> Result<Option<MuxBusCredentials>, StoreError> {
+        let _guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
+        let ns = namespace_for_scope(scope);
+        let _xproc = lock_namespace(&ns)?;
+        let row = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT cognito_domain, client_id, refresh_token, user_sub FROM db_muxbus_credentials WHERE id = ?1",
+                params![row_id_for_scope(scope)],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            )
+            .optional()?
+        };
+        let Some((cognito_domain, client_id, column, user_sub)) = row else { return Ok(None) };
+        // The keychain, then the plaintext column of a row from before it.
+        let mut refresh_token = stored_refresh_token(&ns)?.unwrap_or(column);
+        // A channel from before per-channel sign-in that has not copied the host-wide set yet is signed in with that one.
+        if refresh_token.is_empty() && scope.is_none() && ns != GLOBAL_KEYCHAIN_NS {
+            refresh_token = adopt_host_wide_session(&ns, &user_sub, false)?.map(|t| t.refresh_token).unwrap_or_default();
+        }
+        Ok(Some(MuxBusCredentials { cognito_domain, client_id, refresh_token, user_sub, ..Default::default() }))
     }
 
     pub(super) fn muxbus_clear_scoped(&self, scope: Option<&str>) -> Result<(), StoreError> {

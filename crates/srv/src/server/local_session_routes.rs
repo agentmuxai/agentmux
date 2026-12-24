@@ -126,6 +126,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/sessions/end", post(handle_session_end))
         .route("/auth/shutdown", post(handle_shutdown))
+        .route("/auth/restart", post(handle_restart))
         .route("/auth/health", post(super::local_session_health::handle_health))
         .route("/auth/update-status", post(super::local_session_update::handle_update_status))
         .route("/auth/update", post(super::local_session_update::handle_update))
@@ -429,6 +430,21 @@ async fn handle_shutdown(headers: HeaderMap, body: Bytes) -> Response {
         tracing::info!("shutdown asked for by `agentmux stop`");
     }
     proved(&admitted, json!({ "stopping": known }))
+}
+
+/// `POST /auth/restart`: start `agentmux restart` outside this server's panes, for whoever ran it inside one. The
+/// restart stops this server the usual way, so nothing is stopped here.
+async fn handle_restart(headers: HeaderMap, body: Bytes) -> Response {
+    let admitted = match channel_gate(&headers, "/auth/restart", &body).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let started = crate::backend::update::handover::start_restart_outside();
+    match &started {
+        Ok(()) => tracing::info!("restart asked for from inside a pane: started outside"),
+        Err(e) => tracing::warn!("restart asked for from inside a pane could not be started: {e}"),
+    }
+    proved(&admitted, json!({ "restarting": started.is_ok() }))
 }
 
 // ---- The browser's routes (the code) ----

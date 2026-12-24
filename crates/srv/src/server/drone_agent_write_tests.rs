@@ -236,7 +236,8 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
         "templateVersion": 1, "id": "acme.report", "name": "Report", "version": "1.0.0", "kind": "drone",
         "description": "Say what the repository is.",
         "params": { "type": "object", "properties": { "repo": { "type": "string" } }, "required": ["repo"] },
-        "trigger": { "kind": "manual" }
+        "trigger": { "kind": "manual" },
+        "policy": { "caps": { "run_usd": 1.0 } }
     });
     let graph = json!({ "nodes": [node("v", json!({ "kind": "variables", "entries": [] })), node("r", json!({ "kind": "response", "template": "{{param.repo}}" }))],
         "edges": [{ "id": "e1", "source": "v", "target": "r" }] });
@@ -254,6 +255,9 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     let id = made["drone_id"].as_str().unwrap();
     assert_eq!(stored(&state, id).graph.nodes[1].data["template"], "acme/site", "the setting is filled in");
     assert_eq!(state.id_store.access_get(id).unwrap().owner, "opaz");
+    let triggers = stored(&state, id).triggers().to_vec();
+    assert_eq!(triggers.len(), 1, "the template's limits are kept");
+    assert!(!triggers[0].enabled, "an agent's drone is made with its triggers paused");
     let err = create_with(&state, ("agent-uid-1", "opaz"), &ask, Some(&svc)).unwrap_err();
     assert!(err.contains("exists already"), "the template's name is taken now: {err}");
     let named = json!({ "template": "acme.report", "name": "Report 2", "params": { "repo": "acme/other" } });

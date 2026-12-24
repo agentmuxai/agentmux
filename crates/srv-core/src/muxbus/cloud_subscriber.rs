@@ -28,7 +28,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -43,6 +43,8 @@ pub mod delivery;
 pub mod live_names;
 #[cfg(test)]
 mod recovery_tests;
+mod lease_renewal;
+mod frames;
 pub mod session;
 pub mod sign_in;
 pub mod supervisor;
@@ -626,7 +628,7 @@ async fn connect_and_run(
 
     tracing::info!("cloud_subscriber: WebSocket connected");
     delivery_status::set_link(delivery_status::Link::Connected);
-    let (mut write, mut read) = ws_stream.split();
+    let (mut write, read) = ws_stream.split();
 
     // Initial subscription: every registered agent, under every name it answers to.
     let handler = get_global_handler();
@@ -634,9 +636,37 @@ async fn connect_and_run(
     let initial_agents: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
     let sub_msg = serde_json::to_string(&ClientMsg::Subscribe { agents: initial_agents })
         .map_err(|e| format!("serialize subscribe: {e}"))?;
-    write.send(Message::Text(sub_msg.into()))
+    frames::send(&mut write, Message::Text(sub_msg.into()))
         .await
         .map_err(|e| format!("send subscribe: {e}"))?;
+
+    // Leases are renewed beside the session's steps, not as one of them (`lease_renewal`).
+    lease_renewal::beside(
+        serve_socket(write, read, base, token, http, &agents, ctrl_rx, mstore, limits),
+        super::wan_lease::RENEW_EVERY,
+        || lease_renewal::renew(base, token, http, &agents, mstore),
+    )
+    .await
+}
+
+/// The subscribed socket until the session ends: what had already reached the relay, then pings, wakes, pulls and control messages.
+#[allow(clippy::too_many_arguments)]
+async fn serve_socket<W, R>(
+    mut write: W,
+    mut read: R,
+    base: &str,
+    token: &str,
+    http: &reqwest::Client,
+    agents: &Arc<Mutex<HashSet<String>>>,
+    ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlMsg>,
+    mstore: &Arc<Store>,
+    limits: SessionLimits,
+) -> Result<(), String>
+where
+    W: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let handler = get_global_handler();
 
     // Pull anything that reached the relay before this connection existed, or
     // before its agents were subscribed: the relay only wakes us for what
@@ -647,10 +677,6 @@ async fn connect_and_run(
     }
 
     let mut ping_interval = tokio::time::interval(Duration::from_secs(CLIENT_PING_INTERVAL_SECS));
-    // Keeps every registered agent's relay lease renewed between wake
-    // signals (the relay's lease TTL is 60 s; wakes can be far apart).
-    let mut lease_interval = tokio::time::interval(super::wan_lease::RENEW_EVERY);
-    lease_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.tick().await; // first tick fires immediately — consume it, we just connected
     // The safety net under the wake signal: pull on a timer too.
@@ -667,6 +693,12 @@ async fn connect_and_run(
                 live_names::subscribe_live(handler).await;
             }
 
+            _ = catch_up_interval.tick() => {
+                if catch_up(base, token, http, &agents, mstore).await {
+                    return Ok(());
+                }
+            }
+
             // Keepalive — see CLIENT_PING_INTERVAL_SECS. Proactive credential
             // freshness is no longer piggybacked on this tick: the broker's
             // own background sweep (registered once in `run_loop`, see
@@ -674,71 +706,10 @@ async fn connect_and_run(
             // own schedule regardless of whether a WS session happens to be
             // open, so a long-lived session no longer needs to special-case
             // its own credential check here.
-            _ = lease_interval.tick() => {
-                let (live, dir) = live_names::subscribe_live(handler).await;
-                let mut registered: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
-                // Never renew a lease for an agent no live block holds: drop
-                // the leaked subscription instead. A drop goes through the
-                // RemoveAgent arm below, which unsubscribes and releases the
-                // lease; `drop_if_orphaned` re-checks liveness so a respawn
-                // registering meanwhile keeps its subscription.
-                let orphans = live_names::orphaned_subscriptions(&registered, &live, &dir);
-                if !orphans.is_empty() {
-                    if let Some(sub) = get_global_subscriber() {
-                        for agent_id in &orphans {
-                            if sub.drop_if_orphaned(agent_id, |a| handler.has_live_name(a) || live_names::is_held(a, &live, &dir)) {
-                                tracing::warn!(
-                                    agent = %agent_id,
-                                    "cloud_subscriber: subscribed agent has no live pane — dropped it and released its WAN lease"
-                                );
-                            }
-                        }
-                    }
-                    registered.retain(|a| !orphans.contains(a));
-                }
-                let subscribed = &agents;
-                // One request renews every held lease that is due
-                // (`renew_held_batch`); anything it leaves out, and every
-                // agent on a relay without the batch route, goes one by one.
-                let shared = shared_token_now(mstore, token).await;
-                let batched = super::wan_lease::renew_held_batch(base, &registered, &shared, http, |a| {
-                    subscribed.lock().unwrap().iter().any(|s| s.eq_ignore_ascii_case(a))
-                })
-                .await;
-                for (agent_id, outcome) in &batched {
-                    if let super::wan_lease::Outcome::HeldElsewhere(where_) = outcome {
-                        crate::backend::agent_admission::fence_agent_named(agent_id, where_);
-                    }
-                }
-                registered.retain(|a| !batched.contains_key(&a.trim().to_lowercase()));
-                futures_util::future::join_all(registered.iter().map(|agent_id| async move {
-                    let per_agent = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
-                    let agent_token = match per_agent {
-                        Some(t) => t,
-                        None => shared_token_now(mstore, token).await,
-                    };
-                    // Re-checked under the lease's per-agent lock: a Take over
-                    // may have released it since this list was copied.
-                    let still_subscribed = || subscribed.lock().unwrap().contains(agent_id);
-                    if let super::wan_lease::Outcome::HeldElsewhere(where_) =
-                        super::wan_lease::ensure(base, agent_id, &agent_token, http, still_subscribed).await
-                    {
-                        crate::backend::agent_admission::fence_agent_named(agent_id, &where_);
-                    }
-                }))
-                .await;
-            }
-
-            _ = catch_up_interval.tick() => {
-                if catch_up(base, token, http, &agents, mstore).await {
-                    return Ok(());
-                }
-            }
-
             _ = ping_interval.tick() => {
                 let ping_msg = serde_json::to_string(&ClientMsg::Ping)
                     .map_err(|e| format!("serialize ping: {e}"))?;
-                if let Err(e) = write.send(Message::Text(ping_msg.into())).await {
+                if let Err(e) = frames::send(&mut write, Message::Text(ping_msg.into())).await {
                     return Err(format!("send ping: {e}"));
                 }
             }
@@ -748,57 +719,15 @@ async fn connect_and_run(
                 if matches!(msg, Some(Ok(_))) {
                     watchdog.heard();
                 }
-                match msg {
-                    None => return Ok(()), // server closed
-                    Some(Err(e)) => return Err(format!("ws recv: {e}")),
-                    Some(Ok(Message::Text(text))) => {
-                        if let Ok(server_msg) = serde_json::from_str::<ServerMsg>(&text) {
-                            match handle_server_msg(server_msg, base, token, http, &agents, mstore).await {
-                                Ok(()) => {}
-                                // Eviction or expired token — close stream to trigger reconnect.
-                                Err(ref e) if e.starts_with("reconnect:") => {
-                                    tracing::info!("cloud_subscriber: {e}, reconnecting");
-                                    return Ok(());
-                                }
-                                Err(e) => {
-                                    tracing::warn!("cloud_subscriber: handle msg error: {e}");
-                                }
-                            }
-                        }
-                    }
-                    Some(Ok(Message::Ping(data))) => {
-                        let _ = write.send(Message::Pong(data)).await;
-                    }
-                    Some(Ok(Message::Close(_))) => return Ok(()),
-                    Some(Ok(_)) => {} // binary frames etc — ignore
+                if let Some(ended) = frames::on_frame(msg, &mut write, base, token, http, agents, mstore).await {
+                    return ended;
                 }
             }
 
             // Control messages from register/unregister calls
             ctrl = ctrl_rx.recv() => {
-                match ctrl {
-                    None => return Ok(()), // channel closed
-                    Some(CtrlMsg::AddAgent(id)) => {
-                        let msg = serde_json::to_string(&ClientMsg::SubscribeAdd { agents: vec![id] })
-                            .unwrap_or_default();
-                        let _ = write.send(Message::Text(msg.into())).await;
-                        // A message may already be waiting for this agent (it
-                        // reached the relay before the agent was subscribed).
-                        if catch_up(base, token, http, &agents, mstore).await {
-                            return Ok(());
-                        }
-                    }
-                    Some(CtrlMsg::RemoveAgent(id)) => {
-                        session::release_in_background(id.clone(), base.to_string(), token.to_string(), http.clone(), mstore.clone(), agents.clone());
-                        let msg = serde_json::to_string(&ClientMsg::SubscribeRemove { agents: vec![id] })
-                            .unwrap_or_default();
-                        let _ = write.send(Message::Text(msg.into())).await;
-                    }
-                    Some(CtrlMsg::ReloadToken) => {
-                        // Close and let the outer loop reconnect with the new token
-                        let _ = write.send(Message::Close(None)).await;
-                        return Ok(());
-                    }
+                if frames::on_control(ctrl, &mut write, base, token, http, agents, mstore).await {
+                    return Ok(());
                 }
             }
         }
