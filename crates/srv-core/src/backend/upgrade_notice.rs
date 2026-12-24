@@ -92,6 +92,11 @@ pub(crate) fn last_started_version(dir: &Path) -> Option<String> {
     read(dir).map(|r| r.version)
 }
 
+/// The version that last started in the channel folder `dir`, and when (ms since 1970).
+pub(crate) fn last_start(dir: &Path) -> Option<(String, i64)> {
+    read(dir).map(|r| (r.version, r.at))
+}
+
 /// Replace the record (`std::fs::rename` replaces an existing file on
 /// Windows too: `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`).
 fn write(dir: &Path, record: &Record) {
