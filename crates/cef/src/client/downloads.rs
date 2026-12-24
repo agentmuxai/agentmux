@@ -157,7 +157,7 @@ pub(crate) fn seed_last_download_dir(dir: PathBuf) {
 }
 
 /// The full path offered to the dialog for a download named `suggested`.
-fn default_save_path(suggested: &str) -> PathBuf {
+pub(crate) fn default_save_path(suggested: &str) -> PathBuf {
     let name = safe_download_name(suggested);
     let dir = default_save_dir(
         LAST_DOWNLOAD_DIR.lock().clone(),

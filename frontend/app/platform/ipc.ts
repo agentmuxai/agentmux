@@ -165,6 +165,27 @@ export async function invokeBrowserApi<T = any>(
 }
 
 /**
+ * Have the host ask where to save `data` and write it there, once (`commands/save_file.rs`). Resolves once the file is
+ * written, or to false when the person cancels; rejects with the host's reason when it can't be written. The bytes are
+ * the request's body: `/ipc` takes 2 MB, and a widget may save 25.
+ */
+export async function invokeSaveFile(name: string, data: Uint8Array): Promise<boolean> {
+    const port = window.__AGENTMUX_IPC_PORT__;
+    const token = window.__AGENTMUX_IPC_TOKEN__;
+    if (!port || !token) {
+        throw new Error("IPC credentials not yet injected by CEF host");
+    }
+    const resp = await fetch(`http://127.0.0.1:${port}/save_file?name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${token}` },
+        body: data as BodyInit,
+    });
+    const parsed = await resp.json().catch(() => null);
+    if (!parsed?.ok) throw new Error(parsed?.error ?? `save HTTP error: ${resp.status}`);
+    return parsed.saved === true;
+}
+
+/**
  * Listen for events from the host.
  *
  * In CEF: listens for CustomEvents dispatched by the Rust host.

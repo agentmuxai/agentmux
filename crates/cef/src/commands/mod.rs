@@ -43,6 +43,7 @@ pub mod store_update;
 pub mod store_working;
 pub mod vault_files;
 pub(crate) mod file_dialog;
+pub(crate) mod save_file;
 pub(crate) mod file_dialog_helper;
 pub(crate) mod file_dialog_proto;
 pub mod stubs;
