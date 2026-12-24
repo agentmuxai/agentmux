@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A dev launcher started by hand, with no isolated data home, refuses with one line and creates
-//! nothing (task #2553). The launcher is run from a `target/debug` folder the test makes itself: the
-//! build folder can have any name, and outside such a folder the launcher starts as an installed
-//! AgentMux, on the person's own home.
+//! nothing (task #2553). The launcher is run from a `target/debug` folder the test makes itself, so
+//! that it counts as a dev build however the build folder is laid out: a launcher that did not would
+//! start as an installed AgentMux, on the person's own home.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
