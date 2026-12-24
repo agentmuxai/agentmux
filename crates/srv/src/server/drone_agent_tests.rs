@@ -775,6 +775,31 @@ async fn a_folder_a_container_step_writes_holds_nothing_a_step_here_uses() {
 }
 
 #[tokio::test]
+async fn a_mount_in_a_version_reached_through_two_pinned_calls_still_counts() {
+    let me = korp("uid-host-w-deep");
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "m.txt");
+    let first = fire_as(&state, me, &d).await.unwrap();
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+
+    let writes = json!({ "kind": "run", "command": ["ls"], "mounts": [{ "path": dir.path().display().to_string(), "to": "/work", "write": true }] });
+    let pinned = |callee: &str| node("c", json!({ "kind": "drone", "drone": callee, "version": 1 }));
+    let inner = saved(&state, "inner", json!([node("m", writes)]));
+    let middle = saved(&state, "middle", json!([pinned(&inner.id)]));
+    saved(&state, "outer", json!([pinned(&middle.id)]));
+    // Neither one still says so as it is saved now; the versions the calls name do.
+    for id in [&inner.id, &middle.id] {
+        let mut changed = state.id_store.drone_get(id).unwrap().unwrap();
+        changed.graph.nodes[0].data = json!({ "kind": "run", "command": ["ls"] });
+        upsert_drone(&state, changed).unwrap();
+    }
+    let err = gate_of(&state, &d).unwrap_err();
+    assert!(err.contains("a container step of the drone"), "{err}");
+}
+
+#[tokio::test]
 async fn a_command_the_card_would_change_is_not_asked_for() {
     let me = korp("uid-host-card");
     let state = crate::server::tests::test_state();
