@@ -158,7 +158,7 @@ SQLite, created on every open with no schema bump; the table is `db_people_share
 `kanban_board | audit_agents | editor_path | atlas | agent_message`; `ref` is a board id, an agent uid (one row per chosen
 agent for `audit_agents`, so one agent can be revoked on its own), a canonical path (a folder ends in `/`), an agent uid for
 `agent_message`, or `*` (the whole Atlas map, and nothing else: a board, a path or an agent is always named). A merge keeps the
-row's origin so a split can restore it (a small table `db_people_merged` holds the merged entry). Storage is keyed by person id and kind exactly so that the LAN spec's per-person shared-agents list is the
+row's origin so a split can restore it (a small table `db_people_merged` holds the merged entry). A merged id that is added again (its computer is paired again) is an entry of its own, with nothing shared, and the entry it was merged into no longer stands for it. Storage is keyed by person id and kind exactly so that the LAN spec's per-person shared-agents list is the
 `agent_message` rows and nothing is stored twice. The LAN spec stores that list inside the pairing record (its 4.5): to be agreed
 with its author, recommended: `people_share` is the one store and the pairing record keeps only the relation; if the pairing
 build lands first, `people_may` reads the list from the record for `agent_message` and PR 1 moves it, so nothing is ever kept

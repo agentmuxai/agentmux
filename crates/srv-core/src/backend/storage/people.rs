@@ -261,24 +261,32 @@ impl Store {
     /// Add a person, or update what is known of one: the claimed name and the routes they reach you by (the routes
     /// only grow here). The nickname and the time they were added are kept. Called when a pairing completes or a
     /// cloud invitation is accepted, never by a request from the person themselves.
+    ///
+    /// An id that had been merged into another person is an entry of its own from here on: that person no longer
+    /// stands for it. What the merge had moved to them stays with them, so this one starts with nothing shared.
     pub fn people_person_upsert(&self, p: &PersonRow, now: i64) -> Result<PersonRow, StoreError> {
         if !valid_person_id(&p.person_id) {
             return Err(bad("person_id is acct:… or loc:…"));
         }
-        let conn = self.conn.lock().unwrap();
-        let existing: Option<PersonRow> = conn
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE db_people_share SET origin_person_id = '' WHERE origin_person_id = ?1", params![p.person_id])?;
+        tx.execute("DELETE FROM db_people_merged WHERE from_id = ?1", params![p.person_id])?;
+        let existing: Option<PersonRow> = tx
             .query_row(&format!("SELECT {PERSON_COLS} FROM db_people_person WHERE person_id = ?1"), params![p.person_id], person_from_row)
             .optional()?;
         let mut sources = existing.as_ref().map(|e| e.sources.clone()).unwrap_or_default();
         sources.extend(p.sources.iter().cloned());
         let sources = join_sources(&sources);
         let name = if p.name.trim().is_empty() { existing.as_ref().map(|e| e.name.clone()).unwrap_or_default() } else { p.name.trim().to_string() };
-        conn.execute(
+        tx.execute(
             "INSERT INTO db_people_person (person_id, name, nickname, sources, added_ms) VALUES (?1, ?2, '', ?3, ?4) \
              ON CONFLICT(person_id) DO UPDATE SET name = excluded.name, sources = excluded.sources",
             params![p.person_id, name, sources, now],
         )?;
-        Ok(conn.query_row(&format!("SELECT {PERSON_COLS} FROM db_people_person WHERE person_id = ?1"), params![p.person_id], person_from_row)?)
+        let row = tx.query_row(&format!("SELECT {PERSON_COLS} FROM db_people_person WHERE person_id = ?1"), params![p.person_id], person_from_row)?;
+        tx.commit()?;
+        Ok(row)
     }
 
     /// Every person, oldest first.
