@@ -198,3 +198,18 @@ fn an_icon_is_a_name_and_never_a_file() {
         assert_eq!(with(&format!("\"{file}\"")).unwrap_err().code, "bad-field", "{file}");
     }
 }
+
+#[test]
+fn a_name_with_anything_hidden_in_it_is_refused() {
+    let (_tmp, mut files) = good_copy();
+    let manifest = String::from_utf8(files.remove(MANIFEST_FILE).unwrap()).unwrap();
+    files.remove(signature::PACK.sig_file);
+    // Written as YAML escapes, so the parser is what puts the character there.
+    for hidden in [r"\u2028", r"\u2029", r"\u061C", r"\u00AD", r"\u202E", r"\u200B", r"\U000E0041"] {
+        let named = manifest.replacen("name: Acme Desk", &format!("name: \"Acme{hidden}Desk\""), 1);
+        assert_ne!(named, manifest);
+        let mut files = files.clone();
+        files.insert(MANIFEST_FILE.to_string(), named.into_bytes());
+        assert_eq!(check(&files, &Pins::new(), RUNNING).unwrap_err().code, "bad-field", "{hidden}");
+    }
+}

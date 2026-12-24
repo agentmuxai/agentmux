@@ -161,7 +161,7 @@ fn text_of(entries: &Entries, key: &str, max: usize) -> Result<String, Refusal> 
 /// Text a person is shown before they approve: nothing in it that hides or reorders what they read.
 fn shown(entries: &Entries, key: &str, max: usize) -> Result<String, Refusal> {
     let value = text_of(entries, key, max)?;
-    if value.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')) {
+    if !agentmux_common::plain_label::is_plain(&value) {
         return Err(refuse("bad-field", format!("{key} has a line break or an invisible character")));
     }
     Ok(value)

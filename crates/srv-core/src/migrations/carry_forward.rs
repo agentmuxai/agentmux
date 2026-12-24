@@ -341,6 +341,10 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   they would show as paired and be refused.
 /// - `widget-approvals.json`, `widget-publishers.json`: the widgets the person approved and the publisher names pinned to their keys
 ///   (`backend/widget/packages.rs`); without them each widget asks again and the next signer of a name is pinned afresh.
+/// - `pack-kept.json`, `pack-unsettled.json`: whose data a removed pack left saved, and what still follows an install
+///   (`backend/pack/store`); without them another maker's widget at the same id would be given that data, and a deletion that was
+///   cut short would be forgotten. A pack waiting for the person's answer (`packs-waiting/`) stays behind: it is only a question,
+///   and can be put again.
 /// - `job-template-approvals.json`, `job-template-publishers.json`, `job-template-catalogs.json`, `job-reporters.json`: the same for job
 ///   templates, their catalogs and the reporters the person pinned (`backend/job_templates`, `backend/jobs/reporters.rs`).
 /// - `dev-servers.json`: the dev servers kept up for container agents, which the module's own text says an upgrade keeps
@@ -348,12 +352,14 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 /// - `turn_gate_marks.json`: which agents still wait on their person (`backend/turn_gate.rs`); without it an upgrade forgets them.
 ///   It is read when the server's services start, after this copy.
 /// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
-const DATA_ROOT_FILES: [&str; 11] = [
+const DATA_ROOT_FILES: [&str; 13] = [
     "lan-seen-agents.json",
     "sessions.bin",
     "tower-peers.json",
     "widget-approvals.json",
     "widget-publishers.json",
+    "pack-kept.json",
+    "pack-unsettled.json",
     "job-template-approvals.json",
     "job-template-publishers.json",
     "job-template-catalogs.json",

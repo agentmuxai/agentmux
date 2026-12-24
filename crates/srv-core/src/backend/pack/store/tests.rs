@@ -67,6 +67,14 @@ impl Computer {
         Self { tmp, store, app }
     }
 
+    /// As after an upgrade: what is this AgentMux's own is in `data` from now on.
+    fn keeps_in(&mut self, data: &Path) {
+        let widgets = Arc::new(WidgetPackages::new(self.tmp.path().join("widgets"), data, "secret".into()));
+        widgets.rescan(&Default::default());
+        self.store = PackStore::new(widgets.clone(), RUNNING);
+        self.app.widgets = widgets;
+    }
+
     /// AgentMux stops and starts again: what it held in memory is read from the disk.
     fn restart(&mut self) {
         repair_at_start(&self.tmp.path().join("widgets"));
@@ -642,4 +650,27 @@ fn a_widget_only_its_pack_signs_can_be_approved_as_the_list_shows_it() {
     let info = pc.widget("acme.a").unwrap();
     let shown = info.signature.fingerprint.unwrap();
     pc.app.widgets.approve("acme.a", &info.hash, &shown).unwrap();
+}
+
+#[test]
+fn kept_data_is_still_only_its_makers_after_an_upgrade() {
+    let mut pc = Computer::new();
+    let home = pc.tmp.path().to_path_buf();
+    let db = |version: &str| home.join("channels/stable/versions").join(version).join("data/db");
+    let (old, new) = (db("0.59.26"), db("0.59.27"));
+    std::fs::create_dir_all(&old).unwrap();
+    rusqlite::Connection::open(old.join("objects.db")).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    pc.keeps_in(old.parent().unwrap());
+    let mine = pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[])], Some(7));
+    pc.install(&mine);
+    pc.saves("acme.a");
+    pc.store.remove("acme.desk", false, &pc.app).unwrap();
+
+    crate::migrations::carry_forward::try_from_previous_version(&new, "0.59.27").unwrap().expect("carried");
+    pc.keeps_in(new.parent().unwrap());
+    pc.install(&pc.source("other", "acme.desk", "1.0.0", &[("acme.a", "x", &[])], Some(8)));
+    assert_eq!(pc.app.has_data("acme.a"), Some(false), "another maker finds nothing of it");
+    pc.store.remove("acme.desk", true, &pc.app).unwrap();
+    pc.install(&mine);
+    assert_eq!(pc.app.has_data("acme.a"), Some(true), "its maker gets it back");
 }
