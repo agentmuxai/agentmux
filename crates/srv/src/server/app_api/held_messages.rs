@@ -133,8 +133,8 @@ impl Claim {
         if let Some(entry) = taken().iter_mut().find(|(t, state)| *t == id && *state == Taken::Claimed) {
             entry.1 = Taken::Delivered;
         }
-        // A controller that queues deletes the copy itself, when the agent accepts the message.
-        if blockcontroller::keeps_until_accepted(block_id) {
+        // A controller that queues deletes the copy itself, where it writes the message into the conversation.
+        if !blockcontroller::deletes_on_return(block_id) {
             return;
         }
         forget(mstore, &id);
@@ -168,16 +168,12 @@ pub(crate) struct Sending {
 /// `agentinput` starting on a message: `None` when it has been sent already. Refuses one taken back, and one for an
 /// agent the pane no longer shows. A message of the person's gets its saved copy here, before it is dispatched.
 pub(crate) async fn begin(mstore: &Store, cmd: &CommandAgentInputData, by_person: bool) -> Result<Option<Sending>, String> {
-    let shown = mstore
-        .get::<crate::backend::obj::Block>(&cmd.blockid)
-        .ok()
-        .flatten()
-        .map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", ""))
-        .unwrap_or_default();
-    if cmd.agent_id.as_deref().is_some_and(|sent_to| sent_to != shown) {
-        return Err(AGENT_LEFT.to_string());
-    }
-    let Some(id) = cmd.message_id.as_deref() else { return Ok(Some(Sending { claim: None, message_id: None })) };
+    let Some(id) = cmd.message_id.as_deref() else {
+        return match shown_agent(mstore, &cmd.blockid) {
+            shown if cmd.agent_id.as_ref().is_some_and(|sent_to| *sent_to != shown) => Err(AGENT_LEFT.to_string()),
+            _ => Ok(Some(Sending { claim: None, message_id: None })),
+        };
+    };
     // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
     release_abandoned(mstore, id);
     let claim = match claim_settled(id).await {
@@ -185,22 +181,40 @@ pub(crate) async fn begin(mstore: &Store, cmd: &CommandAgentInputData, by_person
         Claimed::TakenBack => return Err(TAKEN_BACK.to_string()),
         Claimed::New(claim) => claim,
     };
-    if by_person && !shown.is_empty() {
-        let message = HeldMessage {
-            message_id: id.to_string(),
-            text: cmd.message.clone(),
-            attachments: serde_json::to_string(cmd.attachments.as_deref().unwrap_or_default()).map_err(|e| format!("agentinput: {e}"))?,
-            resend: cmd.resend.unwrap_or(false),
-            queued_at_ms: 0,
-            block_id: cmd.blockid.clone(),
-            unsent: false,
-        };
-        // The send goes ahead without a copy rather than fail on the store.
-        if let Err(e) = mstore.held_message_add(&shown, &message, agentmux_common::time::now_ms()) {
-            tracing::warn!(error = %e, "held messages: couldn't keep a message being sent");
+    // Read after the wait for another send of the id: the person may have left the agent meanwhile.
+    let shown = shown_agent(mstore, &cmd.blockid);
+    if let Some(sent_to) = cmd.agent_id.as_deref().filter(|sent_to| *sent_to != shown) {
+        // Kept for the agent it was for, unless a copy is there already.
+        if by_person && !mstore.held_message_kept(id).unwrap_or(false) {
+            save(mstore, sent_to, cmd, id, true);
         }
+        return Err(AGENT_LEFT.to_string());
+    }
+    if by_person && !shown.is_empty() {
+        save(mstore, &shown, cmd, id, false);
     }
     Ok(Some(Sending { claim: Some(claim), message_id: Some(id.to_string()) }))
+}
+
+fn shown_agent(mstore: &Store, block_id: &str) -> String {
+    let block = mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+    block.map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", "")).unwrap_or_default()
+}
+
+/// Keep `cmd`'s message for `agent_id`. The send goes ahead without a copy rather than fail on the store.
+fn save(mstore: &Store, agent_id: &str, cmd: &CommandAgentInputData, id: &str, unsent: bool) {
+    let message = HeldMessage {
+        message_id: id.to_string(),
+        text: cmd.message.clone(),
+        attachments: serde_json::to_string(cmd.attachments.as_deref().unwrap_or_default()).unwrap_or_else(|_| "[]".into()),
+        resend: cmd.resend.unwrap_or(false),
+        queued_at_ms: 0,
+        block_id: cmd.blockid.clone(),
+        unsent,
+    };
+    if let Err(e) = mstore.held_message_add(agent_id, &message, agentmux_common::time::now_ms()) {
+        tracing::warn!(error = %e, "held messages: couldn't keep a message being sent");
+    }
 }
 
 impl Sending {
@@ -306,6 +320,8 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
                 .blockid
                 .as_deref()
                 .and_then(|block| blockcontroller::queued_ahead(block, &m.message_id))
+                // One being delivered is in no queue, and is not to be sent again either.
+                .or_else(|| blockcontroller::delivery_in_hand(&m.message_id).then_some(0))
                 .map(|ahead| ahead as u32),
             message_id: m.message_id,
             text: m.text,

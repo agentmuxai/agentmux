@@ -104,10 +104,21 @@ export function dropCopies(copies: KeptCopy[] | undefined): void {
     for (const c of copies ?? []) void dropHeld(c.agentId, c.messageId);
 }
 
-/** Show the pane's row `id` as one that couldn't be sent: Send and Remove, and nothing sends it by itself. */
-export function showUnsent(blockId: string, model: Pick<AgentPaneModel, "dispatchPane">, id: string): void {
-    const row = paneSnapshot(blockId)?.pending.find((m) => m.id === id);
-    if (!row || row.old) return;
+/** Show message `id` as one that couldn't be sent: Send and Remove, and nothing sends it by itself. With no row for it
+ *  here (accepted already, or refused and behind the failure row), its text comes from srv's copy for `agentId`. */
+export function showUnsent(blockId: string, model: Pick<AgentPaneModel, "dispatchPane">, id: string, agentId?: string): void {
+    const rowHere = () => paneSnapshot(blockId)?.pending.find((m) => m.id === id);
+    const row = rowHere();
+    if (!row) {
+        const asked = agentId ? keptHeld(agentId, blockId).then((kept) => kept.find((k) => k.message_id === id)) : askKept(blockId, id);
+        void asked?.then((k) => {
+            if (!k?.unsent || rowHere()) return;
+            const attachments = k.attachments?.length ? { attachments: k.attachments } : {};
+            model.dispatchPane({ type: "PendingMessageQueued", id, text: k.text, at: Date.now(), enqueuedWhileBusy: true, ...attachments, ...(k.resend ? { resend: true } : {}), old: true }, "system");
+        });
+        return;
+    }
+    if (row.old) return;
     model.dispatchPane({ type: "PendingMessageRejected", id }, "system");
     model.dispatchPane(
         {

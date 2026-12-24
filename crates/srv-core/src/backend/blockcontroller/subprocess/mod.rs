@@ -403,7 +403,6 @@ impl SubprocessController {
     /// has no id, or the broker isn't configured.
     fn emit_message_accepted(&self, config: &SubprocessSpawnConfig) {
         let Some(id) = config.message_id.as_deref() else { return };
-        self.forget_kept(id);
         let Some(ref broker) = self.broker else { return };
         super::publish_message_accepted(broker, &self.block_id, id);
         tracing::info!(
@@ -491,9 +490,10 @@ impl SubprocessController {
     /// turn carries the pane's `message_id`). A message from anywhere else (a
     /// jekt, a broadcast, a schedule, the app API) is not on screen, so its
     /// record is published for the pane to show.
-    pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
+    pub(super) fn user_record_sink(&self, message_id: Option<&str>, record: Option<RecordOrigin>) -> UserRecordSink {
         UserRecordSink {
-            shown_by_pane,
+            shown_by_pane: message_id.is_some(),
+            saved: crate::backend::blockcontroller::saved_copy::SavedCopy::of(self.mstore.as_ref(), self.broker.as_ref(), &self.block_id, message_id),
             record,
             broker: self.broker.clone(),
             block_id: self.block_id.clone(),
@@ -724,6 +724,8 @@ pub(crate) fn injected_user_record(message: &str) -> serde_json::Value {
 /// [`persists_user_record`]).
 pub(super) struct UserRecordSink {
     shown_by_pane: bool,
+    /// srv's copy of the message: it goes when this writes it, and stays unsent if this is dropped first.
+    saved: Option<crate::backend::blockcontroller::saved_copy::SavedCopy>,
     /// Where the message came from; `None` stores it with no origin (untyped).
     record: Option<RecordOrigin>,
     broker: Option<Arc<mps::Broker>>,
@@ -734,6 +736,9 @@ pub(super) struct UserRecordSink {
 
 impl UserRecordSink {
     pub(super) fn write(&self, message: &str) {
+        if let Some(saved) = &self.saved {
+            saved.delivered();
+        }
         let Some(store) = self.mstore.as_ref() else {
             return;
         };

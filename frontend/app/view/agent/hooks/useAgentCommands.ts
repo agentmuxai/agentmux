@@ -39,7 +39,7 @@ import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
 import { isLeaving } from "../leave-pane-agent";
-import { dropCopies, dropHeld, hold, isTakenBackError, keepHeld, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
+import { dropCopies, dropHeld, hold, isTakenBackError, keepHeld, showUnsent, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -1126,6 +1126,8 @@ async function postToBackend(
         forgetRefusedSend(opts.blockId);
         // Sent again (Retry, Move here): srv has the new send, so the old copies go.
         if (refused?.text === message) dropCopies(refused.kept);
+        // Another message went through: the refused one, no longer behind the failure row, is a row of its own.
+        else for (const c of refused?.kept ?? []) showUnsent(opts.blockId, opts.model, c.messageId, c.agentId);
     } catch (err: any) {
         // Taken back in another page showing this pane: the row just goes. Nothing failed and nothing is owed back.
         const takenBack = isTakenBackError(String(err?.message ?? err));

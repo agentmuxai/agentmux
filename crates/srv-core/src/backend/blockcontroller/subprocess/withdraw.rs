@@ -76,15 +76,7 @@ impl SubprocessController {
     /// A queued message that will not be sent: its saved copy stays for the person, and the pane is told.
     pub(super) fn give_up_kept(&self, message_id: &str) {
         let Some(store) = self.mstore.as_ref() else { return };
-        match store.held_message_mark_unsent(message_id) {
-            Ok(true) => {
-                if let Some(broker) = self.broker.as_ref() {
-                    crate::backend::blockcontroller::publish_message_unsent(broker, &self.block_id, message_id);
-                }
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!(block_id = %self.block_id, error = %e, "couldn't mark a kept message unsent"),
-        }
+        crate::backend::blockcontroller::saved_copy::give_up(store, self.broker.as_deref(), &self.block_id, message_id);
     }
 
     /// How many messages are ahead of the person's `message_id` in the queue it waits in, and none for the one being
@@ -206,10 +198,30 @@ mod tests {
         let store = keeping(&["m-1"]);
         let ctrl = controller("block-fail", &store);
         let mut reported = Vec::new();
-        ctrl.start_queued(Some(typed("m-1")), |_| Err("no CLI".into()), |e| reported.push(e.to_string()));
+        // As a host turn does: accepted, and then the CLI doesn't start.
+        let start = |config: SubprocessSpawnConfig| -> Result<(), String> {
+            ctrl.emit_message_accepted(&config);
+            Err("no CLI".into())
+        };
+        ctrl.start_queued(Some(typed("m-1")), start, |e| reported.push(e.to_string()));
         assert_eq!(reported, ["no CLI"]);
         assert_eq!(ctrl.queued_ahead("m-1"), None);
         assert!(store.held_messages("a").unwrap()[0].unsent, "the person still has its text");
+    }
+
+    #[test]
+    fn a_delivery_that_ends_before_the_message_is_in_the_conversation_leaves_the_copy_unsent() {
+        use crate::backend::blockcontroller::delivery_in_hand;
+        let store = keeping(&["m-drop"]);
+        let ctrl = controller("block-drop", &store);
+        // A container being readied: the turn holds the sink, and may never write it.
+        let sink = ctrl.user_record_sink(Some("m-drop"), None);
+        assert!(delivery_in_hand("m-drop"), "in no queue and not written: not to be sent again");
+
+        drop(sink);
+
+        assert!(!delivery_in_hand("m-drop"));
+        assert!(store.held_messages("a").unwrap()[0].unsent);
     }
 
     #[test]
@@ -234,6 +246,8 @@ mod tests {
         assert!(ctrl.withdraw_queued("m-1"));
         let next = ctrl.inner.lock().unwrap().pending_messages.pop_front().unwrap();
         ctrl.emit_message_accepted(&next);
+        assert_eq!(store.held_messages("a").unwrap().len(), 1, "accepted is not yet in the conversation");
+        ctrl.user_record_sink(next.message_id.as_deref(), None).write("m-2");
 
         assert_eq!(ctrl.queued_ahead("m-2"), None);
         assert!(store.held_messages("a").unwrap().is_empty(), "taken back and delivered are both forgotten");

@@ -86,6 +86,8 @@ async fn a_message_for_an_agent_the_pane_no_longer_shows_is_refused() {
     let cmd = CommandAgentInputData { agent_id: Some("a".into()), message_id: Some("user_for_a".into()), ..input("blk-moved-on") };
     let err = agent_input(&deps, &RpcContext::operator_for_tests(), cmd).await.unwrap_err();
     assert_eq!(err, crate::server::app_api::held_messages::AGENT_LEFT);
+    let kept = state.mstore.held_messages("a").unwrap();
+    assert_eq!(kept.iter().map(|m| (m.text.as_str(), m.unsent)).collect::<Vec<_>>(), [("hello", true)], "kept for the agent it was for");
 }
 
 #[test]

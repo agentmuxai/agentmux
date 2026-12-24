@@ -43,6 +43,7 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 pub mod resync_lock;
+mod saved_copy;
 pub mod resync_steps;
 pub mod process_tree;
 pub mod session_agent;
@@ -1197,21 +1198,31 @@ pub fn is_queued_anywhere(message_id: &str) -> bool {
     get_all_controllers().values().any(|ctrl| {
         ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().is_some_and(|c| c.queued_ahead(message_id).is_some())
     }) || subprocess::left_for_replacement_holds(message_id)
+        || saved_copy::in_hand(message_id)
 }
 
 /// Take the person's `message_id` off what `block_id` holds it in, keeping its stored copy: another pane is taking the
 /// message over. `false` when it is being started there, and so stays that pane's.
 pub fn release_queued_message(block_id: &str, message_id: &str) -> bool {
+    // Being delivered there: it stays that pane's.
+    if saved_copy::in_hand(message_id) {
+        return false;
+    }
     subprocess::release_left_for_replacement(block_id, message_id);
     get_controller(block_id)
         .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().map(|c| c.release_queued(message_id)))
         .unwrap_or(true)
 }
 
-/// Whether `block_id`'s controller forgets a message's saved copy itself, when the agent accepts it. For any other the
-/// copy goes once the send returns.
-pub fn keeps_until_accepted(block_id: &str) -> bool {
-    get_controller(block_id).is_some_and(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().is_some())
+pub use saved_copy::in_hand as delivery_in_hand;
+
+/// Whether a message's saved copy goes once the send returns: for a controller that doesn't delete it itself, where it
+/// writes the message into the conversation. With no controller (a pane closed meanwhile) the copy stays.
+pub fn deletes_on_return(block_id: &str) -> bool {
+    get_controller(block_id).is_some_and(|ctrl| {
+        let any = ctrl.as_any();
+        !any.is::<subprocess::SubprocessController>() && !any.is::<persistent::PersistentSubprocessController>()
+    })
 }
 
 /// `block_id`'s pane is leaving its agent: every message srv keeps a copy of leaves its queues.

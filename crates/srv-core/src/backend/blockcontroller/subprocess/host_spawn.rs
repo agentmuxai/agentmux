@@ -240,7 +240,7 @@ impl SubprocessController {
             .ok_or_else(|| format!("[subprocess] stderr not captured for block {}", self.block_id))?;
 
         let message = config.message;
-        let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
+        let user_record = self.user_record_sink(config.message_id.as_deref(), config.record.clone());
         self.write_prompt_and_close_stdin(stdin, message, prompt_in_argv, user_record);
 
         // Retain the terminal `result` frame so a failure reported on STDOUT

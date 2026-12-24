@@ -19,7 +19,7 @@ Everything else keeps it: a refusal, a sign-in failure, a turn that cannot start
 
 1. **Every waiting message of the person's has a row.** Today only a message the pane held has one. `agentinput` makes one for any person's message before it is dispatched, so a message srv queues is covered too.
 2. **A message srv gave up on is kept and marked unsent.** It is never sent by itself. It shows as the row the pane already uses for old messages, with Send and Remove. So a failure after a reload still has its text, and the in-memory copy used by Retry and Move here is only a view of the row.
-3. **Only acceptance deletes for an agent that queues.** `Claim::delivered` no longer decides from whether the message is still in a queue, which another pane or a leaving one can change between the dispatch and the look. A message consumed without reaching the agent (`/new`, `/reset`) is deleted where it is consumed.
+3. **For an agent srv queues for, "accepts" means the message is written into the conversation.** The copy goes there and nowhere earlier. A delivery that ends before it (a process that cannot start, a container that is not ready, a stop, a closed pane) leaves the copy, unsent. While a delivery is under way the id is not sent a second time. `Claim::delivered` deletes only for a controller that does not do this itself. A message consumed without reaching the agent (`/new`, `/reset`) is deleted where it is consumed.
 
 ## Leaving an agent
 
@@ -46,5 +46,4 @@ Everything else keeps it: a refusal, a sign-in failure, a turn that cannot start
 ## Known and not covered
 
 - If clearing the pane fails after srv has released its queued messages, their rows show as waiting until a reload. Nothing is lost.
-- Claude's persistent process takes a message at once; its row goes when the send returns, including the short wait while that process is still starting.
-- A pane closed in the instant between a message being queued and the send returning: the row is deleted with it.
+- The other long-running controllers (Codex's app server, ACP) record a message when they take it, so its text is in the conversation; if their session then never starts, it is not sent and no unsent row shows.

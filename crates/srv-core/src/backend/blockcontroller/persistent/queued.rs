@@ -7,6 +7,9 @@
 //! write ([`Deferred`]). Each carries where the message came from, for the
 //! record written when it is delivered.
 
+use std::sync::Arc;
+
+use crate::backend::blockcontroller::saved_copy::SavedCopy;
 use crate::backend::message_origin::RecordOrigin;
 
 /// A single entry in `pending_send_messages`: the formatted stdin JSON
@@ -32,15 +35,23 @@ pub(super) struct QueuedMessage {
     /// delivered. `None` only for an `already_persisted` entry, whose record
     /// was written on its first attempt.
     pub(super) record: Option<RecordOrigin>,
+    /// srv's copy of the message: it goes when the message is written to the process, and stays unsent if this entry
+    /// is dropped first (a stop, a closed pane, a start that fails).
+    pub(super) saved: Option<Arc<SavedCopy>>,
 }
 
 impl QueuedMessage {
     pub(super) fn fresh(seq: u64, json_str: String, record: RecordOrigin) -> Self {
-        Self { seq, json_str, already_persisted: false, record: Some(record) }
+        Self { seq, json_str, already_persisted: false, record: Some(record), saved: None }
     }
 
     pub(super) fn already_persisted(seq: u64, json_str: String) -> Self {
-        Self { seq, json_str, already_persisted: true, record: None }
+        Self { seq, json_str, already_persisted: true, record: None, saved: None }
+    }
+
+    pub(super) fn saving(mut self, saved: Option<&Arc<SavedCopy>>) -> Self {
+        self.saved = saved.cloned();
+        self
     }
 }
 
@@ -100,5 +111,31 @@ impl From<String> for Deferred {
             expires_at_ms: None,
             notes: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod saved_copy_tests {
+    use super::*;
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::storage::agent_held_messages::HeldMessage;
+    use crate::backend::storage::store::Store;
+
+    #[test]
+    fn an_entry_cleared_from_the_start_queue_leaves_the_copy_unsent() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", []).unwrap();
+        let kept = HeldMessage { message_id: "m-cleared".into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
+        store.held_message_add("a", &kept, 1).unwrap();
+        let saved = SavedCopy::of(Some(&store), None, "b", Some("m-cleared")).map(Arc::new);
+        let entry = QueuedMessage::fresh(1, "{}".into(), RecordOrigin::new(MessageOrigin::user())).saving(saved.as_ref());
+        let mut queue = std::collections::VecDeque::from([entry]);
+        drop(saved);
+        assert!(!store.held_messages("a").unwrap()[0].unsent, "still waiting to be written");
+
+        // A stop, a closed pane or a start that fails.
+        queue.clear();
+
+        assert!(store.held_messages("a").unwrap()[0].unsent);
     }
 }

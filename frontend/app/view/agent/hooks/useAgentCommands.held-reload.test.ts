@@ -235,6 +235,19 @@ describe("a message held in the pane survives a reload", () => {
         });
     });
 
+    it("shows a refused message as a row once another message goes through", async () => {
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block"));
+        await createRoot(async (dispose) => {
+            const { commands, pending } = pane("block-before");
+            await commands.sendMessage("first", true);
+            await commands.flushHeldMessages();
+            await commands.sendMessage("second", true);
+            await commands.flushHeldMessages();
+            await vi.waitFor(() => expect(pending().filter((m) => m.old).map((m) => m.text)).toEqual(["first"]));
+            dispose();
+        });
+    });
+
     it("shows a message that couldn't be sent as one to Send or Remove, and never sends it by itself", async () => {
         hub.kept.set("agent-1", [
             { message_id: "m-send", text: "send me", unsent: true, queued_at_ms: Date.now() },
