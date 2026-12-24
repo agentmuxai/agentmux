@@ -799,9 +799,11 @@ declare global {
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
         "agent:api_endpoint"?: { service: string; url: string } | null;
         /** Messages typed while the agent's model API was unreachable, not yet
-         *  sent, and the agent they were typed to. Frontend-only
-         *  (view/agent/offline/useOfflineInput.ts). */
+         *  sent, and the agent they were typed to. Set by the person's window
+         *  (view/agent/offline/useOfflineInput.ts) and by srv, which marks what
+         *  it stores `proven`. */
         "agent:held_input"?: {
+            proven?: boolean;
             agentId: string;
             messages: {
                 id: string;
@@ -813,8 +815,9 @@ declare global {
         } | null;
         /** The latest retry of a turn that failed while the model API was
          *  unreachable, stored before it is sent, so it never goes twice.
-         *  Frontend-only, as above (view/agent/offline/failed-turn.ts). */
+         *  Set as above (view/agent/offline/failed-turn.ts). */
         "agent:retried_turn"?: {
+            proven?: boolean;
             agentId: string;
             text: string;
             at: number;

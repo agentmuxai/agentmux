@@ -196,6 +196,8 @@ pub const COMMAND_EVENT_READ_HISTORY: &str = "eventreadhistory";
 
 // Config commands
 pub const COMMAND_SET_CONFIG: &str = "setconfig";
+/// The DeepSeek key from a page with no host (`server::vault_person_key`): the person's window only.
+pub const COMMAND_VAULT_DEEPSEEK_KEY: &str = "vault.deepseek_key";
 pub const COMMAND_GET_FULL_CONFIG: &str = "getfullconfig";
 
 // Remote commands
