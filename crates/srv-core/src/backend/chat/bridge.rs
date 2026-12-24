@@ -76,9 +76,11 @@ pub fn who_is_woken(sender: &Sender, conversation: &ChatConversation, message: &
 
 /// The most posts one agent makes in one conversation in a minute (spec 3.5).
 pub const AGENT_POSTS_PER_MINUTE: usize = 6;
+/// The most reactions, and apart from them the most read marks, one agent makes in a minute.
+pub const AGENT_MARKS_PER_MINUTE: usize = 30;
 const MINUTE_MS: i64 = 60_000;
 
-/// A sliding minute of agent posts, per agent and conversation.
+/// A sliding minute of what agents did, per agent and key: a conversation for posts, an action for marks.
 #[derive(Debug, Default)]
 pub struct PostRate {
     posts: HashMap<(String, String), VecDeque<i64>>,
@@ -87,6 +89,11 @@ pub struct PostRate {
 impl PostRate {
     /// Whether `agent` may post in `conversation` now, and if so counts the post. `Err` is how many seconds until it may.
     pub fn allow(&mut self, agent: &str, conversation: &str, now_ms: i64) -> Result<(), u64> {
+        self.allow_within(AGENT_POSTS_PER_MINUTE, agent, conversation, now_ms)
+    }
+
+    /// [`Self::allow`] with another number a minute.
+    pub fn allow_within(&mut self, per_minute: usize, agent: &str, conversation: &str, now_ms: i64) -> Result<(), u64> {
         if self.posts.len() > 4096 {
             self.posts.retain(|_, q| q.back().is_some_and(|last| now_ms - last < MINUTE_MS));
         }
@@ -94,7 +101,7 @@ impl PostRate {
         while queue.front().is_some_and(|first| now_ms - first >= MINUTE_MS) {
             queue.pop_front();
         }
-        if queue.len() >= AGENT_POSTS_PER_MINUTE {
+        if queue.len() >= per_minute {
             let retry_ms = queue.front().map_or(MINUTE_MS, |first| (first + MINUTE_MS - now_ms).max(0));
             return Err((retry_ms as u64).div_ceil(1000).max(1));
         }

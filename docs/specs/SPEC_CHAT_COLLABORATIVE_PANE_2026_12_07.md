@@ -236,7 +236,8 @@ route itself, and the person-id mapping with People, come with the next parts. I
   direct message, or a mention by a person); then it gets one jekt (digest of up to the last few messages, as the
   mailbox digest does), not a turn per message.
 - An agent's own posts wake no other agent unless the post mentions a person; an agent mentioning an agent is posted
-  but delivers nothing (loop guard). Rate limit for agent posts (default 6 a minute per agent per conversation).
+  but delivers nothing (loop guard). Rate limit for agent posts (default 6 a minute per agent per conversation);
+  reactions and read marks are limited to 30 a minute each per agent. A refused call does not count.
 - No acknowledgement messages: the fleet-messaging rules apply (a reply is the result, not "got it"). The rail shows
   agent traffic muted by default in a channel so people are not buried.
 

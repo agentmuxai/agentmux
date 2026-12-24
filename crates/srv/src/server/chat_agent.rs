@@ -14,7 +14,8 @@
 //! - An agent is a member only where a person put it (the store's member rules), so an agent sees nothing else.
 //! - An agent's post wakes no agent (`backend::chat::bridge::who_is_woken`): the person sees it as unread, and a mention of
 //!   the person counts as theirs. An agent that mentions an agent posts, and delivers nothing.
-//! - Six posts a minute per agent per conversation (`PostRate`), the refusal says when to try again.
+//! - Six posts a minute per agent per conversation, and thirty reactions and thirty read marks a minute per agent
+//!   (`PostRate`). The refusal says when to try again; a call that is refused does not count.
 //! - A read is capped (50 messages, the text of each cut), and what it returns is other people's and agents' words: said so
 //!   in the answer, and never instructions to the reader.
 //! - It makes no conversation and adds or removes no member: those are the person's.
@@ -30,7 +31,7 @@ use serde_json::{json, Value};
 use super::caller::Caller;
 use super::chat_handlers::ChatHandle;
 use super::AppState;
-use crate::backend::chat::bridge::{PostRate, Sender};
+use crate::backend::chat::bridge::{PostRate, Sender, AGENT_MARKS_PER_MINUTE};
 use crate::backend::chat::{
     ChatError, ChatMessage, ChatPrincipal, ChatPrincipalKind, CommandChatMarkReadData, CommandChatPostData, CommandChatReactData, CommandChatReadData,
 };
@@ -46,6 +47,8 @@ const MAX_LIST: usize = 50;
 const ACTIONS: &[&str] = &["list", "read", "post", "react", "mark_read", "members"];
 
 static RATE: LazyLock<Mutex<PostRate>> = LazyLock::new(Default::default);
+/// Reactions and read marks, apart from the posts: their keys are the action's name.
+static MARKS: LazyLock<Mutex<PostRate>> = LazyLock::new(Default::default);
 
 pub(crate) async fn handle_chat(
     State(state): State<AppState>,
@@ -146,11 +149,27 @@ fn act(state: &AppState, me: &ChatPrincipal, action: &str, body: &Value, now_ms:
         "list" => list(state, me),
         "read" => read(&h, me, body, needs_conversation()?),
         "post" => post(&h, me, body, needs_conversation()?, now_ms),
-        "react" => react(&h, me, body),
-        "mark_read" => mark_read(&h, me, needs_conversation()?, text(body, "up_to")),
+        "react" => paced(me, "react", now_ms, || react(&h, me, body)),
+        "mark_read" => {
+            let conversation = needs_conversation()?;
+            paced(me, "mark_read", now_ms, || mark_read(&h, me, conversation, text(body, "up_to")))
+        }
         "members" => members(state, me, &needs_conversation()?),
         _ => unreachable!("every action is listed"),
     }
+}
+
+/// `call`, unless `me` has made too many of `action` this minute. One that is refused gives its place back.
+fn paced(me: &ChatPrincipal, action: &str, now_ms: i64, call: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+    let marks = || MARKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(retry) = marks().allow_within(AGENT_MARKS_PER_MINUTE, &me.id, action, now_ms) {
+        return Err(format!("RATE_LIMITED: at most {AGENT_MARKS_PER_MINUTE} {action} calls a minute; try again in {retry} s"));
+    }
+    let done = call();
+    if done.is_err() {
+        marks().give_back(&me.id, action, now_ms);
+    }
+    done
 }
 
 fn list(state: &AppState, me: &ChatPrincipal) -> Result<Value, String> {

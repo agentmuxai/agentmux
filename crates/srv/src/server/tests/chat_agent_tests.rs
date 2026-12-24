@@ -147,6 +147,30 @@ async fn react_mark_read_and_members_go_through_the_same_store() {
 }
 
 #[tokio::test]
+async fn reactions_and_read_marks_are_each_limited_and_a_refused_one_does_not_count() {
+    let state = test_state();
+    let jory = agent("toolmarks");
+    let c = dm_with(&state, "toolmarks");
+    let m = person_says(&state, &c, "ship it", 2_000);
+    for _ in 0..40 {
+        let e = call(&state, &jory, "react", json!({ "message_id": "none-such", "emoji": "👍" }), 300_000).unwrap_err();
+        assert!(!e.starts_with("RATE_LIMITED"), "{e}");
+    }
+    for n in 0..30 {
+        call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍", "on": n % 2 == 0 }), 300_000).unwrap();
+    }
+    let e = call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍" }), 300_000).unwrap_err();
+    assert!(e.starts_with("RATE_LIMITED:") && e.contains("try again in"), "{e}");
+    for _ in 0..30 {
+        call(&state, &jory, "mark_read", json!({ "conversation": c }), 300_000).unwrap();
+    }
+    let e = call(&state, &jory, "mark_read", json!({ "conversation": c }), 300_000).unwrap_err();
+    assert!(e.starts_with("RATE_LIMITED:"), "{e}");
+    // The minute passes.
+    call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍" }), 361_000).unwrap();
+}
+
+#[tokio::test]
 async fn a_request_without_an_agents_token_is_refused() {
     let state = test_state();
     let response = handle_chat(State(state), None, Path("list".to_string()), Json(json!({ "agent_id": "jory" }))).await;
