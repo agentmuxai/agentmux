@@ -51,6 +51,7 @@
         {"name": "srv-features.json", "answer": "left", "why": "written by each start"},
         {"name": "srv.kind", "answer": "left", "why": "which kind of server holds the folder now"},
         {"name": "srv.lock", "answer": "left", "why": "a lock"},
+        {"name": "start-progress", "answer": "left", "why": "says a service's first start of this version is still preparing its data"},
         {"name": "wave.lock", "answer": "left", "why": "a lock"},
         {"name": "tmp/ui-recordings", "answer": "left", "why": "recordings kept for one task"},
         {"name": "tmp/ui-screenshots", "answer": "left", "why": "screenshots kept for one task"},
