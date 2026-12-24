@@ -206,7 +206,7 @@ fn password_of(s: &Setup, id: &str) -> String {
 
 fn send_change(s: &Setup, password: &str) {
     let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
-    super::super::browser_change::sent(&s.state, &s.block, &s.site, text("alex@example.com"), text(password));
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text("alex@example.com"), text(password), false);
 }
 
 #[tokio::test]
@@ -591,7 +591,7 @@ fn strip_of(s: &Setup) -> Value {
 /// The person sends a change form, and the page moves on.
 fn person_sends(s: &Setup, username: &str, password: &str) {
     let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
-    super::super::browser_change::sent(&s.state, &s.block, &s.site, text(username), text(password));
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text(username), text(password), false);
     super::super::browser_signin_offer::settled(&s.state, &s.block);
 }
 
@@ -753,4 +753,37 @@ async fn a_sign_in_that_lists_the_site_is_another_account_for_a_change() {
     crate::backend::vault::update(&s.state.identity_store, change).unwrap();
     takes_unnamed(&s, "the new one");
     assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the one that works")]);
+}
+
+/// A change form sent while an agent's input is reaching the pane, and the site takes it.
+fn agent_types(s: &Setup, username: &str, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    crate::server::browser_owner::record(&s.block, &s.auth.agent_id);
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text(username), text(password), true);
+    site_answers(s, false, true);
+}
+
+#[tokio::test]
+async fn a_change_an_agent_typed_is_kept_only_on_the_persons_yes_and_in_the_agents_name() {
+    for (answer, then) in [(Decision::Once, "typed by the agent"), (Decision::Deny, "the one that works")] {
+        let s = setup(None).await;
+        let saved = change_form(&s, "alex@example.com", "the one that works");
+        let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), answer));
+        agent_types(&s, "", "typed by the agent");
+        assert_eq!(password_of(&s, &saved), "the one that works", "nothing is written before the answer");
+        let asked = ask.await.unwrap();
+        assert!(asked.account && asked.change && !asked.offer_always);
+        let wanted = if matches!(answer, Decision::Once) { "changed password" } else { "asked to change the password" };
+        let mut activity = String::new();
+        for _ in 0..200 {
+            activity = serde_json::to_string(&crate::backend::vault::activity(&s.state.identity_store, 50).unwrap()).unwrap();
+            if activity.contains(wanted) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(activity.contains(wanted) && activity.contains(&s.auth.agent_id), "{activity}");
+        assert_eq!(password_of(&s, &saved), then);
+        assert_eq!(accounts(&s).len(), 1);
+    }
 }

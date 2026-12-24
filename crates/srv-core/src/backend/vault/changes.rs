@@ -77,6 +77,14 @@ pub fn start(store: &Store, row: &VaultRow, password: &str, agent: &str) -> Resu
     versions::start_pending(store, &row.id, password, agent, HOW)
 }
 
+/// The site took a password `agent` typed for `row` itself and the person said to keep it: it is the sign-in's, the old
+/// one kept 7 days, in the agent's name.
+pub fn keep_typed(store: &Store, row: &VaultRow, origin: &str, password: &str, agent: &str) -> Result<(), String> {
+    let change = start(store, row, password, agent)?;
+    let username = signins::fields_of(row).get(signins::USERNAME).cloned().unwrap_or_default();
+    taken(store, &Sent { entry: row.id.clone(), origin: origin.to_string(), username, change }).map(|_| ())
+}
+
 /// The form of a change was never typed into: nothing saw the pending value, so none is kept.
 pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
     versions::abandon_rotation(store, change)
