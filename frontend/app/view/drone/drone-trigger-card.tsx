@@ -18,6 +18,7 @@ import { tip } from "@/app/element/tip";
 import { makeIconClass } from "@/util/util";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { DroneViewModel } from "./drone-model";
+import { refusalText } from "./drone-runs-model";
 import { DroneFireAgents } from "./drone-fire-agents";
 import { isUnsavedTrigger, manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
 import { TriggerEditor } from "./drone-trigger-editor";
@@ -84,8 +85,8 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
         try {
             const result = await m.actOnTrigger(trigger.id, action);
             if (!result.ok) setActError(result.error || t("drone.when.actFailed"));
-        } catch {
-            setActError(t("drone.when.actFailed"));
+        } catch (e) {
+            setActError(refusalText(e));
         } finally {
             setBusyId("");
         }

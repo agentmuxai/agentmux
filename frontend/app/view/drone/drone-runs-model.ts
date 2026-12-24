@@ -30,6 +30,12 @@ export interface RunsFilters {
     result: string;
 }
 
+/** A refusal says why. A request that got no answer (an "EC-" code) keeps the plain line. */
+export function refusalText(error: unknown): string {
+    const why = error instanceof Error ? error.message : "";
+    return why && !why.startsWith("EC-") ? why : t("drone.when.actFailed");
+}
+
 export class DroneRunsModel {
     readonly nextRuns: Accessor<NextRunEntry[]>;
     readonly runs: Accessor<RunRow[]>;
@@ -408,8 +414,8 @@ export class DroneRunsModel {
         try {
             const res = await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
             if (!res.ok) failure = res.error || t("drone.when.actFailed");
-        } catch {
-            failure = t("drone.when.actFailed");
+        } catch (e) {
+            failure = refusalText(e);
         }
         this.setBusyKey("");
         await this.refresh();
@@ -422,8 +428,8 @@ export class DroneRunsModel {
         try {
             const res = await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
             if (!res.ok) failure = res.error || t("drone.when.actFailed");
-        } catch {
-            failure = t("drone.when.actFailed");
+        } catch (e) {
+            failure = refusalText(e);
         }
         this.setBusyKey("");
         await this.refresh();

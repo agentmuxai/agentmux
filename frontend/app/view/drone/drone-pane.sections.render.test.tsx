@@ -277,6 +277,14 @@ describe("the Drone pane's sections", () => {
         expect(cloudRow.textContent).toContain("Cloud");
     });
 
+    it("says why a Run now from the next-run strip was refused", async () => {
+        rpc.act.mockRejectedValue(new Error("this trigger's maker may not run it"));
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(screen.getByText("Weekday build")).toBeInTheDocument());
+        fireEvent.click(screen.getAllByRole("button", { name: /Run now/ })[0]);
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("maker may not run it"));
+    });
+
     it("opens a run's drone from its detail, in this pane's Drones section", async () => {
         rpc.runsList.mockResolvedValue(
             runsResult([runRow({ id: "r-drone", drone_id: "d-graph", drone_name: "Say hello", drone_run_id: "drun-1", has_steps: true })], [])

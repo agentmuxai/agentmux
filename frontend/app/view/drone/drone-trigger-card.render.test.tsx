@@ -226,6 +226,24 @@ describe("the When-to-run card", () => {
         expect(tileNamed(container, "Nightly").textContent).toContain("Resume");
     });
 
+    it("says why a Resume was refused", async () => {
+        jobsAct.mockRejectedValue(new Error("this drone runs an agent step, which its maker may not turn on"));
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() => expect(container.textContent).toContain("which its maker may not turn on"));
+        expect(container.textContent).not.toContain("Try again");
+    });
+
+    it("keeps the plain line when the request itself failed", async () => {
+        jobsAct.mockRejectedValue(new Error("EC-TIME: timeout waiting for response"));
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() => expect(container.textContent).toContain("Try again"));
+        expect(container.textContent).not.toContain("EC-TIME");
+    });
+
     it("deletes a trigger from the draft", async () => {
         const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
         const del = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")!;
