@@ -490,8 +490,10 @@ async function computeContainedPosition(
     let height: number | undefined;
     // Above the anchor it is held by its bottom edge, at the height its room leaves it.
     if (computed.placement.startsWith("top")) {
+        maxHeight = Math.min(maxHeight, Math.floor(boundary.height));
         height = Math.min(judged, maxHeight);
-        y += judged - height;
+        // A window or pane made shorter can leave the anchor under its bottom edge: the menu stays inside all the same.
+        y = Math.min(y + judged - height, boundary.bottom - height);
     }
     if (computed.placement.startsWith("bottom") && menu.height > 0 && !fitsBelowAnchor(boundary, anchorRect, menu, gutter)) {
         const fit = slideUpInside(boundary, anchorRect, menu, gutter);

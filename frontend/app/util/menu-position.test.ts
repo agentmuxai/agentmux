@@ -549,7 +549,7 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
 
     it("keeps a panel above its row inside a window that has become shorter than where the row is", async () => {
         // The window is now 420 tall and its pane with it; the row the panel belongs to is still at 548.
-        Object.defineProperty(window, "innerHeight", { value: 420, configurable: true });
+        window.innerHeight = 420;
         Object.defineProperty(document.documentElement, "clientHeight", { value: 420, configurable: true });
         const short = elementWithRect(makeRect(600, 0, 400, 420));
         for (const height of [154, 600]) {
