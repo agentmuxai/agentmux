@@ -506,6 +506,47 @@ fn a_copy_that_never_ran_goes_when_what_it_was_copied_from_is_in_the_running_ver
     assert_eq!(removable(&p), ["0.59.30", "0.59.31"]);
 }
 
+/// A database file of `v` written after everything set up so far.
+fn written_later(l: &Layout, v: &str, file: &str, bytes: &[u8]) {
+    let path = l.versions_root.join(v).join("data").join("db").join(file);
+    std::fs::write(&path, bytes).unwrap();
+    let later = SystemTime::now() + Duration::from_secs(60);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+}
+
+/// 76, update to 87, back to 76 and work, start 87 again (installed, so nothing is copied), update to 89: what was done on
+/// 76 after 87 copied it is in no other folder.
+#[test]
+fn work_done_on_a_version_after_it_was_copied_keeps_its_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.89");
+    with_data(&l, "0.59.75", None);
+    with_data(&l, "0.59.76", Some("0.59.75"));
+    with_data(&l, "0.59.87", Some("0.59.76"));
+    written_later(&l, "0.59.76", "objects.db-wal", b"work");
+    // A read-only look at a database can leave an empty -wal behind: that is not a write.
+    written_later(&l, "0.59.75", "objects.db-wal", b"");
+    with_data(&l, "0.59.89", Some("0.59.87"));
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.76"), Some(Keep::NotCarried));
+    assert_eq!(kept_as(&p, "0.59.87"), Some(Keep::Rollback));
+    assert_eq!(removable(&p), ["0.59.75"]);
+}
+
+/// A damaged folder that has only some of its databases still has databases.
+#[test]
+fn any_database_file_counts_as_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", Some("0.59.34"));
+    let db = version(&l, "0.59.33").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("filestore.db"), "panes").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.33"), Some(Keep::NotCarried));
+}
+
 /// With no record in the running version, no older databases are shown to be in it: the old folders may hold the only copy.
 #[test]
 fn a_running_version_with_no_record_removes_no_databases() {

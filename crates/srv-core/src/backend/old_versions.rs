@@ -16,7 +16,8 @@
 //! - no running process names it: not in its command line, its working folder, its program path or
 //!   its environment (every agent's shell carries `AGENTMUX_DATA_DIR`), and the pid its `srv.lock`
 //!   records is not a live AgentMux process;
-//! - its databases, if it has any, are shown to be in the running version ([`carried_chain`]);
+//! - its databases, if it has any, are shown to be in the running version: copied forward to it, and not written since
+//!   ([`carried_chain`]);
 //! - nothing in it was written for `idle` (a day by default);
 //! - the machine's processes could be read at all. A scan that fails keeps everything: a guard that
 //!   cannot see must not approve.
@@ -400,23 +401,59 @@ fn scan_dir(parent: &Path, kind: Kind, layout: &Layout, kept: &mut Vec<(PathBuf,
 
 type Version = (u64, u64, u64);
 
-/// The versions whose data the running one holds: the `carried-from` records followed back from it. `None` when the running
-/// version has no record of where its data came from. The chain ends where the data began, or at a folder that is gone or
-/// has no record; what is older than that and not in the chain is not shown to be in the running version.
+/// The newest write to the databases in `db_dir`: its `.db` files, and `-wal` files that hold anything (a read-only open can
+/// leave an empty one). `Ok(None)` when it has none; an error when that cannot be told.
+fn databases_written(db_dir: &Path) -> std::io::Result<Option<SystemTime>> {
+    let entries = match std::fs::read_dir(db_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let wal = name.ends_with(".db-wal");
+        if !wal && !name.ends_with(".db") {
+            continue;
+        }
+        // Asked of the file, not the folder listing, which Windows can leave behind for a file still open.
+        let meta = std::fs::metadata(&path)?;
+        if wal && meta.len() == 0 {
+            continue;
+        }
+        newest = newest.max(Some(meta.modified()?));
+    }
+    Ok(newest)
+}
+
+/// Whether the databases in `source` still hold only what the copy in `copy` took: none was written after the copy was
+/// recorded. No when either time cannot be read.
+fn unwritten_since_copied(source: &Path, copy: &Path) -> bool {
+    let record = copy.join(crate::migrations::carry_forward::CARRIED_FROM_FILE);
+    let Ok(copied) = std::fs::metadata(record).and_then(|m| m.modified()) else { return false };
+    databases_written(source).is_ok_and(|written| written.is_none_or(|at| at <= copied))
+}
+
+/// The versions whose data the running one holds: the `carried-from` records followed back from it, without those written
+/// to after they were copied. `None` when the running version has no record of where its data came from. The chain ends
+/// where the data began, or at a folder that is gone or has no record; what is older than that and not in the chain is not
+/// shown to be in the running version.
 pub fn carried_chain(layout: &Layout) -> Option<HashSet<Version>> {
     use crate::migrations::carry_forward::carried_from;
     let db_of = |name: &str| layout.versions_root.join(name).join("data").join("db");
     let mut at = parse_version(&layout.running)?;
-    let mut record = carried_from(&db_of(&layout.running))?;
+    let mut newer = layout.running.clone();
+    let mut older = carried_from(&db_of(&newer))?;
     let mut chain = HashSet::new();
     // Each link goes to a strictly older version, so the walk ends.
-    while let Some(from) = parse_version(&record).filter(|v| *v < at) {
-        chain.insert(from);
-        at = from;
-        match carried_from(&db_of(&record)) {
-            Some(next) => record = next,
-            None => break,
+    while let Some(key) = parse_version(&older).filter(|v| *v < at) {
+        if unwritten_since_copied(&db_of(&older), &db_of(&newer)) {
+            chain.insert(key);
         }
+        at = key;
+        let Some(next) = carried_from(&db_of(&older)) else { break };
+        newer = std::mem::replace(&mut older, next);
     }
     Some(chain)
 }
@@ -426,10 +463,11 @@ pub fn carried_chain(layout: &Layout) -> Option<HashSet<Version>> {
 fn data_is_carried(dir: &Path, key: Version, unused: bool, chain: &HashSet<Version>) -> bool {
     let db = dir.join("data").join("db");
     let copied_from_carried = || {
-        let from = crate::migrations::carry_forward::carried_from(&db).and_then(|from| parse_version(&from));
-        from.is_some_and(|from| chain.contains(&from))
+        let Some(from) = crate::migrations::carry_forward::carried_from(&db) else { return false };
+        let source = dir.with_file_name(&from).join("data").join("db");
+        parse_version(&from).is_some_and(|key| chain.contains(&key)) && unwritten_since_copied(&source, &db)
     };
-    !db.join("objects.db").is_file() || chain.contains(&key) || (unused && copied_from_carried())
+    matches!(databases_written(&db), Ok(None)) || chain.contains(&key) || (unused && copied_from_carried())
 }
 
 /// The running version, and what its data says about where it came from.
