@@ -379,3 +379,52 @@ fn a_message_still_being_sent_is_not_agent_not_found_when_nothing_else_took_it()
     assert_eq!((answer["held"].as_bool(), answer["held_reason"].as_str(), answer["request_id"].as_str()), (Some(true), Some("peer_offline"), Some(msg)));
     assert!(still_being_sent(None, &req, &resp).is_none(), "a message the outbox is not sending");
 }
+
+/// A peer that answered its last poll, at `addr` ("127.0.0.1:port").
+fn polled_just_now(hostname: &str, addr: &str) -> LanInstance {
+    let (address, port) = addr.rsplit_once(':').unwrap();
+    let now = agentmux_common::time::now_secs_u64();
+    LanInstance { address: address.into(), port: port.parse().unwrap(), auth_key: "k".into(), last_seen: now, ..peer(hostname, now) }
+}
+
+/// An address nothing listens on: a computer that was just shut down.
+fn nothing_there() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+}
+
+/// A peer that is up and says it has no such agent.
+async fn peer_without_the_agent() -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_send_that_cannot_reach_a_machine_that_just_answered_its_poll_is_held() {
+    let state = test_state();
+    listed("Pfirstminute", "justoff");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("justoff", &nothing_there())]);
+    let (req, _) = request("Pfirstminute", "req-first-minute");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!((answer["held"].clone(), answer["held_reason"].as_str()), (serde_json::json!(true), Some("peer_offline")), "{answer}");
+    assert_eq!(state.mstore.jekt_held_for_target("peer:pfirstminute", 10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_machine_that_is_up_and_no_longer_has_the_agent_holds_nothing() {
+    let state = test_state();
+    listed("Pgoneagent", "stillon");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("stillon", &peer_without_the_agent().await)]);
+    let (req, _) = request("Pgoneagent", "req-gone-agent");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_ne!(answer["held"], serde_json::json!(true), "{answer}");
+    assert!(state.mstore.jekt_held_for_target("peer:pgoneagent", 10).unwrap().is_empty());
+}
