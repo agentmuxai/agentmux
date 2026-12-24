@@ -184,7 +184,11 @@ pub(crate) fn running_agent_ids(state: &AppState) -> std::collections::HashSet<S
 /// Why this agent is not stopped even when idle: it holds a claimed Kanban task, has a message held
 /// for it, or holds the build slot. `None`: nothing keeps it.
 pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
-    exempt_agent(state, &live.agent_id, &live.uid)
+    exempt_agent(state, &live.agent_id, &live.uid).or_else(|| {
+        use crate::backend::background_set;
+        let now = agentmux_common::time::now_ms_u64();
+        background_set::waits_on(&background_set::for_block(&live.block_id, now), now).then_some("has background work running")
+    })
 }
 
 /// [`exempt`] for the agent `uid`, whose slug (else its id) is `agent_id`: what a Kanban claim and
@@ -203,6 +207,10 @@ pub(crate) fn exempt_agent(state: &AppState, agent_id: &str, uid: &str) -> Optio
     }
     if build_slot_holder().is_some_and(|holder| holder.eq_ignore_ascii_case(agent_id)) {
         return Some("holds the build slot");
+    }
+    let now_secs = agentmux_common::time::now_ms_u64() / 1000;
+    if agentmux_common::build_slot::lock_dir().is_some_and(|root| agentmux_common::build_slot::is_waiting(&root, agent_id, now_secs)) {
+        return Some("waits for the build slot");
     }
     None
 }

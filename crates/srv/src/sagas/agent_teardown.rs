@@ -233,7 +233,15 @@ pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_backgro
 /// [`stop`] as AgentMux decides it by itself (`why`): a restart does not resume the agent either,
 /// but nobody chose to have it off, so a message may start it again.
 pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Result<TeardownReport, String> {
-    let report = end_run(state, block_id, true, None).await?;
+    let tracker = blockcontroller::get_controller(block_id).and_then(|c| c.turn_tracker());
+    if let Some(tracker) = &tracker {
+        tracker.note_agentmux_stop(true);
+    }
+    let report = end_run(state, block_id, true, None).await.inspect_err(|_| {
+        if let Some(tracker) = &tracker {
+            tracker.note_agentmux_stop(false);
+        }
+    })?;
     crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state.mstore, block_id, why);
     Ok(report)
 }

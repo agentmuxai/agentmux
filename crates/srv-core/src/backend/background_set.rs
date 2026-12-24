@@ -105,6 +105,17 @@ pub fn set_of(now_ms: u64, tasks: &[BackgroundTask], members: &[TrackedProcess])
     items
 }
 
+/// How long a declared background command keeps an agent with no view from the idle stop, counted from its start: past the
+/// CLI's own longest background command (two hours) with a long wait for the build slot on top, and no longer, so that one
+/// which never ends does not keep its agent for ever.
+pub const WAITED_ON_FOR_MS: u64 = 4 * 60 * 60 * 1000;
+
+/// Whether the agent is still waiting on a command it put in the background. A process tree a call merely left behind (a
+/// dev server) is not one.
+pub fn waits_on(items: &[Item], now_ms: u64) -> bool {
+    items.iter().any(|i| i.kind == Kind::Shell && now_ms.saturating_sub(i.started_at_ms) < WAITED_ON_FOR_MS)
+}
+
 /// What the agent in pane `block_id` has running in the background now: its declared background shells and the process
 /// trees its calls left behind, past the grace period and not a daemon on the denylist. Empty when none, or when the
 /// tracker or the store is not up. Blocking: reads the tracker and the store.

@@ -133,3 +133,12 @@ fn a_container_shell_counts_for_as_long_as_the_container_check_says_it_runs() {
     let young = task(None, NOW as i64 - 1000, BackgroundTaskStatus::Running);
     assert_eq!(with_container_shells(set_of(NOW, &[young.clone()], &[]), &[young], &["t".to_string()]).len(), 1);
 }
+
+#[test]
+fn an_agent_waits_on_its_declared_command_but_not_for_ever() {
+    let item = |kind, started_at_ms| Item { kind, label: "cargo test".into(), started_at_ms };
+    assert!(waits_on(&[item(Kind::Shell, NOW - 61 * 60 * 1000)], NOW), "still running after the idle window");
+    assert!(!waits_on(&[item(Kind::Shell, NOW - WAITED_ON_FOR_MS)], NOW), "a command that never ends");
+    assert!(!waits_on(&[item(Kind::Process, NOW - 60_000)], NOW), "a tree a call left behind is not waited on");
+    assert!(!waits_on(&[], NOW));
+}
