@@ -12,13 +12,15 @@ const [packs, setPacks] = createSignal<PackRow[]>([]);
 const [waiting, setWaiting] = createSignal<PackAsk[]>([]);
 const [loadError, setLoadError] = createSignal<string | null>(null);
 const [loaded, setLoaded] = createSignal(false);
+const [notice, setNotice] = createSignal<string | null>(null);
 let following = false;
 
-export { loaded as packsLoaded, loadError as packsLoadError, packs, waiting as packsWaiting };
+export { loaded as packsLoaded, loadError as packsLoadError, notice as packsNotice, packs, waiting as packsWaiting };
 
 export function setPackList(list: PackList): void {
     setPacks(list.packs ?? []);
     setWaiting(list.waiting ?? []);
+    setNotice(list.notice ?? null);
     setLoadError(null);
     setLoaded(true);
 }
@@ -54,4 +56,5 @@ export function resetPacksForTests(): void {
     setWaiting([]);
     setLoadError(null);
     setLoaded(false);
+    setNotice(null);
 }

@@ -114,6 +114,12 @@ describe("AgentMux Packs", () => {
         expect(button("Install from a folder…")).toBeInTheDocument();
     });
 
+    it("says what srv says when a pack change was left unfinished", async () => {
+        srv({ notice: "A change to Acme Desk was cut short and couldn't be finished." });
+        show();
+        expect(await screen.findByText(/couldn't be finished/)).toBeTruthy();
+    });
+
     it("installs from a folder with the person's answer", async () => {
         srv({}, ask({ change: "install", fromVersion: null }));
         showOpenFolderDialog.mockResolvedValue("C:/packs/acme-desk");

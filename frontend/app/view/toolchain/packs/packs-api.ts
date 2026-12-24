@@ -67,6 +67,8 @@ export interface PackAsk extends PackFacts {
 export interface PackList {
     packs: PackRow[];
     waiting: PackAsk[];
+    /** What to tell the person when an interrupted pack change couldn't be finished. */
+    notice: string | null;
 }
 
 function call<T>(command: string, data: object): Promise<T> {

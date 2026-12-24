@@ -6,7 +6,7 @@
 
 import { createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 
-import { Button, Card, CardGrid, EmptyState, SectionHeader } from "@/app/element/ui";
+import { Button, Card, CardGrid, EmptyState, Notice, SectionHeader } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { getApi } from "@/store/global";
@@ -15,7 +15,7 @@ import { PackQuestions } from "./PackAskPanel";
 import { PackDetail } from "./PackDetail";
 import { PackRemovePanel } from "./PackRemovePanel";
 import { packsApi, type PackAsk, type PackRow } from "./packs-api";
-import { addPackAsk, packs, packsLoaded, packsLoadError, packsWaiting, refreshPacks } from "./packs-store";
+import { addPackAsk, packs, packsLoaded, packsLoadError, packsNotice, packsWaiting, refreshPacks } from "./packs-store";
 import "./packs.scss";
 
 interface PacksSectionProps {
@@ -94,7 +94,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
     };
 
     return (
-        <Show when={props.filter() === "" || shown().length > 0 || packsWaiting().length > 0}>
+        <Show when={props.filter() === "" || shown().length > 0 || packsWaiting().length > 0 || packsNotice()}>
             <section class="toolchain-section toolchain-packs">
                 <div class="toolchain-packs-head">
                     <SectionHeader variant="group" level={4} title={t("toolchain.group.packs")} />
@@ -114,6 +114,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
                         </p>
                     )}
                 </Show>
+                <Show when={packsNotice()}>{(said) => <Notice tone="warning">{said()}</Notice>}</Show>
                 <Show when={inApp}>
                     <PackQuestions />
                 </Show>
