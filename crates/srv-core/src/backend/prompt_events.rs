@@ -63,7 +63,7 @@ pub struct NoticeView {
     /// agent at its memory limit (`server::agent_memory_limit`), `exchangelimit` two agents stopped from messaging each other with nobody
     /// on this machine to tell (`server::jekt_exchange`): a line with no countdown and no buttons, kept until the person
     /// dismisses it, or srv takes it down (the credential works again).
-    #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit""#)]
+    #[ts(type = r#""spawn" | "ssh" | "google" | "google_send" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit""#)]
     pub kind: &'static str,
     pub block_id: String,
     pub agent: String,

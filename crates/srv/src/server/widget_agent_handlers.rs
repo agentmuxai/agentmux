@@ -51,16 +51,20 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
-/// Who the prompt says is asking: the agent whose signature verified, or,
-/// without one, a plain "not a verified agent" (never a name the caller chose).
+/// Who the prompt says is asking: the agent the request proves, by its token (a container agent, which sends no
+/// signature) or by its signature, or, without either, a plain "not a verified agent" (never a name the caller chose).
 /// Its pane comes with it, the one the waiting tone plays for.
-fn asking_agent(state: &AppState, auth: Option<&agentmux_common::api_types::UiAutomationAuth>) -> (String, Option<String>) {
+fn asking_agent(
+    state: &AppState,
+    caller: Option<&crate::server::caller::Caller>,
+    auth: Option<&agentmux_common::api_types::UiAutomationAuth>,
+) -> (String, Option<String>) {
     const UNVERIFIED: &str = "Something on this computer (not a verified agent)";
     match auth {
-        Some(a) => match super::ui_handlers::verified_block_id(state, None, a) {
+        Some(a) => match super::ui_handlers::verified_block_id(state, caller, a) {
             Ok(pane) => (a.agent_id.chars().take(64).collect(), Some(pane)),
             Err(e) => {
-                tracing::warn!(claimed = %a.agent_id, error = %e, "a widget install's signed identity didn't verify");
+                tracing::warn!(claimed = %a.agent_id, error = %e, "a widget install's claimed identity didn't verify");
                 (UNVERIFIED.to_string(), None)
             }
         },
@@ -94,6 +98,21 @@ pub(crate) fn remember_target(request_id: &str, target: InstallTarget) {
 
 pub(crate) fn take_target(request_id: &str) -> Option<InstallTarget> {
     targets().remove(request_id)
+}
+
+/// The person said no to version `hash` of `id`: the requests filed to install it end, so none installs it afterwards.
+pub(crate) fn refuse_installs(state: &AppState, id: &str, hash: &str) {
+    let refused: Vec<String> = {
+        let mut t = targets();
+        let ids: Vec<String> = t.iter().filter(|(_, v)| v.id == id && v.hash == hash).map(|(k, _)| k.clone()).collect();
+        ids.iter().for_each(|k| {
+            t.remove(k);
+        });
+        ids
+    };
+    for request_id in refused {
+        crate::sagas::sensitive_window::refused_by_person(state, &request_id);
+    }
 }
 
 /// The facts a widget install request shows the person: every permission, who signed it, and
@@ -133,9 +152,10 @@ pub(super) struct InstallBody {
     path: String,
     #[serde(default)]
     replace: bool,
-    /// The asking agent's signed identity, which names it in the prompt.
-    /// Anything holding the auth key can call this route, so a name in the
-    /// body proves nothing; a signature only that agent can make does.
+    /// The asking agent's identity, which names it in the prompt. Anything
+    /// holding the auth key can call this route, so a name in the body proves
+    /// nothing by itself: the request's agent token, or a signature only that
+    /// agent can make, does.
     #[serde(default)]
     auth: Option<agentmux_common::api_types::UiAutomationAuth>,
     /// How long to wait for the user's answer.
@@ -164,9 +184,12 @@ async fn copy_package_in(
         }
     }
     let source = std::path::PathBuf::from(&path);
-    let installed = tokio::task::spawn_blocking(move || match workspace {
-        Some(root) => packages::install_within(&widgets_dir, &source, replace, &root),
-        None => packages::install(&widgets_dir, &source, replace),
+    // An installed widget is never written over here: a new version of it waits for the person.
+    let installed = tokio::task::spawn_blocking(move || {
+        packages::pending::offer(&widgets_dir, replace, |into| match &workspace {
+            Some(root) => packages::install_within(into, &source, true, root),
+            None => packages::install(into, &source, true),
+        })
     })
     .await;
     match installed {
@@ -218,6 +241,11 @@ async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &Wi
 async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, pkg: &WidgetPackageInfo, wait_secs: Option<u64>) -> Response {
     let id = &pkg.id;
     let (views, signature) = (views_of(pkg), pkg.signature.clone());
+    let declined = if packages::service().is_some_and(|s| s.waiting(id).is_some()) {
+        "the user didn't approve it; the version already installed stays"
+    } else {
+        "the user didn't approve it; it stays in Settings → Widgets until they approve or remove it"
+    };
     let answer = requests::requests().ask(WidgetInstallRequest::of(pkg, agent, pane.unwrap_or("")));
     publish_requests(state);
     // The asking agent's pane (or, unverified, no pane) waits on the user
@@ -237,7 +265,7 @@ async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, 
             "status": "declined",
             "id": id,
             "signature": signature,
-            "message": "the user didn't approve it; it stays in Settings → Widgets until they approve or remove it",
+            "message": declined,
         }))
         .into_response(),
         Err(_) => Json(json!({
@@ -256,18 +284,32 @@ async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, 
 /// runs out, with the request left for them to answer later in Settings → Widgets).
 pub(super) async fn handle_widgets_install(
     State(state): State<AppState>,
+    caller: Option<axum::Extension<crate::server::caller::Caller>>,
     grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
     Json(body): Json<InstallBody>,
 ) -> Response {
     let Some(svc) = packages::service() else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "widget packages aren't available on this AgentMux");
     };
+    let gone = svc.gone();
     let id = match copy_package_in(&state, svc.widgets_dir.clone(), grant, body.path, body.replace).await {
         Ok(id) => id,
         Err(response) => return response,
     };
+    if let Err(e) = super::widget_handlers::start_clean(&state, svc, &gone, &id).await {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
     let packages = packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
-    let Some(pkg) = packages.into_iter().find(|p| p.id == id) else {
+    let listed = packages.into_iter().find(|p| p.id == id);
+    // A widget the person turned off stays as they left it: nothing waits for it and they are not asked.
+    if svc.turned_off(&id) {
+        svc.drop_waiting(&id);
+        let (views, signature) = listed.map(|p| (views_of(&p), Some(p.signature))).unwrap_or_default();
+        return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
+            .into_response();
+    }
+    // A new version of an installed widget waits beside it, while the list still shows the installed one.
+    let Some(pkg) = svc.waiting(&id).or(listed) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, format!("{id} was copied in but isn't listed"));
     };
     // Who signed it, so the agent can tell the user what the prompt says
@@ -275,14 +317,13 @@ pub(super) async fn handle_widgets_install(
     let (views, signature) = (views_of(&pkg), pkg.signature.clone());
     match pkg.state {
         WidgetState::Approved => return Json(json!({ "status": "installed", "id": id, "views": views, "signature": signature })).into_response(),
-        WidgetState::Invalid => return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into())),
-        WidgetState::Disabled => {
-            return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
-                .into_response()
+        WidgetState::Invalid => {
+            svc.drop_waiting(&id);
+            return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into()));
         }
         _ => {}
     }
-    let (agent, pane) = asking_agent(&state, body.auth.as_ref());
+    let (agent, pane) = asking_agent(&state, caller.as_deref(), body.auth.as_ref());
     if let Some(uid) = pane.as_ref().and_then(|_| crate::backend::reactive::get_global_handler().get_agent(&agent)).and_then(|r| r.uid) {
         return file_install_request(&state, &uid, &agent, &pkg).await;
     }
@@ -309,6 +350,23 @@ mod tests {
             b = b.header(*k, *v);
         }
         b.body(Body::from(body.to_string())).unwrap()
+    }
+
+    // A container agent sends its name and no signature: its token is the proof, so the request names it.
+    #[tokio::test]
+    async fn a_container_agent_is_named_by_its_token_without_a_signature() {
+        let state = crate::server::tests::test_state();
+        let uid = uuid::Uuid::new_v4().to_string();
+        let slug = format!("boxed-{}", uuid::Uuid::new_v4().simple());
+        let mut def = crate::backend::storage::agents::test_agent_def(&uid, &slug, "claude", "agent", 1, "");
+        def.slug = slug.clone();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let block = uuid::Uuid::new_v4().to_string();
+        state.reactive_handler.register_agent_full(&slug, &block, None, 1, Some(&slug), Some(&uid), "test.widgets").unwrap();
+        let auth = agentmux_common::api_types::UiAutomationAuth { agent_id: slug.clone(), ts_secs: 0, sig: String::new() };
+        let caller = crate::server::caller::Caller::Agent { uid };
+        assert_eq!(asking_agent(&state, Some(&caller), Some(&auth)), (slug, Some(block)));
+        assert_eq!(asking_agent(&state, None, Some(&auth)).1, None, "without the token, an unsigned name proves nothing");
     }
 
     // §10: an agent's install waits for the user; its auth key can't answer
@@ -353,7 +411,7 @@ mod tests {
         assert_eq!(req.agent, "Something on this computer (not a verified agent)");
         assert_eq!(req.permissions, ["storage".to_string()]);
         // Only the host can answer for the user.
-        let decision = json!({ "id": "acme.agentmade", "hash": req.hash, "decision": "approve" });
+        let decision = json!({ "id": "acme.agentmade", "hash": req.hash, "decision": "approve", "kind": req.kind, "permissions": req.permissions });
         let (s, _) = send(&app, post("/api/v1/host/widget_approval", &[], decision.clone())).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
         assert!(!install.is_finished(), "still waiting");

@@ -6,6 +6,7 @@
 
 import { Button, ConfirmPanel } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { hostHas } from "@/util/host-caps";
 import { fireAndForget } from "@/util/util";
 import { createSignal, For, Show, type JSX } from "solid-js";
 import type { ChosenImport } from "@/app/window/workspaces";
@@ -118,6 +119,9 @@ function ImportPanel(props: { chosen: ChosenImport; current: string; onClose: ()
     );
 }
 
+/** What stands in a button's place where the host has no file dialog (AgentMux Web). */
+const needsDesktop = () => <span class="setting-devices-muted">{t("settings.window.workspaceTransfer.needsDesktop")}</span>;
+
 /** The two rows, and the import's confirm panel under them once a file is chosen. */
 export function WorkspaceTransferRows(): JSX.Element {
     const [chosen, setChosen] = createSignal<{ chosen: ChosenImport; current: string } | null>(null);
@@ -141,16 +145,22 @@ export function WorkspaceTransferRows(): JSX.Element {
                 id={WORKSPACE_TRANSFER_SETTINGS.exportWorkspace.id}
                 label={WORKSPACE_TRANSFER_SETTINGS.exportWorkspace.label}
                 description={WORKSPACE_TRANSFER_SETTINGS.exportWorkspace.description}
-                control={<Button onClick={exportIt}>{t("settings.window.workspaceExport.button")}</Button>}
+                control={
+                    <Show when={hostHas("nativeDialogs")} fallback={needsDesktop()}>
+                        <Button onClick={exportIt}>{t("settings.window.workspaceExport.button")}</Button>
+                    </Show>
+                }
             />
             <SettingRow
                 id={WORKSPACE_TRANSFER_SETTINGS.importWorkspace.id}
                 label={WORKSPACE_TRANSFER_SETTINGS.importWorkspace.label}
                 description={WORKSPACE_TRANSFER_SETTINGS.importWorkspace.description}
                 control={
-                    <Button onClick={importIt} disabled={choosing()}>
-                        {t("settings.window.workspaceImport.button")}
-                    </Button>
+                    <Show when={hostHas("nativeDialogs")} fallback={needsDesktop()}>
+                        <Button onClick={importIt} disabled={choosing()}>
+                            {t("settings.window.workspaceImport.button")}
+                        </Button>
+                    </Show>
                 }
             />
             {/* keyed: a new pick builds a new panel, so one file's "run commands" tick never carries to the next */}

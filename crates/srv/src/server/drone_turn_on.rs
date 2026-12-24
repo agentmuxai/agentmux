@@ -3,16 +3,17 @@
 //
 //! What a Drone job must pass before it is turned on (docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §5 and §6.3).
 //!
-//! 1. The Rule of Two check (`drone::rule_of_two`) on the graph it runs, and on every drone it calls, against the fields
-//!    its trigger carries: a refusal, for anyone.
-//! 2. The turn-on prompt: when the operator turns on a drone with a node that changes things outside AgentMux, uses a
-//!    credential, or runs an agent on text from outside, the first answer is a question, not a job. It says when the
-//!    drone starts, each such node and each credential, and the operator turns it on by answering yes
-//!    (`confirm_turn_on`). An agent has no prompt to answer here: its turn-on goes through the sensitive-operation route
-//!    (a later change), so for now it is checked by the rule only.
+//! The check is the Rule of Two (`drone::rule_of_two`) on the graph the job runs, and on every drone it calls, against
+//! the fields its trigger carries: a refusal, for anyone.
 //!
-//! A job made, edited or resumed while enabled goes through here; a paused job and a job that runs anything but a drone
-//! do not. Saving a drone's graph is checked against the jobs that are on and reach it (`graph_allowed`).
+//! Turning a trigger on in the Drone pane asks no further question: doing it is the person's yes. `allowed` can still
+//! answer a turn-on with a question first (`Stop::Confirm`: when the drone starts, each node that changes things outside
+//! AgentMux and each credential, answered with `confirm_turn_on`), but only through `jobs.save` and the host's jobs
+//! route, and no window calls either today.
+//!
+//! A job made, edited or resumed while enabled goes through `allowed`; a paused job and a job that runs anything but a
+//! drone do not. Saving a drone's graph, or its triggers from the pane, is checked against the triggers that are on and
+//! reach it (`graph_allowed`).
 
 use axum::http::StatusCode;
 use axum::response::Json;

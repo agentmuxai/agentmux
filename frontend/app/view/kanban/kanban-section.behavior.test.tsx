@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
     log: [] as string[],
     board: null as any,
     listFails: false,
+    unlisted: [] as any[],
     episodes: [] as any[],
     defs: [] as any[],
     settings: {} as Record<string, unknown>,
@@ -27,7 +28,6 @@ const h = vi.hoisted(() => ({
     resize: null as null | ((width: number) => void),
     boards: 0,
     needs: null as number | null,
-    fetched: {} as Record<string, any>,
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -37,13 +37,13 @@ vi.mock("@/app/store/rpc-api", () => ({
             if (h.listFails) throw new Error("srv is down");
             return h.board;
         },
+        KanbanStageCountsCommand: async () => ({ board: "main", now: 0, stages: [] }),
         KanbanTaskCommand: async (_c: unknown, req: { id: string }) => {
             h.log.push(`rpc KanbanTask ${req.id}`);
-            const t = h.fetched[req.id];
-            if (!t) throw new Error("no such task");
-            return { task: t, events: [] };
+            const task = h.unlisted.find((t) => t.id === req.id || String(t.card.num) === req.id);
+            if (!task) throw new Error("no such task");
+            return { task, events: [] };
         },
-        KanbanStageCountsCommand: async () => ({ board: "main", now: 0, stages: [] }),
         KanbanActCommand: async (_c: unknown, req: unknown) => {
             h.log.push(`rpc KanbanAct ${JSON.stringify(req)}`);
             return {};
@@ -116,7 +116,6 @@ vi.mock("./kanban-drawer", () => ({
                 <pre>{JSON.stringify({ task: p.task.id, agents: p.agents.length, now: typeof p.now })}</pre>
                 <button class="stub-drawer-close" onClick={() => p.onClose()} />
                 <button class="stub-drawer-task" onClick={() => p.onOpenTask("w2")} />
-                <button class="stub-drawer-task-old" onClick={() => p.onOpenTask("w99")} />
                 <button class="stub-drawer-agent" onClick={() => p.onOpenAgent("blk-from-drawer")} />
             </div>
         );
@@ -188,11 +187,11 @@ beforeEach(() => {
     (globalThis as any).ResizeObserver = FakeResizeObserver;
     h.log.length = 0;
     h.listFails = false;
+    h.unlisted = [];
     h.drops.length = 0;
     h.resize = null;
     h.boards = 0;
     h.needs = null;
-    h.fetched = {};
     h.settings = {};
     h.episodes = [];
     h.board = {
@@ -466,27 +465,27 @@ describe("opening a task and an agent", () => {
         await expect(out()).toMatchFileSnapshot(snap("open-request"));
     });
 
-    it("opens a task that is not listed (an older finished task) by fetching it", async () => {
-        h.fetched.w99 = task(99, "done", { updated_at: 99 });
-        const view = await mount();
-        fireEvent.click(q(view.container, ".stub-board-open"));
-        fireEvent.click(q(view.container, ".stub-drawer-task-old"));
-        await settle();
-        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w99"');
-        expect(view.container.querySelector('[role="alert"]')).toBeNull();
-    });
-
-    it("says so when a link names a task that is not there, and clears the request", async () => {
+    it("reads a finished task no list holds, for a request and from another task's drawer", async () => {
+        h.unlisted = [task(50, "done")];
         const [request, setRequest] = createSignal<string | null>(null);
         const onOpenHandled = vi.fn(() => setRequest(null));
         const view = render(() => <KanbanSection visible openRequest={request()} onOpenHandled={onOpenHandled} />);
         await settle();
-        setRequest("w404");
+        setRequest("50");
         await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w50"');
+        expect(onOpenHandled).toHaveBeenCalledTimes(1);
+        // The drawer's "Starts after" opens by id: listed, then unlisted.
+        fireEvent.click(q(view.container, ".stub-drawer-task"));
+        await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w2"');
+        // One that is nowhere is said, and the request doesn't stay pending.
+        fireEvent.click(q(view.container, ".stub-drawer-close"));
+        setRequest("w77");
+        await settle();
+        expect(onOpenHandled).toHaveBeenCalledTimes(2);
         expect(view.container.querySelector(".stub-drawer")).toBeNull();
-        expect(view.container.querySelector('[role="alert"]')?.textContent).toContain("no such task");
-        expect(onOpenHandled).toHaveBeenCalled();
-        expect(request()).toBeNull();
+        expect(view.container.textContent).toContain("no such task");
     });
 
     it("opens a card's drawer, and an agent through the pane's handler or by revealing it", async () => {

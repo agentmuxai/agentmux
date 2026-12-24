@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectOperatorProof, proveOperatorConnection, resetOperatorProofForTests } from "./operator-proof";
+import { MessageTooLargeError } from "./message-too-large";
 import { WSControl, addWSReconnectHandler, addWSSubscriptionHandler } from "./ws";
 
 class FakeSocket {
@@ -477,5 +478,21 @@ describe("WSControl connecting with a ticket", () => {
         ws.connectNow("test");
         expect(lastCall.url).toContain("ticket=left-over");
         expect(ws.pendingTicket).toBeNull();
+    });
+});
+
+describe("a message too large to send", () => {
+    it("ends its call with an error at once, and sends nothing", async () => {
+        const got: unknown[] = [];
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", (e) => void got.push(e));
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const sent = lastSocket.sent.length;
+        const message = { command: "writeeditorfile", reqid: "r1", data: "x".repeat(6 * 1024 * 1024) };
+        ws.pushMessage(cmd({ wscommand: "rpc", message }));
+        expect(got).toEqual([]);
+        await Promise.resolve();
+        expect(lastSocket.sent).toHaveLength(sent);
+        expect(got).toEqual([{ eventtype: "rpc", data: { resid: "r1", error: MessageTooLargeError } }]);
     });
 });

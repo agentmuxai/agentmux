@@ -28,6 +28,13 @@
 //! (`docs/incident/RCA_UPGRADE_LOSES_LAYOUT_2026_10_22.md`). Each copy
 //! records where it came from ([`CARRIED_FROM_FILE`]), and the first start
 //! after an upgrade checks it ([`continuity_problem`]).
+//!
+//! An update can fail after the copy (a migration that stops it), and the
+//! person goes back to the version they had and works on. The copy left behind
+//! is never used again: it is marked until the data is prepared
+//! ([`UNFINISHED_FILE`]), a later version takes the data of the version that
+//! last started, and the same version tried again sets its old copy aside and
+//! copies afresh. A copy that had run is kept whole ([`UNDONE_DIR`]).
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +52,21 @@ pub(crate) const CARRIED_FROM_FILE: &str = "carried-from";
 /// `data/db/`.
 pub(crate) const PRE_VERSIONING: &str = "pre-versioning data";
 
+/// In a version's `data/db/`: there from the start of a copy-forward until the
+/// data is prepared (its migrations all applied, [`mark_prepared`]).
+pub(crate) const UNFINISHED_FILE: &str = "carry-unfinished";
+
+/// A migration every start of 0.60.42 or newer records, by which a copy that
+/// an older release left behind (without [`UNFINISHED_FILE`]) is told apart.
+const RECORDED_BY_EVERY_START: ((u64, u64, u64), &str) = ((0, 60, 42), "0054_rotate_host_agent_keys");
+
+/// In a version's `data/`: where the one kept copy of an unfinished update goes.
+const SET_ASIDE_DIR: &str = "db.unfinished";
+
+/// In a version's `data/`: where a copy that had run goes when the person went back to the older version. It holds work
+/// of its own, so nothing here removes it; a later one goes beside it (`db.undone.2`, ...).
+const UNDONE_DIR: &str = "db.undone";
+
 /// `major.minor.patch` of a version or version directory name.
 pub(crate) fn version_core(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim().trim_start_matches('v').split(['+', '-']).next()?;
@@ -53,29 +75,72 @@ pub(crate) fn version_core(v: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// The `data/db/` of the newest version in `versions_dir` older than
-/// `current` that has an `objects.db`.
-fn previous_db_dir(versions_dir: &Path, current: (u64, u64, u64)) -> Option<PathBuf> {
-    std::fs::read_dir(versions_dir)
-        .ok()?
+/// The version that last started in the channel that `versions_dir` is in, as its start recorded it.
+fn last_started(versions_dir: &Path) -> Option<(u64, u64, u64)> {
+    crate::backend::upgrade_notice::last_started_version(versions_dir.parent()?).and_then(|v| version_core(&v))
+}
+
+/// Whether the databases in `db_dir`, of `version`, are a copy that version never ran on: an update that failed after
+/// the copy. A release that marks its copies says so. For one an older release left (a copy, so it has
+/// [`CARRIED_FROM_FILE`], of 0.60.42 or newer): its `objects.db` lacks a migration every start records, or it has
+/// none of what a start writes beside `db/`. In doubt, it ran.
+pub(crate) fn never_ran(db_dir: &Path, version: (u64, u64, u64)) -> bool {
+    if db_dir.join(UNFINISHED_FILE).exists() {
+        return true;
+    }
+    let (marked_since, migration) = RECORDED_BY_EVERY_START;
+    if version < marked_since || !db_dir.join(CARRIED_FROM_FILE).is_file() {
+        return false;
+    }
+    let Ok(applied) = super::runner::read_applied_ids(&db_dir.join("objects.db")) else {
+        return false;
+    };
+    !applied.contains(migration)
+        || db_dir.parent().is_some_and(|data| !data.join("srv-events.log").exists() && !data.join("shell").exists())
+}
+
+/// The `(version, data/db/)` of each version in `versions_dir` older than `current` that has an `objects.db`, newest
+/// first.
+fn older_db_dirs(versions_dir: &Path, current: (u64, u64, u64)) -> Vec<((u64, u64, u64), PathBuf)> {
+    let mut older: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(versions_dir)
+        .into_iter()
+        .flatten()
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let v = version_core(e.file_name().to_str()?)?;
             let db = e.path().join("data").join("db");
             (v < current && db.join("objects.db").is_file()).then_some((v, db))
         })
-        .max_by_key(|(v, _)| *v)
-        .map(|(_, db)| db)
+        .collect();
+    older.sort_by(|a, b| b.0.cmp(&a.0));
+    older
+}
+
+/// Which of `older` holds the person's newest work: that of the version that last started (after a rollback, or an
+/// update that failed, that is not the highest one), else the newest one that ran.
+fn used_db_dir(versions_dir: &Path, older: &[((u64, u64, u64), PathBuf)]) -> Option<PathBuf> {
+    let last = last_started(versions_dir);
+    older
+        .iter()
+        .find(|(v, _)| Some(*v) == last)
+        .or_else(|| older.iter().find(|(v, db)| !never_ran(db, *v)))
+        .map(|(_, db)| db.clone())
 }
 
 /// The channel's pre-versioning `data/db/` (`channels/<ch>/data/db/`, beside
-/// `versions_dir`), while no version in `versions_dir` has an `objects.db`:
+/// `versions_dir`), while no version in `versions_dir` has run on an `objects.db`:
 /// an install from before data was kept per version, on its first versioned
 /// start. Never once a version has data: that folder stopped changing when
 /// its install moved to per-version data, so it is older than all of it.
 fn pre_versioning_db_dir(versions_dir: &Path) -> Option<PathBuf> {
     let a_version_has_data = std::fs::read_dir(versions_dir)
-        .map(|d| d.filter_map(|e| e.ok()).any(|e| e.path().join("data").join("db").join("objects.db").is_file()))
+        .map(|d| {
+            d.filter_map(|e| e.ok()).any(|e| {
+                let db = e.path().join("data").join("db");
+                let ran = |v| !never_ran(&db, v);
+                db.join("objects.db").is_file() && e.file_name().to_str().and_then(version_core).is_none_or(ran)
+            })
+        })
         .unwrap_or(false);
     if a_version_has_data {
         return None;
@@ -93,6 +158,44 @@ fn carried_from_name(source: &Path) -> String {
         }
         _ => PRE_VERSIONING.to_string(),
     }
+}
+
+/// In a version's `data/db/` while a Headless server's copy is not yet confirmed. An update can be undone for some
+/// minutes after the new version starts, so until it has served for [`CONFIRM_AFTER`] the older version keeps everything,
+/// and if the older version has been started again, the next start copies afresh.
+const PROVISIONAL_FILE: &str = "carry-provisional";
+
+/// How long a new version serves before its copy is confirmed: longer than an update is watched.
+pub const CONFIRM_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The data in `data_dir` was just copied for a Headless server: not confirmed yet ([`confirm_copy`]).
+pub(crate) fn make_provisional(data_dir: &Path) {
+    let mark = data_dir.join("db").join(PROVISIONAL_FILE);
+    if let Err(e) = std::fs::write(&mark, b"") {
+        tracing::warn!(error = %e, "carry-forward: couldn't write {}", mark.display());
+    }
+}
+
+/// The version of `data_dir` has served long enough: its data is its own from here, and what was copied for it to hold
+/// in one place leaves the older version.
+pub fn confirm_copy(data_dir: &Path) {
+    if std::fs::remove_file(data_dir.join("db").join(PROVISIONAL_FILE)).is_ok() {
+        retire_carried_dirs(data_dir);
+    }
+}
+
+/// Whether an older version has started in this channel since `copied` was written: the person went back to it. Its
+/// start tells, not the age of its files, which something that reads every version's data could change.
+fn started_again_since(versions_dir: &Path, current: (u64, u64, u64), copied: &Path) -> bool {
+    let Some((version, at_ms)) = versions_dir.parent().and_then(crate::backend::upgrade_notice::last_start) else {
+        return false;
+    };
+    let copied_ms = std::fs::metadata(copied)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
+    version_core(&version).is_some_and(|v| v < current) && copied_ms.is_some_and(|copied| at_ms > copied)
 }
 
 /// Where the databases in `db_dir` were copied from, if a copy-forward seeded them.
@@ -133,7 +236,8 @@ pub(crate) fn continuity_problem(db_dir: &Path, from: &str) -> Option<String> {
     }
 }
 
-/// On the first start of `version` (no `objects.db` in `db_dir` yet), copy
+/// On the first start of `version` (no `objects.db` in `db_dir` yet, or only one
+/// left by an update that did not finish, which is set aside), copy
 /// the databases of the newest older version in the same channel (or the
 /// channel's pre-versioning ones, [`source_for`]), and record where they came
 /// from ([`CARRIED_FROM_FILE`]). Returns
@@ -185,7 +289,13 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
     };
     let from = source.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| source.clone());
     let from_name = carried_from_name(&source);
+    // Here with a provisional copy only when the older version has been started since.
+    if db_dir.join(UNFINISHED_FILE).exists() || db_dir.join(PROVISIONAL_FILE).exists() {
+        set_aside(db_dir)?;
+    }
     std::fs::create_dir_all(db_dir).map_err(|e| format!("can't create {}: {e}", db_dir.display()))?;
+    let unfinished = db_dir.join(UNFINISHED_FILE);
+    std::fs::write(&unfinished, &from_name).map_err(|e| format!("can't write {}: {e}", unfinished.display()))?;
     // A large filestore.db takes a while to copy: the same line migrations
     // print moves the launcher's ESTART deadline from 30 s to 30 minutes.
     eprintln!("{}", agentmux_common::srv_stderr::migrating_line("copying-previous-version", &from_name));
@@ -202,6 +312,7 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
                 for dst in copied {
                     let _ = std::fs::remove_file(dst);
                 }
+                let _ = std::fs::remove_file(db_dir.join(UNFINISHED_FILE));
                 return Err(format!("copying {name} from {}: {e}", from.display()));
             }
             copied.push(dst);
@@ -209,6 +320,7 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
         Ok(())
     })?;
     carry_data_root_files(&source, db_dir);
+    carry_data_root_dirs(&source, db_dir);
     // Best-effort: without it the first start after this upgrade reports that
     // the data didn't come from the previous version (`continuity_problem`),
     // which is wrong but harmless; failing the copy over it would not be.
@@ -225,7 +337,34 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   such name" (`backend/lan/seen_agents.rs`); without it the first answers after an upgrade are wrong until every machine is seen again.
 /// - `sessions.bin`: the browser sign-ins of a Headless server (`server/local_session_file.rs`); without it every browser is signed out
 ///   by each upgrade. Owner-only as it was (the reader refuses a file others can open).
-const DATA_ROOT_FILES: [&str; 2] = ["lan-seen-agents.json", "sessions.bin"];
+/// - `tower-peers.json`: the computers paired with this one (`backend/tower/peers.rs`); their rows are in `objects.db`, so without the file
+///   they would show as paired and be refused.
+/// - `widget-approvals.json`, `widget-publishers.json`: the widgets the person approved and the publisher names pinned to their keys
+///   (`backend/widget/packages.rs`); without them each widget asks again and the next signer of a name is pinned afresh.
+/// - `job-template-approvals.json`, `job-template-publishers.json`, `job-template-catalogs.json`, `job-reporters.json`: the same for job
+///   templates, their catalogs and the reporters the person pinned (`backend/job_templates`, `backend/jobs/reporters.rs`).
+/// - `dev-servers.json`: the dev servers kept up for container agents, which the module's own text says an upgrade keeps
+///   (`backend/dev_keepalive.rs`).
+/// - `turn_gate_marks.json`: which agents still wait on their person (`backend/turn_gate.rs`); without it an upgrade forgets them.
+///   It is read when the server's services start, after this copy.
+/// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
+const DATA_ROOT_FILES: [&str; 11] = [
+    "lan-seen-agents.json",
+    "sessions.bin",
+    "tower-peers.json",
+    "widget-approvals.json",
+    "widget-publishers.json",
+    "job-template-approvals.json",
+    "job-template-publishers.json",
+    "job-template-catalogs.json",
+    "job-reporters.json",
+    "dev-servers.json",
+    "turn_gate_marks.json",
+];
+
+/// The folder of the viewer's certificate under a data root, and its two files (`backend/viewer/cert.rs`).
+const VIEWER_DIR: &str = "viewer";
+const VIEWER_FILES: [&str; 2] = ["key.der", "cert.der"];
 
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
@@ -241,14 +380,132 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't carry the file forward; this version starts without it");
         }
     }
+    carry_viewer_certificate(from, to);
+}
+
+/// The viewer's certificate and its key, together or not at all, and only when this version has neither yet: a device paired with the
+/// viewer pinned the certificate's fingerprint, so a new certificate refuses every paired device while its row still shows as paired.
+/// A pair whose one half is missing here, or that this version already has any half of, is left as it is (this version makes its own).
+/// Owner-only, key first: a copy cut short leaves nothing the viewer would read as a certificate.
+fn carry_viewer_certificate(from: &Path, to: &Path) {
+    let (src_dir, dst_dir) = (from.join(VIEWER_DIR), to.join(VIEWER_DIR));
+    let both_here = VIEWER_FILES.iter().all(|name| src_dir.join(name).is_file());
+    let any_there = VIEWER_FILES.iter().any(|name| dst_dir.join(name).exists());
+    if !both_here || any_there {
+        return;
+    }
+    let mut copied: Vec<PathBuf> = Vec::new();
+    let result = std::fs::create_dir_all(&dst_dir).map_err(|e| e.to_string()).and_then(|()| {
+        for name in VIEWER_FILES {
+            let dst = dst_dir.join(name);
+            copy_private(&src_dir.join(name), &dst)?;
+            copied.push(dst);
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        for dst in copied {
+            let _ = std::fs::remove_file(dst);
+        }
+        tracing::warn!(error = %e, "carry-forward: couldn't carry the viewer certificate forward; this version makes its own (paired devices pair again)");
+    }
+}
+
+/// Folders in a version's data root whose files the next version continues with: what a stopped move of an agent to another
+/// computer keeps, its journal and its archive. A move that stopped waits for `resume` or `bring_back`, which an upgrade must not
+/// turn into "no record of the move" while the archive stays behind in a folder nobody reads.
+const DATA_ROOT_DIRS: [&str; 2] = ["move-journals", "move-archives"];
+
+/// Copies the files of [`DATA_ROOT_DIRS`] from the data root of `source` into the one of `db_dir`, owner-only. The older
+/// version's files stay where they are until this version's data is prepared ([`retire_carried_dirs`]), so an update that
+/// fails or is undone at any moment loses nothing. A file the new version already has stays, unless the older version has
+/// changed it since it was copied; one that cannot be copied is logged. Best-effort.
+fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
+    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+    for name in DATA_ROOT_DIRS {
+        let (src_dir, dst_dir) = (from.join(name), to.join(name));
+        let Ok(entries) = std::fs::read_dir(&src_dir) else { continue };
+        if let Err(e) = make_dir_private(&dst_dir) {
+            tracing::warn!(folder = name, error = %e, "carry-forward: couldn't make the folder; this version starts without it");
+            continue;
+        }
+        for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+            let (src, dst) = (entry.path(), dst_dir.join(entry.file_name()));
+            if dst.exists() && !changed_after(&src, &dst) {
+                continue;
+            }
+            if let Err(e) = copy_private(&src, &dst) {
+                tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder");
+            }
+        }
+    }
+}
+
+/// Whether `a` was written after `b`; `false` when either cannot be asked.
+fn changed_after(a: &Path, b: &Path) -> bool {
+    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((at(a), at(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
+/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
+/// a file this version holds with the same bytes goes.
+fn retire_carried_dirs(data_dir: &Path) {
+    let Some(from) = carried_from(&data_dir.join("db")).filter(|from| from != PRE_VERSIONING) else { return };
+    let Some(versions) = data_dir.parent().and_then(Path::parent) else { return };
+    let older = versions.join(from).join("data");
+    for name in DATA_ROOT_DIRS {
+        let Ok(entries) = std::fs::read_dir(data_dir.join(name)) else { continue };
+        for entry in entries.flatten() {
+            let src = older.join(name).join(entry.file_name());
+            if same_bytes(&src, &entry.path()) {
+                let _ = std::fs::remove_file(src);
+            }
+        }
+    }
+}
+
+/// Whether two files hold the same bytes, read a piece at a time: an archive can be gigabytes.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    if size(a).is_none() || size(a) != size(b) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (mut a, mut b) = (BufReader::with_capacity(1 << 16, a), BufReader::with_capacity(1 << 16, b));
+    loop {
+        let (Ok(x), Ok(y)) = (a.fill_buf(), b.fill_buf()) else { return false };
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return x.len() == y.len();
+        }
+        if x[..n] != y[..n] {
+            return false;
+        }
+        a.consume(n);
+        b.consume(n);
+    }
+}
+
+/// A folder only this user can open, made if it is not there.
+fn make_dir_private(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    agentmux_common::owner_only::restrict_to_user(dir)?;
+    Ok(())
 }
 
 /// `src` as `dst` through a temporary file in the same folder, so a reader never sees half of it; owner-only, as every file here is
 /// (mode 0600 from the start, the user's own access list on Windows).
 fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
-    use std::io::Write;
     let tmp = dst.with_extension("carrying");
-    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    let mut from = std::fs::File::open(src).map_err(|e| e.to_string())?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -259,7 +516,7 @@ fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
     let done = opts
         .open(&tmp)
         .and_then(|mut f| {
-            f.write_all(&bytes)?;
+            std::io::copy(&mut from, &mut f)?;
             f.sync_all()
         })
         .map_err(|e| e.to_string());
@@ -272,15 +529,14 @@ fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
     done
 }
 
-/// The `data/db` of the newest older version in the same channel to copy
-/// from on the first start of `version`, else the channel's pre-versioning
-/// one while no version has data ([`pre_versioning_db_dir`]); `None` once
-/// `db_dir` has an `objects.db`, outside a `versions/<v>/data/db` layout, or
-/// with nothing to copy.
+/// The `data/db` to copy from on the first start of `version`: that of the older
+/// version the person used ([`used_db_dir`]), else the channel's pre-versioning
+/// one while no version has run ([`pre_versioning_db_dir`]), else the newest
+/// older one rather than starting empty. `None` once `db_dir` has an
+/// `objects.db` of its own, outside a `versions/<v>/data/db` layout, or with
+/// nothing to copy. An `objects.db` left by an update that did not finish
+/// (marked, and `version` never recorded as started) is not this version's own.
 pub(crate) fn source_for(db_dir: &Path, version: &str) -> Option<PathBuf> {
-    if db_dir.join("objects.db").exists() {
-        return None;
-    }
     let current = version_core(version)?;
     // db_dir is channels/<ch>/versions/<v>/data/db.
     let version_dir = db_dir.parent()?.parent()?;
@@ -288,7 +544,77 @@ pub(crate) fn source_for(db_dir: &Path, version: &str) -> Option<PathBuf> {
     if versions_dir.file_name()? != "versions" {
         return None;
     }
-    previous_db_dir(versions_dir, current).or_else(|| pre_versioning_db_dir(versions_dir))
+    let unfinished = || db_dir.join(UNFINISHED_FILE).exists() && last_started(versions_dir) != Some(current);
+    let gone_back = || db_dir.join(PROVISIONAL_FILE).exists() && started_again_since(versions_dir, current, &db_dir.join(CARRIED_FROM_FILE));
+    if db_dir.join("objects.db").exists() && !unfinished() && !gone_back() {
+        return None;
+    }
+    let older = older_db_dirs(versions_dir, current);
+    used_db_dir(versions_dir, &older).or_else(|| pre_versioning_db_dir(versions_dir)).or_else(|| {
+        let (_, newest) = older.first()?;
+        tracing::warn!(from = %newest.display(), "carry-forward: no older version is known to have run; taking the newest");
+        Some(newest.clone())
+    })
+}
+
+/// The data in `data_dir` is prepared (every migration applied): its copy-forward is finished.
+pub(crate) fn mark_prepared(data_dir: &Path) {
+    let mark = data_dir.join("db").join(UNFINISHED_FILE);
+    match std::fs::remove_file(&mark) {
+        // There was a mark: this is the start that finishes a copy. A provisional one keeps the older version whole.
+        Ok(()) if !data_dir.join("db").join(PROVISIONAL_FILE).exists() => retire_carried_dirs(data_dir),
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(error = %e, "carry-forward: couldn't remove {}", mark.display()),
+    }
+}
+
+/// Moves a copy that is to be made again (`db_dir` and what was carried beside it) out of the way, within the same data
+/// folder. A copy that had run goes to [`UNDONE_DIR`], every time. One that never ran goes to [`SET_ASIDE_DIR`], where
+/// one is kept per version: a later one was made from data that is still there, so it is removed instead, and retries
+/// don't fill the disk.
+fn set_aside(db_dir: &Path) -> Result<(), String> {
+    let data = db_dir.parent().ok_or_else(|| format!("{} has no parent folder", db_dir.display()))?;
+    // Provisional and prepared. A copy whose preparation failed has both marks, and never ran.
+    let had_run = db_dir.join(PROVISIONAL_FILE).exists() && !db_dir.join(UNFINISHED_FILE).exists();
+    let aside = if had_run { free_name(data, UNDONE_DIR) } else { data.join(SET_ASIDE_DIR) };
+    if !had_run && aside.exists() {
+        std::fs::remove_dir_all(db_dir).map_err(|e| format!("can't remove {}: {e}", db_dir.display()))?;
+        for name in DATA_ROOT_FILES {
+            let _ = std::fs::remove_file(data.join(name));
+        }
+        for name in VIEWER_FILES {
+            let _ = std::fs::remove_file(data.join(VIEWER_DIR).join(name));
+        }
+        for name in DATA_ROOT_DIRS {
+            let _ = std::fs::remove_dir_all(data.join(name));
+        }
+        return Ok(());
+    }
+    std::fs::rename(db_dir, &aside).map_err(|e| format!("can't set {} aside: {e}", db_dir.display()))?;
+    // Everything carried beside it goes along, so that all of it is copied again from what the older version holds now.
+    for name in DATA_ROOT_FILES.into_iter().chain([VIEWER_DIR]).chain(DATA_ROOT_DIRS) {
+        let from = data.join(name);
+        if !from.exists() {
+            continue;
+        }
+        if let Err(e) = std::fs::rename(&from, aside.join(name)) {
+            tracing::warn!(name, error = %e, "carry-forward: couldn't set it aside");
+        }
+    }
+    tracing::warn!(to = %aside.display(), "carry-forward: set aside the earlier copy");
+    Ok(())
+}
+
+/// `data/<name>`, or `data/<name>.2`, `.3`, ... when that is taken.
+fn free_name(data: &Path, name: &str) -> PathBuf {
+    let mut path = data.join(name);
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = data.join(format!("{name}.{n}"));
+    }
+    path
 }
 
 static CARRIED_FORWARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -369,6 +695,222 @@ mod tests {
         }
     }
 
+    /// What a version's data root holds of the pairings and approvals, each file with bytes of its own.
+    fn seed_approvals(data: &Path, tag: &str) {
+        for name in DATA_ROOT_FILES.iter().filter(|n| **n != "lan-seen-agents.json" && **n != "sessions.bin") {
+            std::fs::write(data.join(name), format!("{name}:{tag}")).unwrap();
+        }
+        std::fs::create_dir_all(data.join(VIEWER_DIR)).unwrap();
+        for name in VIEWER_FILES {
+            std::fs::write(data.join(VIEWER_DIR).join(name), format!("{name}:{tag}")).unwrap();
+        }
+    }
+
+    #[test]
+    fn pairings_approvals_pins_and_the_viewer_certificate_come_along() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        for name in DATA_ROOT_FILES.iter().filter(|n| **n != "lan-seen-agents.json" && **n != "sessions.bin") {
+            assert_eq!(std::fs::read_to_string(new_data.join(name)).unwrap(), format!("{name}:old"), "{name}");
+            assert!(old_data.join(name).is_file(), "{name} stays in the previous version");
+        }
+        for name in VIEWER_FILES {
+            let carried = std::fs::read_to_string(new_data.join(VIEWER_DIR).join(name)).unwrap();
+            assert_eq!(carried, format!("{name}:old"), "the viewer's {name}");
+            assert!(old_data.join(VIEWER_DIR).join(name).is_file());
+        }
+        assert!(std::fs::read_dir(&new_data).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".carrying")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in VIEWER_FILES {
+                let mode = std::fs::metadata(new_data.join(VIEWER_DIR).join(name)).unwrap().permissions().mode();
+                assert_eq!(mode & 0o077, 0, "the viewer's {name} is owner-only");
+            }
+        }
+    }
+
+    #[test]
+    fn the_viewer_certificate_and_key_are_carried_together_or_not_at_all() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        // This version already has a certificate of its own: neither file of the old pair replaces or joins it.
+        std::fs::create_dir_all(new_data.join(VIEWER_DIR)).unwrap();
+        std::fs::write(new_data.join(VIEWER_DIR).join("cert.der"), b"mine").unwrap();
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(std::fs::read(new_data.join(VIEWER_DIR).join("cert.der")).unwrap(), b"mine");
+        assert!(!new_data.join(VIEWER_DIR).join("key.der").exists(), "no key of the old pair beside a certificate of this version's own");
+
+        // The old version has only one half: nothing is carried.
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(old_data.join(VIEWER_DIR)).unwrap();
+        std::fs::write(old_data.join(VIEWER_DIR).join("cert.der"), b"cert only").unwrap();
+        let new = db_dir(root.path(), "0.59.27");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert!(!new.parent().unwrap().join(VIEWER_DIR).join("cert.der").exists());
+    }
+
+    #[test]
+    fn an_approval_file_this_version_already_has_is_not_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&new_data).unwrap();
+        std::fs::write(new_data.join("widget-approvals.json"), b"mine").unwrap();
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(std::fs::read(new_data.join("widget-approvals.json")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_to_string(new_data.join("tower-peers.json")).unwrap(), "tower-peers.json:old", "the others still come");
+    }
+
+    #[test]
+    fn a_stopped_moves_journal_and_archive_come_along_and_leave_the_older_versions_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        for (dir, file, body) in [("move-journals", "agent-1.json", "{}"), ("move-archives", "worker-5.abf", "archive"), ("move-archives", "worker-6.abf", "newer")] {
+            std::fs::create_dir_all(old_data.join(dir)).unwrap();
+            std::fs::write(old_data.join(dir).join(file), body).unwrap();
+        }
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(new_data.join("move-archives")).unwrap();
+        std::fs::write(new_data.join("move-archives").join("worker-6.abf"), b"mine").unwrap();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        let still_there = |dir: &str, file: &str| old_data.join(dir).join(file).exists();
+        assert!(still_there("move-journals", "agent-1.json") && still_there("move-archives", "worker-5.abf"), "an update undone now loses nothing");
+        mark_prepared(&new_data);
+        assert_eq!(std::fs::read(new_data.join("move-journals").join("agent-1.json")).unwrap(), b"{}");
+        assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-5.abf")).unwrap(), b"archive");
+        assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-6.abf")).unwrap(), b"mine", "a file the new version already has is not replaced");
+        assert!(!old_data.join("move-journals").join("agent-1.json").exists() && !old_data.join("move-archives").join("worker-5.abf").exists(), "the archive is in one place");
+        assert!(old_data.join("move-archives").join("worker-6.abf").exists(), "a file that was not carried stays where it was");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(new_data.join("move-archives")).unwrap().permissions().mode() & 0o077, 0, "owner-only folder");
+            assert_eq!(std::fs::metadata(new_data.join("move-archives").join("worker-5.abf")).unwrap().permissions().mode() & 0o077, 0, "owner-only file");
+        }
+    }
+
+    /// The older version's database is written to, after the copy was made.
+    fn written_later(db: &Path) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::OpenOptions::new().write(true).open(db.join("objects.db")).unwrap().set_modified(later).unwrap();
+    }
+
+    /// `v` starts in the channel, after the copy was made.
+    fn started_again(root: &Path, v: &str) {
+        record_start_at(root, v, agentmux_common::time::now_ms() + 60_000);
+    }
+
+    fn set_marker(dir: &Path, marker: &str) {
+        Connection::open(dir.join("objects.db")).unwrap().execute("UPDATE t SET v = ?1", [marker]).unwrap();
+    }
+
+    #[test]
+    fn until_a_headless_copy_is_confirmed_going_back_copies_it_again_and_keeps_the_one_that_ran() {
+        let root = tempfile::tempdir().unwrap();
+        drop(seed(root.path(), "0.59.26", "previous"));
+        record_start(root.path(), "0.59.26");
+        let old_db = db_dir(root.path(), "0.59.26");
+        let old_data = old_db.parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "first");
+        let journal = old_data.join("move-journals").join("agent-1.json");
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(&journal, "{}").unwrap();
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+
+        // An ordinary update: something writing the older version's data does not bring the copy about again, before the
+        // new version has recorded its start or after.
+        written_later(&old_db);
+        assert!(source_for(&new, "0.59.27").is_none(), "the older version has not been started");
+        record_start(root.path(), "0.59.27");
+        assert!(source_for(&new, "0.59.27").is_none(), "a restart of the new version keeps its work");
+        assert!(journal.exists(), "undone now, the older version finds its stopped move");
+
+        // Work in the new version.
+        set_marker(&new, "new work");
+        std::fs::create_dir_all(new_data.join("move-archives")).unwrap();
+        std::fs::write(new_data.join("move-archives").join("made-here.abf"), "only here").unwrap();
+        std::fs::write(new_data.join("tower-peers.json"), "paired here").unwrap();
+
+        // The update is undone, and the person works in the older version before trying again.
+        set_marker(&old_db, "worked in again");
+        seed_approvals(&old_data, "second");
+        started_again(root.path(), "0.59.26");
+        assert_eq!(source_for(&new, "0.59.27"), Some(old_db.clone()), "the next try copies again");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(marker(&new), "worked in again");
+        for name in ["turn_gate_marks.json", "tower-peers.json", "widget-approvals.json"] {
+            assert_eq!(std::fs::read_to_string(new_data.join(name)).unwrap(), format!("{name}:second"), "{name}");
+        }
+        for name in VIEWER_FILES {
+            let carried = std::fs::read_to_string(new_data.join(VIEWER_DIR).join(name)).unwrap();
+            assert_eq!(carried, format!("{name}:second"), "the viewer's {name}");
+        }
+        let undone = new_data.join(UNDONE_DIR);
+        assert_eq!(marker(&undone), "new work");
+        assert_eq!(std::fs::read_to_string(undone.join("tower-peers.json")).unwrap(), "paired here");
+        assert_eq!(std::fs::read_to_string(undone.join("move-archives").join("made-here.abf")).unwrap(), "only here");
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+
+        // Once more: the first copy that ran stays, the second goes beside it.
+        set_marker(&new, "new work again");
+        started_again(root.path(), "0.59.26");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(marker(&undone), "new work");
+        assert_eq!(marker(&new_data.join("db.undone.2")), "new work again");
+        make_provisional(&new_data);
+        mark_prepared(&new_data);
+        assert!(new_data.join("move-journals").join("agent-1.json").exists() && journal.exists());
+
+        // Served long enough: from here the data is this version's own.
+        confirm_copy(&new_data);
+        assert!(!journal.exists(), "the stopped move is kept in one place");
+        started_again(root.path(), "0.59.26");
+        assert!(source_for(&new, "0.59.27").is_none(), "a later return to the older version replaces nothing");
+    }
+
+    #[test]
+    fn files_are_compared_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let mut bytes = vec![7u8; 200_000];
+        std::fs::write(&a, &bytes).unwrap();
+        std::fs::write(&b, &bytes).unwrap();
+        assert!(same_bytes(&a, &b));
+        *bytes.last_mut().unwrap() = 8;
+        std::fs::write(&b, &bytes).unwrap();
+        assert!(!same_bytes(&a, &b), "the same size, different in the last piece");
+        std::fs::write(&b, b"short").unwrap();
+        assert!(!same_bytes(&a, &b));
+        assert!(!same_bytes(&a, &dir.path().join("missing")));
+    }
+
     #[test]
     fn an_upgrade_from_a_version_without_those_files_is_not_an_error() {
         let root = tempfile::tempdir().unwrap();
@@ -437,6 +979,126 @@ mod tests {
         assert!(stop_message("copy x: database or disk is full").contains("(copy x: database or disk is full)"), "the detail is kept for the log");
     }
 
+    /// The record a start leaves in the channel folder.
+    fn record_start(root: &Path, v: &str) {
+        record_start_at(root, v, 0);
+    }
+
+    fn record_start_at(root: &Path, v: &str, at: i64) {
+        let record = format!("{{\"version\":\"{v}\",\"at\":{at}}}");
+        std::fs::write(root.join("channels/stable").join(crate::backend::upgrade_notice::RECORD_FILE), record).unwrap();
+    }
+
+    fn work(conn: &Connection, marker: &str) {
+        conn.execute("UPDATE t SET v = ?1", [marker]).unwrap();
+    }
+
+    #[test]
+    fn a_later_version_skips_the_copy_an_unfinished_update_left() {
+        for recorded in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let used = seed(root.path(), "0.60.41", "before");
+            if recorded {
+                record_start(root.path(), "0.60.41");
+            }
+            // 0.60.91 copies, and its preparation fails: the mark stays.
+            assert!(from_previous_version(&db_dir(root.path(), "0.60.91"), "0.60.91").is_some());
+            work(&used, "work after going back");
+
+            let next = db_dir(root.path(), "0.60.92");
+            let from = from_previous_version(&next, "0.60.92").unwrap();
+
+            assert!(from.ends_with("versions/0.60.41"), "recorded={recorded}: {from:?}");
+            assert_eq!(marker(&next), "work after going back");
+        }
+    }
+
+    #[test]
+    fn the_same_version_tried_again_sets_its_unfinished_copy_aside_and_copies_afresh() {
+        let root = tempfile::tempdir().unwrap();
+        let used = seed(root.path(), "0.60.41", "before");
+        record_start(root.path(), "0.60.41");
+        let old_data = db_dir(root.path(), "0.60.41").parent().unwrap().to_path_buf();
+        std::fs::write(old_data.join("sessions.bin"), b"first").unwrap();
+        let new = db_dir(root.path(), "0.60.92");
+        let new_data = new.parent().unwrap().to_path_buf();
+        assert!(from_previous_version(&new, "0.60.92").is_some());
+        work(&used, "work after going back");
+        std::fs::write(old_data.join("sessions.bin"), b"second").unwrap();
+
+        assert!(from_previous_version(&new, "0.60.92").is_some());
+
+        assert_eq!(marker(&new), "work after going back");
+        assert_eq!(std::fs::read(new_data.join("sessions.bin")).unwrap(), b"second");
+        let aside = new_data.join(SET_ASIDE_DIR);
+        assert_eq!(marker(&aside), "before", "the first copy is kept");
+        assert_eq!(std::fs::read(aside.join("sessions.bin")).unwrap(), b"first");
+
+        // A third try: the second copy goes, the first stays the only one set aside.
+        work(&used, "more work");
+        assert!(from_previous_version(&new, "0.60.92").is_some());
+        assert_eq!(marker(&new), "more work");
+        assert_eq!(marker(&aside), "before");
+        let kept = std::fs::read_dir(&new_data)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("db."))
+            .count();
+        assert_eq!(kept, 1);
+    }
+
+    #[test]
+    fn after_a_failed_first_versioned_update_the_pre_versioning_data_is_still_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("channels/stable/data/db");
+        let used = seed_dir(&old, "old install");
+        assert!(from_previous_version(&db_dir(root.path(), "0.60.91"), "0.60.91").is_some());
+        work(&used, "work after going back");
+        for v in ["0.60.91", "0.60.92"] {
+            assert_eq!(source_for(&db_dir(root.path(), v), v), Some(old.clone()), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_prepared_copy_is_this_versions_own_data() {
+        let root = tempfile::tempdir().unwrap();
+        let _used = seed(root.path(), "0.60.41", "before");
+        let new = db_dir(root.path(), "0.60.92");
+        assert!(from_previous_version(&new, "0.60.92").is_some());
+        mark_prepared(new.parent().unwrap());
+        assert!(!new.join(UNFINISHED_FILE).exists());
+        assert!(source_for(&new, "0.60.92").is_none(), "srv's boot check asks nothing more");
+    }
+
+    #[test]
+    fn a_copy_left_by_a_release_that_marked_nothing_is_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let _used = seed(root.path(), "0.60.41", "used");
+        let left = seed(root.path(), "0.60.91", "left by the failed update");
+        let dir = db_dir(root.path(), "0.60.91");
+        std::fs::write(dir.join(CARRIED_FROM_FILE), "0.60.41").unwrap();
+        left.execute_batch("CREATE TABLE db_migrations (id TEXT)").unwrap();
+        assert!(never_ran(&dir, (0, 60, 91)));
+        let next = db_dir(root.path(), "0.60.92");
+        assert!(from_previous_version(&next, "0.60.92").unwrap().ends_with("versions/0.60.41"));
+
+        // With the migration recorded and what a start writes beside db/, it ran.
+        left.execute("INSERT INTO db_migrations VALUES (?1)", [RECORDED_BY_EVERY_START.1]).unwrap();
+        assert!(never_ran(&dir, (0, 60, 91)), "recorded, but nothing a start writes");
+        std::fs::write(dir.parent().unwrap().join("srv-events.log"), b"").unwrap();
+        assert!(!never_ran(&dir, (0, 60, 91)));
+    }
+
+    #[test]
+    fn the_version_that_last_started_is_the_source_over_a_higher_one() {
+        let root = tempfile::tempdir().unwrap();
+        let _back = seed(root.path(), "0.60.90", "where the person works");
+        let _abandoned = seed(root.path(), "0.60.91", "rolled back from");
+        record_start(root.path(), "0.60.90");
+        let next = db_dir(root.path(), "0.60.92");
+        assert!(from_previous_version(&next, "0.60.92").unwrap().ends_with("versions/0.60.90"));
+        assert_eq!(marker(&next), "where the person works");
+    }
+
     #[test]
     fn a_first_start_with_no_older_version_still_starts_fresh_on_purpose() {
         let root = tempfile::tempdir().unwrap();
@@ -491,6 +1153,8 @@ mod tests {
         assert!(from_previous_version(&first, "0.59.39").is_some());
         assert_eq!(marker(&first), "legacy");
         assert_eq!(carried_from(&first).as_deref(), Some(PRE_VERSIONING));
+        // Prepared, so 0.59.39 ran; an unfinished copy would not count.
+        mark_prepared(first.parent().unwrap());
 
         // An older build started after a newer one has data: not that old folder.
         let older = db_dir(root.path(), "0.59.30");

@@ -86,8 +86,9 @@ for f in /usr/bin/agentmux /opt/agentmux/bin/agentmux-launcher /opt/agentmux/bin
          /usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy /etc/pam.d/agentmux; do
     grep -qx "$f" "$WORK/files.txt" || { echo "build-arch-package: the package lacks $f" >&2; exit 1; }
 done
-pacman -Qip "$PKG" | grep -qE "^Name +: agentmux$" || { echo "build-arch-package: the package is not named agentmux" >&2; exit 1; }
-pacman -Qip "$PKG" | grep -qE "^Version +: ${VERSION}-1$" || { echo "build-arch-package: the package version is not ${VERSION}-1" >&2; exit 1; }
+meta="$(pacman -Qip "$PKG")"
+grep -qE "^Name +: agentmux$" <<< "$meta" || { echo "build-arch-package: the package is not named agentmux" >&2; exit 1; }
+grep -qE "^Version +: ${VERSION}-1$" <<< "$meta" || { echo "build-arch-package: the package version is not ${VERSION}-1" >&2; exit 1; }
 
 echo "::group::namcap"
 namcap "$PKG" | tee "$WORK/namcap.txt" || true
@@ -107,7 +108,7 @@ echo "::endgroup::"
 bad=0
 while IFS= read -r -d '' f; do
     [ "$(head -c4 "$f" 2>/dev/null | tr -d '\0')" = $'\x7f'ELF ] || continue
-    if LD_LIBRARY_PATH=/opt/agentmux/bin ldd "$f" 2>/dev/null | grep -q 'not found'; then
+    if grep -q 'not found' <<< "$(LD_LIBRARY_PATH=/opt/agentmux/bin ldd "$f" 2>/dev/null)"; then
         echo "build-arch-package: $f needs a library the system does not have:" >&2
         LD_LIBRARY_PATH=/opt/agentmux/bin ldd "$f" 2>&1 | grep 'not found' >&2
         bad=1
@@ -118,7 +119,7 @@ echo "every binary of the package finds its libraries"
 
 got="$(runuser -u builder -- /usr/bin/agentmux --version 2>&1 || true)"
 echo "agentmux --version: $got"
-echo "$got" | grep -qF "$VERSION" || { echo "build-arch-package: agentmux --version does not say $VERSION" >&2; exit 1; }
+grep -qF "$VERSION" <<< "$got" || { echo "build-arch-package: agentmux --version does not say $VERSION" >&2; exit 1; }
 
 cp "$PKG" "$OUT/"
 echo "built $OUT/$(basename "$PKG")"

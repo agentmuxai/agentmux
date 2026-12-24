@@ -10,6 +10,7 @@
 import { createRoot, createSignal } from "solid-js";
 
 import { getApi } from "@/util/app-api";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { noteSwitchActivity } from "@/app/store/switch-activity";
@@ -67,6 +68,8 @@ export interface NewVaultEntry {
 
 export interface VaultEntryChange {
     id: string;
+    /** The entry's `updated_at` when the form was opened: the save is refused if it has changed since. */
+    opened_at?: number;
     label: string;
     fields: Record<string, string>;
     tags?: string[];
@@ -220,7 +223,11 @@ const thenRefresh = async (done: Promise<unknown>) => {
 };
 /** The person has looked at one change: it leaves the strip, and the value or place it set is trusted. */
 export const markChangeSeen = (seq: number) => thenRefresh(call<unknown>("change_seen", { seq }));
-export const markAllChangesSeen = () => thenRefresh(call<unknown>("changes_seen_all"));
+/** Marks seen the changes listed here, and none made since: `through` is the newest of them. A proposal stays. */
+export const markAllChangesSeen = () => {
+    const shown = store.changes().filter((c) => c.kind !== "proposal");
+    return thenRefresh(call<unknown>("changes_seen_all", { through: Math.max(0, ...shown.map((c) => c.seq)) }));
+};
 /** Puts back what a change replaced (its earlier value or details), or removes the entry it added. */
 export const undoChange = (seq: number) => thenRefresh(call<unknown>("change_undo", { seq }));
 /** Applies an agent's proposed site, realm or proxy for a login it did not make, or drops it. */
@@ -260,6 +267,13 @@ export function followVault(): void {
     following = true;
     // An account signing in or out changes what the Kept list names, and sends no `vault` event of its own.
     onMuxEvent(WpsEvent.IdentityAccountsChanged, () => dropVaultReads());
+    // Events sent while the socket was down are lost, so every read made before it is stale.
+    onReconnectRefresh(() => {
+        dropVaultReads();
+        store.setChangedMs(Math.max(Date.now(), store.changedMs() + 1));
+        void refreshVaultRequests();
+        if (holders > 0 && vaultAvailable()) void refreshVault();
+    });
     onMuxEvent(WpsEvent.Vault, (data) => {
         if (!vaultAvailable()) {
             // A page with no host: the event carries every agent's requests, and only the DeepSeek key's can be answered
@@ -325,6 +339,8 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
 
 /** What a confirmation is for: showing a value or copying it. */
 export type ConfirmUse = "revealed" | "copied";
+/** What the panel can confirm: one of those, or the unencrypted export, which is of no one entry. */
+export type ConfirmAction = ConfirmUse | "exported";
 
 /** How the person is confirmed: the system's own prompt (`os`), the login password checked through PAM (`password`), or the Vault passphrase. */
 export type ConfirmWay = "os" | "polkit" | "password" | "passphrase";
@@ -368,15 +384,19 @@ export interface ConfirmStatus {
     display?: "wayland" | "x11";
 }
 
-/** Starts a confirmation of the person for one use of one part. Rejects "cancelled" if they dismiss the system's prompt. */
-export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string, way?: "passphrase"): Promise<ConfirmStart> {
+/** Whether this host has a step that confirms the person before it acts. */
+export const canAskToConfirm = (): boolean => !!getApi()?.approvals?.vaultConfirmBegin;
+
+/** Starts a confirmation of the person for one use of one part, or for the export (no entry, no part). Rejects
+ *  "cancelled" if they dismiss the system's prompt. */
+export async function beginConfirm(id: string, part: string, action: ConfirmAction, label: string, way?: "passphrase"): Promise<ConfirmStart> {
     const relay = getApi()?.approvals?.vaultConfirmBegin;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
     return (await relay({ id, part, action, label, ...(way ? { way } : {}) })) as ConfirmStart;
 }
 
 /** The panel's answer. The passphrase goes to the host and nowhere else. */
-export async function answerConfirm(id: string, part: string, action: ConfirmUse, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
+export async function answerConfirm(id: string, part: string, action: ConfirmAction, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
     const relay = getApi()?.approvals?.vaultConfirmAnswer;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
     return (await relay({ id, part, action, passphrase, ...(way === "passphrase" ? { way } : {}), ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;

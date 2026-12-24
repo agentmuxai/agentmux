@@ -212,6 +212,9 @@ pub struct State {
     /// on close. Will become host-side authoritative through the
     /// standard a→b→c→d→e ratchet.
     pub backend_window_ids: HashMap<String, String>,
+    /// Labels listed for a host that has gone: set when a host registers, taken off as that host reports them again,
+    /// and the rest dropped once it has the snapshot it opens them from (`reducer::window`).
+    pub dead_host_labels: HashSet<String>,
     /// Monotonic counter for `Event.version`. Bumped by `bump_version()`.
     pub event_version: u64,
     /// Monotonic counter for client_id (returned in Registered events).
@@ -301,6 +304,7 @@ impl Default for State {
             },
             next_instance_num: 2,
             backend_window_ids: HashMap::new(),
+            dead_host_labels: HashSet::new(),
             event_version: 0,
             next_client_id: 1,
             monitors: Vec::new(),

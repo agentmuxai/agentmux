@@ -365,7 +365,7 @@ fn a_row_carries_no_text_link_cost_or_other_party() {
     e.reason = Some("because the operator said so".into());
     e.prompt = Some("the dialog said: type the code 1234".into());
     e.answer = Some("1234".into());
-    e.cost = Some(AuditCost { input: 1, cache_read: 0, output: 1, cache_write: None, usd: Some(0.5), basis: "estimated".into() });
+    e.cost = Some(AuditCost { input: 1, cache_read: 0, output: 1, cache_write: None, usd: Some(0.5), usd_missing: None, basis: "estimated".into() });
     e.to = Some(AuditEnd { agent_id: "opaz".into(), links: AuditLinks::default() });
     e.links = AuditLinks { pane: Some(AuditPaneLink { block_id: "block-korp".into() }), ..Default::default() };
     let got = shared_audit_page(&s, SAM, &SharedAuditReq::default(), NOW, &slug_of, &canned(vec![e]), None).unwrap();

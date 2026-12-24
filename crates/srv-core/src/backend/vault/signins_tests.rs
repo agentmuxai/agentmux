@@ -393,3 +393,51 @@ fn a_save_from_a_page_can_be_undone_whether_it_made_the_entry_or_replaced_a_pass
     undo_saved(&s, &same).unwrap();
     assert_eq!(saved_as(&s, &sp, "alex", "correct horse").unwrap(), Some(true));
 }
+
+#[test]
+fn a_refused_login_is_offered_again_once_the_form_replaces_its_password() {
+    let s = store();
+    let sp = space(PERSONAL, "");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    refused(&s, &sp).unwrap();
+    let row = s.vault_get(&id).unwrap().unwrap();
+    // The form sends back the tags it loaded, the mark among them.
+    let change = |parts: Parts| EntryChange { id: id.clone(), label: row.label.clone(), fields: fields_of(&row), tags: tags_of(&row), parts, clear: Vec::new() };
+    super::super::update(&s, change(Parts::default())).unwrap();
+    assert!(find(&s, &sp).unwrap().is_none(), "an edit that leaves the password keeps the mark");
+    super::super::update(&s, change(Parts([("password".to_string(), "battery staple".to_string())].into()))).unwrap();
+    assert_eq!(password(&s, &sp), "battery staple");
+}
+
+#[test]
+fn a_refused_login_is_offered_again_once_a_rotation_or_a_restore_replaces_its_password() {
+    let s = store();
+    let sp = space(PERSONAL, "");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    refused(&s, &sp).unwrap();
+    let r = versions::start_rotation(&s, &id, "battery staple", "Agent2-6").unwrap();
+    versions::finish_rotation(&s, &id, &r, Ok(()), "Agent2-6").unwrap();
+    assert_eq!(password(&s, &sp), "battery staple");
+
+    refused(&s, &sp).unwrap();
+    let earlier = versions::list(&s, &id).unwrap()[0].seq;
+    versions::restore(&s, &id, earlier).unwrap();
+    assert_eq!(password(&s, &sp), "correct horse");
+}
+
+#[test]
+fn a_restore_that_leaves_the_password_as_it_was_keeps_the_refusal() {
+    let s = store();
+    let sp = space(PERSONAL, "");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    for key in ["JBSWY3DPEHPK3PXP", "KRSXG5CTMVRXEZLU"] {
+        let row = s.vault_get(&id).unwrap().unwrap();
+        let parts = Parts([("totp".to_string(), key.to_string())].into());
+        super::super::update(&s, EntryChange { id: id.clone(), label: row.label.clone(), fields: fields_of(&row), tags: tags_of(&row), parts, clear: Vec::new() }).unwrap();
+    }
+    refused(&s, &sp).unwrap();
+    // The value kept when the one-time code key changed holds the same password.
+    let earlier = versions::list(&s, &id).unwrap()[0].seq;
+    versions::restore(&s, &id, earlier).unwrap();
+    assert!(find(&s, &sp).unwrap().is_none());
+}

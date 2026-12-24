@@ -162,8 +162,8 @@ fn check_rotation(state: &AppState, caller: Option<&super::caller::Caller>, body
 async fn approve_rotation(state: &AppState, c: &Checked, cwd: Option<&str>) -> Result<bool, Response> {
     let key = grant_key(&c.agent, &c.set, &c.verify);
     let (store, id) = (state.identity_store.clone(), c.row.id.clone());
-    let k = key.clone();
-    let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &k).unwrap_or(false)).await.unwrap_or(false);
+    let (k, who) = (key.clone(), c.agent.clone());
+    let granted = tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &id, &k)).await.unwrap_or(false);
     if granted {
         return Ok(false);
     }

@@ -85,9 +85,30 @@ pub(crate) fn spawn_overrides_memory_dir(env: &std::collections::HashMap<String,
     // name for every working directory (the CLI's `wyo`).
     const VARS: [&str; 3] = ["CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", "CLAUDE_CODE_REMOTE_MEMORY_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME"];
     VARS.iter().any(|v| env.get(*v).is_some_and(|x| !x.is_empty()) || std::env::var_os(v).is_some_and(|x| !x.is_empty()))
-        || args.iter().any(|a| {
-            ["--settings", "--managed-settings"].iter().any(|f| a == f || a.starts_with(&format!("{f}=")))
-        })
+        || args.iter().any(|a| a == "--managed-settings" || a.starts_with("--managed-settings="))
+        || settings_flag_overrides_memory_dir(args)
+}
+
+/// Whether a `--settings` of the spawn (a file or inline JSON) mentions `autoMemoryDirectory`. One that can't be read
+/// may, so it counts: AgentMux's own settings file for an agent in a user's project is read, and does not.
+fn settings_flag_overrides_memory_dir(args: &[String]) -> bool {
+    let mut values = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--settings" {
+            values.extend(it.next().map(String::as_str));
+        } else if let Some(v) = a.strip_prefix("--settings=") {
+            values.push(v);
+        }
+    }
+    values.into_iter().any(|v| {
+        let mentions = |bytes: &[u8]| bytes.windows(19).any(|w| w == b"autoMemoryDirectory");
+        if v.trim_start().starts_with('{') {
+            mentions(v.as_bytes())
+        } else {
+            std::fs::read(v).map_or(true, |bytes| mentions(&bytes))
+        }
+    })
 }
 
 /// Whether a settings file the CLI reads mentions `autoMemoryDirectory`,

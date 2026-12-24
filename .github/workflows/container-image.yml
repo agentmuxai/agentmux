@@ -287,7 +287,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build_again.outputs.digest || steps.build.outputs.digest }}
         run: |
-          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$DIGEST"; then
             echo "::error::the push did not report an image digest ('$DIGEST')"
             exit 1
           fi
@@ -452,7 +452,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$DIGEST"; then
             echo "::error::the push did not report an image digest ('$DIGEST')"
             exit 1
           fi
@@ -585,7 +585,7 @@ jobs:
         run: |
           first="$(printf '%s\n' "$TAGS" | head -n 1)"
           digest="$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)"
-          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$digest"; then
             echo "::error::no index digest for $first ('$digest')"
             exit 1
           fi

@@ -48,6 +48,18 @@ wrap_task! {
                     }
                 }
             }
+            // On macOS focusing the page does not order its window forward, and a popup has no title bar to
+            // reach it by once the app's window covers it. Runs with no lock held: CEF may call back in here.
+            #[cfg(target_os = "macos")]
+            {
+                let mut browser = browser.clone();
+                if let Some(window) = browser_view_get_for_browser(Some(&mut browser)).and_then(|view| view.window()) {
+                    if window.is_minimized() != 0 {
+                        window.restore();
+                    }
+                    window.activate();
+                }
+            }
             host.set_focus(1);
         }
     }

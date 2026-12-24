@@ -12,6 +12,10 @@ export const HISTORY_AT_META_KEY = "agent:historyAt";
 export interface HistoryAt {
     at_ms?: number;
     at_byte?: number;
+    /** A transcript line: what is loaded ends before it. */
+    at_line?: number;
+    /** "before": land on the person's newest message before the position (the end, when none is given). */
+    prompt?: "before";
     /** An archive's zone id, absent for the current conversation. */
     zone?: string;
     /** Distinguishes two requests for the same position, so the second is applied too. */
@@ -24,16 +28,20 @@ export function parseHistoryAt(value: unknown): HistoryAt | null {
     const num = (x: unknown): number | undefined => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
     const at_ms = num(v.at_ms);
     const at_byte = num(v.at_byte);
-    if (at_ms === undefined && at_byte === undefined) return null;
+    const at_line = num(v.at_line);
+    const prompt = v.prompt === "before" ? "before" : undefined;
+    if (at_ms === undefined && at_byte === undefined && at_line === undefined && !prompt) return null;
     return {
         ...(at_ms !== undefined ? { at_ms } : {}),
         ...(at_byte !== undefined ? { at_byte } : {}),
+        ...(at_line !== undefined ? { at_line } : {}),
+        ...(prompt ? { prompt } : {}),
         ...(typeof v.zone === "string" && v.zone ? { zone: v.zone } : {}),
         n: num(v.n) ?? 0,
     };
 }
 
 /** The request to store for a position the Audit holds. The byte, when there is one, locates exactly; the time otherwise. */
-export function makeHistoryAt(at: { at_ms?: number; at_byte?: number; zone?: string }): HistoryAt {
+export function makeHistoryAt(at: Omit<HistoryAt, "n">): HistoryAt {
     return { ...at, n: Date.now() };
 }

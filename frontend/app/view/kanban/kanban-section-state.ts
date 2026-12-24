@@ -6,7 +6,7 @@
 // hooks run in the order the section always ran them: the order they subscribe and register effects in
 // is part of what the section does.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, untrack } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -185,104 +185,75 @@ function useSelectedBoard(props: SectionProps) {
 }
 
 /**
- * The task the drawer shows: a card's, one a link or "Starts after" names, or a place restored from history.
- * A task outside the listed board (finished longer ago than its window) is fetched by id, refreshed on each
- * board read while open, and an id that cannot be fetched is reported and closes the drawer.
+ * The task of the open card: the listed one, else one read by id. A task finished over a week ago is in no list,
+ * and a task can leave the list while its card is open; the card shows either, as last read.
  */
-function useOpenTask(props: SectionProps, model: KanbanModel, select: (slug: string) => void, board: () => KanbanBoard | null, selectedSlug: () => string) {
-    const [openId, setOpenId] = createSignal<string | null>(null);
-    // The task a link opened is `linked` until its drawer shows it (kanban-drawer.tsx): its card is marked and
-    // its heading holds the pane's focus (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
+function useOpenTask(model: KanbanModel, board: () => KanbanBoard | null, openId: () => string | null) {
+    const [read, setRead] = createSignal<KanbanTask | null>(null);
+    const listed = () => (board()?.tasks ?? []).find((t) => t.id === openId()) ?? null;
+    // On some board, shown or not.
+    const anywhere = createMemo(() => !!model.everything()?.tasks.some((t) => t.id === openId()));
+    const loaded = createMemo(() => !!model.everything());
+    const stamp = createMemo(() => model.everything()?.stamp);
+    createEffect(() => {
+        const task = listed();
+        if (task) setRead(task);
+    });
+    createEffect(() => {
+        const id = openId();
+        stamp(); // read again after a change
+        if (!id || !loaded() || anywhere()) return;
+        let live = true;
+        onCleanup(() => (live = false));
+        // A task that can't be read is gone: `detail` says why, and the card closes.
+        void model.detail(id).then((d) => live && setRead(d?.task ?? null));
+    });
+    const openTask = () => listed() ?? (!anywhere() && read()?.id === openId() ? read() : null);
+    return { openTask, remember: setRead };
+}
+
+/**
+ * Opened from elsewhere: show the task once the board has it, then clear the request. The task a link opened is
+ * `linked` until its drawer shows it (kanban-drawer.tsx): its card is marked and its heading holds the pane's focus
+ * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
+ */
+function useOpenRequest(
+    props: SectionProps,
+    model: KanbanModel,
+    select: (slug: string) => void,
+    setOpenId: (id: string | null) => void,
+    remember: (task: KanbanTask) => void
+) {
     const [linked, setLinked] = createSignal<{ id: string; focus: boolean } | null>(null);
-    // An opened task not in the listed board: the fetched row.
-    const [fetchedTask, setFetchedTask] = createSignal<KanbanTask | null>(null);
-    let askedKey: string | null = null;
-    let requestAsked: string | null = null;
-    const showTask = (task: KanbanTask, focus: boolean) => {
-        const everything = model.everything();
-        const slug = boardSlugOf(task, defaultSlugOf(everything));
-        if (slug && slug !== selectedSlug()) select(slug);
-        if (!everything || !taskForOpenRequestAnywhere(everything, task.id)) {
-            askedKey = `${task.id}|${everything?.stamp ?? ""}`;
-        }
-        setFetchedTask(task);
+    // The request being read by name, so a board refresh doesn't ask again.
+    let asking: string | null = null;
+    const show = (task: KanbanTask) => {
+        asking = null;
+        select(boardSlugOf(task, defaultSlugOf(model.everything())));
+        remember(task);
         setOpenId(task.id);
-        setLinked({ id: task.id, focus });
+        setLinked({ id: task.id, focus: props.openFocus === true });
+        props.onOpenHandled?.();
     };
     createEffect(() => {
         const request = props.openRequest;
-        if (!request) {
-            requestAsked = null;
-            return;
-        }
-        const everything = model.everything();
-        // Wait until the board has loaded: before that nothing is known to be missing.
-        if (!everything) return;
         // A task's id, its ref (work#12), or its number as the operator sees it ("12": a link, agentmux://task/12),
         // on any board: the pane then shows that task's board.
-        const task = taskForOpenRequestAnywhere(everything, request);
-        if (task) {
-            requestAsked = null;
-            showTask(task, props.openFocus === true);
-            props.onOpenHandled?.();
-            return;
-        }
-        const key = `${request}|${everything.stamp ?? ""}`;
-        if (requestAsked === key) return;
-        requestAsked = key;
-        void model.detail(request).then((d) => {
-            if (requestAsked !== key || props.openRequest !== request) return;
-            requestAsked = null;
-            if (!d) {
-                setFetchedTask(null);
-                setOpenId(null);
-                setLinked(null);
-                props.onOpenHandled?.();
-                return;
-            }
-            showTask(d.task, props.openFocus === true);
-            props.onOpenHandled?.();
-        });
-    });
-    createEffect(() => {
-        const id = openId();
         const everything = model.everything();
-        if (!id || !everything) return;
-        const listed = taskForOpenRequestAnywhere(everything, id);
-        if (listed) {
-            const slug = boardSlugOf(listed, defaultSlugOf(everything));
-            if (slug && slug !== selectedSlug()) select(slug);
-            if (fetchedTask() && fetchedTask()?.id !== id) setFetchedTask(null);
-            return;
-        }
-        // A fetched task is outside the listed board and doesn't update from it, so a new board read fetches it
-        // again while it stays open.
-        const key = `${id}|${everything.stamp ?? ""}`;
-        if (askedKey === key) return;
-        askedKey = key;
-        void model.detail(id).then((d) => {
-            if (askedKey !== key || openId() !== id) return;
-            if (!d) {
-                askedKey = null;
-                setFetchedTask(null);
-                setOpenId(null);
-                return;
-            }
-            const slug = boardSlugOf(d.task, defaultSlugOf(model.everything()));
-            if (slug && slug !== selectedSlug()) select(slug);
-            setFetchedTask(d.task);
+        const task = request ? taskForOpenRequestAnywhere(everything, request) : undefined;
+        if (task) return untrack(() => show(task));
+        if (!request || !everything || asking === request) return;
+        // No list holds it (finished over a week ago, or gone): ask for it by name.
+        asking = request;
+        void model.detail(request).then((d) => {
+            if (asking !== request || props.openRequest !== request) return;
+            if (d) return show(d.task);
+            // `detail` has said why.
+            asking = null;
+            props.onOpenHandled?.();
         });
     });
-    const openTask = () => {
-        const id = openId();
-        if (!id) return null;
-        return (
-            (board()?.tasks ?? []).find((t) => t.id === id) ??
-            taskForOpenRequestAnywhere(model.everything(), id) ??
-            (fetchedTask()?.id === id ? fetchedTask() : null)
-        );
-    };
-    return { setOpenId, linked, setLinked, openTask, open: (t: KanbanTask) => setOpenId(t.id) };
+    return { linked, setLinked };
 }
 
 /** The Kanban section's state: everything its markup reads, and what it does. */
@@ -327,6 +298,7 @@ export function createKanbanSection(props: SectionProps) {
     const [adding, setAdding] = createSignal(false);
     // The panel that creates and manages boards (a panel, never a modal).
     const [managing, setManaging] = createSignal<false | "new" | "manage" | "prs">(false);
+    const [openId, setOpenId] = createSignal<string | null>(null);
 
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
@@ -335,13 +307,14 @@ export function createKanbanSection(props: SectionProps) {
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 
+    const { openTask, remember } = useOpenTask(model, () => model.board(), openId);
+    const { linked, setLinked } = useOpenRequest(props, model, select, setOpenId, remember);
+
     const board = () => model.board();
     const boards = () => model.everything()?.boards ?? [];
     const defaultSlug = () => defaultSlugOf(model.everything());
     const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
     const selectedInfo = () => infoOf(boards(), selectedSlug());
-    const { setOpenId, linked, setLinked, openTask, open } = useOpenTask(props, model, select, board, selectedSlug);
-
     const { stageSorts, setSort } = useSorts(props, selectedSlug);
     const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
     const episodes = useAccountEpisodes();
@@ -359,8 +332,7 @@ export function createKanbanSection(props: SectionProps) {
                 taskReportsTo(seats(), t, lead())
         )
     );
-    const holding = (agent: string) =>
-        (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
+    const holding = holdingOn(board);
     const untracked = createMemo(() =>
         showUntracked()
             ? untrackedAgents(agents(), board()?.tasks ?? []).filter((a) =>
@@ -371,6 +343,7 @@ export function createKanbanSection(props: SectionProps) {
     const laneList = createMemo(() => repoLanes(tasks()));
     // The soft limit is on the board's whole Review column: every lane's, and those a filter hides.
     const reviewTotal = createMemo(() => (board()?.tasks ?? []).filter((t) => columnOf(t) === "review").length);
+    const open = (t: KanbanTask) => setOpenId(t.id);
     // "Go to this agent": the pane's owner may place it (`onOpenAgent`); on its own, the agent is revealed where it is.
     const openAgent = (blockId: string) =>
         props.onOpenAgent ? props.onOpenAgent(blockId) : void revealBlock(blockId, { source: "kanban" });
@@ -385,7 +358,9 @@ export function createKanbanSection(props: SectionProps) {
     };
 }
 
-
+/** The lookup of the task an agent is busy on (claimed or blocked). */
+const holdingOn = (board: () => KanbanBoard | null) => (agent: string) =>
+    (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
 
 /** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board
  *  changes (its stamp moves — already gated on visibility and coalesced by the shared follower, so

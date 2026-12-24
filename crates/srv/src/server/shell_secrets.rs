@@ -289,10 +289,10 @@ async fn parts_waiting<'a>(state: &AppState, agent: &str, first: &FillTarget, ta
     let mut waiting_on = Vec::new();
     let (uid, mut by_standing) = (vault_agent_grant::uid_for(state, agent, first.kind), false);
     for (delivery, t) in targets.iter().filter(|(_, t)| t.id == first.id) {
-        let (store, id, key) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part));
-        let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &key).unwrap_or(false)).await.unwrap_or(false);
+        let (store, id, key, who) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), agent.to_string());
+        let granted = tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &id, &key)).await.unwrap_or(false);
         let standing = match &uid {
-            Some(uid) if !granted => vault_agent_grant::held(state, &t.id, uid, vault::agent_grants::COMMAND, t.part).await,
+            Some(uid) if !granted => vault_agent_grant::held(state, &t.id, (agent, uid), vault::agent_grants::COMMAND, t.part).await,
             _ => false,
         };
         by_standing |= standing;

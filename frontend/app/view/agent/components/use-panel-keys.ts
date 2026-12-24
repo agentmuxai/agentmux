@@ -4,6 +4,10 @@
 import { createEffect, onCleanup } from "solid-js";
 import { eventBelongsToPaneOf, isEditableTarget } from "@/util/focusutil";
 
+/** An input method is using the key (Enter takes its suggestion, Escape drops it), so it is not for us. Safari's
+ *  synthetic keydown has `keyCode` 229 and no `isComposing`; both checks are needed. */
+export const isComposingKey = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
+
 export interface PanelKeyContext {
     /** The key came from inside the panel itself. */
     inPanel: boolean;

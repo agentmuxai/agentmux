@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ILink, Terminal } from "@xterm/xterm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { FilePathLinkProvider, webUrlRanges } from "./filelinkprovider";
+import { FilePathLinkProvider, registerFilePathLinks, webUrlRanges } from "./filelinkprovider";
 
 /** A terminal of `cols` columns showing `text` the way xterm soft-wraps it: full rows, each after the first marked wrapped. */
 function wrapped(text: string, cols: number): Terminal {
@@ -55,5 +55,24 @@ describe("the file path links never cover a web address", () => {
     it("keeps a path that wraps no web address alone, whatever the width", () => {
         const term = wrapped("open /home/user/project/file.ts", 40);
         expect(linksOnRow(term, 1).map((l) => l.text)).toEqual(["/home/user/project/file.ts"]);
+    });
+});
+
+describe("file paths as links", () => {
+    afterEach(() => delete (globalThis as unknown as { window?: unknown }).window);
+
+    const registered = (nativeDialogs: boolean) => {
+        (globalThis as unknown as { window: unknown }).window = { api: { getHostCaps: () => ({ nativeDialogs }) } };
+        const registerLinkProvider = vi.fn();
+        registerFilePathLinks({ registerLinkProvider } as unknown as Terminal, () => "/work");
+        return registerLinkProvider.mock.calls.length;
+    };
+
+    it("are offered where the host can open them", () => {
+        expect(registered(true)).toBe(1);
+    });
+
+    it("are not offered in AgentMux Web, where a click would do nothing", () => {
+        expect(registered(false)).toBe(0);
     });
 });

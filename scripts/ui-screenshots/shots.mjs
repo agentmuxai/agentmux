@@ -65,7 +65,7 @@ export const shots = [
         description: "The Swarm widget's pane, opened from the top bar.",
         selector: `.pane-stack:has(.swarm-view)`,
         prep: async (session) => {
-            await openWidget(session, "Swarm");
+            await openWidget(session, "Fleet");
         },
     },
     {

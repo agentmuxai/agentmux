@@ -62,7 +62,7 @@ is_fork_clone() {
   local cdup
   cdup="$(git -C "$d" rev-parse --show-cdup 2>/dev/null)" || return 1
   [ -z "$cdup" ] || return 1
-  git -C "$d" remote -v 2>/dev/null | grep -q 'agentmuxai/cef'
+  grep -q 'agentmuxai/cef' <<< "$(git -C "$d" remote -v 2>/dev/null)"
 }
 
 if [ -n "$REPO" ]; then
@@ -79,7 +79,7 @@ else
 fi
 
 # ── Resolve the ref ─────────────────────────────────────────────────────────
-if printf '%s' "$REF" | grep -qE '^[0-9]+$'; then
+if grep -qE '^[0-9]+$' <<< "$REF"; then
   git -C "$REPO" remote get-url "$REMOTE" >/dev/null 2>&1 \
     || { echo "cef-verify: no remote '$REMOTE' in $REPO; pass --remote" >&2; exit 1; }
   # MANDATORY, and a failure here is FATAL. These branches get force-updated

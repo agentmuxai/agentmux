@@ -5,8 +5,17 @@
 # srv binds loopback only (127.0.0.1:8190 web, :8191 websocket), so it is
 # reachable only from inside its own network namespace — from a reverse proxy
 # that shares it (a sidecar in the same pod/task, or
-# `docker run --network container:<proxy>`). The proxy terminates TLS,
-# authenticates users and sends srv's key. Don't publish srv's ports directly.
+# `docker run --network container:<proxy>`). The proxy terminates TLS and
+# authenticates users. Don't publish srv's ports directly.
+#
+# Who may open srv's app socket (/ws) and service route: a proxy that only forwards srv's key is
+# refused on both (SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25.md, step 3), whatever the key. Use one of:
+#   - a registered host: start srv with --external-host-key-file <path>; the host's connection
+#     carries its own proof, and the key is admitted on /ws for that connection only;
+#   - srv's own sign-in: add --frontend-dir <built frontend> (and --allowed-origin for the proxy's
+#     origin); a browser signs in to srv and holds a session. A provided key of at least 32 characters is
+#     then required (see headless.rs).
+# The key still opens srv's HTTP routes (/api/v1/...) for tools behind the proxy.
 #
 # Auth key, in order of precedence (headless.rs):
 #   1. AGENTMUX_AUTH_KEY in the environment;

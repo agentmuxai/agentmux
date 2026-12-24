@@ -25,6 +25,8 @@ struct Note {
     browser: i32,
     host: String,
     main_navigation: bool,
+    /// A navigation whose document hasn't started loading: what asks for a sign-in now is that page itself.
+    document_pending: bool,
     at: Instant,
 }
 
@@ -69,7 +71,33 @@ pub(crate) fn note_request(browser: i32, url: &str, main_navigation: bool) {
         return;
     }
     list.retain(|n| !(n.browser == browser && same_host(&n.host, &host)));
-    list.push(Note { browser, host, main_navigation, at: now });
+    list.push(Note { browser, host, main_navigation, document_pending: main_navigation, at: now });
+}
+
+/// The main frame of `browser` started loading a document: from here, what asks is something the page asked for.
+pub(crate) fn document_started(browser: i32) {
+    for note in notes().lock().iter_mut().filter(|n| n.browser == browser) {
+        note.document_pending = false;
+    }
+}
+
+fn page_challenges() -> &'static Mutex<Vec<String>> {
+    static CELL: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// The parked request `request_id` is the main page's own sign-in box.
+pub(crate) fn note_page_challenge(request_id: &str) {
+    let mut list = page_challenges().lock();
+    if list.len() >= NOTE_CAP {
+        list.remove(0);
+    }
+    list.push(request_id.to_string());
+}
+
+/// Whether `request_id` was noted by [`note_page_challenge`].
+pub(crate) fn is_page_challenge(request_id: &str) -> bool {
+    page_challenges().lock().iter().any(|r| r == request_id)
 }
 
 fn seen(list: &[Note], browser: i32, host: &str, main: bool, now: Instant) -> bool {
@@ -85,6 +113,8 @@ pub(crate) struct Page {
     pub main_host: Option<String>,
     pub recent_navigation: bool,
     pub recent_other: bool,
+    /// The challenge is for the main page's own document.
+    pub own_document: bool,
 }
 
 pub(crate) fn page_for(browser_id: i32, challenge_host: &str, main_frame_url: Option<&str>) -> Page {
@@ -94,6 +124,9 @@ pub(crate) fn page_for(browser_id: i32, challenge_host: &str, main_frame_url: Op
         main_host: main_frame_url.and_then(host_of),
         recent_navigation: seen(&list, browser_id, challenge_host, true, now),
         recent_other: seen(&list, browser_id, challenge_host, false, now),
+        own_document: list.iter().any(|n| {
+            n.browser == browser_id && n.document_pending && same_host(&n.host, challenge_host) && now.duration_since(n.at) < NOTE_TTL
+        }),
     }
 }
 
@@ -135,6 +168,21 @@ mod tests {
         note_request(7, "https://pulse.example/icon.png", false);
         let p = page(7, "pulse.example", Some("https://pulse.example/"));
         assert!(!is_subresource(false, "pulse.example", &p));
+    }
+
+    #[test]
+    fn only_the_document_being_loaded_is_the_pages_own_challenge() {
+        let _guard = begin();
+        note_request(7, "https://pulse.example/", true);
+        assert!(page(7, "pulse.example", None).own_document);
+        document_started(7);
+        // A script or image the page then asks for, on the same host: still the page's host, not its document.
+        note_request(7, "https://pulse.example/data.json", false);
+        let p = page(7, "pulse.example", Some("https://pulse.example/"));
+        assert!(!p.own_document);
+        assert!(!is_subresource(false, "pulse.example", &p), "who is asked doesn't change");
+        note_request(7, "https://qa.example/data.json", false);
+        assert!(!page(7, "qa.example", Some("https://pulse.example/")).own_document);
     }
 
     #[test]
