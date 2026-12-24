@@ -481,22 +481,24 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
     const allow = () => run(() => updateVault(props.vault.id, props.vault.name, { mode: "all" }));
     return (
         <>
-            <Notice
-                class="vault-arrival-card"
-                title={t("vault.sharing.arrivedTitle", { name: arrivedName(props.vault.name), machine: props.vault.sharing?.from ?? "" })}
-                actions={
-                    <>
-                        <Button density="compact" tone="accent" busy={busy()} onClick={() => allow()}>
-                            {t("vault.sharing.allow")}
-                        </Button>
-                        <Button density="compact" disabled={busy()} onClick={() => setStopping(true)}>
-                            {t("vault.sharing.stopButton")}
-                        </Button>
-                    </>
-                }
-            >
-                {t("vault.sharing.arrivedBody")}
-            </Notice>
+            <div data-operator-only="" data-operator-item="">
+                <Notice
+                    class="vault-arrival-card"
+                    title={t("vault.sharing.arrivedTitle", { name: arrivedName(props.vault.name), machine: props.vault.sharing?.from ?? "" })}
+                    actions={
+                        <>
+                            <Button density="compact" tone="accent" busy={busy()} onClick={() => allow()}>
+                                {t("vault.sharing.allow")}
+                            </Button>
+                            <Button density="compact" disabled={busy()} onClick={() => setStopping(true)}>
+                                {t("vault.sharing.stopButton")}
+                            </Button>
+                        </>
+                    }
+                >
+                    {t("vault.sharing.arrivedBody")}
+                </Notice>
+            </div>
             <Show when={error()}>
                 <div class="warden-manager-error" role="alert">
                     {error()}
@@ -530,27 +532,29 @@ function JoinCard(props: { vault: VaultInfo; ask: JoinAsk; onRefused: (done: Mac
     };
     return (
         <Show when={!hidden()}>
-            <Notice
-                class="vault-arrival-card"
-                title={t("vault.sharing.joinTitle", { machine: who(), name: arrivedName(props.vault.name) })}
-                actions={
-                    <>
-                        <Button density="compact" tone="accent" busy={busy()} disabled={refusing()} onClick={() => run(() => allowJoin(props.vault.id, props.ask.machine))}>
-                            {t("vault.sharing.joinAllow")}
-                        </Button>
-                        <Show when={props.ask.left_out}>
-                            <Button density="compact" disabled={busy() || refusing()} onClick={() => setRefusing(true)}>
-                                {t("vault.sharing.joinDeny")}
+            <div data-operator-only="" data-operator-item="">
+                <Notice
+                    class="vault-arrival-card"
+                    title={t("vault.sharing.joinTitle", { machine: who(), name: arrivedName(props.vault.name) })}
+                    actions={
+                        <>
+                            <Button density="compact" tone="accent" busy={busy()} disabled={refusing()} onClick={() => run(() => allowJoin(props.vault.id, props.ask.machine))}>
+                                {t("vault.sharing.joinAllow")}
                             </Button>
-                        </Show>
-                        <Button density="compact" disabled={busy() || refusing()} onClick={() => setHidden(true)}>
-                            {t("vault.sharing.joinNotNow")}
-                        </Button>
-                    </>
-                }
-            >
-                {t("vault.sharing.joinBody", { name: arrivedName(props.vault.name) })}
-            </Notice>
+                            <Show when={props.ask.left_out}>
+                                <Button density="compact" disabled={busy() || refusing()} onClick={() => setRefusing(true)}>
+                                    {t("vault.sharing.joinDeny")}
+                                </Button>
+                            </Show>
+                            <Button density="compact" disabled={busy() || refusing()} onClick={() => setHidden(true)}>
+                                {t("vault.sharing.joinNotNow")}
+                            </Button>
+                        </>
+                    }
+                >
+                    {t("vault.sharing.joinBody", { name: arrivedName(props.vault.name) })}
+                </Notice>
+            </div>
             <Show when={refusing()}>
                 <ConfirmPanel
                     operatorOnly
