@@ -801,6 +801,46 @@ describe("MoveInView dry run", () => {
         expect((getByRole("button", { name: "Create 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it("asks before Run again while an Undo is unfinished, with every agent already gone", async () => {
+        status = { ok: true, inventory: INVENTORY, ready: { ...READY, agents: [], removed: [READY_AGENT] } };
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect(getByText(/Undo isn't finished/)).toBeTruthy();
+    });
+
+    it("keeps the memory passes of removed agents in view, so each can still be undone", async () => {
+        const job = {
+            proposedId: "a-1",
+            agentName: "Webby",
+            private: false,
+            missingSessions: 0,
+            estimate: { sessionsFound: 1, sessions: 1, tokens: 10, passes: 1 },
+            state: "applied",
+            ops: [],
+            checks: {},
+            canRun: false,
+            canApply: false,
+            canRevert: true,
+        };
+        const dreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "bedrock", model: "m", priced: false }, jobs: [job] };
+        status = { ok: true, inventory: INVENTORY, ready: { ...READY, agents: [], removed: [READY_AGENT] }, dreaming };
+        const { queryByTestId } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(queryByTestId("move-in-dream-job")).toBeTruthy();
+    });
+
+    it("lists an earlier move-in whose Undo is unfinished as that, not as agents", async () => {
+        status = { ok: true, inventory: INVENTORY, earlier: [{ planId: "0-1", createdMs: 0, agents: 0 }] };
+        const { getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Undo not finished, 1970-01-01")).toBeTruthy();
+    });
+
     it("says which approved agent was not made and still shows the ones that were", async () => {
         const created = {
             ok: true,

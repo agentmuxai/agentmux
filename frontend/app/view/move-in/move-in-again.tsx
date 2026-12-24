@@ -8,7 +8,7 @@ import { t } from "@/app/i18n/i18n";
 import { Button, ConfirmPanel } from "@/app/element/ui";
 import { createSignal, For, Show, type JSX } from "solid-js";
 
-/** An earlier plan whose agents are still there, as srv lists them. */
+/** An earlier plan whose agents are still there, or whose Undo is unfinished (`agents` 0), as srv lists them. */
 export interface EarlierPlan {
     planId: string;
     createdMs: number;
@@ -27,7 +27,11 @@ export function EarlierPlans(props: {
                 <For each={props.plans}>
                     {(plan) => (
                         <div class="move-in-actions">
-                            <span>{t("moveIn.earlier.item", { count: plan.agents, day: props.day(plan.createdMs) })}</span>
+                            <span>
+                                {plan.agents > 0
+                                    ? t("moveIn.earlier.item", { count: plan.agents, day: props.day(plan.createdMs) })
+                                    : t("moveIn.earlier.unfinished", { day: props.day(plan.createdMs) })}
+                            </span>
                             <Button onClick={() => props.onOpen(plan.planId)}>{t("moveIn.earlier.open")}</Button>
                         </div>
                     )}
@@ -38,7 +42,7 @@ export function EarlierPlans(props: {
 }
 
 /** "Run again", which asks first when this run made agents: the pane moves on to the new plan. */
-export function RunAgain(props: { asks: boolean; onAgain: () => void }): JSX.Element {
+export function RunAgain(props: { asks: boolean; agentsGone: boolean; onAgain: () => void }): JSX.Element {
     const [asking, setAsking] = createSignal(false);
     return (
         <Show
@@ -61,7 +65,7 @@ export function RunAgain(props: { asks: boolean; onAgain: () => void }): JSX.Ele
                 }}
                 onCancel={() => setAsking(false)}
             >
-                {t("moveIn.againAsk.body")}
+                {props.agentsGone ? t("moveIn.againAsk.unfinished") : t("moveIn.againAsk.body")}
             </ConfirmPanel>
         </Show>
     );

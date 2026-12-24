@@ -476,7 +476,8 @@ pub fn plans_with_agents(data_dir: &Path, except: &str) -> Vec<EarlierPlan> {
         .filter(|id| id != except && valid_plan_id(id))
         .filter_map(|id| {
             let ready = read_ready(data_dir, &id).ok().flatten()?;
-            (ready.undone_ms.is_none() && !ready.agents.is_empty())
+            // `removed` alone is an Undo that could not finish: the plan stays listed so it can be finished.
+            (ready.undone_ms.is_none() && !(ready.agents.is_empty() && ready.removed.is_empty()))
                 .then(|| EarlierPlan { plan_id: id, created_ms: ready.created_ms, agents: ready.agents.len() })
         })
         .collect();
@@ -526,9 +527,20 @@ mod tests {
             super::write_ready(data, &state).unwrap();
         }
 
+        // Every agent gone, but the Undo did not finish.
+        let mut unfinished = ready("unfinished", 0, None, Vec::new());
+        unfinished.removed.push(agent.clone());
+        super::write_ready(data, &unfinished).unwrap();
+
         let found = super::plans_with_agents(data, "current");
 
-        assert_eq!(found, [super::EarlierPlan { plan_id: "old".into(), created_ms: 1, agents: 1 }]);
+        assert_eq!(
+            found,
+            [
+                super::EarlierPlan { plan_id: "old".into(), created_ms: 1, agents: 1 },
+                super::EarlierPlan { plan_id: "unfinished".into(), created_ms: 0, agents: 0 },
+            ]
+        );
     }
 
     /// A private part file is the owner's alone from the moment it exists, whatever the umask makes of a plain create, and

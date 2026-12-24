@@ -316,6 +316,12 @@ export function formatDay(ms: number | null): string {
     return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** Agents still there, and agents an unfinished Undo already removed: either way there is more to undo. */
+function stillToUndo(ready: ReadyState | null): { made: number; gone: number } {
+    if (!ready || ready.undoneMs) return { made: 0, gone: 0 };
+    return { made: ready.agents.length, gone: ready.removed?.length ?? 0 };
+}
+
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
 function InventoryPanel(props: {
     inventory: Inventory;
@@ -339,6 +345,7 @@ function InventoryPanel(props: {
     onAgain: () => void;
 }): JSX.Element {
     const summary = () => props.inventory.summary;
+    const unfinished = () => stillToUndo(props.ready.state());
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
@@ -400,12 +407,13 @@ function InventoryPanel(props: {
                     onVaultFilled={props.onVaultFilled}
                 />
             </Show>
-            <Show when={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}>
+            <Show when={unfinished().made > 0 || (unfinished().gone > 0 && (props.dreaming.state()?.jobs.length ?? 0) > 0)}>
                 <DreamingPanel dreaming={props.dreaming} />
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <RunAgain
-                asks={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}
+                asks={unfinished().made + unfinished().gone > 0}
+                agentsGone={unfinished().made === 0}
                 onAgain={props.onAgain}
             />
         </section>
