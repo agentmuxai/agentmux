@@ -147,7 +147,7 @@ impl Manifest {
         self.kind.clone().unwrap_or(WidgetKind::Sandboxed)
     }
 
-    fn default_entry(&self) -> String {
+    pub(crate) fn default_entry(&self) -> String {
         self.entry.clone().unwrap_or_else(|| match self.kind() {
             WidgetKind::Sandboxed => "index.html".to_string(),
             WidgetKind::Trusted => "index.js".to_string(),
@@ -155,7 +155,7 @@ impl Manifest {
     }
 }
 
-fn is_slug(s: &str) -> bool {
+pub(crate) fn is_slug(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
@@ -164,7 +164,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// A Font Awesome name: lowercase letters, digits and `-`.
-fn valid_icon(icon: &Option<String>) -> bool {
+pub(crate) fn valid_icon(icon: &Option<String>) -> bool {
     icon.as_deref().is_none_or(|i| i.len() <= 60 && is_slug(i))
 }
 
@@ -527,6 +527,8 @@ pub struct WidgetPackageInfo {
     /// A v1 `widgets.json` module entry, shown as an implied package.
     pub implied: bool,
     pub folder: String,
+    /// The pack it came with, if it came with one (docs/specs/SPEC_PACK_FILE_2026_12_23.md).
+    pub pack: Option<String>,
 }
 
 // ── The scan ────────────────────────────────────────────────────────────────
@@ -652,6 +654,12 @@ pub fn files_key(secret: &str, id: &str, hash: &str) -> String {
     hex::encode(&mac.finalize().into_bytes()[..16])
 }
 
+/// A pane's entry file that the package doesn't have.
+fn missing_entry(m: &Manifest, files: &BTreeMap<String, String>) -> Option<String> {
+    let entries = m.contributes.panes.iter().map(|p| p.entry.clone().unwrap_or_else(|| m.default_entry()));
+    entries.into_iter().find(|entry| !files.contains_key(entry))
+}
+
 /// Combine what's on disk with this instance's approvals and pins.
 pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str, v1_view: Option<&str>) -> WidgetPackageInfo {
     let folder = found.dir.display().to_string();
@@ -677,6 +685,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url: None,
         implied: found.implied,
         folder: folder.clone(),
+        pack: None,
     };
     let m = match &found.manifest {
         Ok(m) => m,
@@ -686,11 +695,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         Ok(f) => f,
         Err(e) => return invalid(e.clone()),
     };
-    let entry_missing = m.contributes.panes.iter().find_map(|p| {
-        let entry = p.entry.clone().unwrap_or_else(|| m.default_entry());
-        (!files.contains_key(&entry)).then_some(entry)
-    });
-    if let Some(entry) = entry_missing {
+    if let Some(entry) = missing_entry(m, files) {
         return invalid(format!("its entry {entry:?} isn't in the package"));
     }
     let hash = package_hash(files);
@@ -774,6 +779,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url,
         implied: found.implied,
         folder,
+        pack: None,
     }
 }
 
@@ -872,10 +878,17 @@ impl WidgetPackages {
                 found.push(f);
             }
         }
+        let owners = crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(&self.widgets_dir));
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let packages = found
             .iter()
-            .map(|f| describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str)))
+            .map(|f| {
+                let mut info = describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str));
+                if let Some(owner) = owners.get(&f.id) {
+                    owner.apply(&mut info, &inner.pins);
+                }
+                info
+            })
             .collect::<Vec<_>>();
         inner.found = found;
         inner.v1_views = v1_views;
@@ -893,6 +906,18 @@ impl WidgetPackages {
     /// changed since the prompt was shown: `widget.sig` isn't in the hash, so
     /// it is checked here (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
     pub fn approve(&self, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+        // A widget that came with a pack changes with its pack: nothing waiting takes its place, and only the files the
+        // pack put there are approved.
+        let packs = crate::backend::pack::store::root_beside(&self.widgets_dir);
+        let mut by_pack = None;
+        if let Some(owner) = crate::backend::pack::store::owners(&packs).get(id) {
+            self.drop_waiting(id);
+            if !owner.holds(hash) {
+                return Err(format!("{id} came with the pack {}; change the pack instead", owner.pack));
+            }
+            // What the list showed for a widget only the pack signs.
+            by_pack = owner.shown_fingerprint(&self.pins());
+        }
         self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let found = inner.found.iter().find(|f| f.id == id).ok_or("no such widget")?;
@@ -906,14 +931,9 @@ impl WidgetPackages {
             Some(Ok(key)) => Some(key),
             Some(Err(e)) => return Err(e),
         };
-        if signer.as_deref().map(sig::fingerprint).unwrap_or_default() != shown_signer {
+        if signer.as_deref().map(sig::fingerprint).or(by_pack).unwrap_or_default() != shown_signer {
             return Err("the widget's signature changed since you were asked; review it again".to_string());
         }
-        // The first signed package of a publisher pins it to its key; a
-        // later one signed otherwise doesn't move the pin
-        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
-        let publisher = sig::publisher_of(id).to_string();
-        let pin = signer.clone().filter(|_| !inner.pins.contains_key(&publisher));
         let approval = Approval {
             hash: hash.to_string(),
             kind: m.kind(),
@@ -923,11 +943,12 @@ impl WidgetPackages {
             enabled: true,
             signer,
         };
-        if let Some(key) = pin {
-            inner.pins.insert(publisher, key);
+        // The first signed package of a publisher pins it to its key; a
+        // later one signed otherwise doesn't move the pin
+        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
+        if batch::record_approval(&mut inner, id, approval) {
             sig::write_pins(&self.pins_path, &inner.pins)?;
         }
-        inner.approvals.insert(id.to_string(), approval);
         write_approvals(&self.approvals_path, &inner.approvals)
     }
 
@@ -1006,6 +1027,12 @@ impl WidgetPackages {
     /// Forget a package's approval (uninstall does this; so does a v1 entry
     /// leaving widgets.json, at the next rescan's caller's choice).
     pub fn forget(&self, id: &str) -> Result<(), String> {
+        self.forget_kept(id)?;
+        self.forget_approval(id)
+    }
+
+    /// [`Self::forget`], leaving what is kept under `id` for its maker.
+    pub fn forget_approval(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         self.drop_waiting(id);
         inner.approvals.remove(id);
@@ -1102,6 +1129,8 @@ pub fn start(
         tracing::warn!(dir = %dir.display(), error = %e, "can't create the widgets folder; widget packages off");
         return;
     }
+    // Before the first scan: a pack change that was stopped half way is finished or taken back.
+    crate::backend::pack::store::repair_at_start(&dir);
     WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
     let packages = refresh(&config_watcher, &event_bus, &broker);
     tracing::info!(dir = %dir.display(), count = packages.len(), "widget packages scanned");
@@ -1171,7 +1200,15 @@ connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 /// `.zip`) into the widgets folder; returns its id. Validates first; refuses
 /// to replace an existing package unless `replace`.
 pub fn install(widgets_dir: &Path, source: &Path, replace: bool) -> Result<String, String> {
-    install_package(widgets_dir, source, replace, MANIFEST_FILE, validate_manifest)
+    install_package(widgets_dir, source, replace, MANIFEST_FILE, |root| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id)))
+}
+
+/// A widget that came with a pack changes with its pack, never by itself.
+fn not_a_packs(widgets_dir: &Path, id: String) -> Result<String, String> {
+    match crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(widgets_dir)).get(&id) {
+        Some(owner) => Err(format!("{id} came with the pack {}; change the pack instead", owner.pack)),
+        None => Ok(id),
+    }
 }
 
 /// [`install`] for a package a container agent built in its workspace, whose host folder is `root`:
@@ -1185,7 +1222,8 @@ pub fn install_within(widgets_dir: &Path, source: &Path, replace: bool, root: &P
         Ok(rel) => canonical.join(rel),
         Err(_) => source.to_path_buf(),
     };
-    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), validate_manifest)
+    let check = |root: &Path| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id));
+    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), check)
 }
 
 fn validate_manifest(root: &Path) -> Result<String, String> {
@@ -1451,6 +1489,7 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
 
 use std::io::Read as _;
 
+pub(crate) mod batch;
 mod gone;
 pub mod pending;
 

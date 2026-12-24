@@ -182,6 +182,7 @@ export const WpsEvent = {
     WidgetStorage: "widgetstorage",
     /** Agents' widget install requests waiting for the user: `{ requests }`. */
     WidgetRequests: "widgetrequests",
+    PacksChanged: "packs:changed",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
     /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */

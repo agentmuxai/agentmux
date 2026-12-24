@@ -83,6 +83,7 @@ import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 import type { NotifyTrayState } from "@/types/rpc/NotifyTrayState";
 import type { OpenFloatingPaneEvent } from "@/types/rpc/OpenFloatingPaneEvent";
 import type { OsNotification } from "@/types/rpc/OsNotification";
+import type { PacksChangedEvent } from "@/types/rpc/PacksChangedEvent";
 import type { PaneAgentOpenedEvent } from "@/types/rpc/PaneAgentOpenedEvent";
 import type { PaneConfirmView } from "@/types/rpc/PaneConfirmView";
 import type { PathChangedEvent } from "@/types/rpc/PathChangedEvent";
@@ -239,6 +240,7 @@ export type MuxEventPayloads = {
   "notifications:changed": NotificationsUnread;
   openfloatingpane: OpenFloatingPaneEvent;
   output: ProtocolFrame;
+  "packs:changed": PacksChangedEvent;
   "pane:agentopened": PaneAgentOpenedEvent;
   "pane:confirm": PaneConfirmView;
   "people:changed": PeopleChangedEvent;
@@ -400,6 +402,7 @@ export const TYPED_MUX_EVENTS = [
   "notifications:changed",
   "openfloatingpane",
   "output",
+  "packs:changed",
   "pane:agentopened",
   "pane:confirm",
   "people:changed",

@@ -247,6 +247,13 @@ pub(crate) fn backend_widget_approval(
         .map_err(|e| format!("srv refused the approval: {e}"))
 }
 
+/// Relay the person's answer about a pack to srv, as the host, for the same reason as a widget's.
+pub(crate) fn backend_pack_approval(web_endpoint: &str, auth_key: &str, ipc_token: &str, body: &serde_json::Value) -> Result<(), String> {
+    post_as_host(web_endpoint, auth_key, ipc_token, "/api/v1/host/pack_approval", body)
+        .map(|_| ())
+        .map_err(|e| format!("srv refused it: {e}"))
+}
+
 /// Relay one of the Vault pane's operations to srv, as the host: srv takes
 /// Vault operations only with this host's IPC token, which agents never see
 /// (SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4). Returns
