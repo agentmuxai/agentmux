@@ -356,6 +356,16 @@ async fn loopback_code(listener: tokio::net::TcpListener, state: &str) -> Result
     }
 }
 
+/// What a person reads when the sign-in service turns the code down. `invalid_grant` is its word for a code that is
+/// wrong, used or expired; anything else keeps the service's own answer.
+fn exchange_refusal(body: &str) -> String {
+    let reason = serde_json::from_str::<serde_json::Value>(body).ok();
+    if reason.as_ref().and_then(|v| v["error"].as_str()) == Some("invalid_grant") {
+        return "the sign-in code was not accepted: it may be mistyped, already used or expired. Please start sign-in again.".to_string();
+    }
+    format!("token exchange failed: {body}")
+}
+
 async fn run_pkce_login_inner(
     cognito_domain: String,
     client_id: String,
@@ -436,7 +446,7 @@ async fn run_pkce_login_inner(
 
     if !resp.status().is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("token exchange failed: {body}"));
+        return Err(exchange_refusal(&body));
     }
 
     let token_json: serde_json::Value = resp
@@ -852,6 +862,15 @@ mod tests {
         assert!(matches!(login_progress(), LoginProgress::Failed(why) if why.contains("timed out")));
         set_login_progress(LoginProgress::Idle);
         assert_eq!(login_progress(), LoginProgress::Idle);
+    }
+
+    #[test]
+    fn a_refused_code_is_said_in_words() {
+        let why = exchange_refusal(r#"{"error":"invalid_grant"}"#);
+        assert!(why.contains("not accepted") && !why.contains("invalid_grant"), "{why}");
+        for other in [r#"{"error":"invalid_client"}"#, "not json"] {
+            assert_eq!(exchange_refusal(other), format!("token exchange failed: {other}"));
+        }
     }
 
     #[test]
