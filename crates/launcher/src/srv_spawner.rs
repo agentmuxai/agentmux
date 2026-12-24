@@ -892,7 +892,7 @@ fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<
         SrvSpawnError::SharedFolderHeld(owner) => (SHARED_FOLDER_HELD_DIALOG_TITLE, shared_folder_held_dialog_body(owner)),
         // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
         SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
-        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, SLOW_START_DIALOG_BODY.to_string()),
+        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, start_failed_body(SLOW_START_DIALOG_BODY)),
     })
 }
 
@@ -1052,6 +1052,12 @@ mod migration_failed_tests {
     fn a_server_that_stops_at_once_is_said_with_the_log_and_what_to_do() {
         let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data")).expect("a box");
         assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
+    }
+
+    #[test]
+    fn a_slow_start_names_the_log_too() {
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data")).expect("a box");
+        assert!(body.contains("agentmux-launcher.log") && body.contains("start AgentMux again"), "{body}");
     }
 
     /// What is said and asked, in order.

@@ -123,6 +123,14 @@ pub(crate) fn show_start_failure(title: &str, body: &str) {
     show_repair_notice(title, body);
 }
 
+/// End a start that cannot go on, saying why and where the log is: nothing printed is seen from a desktop launch.
+pub(crate) fn end_the_start(code: i32, what: &str) -> ! {
+    eprintln!("{what}");
+    crate::logging::log(&format!("FATAL: {what}"));
+    show_start_failure("AgentMux couldn't start", &format!("{what}\n\nThe log is at:\n{}", crate::logging::log_path().display()));
+    std::process::exit(code);
+}
+
 /// Take the macOS and Linux start window down: after a failed start nothing else will, while a box is up.
 pub(crate) fn dismiss_start_window() {
     #[cfg(not(target_os = "windows"))]
@@ -219,6 +227,39 @@ pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str)
     }
     show_repair_notice("AgentMux — install incomplete", &body);
     Some(1)
+}
+
+/// For Linux tests of what a desktop launch shows: a test runs itself again in a process of its own, with stand-ins for
+/// `zenity`, `kdialog` and `notify-send` that write down what they are asked to show.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod box_probe {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Whether this is that second process, the one that does the thing.
+    pub(crate) fn inside() -> bool {
+        std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some()
+    }
+
+    /// Runs `test` (`concat!(module_path!(), "::name")`) with `envs`. What the boxes were asked to show, and whether the
+    /// start window was told to close.
+    pub(crate) fn shown_by(test: &str, envs: &[(&str, &std::path::Path)]) -> (String, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["zenity", "kdialog", "notify-send"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$(dirname \"$0\")/shown\"\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let ready = dir.path().join("ready");
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test.split_once("::").unwrap().1, "--exact"])
+            .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
+            .env("AGENTMUX_SPLASH_READY_FILE", &ready)
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .envs(envs.iter().copied())
+            .status()
+            .unwrap();
+        (std::fs::read_to_string(dir.path().join("shown")).unwrap_or_default(), ready.exists())
+    }
 }
 
 #[cfg(test)]

@@ -619,9 +619,8 @@ where
         // `WindowOpened` (covers crash-reproject re-opening windows within
         // the grace, and ordinary re-opens). The supervisor additionally
         // disarms on every host exit (the crash-restart-gap guard).
-        // The portable Linux command moves to this version once a window of it has opened.
-        #[cfg(unix)]
-        crate::portable_command::note(&events);
+        // Whether a window has opened: a start that ends before one is said, and the portable Linux command waits for it.
+        crate::last_words::note(&events);
         for ev in &events {
             if let Some(why) = crate::teardown_backstop::arm_reason(ev, resting) {
                 if crate::teardown_backstop::arm() {

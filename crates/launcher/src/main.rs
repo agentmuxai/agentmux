@@ -62,6 +62,7 @@ mod reducer;
 mod saga;
 mod second_instance;
 mod launch_link;
+mod last_words;
 mod supervisor;
 mod teardown_backstop;
 mod tray;
@@ -448,12 +449,10 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         std::fs::canonicalize(&exe_path),
     ) {
         if a == b {
-            log(&format!(
-                "FATAL: host resolved to the launcher's own binary ({}) — refusing to self-spawn",
+            install_gate::end_the_start(1, &format!(
+                "AgentMux's install is not right: its window program is the launcher itself ({}). Install AgentMux again.",
                 a.display()
             ));
-            eprintln!("AgentMux runtime is misconfigured (host == launcher). Aborting.");
-            std::process::exit(1);
         }
     }
     if !real_exe.exists() {

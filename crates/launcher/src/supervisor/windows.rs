@@ -922,6 +922,7 @@ pub(crate) async fn run_windows(
                                 mem_supervisor::OOM_GIVEUP_TITLE,
                                 mem_supervisor::OOM_GIVEUP_BODY,
                             );
+                            crate::last_words::said();
                             break code;
                         }
                         log(&format!(
@@ -954,6 +955,7 @@ pub(crate) async fn run_windows(
                                 mem_supervisor::OOM_GIVEUP_TITLE,
                                 mem_supervisor::OOM_GIVEUP_BODY,
                             );
+                            crate::last_words::said();
                             break code;
                         }
                         // Relaunch degraded: the GPU process is a large commit
@@ -1147,6 +1149,7 @@ pub(crate) async fn run_windows(
                             mem_supervisor::OOM_GIVEUP_TITLE,
                             mem_supervisor::OOM_GIVEUP_BODY,
                         );
+                        crate::last_words::said();
                         break code;
                     }
                     log(&format!(
@@ -1180,6 +1183,7 @@ pub(crate) async fn run_windows(
                             mem_supervisor::OOM_GIVEUP_TITLE,
                             mem_supervisor::OOM_GIVEUP_BODY,
                         );
+                        crate::last_words::said();
                         break code;
                     }
                     log(&format!(
@@ -1315,6 +1319,12 @@ pub(crate) async fn run_windows(
         let _ = srv_child.start_kill();
     }
     drop(job);
+    // A start that ended before any window is said: otherwise AgentMux just vanishes. The single-instance pipe goes first,
+    // so a start made while the box is up starts.
+    if let Some((title, body)) = crate::last_words::at_the_end(exit_code) {
+        ipc::server::stop(ipc_handle).await;
+        crate::install_gate::show_start_failure(title, &body);
+    }
     // srv has stopped, so the new version copies complete data on its first
     // start. Only after a clean quit the user confirmed recently.
     if let Some((staged, at)) = relaunch.filter(|(_, at)| exit_code == 0 && crate::upgrade_restart::still_confirmed(*at)) {

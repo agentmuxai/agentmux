@@ -338,12 +338,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* slow path below */ }
         Err(e) => {
-            log(&format!("FATAL: bind {} failed: {}", socket_path, e));
-            eprintln!(
-                "AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}",
-                socket_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}", socket_path, e));
         }
     }
 
@@ -359,15 +354,7 @@ pub(crate) fn bind_socket_with_recovery(
     {
         Ok(f) => f,
         Err(e) => {
-            log(&format!(
-                "FATAL: could not open recovery lockfile {}: {}",
-                lock_path, e
-            ));
-            eprintln!(
-                "AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}",
-                lock_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}", lock_path, e));
         }
     };
     // Block until we have the lock — another launcher's recovery
@@ -377,15 +364,7 @@ pub(crate) fn bind_socket_with_recovery(
     // doesn't leak the lock.
     if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX) } != 0 {
         let errno = std::io::Error::last_os_error();
-        log(&format!(
-            "FATAL: flock({}, LOCK_EX) failed: {}",
-            lock_path, errno
-        ));
-        eprintln!(
-            "AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}",
-            lock_path, errno
-        );
-        std::process::exit(2);
+        crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}", lock_path, errno));
     }
 
     // Retry the bind under the lock — another launcher may have
@@ -395,15 +374,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* probe below */ }
         Err(e) => {
-            log(&format!(
-                "FATAL: post-lock bind {} failed: {}",
-                socket_path, e
-            ));
-            eprintln!(
-                "AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}",
-                socket_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", socket_path, e));
         }
     }
 
@@ -438,7 +409,17 @@ pub(crate) fn bind_socket_with_recovery(
                         return listener;
                     }
                     Handoff::Forwarded => log("forwarded open_new_window to existing instance"),
-                    Handoff::GaveUp(e) => log(&format!("open_new_window forward failed: {}", e.reason())),
+                    Handoff::GaveUp(e) => {
+                        log(&format!("open_new_window forward failed: {}", e.reason()));
+                        // As on Windows: a running instance that published its port and never answers is said. One that has
+                        // not published it yet is starting, and will open its own window.
+                        if let ForwardError::Fatal(reason) = &e {
+                            crate::install_gate::end_the_start(0, &format!(
+                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {reason}\n\nClose any leftover AgentMux processes and try again.",
+                                data_dir.display()
+                            ));
+                        }
+                    }
                 }
             }
             log(&format!(
@@ -485,25 +466,14 @@ pub(crate) fn bind_socket_with_recovery(
                     std::process::exit(0);
                 }
                 Err(retry_e) => {
-                    log(&format!(
-                        "FATAL: bind retry after stale-socket unlink failed: {}",
-                        retry_e
-                    ));
-                    eprintln!(
-                        "AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}",
-                        socket_path, retry_e
-                    );
-                    std::process::exit(2);
+                    crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", socket_path, retry_e));
                 }
             }
         }
         Err(other) => {
-            log(&format!(
-                "[ipc] AddrInUse but connect probe failed in an unexpected way: {} — \
-                 treating as second instance and exiting cleanly",
-                other
+            crate::install_gate::end_the_start(0, &format!(
+                "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {socket_path}\nError: {other}\n\nClose any leftover AgentMux processes and try again."
             ));
-            std::process::exit(0);
         }
     }
     // `lock_file` drops here; flock auto-released on close.
@@ -512,6 +482,20 @@ pub(crate) fn bind_socket_with_recovery(
 #[cfg(test)]
 mod tests {
     use super::{await_running_instance, ForwardError, Handoff};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_socket_that_cannot_be_bound_is_said_in_a_box() {
+        if crate::install_gate::box_probe::inside() {
+            let nowhere = std::path::Path::new("/nonexistent-agentmux-test");
+            super::bind_socket_with_recovery("/nonexistent-agentmux-test/launcher.sock", nowhere, "hash", "stable");
+            return;
+        }
+        let test = concat!(module_path!(), "::a_socket_that_cannot_be_bound_is_said_in_a_box");
+        let (shown, start_window_closed) = crate::install_gate::box_probe::shown_by(test, &[]);
+        assert!(shown.contains("could not bind IPC socket"), "{shown}");
+        assert!(start_window_closed);
+    }
 
     /// A relaunch during a quit takes the socket/pipe as soon as the old
     /// instance lets go of it, not after the whole wait.
