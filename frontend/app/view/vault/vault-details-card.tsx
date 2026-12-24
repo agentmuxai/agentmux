@@ -130,13 +130,17 @@ export function createDetailsCard(entryId: string) {
     const handle: OpenTip = {
         close: () => {
             // A tooltip claims the one open slot, on a control inside the panel (a Stop button, a Check button) or anywhere
-            // else: that must not close the panel under the pointer or the focus that is using it.
-            if (pointerInPanel || focus.inside()) return;
+            // else. That never closes a pinned panel, nor one under the pointer or the focus that is using it.
+            if (pinned() || pointerInPanel || focus.inside()) return;
             shut();
         },
     };
-    // A pin that was asked for but never mounted a panel must not move focus into a later one.
-    holdPlaceWhileOpen(open, card, handle, focus.forgetPin);
+    holdPlaceWhileOpen(open, card, handle, () => {
+        // A pin that was asked for but never mounted a panel must not move focus into a later one.
+        focus.forgetPin();
+        // However the panel went, the pointer is not on it: no leave event says so once it is gone.
+        pointerInPanel = false;
+    });
     onCleanup(() => clearTimeout(hideTimer));
 
     const enter = () => {
