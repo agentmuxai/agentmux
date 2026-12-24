@@ -640,24 +640,23 @@ impl PersistentSubprocessController {
     /// therefore not yet visible — surfacing "N waiting" is a UI question
     /// tracked as spec §8 Q3.
     pub(super) fn append_delivered_message(&self, json_str: &str, record: &RecordOrigin) {
-        let Some(ref broker) = self.broker else { return };
+        if self.broker.is_none() {
+            return;
+        }
         // A line with inline images is stored without their base64, as
         // `persist_message_to_blockfile` stores one.
         let json_str = &*crate::backend::attachments::prompt::persisted_line(json_str);
         let global_zone =
             crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-        // A paired device's message is stored with who sent it
-        // (`viewer::origin`); the agent's stdin got it without.
-        let stamped = crate::backend::viewer::origin::stamp(&self.block_id, json_str.as_bytes())
-            .and_then(|l| String::from_utf8(l).ok());
-        // Then where it came from and the notes that went with it.
-        let stored = crate::backend::message_origin::stamp_line(stamped.as_deref().unwrap_or(json_str), record);
-        crate::backend::transcript::append::append_output_line(
-            broker,
+        // Stored as srv's record of a message no pane typed: who sent it (a paired device among them; the
+        // agent's stdin got it without), where it came from and the notes that went with it, signed.
+        crate::backend::transcript::append::persist_injected_user_line(
+            self.broker.as_deref(),
             &self.block_id,
-            &stored,
+            format!("{json_str}\n").as_bytes(),
             self.filestore.as_ref(),
             global_zone.as_deref(),
+            Some(record),
         );
     }
 
@@ -1003,17 +1002,45 @@ impl PersistentSubprocessController {
             tracing::info!(block_id = %block_id, tool_use_id = %tool_use_id, tool_name = %tool_name, "tool-permission request parked; awaiting user decision");
         } else {
             // Auto-allow every other tool (preserve today's bypass UX).
-            let resp = serde_json::json!({
-                "type": "control_response",
-                "response": {
-                    "subtype": "success",
-                    "request_id": request_id,
-                    "response": { "behavior": "allow", "updatedInput": input }
-                }
-            });
-            Self::push_stdin(inner, resp.to_string());
+            Self::push_stdin(inner, auto_allow_response(&request_id, input));
         }
     }
+
+    /// The answer to a permission request srv grants by itself. `None` for any other line, and for a request that is
+    /// parked for the person (AskUserQuestion, or a tool sent to the decision panel).
+    pub(super) fn auto_allow_answer(line: &str) -> Option<String> {
+        if !line.contains("\"control_request\"") {
+            return None;
+        }
+        let parsed: serde_json::Value = serde_json::from_str(line).ok()?;
+        if parsed.get("type")?.as_str()? != "control_request" {
+            return None;
+        }
+        let req = parsed.get("request")?;
+        if req.get("subtype")?.as_str()? != "can_use_tool" {
+            return None;
+        }
+        let tool_name = req.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
+        if tool_name == "AskUserQuestion" || should_route_to_decision_panel(tool_name) {
+            return None;
+        }
+        let request_id = parsed.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
+        let input = req.get("input").cloned().unwrap_or_else(|| serde_json::json!({}));
+        Some(auto_allow_response(request_id, input))
+    }
+}
+
+/// The `control_response` line that allows a tool call with the input it asked for.
+fn auto_allow_response(request_id: &str, input: serde_json::Value) -> String {
+    serde_json::json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": request_id,
+            "response": { "behavior": "allow", "updatedInput": input }
+        }
+    })
+    .to_string()
 }
 
 /// The warn-level lines one dead-air fallback logs: re-delivered, stdin send

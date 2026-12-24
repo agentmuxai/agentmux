@@ -8,6 +8,10 @@
  * docs/specs/SPEC_FILE_BROWSER_PANE_2026_10_01.md §5–§9, §11.
  */
 
+import { deriveBuiltin } from "@/app/backdrop/builtins";
+import type { ResolvedBackdrop } from "@/app/backdrop/meta";
+import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
+import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -169,7 +173,7 @@ const HOME = "C:\\Users\\a";
 
 /** `frameContextMenu` stands in for the pane frame, which listens above the view
  *  with a Solid handler (so it takes part in Solid's delegated bubbling). */
-function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseEvent) => void) {
+function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseEvent) => void, backdrop?: ResolvedBackdrop) {
     const [m, setM] = createSignal<Record<string, unknown>>(meta);
     const [visibility, setVisibility] = createSignal<"active" | "dormant" | "windowHidden">("active");
     const ctx: PaneTabHostContext = {
@@ -188,9 +192,11 @@ function mount(meta: Record<string, unknown> = {}, frameContextMenu?: (e: MouseE
     };
     const model = new FilesModel(ctx);
     const r = render(() => (
-        <div onContextMenu={frameContextMenu}>
-            <FilesView model={model} ctx={ctx} />
-        </div>
+        <PaneBackdropContext.Provider value={() => backdrop}>
+            <div onContextMenu={frameContextMenu}>
+                <FilesView model={model} ctx={ctx} />
+            </div>
+        </PaneBackdropContext.Provider>
     ));
     const names = () => [...r.container.querySelectorAll(".files-rows .files-name")].map((n) => n.textContent);
     const list = () => r.container.querySelector(".files-list") as HTMLElement;
@@ -1411,6 +1417,24 @@ describe("the Files pane: git markers", () => {
 
 describe("the Files pane: touched by an agent (§8.4)", () => {
     afterEach(resetTouchedForTests);
+
+    it("moves the badge's colour to read on the pane's backdrop, in the list and in the grid", async () => {
+        const derived = deriveBuiltin("yellow", "light")!;
+        const pale = { id: "yellow", derived } as unknown as ResolvedBackdrop;
+        const hexOf = (rgb: string) => "#" + rgb.match(/\d+/g)!.map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+        const readsOnPane = (dot: HTMLElement) => {
+            for (const layer of Object.values(derived.surfaces)) expect(contrastRatio(hexOf(dot.style.backgroundColor), layer)).toBeGreaterThanOrEqual(4.5);
+        };
+        noteToolCall({ blockId: "agent-1", agentName: "Korp", color: "#fde047" }, { id: "w1", tool: "Write", params: { file_path: `${HOME}\\b.txt` } });
+        noteToolResult("w1", "success");
+        const list = mount({}, undefined, pale);
+        await waitFor(() => expect(list.row("b.txt")?.querySelector(".files-touch")).toBeTruthy());
+        readsOnPane(list.row("b.txt").querySelector(".files-touch") as HTMLElement);
+        list.unmount();
+        const grid = mount({ "files:view": "grid" }, undefined, pale);
+        await waitFor(() => expect(grid.container.querySelector(".files-tile-touch")).not.toBeNull());
+        readsOnPane(grid.container.querySelector(".files-tile-touch") as HTMLElement);
+    });
 
     it("badges a file an agent just wrote, and the folder holding one, in the agent's colour", async () => {
         const v = mount();

@@ -41,6 +41,30 @@ describe("the parser's writer context", () => {
         expect((plain as { fromContainer?: boolean }).fromContainer).toBeUndefined();
     });
 
+    test.each(["text", "thinking"] as const)("an open %s row stays marked when a later record adds to it", (type) => {
+        const parser = new ClaudeCodeStreamParser();
+        const add = (content: string) => parser.parseStreamEvent({ type, content }) as { id: string; content: string; fromContainer?: boolean };
+        parser.setFromContainer(true);
+        const first = add("![](/home/me/secret.png)");
+        parser.setFromContainer(false);
+        add(" and");
+        const last = add(" more");
+        expect(last.id).toBe(first.id);
+        expect(last.content).toBe("![](/home/me/secret.png) and more");
+        expect(last.fromContainer).toBe(true);
+    });
+
+    test.each(["text", "thinking"] as const)("a %s row opened after a marked one has closed is not marked", (type) => {
+        const parser = new ClaudeCodeStreamParser();
+        parser.setFromContainer(true);
+        const marked = parser.parseStreamEvent({ type, content: "a" }) as { id: string };
+        parser.endTurn();
+        parser.setFromContainer(false);
+        const plain = parser.parseStreamEvent({ type, content: "b" }) as { id: string; fromContainer?: boolean };
+        expect(plain.id).not.toBe(marked.id);
+        expect(plain.fromContainer).toBeUndefined();
+    });
+
     test("a tool row made in a container record is marked", () => {
         const parser = new ClaudeCodeStreamParser();
         parser.setFromContainer(true);

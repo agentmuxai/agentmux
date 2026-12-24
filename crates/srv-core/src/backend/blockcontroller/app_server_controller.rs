@@ -43,11 +43,13 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 struct QueuedMessage {
     text: String,
     images: Vec<String>,
+    /// The person who sent it, when it is another person's: it goes with them if they are removed while it waits.
+    person: Option<String>,
 }
 
 impl From<String> for QueuedMessage {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new() }
+        Self { text, images: Vec::new(), person: None }
     }
 }
 
@@ -395,12 +397,21 @@ impl AppServerController {
     /// sees each one (`localImage`), besides the numbered path list the words already hold.
     pub fn send_message_from(&self, message: String, images: Vec<String>, shown_by_pane: bool, record: Option<&RecordOrigin>) -> Result<(), String> {
         let words = record.map(|_| message.clone());
-        self.queue_or_start_turn(QueuedMessage { text: message, images })?;
+        let person = record.filter(|r| r.from_other_person()).and_then(|r| r.origin.person.as_ref()).map(|p| p.id.clone());
+        self.queue_or_start_turn(QueuedMessage { text: message, images, person })?;
         if let Some(words) = words {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, shown_by_pane, record);
         }
         Ok(())
+    }
+
+    /// Drop the messages waiting for a turn that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.pending_messages.len();
+        inner.pending_messages.retain(|m| !m.person.as_ref().is_some_and(|id| person_ids.contains(id)));
+        before - inner.pending_messages.len()
     }
 
     fn queue_or_start_turn(&self, message: QueuedMessage) -> Result<(), String> {
@@ -792,6 +803,21 @@ mod tests {
             controller.controller_type(),
             super::super::BLOCK_CONTROLLER_APP_SERVER
         );
+    }
+
+    #[test]
+    fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
+        let controller = controller();
+        let message = |text: &str, person: Option<&str>| QueuedMessage { text: text.to_string(), images: Vec::new(), person: person.map(String::from) };
+        {
+            let mut inner = controller.inner.lock().unwrap();
+            inner.pending_messages.push_back(message("theirs", Some("loc:pat")));
+            inner.pending_messages.push_back(message("another's", Some("loc:kit")));
+            inner.pending_messages.push_back(message("mine", None));
+        }
+        assert_eq!(controller.drop_queued_from(&["loc:pat".to_string()]), 1);
+        let inner = controller.inner.lock().unwrap();
+        assert_eq!(inner.pending_messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
     }
 
     #[test]

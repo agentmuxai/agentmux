@@ -70,6 +70,9 @@ pub mod approvals;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;
+pub mod person_text;
+#[cfg(test)]
+mod person_text_tests;
 #[cfg(test)]
 mod private_meta_tests;
 #[cfg(test)]

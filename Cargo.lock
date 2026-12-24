@@ -354,6 +354,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sysinfo",
+ "tar",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -377,6 +378,7 @@ dependencies = [
  "x11rb",
  "zeroize",
  "zip",
+ "zstd",
 ]
 
 [[package]]

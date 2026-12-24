@@ -1160,12 +1160,13 @@ mod tests {
 
     /// Exercises the REAL OS keychain, so it's ignored in CI (no keychain
     /// there). Run on a dev machine:
-    /// `cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
     /// Uses throwaway namespaces and cleans up after itself; never touches
     /// `muxbus:global`.
     #[test]
     #[ignore]
     fn per_channel_keychain_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         let run = new_generation();
         let ns_a = format!("muxbus:channel:test-{run}-a");
         let ns_b = format!("muxbus:channel:test-{run}-b");
@@ -1346,10 +1347,11 @@ mod tests {
     /// A torn set keeps its refresh token when that field is whole (so a
     /// refresh can repair it), and not when the refresh field itself was
     /// caught mid-write. Real keychain, Windows (the split layout):
-    /// `cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
     #[test]
     #[ignore]
     fn a_torn_set_keeps_a_whole_refresh_token_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if !cfg!(target_os = "windows") {
             return;
         }
@@ -1420,10 +1422,11 @@ mod tests {
     /// The bug behind the retro, against the REAL OS keychain: several
     /// processes saving and reading one sign-in at once. Without the lock it
     /// usually tears (printed, not asserted: it's a race); with it, never.
-    /// `cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn concurrent_processes_never_tear_a_live_sign_in() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if let Ok(ns) = std::env::var(HAMMER_NS) {
             let lock = std::env::var(HAMMER_LOCK).ok().filter(|p| !p.is_empty());
             println!("HAMMER torn={}", hammer(&ns, lock.as_deref().map(std::path::Path::new)));
