@@ -1,11 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What an archive does not hold is said on the computer the agent arrives on, not only where it was exported.
+//! What an archive does not hold, and the instructions it does bring, are said on the computer the agent arrives on.
 
 use super::cli_source_tests::archive_of;
 use super::*;
 use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::AgentContent;
 use crate::server::tests::test_state;
 
 #[tokio::test]
@@ -27,6 +28,26 @@ async fn the_importing_computer_is_told_what_the_file_does_not_hold() {
     assert!(body.contains("It had 1 picked instruction set, which the file does not hold."), "{body}");
     let answer = report(&loaded, &plan, true, None);
     assert!(said(&serde_json::from_value::<Vec<String>>(answer["warnings"].clone()).unwrap()), "{answer}");
+}
+
+#[tokio::test]
+async fn the_person_deciding_is_told_the_file_brings_instructions() {
+    let source = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let mut def = test_agent_def("agent-with-a-soul", "Writer", "claude", "host", 1, "");
+    source.mstore.agent_def_insert(&mut def).unwrap();
+    let soul = AgentContent { agent_id: def.id.clone(), content_type: "soul".into(), content: "Be kind. ".repeat(350), updated_at: 1 };
+    source.mstore.agent_content_set(&soul).unwrap();
+    let (path, _) = archive_of(&source, &def, dir.path());
+
+    let dest = test_state();
+    let loaded = load(&path).unwrap();
+    let plan = make_plan_on(&dest, &loaded, Mode::Copy, None, &Where::native(), false).map_err(|e| e.message).unwrap();
+    let body = card_body(&plan, &loaded);
+    assert!(body.contains("The file brings startup instructions of its own (3 KiB)"), "{body}");
+    let answer = report(&loaded, &plan, true, None);
+    let warnings = serde_json::from_value::<Vec<String>>(answer["warnings"].clone()).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("startup instructions of its own (3 KiB)")), "{answer}");
 }
 
 #[test]

@@ -348,7 +348,7 @@ fn end_stale_commits(state: &AppState, now_ms: i64) {
         let Ok(_claim) = CommitClaim::take(&move_id) else { continue };
         let ended = serde_json::from_str::<OfferSummary>(&summary).map_err(|e| e.to_string()).and_then(|summary| {
             // The agent was made: the commit finished and only its record was not written.
-            if state.mstore.agent_def_get(&summary.agent_uid).ok().flatten().is_some() {
+            if agent_here(state, &summary.agent_uid)?.is_some() {
                 return staging.mark_committed(&move_id, &who).map_err(|e| e.to_string());
             }
             take_back(state, staging, &who, &summary)?;
@@ -358,6 +358,12 @@ fn end_stale_commits(state: &AppState, now_ms: i64) {
             tracing::warn!(move_id = %move_id, %error, "agent move: a commit cut short long ago could not be ended");
         }
     }
+}
+
+/// The agent of `uid` on this computer. A read that fails is an error, never "there is none": on "none", what a commit
+/// placed is taken back, which would remove the conversations of an agent that is here.
+fn agent_here(state: &AppState, uid: &str) -> Result<Option<crate::backend::storage::AgentDefinition>, String> {
+    state.mstore.agent_def_get_strict(uid).map_err(|e| format!("whether the agent is here could not be read, so nothing was touched: {e}"))
 }
 
 /// Removes what an unfinished commit placed, which its archive names.
@@ -444,7 +450,7 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
         return Err(refuse(StageError::WrongAttempt { staged: st.attempt }));
     }
     // Asked again after the agent was registered (the answer was lost, or a restart came between): the same answer.
-    let def_here = state.mstore.agent_def_get(&summary.agent_uid).ok().flatten();
+    let def_here = agent_here(state, &summary.agent_uid).map_err(RemoteRefusal::failed)?;
     match (st.state, def_here) {
         (MoveState::Committed, Some(def)) => return Ok(registered(state, &def, &[])),
         (MoveState::Committing, Some(def)) => {

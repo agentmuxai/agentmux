@@ -348,6 +348,17 @@ fn the_super_seat_is_never_carried_and_a_malformed_value_is_refused() {
 }
 
 #[test]
+fn instructions_over_the_limit_are_not_taken_from_a_file_and_the_reader_is_told() {
+    let mut with = definition();
+    with.soul = Some("s".repeat(super::definition::MAX_INSTRUCTIONS_BYTES));
+    with.agentmd = Some("a".repeat(super::definition::MAX_INSTRUCTIONS_BYTES + 1));
+    let parsed = PortableDefinition::parse(&with.to_json().unwrap()).unwrap();
+    assert_eq!(parsed.definition.soul, with.soul, "exactly the limit is taken");
+    assert_eq!(parsed.definition.agentmd, None);
+    assert_eq!(parsed.oversize_instructions, vec!["agentmd"]);
+}
+
+#[test]
 fn cli_source_is_carried_as_one_plain_word_and_a_malformed_one_is_refused() {
     let mut with = definition();
     with.cli_source = Some("system".into());

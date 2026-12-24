@@ -11,7 +11,7 @@ use std::io::{Seek, Write};
 
 use serde_json::Value;
 
-use super::definition::{LeftOut, PortableDefinition, RouteChoice};
+use super::definition::{LeftOut, PortableDefinition, RouteChoice, MAX_INSTRUCTIONS_BYTES};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
@@ -127,9 +127,6 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let (manifest, out) = w.finish(info, source, agentmux_common::time::now_ms(), signer)?;
     Ok((Report { manifest, warnings, memory_files, sessions }, out))
 }
-
-/// The largest of each of the agent's own instructions that travels with its definition.
-const MAX_INSTRUCTIONS_BYTES: usize = 256 * 1024;
 
 /// Puts the agent's own instructions into its definition, and names what it has that the file does not carry: an
 /// agent that arrives without them no longer behaves as it did, and nobody would be told.

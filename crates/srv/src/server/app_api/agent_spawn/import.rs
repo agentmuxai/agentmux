@@ -304,6 +304,10 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
         ));
     }
     warnings.extend(left_behind(&definition));
+    warnings.extend(brought_instructions(&definition).map(|what| format!("the file brings {what}")));
+    for kind in &loaded.parsed.oversize_instructions {
+        warnings.push(format!("its {kind} instructions are larger than 256 KiB and were not taken"));
+    }
 
     let mut memory = Vec::new();
     let mut sessions = Vec::new();
@@ -647,8 +651,9 @@ fn card_body(plan: &Plan, loaded: &Loaded) -> String {
     let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
     let left = loaded.parsed.definition.left_out.and_then(|left| left.words());
     let left = left.map_or_else(String::new, |what| format!(" It had {what}, which the file does not hold."));
+    let brought = brought_instructions(&loaded.parsed.definition).map_or_else(String::new, |what| format!(" The file brings {what}."));
     format!(
-        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.{left}",
+        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.{brought}{left}",
         one_line(&loaded.manifest.source.os, 12),
         origin_line(plan, loaded),
         counted(plan.memory.len(), "memory file"),
@@ -656,6 +661,13 @@ fn card_body(plan: &Plan, loaded: &Loaded) -> String {
         size_words(size),
         one_line(&plan.name, 60),
     ) + &plan.route_line
+}
+
+/// The startup instructions the file brings. They were written wherever the file was, which may be a computer nobody
+/// here knows, so whoever decides on the import is told they are there and how much there is.
+fn brought_instructions(definition: &PortableDefinition) -> Option<String> {
+    let size: usize = [&definition.soul, &definition.agentmd].into_iter().flatten().map(String::len).sum();
+    (size > 0).then(|| format!("startup instructions of its own ({}), which the agent follows once started", size_words(size as u64)))
 }
 
 /// What the agent had that does not come with it, a sentence each.

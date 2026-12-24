@@ -630,3 +630,65 @@ async fn a_commit_cut_short_long_ago_does_not_hold_the_source_out_for_good() {
     assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
     offer(&state, &caller, offer_params(&next)).await.expect("the source can offer again");
 }
+
+/// A move whose commit was cut short after it placed a conversation, for an agent that was made all the same.
+async fn commit_cut_short_with_the_agent_here(slug: &str, uid: &str, name: &str) -> (AppState, tempfile::TempDir, RemoteCaller, Sent, Arc<crate::backend::storage::filestore::FileStore>, String) {
+    let (mut state, keep) = with_identity();
+    let history = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    state.global_transcript_store = Some(history.clone());
+    let caller = source_caller(&state, slug);
+    let sent = staged_move(&state, &caller, (uid, name), archive_of(uid, name, SOURCE_SEED)).await;
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    let staging = state.move_staging.as_ref().unwrap();
+    staging.mark_staged(&sent.move_id, &who, 1).unwrap();
+    staging.begin_commit(&sent.move_id, &who, 1).unwrap();
+    let zone = crate::backend::agent_session::agent_current_zone(uid);
+    crate::backend::agent_archive::place::place_session(&history, &zone, b"{\"type\":\"user\"}\n").unwrap();
+    let mut def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    (state, keep, caller, sent, history, zone)
+}
+
+/// Every read of the agents table fails, as it does on a locked or damaged database, until `mend_agent_reads`.
+fn break_agent_reads(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute_batch("ALTER TABLE db_agents RENAME TO db_agents_away").unwrap();
+}
+
+fn mend_agent_reads(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute_batch("ALTER TABLE db_agents_away RENAME TO db_agents").unwrap();
+}
+
+fn holds_a_conversation(history: &crate::backend::storage::filestore::FileStore, zone: &str) -> bool {
+    history.stat(zone, crate::backend::agent_session::OUTPUT_FILE).unwrap().is_some_and(|f| f.size > 0)
+}
+
+#[tokio::test]
+async fn a_stale_commit_is_left_alone_while_the_agent_cannot_be_looked_up() {
+    let (state, _keep, caller, sent, history, zone) = commit_cut_short_with_the_agent_here("rop-locked", "uid-locked", "Locked-name").await;
+    let later = agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000;
+
+    break_agent_reads(&state);
+    end_stale_commits(&state, later);
+    mend_agent_reads(&state);
+    assert!(holds_a_conversation(&history, &zone), "nothing was taken back");
+    assert_ne!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+
+    // The next round reads the agent and records the commit as done.
+    end_stale_commits(&state, later);
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("committed"));
+    assert!(holds_a_conversation(&history, &zone));
+}
+
+#[tokio::test]
+async fn a_commit_asked_again_takes_nothing_back_while_the_agent_cannot_be_looked_up() {
+    let (state, _keep, caller, sent, history, zone) = commit_cut_short_with_the_agent_here("rop-again", "uid-again", "Again-name").await;
+    let ask = json!({ "move_id": sent.move_id, "attempt": 1 });
+
+    break_agent_reads(&state);
+    assert!(commit(&state, &caller, ask.clone()).await.is_err());
+    mend_agent_reads(&state);
+    assert!(holds_a_conversation(&history, &zone), "nothing was taken back");
+
+    assert_eq!(commit(&state, &caller, ask).await.unwrap()["status"], "registered");
+    assert!(holds_a_conversation(&history, &zone));
+}

@@ -24,6 +24,10 @@ pub struct RouteChoice {
     pub model: String,
 }
 
+/// The largest of each of the agent's own instructions that travels with its definition: applied when a file is
+/// written, and again when one is read, since a file need not come from this program.
+pub const MAX_INSTRUCTIONS_BYTES: usize = 256 * 1024;
+
 /// What the agent had that the file does not hold, so the computer it arrives on can say so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +132,8 @@ pub struct ParsedDefinition {
     pub dropped: Vec<String>,
     /// A seat role that was not carried (`super` is never carried: it is given on the destination, by its own route).
     pub seat_role_dropped: Option<String>,
+    /// The kinds of the agent's own instructions (`soul`, `agentmd`) that were over the limit and not taken.
+    pub oversize_instructions: Vec<&'static str>,
 }
 
 impl PortableDefinition {
@@ -181,8 +187,15 @@ impl PortableDefinition {
                 definition.seat = None;
             }
         }
+        let mut oversize_instructions = Vec::new();
+        for (kind, text) in [("soul", &mut definition.soul), ("agentmd", &mut definition.agentmd)] {
+            if text.as_ref().is_some_and(|t| t.len() > MAX_INSTRUCTIONS_BYTES) {
+                *text = None;
+                oversize_instructions.push(kind);
+            }
+        }
         definition.check()?;
-        Ok(ParsedDefinition { definition, dropped, seat_role_dropped })
+        Ok(ParsedDefinition { definition, dropped, seat_role_dropped, oversize_instructions })
     }
 
     fn check(&self) -> Result<(), ArchiveError> {
