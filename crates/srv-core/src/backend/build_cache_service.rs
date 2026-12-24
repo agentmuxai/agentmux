@@ -44,7 +44,7 @@ pub fn agents_root() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("AGENTMUX_AGENTS_ROOT").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    Some(dirs::home_dir()?.join(".agentmux").join("agents"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("agents"))
 }
 
 /// How this srv was started, as far as the cleanup cares.
@@ -102,14 +102,14 @@ fn may_clean(s: &Start) -> bool {
 /// for the length of a pass; `None` when another srv holds it (its pass covers the same folders),
 /// when the file can't be opened, or when there is no home.
 fn host_lock() -> Option<std::fs::File> {
-    let path = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
+    let path = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
     try_lock_file(&path)
 }
 
 /// [`host_lock`], waiting up to `wait` for the srv that holds it: for work only this pass does
 /// (an agent's finished task), which the holder's pass does not cover and nothing repeats.
 fn host_lock_within(wait: Duration) -> Option<std::fs::File> {
-    let path = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
+    let path = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
     lock_file_within(&path, wait)
 }
 
@@ -296,7 +296,7 @@ fn tell(agent: &LocalAgent, level: Level, text: &str) -> bool {
 }
 
 fn warn_marker() -> Option<PathBuf> {
-    Some(dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-warn"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-warn"))
 }
 
 /// Whether a build runs in `clone`, looking at the machine's processes afresh each time: a pass

@@ -82,7 +82,7 @@ impl SlotHolder {
 pub fn lock_dir() -> Option<PathBuf> {
     match std::env::var_os("AGENTMUX_BUILD_SLOT_DIR").filter(|d| !d.is_empty()) {
         Some(dir) => Some(PathBuf::from(dir)),
-        None => dirs::home_dir().map(|h| h.join(".agentmux").join("shared").join("locks").join("build")),
+        None => crate::home::dir().map(|h| h.join(".agentmux").join("shared").join("locks").join("build")),
     }
 }
 
@@ -177,7 +177,7 @@ pub fn shim_function_env(home: &Path, off: bool) -> Vec<(String, String)> {
 /// environment.
 pub fn shim_function_env_for_current_user() -> Vec<(String, String)> {
     let off = std::env::var_os("AGENTMUX_BUILD_SLOT_OFF").is_some_and(|v| !v.is_empty());
-    dirs::home_dir().map(|h| shim_function_env(&h, off)).unwrap_or_default()
+    crate::home::dir().map(|h| shim_function_env(&h, off)).unwrap_or_default()
 }
 
 /// What one `install` call did.
@@ -194,7 +194,7 @@ pub struct Installed {
 /// by every AgentMux on the machine, so a test or capture instance must not change them.
 pub fn install_for_current_user() -> io::Result<Installed> {
     let isolated = std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|v| !v.is_empty());
-    install_unless_isolated(isolated, dirs::home_dir().as_deref())
+    install_unless_isolated(isolated, crate::home::dir().as_deref())
 }
 
 /// [`install`] into `home`, unless `isolated`: then nothing is written, so the start of a test or

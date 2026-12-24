@@ -116,7 +116,7 @@ fn bundled_dir_in(exe_dir: &Path) -> PathBuf {
 
 /// Returns `~/.agentmux/tools/bin/`.
 pub fn user_tools_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     Some(home.join(".agentmux").join("tools").join("bin"))
 }
 
@@ -200,7 +200,7 @@ pub fn bashwrap_path() -> Option<PathBuf> {
 
 /// Returns `~/.agentmux/tools/downloads/`.
 fn downloads_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     Some(home.join(".agentmux").join("tools").join("downloads"))
 }
 

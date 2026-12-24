@@ -64,11 +64,16 @@ pub fn check_linked(compiled: &str, linked: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// What [`checkout_guard!`] runs at a test binary's start: on a mismatch, the
+/// What [`checkout_guard!`] runs at a test binary's start. It says that this is
+/// a test program, which gets no home but one it names (`home.rs`). On a mismatch, the
 /// reason on stderr and exit code 101, as a failed test run would. Only under
 /// cargo: a binary run by hand elsewhere may name folders that aren't there.
 #[doc(hidden)]
 pub fn guard(compiled: &str, linked: &[&str]) {
+    crate::home::this_is_a_test_program();
+    // This crate's own tests compare paths with the home and write nothing into it.
+    #[cfg(test)]
+    crate::home::name_a_temp_one_for_tests();
     if std::env::var_os("CARGO_MANIFEST_DIR").is_none() {
         return;
     }

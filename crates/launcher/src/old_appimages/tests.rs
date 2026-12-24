@@ -174,6 +174,7 @@ fn a_running_file_that_is_gone_removes_nothing() {
 /// The delayed thread removes what `prune` does, after its delay and not before.
 #[test]
 fn the_thread_prunes_after_its_delay() {
+    agentmux_common::home::name_a_temp_one_for_tests();
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("Applications");
     let apps = root.path().join("apps");

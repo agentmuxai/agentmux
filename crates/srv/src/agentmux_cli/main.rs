@@ -865,7 +865,7 @@ fn wait_gone(pid: u32, limit: Duration) -> bool {
 }
 
 fn user_home() -> Result<PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| "cannot find your home folder".to_string())
+    agentmux_common::home::dir().ok_or_else(|| "cannot find your home folder".to_string())
 }
 
 /// The person's home folder, when this channel has a login service that starts the server on this run's folder. A service

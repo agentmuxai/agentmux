@@ -165,7 +165,7 @@ pub fn register_editor_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
 /// The user's home folder, or the command's own message when there is none.
 fn home_or(message: &str) -> Result<std::path::PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| message.to_string())
+    agentmux_common::home::dir().ok_or_else(|| message.to_string())
 }
 
 /// Live-reload watching of editor files (spec: docs/specs/SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md) and
