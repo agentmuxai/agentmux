@@ -7,8 +7,9 @@
 //! machine that was off for an hour lost it (task #2228).
 //!
 //! The agent counts as a known peer's when a LAN peer listed it (`backend::lan::seen_agents`, kept
-//! across restarts) and that peer no longer answers its poll. A peer that does answer is left to the
-//! old path: it can start a stopped agent when the message reaches it, which a held copy here cannot.
+//! across restarts) and that peer no longer answers: its last good poll is old, or it gives no response
+//! when asked about the agent now. A peer that does answer is left to the old path: it can start a
+//! stopped agent when the message reaches it, which a held copy here cannot.
 //! The relay keeps the message when it says another install of the account runs the agent, or cannot
 //! say (`absent_route_for`), as for a local agent that is absent.
 //!
@@ -92,7 +93,14 @@ pub(super) async fn hold_for_down_peer(
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
-    let host = down_host(seen_agents::lookup(&name), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64)?;
+    let seen = seen_agents::lookup(&name)?;
+    let listed_on = seen.hostname.clone();
+    let host = match down_host(Some(seen), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64) {
+        Some(host) => host,
+        // A machine counts as answering until its last good poll is old, so one just switched off still does: ask it once more.
+        None if state.lan_discovery.host_gives_no_answer(&listed_on, &req.target_agent, &state.local_http_client).await => listed_on,
+        None => return None,
+    };
     hold_for_peer(state, req, resp, &name, host, caller_uid, true).await
 }
 

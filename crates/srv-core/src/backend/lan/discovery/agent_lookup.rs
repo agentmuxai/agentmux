@@ -59,6 +59,23 @@ impl LanDiscoveryController {
         self.peers_to_ask().into_iter().filter(|p| p.install_id == install_id && !p.address.is_empty() && !p.auth_key.is_empty()).map(|p| (peer_base_url(&p.address, p.port), p.auth_key)).collect()
     }
 
+    /// Whether the peers on `hostname` give no response at all about `agent_id` now: it can't be reached, whatever its last poll
+    /// said. `false` when one of them answers, yes, no or an error, and when there is none of that name to ask.
+    pub async fn host_gives_no_answer(&self, hostname: &str, agent_id: &str, http: &reqwest::Client) -> bool {
+        use futures_util::StreamExt as _;
+        let on_host: Vec<LanInstance> = self.peers_to_ask().into_iter().filter(|p| p.hostname.eq_ignore_ascii_case(hostname)).collect();
+        let on_host = super::super::envelope_send::permitted(&on_host, super::super::gate::Surface::Lookup).await;
+        let mut inflight = query_peers_concurrently(&on_host, agent_id, http);
+        let mut asked = false;
+        while let Some((_, _, result)) = inflight.next().await {
+            if result.is_ok() {
+                return false;
+            }
+            asked = true;
+        }
+        asked
+    }
+
     /// The peers that run `agent_id`, asked afresh (the cache was checked by the caller), and what was learned remembered.
     pub(super) async fn find_agent_on_peers(&self, agent_id: &str, http: &reqwest::Client) -> Vec<(String, String)> {
         let peers = self.peers_to_ask();
