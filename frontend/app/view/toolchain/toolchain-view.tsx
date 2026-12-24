@@ -159,9 +159,7 @@ function createToolchainState(): ToolchainState {
      *  deliberately counts `behind-pin` only, NOT `pin-behind-upstream`, which
      *  is ours to fix and must never be dressed up as the user's problem. */
     const behindCount = createMemo(
-        () =>
-            rows.filter((r) => !r.loading && rowDrift(r).drift === "behind-pin").length +
-            packs().filter((p) => p.newer).length
+        () => rows.filter((r) => !r.loading && rowDrift(r).drift === "behind-pin").length
     );
 
     const [expandedInstalls, setExpandedInstalls] = createSignal<ReadonlySet<string>>(new Set());
@@ -628,6 +626,7 @@ function renderEnvironment(s: ToolchainState): JSX.Element {
 
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view; 1 when not given. */
 export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element {
+    const packUpdates = () => packs().filter((p) => p.newer).length;
     const s = createToolchainState();
     syncLivenessRows(s);
     onMount(() => {
@@ -645,6 +644,11 @@ export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element 
                 <Show when={s.behindCount() > 0}>
                     <Pill tone="warn" icon="circle-up" title={t("toolchain.behindTip")}>
                         {t("toolchain.behind", { count: s.behindCount() })}
+                    </Pill>
+                </Show>
+                <Show when={packUpdates() > 0}>
+                    <Pill tone="warn" icon="circle-up" title={t("toolchain.packs.updatesTip")}>
+                        {t("toolchain.packs.updates", { count: packUpdates() })}
                     </Pill>
                 </Show>
                 <FilterInput class="ui-card-section-filter" value={s.filter()} onInput={s.setFilter} placeholder={t("toolchain.filter")} />

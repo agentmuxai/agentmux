@@ -18,8 +18,3 @@ export function packMaker(pack: { signature: WidgetSignatureInfo | null; unknown
     if (sig.state === "key_changed") return { text: t("toolchain.packs.maker.otherKey", who), warning: true };
     return { text: t("toolchain.packs.maker.signed", who), warning: false };
 }
-
-/** Whether removing this pack can leave its panes' data for a later install: only when its maker can be told apart. */
-export function canKeepData(pack: { signature: WidgetSignatureInfo | null; unknownMaker: boolean }): boolean {
-    return !pack.unknownMaker && !!pack.signature && pack.signature.state !== "unsigned";
-}

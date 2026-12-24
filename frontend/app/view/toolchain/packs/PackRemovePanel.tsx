@@ -1,28 +1,29 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// "Remove this pack?", asked under its card. Keeping what its panes saved is the default, and is offered only for a
-// pack whose maker can be told apart: otherwise anyone's pack of the same name could read it later.
+// "Remove this pack?", asked under its card. Keeping what its panes saved is the default. Whether it can be kept is
+// srv's to say, from its own record of who signed the pack at install: the window sends only the person's tick, and
+// when the answer or what was saved isn't known, it never says there is nothing to lose.
 
 import { createSignal, Show, type JSX } from "solid-js";
 
 import { ConfirmPanel } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { canKeepData } from "./pack-words";
 import type { PackRow } from "./packs-api";
 
 export function PackRemovePanel(props: {
     pack: PackRow;
-    onRemove: (deleteData: boolean) => Promise<void>;
+    /** `alsoDelete`: the person ticked "Delete it too". */
+    onRemove: (alsoDelete: boolean) => Promise<void>;
     onCancel: () => void;
 }): JSX.Element {
     const [alsoDelete, setAlsoDelete] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
-    const hasData = () => props.pack.widgets.some((w) => w.hasData);
+    const savedNothing = () => props.pack.widgets.every((w) => w.hasData === false);
     const remove = async () => {
         try {
             setError(null);
-            await props.onRemove(!canKeepData(props.pack) || alsoDelete());
+            await props.onRemove(alsoDelete());
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
         }
@@ -41,11 +42,11 @@ export function PackRemovePanel(props: {
             <p>
                 {t("toolchain.packs.remove.panes", { names: props.pack.widgets.map((w) => w.name).join(", ") })}
             </p>
-            <Show
-                when={canKeepData(props.pack)}
-                fallback={<p class="pack-warning">{t("toolchain.packs.remove.dataDeleted")}</p>}
-            >
-                <Show when={hasData()} fallback={<p>{t("toolchain.packs.remove.noData")}</p>}>
+            <Show when={!savedNothing()} fallback={<p>{t("toolchain.packs.remove.noData")}</p>}>
+                <Show
+                    when={props.pack.canKeepData !== false}
+                    fallback={<p class="pack-warning">{t("toolchain.packs.remove.dataDeleted")}</p>}
+                >
                     <p>{t("toolchain.packs.remove.dataKept")}</p>
                     <label class="pack-also-delete">
                         <input type="checkbox" checked={alsoDelete()} onChange={(e) => setAlsoDelete(e.target.checked)} />{" "}

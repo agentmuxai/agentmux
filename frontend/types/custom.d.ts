@@ -730,7 +730,7 @@ declare global {
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */
         showOpenFileDialog(): Promise<string | null>;
         /** Native "choose a folder" dialog: the folder's path, or null when cancelled. */
-        showOpenFolderDialog(): Promise<string | null>;
+        showOpenFolderDialog(title?: string): Promise<string | null>;
         /** Native "open file" dialog filtered to `.abf` (Armory Bundle
          *  Format) files. Resolves to the chosen absolute path, or null if
          *  the user cancelled. See

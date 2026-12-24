@@ -216,8 +216,8 @@ function fileApi() {
         showOpenFileDialog: () => {
             return invokeCommand<string | null>("show_open_file_dialog");
         },
-        showOpenFolderDialog: () => {
-            return invokeCommand<string | null>("show_open_file_dialog", { folder: true });
+        showOpenFolderDialog: (title?: string) => {
+            return invokeCommand<string | null>("show_open_file_dialog", { folder: true, title });
         },
         showOpenBundleDialog: () => {
             return invokeCommand<string | null>("show_open_bundle_dialog");

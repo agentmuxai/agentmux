@@ -83,22 +83,22 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
     };
     const install = () =>
         stage(async () => {
-            const folder = await getApi().showOpenFolderDialog();
+            const folder = await getApi().showOpenFolderDialog(t("toolchain.packs.chooseFolder"));
             return folder ? packsApi.stage(folder) : null;
         });
     const decide = async (ask: PackAsk, approve: boolean) => {
         await getApi().approvals.decidePack(ask.id, ask.hash, approve, ask.signature?.fingerprint ?? "");
         await refreshPacks();
     };
-    const remove = async (pack: PackRow, deleteData: boolean) => {
-        await getApi().approvals.removePack(pack.id, deleteData);
+    const remove = async (pack: PackRow, alsoDelete: boolean) => {
+        await getApi().approvals.removePack(pack.id, alsoDelete);
         setRemoving(null);
         props.setOpenKey(null);
         await refreshPacks();
     };
 
     return (
-        <Show when={props.filter() === "" || shown().length > 0}>
+        <Show when={props.filter() === "" || shown().length > 0 || packsWaiting().length > 0}>
             <section class="toolchain-section toolchain-packs">
                 <div class="toolchain-packs-head">
                     <SectionHeader variant="group" level={4} title={t("toolchain.group.packs")} />
@@ -146,7 +146,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
                         renderAsk={(pack) => (
                             <PackRemovePanel
                                 pack={pack}
-                                onRemove={(deleteData) => remove(pack, deleteData)}
+                                onRemove={(alsoDelete) => remove(pack, alsoDelete)}
                                 onCancel={() => setRemoving(null)}
                             />
                         )}

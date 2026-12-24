@@ -44,6 +44,8 @@ export interface PackRow extends PackFacts {
     state: "ok" | "broken";
     error: string | null;
     sourceProblem: "missing" | "other" | null;
+    /** Whether removing can leave what its panes saved, from srv's record of the signer at install; null: not known. */
+    canKeepData?: boolean | null;
     widgets: PackWidget[];
 }
 

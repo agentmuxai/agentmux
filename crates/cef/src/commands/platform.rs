@@ -1021,10 +1021,11 @@ pub(super) struct NoDialogGuard;
 pub async fn show_open_file_dialog(
     args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    // `folder: true` chooses a folder instead of a file.
+    // `folder: true` chooses a folder instead of a file; `title` says what it is for.
     let folder = args.get("folder").and_then(|v| v.as_bool()) == Some(true);
     let kind = if folder { Kind::Folder } else { Kind::Open };
-    let path = super::file_dialog::ask(DialogSpec::new(kind, ""), "show_open_file_dialog").await?;
+    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or_default();
+    let path = super::file_dialog::ask(DialogSpec::new(kind, title), "show_open_file_dialog").await?;
     Ok(match path {
         Some(p) => serde_json::json!(p.to_string_lossy()),
         None => serde_json::Value::Null,

@@ -40,6 +40,7 @@ function row(over: Partial<PackRow> = {}): PackRow {
         state: "ok",
         error: null,
         sourceProblem: null,
+        canKeepData: true,
         widgets: [
             { id: "acme.board", name: "Board", version: "1.0.0", permissions: ["agents:read"], hasData: true },
         ],
@@ -121,6 +122,7 @@ describe("AgentMux Packs", () => {
 
         await screen.findByText("Install Acme Desk 1.1.0?");
         expect(rpcCall).toHaveBeenCalledWith("packs.stage", { path: "C:/packs/acme-desk" }, expect.anything());
+        expect(showOpenFolderDialog).toHaveBeenCalledWith("Choose a pack's folder");
         expect(decidePack).not.toHaveBeenCalled();
         fireEvent.click(button("Install"));
         await waitFor(() => expect(decidePack).toHaveBeenCalledWith("acme.desk", "h2", true, "ab12"));
@@ -176,15 +178,44 @@ describe("AgentMux Packs", () => {
         await waitFor(() => expect(removePack).toHaveBeenCalledWith("acme.desk", false));
     });
 
-    it("deletes an unsigned pack's data with it, and says so", async () => {
-        srv({ packs: [row({ signature: unsigned })] });
+    it("says when a pack's saved data cannot be kept, and sends only the person's tick", async () => {
+        srv({ packs: [row({ signature: unsigned, canKeepData: false })] });
         show();
         await open();
         fireEvent.click(button("Remove…"));
         expect(screen.queryByRole("checkbox")).toBeNull();
-        expect(screen.getByText(/What they saved is deleted/)).toBeInTheDocument();
+        expect(screen.getByText(/Anything they saved is deleted/)).toBeInTheDocument();
         fireEvent.click(button("Remove pack"));
-        await waitFor(() => expect(removePack).toHaveBeenCalledWith("acme.desk", true));
+        await waitFor(() => expect(removePack).toHaveBeenCalledWith("acme.desk", false));
+    });
+
+    it("keeps the data of a damaged pack whose signature and saved data can't be read", async () => {
+        const widgets = [{ id: "acme.board", name: "Board", version: "1.0.0", permissions: [] }];
+        srv({ packs: [row({ state: "broken", signature: null, canKeepData: null, widgets })] });
+        show();
+        await open();
+        fireEvent.click(button("Remove…"));
+        expect(screen.getByText(/Anything they saved is kept/)).toBeInTheDocument();
+        expect(screen.queryByText("They have saved nothing.")).toBeNull();
+        fireEvent.click(button("Remove pack"));
+        await waitFor(() => expect(removePack).toHaveBeenCalledWith("acme.desk", false));
+    });
+
+    it("speaks of no data being deleted when there is none", async () => {
+        const widgets = [{ id: "acme.board", name: "Board", version: "1.0.0", permissions: [], hasData: false }];
+        srv({ packs: [row({ signature: unsigned, canKeepData: false, widgets })] });
+        show();
+        await open();
+        fireEvent.click(button("Remove…"));
+        expect(screen.getByText("They have saved nothing.")).toBeInTheDocument();
+        expect(screen.queryByText(/is deleted/)).toBeNull();
+    });
+
+    it("shows a waiting question however the pane is filtered", async () => {
+        srv({ waiting: [ask()] });
+        render(() => <PacksSection filter={() => "node"} openKey={() => null} setOpenKey={() => {}} />);
+        startPacks();
+        await screen.findByText("Update Acme Desk from 1.0.0 to 1.1.0?");
     });
 
     it("says when the folder a pack came from is gone", async () => {
