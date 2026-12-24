@@ -172,6 +172,15 @@ fn a_database_written_deep_in_the_folder_keeps_it_though_no_folder_time_moved() 
     let file = db.join("objects.db");
     std::fs::write(&file, b"x").unwrap();
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(judged_at - Duration::from_secs(600)).unwrap();
+    // Its databases are in the running version, copied after that write: only the time of the write can keep it.
+    for (v, from) in [("0.60.5", "0.60.1"), ("0.60.6", "0.60.5")] {
+        let db = l.versions_root.join(v).join("data/db");
+        std::fs::create_dir_all(&db).unwrap();
+        let record = db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE);
+        std::fs::write(&record, from).unwrap();
+        std::fs::File::options().write(true).open(&record).unwrap().set_modified(judged_at - Duration::from_secs(300)).unwrap();
+    }
+    assert!(carried_chain(&l).is_some_and(|chain| chain.contains(&(0, 60, 1))));
     let day = Policy { idle: Duration::from_secs(24 * 3600), ..Policy::default() };
     let p = plan(&l, &day, judged_at, &nothing_running());
     assert_eq!(kept_as(&p, "0.60.1"), Some(Keep::RecentlyActive));
