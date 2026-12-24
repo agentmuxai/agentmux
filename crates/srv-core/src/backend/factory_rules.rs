@@ -8,6 +8,7 @@
 //! The text ships in `factory-rules.json` and is not a Global Memory row: a build that shares the store and doesn't
 //! know these parts would give every one of them to every agent.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -30,7 +31,7 @@ struct Rules {
     /// For everyone the rules reach.
     common: String,
     /// By the seat's role.
-    roles: std::collections::BTreeMap<String, String>,
+    roles: BTreeMap<String, String>,
     /// For an agent with no seat that no one answers to.
     no_seat: String,
     /// Added after the role's part for the agent that looks after this computer ([`is_steward`]).
@@ -46,13 +47,20 @@ fn rules() -> Option<&'static Rules> {
 /// for an agent this computer has no definition of. `with_area` is false for an agent that is not to be told what
 /// other people wrote about its work (a limited recipient).
 pub fn block_for(mstore: &Store, agent_id: &str, with_area: bool) -> String {
-    let Ok(mut defs) = mstore.agent_def_list() else { return String::new() };
+    blocks_for(mstore, &[(agent_id, with_area)]).and_then(|blocks| blocks.into_values().next()).unwrap_or_default()
+}
+
+/// [`block_for`] for several agents from one reading of the definitions, by agent id. `None` when they can't be read,
+/// so a caller watching for changes does not take that for the rules having gone.
+pub fn blocks_for(mstore: &Store, agents: &[(&str, bool)]) -> Option<BTreeMap<String, String>> {
+    let mut defs = mstore.agent_def_list().ok()?;
     // A spawned worker's seat is worked out, not given: it does not start the rules by itself.
-    if !defs.iter().any(|d| d.seat.is_some()) {
-        return String::new();
+    let started = defs.iter().any(|d| d.seat.is_some());
+    if started {
+        apply_effective_seats(mstore, &mut defs);
     }
-    apply_effective_seats(mstore, &mut defs);
-    block_from(&defs, agent_id, with_area)
+    let block = |id: &str, with_area| if started { block_from(&defs, id, with_area) } else { String::new() };
+    Some(agents.iter().map(|&(id, with_area)| (id.to_string(), block(id, with_area))).collect())
 }
 
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.

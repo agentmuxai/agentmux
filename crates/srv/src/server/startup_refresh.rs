@@ -17,6 +17,8 @@
 //! down, or while the folder was held by a pane nobody looked at, is brought current without waiting for a change.
 //! A pass writes a file only when its text differs. When Global Memory moves, each running agent also gets one short
 //! `[AgentMux]` note naming the changed entries, held for its next turn, at most one every [`NOTE_EVERY`].
+//!
+//! The factory rules are part of the same file, and are watched on the same checks (`factory_rules_notes`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -96,6 +98,7 @@ struct Pass {
     watch: Watch,
     names: Names,
     notes: NoteGate,
+    factory: super::factory_rules_notes::Watch,
     checks: u64,
 }
 
@@ -112,7 +115,8 @@ impl Pass {
         // pane even though nothing moved: a file older than this srv, or one of a pane nobody was looking at, is
         // brought current. A file that already holds the text is not written again.
         let reconcile = self.checks == 2 || self.checks % RECONCILE_EVERY == 0;
-        if moved || reconcile {
+        let rules_moved = self.factory.check(state, &agent_panes(&state.mstore));
+        if moved || rules_moved || reconcile {
             refresh_running(state);
         }
         if let Some(text) = self.notes.due(agentmux_common::time::now_ms()) {
