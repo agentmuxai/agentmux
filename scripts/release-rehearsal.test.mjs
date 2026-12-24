@@ -103,8 +103,7 @@ describe("release-rehearse-manifest.sh", () => {
         expect(existsSync(join(work, "key.pem"))).toBe(false);
     });
 
-    it("stops on a file the manifest cannot name", (ctx) => {
-        if (keySkipReason) ctx.skip(keySkipReason);
+    it("stops on a file the manifest cannot name", () => {
         const t = tree([PORTABLE]);
         flatten(t);
         writeFileSync(join(t.out, "bad name with spaces.7z"), "x");
