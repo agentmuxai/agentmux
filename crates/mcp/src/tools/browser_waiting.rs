@@ -5,6 +5,7 @@
 //! (docs/specs/SPEC_WAITING_CALLS_RETURN_AND_FREE_THE_TURN_2026_11_10.md): what the agent reads then, and the
 //! two actions that ask about or take down such a request, `request_status` and `cancel_request`.
 
+use agentmux_common::browser_control_types::CLICK_UNANSWERED;
 use anyhow::Result;
 use serde_json::Value;
 
@@ -73,6 +74,8 @@ fn status_text(d: &Value) -> String {
         "declined" => format!("Request {id} ({question}): the person declined it ({}). Don't retry it; ask them what to do.", ago("ended_secs_ago")),
         "timed_out" => format!("Request {id} ({question}): nobody answered in time ({}). Ask them in chat before trying again.", ago("ended_secs_ago")),
         "void" => format!("Request {id} ({question}): void, nothing was done ({}):{detail}", ago("ended_secs_ago")),
+        // Sent, with no reply from the page: not "wasn't done", which would have it asked for and made again.
+        "failed" if detail.contains(CLICK_UNANSWERED) => format!("Request {id} ({question}): the person approved it ({}); {CLICK_UNANSWERED}.", ago("ended_secs_ago")),
         "failed" => format!("Request {id} ({question}): the person approved it, but it wasn't done ({}):{detail}", ago("ended_secs_ago")),
         "cancelled" => format!("Request {id} ({question}): you took it back ({}).", ago("ended_secs_ago")),
         other => format!("Request {id}: {other}."),
@@ -113,5 +116,14 @@ mod tests {
         assert!(status_text(&d("void", Some("the page changed"))).contains("void, nothing was done (3 min ago): the page changed"));
         assert!(status_text(&d("failed", Some("the form changed"))).contains("wasn't done (3 min ago): the form changed"));
         assert!(status_text(&d("cancelled", None)).contains("you took it back"));
+    }
+
+    #[test]
+    fn a_click_the_page_has_not_answered_is_not_reported_as_not_done() {
+        // As srv hands it on, under whatever the call added in front.
+        let why = format!("browser host: {CLICK_UNANSWERED}");
+        let t = status_text(&json!({ "request": "r-3", "question": "Click \"Delete\"", "status": "failed", "detail": why, "ended_secs_ago": 5 }));
+        assert!(t.contains("the click was sent") && t.contains("before repeating it"), "{t}");
+        assert!(!t.contains("wasn't done"), "{t}");
     }
 }

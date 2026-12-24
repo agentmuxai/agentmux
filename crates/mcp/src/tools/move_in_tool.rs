@@ -11,7 +11,7 @@ use super::*;
 pub(super) const ACTIONS: &[&str] = &["inventory", "plan", "run", "status", "undo"];
 
 /// Two approval cards (import/create, then the dreaming cost) and the import of a large history can take a while.
-const WAIT: std::time::Duration = std::time::Duration::from_secs(900);
+pub(super) const WAIT: std::time::Duration = std::time::Duration::from_secs(900);
 
 const FIELDS: &[(&str, &str)] = &[
     ("plan_id", "planId"),

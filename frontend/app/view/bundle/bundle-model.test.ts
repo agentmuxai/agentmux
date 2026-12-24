@@ -13,6 +13,7 @@ import {
     serializeInstructionsByProvider,
 } from "./bundle-model";
 import type { Bundle, BundleValidationReport } from "@/app/store/rpc-api";
+import { sha256Hex } from "@/util/sha256";
 
 // reagent P1, PR #2523: instructions_by_provider (ABF v0.2 §2.2) was
 // previously dropped by the edit round-trip. Since this form has no field
@@ -130,10 +131,12 @@ describe("provider/model round-trip", () => {
 // refresh(); ValidateBundleCommand is the one under test.
 const listMemoriesMock = vi.fn().mockResolvedValue([]);
 const validateBundleMock = vi.fn();
+const upsertMock = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ListBundlesCommand: (...args: unknown[]) => listMemoriesMock(...args),
         ValidateBundleCommand: (...args: unknown[]) => validateBundleMock(...args),
+        UpsertBundleCommand: (...args: unknown[]) => upsertMock(...args),
     },
 }));
 
@@ -473,5 +476,32 @@ describe("instructions_by_provider authoring model", () => {
                 { provider: "..", content: "B" },
             ]),
         ).toEqual([]);
+    });
+});
+
+describe("saving an instruction set over a change made elsewhere", () => {
+    const row = (over: Record<string, unknown> = {}) =>
+        ({ id: "b1", name: "Rules", description: "", instructions: "v1", is_global: true, created_at: 1, updated_at: 1, ...over }) as Bundle;
+
+    test("is refused once, then replaces knowingly, keeping Global Memory as it is now", async () => {
+        const { BundleViewModel } = await import("./bundle-model");
+        const model = new BundleViewModel();
+        model.startEdit(row());
+        model.setDraft({ ...model.draftAtom()!, description: "mine" });
+        listMemoriesMock.mockResolvedValue([row({ instructions: "v2", is_global: false })]);
+
+        await model.saveDraft();
+        expect(upsertMock).not.toHaveBeenCalled();
+        expect(model.errorAtom()).toContain("changed elsewhere");
+        expect(model.draftAtom()?.description).toBe("mine");
+
+        upsertMock.mockResolvedValue(row());
+        await model.saveDraft();
+        expect(upsertMock.mock.calls[0][1]).toMatchObject({
+            description: "mine",
+            is_global: false,
+            base_sha256: await sha256Hex("Rules\0v2"),
+        });
+        listMemoriesMock.mockResolvedValue([]);
     });
 });
