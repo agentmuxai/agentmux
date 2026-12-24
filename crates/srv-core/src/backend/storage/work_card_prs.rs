@@ -178,6 +178,44 @@ impl WorkCardPr {
     pub fn may_close(&self) -> bool {
         PrSource::parse(&self.source).may_close()
     }
+
+    /// Every commit something named for this pull request, with when: the verdicts', the checks' and the reported head.
+    fn named_heads(&self) -> impl Iterator<Item = (&str, i64)> + '_ {
+        self.verdicts
+            .iter()
+            .map(|v| (v.head.as_str(), v.at))
+            .chain(std::iter::once((self.checks_head.as_str(), self.checks_at)))
+            .chain(std::iter::once((self.head.as_str(), self.updated_at)))
+            .filter(|(head, _)| !head.is_empty())
+    }
+
+    /// The newest commit anything named, by time. A report only tells of a push when its event is one of those it reads, so
+    /// a notice on a newer commit than the reported head wins by being later. A notice for an older commit that arrives
+    /// after a push cannot be told from one for a new commit without the commits' order; what reads this follows the notices.
+    pub fn newest_head(&self) -> Option<(&str, i64)> {
+        self.named_heads().max_by_key(|(_, at)| *at)
+    }
+
+    /// The commits a gate's mark is compared with: the newest one named, and, for a mark made at `since`, any other commit
+    /// named after it (so a late notice about the old commit does not bring back a mark that a newer push undid). Each in
+    /// the longest form it was named in. With no `since`, the newest alone: what a mark made now is on.
+    pub fn heads_since(&self, since: Option<i64>) -> Vec<&str> {
+        let Some((newest, _)) = self.newest_head() else { return Vec::new() };
+        let mut out = vec![self.longest_form(newest)];
+        if let Some(since) = since {
+            for (head, at) in self.named_heads() {
+                if at > since && !out.iter().any(|seen| same_head(seen, head)) {
+                    out.push(self.longest_form(head));
+                }
+            }
+        }
+        out
+    }
+
+    /// The longest id the commit `head` was named by (one notice may abbreviate what another gives whole).
+    fn longest_form<'a>(&'a self, head: &'a str) -> &'a str {
+        self.named_heads().map(|(h, _)| h).filter(|h| same_head(h, head)).max_by_key(|h| h.len()).unwrap_or(head)
+    }
 }
 
 /// What the card's list of pull requests adds up to, derived and never stored (§3).
@@ -302,18 +340,7 @@ fn same_head(a: &str, b: &str) -> bool {
 /// request waits on (`reviews::waits_on`, the one table). A verdict or checks result given on a commit older than the
 /// newest one a later notice named is stale or not shown: it is of a head that moved.
 fn derive_flow(pr: &mut WorkCardPr, task_state: &str) {
-    // The newest commit anything named, by time: a verdict, the checks, or the pull request's own reported head (a
-    // report only tells of a push when its event is one of those it reads, so a notice on a newer commit than the
-    // reported head wins by being later). A notice for an older commit that arrives after a push cannot be told
-    // from one for a new commit without the commits' order; the table then follows the notices.
-    let newest: Option<(String, i64)> = pr
-        .verdicts
-        .iter()
-        .filter(|v| !v.head.is_empty())
-        .map(|v| (v.head.clone(), v.at))
-        .chain((!pr.checks_head.is_empty()).then(|| (pr.checks_head.clone(), pr.checks_at)))
-        .chain((!pr.head.is_empty()).then(|| (pr.head.clone(), pr.updated_at)))
-        .max_by_key(|(_, at)| *at);
+    let newest: Option<(String, i64)> = pr.newest_head().map(|(head, at)| (head.to_string(), at));
     for v in &mut pr.verdicts {
         v.stale = match (&newest, v.head.is_empty()) {
             (Some((head, at)), false) => !same_head(head, &v.head) && *at >= v.at,

@@ -60,7 +60,7 @@ vi.mock("@/app/store/services", () => ({
     WorkspaceService: { RenameUserWorkspace: vi.fn(async () => {}), Flush: vi.fn() },
     WindowService: { ListClosedWindows: vi.fn(async () => []), PlaceWindowSlots: vi.fn(async (k: string[]) => k) },
 }));
-vi.mock("@/app/window/window-close", () => ({ requestRemoveWindow: h.removeOpen, reopenClosedWindow: vi.fn(), removeClosedWindow: vi.fn() }));
+vi.mock("@/app/window/window-close", () => ({ requestRemoveWindow: h.removeOpen, reopenClosedWindow: vi.fn(), requestRemoveClosedWindow: vi.fn() }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: vi.fn() }));
 vi.mock("@/app/store/window-opacity-store", () => ({ liveWindowOpacity: (label: string) => h.live.get(label) ?? null, setWindowOpacityFor: h.setOpacity }));
 vi.mock("@/app/store/window-appearance", () => ({ opacityFor: (meta?: Record<string, unknown>) => (meta?.["window:opacity"] as number | undefined) ?? 1, openNewWindowFromHere: vi.fn() }));
@@ -190,7 +190,7 @@ describe("an open window's remove button", () => {
     it("removes the window from the workspace, without focusing it", async () => {
         await renderPanel();
         const button = remove(rows()[1]);
-        expect(button.getAttribute("aria-label")).toBe("Remove from workspace");
+        expect(button.getAttribute("aria-label")).toBe("Remove Reviews from workspace");
         fireEvent.click(button);
         expect(h.removeOpen.mock.calls[0][0]).toEqual({ windowId: "win2", label: "window-2" });
         expect(h.focusWindow).not.toHaveBeenCalled();

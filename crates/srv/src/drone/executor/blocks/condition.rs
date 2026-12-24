@@ -42,7 +42,13 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         return Ok(json!({ "result": result }));
     }
     let result = match split_binop(raw) {
-        Some((lhs, op, rhs)) => compare(&scope.resolve(lhs), op, &scope.resolve(rhs)),
+        Some((lhs, op, rhs)) => {
+            let (left, right) = (scope.resolve(lhs), scope.resolve(rhs));
+            if matches!(op, "<" | "<=" | ">" | ">=") {
+                refuse_ordering_nothing((lhs, left.as_str()), op, (rhs, right.as_str()))?;
+            }
+            compare(&left, op, &right)
+        }
         None => bare_boolean(&scope.resolve(raw))?,
     };
     Ok(json!({ "result": result }))
@@ -131,9 +137,25 @@ fn bare_boolean(text: &str) -> Result<bool, String> {
     }
 }
 
+/// What a side compares as: trimmed, without its quotes.
+fn bare(side: &str) -> &str {
+    side.trim().trim_matches(|c| c == '\'' || c == '"')
+}
+
+/// As text, nothing sorts before everything, so a value that is not there would pass `< 10`: a side that was a
+/// reference and came out empty stops the step. Against a written `''` it is a test for "not empty", and stands.
+fn refuse_ordering_nothing(left: (&str, &str), op: &str, right: (&str, &str)) -> Result<(), String> {
+    for ((written, got), (other, other_got)) in [(left, right), (right, left)] {
+        let asks_if_empty = !other.contains("{{") && bare(other_got).is_empty();
+        if written.contains("{{") && bare(got).is_empty() && !asks_if_empty {
+            return Err(format!("condition: `{}` is empty, so `{op}` has nothing to compare", bare(written)));
+        }
+    }
+    Ok(())
+}
+
 fn compare(lhs: &str, op: &str, rhs: &str) -> bool {
-    let lhs = lhs.trim().trim_matches(|c| c == '\'' || c == '"');
-    let rhs = rhs.trim().trim_matches(|c| c == '\'' || c == '"');
+    let (lhs, rhs) = (bare(lhs), bare(rhs));
     if let (Ok(a), Ok(b)) = (lhs.parse::<f64>(), rhs.parse::<f64>()) {
         return match op {
             "==" => (a - b).abs() < f64::EPSILON,
@@ -387,5 +409,22 @@ mod tests {
         let body = scope.resolve(tell.data["body"].as_str().unwrap());
         assert!(body.contains("task #412 (Fix the thing) is still claimed by agent5."), "{body}");
         assert!(body.contains("https://github.com/acme/site/pull/9"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_value_that_is_not_there_is_not_less_than_anything() {
+        let mut scope = ExecutionScope::new();
+        scope.outputs.insert("usage".to_string(), json!({ "body": "Service Unavailable", "day": "2026-01-02" }));
+        for expr in ["{{usage.body.remaining}} < 10", "{{usage.body.remaining}} <= 10", "10 > {{usage.body.remaining}}", "'{{usage.body.remaining}}' >= 'a'"] {
+            let err = run(&mk(expr), &scope).await.expect_err(expr);
+            assert!(err.contains("usage.body.remaining") && err.contains("is empty"), "{expr}: {err}");
+        }
+        let result = |expr: &'static str| {
+            let (node, scope) = (mk(expr), scope.clone());
+            async move { run(&node, &scope).await.unwrap()["result"].clone() }
+        };
+        assert_eq!(result("{{usage.body.remaining}} > ''").await, json!(false), "a test for not empty stands");
+        assert_eq!(result("{{usage.body.remaining}} == ''").await, json!(true));
+        assert_eq!(result("{{usage.day}} < 2026-02-01").await, json!(true), "text still sorts");
     }
 }

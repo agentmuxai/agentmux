@@ -14,13 +14,13 @@ use libc;
 use portable_pty::CommandBuilder;
 use tokio::sync::mpsc;
 
-use super::super::{
-    BlockControllerRuntimeStatus, BlockInputUnion, Controller, META_KEY_CMD_ENV, STATUS_DONE,
-};
+use super::super::{BlockControllerRuntimeStatus, BlockInputUnion, Controller, META_KEY_CMD_ENV};
 #[cfg(unix)]
 use super::controller::KILL_GRACE_SECS;
 use super::controller::{ShellController, SHELL_INPUT_CH_SIZE};
 use super::file_ops::handle_append_block_file;
+#[cfg(unix)]
+use super::hang_up::ask_to_exit;
 use super::pty::{PTY_CHANNEL_CAPACITY, PTY_COALESCE_MAX_BYTES};
 use super::spawn_command::SpawnPlan;
 use super::start_steps::{is_agent_pane, program_name, RemotePlan};
@@ -382,12 +382,7 @@ impl ShellController {
     /// Ends a start that was refused before anything ran: the pane is done,
     /// with no exit code, and the controller can be started again.
     fn refuse_start(&self, message: String) -> Result<(), String> {
-        let mut inner = self.inner.lock().unwrap();
-        Self::set_status(&mut inner, STATUS_DONE);
-        inner.proc_exit_code = -1;
-        inner.input_tx = None;
-        drop(inner);
-        self.unlock_run();
+        self.end_failed_start();
         Err(message)
     }
 }
@@ -491,7 +486,7 @@ impl Controller for ShellController {
         let mut child = self.spawn_child(&pair, cmd, &cmd_str, is_agent)?;
 
         let spawn_ts_ms = agentmux_common::time::now_ms();
-        self.record_spawn(child.process_id(), is_agent, &prog_name, agent_id_for_jekt.clone(), spawn_ts_ms);
+        self.record_spawn(child.process_id(), is_agent, cmd_str.is_empty(), &prog_name, agent_id_for_jekt.clone(), spawn_ts_ms);
 
         // Re-publish now that the spawn metadata exists. The `running` status
         // above goes out BEFORE the PTY child is created, so it carries no
@@ -542,17 +537,17 @@ impl Controller for ShellController {
     fn stop(&self, _graceful: bool, new_status: &str) -> Result<(), String> {
         // Extract what we need from the lock, release it before any async work.
         #[allow(unused_variables)] // used under #[cfg(unix)] only
-        let pid_to_kill = {
+        let (pid_to_kill, runs_shell) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.proc_status == new_status {
                 return Ok(());
             }
             let pid = inner.child_pid;
-            // Drop the input channel — closes PTY writer → delivers EOF/SIGHUP as
-            // belt-and-suspenders in case signal delivery fails on the platform.
+            // Drop the input channel: the input task closes the PTY, typing nothing
+            // into it (pty_tasks.rs); for a shell, the hang-up below is what ends it.
             inner.input_tx = None;
             Self::set_status(&mut inner, new_status);
-            pid
+            (pid, inner.runs_shell)
         };
 
         // Send SIGTERM to the process group so that child processes spawned by
@@ -562,8 +557,7 @@ impl Controller for ShellController {
         // that ignore or delay on SIGTERM.
         #[cfg(unix)]
         if let Some(pid) = pid_to_kill {
-            // SAFETY: kill() is a well-defined POSIX syscall.
-            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGTERM) };
+            ask_to_exit(-(pid as libc::pid_t), runs_shell);
             tokio::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(KILL_GRACE_SECS)).await;
                 unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
@@ -630,7 +624,7 @@ impl Controller for ShellController {
         // descendant (e.g. `task dev`) survives. See
         // docs/specs/SPEC_BACKGROUND_TASK_TEARDOWN_SURVIVAL_2026_08_20.md.
         #[allow(unused_variables)] // used under #[cfg(unix)] only
-        let pid_to_kill = {
+        let (pid_to_kill, runs_shell) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.proc_status == new_status {
                 return Ok(());
@@ -638,7 +632,7 @@ impl Controller for ShellController {
             let pid = inner.child_pid;
             inner.input_tx = None;
             Self::set_status(&mut inner, new_status);
-            pid
+            (pid, inner.runs_shell)
         };
 
         let Some(pid) = pid_to_kill else { return Ok(()) };
@@ -677,8 +671,7 @@ impl Controller for ShellController {
         // SIGKILLs the pid itself and returns `true`.
         #[cfg(unix)]
         {
-            // SAFETY: kill() is a well-defined POSIX syscall.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            ask_to_exit(pid as libc::pid_t, runs_shell);
             tokio::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(KILL_GRACE_SECS)).await;
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };

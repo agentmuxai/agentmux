@@ -37,6 +37,9 @@ pub(crate) struct Records {
     /// Root pane → the chain's site list.
     #[serde(default)]
     pub lists: BTreeMap<String, Vec<String>>,
+    /// Root pane → the sites the chain was opened with.
+    #[serde(default)]
+    pub opened: BTreeMap<String, Vec<String>>,
 }
 
 fn path() -> PathBuf {
@@ -45,8 +48,8 @@ fn path() -> PathBuf {
 
 /// What srv holds now.
 fn current() -> Records {
-    let (members, lists) = browser_allowlist::chains();
-    Records { owners: browser_owner::all_owners(), members, lists }
+    let (members, lists, opened) = browser_allowlist::chains();
+    Records { owners: browser_owner::all_owners(), members, lists, opened }
 }
 
 /// The part of `saved` that is still true: a pane that is still there as a browser pane its agent
@@ -63,8 +66,25 @@ fn still_true(saved: Records, block_of: impl Fn(&str) -> Option<Block>) -> Recor
         })
         .collect();
     let members: BTreeMap<String, String> = saved.members.into_iter().filter(|(pane, _)| owners.contains_key(pane)).collect();
-    let lists = saved.lists.into_iter().filter(|(root, _)| members.values().any(|r| r == root)).collect();
-    Records { owners, members, lists }
+    let kept = |(root, _): &(String, Vec<String>)| members.values().any(|r| r == root);
+    let lists = saved.lists.into_iter().filter(kept).collect();
+    let opened = saved.opened.into_iter().filter(kept).collect();
+    Records { owners, members, lists, opened }
+}
+
+/// What of `held` may be written: nothing of an Incognito pane, whose sites are kept in memory only.
+fn for_disk(mut held: Records, incognito: impl Fn(&str) -> bool) -> Records {
+    held.owners.retain(|pane, _| !incognito(pane));
+    held.members.retain(|pane, _| !incognito(pane));
+    let members = &held.members;
+    held.lists.retain(|root, _| members.values().any(|r| r == root));
+    held.opened.retain(|root, _| members.values().any(|r| r == root));
+    held
+}
+
+/// What the next write puts in the file.
+pub(crate) fn to_write(state: &AppState) -> Records {
+    for_disk(current(), |pane| crate::server::browser_identity::is_incognito_pane(state, pane))
 }
 
 /// Read the file and put back what is still true. Called once at startup, before anything
@@ -83,16 +103,18 @@ pub(crate) fn restore(state: &AppState) {
     }
     for (pane, root) in &kept.members {
         if let Some(list) = kept.lists.get(root) {
-            browser_allowlist::restore(pane, root, list.clone());
+            browser_allowlist::restore(pane, root, list.clone(), kept.opened.get(root).cloned().unwrap_or_default());
         }
     }
     tracing::info!(owned = kept.owners.len(), limited = kept.members.len(), "[browser-records] restored");
+    // At once, so a file an earlier build left holds nothing it may not.
+    save(state);
 }
 
 /// Write the records to the file, unless they are what the last write left there.
-pub(crate) fn save() {
+pub(crate) fn save(state: &AppState) {
     static LAST: OnceLock<Mutex<Option<Records>>> = OnceLock::new();
-    let now = current();
+    let now = to_write(state);
     let mut last = LAST.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
     if last.as_ref() == Some(&now) {
         return;
@@ -134,6 +156,7 @@ mod tests {
             owners: [pair("kept", "lark"), pair("taken-over", "lark"), pair("gone", "lark"), pair("other-agent", "lark"), pair("not-a-browser", "lark")].into(),
             members: [pair("kept", "root"), pair("taken-over", "root2"), pair("gone", "root3")].into(),
             lists: [("root".to_string(), vec!["https://a.example".to_string()]), ("root2".to_string(), vec![]), ("root3".to_string(), vec![])].into(),
+            opened: [("root".to_string(), vec![]), ("root2".to_string(), vec![])].into(),
         };
         let blocks: BTreeMap<&str, Block> = [
             ("kept", block("browser", Some("Lark"))),
@@ -146,6 +169,22 @@ mod tests {
         assert_eq!(back.owners, [pair("kept", "lark")].into());
         assert_eq!(back.members, [pair("kept", "root")].into());
         assert_eq!(back.lists.keys().collect::<Vec<_>>(), vec!["root"]);
+        assert_eq!(back.opened.keys().collect::<Vec<_>>(), vec!["root"]);
+    }
+
+    #[test]
+    fn an_incognito_pane_and_its_sites_are_not_written() {
+        let held = Records {
+            owners: [pair("private", "lark"), pair("plain", "lark")].into(),
+            members: [pair("private", "r1"), pair("plain", "r2")].into(),
+            lists: [("r1".to_string(), vec!["https://hidden-site.example".to_string()]), ("r2".to_string(), vec!["https://plain-site.example".to_string()])].into(),
+            opened: [("r1".to_string(), vec!["https://hidden-site.example".to_string()]), ("r2".to_string(), vec![])].into(),
+        };
+        let written = for_disk(held, |pane| pane == "private");
+        assert_eq!(written.owners, [pair("plain", "lark")].into());
+        assert_eq!(written.members, [pair("plain", "r2")].into());
+        assert_eq!(written.lists.keys().collect::<Vec<_>>(), vec!["r2"]);
+        assert_eq!(written.opened.keys().collect::<Vec<_>>(), vec!["r2"]);
     }
 
     #[test]
@@ -163,6 +202,7 @@ mod tests {
             owners: [pair("popup", "lark")].into(),
             members: [pair("popup", "root-closed")].into(),
             lists: [("root-closed".to_string(), vec!["https://a.example".to_string()])].into(),
+            ..Default::default()
         };
         let back = still_true(saved, |p| (p == "popup").then(|| block("browser", Some("lark"))));
         assert_eq!(back.lists.get("root-closed").map(Vec::len), Some(1));
@@ -171,7 +211,7 @@ mod tests {
     #[test]
     fn restored_records_drive_the_owner_and_the_site_list() {
         browser_owner::restore("rec-popup", "lark");
-        browser_allowlist::restore("rec-popup", "rec-root", vec!["https://a.example".to_string()]);
+        browser_allowlist::restore("rec-popup", "rec-root", vec!["https://a.example".to_string()], vec!["https://a.example".to_string()]);
         assert_eq!(browser_owner::owner_of("rec-popup").as_deref(), Some("lark"));
         assert_eq!(browser_allowlist::list_for("rec-popup"), Some(vec!["https://a.example".to_string()]));
         assert!(browser_allowlist::refuse_non_web_navigation("rec-popup", "data:text/html,hi").is_some());
@@ -192,6 +232,7 @@ mod tests {
             owners: [pair("a", "lark")].into(),
             members: [pair("a", "r")].into(),
             lists: [("r".to_string(), vec!["https://a.example".to_string()])].into(),
+            opened: [("r".to_string(), vec!["https://a.example".to_string()])].into(),
         };
         let back: Records = serde_json::from_slice(&serde_json::to_vec_pretty(&r).unwrap()).unwrap();
         assert_eq!(back, r);

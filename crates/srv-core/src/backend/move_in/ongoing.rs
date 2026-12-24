@@ -261,6 +261,17 @@ fn record_progress(
 /// Run one poll from the plan's saved consent. Only sessions not already in the plan's checkpoint are handed
 /// to the importer; the sources are read only.
 pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<PollOutcome, String> {
+    poll_after_scan(fs, data_dir, home, now_ms, || {})
+}
+
+/// [`poll`], with `scanned` run between reading the sources and importing from them: where a test turns it off.
+fn poll_after_scan(
+    fs: &FileStore,
+    data_dir: &Path,
+    home: Home,
+    now_ms: i64,
+    scanned: impl FnOnce(),
+) -> Result<PollOutcome, String> {
     let state = read(data_dir)?.ok_or("ongoing mode is off")?;
     if !effective(&state, now_ms) {
         return Err(if state.enabled {
@@ -291,7 +302,20 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
     });
     // The scan makes its own plan id; what it imports belongs to the ongoing plan's folder, checkpoint and undo.
     found.plan_id = state.plan_id.clone();
+    scanned();
+    // Reading the sources takes a while: the person may have turned it, or a tool, off since.
+    let Some(still) = read(data_dir)?.filter(|s| effective(s, now_ms)) else {
+        return Ok(PollOutcome::default());
+    };
+    found.sessions.retain(|row| still.tools.contains(&row.tool));
     let report = ingest::run(fs, &found, data_dir)?;
+    // What is new reaches the agent made for its folder, not only the store; with no domain map, it reaches nobody.
+    let made = plan::read_ready(data_dir, &state.plan_id)?;
+    if let (Some(mut ready), Some(map)) = (made, plan::read_domains(data_dir, &state.plan_id)?) {
+        if super::create::take_new_sessions(&mut ready, &map, &found.sessions) > 0 {
+            plan::write_ready(data_dir, &ready).map_err(|e| format!("the agents could not be given the new sessions: {e}"))?;
+        }
+    }
     let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
     let failed = report.failed.len();
@@ -315,6 +339,7 @@ fn request_from(inventory: &Inventory, state: &State, home: Home, now_ms: i64) -
 mod tests {
     use super::*;
     use crate::backend::move_in::plan::Consent;
+    use crate::backend::move_in::domains::{self, DomainState};
     use crate::backend::move_in::stores::Os;
     use crate::backend::move_in::{inventory, Tool};
     use std::path::Path;
@@ -403,6 +428,85 @@ mod tests {
         assert_eq!(fresh.imported, 1);
         let book = ingest::read_checkpoint(&data, &inv.plan_id).unwrap();
         assert_eq!(book.entries.len(), 2);
+    }
+
+    #[test]
+    fn turning_it_off_while_a_check_reads_the_sources_imports_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        let mut state = start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        state.last_check_ms = None;
+        write(&data, &state).unwrap();
+
+        let out = poll_after_scan(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000, || {
+            let _held = lock_state();
+            let mut off = read(&data).unwrap().unwrap();
+            stop_polling(&mut off);
+            write(&data, &off).unwrap();
+        })
+        .unwrap();
+
+        assert!(!out.checked);
+        assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
+    }
+
+    /// What an agent made for `/work/site` holds after a second session appears there and one check runs, with
+    /// the domain map changed by `edit` first.
+    fn held_after_a_new_session(edit: impl FnOnce(&mut DomainState)) -> Vec<String> {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let mut map = domains::build(&inv, 1);
+        let own = map.domains[0].id.clone();
+        edit(&mut map);
+        plan::write_domains(&data, &map).unwrap();
+        let ready: super::super::create::ReadyState = serde_json::from_value(serde_json::json!({
+            "version": 1, "planId": inv.plan_id, "createdMs": 1, "undoneMs": null,
+            "agents": [{
+                "proposedId": "a-1", "domainId": own, "domainName": "Site", "definitionId": "def-1", "slug": "webby",
+                "name": "Webby", "provider": "claude", "workspace": "/work/site", "workspaceCreated": false,
+                "instanceStubId": null, "createdMs": 1,
+                "sessions": [{ "tool": "claude_code", "sessionId": "s1", "path": "/p", "cwd": "/work/site", "startedMs": 1, "endedMs": 2, "messages": 1 }],
+            }],
+        }))
+        .unwrap();
+        plan::write_ready(&data, &ready).unwrap();
+        let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
+        std::fs::write(&second, CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "and this one?")).unwrap();
+
+        poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
+
+        let held = plan::read_ready(&data, &inv.plan_id).unwrap().unwrap().agents[0].sessions.clone();
+        held.into_iter().map(|s| s.session_id).collect()
+    }
+
+    #[test]
+    fn a_new_session_of_an_agents_project_is_given_to_that_agent() {
+        assert_eq!(held_after_a_new_session(|_| {}), ["s1", "s2"]);
+    }
+
+    #[test]
+    fn a_new_session_is_given_to_no_agent_unless_the_folder_is_wholly_its_own() {
+        // Part of the folder's work was split off into another domain.
+        let shared = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-other".into();
+                other.private = private;
+                other.sessions[0].session_id = "s0".into();
+                map.domains.push(other);
+            }
+        };
+        assert_eq!(held_after_a_new_session(shared(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(shared(false)), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].private = true), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].skipped = true), ["s1"]);
     }
 
     #[test]

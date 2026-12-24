@@ -2,32 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which incoming jekts wait on the person: a `TIER=sensitive` jekt with `ESCALATE=required`, which the agent must
- * not act on until the person confirms in their own conversation
- * (docs/specs/SPEC_JEKT_SIDE_PANEL_RESEARCH_AND_DESIGN_2026_11_04.md §5.4). It waits from its arrival until the
- * person next sends in the pane, or dismisses it. A jekt that came before this window opened is history, not a
- * wait: replaying a resumed session must not raise a card and loop the waiting tone for old mail. A replayed jekt has
- * no time of its own (the parser stamps it with the moment it was read), so the parser marks it `replayed`.
+ * Which incoming jekts wait on the person: a `TIER=sensitive` jekt with `ESCALATE=required`, which the agent must not
+ * act on until it is released, **that srv says it passed to the person** (its leader's Raise, the timer's, or at once
+ * when the agent has no leader to ask; docs/specs/SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20.md section 3). The
+ * window never decides that by itself: a message srv has not named draws no card, and the pane asks srv how it stands.
+ * It waits until the person next sends in the pane, or dismisses it.
  */
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
-
-/** When this window started: a jekt delivered before it is not new. */
-export const WINDOW_STARTED_MS = Date.now();
 
 /** When the jekt reached the pane: a held one waited `heldForSecs` after its send time. */
 export function deliveredAt(node: JektMessageNode): number {
     return node.timestamp + (node.heldForSecs ?? 0) * 1000;
 }
 
+/** An incoming jekt whose marker says it needs a confirmation. An agent's own send is never one. */
 export function needsConfirmation(node: DocumentNode): node is JektMessageNode {
-    return (
-        node.type === "jekt_message" &&
-        node.direction === "incoming" &&
-        !node.replayed &&
-        node.tier === "sensitive" &&
-        node.escalate === "required"
-    );
+    return node.type === "jekt_message" && node.direction === "incoming" && node.tier === "sensitive" && node.escalate === "required";
 }
 
 const NO_MESSAGES: ReadonlySet<string> = new Set<string>();
@@ -42,32 +33,41 @@ export const dismissalKey = (node: JektMessageNode): string => node.msgId || nod
 const isFromPerson = (node: DocumentNode): boolean =>
     node.type === "user_message" && !node.supervisor && !node.system && !node.isStartup;
 
-const isNewlyWaiting = (node: DocumentNode, since: number): node is JektMessageNode => needsConfirmation(node) && deliveredAt(node) >= since;
-
-/** A message srv passed to the person (the lead's Raise, or the timer's) waits on them even if it came before this window opened. */
-const isRaised = (node: DocumentNode, raised: ReadonlySet<string>): node is JektMessageNode =>
-    node.type === "jekt_message" && node.direction === "incoming" && node.tier === "sensitive" && node.escalate === "required" && raised.has(dismissalKey(node));
+/** The jekts that need a confirmation and came after the person's last message, newest first. Reads from the end and stops at
+ *  that message, so a long transcript costs the length of its tail. */
+function* sinceThePerson(nodes: readonly DocumentNode[]): Generator<JektMessageNode> {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+        const node = nodes[i];
+        if (isFromPerson(node)) return;
+        if (needsConfirmation(node)) yield node;
+    }
+}
 
 /**
- * The jekts waiting on the person, oldest first: those after the person's last message in `nodes`, delivered since
- * `since`, not dismissed. Reads from the end and stops at the person's message, so a long transcript costs the
- * length of its tail. A message in `held` is in its agent's lead's hands (waiting for it, or answered by it): the person's card
- * is drawn for it only after a Raise, when srv stops naming it.
+ * The jekts waiting on the person, oldest first: those after the person's last message in `nodes` that srv passed to
+ * them (`raised`) and they have not dismissed. A message in `held` is in its agent's lead's hands.
  */
 export function jektsAwaitingYou(
     nodes: readonly DocumentNode[],
     dismissed: ReadonlySet<string>,
-    since: number,
-    held: ReadonlySet<string> = NO_MESSAGES,
-    raised: ReadonlySet<string> = NO_MESSAGES
+    raised: ReadonlySet<string> = NO_MESSAGES,
+    held: ReadonlySet<string> = NO_MESSAGES
 ): JektMessageNode[] {
     const out: JektMessageNode[] = [];
-    for (let i = nodes.length - 1; i >= 0; i--) {
-        const node = nodes[i];
-        if (isFromPerson(node)) break;
-        if (!(isNewlyWaiting(node, since) || isRaised(node, raised))) continue;
+    for (const node of sinceThePerson(nodes)) {
         const key = dismissalKey(node);
-        if (!dismissed.has(key) && !held.has(key)) out.push(node);
+        if (raised.has(key) && !dismissed.has(key) && !held.has(key)) out.push(node);
     }
     return out.reverse();
+}
+
+/** The ids of the live jekts that need a confirmation and that srv names neither as the lead's nor as the person's: what the pane
+ *  asks srv about. */
+export function unnamedBySrv(nodes: readonly DocumentNode[], raised: ReadonlySet<string>, held: ReadonlySet<string>): string[] {
+    const out: string[] = [];
+    for (const node of sinceThePerson(nodes)) {
+        const key = dismissalKey(node);
+        if (!node.replayed && !raised.has(key) && !held.has(key)) out.push(key);
+    }
+    return out;
 }

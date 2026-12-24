@@ -423,7 +423,7 @@ fn ending_a_session_by_its_label_ends_only_that_one_and_an_unknown_label_ends_no
 fn a_confirm_is_recorded_under_the_check_phrase_and_the_record_is_capped() {
     let store = SessionStore::default();
     let now = Instant::now();
-    assert!(!store.note_confirm("no such code", ConfirmHow::Outside, now), "nothing waits on that code");
+    assert!(!store.note_confirm("no such code", ConfirmHow::Outside(Proof::Ssh), now), "nothing waits on that code");
     let mut last = String::new();
     for _ in 0..(MAX_CONFIRMS + 5) {
         let code = store.mint_code(now);
@@ -436,10 +436,10 @@ fn a_confirm_is_recorded_under_the_check_phrase_and_the_record_is_capped() {
     assert_eq!(confirms.len(), MAX_CONFIRMS);
     assert_eq!(confirms.last().unwrap().session, last);
     assert_eq!(ConfirmHow::Refused("agent:opaz".into()).label(), "refused: agent:opaz");
-    assert_eq!(ConfirmHow::Outside.label(), "peer outside agent trees");
+    assert_eq!(ConfirmHow::Outside(Proof::Ssh).label(), "the person's: ssh");
     assert_eq!(ConfirmHow::Unknown.label(), "peer unknown");
     assert_eq!(ConfirmHow::Forwarded.label(), "peer forwarded");
-    assert!(ConfirmHow::Outside.is_taken());
+    assert!(ConfirmHow::Outside(Proof::Ssh).is_taken());
     for not_taken in [ConfirmHow::Unknown, ConfirmHow::Forwarded, ConfirmHow::Refused("agent:x".into())] {
         assert!(!not_taken.is_taken());
     }

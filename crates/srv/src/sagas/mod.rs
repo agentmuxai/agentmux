@@ -61,6 +61,8 @@ pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
 #[cfg(test)]
+mod late_blocks_tests;
+#[cfg(test)]
 mod run_saga_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;

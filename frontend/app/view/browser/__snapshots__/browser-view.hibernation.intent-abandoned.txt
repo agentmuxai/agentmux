@@ -1,4 +1,4 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 probe asleep: rect.asleep=true drag.unavailable=true pane.visible=false pane.asleep=true pane.frozen=false hiddenSince=1793707200000
 diag [hibernate] wake-start why=intent visible=false

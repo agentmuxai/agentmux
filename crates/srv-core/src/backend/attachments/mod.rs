@@ -7,8 +7,10 @@
 //! docs/specs/SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6,
 //! SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md.
 
+pub mod cleanup;
 pub mod extract;
 pub mod kind;
+pub mod mentions;
 pub mod process;
 pub mod prompt;
 pub mod store;

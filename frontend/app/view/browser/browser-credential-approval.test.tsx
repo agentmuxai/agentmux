@@ -15,12 +15,16 @@ const harness = vi.hoisted(() => {
         masked_username: "al***",
         first_use: false,
     };
-    return { decide, row, pending: vi.fn(() => Promise.resolve([row])) };
+    const listeners = new Map<string, (payload: unknown) => void>();
+    return { decide, row, listeners, pending: vi.fn(() => Promise.resolve([row])) };
 });
 
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({
-        listen: () => Promise.resolve(() => {}),
+        listen: (event: string, cb: (payload: unknown) => void) => {
+            harness.listeners.set(event, cb);
+            return Promise.resolve(() => {});
+        },
         approvals: {
             decideCredential: (id: string, approve: boolean) => harness.decide(id, approve),
             pendingCredential: () => harness.pending(),
@@ -53,5 +57,15 @@ describe("BrowserCredentialApproval", () => {
         await screen.findByRole("button", { name: "Deny" });
         fireEvent.keyDown(screen.getByRole("group"), { key: "Escape" });
         expect(harness.decide).toHaveBeenCalledWith("ap-1", false);
+    });
+
+    it("keeps its question when another pane leaves it, and drops it when this one does", async () => {
+        render(() => <BrowserCredentialApproval blockId="blk" />);
+        await screen.findByRole("button", { name: "Deny" });
+        const clear = harness.listeners.get("browser-pane-credential-approval-clear")!;
+        clear({ approval_id: "ap-1", block_id: "another" });
+        expect(screen.queryByRole("button", { name: "Deny" })).toBeTruthy();
+        clear({ approval_id: "ap-1", block_id: "blk" });
+        expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
     });
 });

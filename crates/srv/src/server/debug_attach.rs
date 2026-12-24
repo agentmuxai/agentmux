@@ -480,11 +480,21 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
 /// The snapshots of the windows (the one that holds the agent's own pane, and with `all` the others), or the reason there are none
 /// (a short phrase, never page text).
 async fn page_snapshot(state: &AppState, uid: &str, groups: &[String], all: bool) -> (Value, Option<String>) {
+    page_snapshot_in(state, uid, groups, all, None).await
+}
+
+/// The body of the host's `attach_observe`: `window`, when given, pins the read to that window (the label a profile started in).
+fn observe_body(block: &str, groups: &[String], all: bool, window: Option<&str>) -> Value {
+    json!({ "block_id": block, "groups": groups, "all": all, "window": window })
+}
+
+/// [`page_snapshot`], read in the window named `window` when one is (a profile watches the window it runs in, not the pane's current one).
+async fn page_snapshot_in(state: &AppState, uid: &str, groups: &[String], all: bool, window: Option<&str>) -> (Value, Option<String>) {
     let block = match super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid) {
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return (Value::Null, Some("you have no pane in a window, so there is no page to read".into())),
     };
-    match super::ui_handlers::proxy_value(state, "attach_observe", json!({ "block_id": block, "groups": groups, "all": all }), Duration::from_secs(25)).await {
+    match super::ui_handlers::proxy_value(state, "attach_observe", observe_body(&block, groups, all, window), Duration::from_secs(25)).await {
         Ok(v) => (v, None),
         Err((_, e)) => (Value::Null, Some(e.chars().take(160).collect())),
     }
@@ -521,6 +531,13 @@ mod tests {
 
     fn empty() -> Leases {
         Leases { list: Vec::new() }
+    }
+
+    #[test]
+    fn an_observe_names_a_window_only_when_pinned() {
+        let groups = vec!["frames".to_string()];
+        assert_eq!(observe_body("b", &groups, false, None)["window"], Value::Null);
+        assert_eq!(observe_body("b", &groups, false, Some("main-2"))["window"], "main-2");
     }
 
     #[test]

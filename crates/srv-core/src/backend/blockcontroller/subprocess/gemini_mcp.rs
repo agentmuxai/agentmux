@@ -141,7 +141,7 @@ impl super::SubprocessController {
         let folder = crate::backend::blockcontroller::core::expand_home_dir(&config.working_dir);
         // The config may be outside the folder (#3680); `read_for_turn` finds it and keeps the
         // project's own servers.
-        let Some(raw) = crate::backend::mcp_config_file::read_for_turn(&folder) else { return Vec::new() };
+        let Some(raw) = crate::backend::mcp_config_file::read_for_turn(&folder, &self.pane_agent()) else { return Vec::new() };
         let path = config.env_vars.get("PATH").cloned();
         let env = launch_env(std::env::vars(), &config.env_vars);
         if env_value(&env, SETTINGS_ENV).is_some() {

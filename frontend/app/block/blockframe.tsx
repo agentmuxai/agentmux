@@ -8,6 +8,7 @@ import { paneTabCapability, paneTabLabelFor } from "@/app/store/pane-tab-registr
 import { Button } from "@/app/element/button";
 import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import { redactSecrets } from "@/app/errors/redact";
+import { logAddress } from "@/util/log-address";
 import { ChangeConnectionBlockModal } from "@/app/modals/conntypeahead";
 import { connBarShows } from "@/app/store/conn-status-rules";
 import { CloseButton, Tag, openMenuAt } from "@/app/element/ui";
@@ -614,7 +615,7 @@ function BlockFrame_Header(
         if (paneTabCapability(bd?.meta?.view, "nativeSurface")) {
             const vmId = (props.viewModel as any)?.__diagVmId ?? "?";
             console.log(
-                `[browser-pane:diag][${(bd?.oid ?? "").slice(0, 7)} vm=${vmId}] header-render favUrl=${JSON.stringify(favUrl ?? "")}`
+                `[browser-pane:diag][${(bd?.oid ?? "").slice(0, 7)} vm=${vmId}] header-render favUrl=${logAddress(favUrl, bd?.meta?.["browser:identity"])}`
             );
         }
         if (favUrl) {
@@ -625,7 +626,7 @@ function BlockFrame_Header(
                         src={favUrl}
                         size={14}
                         onLoad={() =>
-                            console.log(`[browser-pane:diag][${(bd?.oid ?? "").slice(0, 7)}] favicon-load ok src=${JSON.stringify(favUrl)}`)
+                            console.log(`[browser-pane:diag][${(bd?.oid ?? "").slice(0, 7)}] favicon-load ok src=${logAddress(favUrl, bd?.meta?.["browser:identity"])}`)
                         }
                     />
                 </div>

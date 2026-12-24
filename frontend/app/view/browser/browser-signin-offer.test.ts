@@ -1,15 +1,51 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { appLocale, bindAppLocaleSetting } from "@/app/i18n/i18n";
 import {
+    managePasswordsLabel,
+    signinListLabel,
+    strongPasswordLabel,
     readSavedSignins,
     readSigninOffer,
     readSigninPending,
     savedSigninLabel,
     signinOfferQuestion,
     signinPendingText,
+    readSigninList,
+    listRowLabel,
 } from "./browser-signin-offer-model";
+
+describe("another language", () => {
+    it("has every one of these texts", async () => {
+        const origin = "https://shop.example.com";
+        const offers = [false, true].flatMap((update) =>
+            [{}, { saved: true }, { unconfirmed: true }].flatMap((over) => ["", "al***"].map((user) => ({ id: "o", origin, user, update, saved: false, ...over })))
+        );
+        const saved = [{ entry: "e", origin, user: "al***", unconfirmed: true }, { entry: "f", origin: "https://b.example", user: "" }];
+        const pending = ([["signin", ""], ["signin", "al***"], ["account", ""], ["change", "al***"]] as const).map(([kind, user]) => ({ id: "n", agent: "Agent1", origin, user, kind, deadlineMs: 10_000 }));
+        const all = () => [
+            ...offers.map(signinOfferQuestion),
+            ...saved.flatMap((s) => [savedSigninLabel(s, [s]), savedSigninLabel(s, saved)]),
+            ...pending.map((p) => signinPendingText(p, 0)),
+            listRowLabel({ user: "" }),
+            listRowLabel({ user: "al***", unconfirmed: true }),
+            strongPasswordLabel(),
+            signinListLabel(),
+            managePasswordsLabel(),
+        ];
+        const english = all();
+        bindAppLocaleSetting(() => "en-XA", () => true);
+        try {
+            await vi.waitFor(() => expect(appLocale()).toBe("en-XA"));
+            await vi.waitFor(() => expect(all().filter((text, i) => text === english[i])).toEqual([]));
+        } finally {
+            bindAppLocaleSetting(() => undefined);
+        }
+        expect(new Set(english).size, "no two of them read the same").toBe(english.length);
+    });
+});
 
 describe("the Save to Vault offer", () => {
     it("is read from browser:signin_offer, and nothing else is an offer", () => {
@@ -38,6 +74,23 @@ describe("the Save to Vault offer", () => {
     });
 });
 
+describe("a sign-up that could not be confirmed", () => {
+    it("asks whether to save the sign-in", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o3", origin: "https://shop.example.com", user: "al***", update: false, saved: false, unconfirmed: true } })!;
+        expect(signinOfferQuestion(offer)).toBe("Couldn't tell whether https://shop.example.com created the account (al***). Save the sign-in to the Vault?");
+    });
+});
+
+describe("a password change that could not be confirmed", () => {
+    it("says so and asks which password works", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o2", origin: "https://shop.example.com", user: "al***", update: true, saved: false, unconfirmed: true } })!;
+        expect(offer.unconfirmed).toBe(true);
+        expect(signinOfferQuestion(offer)).toBe(
+            "Couldn't tell whether https://shop.example.com took the new password (al***). If it now asks for the new one, update the saved password."
+        );
+    });
+});
+
 describe("saved sign-ins for the key button", () => {
     it("reads only well-formed entries from the meta, never anything else", () => {
         const meta = {
@@ -62,6 +115,22 @@ describe("saved sign-ins for the key button", () => {
         expect(savedSigninLabel(a, [a])).toBe("Sign in as al***");
         expect(savedSigninLabel(a, [a, b])).toBe("Sign in as al*** on https://accounts.example.com");
         expect(savedSigninLabel(b, [a, b])).toBe("Sign in (no user name) on https://login.example.net");
+    });
+});
+
+describe("a sign-in that was sent on a sign-up and not confirmed", () => {
+    const meta = { "browser:signins": [{ entry: "e1", origin: "https://accounts.example.com", user: "al***", unconfirmed: true }] };
+
+    it("is marked in the key button's list", () => {
+        const [s] = readSavedSignins(meta);
+        expect(savedSigninLabel(s, [s])).toBe("Sign in as al*** (not confirmed)");
+    });
+
+    it("is marked in the field's list", () => {
+        const list = readSigninList({
+            "browser:signin-list": { origin: "https://accounts.example.com", role: "password", rows: [{ entry: "e1", user: "al***", unconfirmed: true }, { entry: "e2", user: "" }] },
+        })!;
+        expect(list.rows.map(listRowLabel)).toEqual(["al*** (not confirmed)", "No user name"]);
     });
 });
 

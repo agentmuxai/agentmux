@@ -206,6 +206,24 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
 }
 
 #[tokio::test]
+async fn a_retirement_keeps_the_warning_that_the_saved_model_route_could_not_be_read() {
+    let (state, _keep) = seated_state();
+    let out = tempfile::tempdir().unwrap();
+    let (lead, lost) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1));
+    seat(&state, &lead, "leader", None);
+    let content_type = crate::backend::model_gateway::launch::CONTENT_TYPE.to_string();
+    let unreadable = crate::backend::storage::AgentContent { agent_id: lost.id.clone(), content_type, content: "{not json".into(), updated_at: 1 };
+    state.mstore.agent_content_set(&unreadable).unwrap();
+
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "a finished trial" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(execute_due(&state, out.path(), agentmux_common::time::now_ms() + 1).await, 1);
+
+    let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
+    assert!(row.detached.contains("saved model route can't be read"), "{}", row.detached);
+}
+
+#[tokio::test]
 async fn retiring_pauses_scheduled_jobs_with_reason_and_restore_leaves_them_paused() {
     let (mut state, _keep) = seated_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);

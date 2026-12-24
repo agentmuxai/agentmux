@@ -1,6 +1,6 @@
 diag [browser-pane:diag][ctor-bl vm=<id>] viewmodel-constructed
-diag [browser-pane:diag][ctor-bl] ctor meta.url="https://a.example/"
-diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval value=""
+diag [browser-pane:diag][ctor-bl] ctor meta.url=https://a.example
+diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval set=false
 listen browser-pane-title-change
 listen browser-pane-favicon-urls
 listen browser-pane-nav-state
@@ -11,12 +11,12 @@ listen pane-download-update
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=OpenTab src=ctor-open-initial-tab
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=activeTabId value="<uuid>"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value="https://a.example/"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=title value="a.example"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=faviconUrl value="https://a.example/favicon.ico"
-diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval value="https://a.example/favicon.ico"
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value=https://a.example
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=title len=9
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=faviconUrl set=true
+diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval set=true
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=loading value=true
-diag [browser-pane:diag][ctor-bl vm=<id>] navigate(url="https://a.example/") closed=false
+diag [browser-pane:diag][ctor-bl vm=<id>] navigate(url=https://a.example) closed=false
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=Navigate src=navigate
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 ctx.setMeta {"url":"https://a.example/"}
@@ -26,10 +26,10 @@ diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-nav-s
 diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-clicked
 -- another pane's
 -- url only
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=true is_loading=undefined can_back=true can_forward=undefined
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=true is_loading=undefined can_back=true can_forward=undefined
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value="https://a.example/next"
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value=https://a.example
 ctx.setMeta {"url":"https://a.example/next"}
 atoms {
  "url": "https://a.example/next",
@@ -64,18 +64,16 @@ atoms {
  "closed": false
 }
 -- back and forward
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=undefined can_back=true can_forward=false
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=undefined can_back=true can_forward=false
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=HistoryUpdated src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=canGoBack value=true
-ctx.setMeta {"url":"https://a.example/next"}
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=undefined can_back=undefined can_forward=true
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=undefined can_back=undefined can_forward=true
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=HistoryUpdated src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=canGoForward value=true
-ctx.setMeta {"url":"https://a.example/next"}
 atoms {
  "url": "https://a.example/next",
  "title": "a.example",
@@ -109,30 +107,26 @@ atoms {
  "closed": false
 }
 -- loading starts: at once
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=true can_back=true can_forward=true
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=true can_back=true can_forward=true
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=HistoryUpdated src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=TabLoadingChanged src=nav-state
-ctx.setMeta {"url":"https://a.example/next"}
 loading=true
 -- loading ends: held 200 ms
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=false can_back=undefined can_forward=undefined
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=false can_back=undefined can_forward=undefined
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
-ctx.setMeta {"url":"https://a.example/next"}
 loading=true
 after 100 ms loading=true
 -- a fresh start cancels the held end
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=true can_back=undefined can_forward=undefined
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=true can_back=undefined can_forward=undefined
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=TabLoadingChanged src=nav-state
-ctx.setMeta {"url":"https://a.example/next"}
 after 500 ms loading=true
-diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url="https://a.example/next" url_only=false is_loading=false can_back=false can_forward=undefined
+diag [browser-pane:diag][ctor-bl vm=<id>] nav-state recv url=https://a.example url_only=false is_loading=false can_back=false can_forward=undefined
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=UrlConfirmed src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=HistoryUpdated src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=canGoBack value=false
-ctx.setMeta {"url":"https://a.example/next"}
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=TabLoadingChanged src=nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=loading value=false
@@ -149,5 +143,5 @@ unsub browser-pane-title-change
 unsub browser-pane-favicon-urls
 unsub browser-pane-notice
 unsub pane-download-update
-diag [browser-pane:diag][ctor-bl vm=<id>] post-close-event-dropped name=browser-pane-nav-state url=https://a.example/next
+diag [browser-pane:diag][ctor-bl vm=<id>] post-close-event-dropped name=browser-pane-nav-state url=https://a.example
 slot null

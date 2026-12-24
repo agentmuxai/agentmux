@@ -133,6 +133,20 @@ describe("a card with a countdown", () => {
         expect(timer).not.toContain("Goes ahead in");
     });
 
+    it("a send-mail card waits for an answer too: silence is a no", () => {
+        onEvent!({ ...CARD, id: "n4", kind: "google_send", headline: "Posa wants to send an email", always_label: "" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+        const timer = screen.getByRole("timer").textContent!;
+        expect(timer).toContain("silence is a no");
+        expect(timer).not.toContain("Goes ahead in");
+        // The buttons say what they do to the mail.
+        expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Don't send" })).toBeTruthy();
+    });
+
     it("shows a failed answer and stays", async () => {
         onEvent!(CARD);
         const r = requestOf("agent-notice")!;

@@ -2,7 +2,12 @@
 
 Checks that an AgentMux Headless install upgrades itself with `agentmux update --yes`
 (`docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md`, section 9), on Linux, with a direct start (a container has no
-`systemd --user`). Everything runs in a temporary `HOME`; nothing outside it is touched.
+`systemd --user`). Everything runs in a temporary `HOME`; nothing outside it is touched, except as below.
+
+The server starts an upgrade only for a run that is shown to be the person's (`crates/srv/src/server/confirm_peer.rs`). So on Linux
+the harness types the command the way a person at another machine does: over ssh, on a terminal. It starts an sshd of its own for
+that, on 127.0.0.1, with keys made for the run, and stops it at the end. That needs `sudo` (without a password when nobody is there to
+type it), `ssh` and `sshd`. On macOS the harness runs the command itself: a run that is in no agent's tree is the person's there.
 
 ```
 scripts/headless-upgrade-harness/run.sh real 0.60.58 0.60.59      # the published packages, the real signed manifest
@@ -15,6 +20,7 @@ scripts/headless-upgrade-harness/run.sh built /tmp/pk             # test builds 
   `current` leads to it, the result says `ok` and the previous version is recorded.
 - **`built <folder>`**: `build-test-packages.sh` makes two test-only builds (the `test-release-source` feature, which the release
   gate refuses, so they are never published) of the workspace version V and the next patch W, and a key for the run. The cases:
+  an update run as a job of the service manager (`systemd-run`, as a timer would), which nothing shows to be the person's, starts nothing;
   a package changed after it was signed is refused; a release signed by another key is refused; a program that will not start is
   refused and V keeps running; a new version whose server never answers is rolled back to V (the helper waits several minutes); the
   upgrade to W passes. A refusal leaves the old version answering, `current` where it was and no half-unpacked folder.

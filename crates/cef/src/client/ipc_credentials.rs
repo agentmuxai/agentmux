@@ -10,6 +10,7 @@
 //! page that began before its browser was registered). Only the frontend's own pages get them (see
 //! `app_navigation::injects_ipc_credentials`).
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use super::AgentMuxHandler;
@@ -88,7 +89,7 @@ impl AgentMuxHandler {
                 "Injected IPC port {} into page ({}): {}",
                 ipc_port,
                 if at_start { "load start" } else { "load end" },
-                super::app_navigation::redact_ipc_token(&frame_url)
+                address_for_log("", &frame_url)
             );
         }
     }

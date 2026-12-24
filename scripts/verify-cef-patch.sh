@@ -54,13 +54,13 @@ else
     exit 2
 fi
 
-if read_syms | grep -qE "$PATTERN"; then
+if grep -qE "$PATTERN" < <(read_syms); then
     echo "verify-cef-patch: ✓ $SO carries the BeginWindowDrag patch" >&2
     exit 0
 fi
 
 # No match. Distinguish "has symbols but unpatched" from "stripped (no symtab)".
-if read_syms | grep -q .; then
+if grep -q . < <(read_syms); then
     echo "verify-cef-patch: ✗ $SO has a symbol table but NO BeginWindowDrag slot." >&2
     echo "                  This is the UNPATCHED upstream CEF — left-click window drag" >&2
     echo "                  will silently no-op, and an Incognito tab, or a Personal tab" >&2

@@ -127,7 +127,7 @@ async fn download(state: &Arc<AppState>, root: &mut CdpSession, req: &DownloadRe
     )
     .await?;
     let fetch = FetchOff(Some(root.in_session(None)));
-    click_element(&mut in_frame, root, frame.as_ref(), &obj).await?;
+    click_element(&mut in_frame, root, frame.as_ref(), &obj, approved).await?;
 
     let wait = req.timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
     let deadline = tokio::time::Instant::now() + wait;

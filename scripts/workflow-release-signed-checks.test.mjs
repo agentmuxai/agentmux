@@ -131,6 +131,14 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
         expect(r.out).toContain("signed by team ABCDE12345 and notarized");
     });
 
+    // More than a pipe holds, with every line the checks look for first: a check that pipes this into `grep -q` is ended
+    // by SIGPIPE before it has written it all, and read a signed program as unsigned (2026-12-22, by chance, with less).
+    it("passes on a long answer whose matches are on its first lines", () => {
+        const long = `${SIGNED}\ncase "$1" in -dvv|-dv) head -c 300000 /dev/zero | tr '\\0' x | fold -w 100 >&2 ;; esac`;
+        const r = run({ codesign: long });
+        expect(r.status, r.out.slice(0, 2000)).toBe(0);
+    });
+
     it("fails, naming the program, when one has no Developer ID signature (the ad-hoc signature of an unsigned build)", () => {
         const r = run({ codesign: `case "$1" in -dvv|-dv) case "$2" in *agentmux-mcp) printf 'Signature=adhoc\\nTeamIdentifier=not set\\n' >&2 ;; *) printf 'Authority=Developer ID Application: T\\nTeamIdentifier=ABCDE12345\\nflags=0x10000(runtime)\\n' >&2 ;; esac ;; esac` });
         expect(r.status, r.out).toBe(1);

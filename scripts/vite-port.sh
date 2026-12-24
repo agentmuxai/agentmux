@@ -74,11 +74,11 @@ require_probe() {
 
 is_listening() {
   if is_windows; then
-    netstat -ano 2>/dev/null | grep -i LISTENING | grep -q ":$1 "
+    grep -q ":$1 " <<< "$(netstat -ano 2>/dev/null | grep -i LISTENING)"
   elif command -v lsof >/dev/null 2>&1; then
     [ -n "$(lsof -ti ":$1" -sTCP:LISTEN 2>/dev/null | head -1)" ]
   else
-    ss -ltn 2>/dev/null | grep -q ":$1 "
+    grep -q ":$1 " <<< "$(ss -ltn 2>/dev/null)"
   fi
 }
 

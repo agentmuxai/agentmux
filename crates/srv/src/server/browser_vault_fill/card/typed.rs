@@ -116,7 +116,8 @@ pub(super) async fn typed_card(state: &AppState, caller: Option<&Caller>, req: &
         None => return err_response(StatusCode::BAD_REQUEST, "the person didn't type a card: nothing was typed".to_string()),
     };
     drop(typed);
-    let done = fill_all(state, block_id, &form.origin, &form.fields, &parts).await;
+    let mut done = fill_all(state, block_id, &form.origin, &form.fields, &parts).await;
+    leave_unclear(&mut done, &form.unclear);
     if done.filled.is_empty() {
         record(state, block_id, &target, agent, &site, "failed", &agent_reason);
         return err_response(StatusCode::BAD_REQUEST, format!("nothing was filled: {}", why_nothing(&done)));

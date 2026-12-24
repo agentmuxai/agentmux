@@ -11,6 +11,7 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 
 const T: string[] = [];
 const log = (line: string) => T.push(line);
@@ -86,7 +87,11 @@ vi.mock("./BundleProviderInstructionsSection", () => ({
 
 import { BundleManager } from "./bundle-manager";
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), which has no file dialogs. */
+const host = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 beforeEach(() => {
+    host(CEF_HOST_CAPS);
     T.length = 0;
     opened = null;
     listError = null;
@@ -240,6 +245,13 @@ describe("BundleManager behavior", () => {
         click(item("Blank"));
         log(`edit button for blank: ${button(/^Edit$/) ? "present" : "-"}`);
         await snapshot("edit");
+    });
+
+    it("offers no Import in AgentMux Web, which has no dialog to pick the file", async () => {
+        host(NO_HOST_CAPS);
+        await mount();
+        expect(button(/Import instruction set/)).toBeUndefined();
+        expect(item("Review kit")).toBeTruthy();
     });
 
     it("deletes after asking, and imports through the three steps", async () => {

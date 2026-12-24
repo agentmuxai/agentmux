@@ -4,10 +4,10 @@
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
 import { getProvider } from "../providers";
-import { refreshClaudeModels } from "../providers/claude-models-refresh";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
+import { dropUnusableRouteFailure } from "../failure/unusable-route-row";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
 import {
@@ -269,6 +269,8 @@ function createModelPick(s: DropupState) {
         if (moved && (target || compactTarget || (value === BACK_VALUE && panel?.previous?.route))) s.props.onMovedToRoute?.();
         // The agent was moved on by hand: a card about the change srv undid no longer says where it is.
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
+        // A saved route that could not be used is put right by the pick: its failure goes now.
+        if (moved && s.props.blockId) await dropUnusableRouteFailure(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
         if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
     };
@@ -326,7 +328,6 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
         const w = s.referenceEl ? parseFloat(getComputedStyle(s.referenceEl).width) : NaN;
         s.setHeldWidth(Number.isFinite(w) && w > 0 ? w : null);
         if (s.isCodex()) refreshCodexModels();
-        if (s.props.providerId === "claude") refreshClaudeModels();
         if (s.isHarness()) refreshHarnessModels(s.props.providerId);
         void s.routes.refresh();
         s.setOpen(true);

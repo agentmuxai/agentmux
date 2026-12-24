@@ -537,7 +537,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "open:swarm",
             keywords: [
                 "agents",
-                "supervisor"
+                "supervisor",
+                "swarm"
             ],
             group: "views",
             places: [
@@ -1180,6 +1181,26 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "drone",
                 "run",
                 "{job}"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet"
+            ],
+            to: [
+                "swarm"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet",
+                "{section}"
+            ],
+            to: [
+                "swarm",
+                "{section}"
             ],
             hidden: true
         }

@@ -78,10 +78,11 @@ export async function openPathLink(path: string, opts: { floating?: boolean; own
     }
 }
 
-/** The Kanban (the one open, else a new one) with task #`num`'s card open; with `floating`, a new Kanban
- *  in a window of its own. */
-export function openTaskLink(num: number, opts: { floating?: boolean } = {}): Promise<void> {
-    return openKanbanTask({ number: num }, opts);
+/** The Kanban (the one open, else a new one) with task #`num`'s card open, on `board` when one is named; with
+ *  `floating`, a new Kanban in a window of its own. */
+export function openTaskLink(num: number, opts: { floating?: boolean; board?: string } = {}): Promise<void> {
+    const { board, ...how } = opts;
+    return openKanbanTask({ number: num, ...(board ? { board } : {}) }, how);
 }
 
 /** A web page in a browser pane of its own window. */

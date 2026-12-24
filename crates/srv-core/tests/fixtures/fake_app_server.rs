@@ -75,11 +75,13 @@ fn main() {
         }
     }
 
-    // All three remaining modes complete a `thread/start` round-trip so the
+    // All the remaining modes complete a `thread/start` round-trip so the
     // controller reaches a live session, then diverge — used by
     // app_server_controller.rs's own tests (as opposed to the transport-level
     // tests above, which never get this far).
-    if mode == "exit-after-thread-start" || mode == "ready-for-turn" || mode == "requeue-after-turn-completes" {
+    let with_a_thread =
+        ["exit-after-thread-start", "exit-on-turn-start", "exit-in-turn", "exit-after-turn", "ready-for-turn", "requeue-after-turn-completes"];
+    if with_a_thread.contains(&mode.as_str()) {
         let thread_start = lines.next().transpose().unwrap().unwrap_or_default();
         let thread_request_id = request_id(&thread_start).unwrap_or_else(|| {
             eprintln!("thread/start request missing an id: {thread_start}");
@@ -100,13 +102,16 @@ fn main() {
             std::process::exit(42);
         }
 
-        // mode == "ready-for-turn" or "requeue-after-turn-completes": also
-        // complete one `turn/start` round-trip, then diverge again.
+        // Every other mode is sent one `turn/start`, and all but "exit-on-turn-start"
+        // answer it, then diverge again.
         let turn_start = lines.next().transpose().unwrap().unwrap_or_default();
         let turn_request_id = request_id(&turn_start).unwrap_or_else(|| {
             eprintln!("turn/start request missing an id: {turn_start}");
             std::process::exit(29);
         });
+        if mode == "exit-on-turn-start" {
+            std::process::exit(3);
+        }
         stdout
             .write_all(
                 format!(
@@ -116,6 +121,19 @@ fn main() {
             )
             .unwrap();
         stdout.flush().unwrap();
+
+        if mode == "exit-in-turn" {
+            std::process::exit(3);
+        }
+        if mode == "exit-after-turn" {
+            stdout
+                .write_all(
+                    b"{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"fixture-thread\",\"turn\":{\"id\":\"fixture-turn-1\",\"status\":\"completed\"}}}\n",
+                )
+                .unwrap();
+            stdout.flush().unwrap();
+            std::process::exit(0);
+        }
 
         if mode == "requeue-after-turn-completes" {
             // Give the test time to observe the first turn as active and send

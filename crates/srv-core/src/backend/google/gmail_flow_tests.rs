@@ -210,7 +210,7 @@ async fn a_no_or_no_answer_sends_nothing() {
         let google = StubGoogle::new(vec![(200, stored_draft("bob@example.com", "x"))]);
         let person = Person::says(answer);
         let e = run(&w, &google, &person, "send_draft", json!({ "draft_id": "r-1" })).await.unwrap_err();
-        assert!(e.contains(words) && e.contains("was not done"), "{e}");
+        assert!(e.contains(words) && e.contains("was not done") && e.contains("still in their Drafts"), "{e}");
         assert_eq!(google.seen().len(), 1, "only the read of the draft: nothing was sent");
         assert!(log(&w)[0].outcome.starts_with("error: "));
     }

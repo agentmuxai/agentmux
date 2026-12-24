@@ -327,7 +327,7 @@
         flex-wrap: wrap;
         row-gap: var(--space-1-5);
 
-        > :not(.ui-card-section-filter):last-child {
+        > :not(.ui-card-section-title, .ui-card-section-filter):last-child {
             margin-left: auto;
         }
 

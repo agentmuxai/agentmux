@@ -8,11 +8,11 @@ import type { ProviderDefinition, ProviderModel } from "./types";
 
 // ── API-sourced model catalog overlay ───────────────────────────────────────
 //
-// The static `models` above are hand-curated and their version labels drift
-// ("Sonnet 4.6" → "Sonnet 5" …). `providers.models` (backend) reads the
-// authoritative list from the Anthropic Models API; `setProviderModels` folds
-// it in. Signal-backed so a strip that rendered before the fetch resolved
-// re-renders when the catalog lands (see app-init.ts).
+// The static `models` in the catalog are hand-curated and their version
+// labels drift ("Sonnet 4.6" → "Sonnet 5" …), so Claude's list is updated with
+// the app. `setProviderModels` folds a list reported for a provider into the
+// curated one. Signal-backed so a strip that rendered before the list arrived
+// re-renders when it lands (see app-init.ts).
 const [modelOverlay, setModelOverlay] = createSignal<Record<string, ProviderModel[]>>({});
 
 /** Numeric version tokens of a model id, e.g. "claude-sonnet-5" → [5],

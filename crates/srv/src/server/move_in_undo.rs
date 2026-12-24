@@ -37,6 +37,11 @@ pub(crate) async fn undo_plan(
         manifest::merge_missing(&mut manifest, old);
     }
     let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
+    if already && !keep_agents {
+        if let Some(answer) = remove_kept_imports(state, data_dir, &manifest, ready.as_ref(), keep_record).await {
+            return Ok(answer);
+        }
+    }
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
         .flatten()
@@ -100,13 +105,40 @@ pub(crate) async fn undo_plan(
         "notes": notes,
         "undone": false,
     });
-    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
+    // Imports kept with their agents stay named in the plan's record, or nothing could remove them later.
+    let imports_kept = if keep_agents { manifest.imported.len() } else { 0 };
+    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record || imports_kept > 0, failed, now)?;
     if !sealed {
         return Ok(answer);
     }
     answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
+    answer["importsKept"] = json!(imports_kept);
     Ok(answer)
+}
+
+/// An earlier undo kept the agents, and their imported sessions with them: this takes those out. `None` when the plan
+/// holds none.
+async fn remove_kept_imports(
+    state: &AppState,
+    data_dir: &Path,
+    manifest: &manifest::Manifest,
+    ready: Option<&create::ReadyState>,
+    keep_record: bool,
+) -> Option<Value> {
+    let plan_id = manifest.plan_id.as_str();
+    if crate::backend::move_in::ingest::written(data_dir, plan_id).is_empty() {
+        return None;
+    }
+    let (count, notes, failed) = remove_imports(state, data_dir, plan_id, manifest).await;
+    if !failed && !keep_record {
+        remove_plan_record(data_dir, plan_id);
+    }
+    Some(json!({
+        "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+        "tabs": [], "imported": count, "boardTasks": 0, "vaultRequests": 0,
+        "notes": notes, "undone": !failed,
+    }))
 }
 
 /// Record the outcome: a failed step keeps the manifest retryable; a clean undo marks it undone and
@@ -172,6 +204,7 @@ async fn undo_agents_and_folders(
             }
         }
     }
+    take_back_written(state, ready_state, &failed_proposed, notes).await;
     if failed_proposed.is_empty() {
         let made = ready_state.clone();
         match tokio::task::spawn_blocking(move || created_folders(&made)).await {
@@ -201,6 +234,13 @@ fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> (Vec<String>
             let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
             match dream.state.as_str() {
                 dstate::APPLIED | dstate::PARTLY => {
+                    let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
+                    let (note, undone) = revert_outcome(&job.agent_name, ran);
+                    failed |= !undone;
+                    notes.push(note);
+                }
+                // A pass whose apply stopped part way has changed memory: it is undone, not rejected.
+                dstate::READY if super::app_api::dream_exec::stopped_part_way(&dream, &state.id_store.dream_ops(id).unwrap_or_default()) => {
                     let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
                     let (note, undone) = revert_outcome(&job.agent_name, ran);
                     failed |= !undone;
@@ -286,15 +326,24 @@ async fn close_tabs(state: &AppState, manifest: &manifest::Manifest, skip: &BTre
         if skip.contains(&tab.proposed_id) {
             continue;
         }
-        if state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten().is_none() {
+        let Some(found) = state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten() else {
             continue;
-        }
-        match crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone()).await {
-            Ok(_) => closed.push(tab.tab_id.clone()),
-            Err(e) => {
-                failed = true;
-                notes.push(format!("the tab {} was left: {e}", tab.tab_id));
+        };
+        // Only what Move in opened is closed: a pane the person added stays, and its tab with it.
+        let done = if found.blockids.iter().all(|id| *id == tab.block_id) {
+            crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone())
+                .await
+                .map(|_| closed.push(tab.tab_id.clone()))
+        } else {
+            notes.push(format!("the tab {} was kept: it holds panes Move in did not open", tab.tab_id));
+            if !found.blockids.contains(&tab.block_id) {
+                continue;
             }
+            crate::sagas::delete_block::run(state, tab.tab_id.clone(), tab.block_id.clone()).await.map(|_| ())
+        };
+        if let Err(e) = done {
+            failed = true;
+            notes.push(format!("the tab {} was left: {e}", tab.tab_id));
         }
     }
     (closed, notes, failed)
@@ -365,8 +414,7 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
         if other == plan_id || !plan::valid_plan_id(&other) {
             continue;
         }
-        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
-        for item in book.entries {
+        for item in crate::backend::move_in::ingest::written(data_dir, &other) {
             referenced.insert((item.zone, item.name));
         }
     }
@@ -428,6 +476,41 @@ fn remove_plan_record(data_dir: &Path, plan_id: &str) {
     }
 }
 
+/// A folder as one key, however it is written: `~` expanded, separators and letter case alike.
+fn folder_key(path: &str) -> String {
+    let full = crate::backend::base::expand_home_dir_safe(path);
+    full.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// Removes what AgentMux wrote into each removed agent's folder (its instructions and skills), which would otherwise
+/// be read by whatever is run there next. A folder another agent works in is left alone.
+async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed: &BTreeSet<String>, notes: &mut Vec<String>) {
+    let in_use: BTreeSet<String> = match state.mstore.agent_def_list() {
+        Ok(agents) => agents.iter().map(|a| folder_key(&a.working_directory)).collect(),
+        Err(e) => return notes.push(format!("the agents' files were left in their folders: the agents could not be listed: {e}")),
+    };
+    let folders: BTreeSet<String> = ready
+        .agents
+        .iter()
+        .filter(|agent| !failed.contains(&agent.proposed_id))
+        .map(|agent| agent.workspace.clone())
+        .filter(|folder| !folder.trim().is_empty() && !in_use.contains(&folder_key(folder)))
+        .collect();
+    let taken = tokio::task::spawn_blocking(move || {
+        folders.into_iter().map(|folder| (crate::backend::agent_config::remove_written(Path::new(&folder)), folder)).collect::<Vec<_>>()
+    })
+    .await;
+    let Ok(taken) = taken else { return notes.push("the agents' files were left in their folders".to_string()) };
+    for ((removed, kept), folder) in taken {
+        if !removed.is_empty() {
+            notes.push(format!("removed what AgentMux wrote in {folder}: {}", removed.join(", ")));
+        }
+        if !kept.is_empty() {
+            notes.push(format!("kept {} in {folder}: it holds your changes", kept.join(", ")));
+        }
+    }
+}
+
 /// Take back the folders the step made, when they are empty, and say which ones still hold files.
 fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
     let mut removed = Vec::new();
@@ -450,6 +533,69 @@ mod tests {
     use super::*;
 
     use crate::server::app_api::dream_exec::Ran;
+
+    /// A workspace with two tabs, and the manifest of the one Move in opened: its pane, plus `added` of the person's.
+    async fn a_move_in_tab(state: &AppState, added: usize) -> (manifest::Manifest, String, Vec<String>) {
+        use crate::server::tests::{dispatch_apply, seed_block, seed_tab};
+        use agentmux_common::ipc::{Command, Event};
+        let events = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() }).await;
+        let workspace_id = events
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        seed_tab(state, &workspace_id, "the person's").await;
+        let tab_id = seed_tab(state, &workspace_id, "move in").await;
+        let made = seed_block(state, &tab_id, json!({ "view": "term" })).await;
+        let mut theirs = Vec::new();
+        for _ in 0..added {
+            theirs.push(seed_block(state, &tab_id, json!({ "view": "editor" })).await);
+        }
+        let manifest = manifest::Manifest {
+            version: 1,
+            plan_id: UNDO_PLAN.to_string(),
+            updated_ms: UNDO_NOW,
+            undone_ms: None,
+            imported: Vec::new(),
+            agents: Vec::new(),
+            tabs: vec![manifest::ManifestTab {
+                proposed_id: "p1".to_string(),
+                workspace_id,
+                tab_id: tab_id.clone(),
+                block_id: made,
+            }],
+            board: None,
+            vault_requests: Vec::new(),
+        };
+        (manifest, tab_id, theirs)
+    }
+
+    #[tokio::test]
+    async fn undo_closes_its_own_pane_and_keeps_the_ones_the_person_added() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, theirs) = a_move_in_tab(&state, 2).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert!(closed.is_empty(), "the tab holds the person's panes");
+        let tab = state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().unwrap();
+        assert_eq!(tab.blockids, theirs);
+    }
+
+    #[tokio::test]
+    async fn undo_closes_a_tab_that_holds_only_what_move_in_opened() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, _) = a_move_in_tab(&state, 0).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert_eq!(closed, [tab_id.clone()]);
+        assert!(state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().is_none());
+    }
 
     #[test]
     fn a_done_revert_is_undone() {
@@ -555,8 +701,41 @@ mod tests {
         memory_read_impl(state, UNDO_AGENT, "a.md").ok().map(|r| r.content)
     }
 
+    #[test]
+    fn a_folder_written_with_a_tilde_is_the_same_folder() {
+        let full = crate::backend::base::expand_home_dir_safe("~/work/site");
+        assert_eq!(folder_key("~/work/site/"), folder_key(&full.to_string_lossy()));
+    }
+
     fn pass_state(state: &AppState, id: &str) -> String {
         state.id_store.dream_get(id).unwrap().unwrap().state
+    }
+
+    // #51609: "keep the agents" keeps their imported sessions, which must still be removable afterwards.
+    #[tokio::test]
+    async fn sessions_kept_with_the_agents_can_be_removed_afterwards() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+        use crate::backend::storage::filestore::{FileMeta, FileOpts};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        let (zone, name) = ("move-in:claude_code", "import/s1/abcd1234/transcript.jsonl");
+        let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+        fs.make_file(zone, name, FileMeta::default(), FileOpts::default()).unwrap();
+        let entry: Entry = serde_json::from_value(json!({
+            "tool": "claude_code", "sessionId": "s1", "contentHash": "abcd1234", "zone": zone, "name": name, "bytes": 0,
+        }))
+        .unwrap();
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries: vec![entry], ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+
+        let kept = undo_plan(&state, tmp.path(), UNDO_PLAN, true, false).await.unwrap();
+        assert_eq!((kept["undone"].clone(), kept["importsKept"].clone()), (json!(true), json!(1)), "{kept}");
+        assert_eq!(ingest::written(tmp.path(), UNDO_PLAN).len(), 1, "the record stays while it names sessions");
+
+        let removed = undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
+        assert_eq!(removed["imported"], json!(1), "{removed}");
+        assert!(fs.stat(zone, name).unwrap().is_none());
     }
 
     // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —
@@ -600,5 +779,23 @@ mod tests {
         assert_eq!(a_text(&state).as_deref(), Some("A"), "the applied earlier pass is still reverted");
         assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
         assert_eq!(pass_state(&state, "d2"), dstate::REJECTED);
+    }
+
+    #[tokio::test]
+    async fn undo_takes_back_a_pass_whose_apply_stopped_part_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
+        ready_pass(&state, "d1", "A", "A2");
+        // The apply wrote its file and stopped before noting it.
+        assert!(state.id_store.dream_mark_applying("d1").unwrap());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A2", None).unwrap();
+        write_dreaming_with_passes(tmp.path(), &["d1"]);
+
+        let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
+
+        assert!(!failed, "notes: {notes:?}");
+        assert_eq!(a_text(&state).as_deref(), Some("A"));
+        assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
     }
 }
