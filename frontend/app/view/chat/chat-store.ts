@@ -103,6 +103,15 @@ function merge(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
 }
 
 /**
+ * Whether `incoming` belongs in the history not loaded yet: written before the oldest message shown (a computer that was
+ * away catching up). Merged here it would become where "load older" starts, and everything between would be skipped.
+ */
+function inOlderHistory(list: ChatMessage[], incoming: ChatMessage): boolean {
+    const oldest = list.find((m) => !isLocalOnly(m));
+    return !!oldest && incoming.id < oldest.id && !isLocalOnly(incoming);
+}
+
+/**
  * The answer to a send: the stored message takes the place of the pending copy. The chat:changed event of the same message
  * can arrive first and add it under its own id, so the pending copy is dropped by its client id before the merge.
  */
@@ -169,7 +178,8 @@ function onChanged(event: ChatChanged): void {
             );
         }
         const message = event.message;
-        if (message && messages()[event.conversation]) {
+        const shown = messages()[event.conversation];
+        if (message && shown && !(hasOlder(event.conversation) && inOlderHistory(shown, message))) {
             setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
         }
     });
