@@ -43,6 +43,19 @@ const CHILD_POLL: Duration = Duration::from_millis(250);
 const DRAIN_QUIET: Duration = Duration::from_millis(250);
 const DRAIN_MAX: Duration = Duration::from_secs(2);
 
+#[path = "durable_tmux_attach.rs"]
+mod attach;
+
+/// ssh's own reason, the last line it drew, in brackets; nothing when it drew none.
+fn why(stderr: &str) -> String {
+    let line = stderr.lines().last().unwrap_or("").trim();
+    if line.is_empty() {
+        String::new()
+    } else {
+        format!(" ({line})")
+    }
+}
+
 /// Shows the pane done. `begin` takes it when a refused login stops the probe.
 type Stopped = Box<dyn FnOnce(Done) + Send>;
 
@@ -80,8 +93,7 @@ impl TmuxClient {
         let Some((path, name, version, stopped)) = self.begin(&mut leave_rx, stopped).await else {
             return None;
         };
-        let mut attempt = 0u32;
-        let mut noted_drop = false;
+        let mut drops = attach::Drops::default();
         let mut reconnecting = false;
         loop {
             let how = *leave_rx.borrow();
@@ -98,6 +110,7 @@ impl TmuxClient {
                     self.size = (cols, rows);
                 }
             }
+            let started = Instant::now();
             match self
                 .once(
                     &path,
@@ -139,29 +152,17 @@ impl TmuxClient {
                             .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
                             .await;
                     }
-                    // A client that drew something attached: the next drop is a new failure,
-                    // with a fresh backoff and a fresh note (as the helper loop does).
-                    if attached {
-                        attempt = 0;
-                        noted_drop = false;
+                    if drops.gives_up(attached, code == Some(EXIT_SSH_FAILED), started.elapsed()) {
+                        let line = format!("Could not start the tmux session on {}{}. Press to try again.", self.conn, why(&stderr));
+                        return self.wait_for_user(&line, &mut leave_rx, stopped, &path, &name).await;
                     }
-                    if !noted_drop {
-                        let why = stderr.lines().last().unwrap_or("").trim().to_string();
-                        let why = if why.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({why})")
-                        };
-                        self.note(&format!(
-                            "Disconnected from {}{why}; reconnecting…",
-                            self.conn
-                        ))
-                        .await;
-                        noted_drop = true;
+                    if !drops.noted {
+                        self.note(&format!("Disconnected from {}{}; reconnecting…", self.conn, why(&stderr))).await;
+                        drops.noted = true;
                     }
                     reconnecting = true;
-                    let wait = backoff(attempt);
-                    attempt = attempt.saturating_add(1);
+                    let wait = backoff(drops.attempt);
+                    drops.attempt = drops.attempt.saturating_add(1);
                     tokio::select! {
                         _ = tokio::time::sleep(wait) => {}
                         _ = leave_rx.changed() => {}
@@ -485,7 +486,8 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
     ) -> (Option<Leave>, Vec<u8>, bool, bool) {
-        let mut saw_output = false;
+        let mut watch = attach::AttachWatch::default();
+        let mut attached = false;
         let mut note_reconnected = reconnecting;
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
@@ -507,14 +509,14 @@ impl TmuxClient {
                 _ = tokio::time::sleep_until(drain.map_or_else(Instant::now, |d| d.0)), if drain.is_some() => break,
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
-                        if !saw_output {
-                            // The client drew something: this pane's session is live on the host,
+                        if watch.just_attached(&bytes) {
+                            // tmux took the terminal over: this pane's session is live on the host,
                             // as the helper path records on its Hello (§4.5, Connectors >
                             // Remotes).
                             crate::backend::remote::link::pane_started(&self.conn, true);
+                            attached = true;
                         }
-                        saw_output = true;
-                        if note_reconnected {
+                        if note_reconnected && attached {
                             self.note(&format!("Reconnected to {}.", self.conn)).await;
                             note_reconnected = false;
                         }
@@ -570,7 +572,7 @@ impl TmuxClient {
                 }
             }
         }
-        (left, tail, saw_output, store_failed)
+        (left, tail, attached, store_failed)
     }
 
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
@@ -580,7 +582,7 @@ impl TmuxClient {
         client: Client,
         left: Option<Leave>,
         tail: Vec<u8>,
-        saw_output: bool,
+        attached: bool,
         store_failed: bool,
     ) -> Ended {
         let Client {
@@ -594,7 +596,7 @@ impl TmuxClient {
         // reader is blocked in `blocking_send`, which killing ssh cannot undo, and the wait would
         // hang the pane's close before it ever reaches `kill_session`.
         drop(rx);
-        if saw_output {
+        if attached {
             // The session's client is gone: this pane no longer holds a live login here, as the
             // helper path records when its ssh ends (§4.5).
             crate::backend::remote::link::pane_ended(&self.conn, None);
@@ -615,7 +617,7 @@ impl TmuxClient {
             let _ = read_task.await;
             return Ended::Dropped {
                 code: None,
-                attached: saw_output,
+                attached,
                 stderr: "the pane's terminal could not be written".to_string(),
             };
         }
@@ -655,7 +657,7 @@ impl TmuxClient {
         } else {
             Ended::Dropped {
                 code,
-                attached: saw_output,
+                attached,
                 stderr,
             }
         }

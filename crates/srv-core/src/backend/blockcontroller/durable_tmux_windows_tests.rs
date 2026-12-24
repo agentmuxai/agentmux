@@ -129,6 +129,17 @@ fn a_client_that_exits_shows_the_pane_done() {
     assert!(drawn.contains("amx-bye"), "its last output is kept: {drawn:?}");
 }
 
+/// The console host's own start codes and a message are not tmux: such a client never attached, so it is not
+/// reported as reconnected and counts toward the tries.
+#[test]
+fn a_client_that_only_printed_and_failed_never_attached() {
+    let (ended, drawn) = run_to_the_end("tmux-windows-failed", 1);
+    assert!(
+        matches!(ended, Ended::Dropped { code: Some(1), attached: false, .. }),
+        "it drew {drawn:?}"
+    );
+}
+
 #[test]
 fn a_client_whose_link_failed_is_reconnected() {
     let (ended, _) = run_to_the_end("tmux-windows-dropped", 255);
