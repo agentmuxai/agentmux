@@ -632,17 +632,17 @@ pub(super) fn signs_in_at_home(mstore: &Store, instance: &AgentInstance, def_pro
 /// Whether the agent runs on a model route (`model_gateway`): it is billed to the route's key and signs in nowhere, so the
 /// account gate does not apply to it. A saved route that no longer validates, or that can't be read or checked, refuses the
 /// spawn here: the launch would go on without it, on an account the person did not choose for this agent.
-pub(super) fn on_model_route(mstore: &Store, instance: &AgentInstance) -> Result<bool, SpawnGateError> {
+pub(super) fn on_model_route(mstore: &Store, id_store: &Store, instance: &AgentInstance) -> Result<bool, SpawnGateError> {
     use crate::backend::model_gateway::{catalog, launch};
     let unreadable = |why: String| {
         tracing::warn!(target: "identity", def_id = %instance.definition_id, %why, "identity.spawn.blocked: the saved model route can't be read or checked");
         SpawnGateError::ModelRouteUnreadable
     };
     let Some(choice) = launch::saved_choice(mstore, &instance.definition_id).map_err(unreadable)? else { return Ok(false) };
-    // Checked as `launch::carry_for_block` checks it, on the definition's own harness.
+    // Checked as `launch::carry_for_block` checks it, on the harness that runs.
     let def = mstore.agent_def_get(&instance.definition_id).map_err(|e| unreadable(e.to_string()))?;
     let Some(def) = def else { return Err(unreadable("its definition is not there".to_string())) };
-    match catalog::validate(&def.provider, &choice.route, &choice.model) {
+    match catalog::validate(&id_store.resolve_effective_provider_id(&def), &choice.route, &choice.model) {
         Ok(_) => Ok(true),
         Err(why) => {
             tracing::warn!(target: "identity", agent = %def.slug, %why, "identity.spawn.blocked: the saved model route no longer validates");
@@ -762,12 +762,12 @@ mod tests {
     fn an_agent_on_a_model_route_skips_the_no_account_gate_and_nothing_else() {
         let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
         let instance = unbound_claude_agent(&store, "block-route-gate");
-        assert_eq!(on_model_route(&store, &instance), Ok(false));
+        assert_eq!(on_model_route(&store, &store, &instance), Ok(false));
         let gated = super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-route-gate", &mut HashMap::new());
         assert!(matches!(gated, Err(SpawnGateError::MissingCredentials { .. })), "without a route it is the gate: {gated:?}");
 
         crate::backend::model_gateway::launch::set_choice(&store, "def-route", "claude", "openrouter", "").unwrap();
-        assert_eq!(on_model_route(&store, &instance), Ok(true));
+        assert_eq!(on_model_route(&store, &store, &instance), Ok(true));
         let mut env = HashMap::new();
         assert_eq!(super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-route-gate", &mut env), Ok(()));
         assert!(env.is_empty(), "no account is bound, so none is injected: {env:?}");

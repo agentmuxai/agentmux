@@ -415,6 +415,8 @@ pub struct AcpController {
     mstore: Option<Arc<Store>>,
     /// The identity store, where the Vault is: for the `vault:` keys in the agent's own environment.
     identity_store: Option<Arc<Store>>,
+    /// The agent store, which names an agent's provider; `mstore` stands in without it.
+    id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Monotonically increasing JSON-RPC request ID.
@@ -455,6 +457,11 @@ impl AcpController {
     /// is put in at launch (`spawn_env::vault_refs`).
     pub fn with_identity_store(mut self, identity_store: Option<Arc<Store>>) -> Self {
         self.identity_store = identity_store;
+        self
+    }
+
+    pub fn with_id_store(mut self, id_store: Option<Arc<Store>>) -> Self {
+        self.id_store = id_store;
         self
     }
 
@@ -509,6 +516,7 @@ impl AcpController {
             event_bus,
             mstore,
             identity_store: None,
+            id_store: None,
             filestore,
             health_monitor,
             next_rpc_id: Arc::new(AtomicU64::new(1)),
@@ -994,7 +1002,7 @@ impl AcpController {
     /// M4b-2. agentmux-mcp, which ACP agents get in `session/new`
     /// (`acp_mcp`), runs as the agent's child and so carries it.
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
-        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key)
+        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
 }
 
@@ -1004,6 +1012,7 @@ pub(super) fn session_agent_env(
     block_meta: &super::super::obj::MetaMapType,
     block_id: &str,
     mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
     identity_store: &Option<Arc<Store>>,
     auth_key: &str,
 ) -> HashMap<String, String> {
@@ -1016,7 +1025,7 @@ pub(super) fn session_agent_env(
         crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
         // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
-        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
+        crate::backend::model_gateway::launch::carry_for_block(mstore, id_store.as_deref().unwrap_or(mstore), block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);

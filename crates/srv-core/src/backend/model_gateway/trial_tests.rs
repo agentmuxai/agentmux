@@ -170,7 +170,7 @@ fn a_message_to_a_running_pane_does_not_take_the_trial_and_a_relaunch_does() {
     assert_eq!(pending(&s, "a1").map(|t| (t.armed, t.block)), Some((true, "pane-a".to_string())));
 
     // A message to pane B, still finishing an old-model turn, builds the route environment (and no process is started).
-    launch::carry_for_block(&s, "pane-b", &mut Default::default());
+    launch::carry_for_block(&s, &s, "pane-b", &mut Default::default());
     assert_eq!(pending(&s, "a1").map(|t| t.block), Some("pane-a".to_string()), "the trial stays with the pane that relaunched");
     assert!(settle(&s, "a1", "pane-b", &error_frame("API Error: 400 bad request")).is_none(), "the old-model pane settles nothing");
 

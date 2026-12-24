@@ -268,7 +268,8 @@ fn publish_to_block(mstore: &Store, block_id: &str, shown: Option<(&Route, &Mode
 /// Adds the gateway environment to the spawn of the agent on `block_id` when its definition has a route, and
 /// records the real model on the pane. Over whatever a persisted `cmd:env` carried: these are reserved names, set by
 /// srv at every spawn.
-pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<String, String>) {
+/// `id_store` names the harness of an agent that has none of its own (`resolve_effective_provider_id`).
+pub fn carry_for_block(mstore: &Store, id_store: &Store, block_id: &str, env_vars: &mut HashMap<String, String>) {
     let Ok(Some(instance)) = mstore.instance_get_active_for_block(block_id) else { return };
     let Ok(Some(def)) = mstore.agent_def_get(&instance.definition_id) else { return };
     // A relaunch is the end of a turn on a route the agent has left: its token stops working now.
@@ -276,7 +277,8 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     let saved = saved_choice(mstore, &def.id);
     let none_saved = matches!(saved, Ok(None));
     let choice = saved.ok().flatten();
-    let validated = choice.as_ref().and_then(|c| catalog::validate(&def.provider, &c.route, &c.model).ok());
+    let harness = id_store.resolve_effective_provider_id(&def);
+    let validated = choice.as_ref().and_then(|c| catalog::validate(&harness, &c.route, &c.model).ok());
     publish_to_block(mstore, block_id, validated);
     let Some((route, model)) = validated else {
         if none_saved {
@@ -294,7 +296,7 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
         return;
     };
     let token = token::token_for(&def.slug, &def.id, route.id);
-    match def.provider.as_str() {
+    match harness.as_str() {
         "hermes" => env_vars.extend(env_for_hermes(route, model, &token, &local_url)),
         "grok" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "XAI_API_KEY")),
         "codex" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "OPENAI_API_KEY")),
@@ -513,7 +515,7 @@ mod tests {
         let instance = crate::backend::storage::agents::test_agent_instance("inst-off", "def-off", BLOCK, 0);
         store.instance_create(&instance).unwrap();
 
-        carry_for_block(&store, BLOCK, &mut HashMap::new());
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
 
         let left = crate::backend::agent_state::failure_of_block(&store.get::<Block>(BLOCK).unwrap().unwrap());
         assert!(left.is_none(), "{left:?}");
@@ -563,11 +565,11 @@ mod tests {
         let shown = |store: &Store| store.get::<Block>(BLOCK).unwrap().unwrap().meta.get(BLOCK_META_KEY).cloned().unwrap_or(serde_json::Value::Null);
 
         set_choice(&store, "def-pane", "claude", "openrouter", "deepseek/deepseek-v4-pro-0813").unwrap();
-        carry_for_block(&store, BLOCK, &mut HashMap::new());
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
         assert_eq!(shown(&store), serde_json::json!({ "route": "openrouter", "route_label": "OpenRouter", "model": "deepseek/deepseek-v4-pro-0813", "label": "DeepSeek V4 Pro" }));
 
         store.agent_content_delete("def-pane", CONTENT_TYPE).unwrap();
-        carry_for_block(&store, BLOCK, &mut HashMap::new());
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
         assert_eq!(shown(&store), serde_json::Value::Null, "back on the harness's own sign-in the pane shows its own model again");
     }
 }
