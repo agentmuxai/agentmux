@@ -107,7 +107,7 @@ export function useFailureHandling(p: {
         // Retry now on a tracked network failure goes through the same guarded recovery as the
         // failure row's Retry (offline/failed-turn.ts), not a bare re-send.
         recovery: offline.recovery,
-        onStop: commands.stopAgent,
+        onStop: commands.stopRetrying,
         log,
     });
 

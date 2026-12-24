@@ -526,6 +526,7 @@ pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     crate::credential_broker::challenge_kind::document_started(browser.identifier());
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         crate::browser_pane::open_timing::mark(&block_id, crate::browser_pane::open_timing::Phase::Committed);
+        crate::browser_api::last_input::new_document(&block_id);
         if state.browser_pane_load_watchdog.lock().remove(&block_id).is_some() {
             crate::browser_pane::trace::pane_trace(
                 &block_id,

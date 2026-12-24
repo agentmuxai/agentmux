@@ -246,7 +246,7 @@ describe("the seeded answers", () => {
         expect(file.content).toContain("total.toFixed(2)");
     });
 
-    it("seeds the Swarm, Kanban, one agent's transcript, and a read-only editor file", () => {
+    it("seeds Fleet, Kanban, one agent's transcript, and a read-only editor file", () => {
         const tracked = answerRpc("agent.tracked-blocks", "seed");
         expect(tracked.answer).toBe("seed");
         expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(5);

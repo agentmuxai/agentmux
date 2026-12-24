@@ -37,8 +37,7 @@ pub(super) async fn run_open(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     let visible = arguments.get("visible").and_then(Value::as_bool);
     let place = PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?;
     let req_url = format!("{}/api/v1/ui/browser/open", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_DRAW_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&UiBrowserOpenRequest { auth, url: url.to_string(), split, title, allowed_origins, profile: profile.clone(), floating, visible, place })
         .send()

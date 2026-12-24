@@ -64,7 +64,7 @@ export function VaultMoveDialog(props: { entry: VaultEntryInfo; onClose: () => v
             props.onClose();
         });
     return (
-        <Modal open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
             <ModalHeader
                 title={t("vault.vaults.moveTitle", { label: props.entry.label })}
                 description={t("vault.vaults.moveAbout", { vault: vaultNameOf(props.entry.vault_id) })}

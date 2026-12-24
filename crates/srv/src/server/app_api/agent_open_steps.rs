@@ -403,10 +403,13 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
             .and_then(|records| {
                 records.into_iter()
                     .filter(|r| r.data.definition_id == agent.id)
-                    .filter(|r| r.data.session_id.as_deref().map_or(false, |s| !s.is_empty()))
+                    // "" (cleared on purpose) stays in the running: the newest record decides, so an
+                    // older record's session is not brought back. No id at all says nothing.
+                    .filter(|r| r.data.session_id.is_some())
                     .max_by_key(|r| r.data.last_launched_at_ms)
             })
             .and_then(|r| r.data.session_id)
+            .filter(|s| !s.is_empty())
     };
     resume_session_id
 }

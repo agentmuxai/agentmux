@@ -20,7 +20,7 @@ import { t } from "@/app/i18n/i18n";
 import { Markdown } from "@/app/element/markdown";
 import { PrimitiveListDetail } from "@/app/element/primitive-list-detail";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
-import { SkillCatalogModel, type SkillDraft } from "./skill-model";
+import { SkillCatalogModel, triggerProblem, type SkillDraft } from "./skill-model";
 import { SkillImportModel } from "./skill-import-model";
 import { SkillImportPanel, SkillImportResult } from "./skill-import";
 import { SkillMatrix } from "./skill-matrix";
@@ -289,6 +289,9 @@ function SkillCheck(p: { m: ManagerState; imp: Importing; skill: SkillCatalogIte
     );
 }
 
+const usedByText = (skill: SkillCatalogItem): string =>
+    skill.all_agents ? t("skill.manager.usedByEvery") : t("skill.manager.usedBy", { count: skill.bound_count });
+
 /** Delete and Edit. Delete asks first, in place: the skill's text and who it was given to can't be brought back. */
 function SkillActions(p: { model: SkillCatalogModel; skill: SkillCatalogItem }): JSX.Element {
     // The id asked about, not a flag: the details stay mounted while another skill is picked.
@@ -340,11 +343,7 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
     return (
         <div class="agent-primitive-modal-readonly">
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
-            <p class="agent-primitive-modal-global-note">
-                {skill().all_agents
-                    ? t("skill.manager.usedByEvery")
-                    : t("skill.manager.usedBy", { count: skill().bound_count })}
-            </p>
+            <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
             <SkillReach model={model} skill={skill()} />
             <SkillBoundAgents model={model} skill={skill()} />
@@ -446,7 +445,16 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
                     onInput={(e) => model.setDraft({ ...draft(), trigger: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
                     placeholder={t("skill.manager.triggerPlaceholder")}
+                    aria-invalid={triggerProblem(draft()) !== null}
+                    aria-describedby={triggerProblem(draft()) ? "skill-trigger-problem" : undefined}
                 />
+                <Show when={triggerProblem(draft())}>
+                    {(problem) => (
+                        <div id="skill-trigger-problem" class="agent-primitive-modal-error">
+                            {problem()}
+                        </div>
+                    )}
+                </Show>
             </Show>
             <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
             <TextInput
