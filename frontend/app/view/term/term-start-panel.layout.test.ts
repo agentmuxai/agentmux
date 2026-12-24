@@ -25,18 +25,19 @@ const MEASURE = `
 const out = {};
 for (const pane of document.querySelectorAll("[data-case]")) {
   const box = (s) => { const r = pane.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }; }; // perf:allow-layout-read — measured once in the test's own browser
-  out[pane.dataset.case] = { panel: box(".term-start-panel"), head: box(".prompt-frame__head"), body: box(".ui-notice-body"), actions: box(".ui-notice-actions") };
+  const panel = pane.querySelector(".term-start-panel");
+  out[pane.dataset.case] = { view: box(".term-start-panel").left - pane.getBoundingClientRect().left, fits: panel.scrollWidth <= panel.clientWidth + 1, panel: box(".term-start-panel"), head: box(".prompt-frame__head"), body: box(".ui-notice-body"), actions: box(".ui-notice-actions") }; // perf:allow-layout-read — measured once in the test's own browser
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
 `;
 const MESSAGE = `The terminal couldn't start: failed to spawn command: /var/folders/xx/${"a".repeat(40)}/not-executable`;
-const pane = (name: string, width: number) =>
-    `<div data-case="${name}" class="view-term" style="width:${width}px"><div class="ui-notice ui-notice--danger term-start-panel" data-prompt-class="blocked">` +
+const pane = (name: string, width: number, zoom = 1) =>
+    `<div data-case="${name}" class="view-term" style="width:${width}px;--pane-zoom:${zoom}"><div class="ui-notice ui-notice--danger term-start-panel" data-prompt-class="blocked">` +
     `<div class="prompt-frame__head prompt-frame__head--inline"><i></i><span class="prompt-frame__label">Not started</span></div>` +
     `<div class="ui-notice-body">${MESSAGE}</div><div class="ui-notice-actions"><button type="button">Retry</button></div></div></div>`;
 
 type Box = { top: number; bottom: number; left: number; right: number; width: number };
-type Measured = Record<"panel" | "head" | "body" | "actions", Box>;
+type Measured = Record<"panel" | "head" | "body" | "actions", Box> & { view: number; fits: boolean };
 
 describe.skipIf(!BROWSER)("the start notice's layout", () => {
     it("gives the message its own row when narrow, and keeps one line of parts when wide", async () => {
@@ -50,5 +51,28 @@ describe.skipIf(!BROWSER)("the start notice's layout", () => {
 
         expect(r.wide.body.left).toBeGreaterThanOrEqual(r.wide.head.right);
         expect(r.wide.actions.left).toBeGreaterThanOrEqual(r.wide.body.right);
+    });
+
+    it("takes the pane's zoom, as the terminal's text does, and still fits a narrow pane", async () => {
+        const cases = pane("narrow", 302) + pane("narrow200", 302, 2) + pane("wide", 1500) + pane("wide200", 1500, 2);
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${cases}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+        const r = await measureInBrowser<Record<"narrow" | "narrow200" | "wide" | "wide200", Measured>>(BROWSER!, html, {
+            width: 1600,
+            height: 1800,
+        });
+
+        const headHeight = (m: Measured) => m.head.bottom - m.head.top;
+        expect(headHeight(r.narrow200)).toBeGreaterThan(headHeight(r.narrow) * 1.8);
+        expect(headHeight(r.wide200)).toBeGreaterThan(headHeight(r.wide) * 1.8);
+
+        for (const m of [r.narrow, r.narrow200, r.wide, r.wide200]) {
+            expect(m.fits).toBe(true);
+            expect(m.view).toBeGreaterThanOrEqual(0);
+            expect(m.body.right).toBeLessThanOrEqual(m.panel.right);
+            expect(m.actions.right).toBeLessThanOrEqual(m.panel.right);
+        }
+        const { head, body, actions } = r.narrow200;
+        expect(body.top).toBeGreaterThanOrEqual(Math.max(head.bottom, actions.bottom) - 1);
+        expect(r.wide200.body.left).toBeGreaterThanOrEqual(r.wide200.head.right);
     });
 });
