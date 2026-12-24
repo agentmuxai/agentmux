@@ -42,6 +42,10 @@ import type { MuxEvent } from "@/types/rpc/MuxEvent";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const afterChimeDelay = () => new Promise((r) => setTimeout(r, CHIME_DELAY_MS + 100));
 
+/** Moves the banner's clock on, past the moment in which "do it now" waits for the rows to settle. */
+let clock = 0;
+const later = (ms = 1000) => void (clock += ms);
+
 const pending = (id: string, over: Record<string, unknown> = {}) =>
     ({
         event: "sensitive:pending",
@@ -68,8 +72,13 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         handlers.clear();
         resolveHistory = [];
         vi.clearAllMocks();
+        clock = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => clock);
     });
-    afterEach(cleanup);
+    afterEach(() => {
+        cleanup();
+        vi.mocked(performance.now).mockRestore();
+    });
 
     it("shows the countdown with who asked and who approved, and chimes once for two panes", async () => {
         render(() => (
@@ -219,6 +228,7 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         decide.mockResolvedValue({ outcome: "too_late" });
         render(() => <SensitiveBanner />);
         handlers.get("sensitive:pending")!(pending("r1"));
+        later();
         fireEvent.click(screen.getByText("Upgrade now"));
         handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed" }));
         await flush();
@@ -248,10 +258,69 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         decide.mockResolvedValue({ outcome: "approved_now" });
         render(() => <SensitiveBanner />);
         handlers.get("sensitive:pending")!(pending("r1"));
+        later();
         fireEvent.click(screen.getByText("Upgrade now"));
         expect(decide.mock.calls[0][1]).toEqual({ request_id: "r1", decision: "approve_now" });
         await flush();
         expect(screen.queryByText(/Parlo asked/)).toBeTruthy();
+    });
+
+    describe("a row that goes or shrinks moves the ones above it under the person's mouse", () => {
+        const press = (label: string) => fireEvent.click(screen.getAllByText(label)[0]);
+        const asked = () => decide.mock.calls.map((c) => c[1]);
+
+        it("the second click on the lower Upgrade now doesn't press the upper one's, and a later click does", async () => {
+            decide.mockResolvedValue({ outcome: "approved_now" });
+            render(() => <SensitiveBanner />);
+            handlers.get("sensitive:pending")!(pending("upper"));
+            handlers.get("sensitive:pending")!(pending("lower"));
+            later();
+            fireEvent.click(screen.getAllByText("Upgrade now")[1]);
+            handlers.get("sensitive:cleared")!(cleared("lower"));
+            await flush();
+            press("Upgrade now");
+            expect(asked()).toEqual([{ request_id: "lower", decision: "approve_now" }]);
+            later();
+            press("Upgrade now");
+            expect(asked()[1]).toEqual({ request_id: "upper", decision: "approve_now" });
+        });
+
+        it("Don't upgrade works at once", () => {
+            decide.mockResolvedValue({ outcome: "vetoed" });
+            render(() => <SensitiveBanner />);
+            handlers.get("sensitive:pending")!(pending("upper"));
+            handlers.get("sensitive:pending")!(pending("lower"));
+            later();
+            handlers.get("sensitive:cleared")!(cleared("lower"));
+            press("Don't upgrade");
+            expect(asked()).toEqual([{ request_id: "upper", decision: "veto" }]);
+        });
+
+        it.each([
+            ["a countdown is added", () => handlers.get("sensitive:pending")!(pending("lower"))],
+            ["one loses its buttons to a veto", () => handlers.get("sensitive:pending")!(pending("other", { status: "vetoed" }))],
+            ["a note goes", () => handlers.get("sensitive:unknown")!(unknown("note", false))],
+        ])("Upgrade now also waits when %s", (_what, change) => {
+            decide.mockResolvedValue({ outcome: "approved_now" });
+            render(() => <SensitiveBanner />);
+            handlers.get("sensitive:pending")!(pending("upper"));
+            handlers.get("sensitive:pending")!(pending("other"));
+            handlers.get("sensitive:unknown")!(unknown("note"));
+            later();
+            change();
+            press("Upgrade now");
+            expect(asked()).toEqual([]);
+        });
+
+        it("srv saying again what is shown doesn't make Upgrade now wait", () => {
+            decide.mockResolvedValue({ outcome: "approved_now" });
+            render(() => <SensitiveBanner />);
+            handlers.get("sensitive:pending")!(pending("r1"));
+            later();
+            handlers.get("sensitive:pending")!(pending("r1"));
+            press("Upgrade now");
+            expect(asked()).toHaveLength(1);
+        });
     });
 
     it("an operation that may have happened is said until the person has seen it, and only the person can answer", async () => {
