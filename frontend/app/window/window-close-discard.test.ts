@@ -30,6 +30,7 @@ vi.mock("@/store/global", () => ({
     openWindowEntriesAtom: () => [{ label: "main", windowId: "win-1" }],
     openFloatingPaneEntriesAtom: () => [],
     getApi: () => ({
+        getAboutModalDetails: () => ({}),
         closeWindow: async () => {
             if (h.closeFails) throw new Error("the window would not close");
             h.closed += 1;

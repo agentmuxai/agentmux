@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
     windows: 2,
     floating: [] as { label: string; windowId: string | null }[],
     asks: [] as { oref: string; ask: number }[],
+    keepsRunning: false,
 }));
 
 vi.mock("@/app/store/services", () => ({
@@ -66,6 +67,7 @@ vi.mock("@/store/global", () => ({
             if (h.closeFails) throw new Error("the window would not close");
         },
         focusWindow: async (label: string) => void h.calls.push(`focus:${label}`),
+        getAboutModalDetails: () => ({ keepsRunning: h.keepsRunning }),
         openRestoredWindow: async (w: { workspaceid: string }) => {
             h.calls.push(`open:${w.workspaceid}`);
             if (h.openFails) throw new Error("no window");
@@ -125,6 +127,7 @@ beforeEach(() => {
     h.windows = 2;
     h.floating = [];
     h.asks = [];
+    h.keepsRunning = false;
     h.pushNotification.mockReset();
 });
 
@@ -514,6 +517,14 @@ describe("closing the last window while a floating pane holds unsaved Editor tex
 
     it("does not ask a pane with everything saved", async () => {
         pane(0);
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask when AgentMux keeps running without its windows: the panes stay", async () => {
+        pane(1, "stay");
+        h.keepsRunning = true;
         await requestCloseWindow();
         expect(h.asks).toEqual([]);
         expect(h.calls).toContain("close");
