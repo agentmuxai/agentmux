@@ -204,7 +204,10 @@ export function BroadcastDock(props: { model: SwarmViewModel; agents: Pick<Swarm
             setNote({ kind: "failed", text: t("swarm.broadcast.failed", { who: agentsOf(count) }) });
             return;
         }
-        setNote({ kind: "sent", text: t("swarm.broadcast.sent", { who: agentsOf(result.succeeded.length) }) });
+        // With nothing delivered yet, "sent to 0" would read as a failure: every copy is kept for later.
+        const sent = result.succeeded.length;
+        const key = sent > 0 ? "swarm.broadcast.sent" : "swarm.broadcast.keptFor";
+        setNote({ kind: "sent", text: t(key, { who: agentsOf(sent > 0 ? sent : (result.held ?? []).length) }) });
     };
 
     const placeholder = () =>

@@ -140,7 +140,7 @@ describe("RemoteAgentRows", () => {
             ["question", "Waiting for an answer"], // Korp
             ["working", "Working"], // Loap
             null, // stale: whatever it last said may be long out of date
-            ["idle", "Stopped"], // Manoz: the chip says idle, the tooltip says which
+            ["stopped", "Stopped"], // Manoz
             null, // Opaz gave no state
             null, // Zed
         ]);

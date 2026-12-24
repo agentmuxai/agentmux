@@ -78,6 +78,18 @@ describe("chipStatus", () => {
     });
 });
 
+describe("an agent with no process", () => {
+    it("is stopped, not idle, with the still dot", () => {
+        expect(chipStatus("stopped")).toBe("stopped");
+        const { container } = render(() => <AgentStatusChip status="stopped" />);
+        const el = container.querySelector(".swarm-status-chip")!;
+        expect(el.querySelector(".swarm-status-label")!.textContent).toBe("stopped");
+        expect(el.classList.contains("swarm-status-chip--stopped")).toBe(true);
+        expect(el.querySelector(".swarm-status-dot")).not.toBeNull();
+        expect(el.querySelector(".swarm-status-spinner")).toBeNull();
+    });
+});
+
 describe("AgentStatusChip: question", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());

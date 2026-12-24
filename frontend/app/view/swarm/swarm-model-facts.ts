@@ -23,3 +23,13 @@ export function modelFactsForRow(meta: Record<string, unknown> | undefined): Mod
         return null;
     }
 }
+
+/** Whether srv says the agent of the pane `blockId` has no process: stopped, or ended with an error. */
+export function hasNoProcess(blockId: string): boolean {
+    try {
+        const state = sharedAgentRuntime().rowOfBlock(blockId)?.state;
+        return state === "stopped" || state === "error";
+    } catch {
+        return false;
+    }
+}
