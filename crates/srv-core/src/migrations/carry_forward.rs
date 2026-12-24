@@ -183,6 +183,13 @@ pub fn confirm_copy(data_dir: &Path) {
     if std::fs::remove_file(data_dir.join("db").join(PROVISIONAL_FILE)).is_ok() {
         retire_carried_dirs(data_dir);
     }
+    crate::backend::move_in::older_copies::forget_settled(data_dir);
+}
+
+/// Whether the data in `data_dir` is this version's own: its copy is finished and, on a Headless server, confirmed.
+pub(crate) fn copy_is_confirmed(data_dir: &Path) -> bool {
+    let db = data_dir.join("db");
+    !db.join(UNFINISHED_FILE).exists() && !db.join(PROVISIONAL_FILE).exists()
 }
 
 /// Whether an older version has started in this channel since `copied` was written: the person went back to it. Its
@@ -629,6 +636,18 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
     }
     tracing::warn!(to = %aside.display(), "carry-forward: set aside the earlier copy");
     Ok(())
+}
+
+/// The copies set aside in the data folder `data_dir` ([`SET_ASIDE_DIR`], [`UNDONE_DIR`] and its numbered neighbours):
+/// each holds what was carried beside its databases.
+pub(crate) fn set_aside_copies(data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(data_dir) else { return Vec::new() };
+    let is_one = |name: &str| name.starts_with(SET_ASIDE_DIR) || name.starts_with(UNDONE_DIR);
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && e.file_name().to_str().is_some_and(is_one))
+        .map(|e| e.path())
+        .collect()
 }
 
 /// `data/<name>`, or `data/<name>.2`, `.3`, ... when that is taken.

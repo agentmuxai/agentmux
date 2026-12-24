@@ -13,6 +13,7 @@ pub mod environment;
 pub mod ingest;
 pub mod inventory;
 pub mod manifest;
+pub(crate) mod older_copies;
 pub mod ongoing;
 pub mod parsers;
 pub mod plan;
