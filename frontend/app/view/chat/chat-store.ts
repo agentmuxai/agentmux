@@ -266,8 +266,12 @@ export async function loadOlder(conversation: string): Promise<void> {
     if (!c || !oldest || stale.has(conversation)) return;
     const late: ChatMessage[] = [];
     passedOver.set(conversation, late);
-    const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
-    passedOver.delete(conversation);
+    let page: ChatMessage[];
+    try {
+        page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
+    } finally {
+        passedOver.delete(conversation);
+    }
     // Those that fall inside the page just read, or anywhere when it was the last one.
     const within = late.filter((m) => page.length < CHAT_PAGE || m.id > page[0].id);
     batch(() => {
