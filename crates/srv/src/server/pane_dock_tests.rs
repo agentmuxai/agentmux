@@ -4,6 +4,7 @@
 // An agent's dock and float of a pane it opened (docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §2.2).
 
 use super::*;
+use crate::backend::obj::{FlexDirection, LayoutNode, LayoutNodeData};
 use crate::backend::rpc_types::Placed;
 use crate::server::pane_openers;
 use crate::server::tests::{dispatch_apply, test_state};
@@ -353,7 +354,22 @@ async fn a_float_is_announced_through_the_callers_window_and_a_dock_answers_wher
     let state = test_state();
     // The caller's pane in one window, a pane it opened docked in another.
     let (_, ws, own, _) = a_tab_with_two_panes(&state, "term").await;
-    let (other_tab, _, _, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let (other_tab, _, neighbour, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    // Here the pane it opened is a leaf beside the other one, so that tearing it off keeps where it was.
+    let leaf = |block: &str| LayoutNode {
+        id: uuid::Uuid::new_v4().to_string(),
+        size: 1.0,
+        data: Some(LayoutNodeData { block_id: block.to_string(), ..Default::default() }),
+        ..Default::default()
+    };
+    let tree = LayoutNode {
+        id: uuid::Uuid::new_v4().to_string(),
+        flex_direction: FlexDirection::Row,
+        size: 1.0,
+        children: vec![leaf(&neighbour), leaf(&pane)],
+        ..Default::default()
+    };
+    crate::server::service::reducer_helpers::seed_layout_via_reducer(&state, &other_tab, tree, String::new(), String::new()).await.unwrap();
     let agent = an_agent();
     pane_openers::record(&pane, &agent, false);
     let told = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
