@@ -4,9 +4,32 @@
 //! DisplayHandler methods for `AgentMuxHandler` — title + favicon updates.
 //! Extracted verbatim from client/mod.rs.
 
+use std::collections::HashMap;
+
 use cef::*;
 
 use super::AgentMuxHandler;
+
+/// The icon list last sent to the view for each pane browser (by `Browser::identifier()`), and the page it was for.
+pub(super) type SentFavicons = HashMap<i32, (String, Vec<String>)>;
+
+/// Notes `urls` as what `page_url` last sent for the browser `id`. False when that is what was sent last.
+fn note_favicons(sent: &mut SentFavicons, id: i32, page_url: String, urls: Vec<String>) -> bool {
+    let now = (page_url, urls);
+    if sent.get(&id) == Some(&now) {
+        return false;
+    }
+    sent.insert(id, now);
+    true
+}
+
+/// The browser `id` is now at `url`. What was sent for another page is forgotten: the view puts that icon aside on the
+/// way, so it is to be sent again, changed or not, if that page comes back. A page in between may report none at all.
+fn forget_favicons_of_left_page(sent: &mut SentFavicons, id: i32, url: &str) {
+    if sent.get(&id).is_some_and(|(page, _)| page != url) {
+        sent.remove(&id);
+    }
+}
 
 /// `page_title` led by where `browser`'s main frame is
 /// (`popup_rules::popup_window_title`), or `None` if it has nothing to show.
@@ -286,6 +309,7 @@ impl AgentMuxHandler {
             return;
         }
         if self.is_browser_pane {
+            forget_favicons_of_left_page(&mut self.sent_favicons, b.identifier(), &url.to_string());
             crate::browser_pane::callbacks::on_address_change_browser_pane(&self.state, b);
         }
         let Some(page_title) = self.popup_titles.get(&b.identifier()) else { return };
@@ -356,11 +380,9 @@ impl AgentMuxHandler {
             .browser_pane_favicons
             .lock()
             .insert(block_id.clone(), (label, page_url.clone(), urls.clone()));
-        let sent = (page_url, urls.clone());
-        if self.sent_favicons.get(&b.identifier()) == Some(&sent) {
+        if !note_favicons(&mut self.sent_favicons, b.identifier(), page_url, urls.clone()) {
             return;
         }
-        self.sent_favicons.insert(b.identifier(), sent);
 
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
@@ -374,5 +396,26 @@ impl AgentMuxHandler {
             "browser-pane-favicon-urls",
             &serde_json::json!({ "block_id": block_id, "urls": urls }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_come_back_to_sends_its_icons_again() {
+        let mut sent = SentFavicons::new();
+        let (a, b) = ("http://127.0.0.1/a", "http://other.test/");
+        let icons = vec!["http://127.0.0.1/icon.png".to_string()];
+        let news = |sent: &mut SentFavicons| note_favicons(sent, 1, a.to_string(), icons.clone());
+        assert!(news(&mut sent));
+        assert!(!news(&mut sent), "a repeat while the page stays is not sent");
+        forget_favicons_of_left_page(&mut sent, 1, a);
+        assert!(!news(&mut sent), "nor after word of the same address");
+        // To a page that reports no icons of its own, and back.
+        forget_favicons_of_left_page(&mut sent, 1, b);
+        forget_favicons_of_left_page(&mut sent, 1, a);
+        assert!(news(&mut sent), "the view has another icon by now");
     }
 }

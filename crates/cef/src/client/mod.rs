@@ -265,8 +265,9 @@ pub struct AgentMuxHandler {
     /// The favicon URLs last sent for each pane browser (by `Browser::identifier()`)
     /// and the page they were sent for. CEF reports favicons again on every
     /// viewport change of some pages, i.e. every frame of a window drag; a
-    /// report that repeats the same list for the same page isn't sent again.
-    sent_favicons: HashMap<i32, (String, Vec<String>)>,
+    /// report that repeats the same list for the same page isn't sent again
+    /// while the browser stays on that page.
+    sent_favicons: display::SentFavicons,
     /// The page's own title for each popup window (by `Browser::identifier()`),
     /// so its window title can be rebuilt when it navigates (display.rs).
     popup_titles: HashMap<i32, String>,
