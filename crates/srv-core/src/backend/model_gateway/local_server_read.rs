@@ -110,8 +110,8 @@ pub async fn read(server: &Server, own: &[String], mut known: Known) -> Result<R
         return Err("the server lists no models".to_string());
     }
     // What the server says of each model is asked once, a few at a time, and kept while the server keeps answering.
-    let missing: Vec<&String> = ids.iter().filter(|id| !known.shown.contains_key(*id)).collect();
-    let asked: Vec<(String, Shown)> = stream::iter(missing).map(|id| async move { (id.clone(), show(base, id).await) }).buffered(SHOW_AT_ONCE).collect().await;
+    let missing: Vec<String> = ids.iter().filter(|id| !known.shown.contains_key(*id)).cloned().collect();
+    let asked: Vec<(String, Shown)> = stream::iter(missing).map(|id| async move { let shown = show(base, &id).await; (id, shown) }).buffered(SHOW_AT_ONCE).collect().await;
     known.shown.extend(asked);
     known.shown.retain(|id, _| ids.contains(id));
     // The windows loaded models run at: one call, and none at all for a server that has no such list.
