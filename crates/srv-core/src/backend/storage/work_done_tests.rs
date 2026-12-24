@@ -57,7 +57,9 @@ fn said(point: usize, evidence: &str) -> Answer {
 
 fn pr(s: &Store, id: &str, state: CardPrState) {
     let merged_at = (state == CardPrState::Merged).then_some(7000);
-    let report = PrReport { repo: "o/r".into(), number: 41, state, head: Some("h".into()), opened_at: Some(6000), merged_at, updated_at: 7000 };
+    // A report no newer than the one the card holds is ignored.
+    let updated_at = merged_at.map_or(7000, |at| at + 100);
+    let report = PrReport { repo: "o/r".into(), number: 41, state, head: Some("h".into()), opened_at: Some(6000), merged_at, updated_at };
     s.work_card_pr_link(id, "o/r", 41, PrSource::Holder, 6000).unwrap();
     s.work_card_pr_apply(id, &report, PrSource::Read, 7000).unwrap();
 }

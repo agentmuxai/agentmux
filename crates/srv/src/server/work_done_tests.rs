@@ -55,7 +55,9 @@ fn task(state: &AppState, num: i64) -> BoardTask {
 fn pull_request(state: &AppState, num: i64, pr: CardPrState) {
     let id = task(state, num).item.id;
     let merged_at = (pr == CardPrState::Merged).then_some(7000);
-    let report = PrReport { repo: "o/r".into(), number: 41, state: pr, head: Some("h".into()), opened_at: Some(6000), merged_at, updated_at: 7000 };
+    // A report no newer than the one the card holds is ignored.
+    let updated_at = merged_at.map_or(7000, |at| at + 100);
+    let report = PrReport { repo: "o/r".into(), number: 41, state: pr, head: Some("h".into()), opened_at: Some(6000), merged_at, updated_at };
     state.work_store.work_card_pr_link(&id, "o/r", 41, PrSource::Holder, 6000).unwrap();
     state.work_store.work_card_pr_apply(&id, &report, PrSource::Read, 7000).unwrap();
 }

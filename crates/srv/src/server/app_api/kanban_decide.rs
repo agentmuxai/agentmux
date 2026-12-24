@@ -37,7 +37,7 @@ impl<'a> Decider<'a> {
     }
 
     /// The history line's body: the note, and plainly when an agent decided on its own work.
-    fn body(&self, text: &str) -> String {
+    pub(super) fn body(&self, text: &str) -> String {
         match (self.own_work, text.is_empty()) {
             (false, _) => text.to_string(),
             (true, true) => "its own work".to_string(),
@@ -46,7 +46,7 @@ impl<'a> Decider<'a> {
     }
 
     /// How the holder is told who sent its task back.
-    fn sender(&self) -> String {
+    pub(super) fn sender(&self) -> String {
         if self.kind == OPERATOR { "the operator".to_string() } else { quote_in_system_note(self.actor) }
     }
 }
