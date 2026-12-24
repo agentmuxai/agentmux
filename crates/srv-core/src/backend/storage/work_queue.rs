@@ -466,10 +466,11 @@ impl Store {
                         SET state = '{done}', result = ?4, claim_expires = NULL,
                             expired_holder = '', expired_holder_uid = '', updated_at = ?5
                       WHERE id = ?1 AND attempts = ?3
-                        AND (({holder} AND state = '{c}')
+                        AND (({holder} AND state IN ('{c}', '{b}'))
                              OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
                     done = work_state::DONE,
                     c = work_state::CLAIMED,
+                    b = work_state::BLOCKED,
                     open = work_state::OPEN,
                     held = work_state::HELD,
                     failed = work_state::FAILED,
@@ -501,7 +502,7 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<HolderMatch>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        holder_update(
+        let matched = holder_update(
             &conn,
             |holder| {
                 format!(
@@ -512,14 +513,23 @@ impl Store {
                             expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
-                        AND state = '{c}'",
+                        AND state IN ('{c}', '{b}')",
                     failed = work_state::FAILED,
                     open = work_state::OPEN,
-                    c = work_state::CLAIMED
+                    c = work_state::CLAIMED,
+                    b = work_state::BLOCKED
                 )
             },
             params![id, agent_id, attempt, reason, now_ms, caller_uid],
-        )
+        )?;
+        if matched.is_some() {
+            // The claim is given up, so the open question on the card goes with it.
+            conn.execute(
+                "UPDATE db_work_cards SET question = '', updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",
+                params![id, now_ms],
+            )?;
+        }
+        Ok(matched)
     }
 
     /// Hand a claim back because the task is not this agent's to do (outside its area): the task goes
@@ -552,14 +562,20 @@ impl Store {
                             expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
-                        AND state = '{c}'",
+                        AND state IN ('{c}', '{b}')",
                     open = work_state::OPEN,
-                    c = work_state::CLAIMED
+                    c = work_state::CLAIMED,
+                    b = work_state::BLOCKED
                 )
             },
             params![id, agent_id, attempt, reason, now_ms, caller_uid],
         )?;
         if matched.is_some() {
+            // The claim is given up, so the open question on the card goes with it.
+            tx.execute(
+                "UPDATE db_work_cards SET question = '', updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",
+                params![id, now_ms],
+            )?;
             let body: String = crate::backend::reactive::sanitize::sanitize_message(reason.trim()).chars().take(500).collect();
             tx.execute(
                 "INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, from_state, to_state, body)
