@@ -49,12 +49,12 @@ describe("the Kanban's place restore", () => {
         dispose();
     });
 
-    it("says the place is gone for a task that is on no board, and shows the plain board", () => {
+    it("opens an unlisted task (it may be an older finished one) and shows the plain board when none is named", () => {
         const { calls, dispose } = mount(everything);
-        expect(placeSourceOf("K")?.restore({ board: "main", task: "deleted" })).toBe(false);
-        expect(calls).toEqual([]);
+        expect(placeSourceOf("K")?.restore({ board: "main", task: "deleted" })).toBe(true);
+        expect(calls).toEqual(["open:deleted"]);
         expect(placeSourceOf("K")?.restore({ board: "work" })).toBe(true);
-        expect(calls).toEqual(["board:work", "open:null"]);
+        expect(calls).toEqual(["open:deleted", "board:work", "open:null"]);
         dispose();
     });
 

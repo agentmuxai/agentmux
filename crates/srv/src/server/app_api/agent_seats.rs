@@ -431,7 +431,7 @@ async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<
     Ok(json!({
         "changed": changed,
         "audit_ids": audit_ids,
-        "note": "recorded under your name; My Agents, the Swarm and the Kanban show the new seats now",
+        "note": "recorded under your name; My Agents, the Fleet pane and the Kanban show the new seats now",
     }))
 }
 

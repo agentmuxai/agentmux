@@ -46,7 +46,7 @@ _agentmux_si_blocked() {
 
 _agentmux_si_urlencode() {
     if (( $+functions[omz_urlencode] )); then
-        omz_urlencode "$1"
+        omz_urlencode -P "$1" # -P: a space as %20, not +, which stays a + when decoded
     else
         local s="$1"
         s=${s//%/%25}

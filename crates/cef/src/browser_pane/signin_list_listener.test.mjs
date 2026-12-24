@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { runPageScript, stopPageScripts } from "./run_page_script.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NOTICE = readFileSync(join(here, "signin_notice.js"), "utf8");
@@ -22,6 +23,7 @@ beforeAll(() => {
     };
 });
 afterEach(() => {
+    stopPageScripts();
     document.body.innerHTML = "";
 });
 
@@ -37,7 +39,7 @@ function install() {
         get: (target, key) => (key in extra ? extra[key] : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
         set: (target, key, value) => ((extra[key] = value), true),
     });
-    new Function("window", NOTICE)(win);
+    runPageScript(NOTICE, win);
     // One event through every handler of its type, in the order they were added, until one stops it.
     const fire = (type, init) => {
         let stopped = false;

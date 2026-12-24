@@ -191,6 +191,7 @@ async function createVisibleBlock(def: BlockDef): Promise<string> {
     const model = getLayoutModelForStaticTab();
     const magnified = model?.magnifiedNodeId;
     const blockId = await createBlock(def);
+    // No cover over the tab: this is not a restore, and the new pane shows its own loading.
     if (magnified && model.magnifiedNodeId === magnified) model.magnifyNodeToggle(magnified, true, false);
     return blockId;
 }

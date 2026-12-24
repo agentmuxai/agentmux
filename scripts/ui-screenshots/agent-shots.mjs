@@ -490,19 +490,19 @@ export const shots = [
     }),
     conversationShot({
         id: "swarm-agent-working",
-        title: "Swarm following an agent",
-        description: "The whole window: an agent mid-turn on the left, and Swarm showing it working, with its current step.",
+        title: "Fleet following an agent",
+        description: "The whole window: an agent mid-turn on the left, and Fleet showing it working, with its current step.",
         viewport: { width: 1280, height: 800, scale: CAPTURE_SCALE },
         maximized: false,
         inPane: async (session, pane) => {
             await send(session, pane, MESSAGES.total);
             await waitFor(session, paneText(pane, "To show the total in the header"), "the reply to stream", 30000);
-            // The whole window, Swarm included.
+            // The whole window, Fleet included.
             return null;
         },
         verify: async (session) =>
             (await session.evaluate(`[...document.querySelectorAll(".swarm-view")].some((v) => v.getBoundingClientRect().width > 0 && v.innerText.includes(${JSON.stringify(SHOT_AGENT)}))`)) ||
-            "Swarm doesn't show the agent",
+            "Fleet doesn't show the agent",
     }),
     conversationShot({
         id: "agent-question",

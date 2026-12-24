@@ -73,7 +73,13 @@ pub fn move_to(mstore: &Store, def_id: &str, harness: &str, target: Target<'_>, 
         }
     };
     let moved = Moved { from, to };
+    // A choice, even of the place the agent is already on.
+    super::pending_route::forget(mstore, def_id);
     if !moved.changed() {
+        // A saved choice that can't be read is no place to come `from`, yet it refuses the start: the own sign-in takes it off.
+        if moved.to.is_none() && launch::saved_choice(mstore, def_id).is_err() {
+            mstore.agent_content_delete(def_id, launch::CONTENT_TYPE).map_err(|e| e.to_string())?;
+        }
         return Ok(moved);
     }
     remember_previous(mstore, def_id, moved.from.as_ref())?;
@@ -207,6 +213,28 @@ mod tests {
             store.agent_def_insert(&mut def).unwrap();
         }
         store
+    }
+
+    #[test]
+    fn choosing_the_own_sign_in_takes_off_a_saved_route_that_cannot_be_read() {
+        let s = store();
+        s.agent_content_set(&AgentContent { agent_id: "a1".into(), content_type: launch::CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 }).unwrap();
+        assert!(launch::saved_choice(&s, "a1").is_err());
+        move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
+        assert_eq!(launch::saved_choice(&s, "a1"), Ok(None));
+    }
+
+    /// Choosing the harness's own sign-in is a choice too, even for an agent already on it: a route it was waiting to take
+    /// after a move is not put over it when the key is added later.
+    #[test]
+    fn choosing_the_own_sign_in_drops_a_route_the_agent_was_waiting_for() {
+        use super::super::pending_route::{self, Pending, Settled};
+        let s = store();
+        let waiting = Pending { harness: "claude".into(), route: "openrouter".into(), model: PRO.into(), key_label: "OpenRouter API key".into() };
+        pending_route::set_pending(&s, "a1", &waiting).unwrap();
+        move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
+        assert_eq!(pending_route::settle(&s, "a1", |_| true), Settled::Nothing);
+        assert!(launch::choice_of(&s, "a1").is_none());
     }
 
     #[test]
