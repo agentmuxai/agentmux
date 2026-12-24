@@ -26,6 +26,9 @@ use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::tests::test_state;
 use crate::server::AppState;
 
+#[path = "people_page_tests.rs"]
+mod people_page;
+
 /// The registry is one per process: the tests that use it take turns, and each starts it empty.
 pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

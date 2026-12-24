@@ -213,6 +213,10 @@ impl PersistentSubprocessController {
     /// frontend the turn ended — the ORIGINAL exit deliberately suppressed
     /// its own terminal-status publish expecting the retry to eventually
     /// publish one.
+    pub fn drop_queued_from(&self, _person_ids: &[String]) -> usize {
+        0
+    }
+
     pub(super) fn release_spawn_claim_and_drain_queue(&self, spawn_succeeded: bool, retry_config: PersistentSpawnConfig, own_seq: u64) {
         if !spawn_succeeded {
             // Discard only the `own_seq` entry — see this function's own doc

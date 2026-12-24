@@ -159,6 +159,12 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
 /// waiting. A compaction runs next: the context it shrinks only grows while the messages ahead of it run, so it goes
 /// behind the compactions already waiting (their order is kept) and in front of everything else. Any other message
 /// goes to the back, in the order it was sent.
+impl SubprocessController {
+    pub fn drop_queued_from(&self, _person_ids: &[String]) -> usize {
+        0
+    }
+}
+
 fn queue_position(queue: &VecDeque<SubprocessSpawnConfig>, config: &SubprocessSpawnConfig) -> (usize, bool) {
     if !is_agentmux_compaction(config) {
         return (queue.len(), false);

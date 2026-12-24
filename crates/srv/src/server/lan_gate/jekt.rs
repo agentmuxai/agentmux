@@ -44,6 +44,11 @@ pub(crate) async fn early(state: &AppState, auth_via: ReactiveAuthVia, req: &Inj
     Ok(())
 }
 
+/// Whether a message that passed [`late`] may still be delivered.
+pub(crate) fn still_stands(_state: &AppState, _req: &InjectionRequest) -> Result<(), Value> {
+    Ok(())
+}
+
 /// Which surface a jekt is, from what it is.
 fn surface_of(req: &InjectionRequest) -> Surface {
     let sender = req.source_agent.as_deref().unwrap_or("");
