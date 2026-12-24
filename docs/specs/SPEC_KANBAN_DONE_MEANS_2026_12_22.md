@@ -1,6 +1,6 @@
 # Spec: a Kanban task says what "done" means
 
-**Status:** first version (section 8) built, not yet released
+**Status:** living — describes the first version (section 8), built with this change and not yet released
 **Date:** 2026-12-22
 **Author:** Sable
 **Read against:** `main` at `72ed18780`, by reading code
