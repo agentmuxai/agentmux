@@ -35,12 +35,7 @@ pub(super) fn pop_pane_pool_window(state: &Arc<AppState>) -> Option<String> {
 /// A promoted pool floater is open. A floater made without the pool reports itself when its browser is created
 /// (`on_after_created`); a pool one is skipped there, as a warm window nobody sees.
 pub(super) fn report_floater_opened(state: &Arc<AppState>, label: &str) {
-    let meta = state.window_meta(label);
-    crate::launcher_ipc::report_window_opened(
-        label.to_string(),
-        meta.as_ref().map_or(agentmux_common::ipc::WindowKind::FullInstance, |m| m.kind),
-        meta.and_then(|m| m.parent_instance_id),
-    );
+    crate::launcher_ipc::report_window_opened(label.to_string(), agentmux_common::ipc::WindowKind::FloatingPane, None);
     crate::launcher_ipc::compute_and_report_host_counts(state);
 }
 

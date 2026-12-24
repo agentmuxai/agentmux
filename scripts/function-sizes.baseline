@@ -96,7 +96,7 @@
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
 308 crates/launcher/src/reducer/mod.rs::update
-133 crates/launcher/src/reducer/window.rs::handle_report_window_opened
+124 crates/launcher/src/reducer/window.rs::handle_report_window_opened
 145 crates/launcher/src/saga/mod.rs::SagaCoordinator::apply_action
 126 crates/launcher/src/saga/mod.rs::SagaCoordinator::spawn_saga
 185 crates/launcher/src/saga/mod.rs::run_coordinator

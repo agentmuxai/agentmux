@@ -621,7 +621,7 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     // → no new pool browsers added → browsers map can actually
     // drain. BeginDrain is idempotent — safe if a duplicate
     // last-close (or a later reconcile) fires.
-    state.host_dispatch(crate::reducer::HostCommand::BeginDrain { reason });
+    crate::launcher_ipc::begin_drain(state, reason);
     tracing::warn!(target: "wrr", "[wrr] quit_state=Draining (drain mode)");
 
     // Phase H.2.b — reducer-aware iteration with fallback + drift logging.
