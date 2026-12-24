@@ -114,7 +114,7 @@ export function showUnsent(blockId: string, model: Pick<AgentPaneModel, "dispatc
         void asked?.then((k) => {
             if (!k?.unsent || rowHere()) return;
             const attachments = k.attachments?.length ? { attachments: k.attachments } : {};
-            model.dispatchPane({ type: "PendingMessageQueued", id, text: k.text, at: Date.now(), enqueuedWhileBusy: true, ...attachments, ...(k.resend ? { resend: true } : {}), old: true }, "system");
+            model.dispatchPane({ type: "PendingMessageQueued", id, text: k.text, at: Date.now(), enqueuedWhileBusy: true, ...attachments, ...(k.resend ? { resend: true } : {}), old: true, unsent: true }, "system");
         });
         return;
     }
@@ -130,6 +130,7 @@ export function showUnsent(blockId: string, model: Pick<AgentPaneModel, "dispatc
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.resend ? { resend: true } : {}),
             old: true,
+            unsent: true,
         },
         "system",
     );
@@ -254,6 +255,7 @@ function showKept(pane: HeldPane, s: HeldState, k: HeldMessageEntry, old: boolea
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(k.resend ? { resend: true } : {}),
             ...(old ? { old: true } : {}),
+            ...(k.unsent ? { unsent: true } : {}),
         },
         "system",
     );

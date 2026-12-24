@@ -61,8 +61,10 @@ export interface PendingMessage {
     createdAt: number;
     /** Sent by the pane on AgentMux's behalf (the start-up document), not typed by the person. */
     system?: boolean;
-    /** Kept from more than an hour ago (restoreHeld): it waits for the person to send or remove it. */
+    /** It waits for the person to send or remove it: kept from more than an hour ago, or `unsent`. */
     old?: boolean;
+    /** It couldn't be sent, however long ago it was typed. Only with `old`. */
+    unsent?: boolean;
     /** The same message again (a Retry): the conversation already holds it, so acceptance adds no second node. */
     resend?: boolean;
     /**

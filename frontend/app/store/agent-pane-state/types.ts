@@ -661,8 +661,10 @@ export type AgentPaneCommand =
           system?: boolean;
           /** The same message again (a Retry): acceptance takes it off the queue and adds no second node. */
           resend?: boolean;
-          /** Kept from long ago: shown for the person to send or remove, not queued to go by itself. */
+          /** Shown for the person to send or remove, not queued to go by itself: kept from long ago, or `unsent`. */
           old?: boolean;
+          /** It couldn't be sent. Only with `old`. */
+          unsent?: boolean;
           /**
            * True when the user sent this while a turn was in flight (isWorking was true before
            * TurnStart); false for idle sends. Stored on the PendingMessage entry;

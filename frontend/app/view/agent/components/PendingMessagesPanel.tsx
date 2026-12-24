@@ -19,7 +19,8 @@
  * would flash between Streaming promotion and agent-message-accepted.
  * See ANALYSIS_IDLE_SEND_RACE_2026_06_11 (never committed to this repo).
  *
- * A message kept from more than an hour ago (`old`) is not queued: it is listed apart, with Send and Remove.
+ * A message that waits for the person (`old`) is not queued: it is listed apart, with Send and Remove, under a
+ * heading that says why: it couldn't be sent (`unsent`), or it was typed more than an hour ago.
  *
  * No "Send now" button — Esc on an empty composer delivers the queue to the
  * live agent immediately instead (mirrors Claude Code CLI's "stop and
@@ -58,8 +59,9 @@ const PendingTimer = (props: { since: Accessor<number> }): JSX.Element => {
     );
 };
 
-/** Messages kept from long ago: none of them goes unless the person sends it. */
+/** Messages that wait for the person: none of them goes unless they send it. */
 const OldMessages = (props: {
+    heading: "pendingPanel.unsent" | "pendingPanel.old";
     messages: Accessor<PendingMessage[]>;
     onSend?: (id: string) => void;
     onRemove?: (id: string) => void;
@@ -67,7 +69,7 @@ const OldMessages = (props: {
     <Show when={props.messages().length > 0}>
         <div class="agent-pending-zone">
             <div class="agent-pending-header agent-pending-header-wraps">
-                <span class="agent-pending-header-text">{t("pendingPanel.old", { count: props.messages().length })}</span>
+                <span class="agent-pending-header-text">{t(props.heading, { count: props.messages().length })}</span>
             </div>
             <For each={props.messages()}>
                 {(msg) => (
@@ -98,7 +100,8 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     const queuedMessages = createMemo(() =>
         props.pendingMessages().filter((m) => m.enqueuedWhileBusy && !m.old),
     );
-    const oldMessages = createMemo(() => props.pendingMessages().filter((m) => m.old));
+    const unsentMessages = createMemo(() => props.pendingMessages().filter((m) => m.old && m.unsent));
+    const oldMessages = createMemo(() => props.pendingMessages().filter((m) => m.old && !m.unsent));
     // SPEC_AGENT_WORKING_STATE_UNIFICATION_2026_09_04.md Phase 1: once
     // flushHeldMessages has actually started delivering an entry
     // (`PendingMessageFlushStarted`, dispatched right before its
@@ -118,7 +121,8 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     const stop = createMemo(() => (waiting() && stillQueuedCount() === 0 ? props.onStop : undefined));
     return (
         <>
-        <OldMessages messages={oldMessages} onSend={props.onSendOld} onRemove={props.onRemoveOld} />
+        <OldMessages heading="pendingPanel.unsent" messages={unsentMessages} onSend={props.onSendOld} onRemove={props.onRemoveOld} />
+        <OldMessages heading="pendingPanel.old" messages={oldMessages} onSend={props.onSendOld} onRemove={props.onRemoveOld} />
         <Show when={queuedMessages().length > 0}>
             <div class="agent-pending-zone">
                 {/* With the button, the sentence says what the button stops: it wraps instead of being cut. */}

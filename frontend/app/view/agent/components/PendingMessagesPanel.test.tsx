@@ -255,4 +255,23 @@ describe("PendingMessagesPanel — a message kept from long ago", () => {
         expect(onSendOld).toHaveBeenCalledWith("m1");
         expect(onRemoveOld).toHaveBeenCalledWith("m1");
     });
+
+    const headings = (container: HTMLElement) => [...container.querySelectorAll(".agent-pending-header-text")].map((h) => h.textContent);
+
+    it("says it was typed more than an hour ago when that is why it waits", () => {
+        const [pending] = createSignal<PendingMessage[]>([msg({ old: true })]);
+        const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(headings(container)).toEqual(["Not sent: typed more than an hour ago (1 message)"]);
+    });
+
+    it("says only that it was not sent when it couldn't be, apart from the old ones", () => {
+        const [pending] = createSignal<PendingMessage[]>([
+            msg({ id: "m-old", old: true, text: "from this morning" }),
+            msg({ id: "m-unsent", old: true, unsent: true, text: "just refused" }),
+        ]);
+        const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(headings(container)).toEqual(["Not sent (1 message)", "Not sent: typed more than an hour ago (1 message)"]);
+        const zones = [...container.querySelectorAll(".agent-pending-zone")].map((z) => z.querySelector("pre")?.textContent);
+        expect(zones).toEqual(["just refused", "from this morning"]);
+    });
 });

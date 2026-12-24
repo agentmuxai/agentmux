@@ -257,7 +257,7 @@ describe("a message held in the pane survives a reload", () => {
         await createRoot(async (dispose) => {
             const { commands, pending } = pane("block-after");
             await commands.restoreHeldMessages();
-            expect(pending().map((m) => [m.id, m.old])).toEqual([["m-send", true], ["m-drop", true]]);
+            expect(pending().map((m) => [m.id, m.old, m.unsent])).toEqual([["m-send", true, true], ["m-drop", true, true]]);
             expect(sent()).toEqual([]);
 
             await commands.removeOldHeld("m-drop");
@@ -277,7 +277,7 @@ describe("a message held in the pane survives a reload", () => {
 
             showUnsent("block-before", model, row.id);
 
-            expect(pending()).toMatchObject([{ id: row.id, text: "queued", old: true }]);
+            expect(pending()).toMatchObject([{ id: row.id, text: "queued", old: true, unsent: true }]);
             await commands.removeOldHeld(row.id);
             expect(pending()).toEqual([]);
             expect(hub.kept.get("agent-1")).toEqual([]);
@@ -439,7 +439,7 @@ describe("a message kept for more than an hour", () => {
             hub.agentInput.mockClear();
             await openedOn(rows(), async (p, written) => {
                 expect(written).toEqual([]);
-                expect(p.pending().map((m) => [m.id, m.old])).toEqual([["old-1", true], ["old-2", true]]);
+                expect(p.pending().map((m) => [m.id, m.old, !!m.unsent])).toEqual([["old-1", true, false], ["old-2", true, false]]);
                 await p.commands.flushHeldMessages();
                 await p.commands.sendMessage("new words", true, null);
                 await p.commands.flushHeldMessages();

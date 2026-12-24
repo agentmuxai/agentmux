@@ -153,6 +153,8 @@
     "museSandbox.setupNeededTip": "Muse Code is installed, but its Windows sandbox setup hasn't run yet: open Muse Code to set it up.",
     "pendingPanel.old.one": "Not sent: typed more than an hour ago ({{count}} message)",
     "pendingPanel.old.other": "Not sent: typed more than an hour ago ({{count}} messages)",
+    "pendingPanel.unsent.one": "Not sent ({{count}} message)",
+    "pendingPanel.unsent.other": "Not sent ({{count}} messages)",
     "pendingPanel.oldSend": "Send",
     "pendingPanel.oldRemove": "Remove",
     "pendingPanel.stopAndSend": "Stop it and send now",
