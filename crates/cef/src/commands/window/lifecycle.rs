@@ -70,6 +70,25 @@ mod open_window_ids_tests {
     }
 }
 
+/// Saves every window as a quit's, before any of them closes: each close deletes its workspace, and srv on its own
+/// keeps only the last window's (`session_windows.rs` in srv). Blocking, bounded by the helper's 1.5 s; a failure only
+/// means srv falls back to saving the last window as before. Returns the open user windows' labels.
+pub(crate) fn save_windows_for_quit(state: &Arc<AppState>) -> Vec<String> {
+    let labels: Vec<String> = {
+        let st = state.host_state.lock();
+        crate::reducer::live_user_window_labels(&st)
+    };
+    if !labels.is_empty() {
+        let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+        let auth_key = state.auth_key.lock().clone();
+        if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
+            super::window_count_log::note_quit(rows.len(), labels.len());
+        }
+        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true, open_window_ids(state).as_deref());
+    }
+    labels
+}
+
 /// Explicit, user-initiated application quit — issue #2977 Workstream 1, the
 /// tray's "Quit AgentMux" item.
 ///
@@ -133,30 +152,13 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     crate::launcher_ipc::report_background_service_enabled(false);
 
     // 2. Snapshot AFTER the flip — see above for why the order matters.
-    let labels: Vec<String> = {
-        let st = state.host_state.lock();
-        crate::reducer::live_user_window_labels(&st)
-    };
+    let labels = save_windows_for_quit(state);
 
     tracing::warn!(
         target: "wrr",
         window_count = labels.len(),
         "[quit] explicit quit requested (tray/launcher) — drained with LauncherRequested"
     );
-
-    // 2b. Save every window before any closes: each close deletes its
-    //     workspace, and srv on its own keeps only the last window's
-    //     (`session_windows.rs` in srv). Blocking, on this worker thread,
-    //     bounded by the helper's 1.5 s; a failure only means srv falls back
-    //     to saving the last window as before.
-    if !labels.is_empty() {
-        let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-        let auth_key = state.auth_key.lock().clone();
-        if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
-            super::window_count_log::note_quit(rows.len(), labels.len());
-        }
-        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true, open_window_ids(state).as_deref());
-    }
 
     // 3. Cascade-close the warm pool and re-run the Stage-2 gate. Posted:
     //    that part IS UI-thread-only. Its own `BeginDrain` is idempotent

@@ -91,7 +91,7 @@
 123 crates/launcher/src/host_spawn.rs::spawn_host_supervised
 150 crates/launcher/src/ipc/mod.rs::ensure_ipc_socket_dir
 283 crates/launcher/src/ipc/server.rs::enforce_register_first
-467 crates/launcher/src/ipc/server.rs::handle_connection
+450 crates/launcher/src/ipc/server.rs::handle_connection
 160 crates/launcher/src/main.rs::launcher_main
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
