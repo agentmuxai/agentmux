@@ -18,7 +18,8 @@ import { makeHistoryAt } from "./history-start-at";
 const ARCHIVE = "agent:a1:archive:1000";
 const user = (message: string) => JSON.stringify({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
-const { disk, archiveRows } = vi.hoisted(() => ({
+const { disk, archiveRows, toBottom } = vi.hoisted(() => ({
+    toBottom: vi.fn(),
     disk: { lines: [] as string[], archived: [] as string[] },
     archiveRows: { rows: [] as { archive_zoneid: string; archived_at_ms: number }[] },
 }));
@@ -26,6 +27,7 @@ const { disk, archiveRows } = vi.hoisted(() => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
+        HistoryLocateCommand: vi.fn(async () => ({ line: 3 })),
         AgentSessionListArchivesCommand: vi.fn(async () => archiveRows.rows),
         BlockfileLineCountCommand: vi.fn(async (_c: unknown, req: { archive_zone?: string }) => ({
             count: (req.archive_zone ? disk.archived : disk.lines).length,
@@ -49,8 +51,8 @@ vi.mock("./HistoryNavigator", async (importOriginal) => ({
 
 let shown: DocumentNode[] = [];
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[] }) => (
-        <div>
+    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; scrollToBottomRef?: (fn: (reason?: string) => void) => void }) => (
+        <div ref={() => p.scrollToBottomRef?.(toBottom)}>
             {(() => {
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
                 return shown.length;
@@ -80,7 +82,7 @@ afterEach(() => {
 describe("opened by Up from the conversation", () => {
     const open = (back: () => void) => {
         const [startAt, setStartAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
-        return render(() => (
+        const view = render(() => (
             <AgentHistoryView
                 blockId="hist"
                 agentId="a1"
@@ -90,6 +92,7 @@ describe("opened by Up from the conversation", () => {
                 onBackToConversation={back}
             />
         ));
+        return Object.assign(view, { setStartAt });
     };
 
     it("lands on the message before the line, goes on into the archive, and Down leads back", async () => {
@@ -112,6 +115,20 @@ describe("opened by Up from the conversation", () => {
 
         controls().next();
         expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays in Agent History on Down once the tab is opened again at a position", async () => {
+        const back = vi.fn();
+        const view = open(back);
+        await settle();
+        // The Audit's "In history", on the same tab.
+        view.setStartAt(makeHistoryAt({ at_ms: 5 }));
+        await settle();
+        toBottom.mockClear();
+
+        for (let i = 0; i < 3; i++) controls().next();
+        expect(back).not.toHaveBeenCalled();
+        expect(toBottom).toHaveBeenCalledWith("message-next");
     });
 
     it("has a button back to the conversation", async () => {

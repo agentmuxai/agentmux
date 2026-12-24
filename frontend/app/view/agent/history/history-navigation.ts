@@ -86,6 +86,8 @@ function useStartAt(s: HistoryReader): void {
     // The Audit's "In history": scroll to the message. A byte locates exactly, a time to the nearest line.
     const openAt = async (at: HistoryAt): Promise<void> => {
         const archive = at.zone && !at.zone.endsWith(":current") ? at.zone : null;
+        // The tab is reused: each request says again whether Down leads back to the conversation.
+        s.cameFromConversation = at.prompt === "before";
         if (at.prompt === "before") return openBefore(at, archive);
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {

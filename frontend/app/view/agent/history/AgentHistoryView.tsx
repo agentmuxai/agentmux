@@ -66,21 +66,18 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryPaging(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    // Opened by Up from the conversation: Down past the newest message here goes back to it.
-    let cameFromConversation = false;
     const messageJump = usePersonMessageJump(
         props.blockId,
         s.docNodes,
         s.following,
         (id) => scroll.jumpTo(id, undefined, "top"),
         (reason) => {
-            if (cameFromConversation && props.onBackToConversation) props.onBackToConversation();
+            if (s.cameFromConversation && props.onBackToConversation) props.onBackToConversation();
             else s.scrollToBottom?.(reason);
         },
         historyEarlierMessages(s),
     );
     s.landOnNewest = (beforeLine) => {
-        cameFromConversation = true;
         // Two frames: the rows are in the list before the jump aims at one.
         requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && messageJump.newest(beforeLine)));
     };

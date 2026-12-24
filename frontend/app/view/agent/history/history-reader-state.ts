@@ -249,6 +249,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         resetWhileHidden: false,
         // Set by the list and the root element as they are drawn:
         scrollToBottom: undefined as ((reason?: string) => void) | undefined,
+        // The last position asked for came from Up in the conversation: Down past the newest message goes back.
+        cameFromConversation: false,
         // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
         landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,
