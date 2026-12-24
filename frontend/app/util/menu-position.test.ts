@@ -547,6 +547,23 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(res.maxHeight).toBe(300);
     });
 
+    it("keeps a panel above its row inside a window that has become shorter than where the row is", async () => {
+        // The window is now 420 tall and its pane with it; the row the panel belongs to is still at 548.
+        Object.defineProperty(window, "innerHeight", { value: 420, configurable: true });
+        Object.defineProperty(document.documentElement, "clientHeight", { value: 420, configurable: true });
+        const short = elementWithRect(makeRect(600, 0, 400, 420));
+        for (const height of [154, 600]) {
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, 548, 28, 28), containWithin: short, alignToAnchorSide: true, flipAbove: true },
+                menu(200, height),
+            );
+            const shown = Math.min(height, res.maxHeight);
+            expect(at(res).top).toBeGreaterThanOrEqual(0);
+            expect(at(res).top + shown).toBeLessThanOrEqual(416);
+            expect(res.maxHeight).toBeLessThanOrEqual(416);
+        }
+    });
+
     it("picks the side by the anchor's centre", () => {
         const box = makeRect(0, 0, 400, 100);
         expect(placementBySide("bottom-start", makeRect(10, 0, 20, 20), box)).toBe("bottom-start");
