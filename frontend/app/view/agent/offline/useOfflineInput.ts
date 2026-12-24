@@ -116,7 +116,9 @@ export function blockMetaStorage(blockId: string, agentId: () => string | undefi
         const cached = heldByBlock.get(blockId);
         if (cached?.agentId === id) return cached;
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, HELD_INPUT_META_KEY)());
-        const own = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        const list: HeldInput[] = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        // Without the mark it can't be known to be the person's: shown as possibly gone, never sent by itself.
+        const own = stored?.proven === true ? list : list.map((m) => ({ ...m, unconfirmed: true }));
         const [get, set] = createSignal<HeldInput[]>(own);
         const made = { agentId: id, get, set };
         heldByBlock.set(blockId, made);
@@ -147,8 +149,8 @@ export function blockRetryMarkStorage(blockId: string, agentId: () => string | u
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, RETRY_MARK_META_KEY)());
         let own: RetryMark | null = null;
         if (stored && stored.agentId === id && typeof stored.text === "string") {
-            const { agentId: _agent, ...mark } = stored;
-            own = mark.state === "sending" ? { ...mark, state: "unknown" } : mark;
+            const { agentId: _agent, proven, ...mark } = stored;
+            own = mark.state === "sending" || proven !== true ? { ...mark, state: "unknown" } : mark;
         }
         const [get, set] = createSignal<RetryMark | null>(own);
         const made = { agentId: id, get, set };

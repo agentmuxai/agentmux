@@ -98,3 +98,45 @@ fn what_was_stored_without_the_mark_may_have_gone_once_and_marked_values_are_lef
     assert!(meta_of(&s, &new)[HELD_INPUT]["messages"][0].get("unconfirmed").is_none());
     assert_eq!(s.quarantine_person_text().unwrap(), 0, "once");
 }
+
+/// As a build before the first pass left it: `value` in the row, with whatever mark it carries.
+fn stored_before(store: &Store, id: &str, value: Value) {
+    store
+        .with_tx(|tx| {
+            let mut b = tx.must_get::<Block>(id)?;
+            b.meta.insert(HELD_INPUT.into(), value.clone());
+            tx.update_person_text(&mut b)
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_first_pass_takes_no_stored_mark_on_trust_and_the_next_leaves_the_persons_alone() {
+    let s = store();
+    let old = block(&s, json!({ "view": "agent" }));
+    let mut marked = held("old");
+    marked[PROVEN] = json!(true);
+    stored_before(&s, &old, marked);
+    assert_eq!(s.quarantine_person_text().unwrap(), 1);
+    assert_eq!(meta_of(&s, &old)[HELD_INPUT]["messages"][0]["unconfirmed"], true);
+
+    let new = block(&s, json!({ "view": "agent" }));
+    s.set_person_text(&new, HELD_INPUT, Some(held("new"))).unwrap();
+    assert_eq!(s.quarantine_person_text().unwrap(), 0, "the next start");
+    assert!(meta_of(&s, &new)[HELD_INPUT]["messages"][0].get("unconfirmed").is_none());
+}
+
+#[test]
+fn a_block_that_cannot_be_read_does_not_stop_the_others_being_marked() {
+    let s = store();
+    let unreadable = |oid: &str| {
+        let conn = s.conn.lock().unwrap();
+        conn.execute("INSERT INTO db_block (oid, version, data) VALUES (?1, 1, x'6e6f')", [oid]).unwrap();
+    };
+    unreadable("0-unreadable");
+    let old = block(&s, json!({ "view": "agent" }));
+    stored_before(&s, &old, held("old"));
+    unreadable("z-unreadable");
+    assert_eq!(s.quarantine_person_text().unwrap(), 1);
+    assert_eq!(meta_of(&s, &old)[HELD_INPUT]["messages"][0]["unconfirmed"], true);
+}

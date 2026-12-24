@@ -23,6 +23,8 @@ pub const RETRIED_TURN: &str = "agent:retried_turn";
 pub const KEYS: [&str; 2] = [HELD_INPUT, RETRIED_TURN];
 /// The mark on a value the person's window or srv stored.
 pub const PROVEN: &str = "proven";
+/// Recorded in `db_migrations` once the first pass over what was stored before has run.
+const FIRST_PASS: &str = "person_text_first_pass";
 
 pub fn is_key(key: &str) -> bool {
     KEYS.contains(&key)
@@ -100,17 +102,48 @@ impl Store {
         })
     }
 
-    /// Make every stored value without the mark say it may have gone, and mark it. How many blocks had one.
+    /// Make every stored value that can't be known to be the person's say it may have gone, and mark it: the first
+    /// time on a store every value, whatever mark it carries, and after that the ones without the mark. A block
+    /// that can't be read is logged and passed over; the rest are done. How many blocks had one.
     pub fn quarantine_person_text(&self) -> Result<usize, StoreError> {
+        let first = !self.migration_is_applied(FIRST_PASS);
         let mut changed = 0;
-        for block in self.get_all::<Block>()? {
-            let unmarked: Vec<(&str, Option<Value>)> =
-                KEYS.iter().filter_map(|key| block.meta.get(*key).filter(|v| !v.is_null() && !is_proven(v)).map(|v| (*key, unsent(key, v)))).collect();
-            changed += usize::from(!unmarked.is_empty());
-            for (key, value) in unmarked {
-                self.set_person_text(&block.oid, key, value)?;
+        let mut unwritten = None;
+        for oid in self.block_ids()? {
+            let block = match self.get::<Block>(&oid) {
+                Ok(Some(block)) => block,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(block = %oid, error = %e, "held input: a block that can't be read was passed over");
+                    continue;
+                }
+            };
+            let doubtful: Vec<(&str, Option<Value>)> = KEYS
+                .iter()
+                .filter_map(|key| block.meta.get(*key).filter(|v| !v.is_null() && (first || !is_proven(v))).map(|v| (*key, unsent(key, v))))
+                .collect();
+            changed += usize::from(!doubtful.is_empty());
+            for (key, value) in doubtful {
+                if let Err(e) = self.set_person_text(&oid, key, value) {
+                    tracing::warn!(block = %oid, error = %e, "held input: couldn't mark what this block stored before");
+                    unwritten = Some(e);
+                }
             }
         }
+        // One that couldn't be written is tried again at the next start, still as the first pass.
+        if let Some(e) = unwritten {
+            return Err(e);
+        }
+        if first {
+            self.migration_mark_applied(FIRST_PASS, "channel", 0)?;
+        }
         Ok(changed)
+    }
+
+    fn block_ids(&self) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT oid FROM db_block")?;
+        let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
     }
 }
