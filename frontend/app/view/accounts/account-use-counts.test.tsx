@@ -22,6 +22,8 @@ describe("useAccountUseCounts", () => {
         links.mockResolvedValue([{ agent_id: "tpl", account_id: "acct", provider: "claude" }]);
         const [counts, dispose] = createRoot((d) => [useAccountUseCounts(() => [agent("tpl", "", 1), agent("made", "tpl")]), d] as const);
         await vi.waitFor(() => expect(counts().get("acct")).toBe(2));
+        // Every card reads this: the counting is done once per change, not once per card.
+        expect(counts()).toBe(counts());
         dispose();
     });
 });

@@ -6,7 +6,7 @@
 // card also shows its client, a partial grant, and Reconnect
 // (docs/specs/SPEC_GOOGLE_CONNECTORS_GMAIL_CALENDAR_DRIVE_2026_10_14.md §7).
 
-import { createEffect, createSignal, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 
 import { Button, Card, Pill, type StatusTone } from "@/app/element/ui";
 import { onMuxEvent } from "@/app/store/mps";
@@ -102,7 +102,8 @@ export function useAccountUseCounts(agents: Accessor<AgentDefinition[]>): Access
     onCleanup(onMuxEvent(WpsEvent.IdentityAccountsChanged, () => load()));
     // An unbind announces itself per agent only, so it asks for a reload here.
     createEffect(on(linksRevision, () => load(), { defer: true }));
-    return () => {
+    // Every card reads this: one pass per change, not one per card.
+    return createMemo(() => {
         const accounts = new Set(links().map((l) => l.account_id));
         for (const agent of agents()) {
             for (const id of Object.values(parseAgentAccounts(agent))) {
@@ -110,7 +111,7 @@ export function useAccountUseCounts(agents: Accessor<AgentDefinition[]>): Access
             }
         }
         return new Map([...accounts].map((id) => [id, agentsUsingAccount(id, agents(), links()).length]));
-    };
+    });
 }
 
 export function AccountCard(props: {
