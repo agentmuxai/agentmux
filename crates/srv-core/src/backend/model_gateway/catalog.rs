@@ -289,16 +289,49 @@ pub fn route(id: &str) -> Option<&'static Route> {
 /// is read from that account at each request.
 pub const KEY_ROUTE_ID: &str = "anthropic";
 
-/// What a model of each family costs, per million tokens, for counting a key account's use against the caps. Each is
-/// the highest price the family has charged (a long prompt's rate, an older model's), and a cache write counts at its real
-/// rate ([`key_route_cost`]) or, when the usage report does not say which kind it was, at the dearest, so the count errs
-/// early, never late.
+/// What each Claude model costs on an Anthropic API key, in USD per million tokens (input, output, cache read), one row per
+/// published model: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-24. A cache write is a multiple of
+/// the input price ([`key_route_cost`]). A model that is not listed is [`UNKNOWN_PRICE`]: add its row, never let it take
+/// another model's.
 const KEY_ROUTE_PRICES: &[Model] = &[
-    Model { id: "fable", label: "Fable", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
-    Model { id: "opus", label: "Opus", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
-    Model { id: "sonnet", label: "Sonnet", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
-    Model { id: "haiku", label: "Haiku", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
+    key_price("fable-5-2", "Fable 5.2", 8.0, 40.0, 0.2),
+    key_price("fable-5-1", "Fable 5.1", 10.0, 50.0, 0.25),
+    key_price("fable-5", "Fable 5", 10.0, 50.0, 1.0),
+    key_price("mythos-5-2", "Mythos 5.2", 8.0, 40.0, 0.2),
+    key_price("mythos-5-1", "Mythos 5.1", 10.0, 50.0, 0.25),
+    key_price("mythos-5", "Mythos 5", 10.0, 50.0, 1.0),
+    key_price("opus-5-6", "Opus 5.6", 4.0, 20.0, 0.2),
+    key_price("opus-5-5", "Opus 5.5", 4.0, 20.0, 0.2),
+    key_price("opus-5", "Opus 5", 5.0, 25.0, 0.5),
+    key_price("opus-4-8", "Opus 4.8", 5.0, 25.0, 0.5),
+    key_price("opus-4-7", "Opus 4.7", 5.0, 25.0, 0.5),
+    key_price("opus-4-6", "Opus 4.6", 5.0, 25.0, 0.5),
+    key_price("opus-4-5", "Opus 4.5", 5.0, 25.0, 0.5),
+    key_price("opus-4-1", "Opus 4.1", 15.0, 75.0, 1.5),
+    key_price("opus-4", "Opus 4", 15.0, 75.0, 1.5),
+    key_price("sonnet-5-6", "Sonnet 5.6", 2.0, 10.0, 0.1),
+    key_price("sonnet-5-5", "Sonnet 5.5", 2.0, 10.0, 0.1),
+    key_price("sonnet-5", "Sonnet 5", 2.0, 10.0, 0.2),
+    key_price("sonnet-4-6", "Sonnet 4.6", 3.0, 15.0, 0.3),
+    key_price("sonnet-4-5", "Sonnet 4.5", 3.0, 15.0, 0.3),
+    key_price("sonnet-4", "Sonnet 4", 3.0, 15.0, 0.3),
+    key_price(HAIKU_5_5, "Haiku 5.5", 0.1, 0.5, 0.01),
+    key_price("haiku-4-5", "Haiku 4.5", 1.0, 5.0, 0.1),
 ];
+
+const fn key_price(id: &'static str, label: &'static str, price_in: f64, price_out: f64, price_cache_read: f64) -> Model {
+    Model { id, label, context: 1_000_000, tools: true, thinking: true, images: true, price_in, price_out, price_cache_read }
+}
+
+/// A model with no published price here, and it says so. A spend cap still has to count it, so it is counted at the highest
+/// rates of any model Anthropic's API still serves: a cap errs early, never late.
+const UNKNOWN_PRICE: Model = key_price("unknown", "Unknown model", 10.0, 50.0, 1.0);
+
+/// Haiku 5.5 is priced by prompt length: a request whose input, cache reads and writes included, is over 100,000 tokens pays
+/// the higher rates.
+const HAIKU_5_5: &str = "haiku-5-5";
+const HAIKU_5_5_LONG_PROMPT: u64 = 100_000;
+const HAIKU_5_5_LONG: Model = key_price(HAIKU_5_5, "Haiku 5.5", 0.5, 2.5, 0.05);
 
 const KEY_ROUTE: Route = Route {
     id: KEY_ROUTE_ID,
@@ -307,7 +340,7 @@ const KEY_ROUTE: Route = Route {
     base_url: "https://api.anthropic.com",
     key_label: "",
     models: KEY_ROUTE_PRICES,
-    default_model: "opus",
+    default_model: "opus-5-6",
 };
 
 /// The route a request may name at the gateway: a model route, or the key route.
@@ -322,7 +355,7 @@ const CACHE_WRITE_1H: f64 = 2.0;
 /// Whether `model` is an Anthropic model counted by Anthropic's rules: one of the key route's, or a Claude model on Bedrock
 /// (its base name starts with `anthropic.`).
 fn is_anthropic_priced(model: &Model) -> bool {
-    KEY_ROUTE_PRICES.iter().any(|m| m.id == model.id) || model.id.starts_with("anthropic.")
+    KEY_ROUTE_PRICES.iter().any(|m| m.id == model.id) || model.id == UNKNOWN_PRICE.id || model.id.starts_with("anthropic.")
 }
 
 /// Whether a response on `route` that carries no provider charge is counted at Anthropic's cache-write rates
@@ -340,6 +373,7 @@ pub fn cache_write_price(model: &Model) -> f64 {
 /// The cost of one response on the key route. A cache write counts at its real rate when the usage report separates the
 /// five-minute and one-hour writes (`cache_split`), else at the dearest rate for all of it.
 pub fn key_route_cost(model: &Model, tokens: &crate::agents::types::TokenCounts, cache_split: Option<(u64, u64)>) -> f64 {
+    let model = rates_for(model, tokens.input + tokens.cache_creation + tokens.cache_read);
     let per_m = |n: u64, price: f64| n as f64 * price / 1_000_000.0;
     let writes = match cache_split {
         Some((five_min, one_hour)) => per_m(five_min, model.price_in * CACHE_WRITE_5M) + per_m(one_hour, model.price_in * CACHE_WRITE_1H),
@@ -348,11 +382,26 @@ pub fn key_route_cost(model: &Model, tokens: &crate::agents::types::TokenCounts,
     per_m(tokens.input, model.price_in) + writes + per_m(tokens.cache_read, model.price_cache_read) + per_m(tokens.output, model.price_out)
 }
 
-/// The price tier a model name counts at on the key route: its family's, and the dearest (`fable`) for a name that
-/// names none, so a model that is unknown counts more, not less.
+/// The price of the model a request names on the key route: its own row, else [`UNKNOWN_PRICE`]. The name may carry the
+/// `claude-` prefix, a dated release (`-20251001`) and `[1m]`; a bare family alias (`opus`) names no one model.
 pub fn key_route_price(model: &str) -> &'static Model {
     let name = model.to_ascii_lowercase();
-    KEY_ROUTE_PRICES.iter().find(|m| name.contains(m.id)).unwrap_or(&KEY_ROUTE_PRICES[0])
+    let name = name.strip_suffix("[1m]").unwrap_or(&name);
+    let name = name.strip_prefix("claude-").unwrap_or(name);
+    let id = match name.rsplit_once('-') {
+        Some((release, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => release,
+        _ => name,
+    };
+    KEY_ROUTE_PRICES.iter().find(|m| m.id == id).unwrap_or(&UNKNOWN_PRICE)
+}
+
+/// `model`'s rates for a request with `prompt_tokens` of input, which only Haiku 5.5 is priced by.
+pub fn rates_for(model: &Model, prompt_tokens: u64) -> &Model {
+    if model.id == HAIKU_5_5 && prompt_tokens > HAIKU_5_5_LONG_PROMPT {
+        &HAIKU_5_5_LONG
+    } else {
+        model
+    }
 }
 
 /// A test's stand-in upstream, in place of the route's own address.
