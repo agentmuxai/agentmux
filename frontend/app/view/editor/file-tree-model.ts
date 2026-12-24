@@ -241,8 +241,9 @@ export class FileTreeModel {
             updater(next);
             this._data[1](next);
         };
+        // What is listed stays on screen until the new listing is in: the rows keep their place, scroll and focus.
         setData((map) => {
-            map.set(path, { phase: "loading" });
+            map.set(path, { phase: "loading", entries: map.get(path)?.entries });
         });
         try {
             const result = await listDir(path);

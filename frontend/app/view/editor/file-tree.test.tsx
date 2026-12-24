@@ -3,6 +3,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RpcApi } from "@/app/store/rpc-api";
 import { FileTree } from "./file-tree";
 import { FileTreeModel } from "./file-tree-model";
 
@@ -203,5 +204,28 @@ describe("the open file in the tree", () => {
         renderTree(tree, "d:/elsewhere/x.ts");
         await Promise.resolve();
         expect(tree.selectedPath()).toBeNull();
+    });
+});
+
+describe("the file tree while it lists again", () => {
+    afterEach(() => cleanup());
+
+    it("keeps the rows of its open folders, with no loading line, until the new listings arrive", async () => {
+        const tree = await windowsTree();
+        await tree.expandFolder("C:\\Users\\a\\src");
+        renderTree(tree);
+        const answers: (() => void)[] = [];
+        const later = async (_c: unknown, req: { path: string }) =>
+            new Promise<any>((resolve) => answers.push(() => resolve({ path: req.path, entries: h.listings.get(req.path) ?? [] })));
+        vi.mocked(RpcApi.FsListCommand).mockImplementationOnce(later).mockImplementationOnce(later);
+        h.listings.set("C:\\Users\\a\\src", [entry("main.ts"), entry("renamed.ts"), entry("zeta.ts")]);
+        const row = item("util.ts");
+        const done = tree.refresh();
+        expect(item("util.ts"), "the same row, not a new one").toBe(row);
+        expect(document.querySelector(".file-tree-loading")).toBeNull();
+        answers.forEach((answer) => answer());
+        await done;
+        expect(item("renamed.ts")).toBeTruthy();
+        expect(screen.queryByRole("treeitem", { name: "util.ts" })).toBeNull();
     });
 });
