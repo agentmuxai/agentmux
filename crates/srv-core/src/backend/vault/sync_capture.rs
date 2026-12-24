@@ -260,6 +260,11 @@ pub(super) fn retried(store: &Store, vault: &str, record: &str) -> Result<(), St
     Ok(())
 }
 
+/// How many records of `vault` have been tried and not taken yet, however often: the Vault is not in sync while there is one.
+pub(super) fn not_applied(conn: &Connection, vault: &str) -> u32 {
+    conn.query_row("SELECT COUNT(*) FROM db_sync_vault_retries WHERE vault = ?1", params![vault], |r| r.get(0)).unwrap_or(0)
+}
+
 /// How many records of `vault` have still not been taken after [`STUCK_AFTER`] tries.
 pub(super) fn stuck(conn: &Connection, vault: &str) -> u32 {
     conn.query_row("SELECT COUNT(*) FROM db_sync_vault_retries WHERE vault = ?1 AND tries >= ?2", params![vault, STUCK_AFTER], |r| r.get(0)).unwrap_or(0)

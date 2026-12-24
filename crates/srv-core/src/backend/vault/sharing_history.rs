@@ -244,7 +244,7 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
     }
     Some(match status::line(collection, now_ms)? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
-        Line::InSync { at_ms } => match sync_capture::stuck(conn, collection) {
+        Line::InSync { at_ms } => match sync_capture::not_applied(conn, collection) {
             0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
             waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         },
@@ -259,14 +259,34 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
     })
 }
 
-/// `line`, unless the machines in the Vault disagree about which of them are in it: then nothing is shared, and that is what
-/// is said. A question a person has to answer comes before anything else; a removal still to be signed again only before
-/// "in sync".
-pub fn while_paused(conn: &Connection, collection: &str, me: &str, line: Option<SyncLine>, now_ms: i64) -> Option<SyncLine> {
+/// `line`, unless something here says that not everything is shared: the machines in the Vault disagreeing about which of
+/// them are in it, which a person has to answer and is said before anything else; and, in place of "in sync" only, a change
+/// to the machines still to be signed, writes held after a restore, a write a removal left to be made again, and a machine
+/// that no round has reached lately.
+pub fn not_yet(conn: &Connection, collection: &str, me: &str, line: Option<SyncLine>, now_ms: i64) -> Option<SyncLine> {
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return line };
     let verdict = chain.verdict(collection, me);
-    if verdict.asks() || (verdict.paused() && line.as_ref().is_some_and(|l| l.state == "in_sync")) {
-        return Some(SyncLine { state: "paused".into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
+    let say = |state: &str, behind: u32, machine: Option<String>| Some(SyncLine { state: state.into(), behind, at: now_ms, machine, stuck_id: None, stuck_name: None, stuck_gone: false });
+    if verdict.asks() {
+        return say("paused", 0, None);
+    }
+    if !line.as_ref().is_some_and(|l| l.state == "in_sync") {
+        return line;
+    }
+    if verdict.paused() {
+        return say("paused", 0, None);
+    }
+    if log::is_held(conn, collection).unwrap_or(false) {
+        return say("holding", 0, None);
+    }
+    let cut = log::cut_off(conn, collection, me).map_or(0, |records| records.len());
+    if cut > 0 {
+        return say("unsent", u32::try_from(cut).unwrap_or(u32::MAX), None);
+    }
+    let reached = status::reached(collection, now_ms);
+    let missed: Vec<String> = super::sharing_remove::machines(conn, collection).into_iter().filter(|m| m.id != me && !reached.contains(&m.id)).map(|m| m.name).collect();
+    if !missed.is_empty() {
+        return say("not_reached", 0, Some(missed.join(", ")));
     }
     line
 }

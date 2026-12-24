@@ -168,6 +168,11 @@ pub fn forget(collection: &str) {
     LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
 }
 
+/// The machines a round of `collection` has reached within [`STALE_MS`].
+pub fn reached(collection: &str, now_ms: i64) -> std::collections::BTreeSet<String> {
+    seen().iter().filter(|((c, _), s)| c == collection && s.reached && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), _)| peer.clone()).collect()
+}
+
 /// What to say of `collection` at `now_ms`, from the rounds noted within [`STALE_MS`]; none when there are none.
 pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
     let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, _), s)| c == collection && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
