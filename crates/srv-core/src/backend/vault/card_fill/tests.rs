@@ -38,6 +38,9 @@ fn a_single_expiry_field_takes_the_shape_it_asks_for() {
     assert_eq!(expiry(None, "MM / YY", ""), "03/27");
     assert_eq!(expiry(None, "MM/YYYY", ""), "03/2027");
     assert_eq!(expiry(Some(7), "", ""), "03/2027");
+    // The placeholder says two digits, though the length would take four.
+    assert_eq!(expiry(Some(7), "MM / YY", ""), "03/27");
+    assert_eq!(expiry(Some(6), "MM/YY", ""), "03/27");
     assert_eq!(expiry(Some(4), "", ""), "0327");
     assert_eq!(expiry(Some(6), "", ""), "032027");
     // A field's length decides before a pattern: four characters never get a four-digit year.

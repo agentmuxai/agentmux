@@ -349,6 +349,10 @@
             "method": "AttachmentsCancelCommand"
         },
         {
+            "command": "attachments.clean-up-sent-files",
+            "method": "AttachmentsCleanUpSentFilesCommand"
+        },
+        {
             "command": "attachments.copy-to-workdir",
             "method": "AttachmentsCopyToWorkdirCommand"
         },
@@ -359,6 +363,10 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.sent-files",
+            "method": "AttachmentsSentFilesCommand"
         },
         {
             "command": "auth.cancel",
@@ -1435,6 +1443,10 @@
             "method": "DreamGetCommand"
         },
         {
+            "command": "agent:memory:dream_groups",
+            "method": "DreamGroupsCommand"
+        },
+        {
             "command": "agent:memory:dream_now",
             "method": "DreamNowCommand"
         },
@@ -1531,6 +1543,10 @@
         {
             "command": "capture.mask.report",
             "method": "CaptureMaskReportCommand"
+        },
+        {
+            "command": "person.timezone",
+            "method": "PersonTimeZoneCommand"
         },
         {
             "command": "pane.open",
@@ -1642,14 +1658,6 @@
         {
             "command": "pins.adopt",
             "method": "PinsAdoptCommand"
-        },
-        {
-            "command": "pins.ask.answer",
-            "method": "PinsAskAnswerCommand"
-        },
-        {
-            "command": "pins.asks",
-            "method": "PinsAsksCommand"
         },
         {
             "command": "services.ask.answer",

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-label="Drone">
+  <title>Drone</title>
+  <!-- hwn-design (https://github.com/hina-kura49/hwn-design) by hina-kura49, CC BY 4.0 -->
+  <defs><linearGradient id="rx-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#efecff"/></linearGradient></defs>
+  <ellipse cx="100" cy="162" rx="74" ry="13" fill="#6d58f0" opacity=".09"/>
+  <path d="M100 84 L100 106" stroke="#c3bbea" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <path d="M100 84 L100 106" transform="translate(0 -0.5)" stroke="#d9d3f4" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+  <path d="M100 84 L100 106" transform="translate(0 -0.9)" stroke="#f3f0ff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M100 100 L100 122" stroke="#c3bbea" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <path d="M100 100 L100 122" transform="translate(0 -0.5)" stroke="#d9d3f4" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+  <path d="M100 100 L100 122" transform="translate(0 -0.9)" stroke="#f3f0ff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M84 92 L80 116" stroke="#c3bbea" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <path d="M84 92 L80 116" transform="translate(0 -0.5)" stroke="#d9d3f4" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+  <path d="M84 92 L80 116" transform="translate(0 -0.9)" stroke="#f3f0ff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M116 92 L120 116" stroke="#c3bbea" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <path d="M116 92 L120 116" transform="translate(0 -0.5)" stroke="#d9d3f4" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+  <path d="M116 92 L120 116" transform="translate(0 -0.9)" stroke="#f3f0ff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M100 87 L100 55" stroke="#b3a6f2" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L100 55" transform="translate(0 -1.1)" stroke="#cbc1f8" stroke-width="3.7" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L100 55" transform="translate(0 -1.8)" stroke="#e3ddfd" stroke-width="1.3" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M91.5 50 V57 A8.5 4.2 0 0 0 108.5 57 V50Z" fill="#7461f0"/>
+  <path d="M100 54.2 V61.2 A8.5 4.2 0 0 0 108.5 57 V50 A8.5 4.2 0 0 1 100 54.2Z" fill="#5d4ad8"/>
+  <ellipse cx="100" cy="50" rx="8.5" ry="4.2" fill="#8b77ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <ellipse cx="100" cy="49" rx="25.5" ry="12.7" fill="#e3ddfd" fill-opacity=".55" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M82 43.8 L118 53.8" stroke="#b3a6f2" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <ellipse cx="100" cy="48.6" rx="3.4" ry="1.7" fill="#6d58f0"/>
+  <path d="M100 87 L164 87" stroke="#b3a6f2" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L164 87" transform="translate(0 -1.1)" stroke="#cbc1f8" stroke-width="3.7" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L164 87" transform="translate(0 -1.8)" stroke="#e3ddfd" stroke-width="1.3" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M155.5 82 V89 A8.5 4.2 0 0 0 172.5 89 V82Z" fill="#7461f0"/>
+  <path d="M164 86.2 V93.2 A8.5 4.2 0 0 0 172.5 89 V82 A8.5 4.2 0 0 1 164 86.2Z" fill="#5d4ad8"/>
+  <ellipse cx="164" cy="82" rx="8.5" ry="4.2" fill="#8b77ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <ellipse cx="164" cy="81" rx="25.5" ry="12.7" fill="#e3ddfd" fill-opacity=".55" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M146 75.8 L182 85.8" stroke="#b3a6f2" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <ellipse cx="164" cy="80.6" rx="3.4" ry="1.7" fill="#6d58f0"/>
+  <path d="M100 87 L36 87" stroke="#b3a6f2" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L36 87" transform="translate(0 -1.1)" stroke="#cbc1f8" stroke-width="3.7" stroke-linecap="round" fill="none"/>
+  <path d="M100 87 L36 87" transform="translate(0 -1.8)" stroke="#e3ddfd" stroke-width="1.3" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M27.5 82 V89 A8.5 4.2 0 0 0 44.5 89 V82Z" fill="#7461f0"/>
+  <path d="M36 86.2 V93.2 A8.5 4.2 0 0 0 44.5 89 V82 A8.5 4.2 0 0 1 36 86.2Z" fill="#5d4ad8"/>
+  <ellipse cx="36" cy="82" rx="8.5" ry="4.2" fill="#8b77ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <ellipse cx="36" cy="81" rx="25.5" ry="12.7" fill="#e3ddfd" fill-opacity=".55" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M18 75.8 L54 85.8" stroke="#b3a6f2" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <ellipse cx="36" cy="80.6" rx="3.4" ry="1.7" fill="#6d58f0"/>
+  <path d="M128 80 L100 94 L100 106 L128 92Z" fill="#dcd5f7" stroke="#dcd5f7" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M72 80 L100 94 L100 106 L72 92Z" fill="#ece8fb" stroke="#ece8fb" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M100 66 L128 80 L100 94 L72 80Z" fill="url(#rx-top)" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M100 71.9 L116 79.9 L100 87.9 L84 79.9Z" fill="#e3ddfd" stroke="#dcd5f7" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle transform="matrix(1 .5 0 1 72 80)" cx="20" cy="6" r="2.4" fill="#2ee6a8"/>
+  <circle transform="matrix(1 -.5 0 1 100 94)" cx="8" cy="6" r="2.4" fill="#2ee6a8"/>
+  <path d="M108 100 L100 104 L100 111 L108 107Z" fill="#342992" stroke="#342992" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M92 100 L100 104 L100 111 L92 107Z" fill="#4033ad" stroke="#4033ad" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M100 96 L108 100 L100 104 L92 100Z" fill="#4f3fc9" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+  <circle transform="matrix(1 -.5 0 1 100 105)" cx="4" cy="3" r="2" fill="#8b77ff"/>
+  <path d="M100 101 L100 119" stroke="#b3a6f2" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M100 101 L100 119" transform="translate(0 -1.1)" stroke="#cbc1f8" stroke-width="3.7" stroke-linecap="round" fill="none"/>
+  <path d="M100 101 L100 119" transform="translate(0 -1.8)" stroke="#e3ddfd" stroke-width="1.3" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path d="M91.5 114 V121 A8.5 4.2 0 0 0 108.5 121 V114Z" fill="#7461f0"/>
+  <path d="M100 118.2 V125.2 A8.5 4.2 0 0 0 108.5 121 V114 A8.5 4.2 0 0 1 100 118.2Z" fill="#5d4ad8"/>
+  <ellipse cx="100" cy="114" rx="8.5" ry="4.2" fill="#8b77ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <ellipse cx="100" cy="113" rx="25.5" ry="12.7" fill="#e3ddfd" fill-opacity=".55" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M82 107.8 L118 117.8" stroke="#b3a6f2" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <ellipse cx="100" cy="112.6" rx="3.4" ry="1.7" fill="#6d58f0"/>
+</svg>

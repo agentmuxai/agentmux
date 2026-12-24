@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
 use super::choice_facts::{add_option_owners, describe_scope};
-use super::click_delivery;
+pub(super) use super::click_delivery::click_element;
+use super::click_gate::{self, Approval, Checked};
 use super::combobox;
 pub(super) use super::hidden_choices::hidden_choices;
 use super::dates;
@@ -103,6 +104,8 @@ pub struct ActReq {
     /// A click or a drag in a canvas (`ref` is the canvas): where, in the canvas's own pixels.
     #[serde(default)]
     pub point: Option<super::canvas_act::Point>,
+    /// From srv: the sites the pane was opened with, the only ones `fill` types a secret on.
+    pub opened_sites: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,28 +144,14 @@ pub(super) async fn page_now(cdp: &mut CdpSession, before: &str) -> Option<Value
 
 /// Scroll into view and report where to click, in viewport coordinates, or why a click can't land
 /// (`scripts/click_point.js`).
-const CLICK_POINT: &str = include_str!("scripts/click_point.js");
+pub(super) const CLICK_POINT: &str = include_str!("scripts/click_point.js");
 
-/// Focus and select the current contents, so inserted text replaces them.
-pub(super) const PREPARE_FILL: &str = r#"function () {
-  if (this.disabled || (this.matches && this.matches(":disabled"))) return { error: "the field is disabled" };
-  if (this.readOnly) return { error: "the field is read-only" };
-  this.scrollIntoView({ block: "center", inline: "center" });
-  this.focus();
-  this.setAttribute("data-agentmux-filled", "1");
-  if (typeof this.select === "function") {
-    this.select();
-  } else if (this.isContentEditable) {
-    const range = document.createRange();
-    range.selectNodeContents(this);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-  } else {
-    return { error: "this element can't be filled; click it, or fill the text field inside it" };
-  }
-  return { ok: true };
-}"#;
+/// Focus the field and select what is in it (`scripts/prepare_fill.js`): an error when it is not the one that
+/// would get inserted text.
+pub(super) const PREPARE_FILL: &str = include_str!("scripts/prepare_fill.js");
+
+/// Whether the element is still in a shown document: a removed node answers DevTools until it is collected.
+pub(super) const IN_PAGE: &str = "function () { return { v: this.isConnected && !!(this.ownerDocument || this).defaultView }; }";
 
 /// Set the value through the native setter of the element's own prototype
 /// (the HTMLInputElement setter throws on a textarea) and fire input/change,
@@ -171,6 +160,7 @@ pub(super) const PREPARE_FILL: &str = r#"function () {
 /// composed, as a native one is, so it leaves a shadow root for listeners on
 /// its host or the document; change is not composed natively either.
 pub(super) const SET_VALUE: &str = r#"function (v) {
+  if (!this.isConnected) return { error: "the element is gone from the page; take a new snapshot" };
   const proto = Object.getPrototypeOf(this);
   const d = Object.getOwnPropertyDescriptor(proto, "value");
   if (d && d.set) { d.set.call(this, v); } else if (this.isContentEditable) { this.textContent = v; } else { this.value = v; }
@@ -180,40 +170,10 @@ pub(super) const SET_VALUE: &str = r#"function (v) {
   return true;
 }"#;
 
-/// Set a native date or time input's value (already in its format,
-/// `dates::to_input_value`) and fire input/change: its segments read key
-/// events, not inserted text, so typing can't fill it.
-const SET_DATE: &str = r#"function (v) {
-  if (this.disabled || (this.matches && this.matches(":disabled"))) return { error: "the field is disabled" };
-  if (this.readOnly) return { error: "the field is read-only" };
-  this.scrollIntoView({ block: "center", inline: "center" });
-  this.focus();
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(this, v);
-  this.setAttribute("data-agentmux-filled", "1");
-  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  this.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true };
-}"#;
+const SET_DATE: &str = include_str!("scripts/set_date.js");
 
 /// Choose an option of a native <select> by its label or value.
-const SELECT_OPTION: &str = r#"function (want) {
-  if (this.tagName !== "SELECT") return { error: "not a <select>; click the control to open it, then click the option" };
-  if (this.disabled || this.matches(":disabled")) return { error: "the dropdown is disabled" };
-  const w = String(want).trim().toLowerCase();
-  const opts = Array.from(this.options);
-  const hit = opts.find(o => o.label.trim().toLowerCase() === w || o.text.trim().toLowerCase() === w)
-    || opts.find(o => o.value.toLowerCase() === w);
-  if (!hit) return { error: "no option " + JSON.stringify(want) + "; options: " + JSON.stringify(opts.slice(0, 40).map(o => o.label.trim() || o.value)) };
-  if (hit.disabled || hit.matches(":disabled")) return { error: "that option is disabled" };
-  // By index, not value: two options can share a value, and setting the
-  // value would pick the first of them, not the one matched by its label.
-  this.selectedIndex = opts.indexOf(hit);
-  if (this.selectedOptions[0] !== hit) return { error: "the page didn't take that option" };
-  this.setAttribute("data-agentmux-filled", "1");
-  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  this.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true };
-}"#;
+const SELECT_OPTION: &str = include_str!("scripts/select_option.js");
 
 /// Does clicking this element commit something (submit a form, or a button
 /// named like Send/Pay/Delete)? And what would the user be approving: the
@@ -418,14 +378,16 @@ pub(super) async fn isolated_context(cdp: &mut CdpSession, frame_id: Option<&str
 }
 
 pub(super) async fn resolve(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str) -> Result<String, String> {
+    let gone = || format!("the element for {r} is gone from the page; take a new snapshot");
     let v = cdp
         .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx }))
         .await
-        .map_err(|_| format!("the element for {r} is gone from the page; take a new snapshot"))?;
-    v.pointer("/object/objectId")
-        .and_then(|o| o.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| format!("the element for {r} is gone from the page; take a new snapshot"))
+        .map_err(|_| gone())?;
+    let object_id = v.pointer("/object/objectId").and_then(|o| o.as_str()).ok_or_else(&gone)?.to_string();
+    if call_on(cdp, &object_id, IN_PAGE, vec![]).await?.get("v").and_then(Value::as_bool) == Some(false) {
+        return Err(gone());
+    }
+    Ok(object_id)
 }
 
 pub(super) async fn call_on(cdp: &mut CdpSession, object_id: &str, func: &str, args: Vec<Value>) -> Result<Value, String> {
@@ -453,6 +415,12 @@ pub(super) async fn call_on(cdp: &mut CdpSession, object_id: &str, func: &str, a
         return Err(e.to_string());
     }
     Ok(out)
+}
+
+/// `PREPARE_FILL` before typing key by key: the text has gone in once by then, so a refusal says so.
+async fn prepare_again(cdp: &mut CdpSession, obj: &str) -> Result<(), String> {
+    let refused = |e: String| format!("{e} (the text had been typed once: a snapshot shows where it is)");
+    call_on(cdp, obj, PREPARE_FILL, vec![]).await.map(drop).map_err(refused)
 }
 
 /// The element's markup facts, without its accessible name: for a caller that
@@ -490,20 +458,6 @@ pub(super) async fn page_url(cdp: &mut CdpSession) -> String {
         .ok()
         .and_then(|v| v.pointer("/result/value").and_then(|u| u.as_str()).map(str::to_string))
         .unwrap_or_default()
-}
-
-async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
-    let (x, y) = super::zoom::scale_point(cdp.label(), x, y);
-    for event_type in ["mouseMoved", "mousePressed", "mouseReleased"] {
-        let (button, buttons) = if event_type == "mouseMoved" { ("none", 0) } else { ("left", 1) };
-        call(
-            cdp,
-            "Input.dispatchMouseEvent",
-            json!({ "type": event_type, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1 }),
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 /// What a click on an element may do: be made, or wait for the person to approve it.
@@ -597,55 +551,9 @@ pub(super) async fn check_click(
     Ok(ClickCheck::Click)
 }
 
-/// Click an element. `cdp` reaches its frame; `root` is the page's session, which the mouse events go through.
-pub(super) async fn click_element(
-    cdp: &mut CdpSession,
-    root: &mut CdpSession,
-    frame: Option<&FrameRef>,
-    object_id: &str,
-) -> Result<(), String> {
-    let watching = click_delivery::begin(cdp, object_id).await?;
-    let p = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
-        Ok(p) => p,
-        Err(e) => return Err(explain_unclickable(cdp, object_id, e).await),
-    };
-    let x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let (mut px, mut py) = (x, y);
-    if let Some(f) = frame {
-        // Scrolling the element into view moves the frames around it too (a beat later for another process's frame).
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-        let (ox, oy) = frames::frame_offset(root, f).await?;
-        px += ox;
-        py += oy;
-    }
-    click_at(root, px, py).await?;
-    if click_delivery::delivered(cdp, object_id, watching).await {
-        return Ok(());
-    }
-    // Not received: in a frame of its own process, send once more through that frame's own session
-    // (the watch proved nothing arrived, so this cannot double-click), re-measuring and re-hit-testing
-    // the point first: the wait gave the page time to move or cover the element.
-    if let Some(f) = frame.filter(|f| f.session.is_some()) {
-        let retry = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
-            Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
-            Err(_) => None,
-        };
-        if let Some((rx, ry)) = retry {
-            let watching = click_delivery::begin(cdp, object_id).await?;
-            click_at(cdp, rx, ry).await?;
-            if click_delivery::delivered(cdp, object_id, watching).await {
-                return Ok(());
-            }
-            return Err(click_delivery::frame_not_delivered(&f.origin));
-        }
-    }
-    Err(click_delivery::NOT_DELIVERED.to_string())
-}
-
 /// An element that can't be clicked, as the agent should read it (§3.4 of the form-filling plan).
-async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
-    let attached = call_on(cdp, object_id, "function () { return { v: this.isConnected }; }", vec![])
+pub(super) async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
+    let attached = call_on(cdp, object_id, IN_PAGE, vec![])
         .await
         .ok()
         .and_then(|v| v.get("v").and_then(|b| b.as_bool()));
@@ -952,7 +860,7 @@ pub async fn act_route(
     }
     // A click may start a navigation: the page is read once it has loaded, not while it is still the old one.
     let nav = if req.action == "click" { NavWatch::start(&mut cdp).await } else { None };
-    let result = act(&mut cdp, &table, backend, frame.as_ref(), allowed.as_deref(), &req).await;
+    let result = act(&mut cdp, &table, backend, frame.as_ref(), &req).await;
     let page = match &result {
         Ok(after) if after.get("needs_approval").is_none() => {
             if let Some(nav) = nav {
@@ -979,7 +887,6 @@ async fn act(
     table: &RefTable,
     backend: i64,
     frame: Option<&FrameRef>,
-    allowed: Option<&[String]>,
     req: &ActReq,
 ) -> Result<Value, String> {
     let now = page_url(root).await;
@@ -1001,7 +908,7 @@ async fn act(
                 ClickCheck::Click => {}
                 ClickCheck::Ask(ask) => return Ok(json!({ "needs_approval": ask })),
             }
-            click_element(cdp, root, frame, &obj).await?;
+            click_element(cdp, root, frame, &obj, req.approved).await?;
             Ok(call_on(cdp, &obj, READ_BACK, vec![]).await.unwrap_or(Value::Null))
         }
         // A secret field falls through to the plain fill, which refuses it.
@@ -1015,7 +922,7 @@ async fn act(
         }
         "fill" => {
             let text = req.text.clone().ok_or("fill needs `text`")?;
-            if let Some(done) = fill_if_secret(cdp, &obj, &facts, &text, frame, &now, allowed).await? { return Ok(done); }
+            if let Some(done) = fill_if_secret(cdp, &obj, &facts, &text, frame, &now, req.opened_sites.as_deref()).await? { return Ok(done); }
             if facts.is_file_input() {
                 return Err("this is a file input: it takes a file upload, not text".to_string());
             }
@@ -1050,7 +957,7 @@ async fn act(
             // text, so clear the field and type the text key by key.
             // (Not for text with a line break: that would press Enter.)
             if !text.is_empty() && got != text && after.get("contentEditable").is_none() && key_typing::is_typable(&text) {
-                call_on(cdp, &obj, PREPARE_FILL, vec![]).await?;
+                prepare_again(cdp, &obj).await?;
                 if let Some(why) = describe(cdp, backend).await.as_ref().and_then(snapshot::secret_reason) {
                     return Err(secret_refusal(why));
                 }
@@ -1094,29 +1001,15 @@ async fn act(
         "select" => {
             let option = req.option.clone().ok_or("select needs `option`")?;
             if facts.local_name != "select" && combobox::is_combobox(cdp, &obj).await {
-                return combobox::select(cdp, root, frame, frame_id, &obj, &facts, &option).await;
+                return combobox::select(cdp, root, frame, &obj, &facts, &option, Approval::of(frame, &now, req)).await;
             }
             call_on(cdp, &obj, SELECT_OPTION, vec![json!(option)]).await?;
             call_on(cdp, &obj, READ_BACK, vec![]).await
         }
-        "check" => {
-            let want = req.checked.ok_or("check needs `checked`")?;
-            let before = call_on(cdp, &obj, READ_BACK, vec![]).await?;
-            if before.get("checked").and_then(|v| v.as_bool()) == Some(want) {
-                // Nothing was clicked: redact on the facts from before.
-                return Ok(redact_secret(before, &facts));
-            }
-            click_element(cdp, root, frame, &obj).await?;
-            let after = super::filled::mark_then_read(cdp, &obj).await?;
-            if after.get("checked").and_then(|v| v.as_bool()) != Some(want) {
-                return Err(format!(
-                    "clicked {}, but it is still {}checked; it may be controlled by another element (a label or a custom switch): take a new snapshot",
-                    req.ref_,
-                    if want { "not " } else { "" }
-                ));
-            }
-            Ok(after)
-        }
+        "check" => match click_gate::check(cdp, root, frame, &obj, &facts, req, Approval::of(frame, &now, req)).await? {
+            Checked::Answer(answer) => return Ok(answer),
+            Checked::Clicked(after) => Ok(after),
+        },
         other => Err(format!("unknown action {other:?}: use click, fill, select or check")),
     }?;
     if re_found { super::refind::note_re_rendered(&mut after); }

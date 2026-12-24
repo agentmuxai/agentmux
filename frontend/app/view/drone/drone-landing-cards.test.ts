@@ -8,7 +8,7 @@ import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
-import { droneStatus, isDevelopmentTemplate, madeBy, runWord, shownDrones, startsOn, templateMatches, touches } from "./drone-landing-cards";
+import { droneStatus, isDevelopmentTemplate, madeBy, runWord, shownDrones, startsOn, startsOnIcon, templateMatches, touches } from "./drone-landing-cards";
 
 const drone = (id: string, name: string, updated_at: number, description = ""): DroneDefinition => ({
     id,
@@ -34,6 +34,16 @@ describe("what starts a template", () => {
         expect(startsOn(tpl("a", { kind: "event", source: "file_watch" }, []))).toBe("When a file changes");
         expect(startsOn(tpl("a", { kind: "event", source: "poll" }, []))).toBe("When a web address changes");
         expect(startsOn(tpl("a", { kind: "event", source: "other" }, []))).toBe("When something happens");
+    });
+
+    it("carries the trigger's glyph for each kind of trigger and each event source", () => {
+        expect(startsOnIcon(tpl("a", { kind: "cron" }, []))).toBe("calendar-check");
+        expect(startsOnIcon(tpl("a", { kind: "manual" }, []))).toBe("hand");
+        expect(startsOnIcon(tpl("a", null, []))).toBe("hand");
+        expect(startsOnIcon(tpl("a", { kind: "event", source: "webhook_local" }, []))).toBe("link");
+        expect(startsOnIcon(tpl("a", { kind: "event", source: "file_watch" }, []))).toBe("eye");
+        expect(startsOnIcon(tpl("a", { kind: "event", source: "poll" }, []))).toBe("arrows-rotate");
+        expect(startsOnIcon(tpl("a", { kind: "event", source: "other" }, []))).toBe("circle-dot");
     });
 });
 

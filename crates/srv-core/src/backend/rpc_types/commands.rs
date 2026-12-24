@@ -87,10 +87,6 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
-/// The asks agents made to move or forget one pin, waiting for the person (read only).
-pub const COMMAND_PINS_ASKS: &str = "pins.asks";
-/// The person allows or refuses one agent's ask to change a pin (operator only).
-pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
@@ -500,6 +496,9 @@ pub const COMMAND_AGENT_PROCESS_LIST: &str = "agent.process-list";
 pub const COMMAND_ATTACHMENTS_INGEST: &str = "attachments.ingest";
 pub const COMMAND_ATTACHMENTS_CANCEL: &str = "attachments.cancel";
 pub const COMMAND_ATTACHMENTS_INFO: &str = "attachments.info";
+/// What the files sent to agents take, and removing those whose conversation is gone.
+pub const COMMAND_ATTACHMENTS_SENT_FILES: &str = "attachments.sent-files";
+pub const COMMAND_ATTACHMENTS_CLEAN_UP_SENT_FILES: &str = "attachments.clean-up-sent-files";
 /// Copy a stored attachment into a pane's working folder (container panes,
 /// SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §7).
 pub const COMMAND_ATTACHMENTS_COPY_TO_WORKDIR: &str = "attachments.copy-to-workdir";
@@ -583,6 +582,8 @@ pub const COMMAND_REMOTE_ADD: &str = "remoteadd";
 pub const COMMAND_REMOTE_TEST: &str = "remotetest";
 pub const COMMAND_REMOTE_SSH_LOCATE: &str = "remotesshlocate";
 pub const COMMAND_REMOTE_AGENT_REVOKE: &str = "remoteagentrevoke";
+/// The page says the person's time zone (`person_zone`), on every connect and when it changes.
+pub const COMMAND_PERSON_TIME_ZONE: &str = "person.timezone";
 /// Ambient call outcomes since srv started, by purpose then outcome label
 /// (`ambient::outcome::snapshot`). For the Instance panel.
 pub const COMMAND_AMBIENT_OUTCOMES: &str = "ambient.outcomes";
@@ -1068,6 +1069,8 @@ pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
 /// The offers between agents (Pollination), newest first, for the Pollination tab of the Mind pane. Window only.
 pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
+/// The dream groups with the agents each picks now and each runner's privacy level; a `draft` is previewed unsaved. Read only. Window only.
+pub const COMMAND_DREAM_GROUPS: &str = "agent:memory:dream_groups";
 /// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
 pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 /// Undo one pass of an agent's history: the entries it wrote are marked undone, not deleted (SPEC_DREAMS_V2 §5.7). Window only.

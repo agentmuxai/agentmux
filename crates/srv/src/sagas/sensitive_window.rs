@@ -298,6 +298,9 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
         crate::server::drone_fire::note_stopped(r);
     }
     if let Some(r) = &request {
+        crate::server::app_api::pin_review::note_vetoed(r);
+    }
+    if let Some(r) = &request {
         if !crate::server::app_api::desktop::settled(r, crate::server::app_api::desktop_group::Settled::Vetoed) {
             tell_askers(r, &vetoed_note(r));
         }
@@ -306,6 +309,22 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
     audit(state, &view, "sensitive.veto", true, None, "vetoed", request.as_ref().map(|r| &r.facts));
     tracing::info!(request_id, "sensitive request: vetoed by the person");
     "vetoed"
+}
+
+/// The person said no, in the app, to what `request_id` asks for: it ends as their veto of it does, whether it is counting
+/// down or still under review. One already under way is left to finish.
+pub fn refused_by_person(state: &AppState, request_id: &str) {
+    if veto(state, request_id) == "vetoed" {
+        return;
+    }
+    let registry = requests::registry();
+    let Some(r) = registry.get(request_id).filter(|r| matches!(r.status, Status::Asked | Status::Pending)) else { return };
+    if registry.finish(request_id, Status::Vetoed, now_ms()).is_err() {
+        return;
+    }
+    tell_askers(&r, &vetoed_note(&r));
+    let note = format!("{}: {} | requested by {} | vetoed", r.op, r.summary, r.requester_slug);
+    state.reactive_handler.log_sensitive_op_audit(Some("operator"), &r.requester_slug, "sensitive.veto", true, None, &r.id, Some(&note), None, None, None, false);
 }
 
 /// The request was withdrawn (see `Registry::cancel`) while the countdown ran:

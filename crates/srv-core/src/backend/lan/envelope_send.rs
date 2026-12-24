@@ -59,7 +59,7 @@ fn sign_with(builder: RequestBuilder, seed: &[u8; 32], to: &str, method: &str, p
 }
 
 /// The install id the peer at `base_url` advertises, if it advertises one.
-fn peer_install_id(base_url: &str) -> Option<String> {
+pub fn peer_install_id(base_url: &str) -> Option<String> {
     install_id_among(&crate::backend::agent_admission::lan_discovery()?.get_all_instances(), base_url)
 }
 

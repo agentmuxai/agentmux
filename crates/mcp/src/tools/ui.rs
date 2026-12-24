@@ -35,7 +35,9 @@ async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
         canvas: arguments.get("canvas").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
         scale: scale_arg(arguments)?,
     };
-    let result: UiScreenshotResponse = cx.post_as("/api/v1/ui/screenshot", &request, "screenshot").await?;
+    // A whole heavy page takes longer than the client's own limit: longer than srv gives the host.
+    let limit = std::time::Duration::from_secs(75);
+    let result: UiScreenshotResponse = cx.post_as_within("/api/v1/ui/screenshot", &request, "screenshot", limit).await?;
     screenshot_text(&result, crate::self_keys::in_container(), &container_media_dir())
 }
 
@@ -334,7 +336,7 @@ async fn run_run_command(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
     if data.get("ran").and_then(|v| v.as_bool()) == Some(true) {
         Ok(format!("Ran {command}."))
     } else if let Some(pending) = data.get("pending") {
-        // pane:close of another agent's pane: its user has 30 s to keep it (10 s for a browser pane).
+        // pane:close of another agent's pane: its user has 10 s to keep it.
         let why = data.get("reason").and_then(|v| v.as_str()).unwrap_or("waiting for the user");
         let id = pending.get("request_id").and_then(|v| v.as_str()).unwrap_or("?");
         Ok(format!("{command} is pending: {why} (request {id})."))

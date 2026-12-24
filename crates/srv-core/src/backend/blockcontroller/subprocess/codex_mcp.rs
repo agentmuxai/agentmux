@@ -279,6 +279,12 @@ pub(super) fn apply_env(cmd: &mut tokio::process::Command, env: &[(String, Strin
 impl super::SubprocessController {
     /// What this turn adds for MCP: those of the `.mcp.json` in the turn's
     /// folder when it is a Codex `exec` turn on the host, else nothing.
+    /// The agent of this controller's pane, which its MCP config is kept under.
+    pub(super) fn pane_agent(&self) -> String {
+        let block = self.mstore.as_ref().and_then(|store| store.get::<crate::backend::obj::Block>(&self.block_id).ok().flatten());
+        block.map(|block| crate::backend::mcp_config_file::agent_of(&block.meta)).unwrap_or_default()
+    }
+
     pub(super) fn codex_mcp(&self, config: &super::SubprocessSpawnConfig) -> CodexMcp {
         if config.resume_strategy != "codex-exec" || config.working_dir.is_empty() {
             return CodexMcp::default();
@@ -286,7 +292,7 @@ impl super::SubprocessController {
         // The folder as the spawn expands it (`~` is the home directory). The config may be
         // outside it (#3680); `read_for_turn` finds it and keeps the project's own servers.
         let folder = crate::backend::blockcontroller::core::expand_home_dir(&config.working_dir);
-        let Some(raw) = crate::backend::mcp_config_file::read_for_turn(&folder) else { return CodexMcp::default() };
+        let Some(raw) = crate::backend::mcp_config_file::read_for_turn(&folder, &self.pane_agent()) else { return CodexMcp::default() };
         let path = config.env_vars.get("PATH").cloned();
         let env = launch_env(std::env::vars(), &config.env_vars);
         let made = codex_mcp_overrides(&raw, &env, &|c| resolve_command(c, path.as_deref()));

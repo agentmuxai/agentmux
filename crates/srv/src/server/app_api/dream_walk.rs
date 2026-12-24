@@ -10,8 +10,9 @@
 //! the first checker of another maker that the rules keep in checks the pass. A pass whose proposer or checker cannot be
 //! called is never applied: it waits for a person.
 //!
-//! This build calls route runners. A harness runner is selected and recorded like any other, and a call to it is recorded as
-//! skipped until the harness walk lands.
+//! This build calls route runners, the assistant runner, and, as a proposer, the Claude CLI on the agent's own account
+//! (dream_harness_call.rs). Any other harness runner, and a harness as a second check, is selected and recorded like any other,
+//! and a call to it is recorded as skipped until the harness walk reaches it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +27,8 @@ use crate::backend::memory::dream_groups::{parse_groups, place, Place, SETTING_G
 use crate::backend::memory::dream_harness::adapter_for;
 use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
 use crate::backend::memory::dream_runners::{Credential, Kind, RunnerConfig};
-use crate::backend::memory::dream_select::{plan, Need, Order, PassKind, Quota, Role, Runner};
+use crate::backend::memory::dream_prompt::tokens as prompt_tokens;
+use crate::backend::memory::dream_select::{plan, reason, Need, Order, PassKind, Quota, Role, Runner};
 use crate::backend::storage::dream_runs::{credential, role, RunFilter};
 use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
 use crate::server::model_oneshot::family_of;
@@ -35,8 +37,8 @@ use agentmux_srv_core::privacy::{privacy_of, Privacy, Subject};
 /// A day, for the caps counted over a day.
 const DAY_MS: i64 = 24 * 3600 * 1000;
 
-/// Why a harness runner's call is only recorded in this build.
-const HARNESS_NOT_WALKED: &str = "a harness runner is selected and recorded; calling it comes in a later build";
+/// Why a harness runner's call as a second check is only recorded in this build.
+const HARNESS_NOT_WALKED: &str = "a harness runner is selected and recorded; calling it as a second check comes in a later build";
 
 /// What a walk needs to know about the pass and the agent it dreams.
 pub(crate) struct Ctx {
@@ -56,6 +58,8 @@ pub(crate) struct Ctx {
     assistant: tokio::sync::Mutex<HashMap<String, String>>,
     /// The server the pass runs in, so a walk that goes away without finishing can still close its assistant tasks. `None` in tests.
     state: Option<AppState>,
+    /// The dreamed agent's own account, which a harness runner on the agent's own credential runs on.
+    own: super::dream_harness_call::OwnAccount,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -113,6 +117,12 @@ impl Ctx {
     pub(crate) fn dream_id(&self) -> String {
         self.dream_id.clone()
     }
+
+    /// The account the pass resolved for the dreamed agent, for a harness runner on the agent's own credential.
+    pub(crate) fn with_own_account(mut self, own: super::dream_harness_call::OwnAccount) -> Self {
+        self.own = own;
+        self
+    }
 }
 
 /// The walk of `dream`, or `None` when the pass keeps its own runner: the agent's group lists no proposer, the agent is in
@@ -139,6 +149,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
         state: Some(state.clone()),
+        own: super::dream_harness_call::OwnAccount::unset(),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -224,12 +235,18 @@ pub(crate) fn runner_of(extra: &HashMap<String, Value>, cfg: &RunnerConfig, capp
     }
 }
 
+/// Whether the prompt is larger than the runner's own `max_input_tokens`, counted at the measured rate the prompt was built at. The
+/// pass's own cap (`dreams:maxtokens`) built the prompt; a runner with a lower cap is not sent it, and the walk goes on to the next.
+fn over_input_cap(cfg: &RunnerConfig, prompt: &str) -> bool {
+    cfg.caps.max_input_tokens.is_some_and(|cap| prompt_tokens(prompt) > cap)
+}
+
 /// Whether the runs on record reach one of the runner's day caps: what it cost this agent in a day, or all agents.
 fn capped(state: &AppState, cfg: &RunnerConfig, agent_id: &str, now_ms: i64) -> bool {
     let spent = |agent: Option<&str>| -> f64 {
         let filter = RunFilter { agent_id: agent, runner: Some(&cfg.id), outcome: None, since_ms: Some(now_ms - DAY_MS) };
         match state.id_store.dream_runs_list(&filter, 2000) {
-            Ok(rows) => rows.iter().filter(|r| r.cost_known).map(|r| r.cost_usd).sum(),
+            Ok(rows) => rows.iter().map(rec::counted_usd).sum(),
             Err(e) => {
                 tracing::warn!("dream walk: spend of {}: {e}", cfg.id);
                 0.0
@@ -246,7 +263,7 @@ fn record_runner(extra: &HashMap<String, Value>, role: &'static str, cfg: &Runne
             extra,
             &rec::RouteRunner { role, id: &cfg.id, route: &cfg.route, model: &cfg.model, key_label: key_label(cfg) },
         ),
-        Kind::Assistant => rec::assistant_runner(extra, role, &cfg.id, &cfg.model),
+        Kind::Assistant => rec::assistant_runner(extra, role, &cfg.id, &cfg.connection, &cfg.model),
         Kind::Harness => {
             let credential_kind = match cfg.credential {
                 Credential::Own => credential::OWN,
@@ -331,9 +348,14 @@ async fn try_runners(
             replace_last(state, ctx, &mut last, CallFailed { reason: code.to_string(), spent: None, skip: true });
             continue;
         }
-        if cfg.kind == Kind::Harness {
+        if cfg.kind == Kind::Harness && which != role::PROPOSER {
             record_skipped(state, ctx, which, attempt, cfg, HARNESS_NOT_WALKED);
             replace_last(state, ctx, &mut last, CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
+            continue;
+        }
+        if over_input_cap(cfg, &prompt) {
+            record_skipped(state, ctx, which, attempt, cfg, reason::INPUT_CAP);
+            replace_last(state, ctx, &mut last, CallFailed { reason: reason::INPUT_CAP.to_string(), spent: None, skip: true });
             continue;
         }
         // A step before this one may have spent what brings this runner to its cap: read the runs on record again.
@@ -346,6 +368,7 @@ async fn try_runners(
         let call = RouteCall { route: &cfg.route, model: &cfg.model, key_label: key_label(cfg), agent: &ctx.agent_id };
         let result = match cfg.kind {
             Kind::Assistant => assistant_call(state, ctx, cfg, prompt.clone()).await,
+            Kind::Harness => super::dream_harness_call::call(cfg, &ctx.own, &prompt).await,
             _ => ask_route(state, &call, prompt.clone()).await,
         };
         rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, which, cfg), started, agentmux_common::time::now_ms(), &result);

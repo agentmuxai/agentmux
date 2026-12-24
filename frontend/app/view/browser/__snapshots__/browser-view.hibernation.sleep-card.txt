@@ -15,7 +15,7 @@
 </div>
 </div>
 </div>
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 diag [hibernate] wake-start why=show visible=true
 model.keepAwake

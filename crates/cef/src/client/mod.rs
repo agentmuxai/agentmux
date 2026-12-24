@@ -70,6 +70,8 @@ pub(crate) mod chooser_hold;
 pub(crate) mod filedialog;
 pub(crate) mod jsdialog;
 mod handlers;
+#[cfg(test)]
+mod getter_lock_tests;
 mod first_request_brands;
 mod pane_shortcuts;
 pub(crate) mod page_find;
@@ -79,6 +81,7 @@ pub(crate) mod helpers;
 pub(crate) mod srv_failure;
 mod lifecycle;
 mod popup_created;
+mod popup_system_browser;
 pub(crate) mod popup_route;
 // The one raw-TCP `/agentmux/service` transport `helpers.rs`'s backend_*
 // wrappers share — see service_call.rs's module doc.

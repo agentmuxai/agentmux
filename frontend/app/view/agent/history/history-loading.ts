@@ -91,8 +91,8 @@ function createLoad(s: HistoryReader): () => Promise<void> {
  * end when not given), without following. Read through `src()`, so an
  * archive's own lines.
  */
-function createLoadStatic(s: HistoryReader): (end?: number) => Promise<void> {
-    return async (end?: number): Promise<void> => {
+function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: boolean }) => Promise<void> {
+    return async (end?: number, opts?: { stay?: boolean }): Promise<void> => {
         const seq = ++s.loadSeq;
         s.cursor?.dispose();
         s.cursor = null;
@@ -138,7 +138,8 @@ function createLoadStatic(s: HistoryReader): (end?: number) => Promise<void> {
                 s.setTotalLines(total);
                 s.setLoading(false);
             });
-            queueMicrotask(() => s.scrollToBottom?.("history-jump"));
+            // `stay`: the caller places the reader itself.
+            if (!opts?.stay) queueMicrotask(() => s.scrollToBottom?.("history-jump"));
             void s.act.fillPane(seq);
         } catch (err) {
             if (!current()) return;

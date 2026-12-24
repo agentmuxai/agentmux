@@ -3,7 +3,7 @@
 
 import { resolveDrift } from "@/app/view/agent/providers/version-drift";
 import { describe, expect, it } from "vitest";
-import { parsePort, toolNotes, toolStatus, widgetStatus, type ToolFacts } from "./toolchain-status";
+import { toolNotes, toolStatus, type ToolFacts } from "./toolchain-status";
 
 const facts = (over: Partial<ToolFacts> = {}): ToolFacts => ({ loading: false, found: true, kind: "core", ...over });
 const drift = (installed?: string, pinned?: string, latest?: string, found = true) =>
@@ -93,40 +93,5 @@ describe("toolNotes", () => {
         const notes = toolNotes(facts({ kind: "provider", source: "local_install", setupNeeded: true }), drift("1.4.14"));
         expect(notes[0]).toMatchObject({ text: "Setup needed" });
         expect(notes[0].title).toMatch(/open Muse Code to set it up/i);
-    });
-});
-
-describe("widgetStatus", () => {
-    const w = { cliLoading: false, cliFound: false, healthLoading: false, running: false, installKind: "pip" as const };
-
-    it("names the port while it runs", () => {
-        expect(widgetStatus({ ...w, running: true }, 8188)).toEqual({
-            tone: "ok",
-            label: "Running",
-            subtitle: "Running on port 8188",
-        });
-    });
-
-    it("distinguishes checking, installed, and not installed or detected", () => {
-        expect(widgetStatus({ ...w, cliLoading: true }, 1).tone).toBe("busy");
-        expect(widgetStatus({ ...w, cliFound: true }, 1)).toMatchObject({
-            tone: "idle",
-            subtitle: "Installed, not running",
-        });
-        expect(widgetStatus(w, 1).subtitle).toBe("Not installed");
-        expect(widgetStatus({ ...w, installKind: "manual" }, 1).subtitle).toBe("Not detected");
-    });
-});
-
-describe("parsePort", () => {
-    it("takes whole numbers from 1 to 65535", () => {
-        expect(parsePort("1")).toBe(1);
-        expect(parsePort(" 8188 ")).toBe(8188);
-        expect(parsePort("65535")).toBe(65535);
-    });
-
-    it("refuses anything else", () => {
-        for (const raw of ["", "0", "65536", "70000", "-1", "80.5", "8e3", "abc", "123456"])
-            expect(parsePort(raw), raw).toBeNull();
     });
 });

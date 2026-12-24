@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The dialogs of ☰ → Workspaces (SPEC_WORKSPACES_2026_10_23.md §3.2): a name
-// for a new or renamed workspace, a list to choose one from, the delete
-// confirmation. (What an import opens is shown in Settings → Window → Workspaces.)
+// for a new workspace, a list to choose one from. (Delete and rename ask in the status bar panel;
+// what an import opens is shown in Settings → Window → Workspaces.)
 
-import { ConfirmModal } from "@/app/element/confirm-modal";
 import { Button, Field, TextInput } from "@/app/element/ui";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/element/modal";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
@@ -119,23 +118,4 @@ export function deleteWorkspaceText(w: UserWorkspaceInfo): { title: string; desc
         title: t("workspaceModals.delete.title", { name: w.name }),
         description: t("workspaceModals.delete.description", { count: windows }),
     };
-}
-
-/** Confirms deleting a workspace. */
-export function DeleteWorkspaceConfirm(
-    props: { workspace: UserWorkspaceInfo; onConfirm: () => Promise<void> } & ModalCloseProps
-): JSX.Element {
-    return (
-        <ConfirmModal
-            open={true}
-            {...deleteWorkspaceText(props.workspace)}
-            confirmLabel={t("workspaceModals.delete.confirm")}
-            destructive
-            onConfirm={async () => {
-                props.close();
-                await props.onConfirm();
-            }}
-            onCancel={props.close}
-        />
-    );
 }

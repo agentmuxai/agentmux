@@ -228,7 +228,23 @@ describe("generateAutoTitle", () => {
         assert.equal(title, "agentmux");
     });
 
-    test("block-level cmd:env IS used for agent identity (set via OSC 16162)", () => {
+    test("the name a pane's shell reports titles a pane that has no identity of its own", () => {
+        const block = (env?: Record<string, string>): Block => ({
+            otype: "block",
+            oid: "test-123",
+            version: 1,
+            meta: {
+                view: "term",
+                "cmd:cwd": "C:\\Code\\project",
+                "term:reported_agent": "Scratch",
+                ...(env ? { "cmd:env": env } : {}),
+            } as MetaType,
+        });
+        assert.equal(generateAutoTitle(block()), "Scratch");
+        assert.equal(generateAutoTitle(block({ AGENTMUX_AGENT_ID: "Mine" })), "Mine");
+    });
+
+    test("block-level cmd:env IS used for agent identity", () => {
         const block: Block = {
             otype: "block",
             oid: "test-123",
@@ -240,7 +256,7 @@ describe("generateAutoTitle", () => {
             },
         };
         const title = generateAutoTitle(block);
-        // Block env takes priority - set via OSC 16162 from shell integration
+        // Block env takes priority
         assert.equal(title, "BlockAgent");
     });
 

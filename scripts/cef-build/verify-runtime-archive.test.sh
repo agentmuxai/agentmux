@@ -21,7 +21,7 @@ if bash "$SCRIPT" "$TMP/a.tar.gz" lin-r2 "$TMP/pins.sh" >/dev/null 2>&1; then ok
 
 printf 'another runtime\n' > "$TMP/b.tar.gz"
 out="$(bash "$SCRIPT" "$TMP/b.tar.gz" lin-r2 "$TMP/pins.sh" 2>&1)"; code=$?
-if [ "$code" -eq 1 ] && printf '%s' "$out" | grep -q "the pin says $GOOD"; then ok "another archive of the pinned tag fails and names both hashes"; else bad "another archive fails" "code=$code out=$out"; fi
+if [ "$code" -eq 1 ] && grep -q "the pin says $GOOD" <<< "$out"; then ok "another archive of the pinned tag fails and names both hashes"; else bad "another archive fails" "code=$code out=$out"; fi
 
 if bash "$SCRIPT" "$TMP/b.tar.gz" lin-other "$TMP/pins.sh" >/dev/null 2>&1; then ok "a tag that is not pinned is not checked"; else bad "a tag that is not pinned is not checked"; fi
 

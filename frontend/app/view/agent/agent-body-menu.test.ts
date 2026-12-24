@@ -133,10 +133,10 @@ describe("agentBodyMenuItems", () => {
     });
 
     it("lists a Google Always only once it was given, and takes it back", () => {
-        expect(labels(moreOf(agentBodyMenuItems(host())))).not.toContain("Uses Google without asking");
+        expect(labels(moreOf(agentBodyMenuItems(host())))).not.toContain("Uses Google without asking, except to send mail");
         googleGranted = true;
-        expect(labels(moreOf(agentBodyMenuItems(host())))).toEqual(["Seat…", "Personal memory", "Starts agents without asking", "Uses Google without asking"]);
-        const entry = item(agentBodyMenuItems(host()), "Uses Google without asking");
+        expect(labels(moreOf(agentBodyMenuItems(host())))).toEqual(["Seat…", "Personal memory", "Starts agents without asking", "Uses Google without asking, except to send mail"]);
+        const entry = item(agentBodyMenuItems(host()), "Uses Google without asking, except to send mail");
         expect(entry).toMatchObject({ type: "checkbox", checked: true });
         entry.click!();
         expect(setGoogle).toHaveBeenCalledWith("uid-x", false);

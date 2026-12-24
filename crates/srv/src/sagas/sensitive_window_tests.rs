@@ -46,6 +46,7 @@ async fn settled(id: &str) -> SensitiveView {
 
 #[tokio::test]
 async fn the_operation_runs_when_the_window_runs_out() {
+    let _turn = TEST_RUNNER_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let state = test_state();
     let ran = Arc::new(AtomicUsize::new(0));
     register_runner("tower_pair", counting_runner(&ran, Ok(())));
@@ -106,6 +107,7 @@ async fn an_op_with_prompt_answer_and_level_facts_carries_them_into_the_audit_ro
 
 #[tokio::test]
 async fn an_op_with_no_prompt_answer_or_level_facts_carries_none_of_the_three() {
+    let _turn = TEST_RUNNER_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let state = test_state();
     register_runner("tower_pair", counting_runner(&Arc::new(AtomicUsize::new(0)), Ok(())));
     let id = approved("tower_pair", &[("device", "phone")]);
@@ -121,7 +123,7 @@ async fn approving_now_skips_the_wait() {
     let state = test_state();
     let ran = Arc::new(AtomicUsize::new(0));
     register_runner("desktop_control_grant", counting_runner(&ran, Ok(())));
-    let id = approved("desktop_control_grant", &[("scope", "screen")]);
+    let id = approved("desktop_control_grant", &[("agent", "a"), ("scope", "screen")]);
     open(&state, &id, Duration::from_secs(600)).unwrap();
     assert_eq!(approve_now(&id), "approved_now");
     assert_eq!(approve_now(&id), "too_late", "once is enough");
@@ -173,15 +175,15 @@ async fn a_failed_run_is_recorded_as_failed() {
 #[tokio::test]
 async fn an_operation_nothing_runs_yet_fails_instead_of_passing() {
     let _turn = TEST_RUNNER_TURN.lock().unwrap_or_else(|e| e.into_inner());
-    unregister_runner("sender_key_repin");
+    unregister_runner("tower_pair");
     let state = test_state();
     let reg = requests::registry();
-    let id = reg.request("u-asker", "asker", "sender_key_repin", &facts(&[("agent", &format!("a-{}", uuid::Uuid::new_v4().simple())), ("old_fingerprint", "aa"), ("new_fingerprint", "bb")]), "", now_ms()).unwrap().id;
+    let id = reg.request("u-asker", "asker", "tower_pair", &facts(&[("device", &format!("d-{}", uuid::Uuid::new_v4().simple()))]), "", now_ms()).unwrap().id;
     reg.approve(&id, "super", now_ms()).unwrap();
     open(&state, &id, Duration::from_millis(10)).unwrap();
     let done = settled(&id).await;
     assert_eq!(done.status, "failed");
-    assert!(done.error.unwrap().contains("nothing runs sender_key_repin"));
+    assert!(done.error.unwrap().contains("nothing runs tower_pair"));
 }
 
 #[tokio::test]
@@ -192,7 +194,7 @@ async fn only_an_approved_request_gets_a_countdown_and_the_clock_never_restarts(
     assert!(open(&state, &asked, Duration::from_secs(1)).unwrap_err().contains("has not been approved"));
     assert!(open(&state, "missing", Duration::from_secs(1)).unwrap_err().contains("no request"));
 
-    let id = approved("desktop_control_grant", &[("scope", "window")]);
+    let id = approved("desktop_control_grant", &[("agent", "a"), ("scope", "window")]);
     let first = open(&state, &id, Duration::from_secs(600)).unwrap();
     let again = open(&state, &id, Duration::from_secs(1)).unwrap();
     assert_eq!(first.deadline_ms, again.deadline_ms);
@@ -299,9 +301,9 @@ mod decide {
     #[tokio::test]
     async fn the_proven_window_vetoes_and_approves_now() {
         let mut h = harness(RpcContext::operator_for_tests());
-        // No runner is registered for this operation by any test, so what runs
-        // is not what is checked here: only that the decision is taken and settles.
-        let make = || approved("sender_key_repin", &[("agent", "a"), ("old_fingerprint", "aa"), ("new_fingerprint", "bb")]);
+        // What runs is not what is checked here (another test may or may not have
+        // registered a runner): only that the decision is taken and settles.
+        let make = || approved("tower_pair", &[("device", "a")]);
         let id = make();
         open(&h.state, &id, Duration::from_secs(600)).unwrap();
         assert_eq!(h.decide(&id, "veto").await.unwrap()["outcome"], "vetoed");

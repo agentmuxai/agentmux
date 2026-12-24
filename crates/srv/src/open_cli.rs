@@ -93,6 +93,7 @@ pub(crate) async fn exit_if_requested() {
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
         Some(SrvCommand::Sessions { port, key_file, .. }) => ("sessions", port, key_file, false, None),
         Some(SrvCommand::Shutdown { port, key_file }) => ("shutdown", port, key_file, false, None),
+        Some(SrvCommand::Restart { port, key_file }) => ("restart", port, key_file, false, None),
         _ => return,
     };
     let code = match prepare(cli.wavedata.as_deref(), port, key_file, origin) {
@@ -100,6 +101,7 @@ pub(crate) async fn exit_if_requested() {
             Ok(server) if name == "logout" => logout(&server).await,
             Ok(server) if name == "sessions" => sessions(&server, end_session.as_deref()).await,
             Ok(server) if name == "shutdown" => shutdown(&server).await,
+            Ok(server) if name == "restart" => restart(&server).await,
             Ok(server) => run(&server, &target.origin, print, &mut Stdio).await,
             Err(e) => {
                 eprintln!("agentmux-srv {name}: {e}");
@@ -189,6 +191,21 @@ async fn shutdown(server: &HttpServer) -> i32 {
         }
         Err(e) => {
             eprintln!("agentmux-srv shutdown: {e}");
+            3
+        }
+    }
+}
+
+/// Ask the server to start a restart outside its panes (`restart`): 0 it did, 3 it could not.
+async fn restart(server: &HttpServer) -> i32 {
+    match server.post("/auth/restart", serde_json::json!({})).await {
+        Ok(v) if v["restarting"].as_bool() == Some(true) => 0,
+        Ok(_) => {
+            eprintln!("agentmux-srv restart: the server could not start the restart");
+            3
+        }
+        Err(e) => {
+            eprintln!("agentmux-srv restart: {e}");
             3
         }
     }

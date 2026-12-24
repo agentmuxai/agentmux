@@ -8,7 +8,9 @@
  * AgentPresentationView; the hooks are called in the order they were there.
  */
 
-import { isAuthFailure } from "@/app/store/agent-pane-state/types";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { isAuthFailure, isStopping, workingFromPhase } from "@/app/store/agent-pane-state/types";
+import { signInStateOf, type SignInState } from "@/app/store/agent-sign-in";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { createMemo, onMount } from "solid-js";
 import type { AgentViewModel } from "./agent-model";
@@ -45,12 +47,17 @@ export function useTurnAndLaunch(p: {
         log,
     });
 
-    // AskUserQuestion queue and answers (hooks/useAgentQuestions.ts). `sendMessage` is a thunk: the follow-up
-    // fallback runs later, from the async catch.
-    const { pendingQuestions, handleAnswer, handleCancel } = useAgentQuestions({
+    // AskUserQuestion queue and answers (hooks/useAgentQuestions.ts). `sendNote` is a thunk: the follow-up
+    // fallback runs later, from the async catch. It sends with the `system` mark: AgentMux's words, not typed ones.
+    const { pendingQuestions, handleAnswer, handleCancel, mayAutoAnswer } = useAgentQuestions({
         blockId: model.blockId,
         getDocument,
-        sendMessage: (message: string) => late.commands.sendWithState(message),
+        sendNote: (note: string) => late.commands.sendWithState(note, [], true),
+        turnLive: () => workingFromPhase(paneModel.state.turnPhase) && !isStopping(paneModel.state.turnPhase),
+        turnStopped: () => {
+            const phase = paneModel.state.turnPhase;
+            return isStopping(phase) || (phase.kind === "Done" && phase.outcome === "stopped");
+        },
         log,
     });
 
@@ -88,12 +95,20 @@ export function useTurnAndLaunch(p: {
     // the working row, its Cancel, the progress bar and the composer strip also key on launchPhase().
     const showingLaunchActivity = () => status.isLoading() || status.launchPhase() != null;
 
-    // The composer strip's logged-in/out tag. `authStatus()` is durable, but a mid-turn 401 shows first as an
-    // auth failure row, and that overrides the tag at once.
-    const loginStatus = createMemo((): "authenticated" | "unauthenticated" | "unknown" => {
-        if (isAuthFailure(paneModel.state.failure)) return "unauthenticated";
-        return status.authStatus();
-    });
+    // The pane's logged-in/out answer, read by the strip's tag, the account actions and the unavailable panel,
+    // and the same rule the header pill uses (store/agent-sign-in.ts): a mid-turn 401 shows first as an auth
+    // failure row, srv's stored failure and runtime state say it for a pane that reloaded, and `authStatus()` is
+    // what the launch flow found otherwise.
+    const loginStatus = createMemo((): SignInState =>
+        signInStateOf({
+            live: workingFromPhase(paneModel.state.turnPhase),
+            liveAuthFailure: isAuthFailure(paneModel.state.failure),
+            meta: block()?.meta,
+            runtimeState: sharedAgentRuntime().rowOfBlock(model.blockId)?.state,
+            launch: status.authStatus(),
+            now: Date.now(),
+        })
+    );
 
     onMount(() => {
         const provName = provider()?.displayName ?? providerKey();
@@ -103,5 +118,5 @@ export function useTurnAndLaunch(p: {
         if (!isRemotePane(model.blockId)) status.startLaunchFlow();
     });
 
-    return { pendingDecisions, handleDecide, pendingQuestions, handleAnswer, handleCancel, turnConfirmation, status, showingLaunchActivity, loginStatus };
+    return { pendingDecisions, handleDecide, pendingQuestions, handleAnswer, handleCancel, mayAutoAnswer, turnConfirmation, status, showingLaunchActivity, loginStatus };
 }

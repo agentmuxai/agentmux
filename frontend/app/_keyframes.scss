@@ -54,6 +54,13 @@
     100% { opacity: 1; }
 }
 
+// A state glyph (the vendored art's outcome marks) arriving as part of a
+// change: in once, small to full, then still. Never loops.
+@keyframes am-art-in {
+    from { opacity: 0.2; transform: scale(0.7); }
+    to   { opacity: 1; transform: scale(1); }
+}
+
 // A bar crossing its track, left to right, for a status with no real
 // percentage: the compaction bar and a working pane tab's progress line.
 // The bar is about a third of the track wide, so -100% to 300% of its own

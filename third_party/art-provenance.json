@@ -1,0 +1,54 @@
+{
+    "retrieved": "2026-12-21",
+    "sources": [
+        {
+            "id": "hwn-design",
+            "name": "HwN Design",
+            "author": "hina-kura49",
+            "sourceUrl": "https://github.com/hina-kura49/hwn-design",
+            "upstreamCommit": "e15675c22ff885562bae83cb975eea20428ed9c7",
+            "licence": "CC BY 4.0",
+            "licenceFile": "third_party/hwn-design/LICENSE",
+            "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+            "originalsDir": "third_party/hwn-design/originals",
+            "paletteFile": "third_party/hwn-design/palette.json (upstream tokens/palette.json, verbatim)",
+            "transform": "scripts/gen-art-assets.mjs maps each palette colour by tone family to AgentMux theme roles (surface, ink, accent, muted, warning, success) as CSS var()/color-mix() fills and gradient stops; geometry unchanged.",
+            "outputDir": "frontend/app/view/art/hwn",
+            "pieces": [
+                "security/bug.svg",
+                "security/certificate.svg",
+                "devices/drone.svg",
+                "tools/laptop.svg",
+                "devices/robot-arm.svg",
+                "security/scan.svg",
+                "infra/server.svg",
+                "security/shield-lock.svg"
+            ]
+        },
+        {
+            "id": "useanimations",
+            "name": "useAnimations",
+            "author": "useAnimations",
+            "sourceUrl": "https://useanimations.com/",
+            "upstreamCommit": null,
+            "retrievedNote": "Static SVGs downloaded 2026-12-21; the site publishes no versioned archive.",
+            "licence": "MIT",
+            "licenceFile": "third_party/useanimations/LICENSE",
+            "licenceUrl": "https://useanimations.com/licencing-and-terms",
+            "originalsDir": "third_party/useanimations/originals",
+            "transform": "scripts/gen-art-assets.mjs normalises black strokes and fills (rgb(0,0,0), #000000) to currentColor and drops the root svg element's inline sizing style, so stylesheets own the rendered size; geometry unchanged.",
+            "outputDir": "frontend/app/view/art/use-animations",
+            "pieces": [
+                "check.svg (https://useanimations.com/icons/check/check.svg)",
+                "error.svg (https://useanimations.com/icons/error/error.svg)",
+                "eye.svg (https://useanimations.com/icons/visibility/eye.svg)",
+                "eye-off.svg (https://useanimations.com/icons/visibility/eye-off.svg)",
+                "git-merge.svg (https://useanimations.com/icons/git-merge/git-merge.svg)",
+                "git-pull-request.svg (https://useanimations.com/icons/git-pull-request/git-pull-request.svg)",
+                "lock.svg (https://useanimations.com/icons/lock/lock.svg)",
+                "users.svg (https://useanimations.com/icons/users/users.svg)"
+            ]
+        }
+    ],
+    "creditLine": "Illustrations adapted from hwn-design by hina-kura49, CC BY 4.0; icons adapted from useAnimations, MIT. Changes: recolored for AgentMux themes."
+}
