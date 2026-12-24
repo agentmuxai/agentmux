@@ -442,9 +442,23 @@ async fn peer_that_takes_it() -> String {
     addr
 }
 
+/// Let this test machine send to a peer that announces no install id, as its stub peers don't: a forward is otherwise
+/// refused as not paired. The directory keeps the store alive.
+fn may_send_to_test_peers(state: &AppState) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let wan = std::sync::Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    wan.instance_ensure("narko").unwrap();
+    state.mstore.set_wan_identity(wan.clone());
+    let public = ed25519_dalek::SigningKey::from_bytes(&[70u8; 32]).verifying_key().to_bytes();
+    let older = agentmux_common::jekt_sign::wan_instance_id(&public);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &older, "starpower", agentmux_common::time::now_secs()).unwrap();
+    dir
+}
+
 #[tokio::test]
 async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() {
     let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
     let handler = crate::backend::reactive::get_global_handler();
     listed("Pheldtold", "backsoon");
     state.lan_discovery.seed_peers_for_test(vec![polled_just_now("backsoon", &nothing_there())]);
