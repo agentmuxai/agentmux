@@ -1102,9 +1102,10 @@ pub fn start(
         tracing::warn!(dir = %dir.display(), error = %e, "can't create the widgets folder; widget packages off");
         return;
     }
-    WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
+    let service = WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
     let packages = refresh(&config_watcher, &event_bus, &broker);
     tracing::info!(dir = %dir.display(), count = packages.len(), "widget packages scanned");
+    service.ask_again_for_waiting(); // a UI reads the requests when it starts (`widgets.requests`)
 
     let mut events = pool.events();
     let _sub = pool.subscribe_dir_recursive(&dir);

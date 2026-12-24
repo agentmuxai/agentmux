@@ -557,6 +557,30 @@ fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
     assert!(svc.waiting("acme.test").is_none());
 }
 
+/// The prompt is kept in memory: after a restart the list shows the installed version and nothing says one is waiting.
+#[test]
+fn an_update_still_waiting_is_asked_about_again_after_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.restart");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    offer();
+    let first = svc.rescan(&HashMap::new()).remove(0);
+    svc.approve("acme.restart", &first.hash, "").unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    let second = svc.waiting("acme.restart").unwrap().hash;
+    let asked = || super::super::requests::requests().list().into_iter().filter(|r| r.id == "acme.restart").collect::<Vec<_>>();
+
+    let after = service(tmp.path());
+    after.rescan(&HashMap::new());
+    assert!(asked().is_empty());
+    after.ask_again_for_waiting();
+
+    let asked = asked();
+    assert_eq!(asked.iter().map(|r| (r.hash.as_str(), r.block_id.as_str())).collect::<Vec<_>>(), [(second.as_str(), "")]);
+}
+
 #[test]
 fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
     let tmp = tempfile::tempdir().unwrap();
