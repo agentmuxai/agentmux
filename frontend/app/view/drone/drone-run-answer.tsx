@@ -3,9 +3,10 @@
 //
 // The answer to a run that waits because AgentMux stopped while one of its steps was running: run that step again, skip
 // it with what it is taken to have said, or cancel the run. A panel in the run's own row; srv takes the answer only from
-// the person's window (`resolvedronerun`).
+// the person's window (`resolvedronerun`). A run with several such steps asks about them one at a time, so the panel names
+// the one it asks about, and the answer carries it.
 
-import { createSignal, Match, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, on, Show, Switch, type JSX } from "solid-js";
 
 import { Button, Field, TextArea } from "@/app/element/ui";
 import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
@@ -15,34 +16,56 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 
 type Asked = "" | "run_again" | "skip" | "cancel";
 
-export function DroneRunAnswer(props: { runId: string; onAnswered: () => void }): JSX.Element {
+/** The step the question is about, read from the reason the run gives (srv: `scheduler/attention.rs`); "" until known. */
+function askedStep(reason: string | undefined): string {
+    return /^block (.+) was running when the run stopped/.exec(reason ?? "")?.[1] ?? "";
+}
+
+export function DroneRunAnswer(props: { runId: string; reason: string | undefined; onAnswered: () => void }): JSX.Element {
+    const step = createMemo(() => askedStep(props.reason));
     const [asked, setAsked] = createSignal<Asked>("");
     const [said, setSaid] = createSignal("");
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal("");
+    // A choice or a typed result belongs to the step it was made for.
+    createEffect(
+        on(
+            step,
+            () => {
+                setAsked("");
+                setSaid("");
+            },
+            { defer: true }
+        )
+    );
     const answer = async (action: Exclude<Asked, "">, output?: string) => {
         setBusy(true);
         setError("");
         try {
-            await RpcApi.ResolveDroneRunCommand(TabRpcClient, { run_id: props.runId, action, ...(output !== undefined ? { output } : {}) });
+            await RpcApi.ResolveDroneRunCommand(TabRpcClient, { run_id: props.runId, action, block_id: step(), ...(output !== undefined ? { output } : {}) });
             setAsked("");
             props.onAnswered();
         } catch (e) {
             setAsked("");
             setError(t("drone.answer.refused", { reason: e instanceof Error ? e.message : String(e) }));
+            // The question may have moved on: read the run again.
+            props.onAnswered();
         } finally {
             setBusy(false);
         }
     };
     return (
         <div class="drone-run-answer" role="group" aria-label={t("drone.answer.label")}>
+            <Show when={step()}>
+                <p class="drone-run-answer-step">{t("drone.answer.step", { step: step() })}</p>
+            </Show>
             <Switch
                 fallback={
                     <div class="drone-run-answer-choices">
-                        <Button density="compact" onClick={() => setAsked("run_again")}>
+                        <Button density="compact" onClick={() => setAsked("run_again")} disabled={!step()}>
                             {t("drone.answer.runAgain")}
                         </Button>
-                        <Button density="compact" onClick={() => setAsked("skip")}>
+                        <Button density="compact" onClick={() => setAsked("skip")} disabled={!step()}>
                             {t("drone.answer.skip")}
                         </Button>
                         <Button density="compact" onClick={() => setAsked("cancel")}>

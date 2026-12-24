@@ -42,7 +42,16 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-const run = (status: string) => ({ id: "0123456789abcdef", drone_id: "drone-1", status, started_at: 1, ended_at: null, block_states: {}, output: "", error: "" });
+const run = (status: string) => ({
+    id: "0123456789abcdef",
+    drone_id: "drone-1",
+    status,
+    started_at: 1,
+    ended_at: null,
+    block_states: {},
+    output: "",
+    error: status === "needs_attention" ? "block send was running when the run stopped and it has effects" : "",
+});
 
 /** The canvas of an open drone whose last read of its runs found `status`. */
 async function openWith(status: string) {

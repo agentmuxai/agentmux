@@ -5,6 +5,7 @@
 // or cancels the run.
 
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const resolve = vi.fn((_req: unknown) => Promise.resolve({ run_id: "r1", action: "" }));
@@ -22,11 +23,14 @@ afterEach(() => {
     resolve.mockResolvedValue({ run_id: "r1", action: "" });
 });
 
+const stopped = (step: string) => `block ${step} was running when the run stopped and it has effects, so it may already have done its work`;
+
 function mount() {
     const answered = vi.fn();
-    const view = render(() => <DroneRunAnswer runId="r1" onAnswered={answered} />);
+    const [reason, setReason] = createSignal(stopped("send"));
+    const view = render(() => <DroneRunAnswer runId="r1" reason={reason()} onAnswered={answered} />);
     const button = (name: string) => [...view.container.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!;
-    return { ...view, answered, press: (name: string) => fireEvent.click(button(name)), button };
+    return { ...view, answered, setReason, press: (name: string) => fireEvent.click(button(name)), button };
 }
 
 describe("answering a run that waits", () => {
@@ -37,7 +41,7 @@ describe("answering a run that waits", () => {
         expect(panel.textContent).toContain("repeats that");
         expect(resolve).not.toHaveBeenCalled();
         a.press("Run again");
-        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "run_again" }));
+        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "run_again", block_id: "send" }));
         await waitFor(() => expect(a.answered).toHaveBeenCalled());
     });
 
@@ -47,7 +51,7 @@ describe("answering a run that waits", () => {
         const box = a.container.querySelector("textarea")!;
         fireEvent.input(box, { target: { value: "the file was already sent" } });
         a.press("Skip and carry on");
-        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "skip", output: "the file was already sent" }));
+        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "skip", block_id: "send", output: "the file was already sent" }));
     });
 
     it("cancels the run only once confirmed", async () => {
@@ -59,7 +63,7 @@ describe("answering a run that waits", () => {
         a.press("Cancel the run");
         const panel = a.container.querySelector(".ui-confirm-panel")!;
         fireEvent.click([...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel the run")!);
-        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "cancel" }));
+        await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "cancel", block_id: "send" }));
     });
 
     it("says why an answer was refused and keeps the choices", async () => {
@@ -69,6 +73,25 @@ describe("answering a run that waits", () => {
         a.press("Run again");
         await waitFor(() => expect(a.container.querySelector("[role=alert]")?.textContent).toContain("run r1 is not waiting for an answer"));
         expect(a.button("Skip the step")).toBeTruthy();
-        expect(a.answered).not.toHaveBeenCalled();
+        // The run is read again, so a question that moved on is shown.
+        expect(a.answered).toHaveBeenCalled();
+    });
+
+    it("drops a choice made for one step when the run asks about another", () => {
+        const a = mount();
+        expect(a.container.textContent).toContain("Waiting on step send");
+        a.press("Run the step again");
+        a.setReason(stopped("post"));
+        expect(a.container.querySelector(".ui-confirm-panel")).toBeNull();
+        expect(a.container.textContent).toContain("Waiting on step post");
+        expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it("offers no answer for a step until it knows which one is waiting", () => {
+        const a = mount();
+        a.setReason("");
+        expect((a.button("Run the step again") as HTMLButtonElement).disabled).toBe(true);
+        expect((a.button("Skip the step") as HTMLButtonElement).disabled).toBe(true);
+        expect((a.button("Cancel the run") as HTMLButtonElement).disabled).toBe(false);
     });
 });

@@ -1478,7 +1478,7 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                                             </span>
                                         </div>
                                         <Show when={r().status === "needs_attention"}>
-                                            <DroneRunAnswer runId={id} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
+                                            <DroneRunAnswer runId={id} reason={r().error} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
                                         </Show>
                                     </>
                                 );

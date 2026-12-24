@@ -250,7 +250,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
             </div>
             <RunFields row={row()} />
             <Show keyed when={answerable(row())}>
-                {(runId) => <DroneRunAnswer runId={runId} onAnswered={() => void props.runs.refresh()} />}
+                {(runId) => <DroneRunAnswer runId={runId} reason={props.runs.steps()?.error} onAnswered={() => void props.runs.refresh()} />}
             </Show>
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">

@@ -6135,6 +6135,7 @@
     "drone.trigger.kindExpect": "expect",
     "drone.once.key": "key",
     "drone.answer.label": "Answer this run",
+    "drone.answer.step": "Waiting on step {{step}}",
     "drone.answer.runAgain": "Run the step again",
     "drone.answer.runAgainTitle": "Run the step again?",
     "drone.answer.runAgainBody": "It may have done part of its work before AgentMux stopped, and running it again repeats that.",
