@@ -329,5 +329,40 @@ grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed w
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
 wait "$H16" 2>/dev/null
 
+# 17. A call that came through shim.cmd (cmd.exe, PowerShell) reaches the tool with its arguments as
+#     typed: Git Bash would rewrite the ones that look like Unix paths when it starts a Windows
+#     program, so each one with a "/" goes on its exclusion list. A call made in Git Bash does not.
+SHIM17="$TMP/shim17"; mkdir -p "$SHIM17/bin" "$SHIM17/real"
+cp "$HERE/shim" "$SHIM17/bin/docker"; chmod +x "$SHIM17/bin/docker"
+printf '#!/bin/sh\necho "excl=${MSYS2_ARG_CONV_EXCL:-} from=${AGENTMUX_SHIM_FROM_CMD:-}" >>"$SHIMLOG"\n' >"$SHIM17/real/docker"
+chmod +x "$SHIM17/real/docker"
+export SHIMLOG="$TMP/shim17.log"
+docker17() { # <env assignments...> -- <args...>  -> the line the tool wrote
+  local vars=()
+  while [ "$1" != "--" ]; do vars+=("$1"); shift; done; shift
+  : >"$SHIMLOG"
+  env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD ${vars[@]+"${vars[@]}"} \
+    PATH="$SHIM17/bin:$SHIM17/real:$PATH" bash "$SHIM17/bin/docker" "$@" >/dev/null 2>&1
+  cat "$SHIMLOG"
+}
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w /work alpine '--format={{.A}}|{{.B}}' --volume=/a:/b 'x/y;z')
+[ "$got" = "excl=/work;--volume=/a:/b;x/y from=" ] && ok || bad "arguments from shim.cmd were not kept as typed: [$got]"
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 MSYS2_ARG_CONV_EXCL=/keep -- run -w /work)
+[ "$got" = "excl=/keep;/work from=" ] && ok || bad "a list the person set was not kept: [$got]"
+got=$(docker17 -- run -w /work)
+[ "$got" = "excl= from=" ] && ok || bad "a call made in Git Bash was changed: [$got]"
+
+# On Windows, the whole way: a batch file calls docker.cmd, and the stand-in prints what it got.
+if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  E2E="$TMP/e2e17"; mkdir -p "$E2E/bin" "$E2E/real"
+  cp "$HERE/shim" "$E2E/bin/docker"; chmod +x "$E2E/bin/docker"; cp "$HERE/shim.cmd" "$E2E/bin/docker.cmd"
+  echo 'console.log(process.argv.slice(2).join(" "))' >"$E2E/real/argv.js"
+  printf '@node "%%~dp0argv.js" %%*\r\n' >"$E2E/real/docker.cmd"
+  printf '@call "%%~dp0bin\\docker.cmd" run -w /work --volume=/a:/b alpine\r\n@echo marker=%%AGENTMUX_SHIM_FROM_CMD%%.\r\n' >"$E2E/call.cmd"
+  got=$(cd "$E2E" && PATH="$E2E/bin:$E2E/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD cmd //c '.\call.cmd' 2>&1 | tr -d '\r')
+  [ "$got" = "run -w /work --volume=/a:/b alpine
+marker=." ] && ok || bad "through docker.cmd the tool got: [$got]"
+fi
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

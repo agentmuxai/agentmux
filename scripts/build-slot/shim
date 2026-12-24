@@ -230,6 +230,23 @@ case "$PATH" in
 esac
 export PATH
 
+# A call from cmd.exe or PowerShell (shim.cmd says so) means its arguments as typed. Git Bash
+# would rewrite the ones that look like Unix paths when it starts a Windows program (`-w /work`
+# became a folder under Git's own install), so each argument with a "/" is excluded from that. By
+# argument, not with MSYS_NO_PATHCONV: what the tool starts (a build's own bash scripts) keeps the
+# rewriting it relies on. A call made in Git Bash is left as it was.
+if [ -n "${AGENTMUX_SHIM_FROM_CMD:-}" ]; then
+  unset AGENTMUX_SHIM_FROM_CMD
+  as_typed="${MSYS2_ARG_CONV_EXCL:-}"
+  for arg in "$@"; do
+    entry="${arg%%;*}"   # ";" separates the list's entries, and an entry matches a prefix
+    case "$entry" in
+      */*) as_typed="${as_typed:+$as_typed;}$entry" ;;
+    esac
+  done
+  [ -n "$as_typed" ] && export MSYS2_ARG_CONV_EXCL="$as_typed"
+fi
+
 slot="${AGENTMUX_BUILD_SLOT_SCRIPT:-$HOME/.agentmux/shared/locks/build-slot.sh}"
 if [ "$heavy" = 1 ] && [ -z "${AGENTMUX_BUILD_SLOT_OFF:-}" ] && [ -f "$slot" ]; then
   # An old script ignores BUILD_SLOT_LANE and runs everything on the heavy lane: safe mixed channels.
