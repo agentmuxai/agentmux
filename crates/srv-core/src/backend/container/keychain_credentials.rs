@@ -25,6 +25,8 @@ use zeroize::Zeroizing;
 
 use super::{ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE};
 
+pub(crate) mod remove;
+
 /// Folder under the AgentMux root that holds one staging folder per container.
 pub(crate) const STAGING_ROOT: &str = "container-credentials";
 const META_FILE: &str = "meta.json";

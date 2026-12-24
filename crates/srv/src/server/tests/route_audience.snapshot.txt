@@ -159,6 +159,7 @@
 /api/v1/agent/keep-running	everyone	open
 /api/v1/agent/memory/diff	everyone	open
 /api/v1/agent/memory/history	everyone	open
+/api/v1/agent/memory/history/search	everyone	open
 /api/v1/agent/memory/list	everyone	open
 /api/v1/agent/memory/read	everyone	open
 /api/v1/agent/memory/revert	everyone	open

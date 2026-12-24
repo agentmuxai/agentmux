@@ -1322,6 +1322,32 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # A release can be held between signing and publishing, so the signed files can be tried on real machines first. While the
+      # branch release-hold/<tag> exists, this job stops here, before anything is published, and the jobs after it are skipped.
+      # Delete the branch and use "Re-run failed jobs": that publishes the files of this run. The branch is read when the step
+      # runs, so a re-run sees it gone. If it can't be read, the release stays held.
+      - name: Stop while this release is held
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          hold="release-hold/${TAG}"
+          for try in 1 2 3; do
+            if refs="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/${hold}" --jq '.[].ref')"; then
+              break
+            fi
+            if [ "$try" = 3 ]; then
+              echo "::error::could not read whether ${TAG} is held, so nothing is published; use \"Re-run failed jobs\""
+              exit 1
+            fi
+            sleep 20
+          done
+          if grep -qxF "refs/heads/${hold}" <<< "$refs"; then
+            echo "::error::${TAG} is held: nothing is published while the branch ${hold} exists. Delete it and use \"Re-run failed jobs\"."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}

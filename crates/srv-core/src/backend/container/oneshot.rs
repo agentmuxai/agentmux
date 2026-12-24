@@ -6,7 +6,8 @@
 //!
 //! It is not an agent's container. It has no network, no host mounts besides the folders it is given
 //! (read-only unless one is marked writable), a read-only root, no capabilities, no privilege gain, a
-//! non-root user, and limits on memory, processes and CPU. The
+//! non-root user (with a folder on Linux, one that can write it: see `mounted_user`), and limits on memory,
+//! processes and CPU. The
 //! command is an argv run directly (the image's entrypoint is replaced), never through a shell. The
 //! container is removed when the command ends, and when the caller gives up (a timeout, a stop).
 
@@ -102,6 +103,31 @@ pub fn oneshot_config(spec: &OneShot) -> Config<String> {
     }
 }
 
+/// The user a step with folders runs as, because [`USER`] can't write what the person can, nor read what is private
+/// to them. `own`: this server's user and group. `None` keeps [`USER`]: off Linux, where the runtime maps ownership
+/// itself; for a server run as root; and with remapped users, where no id inside the container is the person.
+fn mounted_user(linux: bool, own: (u32, u32), root_is_the_person: bool, remapped: bool) -> Option<String> {
+    if !linux {
+        None
+    } else if root_is_the_person {
+        // Rootless Docker and Podman, and Docker Desktop: the container's root is the person, here with no capability.
+        Some("0:0".to_string())
+    } else if remapped || own.0 == 0 {
+        None
+    } else {
+        Some(format!("{}:{}", own.0, own.1))
+    }
+}
+
+/// [`oneshot_config`], run as `mounted` when the step is given a folder.
+fn config_as(spec: &OneShot, mounted: Option<String>) -> Config<String> {
+    let mut config = oneshot_config(spec);
+    if let Some(user) = mounted.filter(|_| !spec.mounts.is_empty()) {
+        config.user = Some(user);
+    }
+    config
+}
+
 fn mount_of(m: &OneShotMount) -> Mount {
     Mount { target: Some(m.target.clone()), source: Some(m.source.clone()), typ: Some(MountTypeEnum::BIND), read_only: Some(m.read_only), ..Default::default() }
 }
@@ -139,17 +165,42 @@ async fn remove(docker: &Docker, name: &str) {
 }
 
 impl ContainerManager {
+    /// [`mounted_user`] for this machine and the runtime that will run the step.
+    async fn mounted_user(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            // A runtime that can't say how it maps users keeps the unprivileged one.
+            let info = self.inner.docker.info().await.ok()?;
+            let has = |option: &str| info.security_options.iter().flatten().any(|o| o.contains(option));
+            let root_is_the_person = has("name=rootless") || info.operating_system.as_deref() == Some("Docker Desktop");
+            // Safety: both only read this process's ids.
+            let own = unsafe { (libc::geteuid(), libc::getegid()) };
+            mounted_user(true, own, root_is_the_person, has("name=userns"))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            mounted_user(false, (0, 0), false, false)
+        }
+    }
+
     /// Run `spec` once and give what it said. The container is removed whatever happens, including
     /// when this future is dropped. A command that exits non-zero is an outcome, not an error.
     pub async fn run_oneshot(&self, spec: &OneShot) -> Result<OneShotOutcome, String> {
+        self.run_oneshot_keeping(spec, OUTPUT_CAP).await
+    }
+
+    /// [`run_oneshot`](Self::run_oneshot), keeping up to `keep` bytes of stdout and of stderr, for a caller that
+    /// works on the output before it cuts it.
+    pub async fn run_oneshot_keeping(&self, spec: &OneShot, keep: usize) -> Result<OneShotOutcome, String> {
         let docker = &self.inner.docker;
         let mut spec = spec.clone();
         if !self.has_image_locally(&spec.image).await {
             spec.image = self.pull_with_fallback(&spec.image, &|_| {}).await.map_err(|e| e.to_string())?;
         }
         let name = format!("agentmux-drone-run-{}", uuid::Uuid::new_v4().simple());
+        let mounted = if spec.mounts.is_empty() { None } else { self.mounted_user().await };
         docker
-            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), oneshot_config(&spec))
+            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), config_as(&spec, mounted))
             .await
             .map_err(|e| format!("couldn't create the container: {e}"))?;
         let remove = Remove { docker: docker.clone(), name: name.clone(), done: false };
@@ -164,7 +215,7 @@ impl ContainerManager {
             .map_err(|e| format!("couldn't attach to the container: {e}"))?;
         let started = Instant::now();
         docker.start_container(&name, None::<StartContainerOptions<String>>).await.map_err(|e| format!("couldn't start the container: {e}"))?;
-        let (ended, logs) = tokio::join!(wait(docker, &name), read_output(attached.output));
+        let (ended, logs) = tokio::join!(wait(docker, &name), read_output(attached.output, keep));
         let duration_ms = started.elapsed().as_millis() as u64;
         remove.now().await;
         let exit_code = ended?;
@@ -185,8 +236,8 @@ pub(super) async fn wait(docker: &Docker, name: &str) -> Result<i64, String> {
     }
 }
 
-/// What the container wrote to stdout and stderr, each cut at [`OUTPUT_CAP`]; reads until it ends.
-async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin) -> Result<(String, String, bool), String> {
+/// What the container wrote to stdout and stderr, each cut at `keep` bytes; reads until it ends.
+async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin, keep: usize) -> Result<(String, String, bool), String> {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut truncated = false;
     while let Some(line) = logs.next().await {
@@ -195,7 +246,7 @@ async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput
             LogOutput::StdErr { message } => (&mut err, message),
             _ => continue,
         };
-        let room = OUTPUT_CAP.saturating_sub(into.len());
+        let room = keep.saturating_sub(into.len());
         truncated |= bytes.len() > room;
         into.extend_from_slice(&bytes[..bytes.len().min(room)]);
     }
@@ -231,6 +282,25 @@ mod tests {
     }
 
     #[test]
+    fn a_step_given_a_folder_runs_as_someone_who_can_write_it() {
+        assert_eq!(mounted_user(true, (1000, 1001), false, false).as_deref(), Some("1000:1001"), "the person's own ids");
+        assert_eq!(mounted_user(true, (1000, 1001), true, false).as_deref(), Some("0:0"), "rootless: the container's root is the person");
+        assert_eq!(mounted_user(true, (0, 0), false, false), None, "a server run as root keeps the unprivileged user");
+        assert_eq!(mounted_user(true, (1000, 1001), false, true), None, "remapped users: no id inside is the person");
+        assert_eq!(mounted_user(false, (501, 20), false, false), None, "off Linux the runtime maps ownership");
+    }
+
+    #[test]
+    fn only_a_step_with_a_folder_changes_its_user() {
+        let mut one = spec(&["true"]);
+        assert_eq!(config_as(&one, Some("1000:1000".into())).user.as_deref(), Some(USER));
+        one.mounts = vec![OneShotMount { source: "/work/a".into(), target: "/out".into(), read_only: false }];
+        let config = config_as(&one, Some("1000:1000".into()));
+        assert_eq!(config.user.as_deref(), Some("1000:1000"));
+        assert_eq!(config.host_config.unwrap().cap_drop, Some(vec!["ALL".to_string()]), "the other locks stay");
+    }
+
+    #[test]
     fn the_program_is_run_as_given_and_nothing_else_is() {
         let c = oneshot_config(&spec(&["echo", "hi", "there"]));
         assert_eq!(c.entrypoint, Some(vec!["echo".to_string()]), "the image's own entrypoint is replaced");
@@ -258,6 +328,17 @@ mod tests {
     #[test]
     fn it_is_labelled_so_a_leftover_can_be_found() {
         assert_eq!(oneshot_config(&spec(&["true"])).labels.unwrap().get(LABEL).map(String::as_str), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn each_stream_is_kept_up_to_the_bytes_asked_for() {
+        let said = vec![
+            Ok(LogOutput::StdOut { message: "abcdef".into() }),
+            Ok(LogOutput::StdErr { message: "xy".into() }),
+            Ok(LogOutput::StdOut { message: "ghi".into() }),
+        ];
+        let got = read_output(futures_util::stream::iter(said), 8).await.unwrap();
+        assert_eq!(got, ("abcdefgh".to_string(), "xy".to_string(), true));
     }
 
     /// Needs a container runtime and an image: `cargo test ... -- --ignored one_shot`.

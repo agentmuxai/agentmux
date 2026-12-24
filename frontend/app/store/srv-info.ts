@@ -11,6 +11,7 @@
 
 import { createSignal } from "solid-js";
 import type { SrvInfo } from "@/types/rpc/SrvInfo";
+import { getPlatform } from "@/util/platformutil";
 
 const [srvInfo, setSrvInfo] = createSignal<SrvInfo | null>(null);
 const [srvSilent, setSrvSilent] = createSignal(false);
@@ -75,11 +76,32 @@ export function noteSrvConnectionLost(): void {
  */
 function noteSrvInfoMissing(): void {
     setSrvInfo(null);
+    setSrvPlatformSaid(null);
     setSrvSilent(true);
 }
 
 /** What srv last reported, or null before the first connect. */
 export { srvInfo };
+
+/** What srv said its system is, kept apart from `srvInfo` so that a reconnect to the same server changes nothing here. */
+const [srvPlatformSaid, setSrvPlatformSaid] = createSignal<NodeJS.Platform | null>(null);
+
+function knownPlatform(name: string | undefined): NodeJS.Platform | null {
+    return name === "win32" || name === "darwin" || name === "linux" ? name : null;
+}
+
+/**
+ * The system srv runs on, for whatever runs there: commands, installers, a CLI's sandbox. In a browser it can differ from
+ * the page's own (`getPlatform`), which is right for keys and for the browser itself. The page's own until srv has said.
+ */
+export function srvPlatform(): NodeJS.Platform {
+    return srvPlatformSaid() ?? getPlatform();
+}
+
+/** Whether what srv runs, runs on Windows (`srvPlatform`). */
+export function srvOnWindows(): boolean {
+    return srvPlatform() === "win32";
+}
 
 /** This UI's own version, stamped at build time. */
 export const UI_VERSION: string = __AGENTMUX_VERSION__;
@@ -106,6 +128,7 @@ export function noteSrvInfoMessage(
 export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
     if (typeof data?.version !== "string" || data.version === "") return false;
     setSrvSilent(false);
+    setSrvPlatformSaid(knownPlatform(data.platform));
     setSrvInfo({
         version: data.version,
         platform: data.platform ?? "",

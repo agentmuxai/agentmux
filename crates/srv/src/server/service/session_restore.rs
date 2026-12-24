@@ -85,7 +85,7 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
                 continue;
             };
             idx_by_block_id.insert(block_id.clone(), blocks.len());
-            blocks.push(json!({ "meta": block.meta }));
+            blocks.push(json!({ "meta": crate::backend::storage::private_meta::saved(&block.meta) }));
         }
         if blocks.is_empty() {
             continue;
@@ -120,6 +120,28 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
     }
     let mut snapshot = json!({ "tabs": tabs, "active_tab_index": active_tab_index });
     // The workspace's name comes back with it (an older record has none).
+    if !workspace.name.trim().is_empty() {
+        snapshot["name"] = json!(workspace.name);
+    }
+    Some(snapshot)
+}
+
+/// [`snapshot_workspace`]'s shape for a workspace with no pane at all: its tabs, each holding none. `None` when it has
+/// no tab, or a tab lists a pane (one that can't be read is not one that was closed).
+pub(crate) fn snapshot_empty_workspace(store: &Store, workspace_id: &str) -> Option<Value> {
+    let workspace = store.get::<Workspace>(workspace_id).ok().flatten()?;
+    let mut tabs = Vec::new();
+    for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
+        let tab = store.get::<Tab>(tab_id).ok().flatten()?;
+        if !tab.blockids.is_empty() {
+            return None;
+        }
+        tabs.push(json!({ "name": tab.name, "blocks": [] }));
+    }
+    if tabs.is_empty() {
+        return None;
+    }
+    let mut snapshot = json!({ "tabs": tabs });
     if !workspace.name.trim().is_empty() {
         snapshot["name"] = json!(workspace.name);
     }
@@ -483,7 +505,7 @@ pub(crate) async fn replay_tabs(
             all_events.extend(blk_events);
         }
 
-        if new_block_ids.is_empty() {
+        if new_block_ids.is_empty() && !tab.blocks.is_empty() {
             replayed.push(None);
             continue;
         }
@@ -1068,9 +1090,8 @@ mod tests {
     /// The failure path `handle_save_session_snapshot` actually exists to
     /// report (reagentx P1): `current_workspace_id` finds a genuinely live
     /// window+workspace, but `snapshot_workspace` still can't build anything
-    /// from it — every tab it walked was skipped (here: a tab with zero
-    /// blocks, `snapshot_workspace`'s own `if blocks.is_empty() { continue }`
-    /// followed by `if tabs.is_empty() { return None }`). Unlike the two
+    /// from it — every tab it walked was skipped (here: a tab that lists
+    /// blocks which can't be read, so it isn't an empty window either). Unlike the two
     /// tests above, this is NOT "nothing exists" — a real workspace is
     /// sitting right there — so this is exactly the "something existed but
     /// couldn't be captured" case the retry logic is meant to act on, and it
@@ -1081,11 +1102,10 @@ mod tests {
         let ws_id = bootstrapped_workspace(&state);
         let workspace = state.mstore.get::<Workspace>(&ws_id).unwrap().unwrap();
         for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
-            let mut tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
-            for block_id in tab.blockids.drain(..) {
-                let _ = state.mstore.delete::<Block>(&block_id);
+            let tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
+            for block_id in &tab.blockids {
+                let _ = state.mstore.delete::<Block>(block_id);
             }
-            state.mstore.update(&mut tab).unwrap();
         }
 
         let ret = handle_save_session_snapshot(&state, &shutdown_call()).await;

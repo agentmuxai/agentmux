@@ -435,6 +435,27 @@ describe("BrowserViewModel nav-state loading wiring", () => {
         expect(ctxSetMeta).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com/" }));
     });
 
+    it("saves a fast-moving address once at first, then only its latest, and on close", () => {
+        vi.useFakeTimers();
+        const { vm, navStateHandler } = makeVMWithNavStateHandler();
+        const saved = () => ctxSetMeta.mock.calls.map(([patch]) => patch.url);
+        const moveTo = (step: number) => navStateHandler({ block_id: "test-block-id", url: `https://example.com/?at=${step}`, url_only: true });
+        for (let step = 1; step <= 50; step++) moveTo(step);
+        expect(vm.urlAtom()).toBe("https://example.com/?at=50");
+        expect(saved()).toEqual(["https://example.com/?at=1"]);
+        vi.advanceTimersByTime(1000);
+        expect(saved()).toEqual(["https://example.com/?at=1", "https://example.com/?at=50"]);
+        // The same address again is not saved again; a newer one still held is saved when the pane closes.
+        vi.advanceTimersByTime(1000);
+        moveTo(50);
+        expect(saved()).toHaveLength(2);
+        moveTo(51);
+        moveTo(52);
+        vm.dispose();
+        expect(saved().slice(2)).toEqual(["https://example.com/?at=51", "https://example.com/?at=52"]);
+        vi.useRealTimers();
+    });
+
     it("a nav-state event for a different block_id is ignored", () => {
         const { vm, navStateHandler } = makeVMWithNavStateHandler();
         expect(vm.loadingAtom()).toBe(true);
@@ -603,6 +624,24 @@ describe("BrowserViewModel attention banner", () => {
         vi.mocked(invokeCommand).mockRejectedValueOnce("srv refused the answer: no such request");
         await expect(vm.resolveAttention("approve")).rejects.toBe("srv refused the answer: no such request");
         expect(ctxSetMeta).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when the request the person answered is no longer the one shown", async () => {
+        const { invokeCommand } = await import("@/app/platform/ipc");
+        const { createSignal } = await import("solid-js");
+        const notice = { id: "n-2", kind: "notice" as const, url: "https://x.example/", why: "Stopped." };
+        const [shown, setShown] = createSignal<Record<string, unknown>>({ "browser:attention": request });
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => shown() });
+        expect(vm.attentionAtom()?.id).toBe("req-1");
+        // A notice takes the banner's place between the click and the send.
+        setShown({ "browser:attention": notice });
+        vi.clearAllMocks();
+        await vm.resolveAttention("approve", undefined, "req-1");
+        await vm.resolveAttention("back", undefined, "req-1");
+        expect(invokeCommand).not.toHaveBeenCalled();
+        // The request that is shown is still answered when it is the one asked about.
+        await vm.resolveAttention("cancel", undefined, "n-2");
+        expect(invokeCommand).toHaveBeenCalledWith("browser_attention_resolve", { block_id: "test-block-id", id: "n-2", decision: "cancel" });
     });
 
     it("does nothing without a pending request", async () => {
@@ -800,5 +839,31 @@ describe("BrowserViewModel Save link as / Save image as (SPEC_BROWSER_PANE_DOWNL
         const items = makeVM().getBodyContextMenuItems({ x: 1, y: 2, linkUrl: "https://example.com/", imageUrl: "https://example.com/p.png" });
         expect(itemNamed(items, "Save link as…").icon).toBe("download");
         expect(itemNamed(items, "Save image as…").icon).toBe("download");
+    });
+});
+
+// A load's time is kept per site so the next wake can say how long it will take; an Incognito tab leaves no trace of
+// the sites it visited, so its loads are not kept.
+describe("BrowserViewModel load times", () => {
+    const KEY = "agentmux:browser-load-history";
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.removeItem(KEY);
+    });
+
+    it("keeps a Personal tab's load time for its site", async () => {
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => ({ url: "https://kept.example/a" }) });
+        await vm.recordLoadMs(800);
+        expect(localStorage.getItem(KEY)).toContain("https://kept.example");
+    });
+
+    it("keeps nothing of the sites an Incognito tab loads, after a load or a wake", async () => {
+        const vm = new BrowserViewModel({
+            ...fakeCtx(),
+            meta: () => ({ url: "https://secret.example/a", "browser:identity": "incognito:0123456789abcdef" }),
+        });
+        await vm.recordLoadMs(800);
+        await vm.endSleep(900);
+        expect(localStorage.getItem(KEY) ?? "").not.toContain("secret.example");
     });
 });

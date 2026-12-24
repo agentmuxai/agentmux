@@ -439,6 +439,26 @@ impl Store {
         reg.handover_of(id).map_err(|e| StoreError::Other(format!("the shared definition record of agent {id} could not be read: {e}")))
     }
 
+    /// What the record of a DELETED agent `id` says of its hand-over mark: deleting an agent keeps its shared record, with its mark,
+    /// in `retired/`. `Absent` when there is no shared store or no kept record. `Err`: the kept record could not be read.
+    pub fn agent_retired_mark_get(&self, id: &str) -> Result<crate::registry::RetiredMark, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(crate::registry::RetiredMark::Absent) };
+        reg.retired_mark_of(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be read: {e}")))
+    }
+
+    /// Bring deleted agent `id`'s kept shared record back as the active one, so the agent is listed again and survives a restart
+    /// (a write skips an id whose record is kept in `retired/`). No shared store or no kept record is not an error.
+    pub fn agent_retired_restore(&self, id: &str) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(()) };
+        reg.unretire(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be brought back: {e}")))
+    }
+
+    /// Put `id`'s shared record back where a deletion keeps it: undoes [`Self::agent_retired_restore`] when the restore failed later.
+    pub fn agent_retired_keep_again(&self, id: &str) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(()) };
+        reg.retire(id).map_err(|e| StoreError::Other(format!("the definition record of agent {id} could not be kept again: {e}")))
+    }
+
     /// Set (`Some`) or clear (`None`) agent `id`'s hand-over mark on its shared definition record, the only place it is
     /// kept. An agent with no shared record can't be handed over, and that is an error.
     pub fn agent_handover_set(&self, id: &str, mark: Option<&crate::registry::Handover>) -> Result<(), StoreError> {

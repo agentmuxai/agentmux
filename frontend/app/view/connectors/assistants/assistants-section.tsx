@@ -11,12 +11,14 @@ import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, Select, StatusDot, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import {
     ageOf,
+    answersLine,
     scopesOfferedTo,
     briefStatus,
     clockOf,
@@ -128,6 +130,17 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
     );
 }
 
+/** Has this computer answer for the assistant, where another one does now. */
+function AnswerHere(props: { row: AssistantRow; m: AssistantsModel; busy: boolean }): JSX.Element {
+    return (
+        <Show when={props.row.answers !== "here" && props.row.answers !== ""}>
+            <Button density="compact" disabled={props.busy} onClick={() => props.m.answerHere(props.row.id)}>
+                {t("connectors.assistants.answerHere")}
+            </Button>
+        </Show>
+    );
+}
+
 /** Who receives the assistant's messages: a line, or a choice when there is more than one to name. */
 function Leader(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     // The recorded leader may have lost the leader seat since. It still receives the messages, so it is listed, marked.
@@ -179,6 +192,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
+            <Show when={props.row.answers !== ""}>
+                <p class="assistants-note" data-answers={props.row.answers}>{answersLine(props.row)}</p>
+            </Show>
             <Leader row={props.row} m={props.m} />
             <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
             <Show when={props.row.status === "paused" && props.row.paused_for === "abuse"}>
@@ -212,6 +228,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                         {t("connectors.assistants.resume")}
                     </Button>
                 </Show>
+                <AnswerHere row={props.row} m={props.m} busy={busy()} />
                 <Button density="compact" tone="danger" disabled={busy() || ending()} onClick={() => setEnding(true)}>
                     {t("connectors.assistants.revoke")}
                 </Button>
@@ -241,7 +258,29 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     );
 }
 
+/** A workspace that gets its account from AgentMux Cloud has no sign-in to read or change the person's assistants with. */
+function DesktopOnly(): JSX.Element {
+    return (
+        <div class="identity-view accounts-manager">
+            <div class="identity-body accounts-manager-body">
+                <section class="ui-card-section ui-density-compact connectors-section assistants" aria-label={t("connectors.assistants.title")}>
+                    <SectionHeader title={t("connectors.assistants.title")} />
+                    <EmptyState title={t("connectors.assistants.desktopOnly.title")}>{t("connectors.assistants.desktopOnly.body")}</EmptyState>
+                </section>
+            </div>
+        </div>
+    );
+}
+
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
+    return (
+        <Show when={accountSignInOffered()} fallback={<DesktopOnly />}>
+            <AssistantsList visible={props.visible} />
+        </Show>
+    );
+}
+
+function AssistantsList(props: { visible: () => boolean }): JSX.Element {
     // The ids the list had when the connect card opened: one that is not among them is the assistant that just signed in.
     // A connection this card just minted is added here, and the card stays up while its token is on screen.
     const [connecting, setConnecting] = createSignal<string[] | null>(null);

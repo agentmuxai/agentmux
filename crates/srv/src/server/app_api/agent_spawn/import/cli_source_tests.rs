@@ -24,11 +24,11 @@ fn agent_in(state: &AppState, id: &str, name: &str, source: AgentCliSource) -> A
 }
 
 /// The archive `Agents export` and `Agents move` write for `def`, signed by [`SEED`]: its path and its manifest's hash.
-fn archive_of(state: &AppState, def: &AgentDefinition, dir: &Path) -> (PathBuf, String) {
+pub(super) fn archive_of(state: &AppState, def: &AgentDefinition, dir: &Path) -> (PathBuf, String) {
     let path = dir.join(format!("{}.abf", def.id));
     let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
     let inputs = Inputs { mstore: &state.mstore, id_store: &state.id_store, transcripts: None };
-    let opts = Options { memory: false, history: false, scrub_shape: true, app_version: "0.0.0".into(), instance_id: "source".into(), host_hint: "source-host".into() };
+    let opts = Options { memory: false, history: false, scrub_shape: true, hand_over_to: None, app_version: "0.0.0".into(), instance_id: "source".into(), host_hint: "source-host".into() };
     let signing = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let sign = |bytes: &[u8]| Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()));
     let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);
@@ -55,7 +55,7 @@ async fn an_imported_agent_keeps_the_computers_own_copy_on_omarchy_and_nowhere_e
     assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
     assert!(!told_once_it_is_not_omarchy(&plan.warnings), "{:?}", plan.warnings);
     let uid = plan.uid.clone();
-    let (_, plan, extra) = apply(&omarchy, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+    let (_, plan, extra) = apply(&omarchy, &path, &loaded, plan, "Lead").map_err(|e| e.message).unwrap();
     assert_eq!(omarchy.mstore.agent_cli_source_get(&uid), AgentCliSource::System);
     assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "system");
 
@@ -64,7 +64,7 @@ async fn an_imported_agent_keeps_the_computers_own_copy_on_omarchy_and_nowhere_e
     let plan = make_plan_on(&elsewhere, &loaded, Mode::Copy, Some("Arrived elsewhere"), &Where::native(), false).map_err(|e| e.message).unwrap();
     assert!(told_once_it_is_not_omarchy(&plan.warnings), "{:?}", plan.warnings);
     let uid = plan.uid.clone();
-    let (_, plan, extra) = apply(&elsewhere, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+    let (_, plan, extra) = apply(&elsewhere, &path, &loaded, plan, "Lead").map_err(|e| e.message).unwrap();
     assert_eq!(elsewhere.mstore.agent_cli_source_get(&uid), AgentCliSource::Managed, "the label is true: it runs AgentMux's own copy");
     assert!(!extra.warnings.iter().any(|w| w.contains("not Omarchy")), "said once, in the plan: {:?}", extra.warnings);
     let answer = report(&loaded, &plan, false, Some(extra));
@@ -84,7 +84,7 @@ async fn an_agent_on_agentmuxs_own_copy_arrives_on_it_everywhere_without_a_word_
         let plan = make_plan_on(&dest, &loaded, Mode::Copy, None, &Where::native(), omarchy).map_err(|e| e.message).unwrap();
         assert!(!plan.warnings.iter().any(|w| w.contains("Omarchy") || w.contains("cli_source")), "{:?}", plan.warnings);
         let uid = plan.uid.clone();
-        apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+        apply(&dest, &path, &loaded, plan, "Lead").map_err(|e| e.message).unwrap();
         assert_eq!(dest.mstore.agent_cli_source_get(&uid), AgentCliSource::Managed);
     }
 }
@@ -125,7 +125,7 @@ async fn an_agent_arriving_on_agentmuxs_own_copy_clears_a_row_left_for_its_id_an
     let dest = test_state();
     dest.mstore.agent_cli_source_set("agent-returning", AgentCliSource::System).unwrap();
     let plan = make_plan_on(&dest, &loaded, Mode::Move, None, &Where::native(), true).map_err(|e| e.message).unwrap();
-    let (_, plan, extra) = apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+    let (_, plan, extra) = apply(&dest, &path, &loaded, plan, "Lead").map_err(|e| e.message).unwrap();
     assert_eq!(dest.mstore.agent_cli_source_get("agent-returning"), AgentCliSource::Managed, "it does not inherit the old row");
     assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
 }
@@ -145,7 +145,7 @@ async fn an_agent_that_runs_in_a_container_here_never_runs_the_computers_own_cop
     assert_eq!(plan.warnings.iter().filter(|w| w.contains("container") && w.contains("AgentMux's own copy")).count(), 1, "{:?}", plan.warnings);
     let uid = plan.uid.clone();
     if plan.blockers.is_empty() {
-        let (_, plan, extra) = apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+        let (_, plan, extra) = apply(&dest, &path, &loaded, plan, "Lead").map_err(|e| e.message).unwrap();
         assert_eq!(dest.mstore.agent_cli_source_get(&uid), AgentCliSource::Managed);
         assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
     }

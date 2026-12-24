@@ -497,7 +497,7 @@
         },
         {
           "choices": [],
-          "description": "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.",
+          "description": "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.",
           "fixed": false,
           "name": "retry",
           "required": false,

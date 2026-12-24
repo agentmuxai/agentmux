@@ -147,6 +147,7 @@ pub fn valid_sid(sid: &str) -> bool {
 }
 
 /// One session's files under a project folder: `<sid>.jsonl` and the `<sid>/` folder beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFiles {
     pub sid: String,
     pub jsonl: PathBuf,
@@ -158,6 +159,22 @@ impl SessionFiles {
     pub fn at(project_dir: &Path, sid: &str) -> Option<Self> {
         valid_sid(sid).then(|| Self { sid: sid.to_string(), jsonl: project_dir.join(format!("{sid}.jsonl")), folder: project_dir.join(sid) })
     }
+
+    /// A session that is one file under any name (a Codex rollout, `sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`)
+    /// and has no folder beside it. `None` when `sid` is not a plain id.
+    pub fn lone_file(sid: &str, file: PathBuf) -> Option<Self> {
+        valid_sid(sid).then(|| Self { sid: sid.to_string(), jsonl: file, folder: PathBuf::new() })
+    }
+}
+
+/// How a session file is proved before it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proof {
+    /// Its records are matched against the store's, and what the store lacks is imported line by line (Claude's format).
+    Records,
+    /// Its bytes are imported whole into the agent's own zone, read back equal (size and SHA-256), and only then removed.
+    /// For a harness whose records the store does not match: nothing of the file is lost, whatever it holds.
+    Whole,
 }
 
 /// A regular file of a session: where it is and its name inside the session (`/`-separated).
@@ -175,6 +192,9 @@ fn members(files: &SessionFiles) -> Result<Vec<Member>, String> {
         Ok(_) => return Err("the session file is not a regular file".to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("the session file: {e}")),
+    }
+    if files.folder.as_os_str().is_empty() {
+        return Ok(out);
     }
     match std::fs::symlink_metadata(&files.folder) {
         Ok(m) if m.is_dir() => walk(&files.folder, "", &mut out)?,
@@ -397,9 +417,22 @@ pub fn end_session(
     before_remove: &mut dyn FnMut() -> Result<Box<dyn Hold>, String>,
     erase: &mut dyn FnMut(&Path, u64),
 ) -> Result<Outcome, String> {
+    end_session_as(files, Proof::Records, read, zone, before_remove, erase)
+}
+
+/// [`end_session`] with the proof the session's harness has: [`Proof::Whole`] reads no zone to match against, and imports
+/// every file whole.
+pub fn end_session_as(
+    files: &SessionFiles,
+    proof: Proof,
+    read: &[&dyn Zone],
+    zone: &dyn Zone,
+    before_remove: &mut dyn FnMut() -> Result<Box<dyn Hold>, String>,
+    erase: &mut dyn FnMut(&Path, u64),
+) -> Result<Outcome, String> {
     require_open_matching(&withhold::health().mode)?;
     let members = members(files)?;
-    let index = index_store(read, &files.sid)?;
+    let index = if proof == Proof::Records { index_store(read, &files.sid)? } else { StoreIndex::new() };
     let _learned = learn(files, &members, &index)?; // held to the end: the import writes what it masks
     // What each file is before the proof reads it: removal checks it is still that.
     let mut raw = Vec::new();
@@ -408,7 +441,7 @@ pub fn end_session(
     }
     let mut proofs = Vec::new();
     for m in &members {
-        proofs.push(if is_lines_file(m) { prove_lines(m, &index)? } else { whole_proof(m)? });
+        proofs.push(if proof == Proof::Records && is_lines_file(m) { prove_lines(m, &index)? } else { whole_proof(m)? });
     }
     import(files, zone, &proofs)?;
     verify(files, zone, &proofs)?;
@@ -575,7 +608,9 @@ fn remove_proved(files: &SessionFiles, proved: &[(PathBuf, Sum)], held: &dyn Hol
         held.still_held()?;
         erase_file(path, *digest, erase)?;
     }
-    remove_dirs(&files.folder);
+    if !files.folder.as_os_str().is_empty() {
+        remove_dirs(&files.folder);
+    }
     Ok(proved.len())
 }
 

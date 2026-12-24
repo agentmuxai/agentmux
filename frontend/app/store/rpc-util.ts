@@ -43,7 +43,7 @@ function initWshrpc(tabId: string): WSControl {
     // Only the CEF app window has a host auth key; a web-host page has none and
     // must not be named as a window (srv reports a stalled window only to the host).
     const authOpts = authKey ? { authKey, ticket: windowSocketTicket, windowLabel: currentWindowLabel() } : undefined;
-    initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
+    initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts, { inBrowser: !authKey });
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
     addWSReconnectHandler(noteSrvConnectionOpened);
     addWSCloseHandler(noteSrvConnectionLost);

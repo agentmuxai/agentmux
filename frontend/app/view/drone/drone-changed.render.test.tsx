@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 
-const rpc = vi.hoisted(() => ({ state: vi.fn(), get: vi.fn() }));
+const rpc = vi.hoisted(() => ({ state: vi.fn(), get: vi.fn(), upsert: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ListDronesCommand: () => Promise.resolve([]),
@@ -19,6 +19,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         JobsTemplatesListCommand: () => Promise.resolve({ templates: [] }),
         GetDroneStateCommand: () => rpc.state(),
         GetDroneCommand: () => rpc.get(),
+        UpsertDroneCommand: (_client: unknown, sent: unknown) => rpc.upsert(sent),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -103,5 +104,70 @@ describe("the notice that someone else saved the open drone", () => {
         fireEvent.click(button(container, "Use theirs")!);
         await waitFor(() => expect(model.draftAtom().name).toBe("Theirs"));
         expect(container.querySelector('[data-testid="drone-changed"]')).toBeNull();
+    });
+
+    it("keeps an open trigger form that was typed in, and asks", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        fireEvent.click(button(container, "Add trigger")!);
+        const name = () => container.querySelector<HTMLInputElement>(".drone-when-editor input");
+        fireEvent.input(name()!, { target: { value: "Mondays" } });
+        revision = "r2";
+        current = drone("Theirs");
+        handlers.get("drones:changed")!();
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-changed"]')?.textContent).toContain("while you were editing"));
+        expect(name()?.value).toBe("Mondays");
+        expect(model.draftAtom().name).toBe("Mine");
+    });
+
+    it("reloads over a trigger form nothing was typed in, as before", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        fireEvent.click(button(container, "Add trigger")!);
+        revision = "r2";
+        current = drone("Theirs");
+        handlers.get("drones:changed")!();
+        await waitFor(() => expect(model.draftAtom().name).toBe("Theirs"));
+        expect(container.querySelector(".drone-when-editor")).toBeNull();
+    });
+
+    it("shows the choice when srv refuses a save over a newer version, and Keep mine saves over it", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        model.setName("Mine, renamed");
+        // Saved by an agent with no event reaching this pane.
+        revision = "r2";
+        current = { ...drone("Theirs"), updated_at: 2 };
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-changed: saved since it was read"));
+        expect(await model.save()).toBeNull();
+        await waitFor(() => expect(button(container, "Keep mine")).toBeTruthy());
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        rpc.upsert.mockImplementationOnce(async (sent: DroneDefinition) => sent);
+        fireEvent.click(button(container, "Keep mine")!);
+        await model.save();
+        expect(rpc.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine, renamed", updated_at: 2 }));
+    });
+
+    it("saves again, unasked, when only the save time moved", async () => {
+        current = { ...drone("Mine"), updated_at: 2 };
+        model.setName("Mine, renamed");
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-changed: saved since it was read"));
+        rpc.upsert.mockImplementationOnce(async (sent: DroneDefinition) => sent);
+        expect(await model.save()).toBe("d1");
+        expect(rpc.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 2 }));
+    });
+
+    it("says a deleted drone was deleted, and saves it as a new one only when asked", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-deleted: it is not there any more"));
+        await model.run();
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-changed"]')?.textContent).toContain("deleted"));
+        expect(rpc.upsert).toHaveBeenCalledOnce();
+        // A copy: what is sent is the live draft, which the answer then changes.
+        let sent: DroneDefinition | undefined;
+        rpc.upsert.mockImplementationOnce(async (draft: DroneDefinition) => {
+            sent = JSON.parse(JSON.stringify(draft));
+            return { ...sent!, id: "d2", updated_at: 5 };
+        });
+        fireEvent.click(button(container, "Save as a new drone")!);
+        await waitFor(() => expect(model.draftAtom().id).toBe("d2"));
+        expect(sent).toMatchObject({ id: "", updated_at: 0, created_at: 0 });
     });
 });

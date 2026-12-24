@@ -10,6 +10,7 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { describeCron } from "@/app/view/warden-jobs/jobs-format";
 import { mkTemplate } from "@/app/view/warden-jobs/jobs-fixtures";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
@@ -55,6 +56,7 @@ function droneTemplate(id: string, name: string, over: Partial<JobTemplateInfo> 
             name,
             kind: "drone",
             params: { type: "object", properties: {}, required: [] },
+            trigger: { kind: "manual" },
         },
         ...over,
     };
@@ -63,6 +65,8 @@ function droneTemplate(id: string, name: string, over: Partial<JobTemplateInfo> 
 const approved = droneTemplate("agentmux.drone.one", "Check and file");
 const pending = droneTemplate("agentmux.drone.two", "Triage failures", { state: "needs_approval" });
 const aJob = mkTemplate({ id: "agentmux.job.one" });
+const scheduled = droneTemplate("agentmux.drone.three", "Morning report");
+scheduled.manifest!.trigger = { kind: "cron", cron: "0 6 * * 1", tz: "UTC" };
 
 let model: DroneViewModel | null = null;
 const names = (root: HTMLElement) =>
@@ -150,6 +154,31 @@ describe("New from a template", () => {
         });
         expect(open).toHaveBeenCalledWith("d-new");
         expect(refresh).toHaveBeenCalled();
+    });
+
+    it("says when one that starts by itself will run, before making it, and makes it only from there", async () => {
+        rpc.list.mockResolvedValue({ templates: [scheduled] });
+        vi.spyOn(model!, "openDrone").mockResolvedValue();
+        vi.spyOn(model!, "refreshList").mockResolvedValue();
+        const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
+        await waitFor(() => expect(button(container, "Use")).toBeTruthy());
+        fireEvent.click(button(container, "Use"));
+        await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
+        const when = container.querySelector('[data-testid="drone-templates-when"]')!;
+        expect(when.textContent).toContain(describeCron("0 6 * * 1", "UTC"));
+        expect(when.textContent).toContain("Making the drone turns this on.");
+        expect(rpc.makeDrone).not.toHaveBeenCalled();
+        fireEvent.click(button(container, "Make the drone"));
+        await waitFor(() => expect(rpc.makeDrone).toHaveBeenCalledWith({ id: scheduled.id, version: scheduled.manifest!.version, params: {} }));
+    });
+
+    it("says nothing about a schedule for one that is run by hand", async () => {
+        rpc.makeDrone.mockRejectedValue(new Error("template changed"));
+        const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
+        await waitFor(() => expect(button(container, "Use")).toBeTruthy());
+        fireEvent.click(button(container, "Use"));
+        await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
+        expect(container.querySelector('[data-testid="drone-templates-when"]')).toBeNull();
     });
 
     it("shows a refusal and stays open", async () => {

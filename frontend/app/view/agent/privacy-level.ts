@@ -39,6 +39,9 @@ export const PROVIDER_DEFAULTS: Readonly<Record<string, PrivacyLevel>> = {
 /** Harnesses with no vendor of their own: on a model route they take the route's level, unless the person set one. */
 const ROUTE_AGNOSTIC: readonly string[] = ["pi", "opencode", "hermes"];
 
+/** Whether `provider` is a harness that takes its route's level while the person has set none. */
+export const isRouteAgnostic = (provider: string): boolean => ROUTE_AGNOSTIC.includes(provider);
+
 /** The level a row shows: the stored one when it is one of the three names, else the default. */
 export function privacyShown(stored: unknown, fallback: PrivacyLevel): PrivacyLevel {
     const name = typeof stored === "string" ? stored.trim().toLowerCase() : "";

@@ -60,7 +60,7 @@ describe("the template options", () => {
         const view = render(() => <FactoryTemplateOptions templates={[template(), template({ id: "legacy-porting", name: "Legacy porting", preview: true })]} onPick={onPick} />);
         expect(view.container.textContent).toContain("Software factory");
         expect(view.container.textContent).toContain("Ideas to shipped releases.");
-        expect(view.container.textContent).toContain("Backlog → Building · 2 gates");
+        expect(view.container.textContent).toContain("Backlog → Building · 2 checkpoints");
         expect(view.container.textContent).toContain("Preview");
         view.container.querySelectorAll(".factory-template-option")[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(onPick).toHaveBeenCalledWith("legacy-porting");
@@ -109,5 +109,37 @@ describe("the ledger list", () => {
     it("renders nothing for a board with no factory record and no changes", () => {
         const view = render(() => <FactoryLedgerList data={ledger({ factory: null, changes: [] })} />);
         expect(view.container.textContent).toBe("");
+    });
+});
+
+describe("a template row's picture", () => {
+    const rows = (...ids: string[]) =>
+        render(() => <FactoryTemplateOptions templates={ids.map((id) => template({ id, name: id }))} onPick={() => undefined} />).container;
+    const BUILT_IN = ["software", "research", "docs", "support", "personal", "legacy-porting", "blank"];
+
+    it("gives every built-in template its own, decorative and without a tooltip", () => {
+        const container = rows(...BUILT_IN);
+        const art = [...container.querySelectorAll(".template-art")];
+        expect(art.map((a) => a.getAttribute("data-template-art"))).toEqual(BUILT_IN);
+        expect(art.every((a) => a.getAttribute("aria-hidden") === "true")).toBe(true);
+        expect(container.querySelector("title")).toBeNull();
+        const drawn = art.slice(0, -1).map((a) => a.querySelector("svg")?.innerHTML.replace(/art-[^"#)]*rx-/g, "rx-"));
+        expect(new Set(drawn).size).toBe(BUILT_IN.length - 1);
+        expect(art[art.length - 1].classList.contains("template-art--empty")).toBe(true);
+    });
+
+    it("points each gradient at its own picture", () => {
+        const container = rows("software", "research", "docs");
+        const ids = [...container.querySelectorAll("linearGradient")].map((g) => g.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const art of container.querySelectorAll(".template-art")) {
+            for (const ref of art.innerHTML.matchAll(/url\(#([^)]+)\)/g)) expect(art.querySelector(`[id="${ref[1]}"]`), ref[1]).not.toBeNull();
+        }
+    });
+
+    it("leaves a template it has no piece for with its words only", () => {
+        const container = rows("made-elsewhere", "constructor");
+        expect(container.querySelector(".template-art")).toBeNull();
+        expect(container.textContent).toContain("made-elsewhere");
     });
 });

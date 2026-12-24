@@ -144,7 +144,7 @@ fn save(s: &Setup, user: &str) -> String {
 }
 
 async fn signin(s: &Setup, entry: Option<&str>) -> (StatusCode, Value) {
-    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("sign in to the intranet for the test".into()), part: None };
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("sign in to the intranet for the test".into()), part: None, field: None };
     let resp = handle_signin(State(s.state.clone()), s.caller.clone().map(axum::Extension), Json(req)).await;
     let status = resp.status();
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -188,11 +188,24 @@ async fn a_first_sign_in_asks_the_person_and_the_agent_gets_no_value() {
     assert!(activity.contains("sign in to the intranet for the test"), "and so does the history: {activity}");
 }
 
+/// A form with several password fields: the field the agent names reaches the host, which types only into it.
+#[tokio::test]
+async fn a_named_field_is_passed_to_the_host() {
+    let s = setup(None).await;
+    save(&s, "alex@example.com");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let req: SigninRequest = serde_json::from_value(json!({ "auth": s.auth, "ref": "e7", "reason": "fill the current password to change it" })).unwrap();
+    let resp = handle_signin(State(s.state.clone()), s.caller.clone().map(axum::Extension), Json(req)).await;
+    ask.await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(typed(&s).expect("the host was asked to type it")["field"].as_str(), Some("e7"));
+}
+
 #[tokio::test]
 async fn a_sign_in_without_a_reason_is_refused_before_anyone_is_asked() {
     let s = setup(None).await;
     save(&s, "alex@example.com");
-    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: None, reason: None, part: None };
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: None, reason: None, part: None, field: None };
     let resp = handle_signin(State(s.state.clone()), None, Json(req)).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -718,7 +731,7 @@ fn save_with_code(s: &Setup, user: &str, tags: &[&str]) -> String {
 }
 
 async fn signin_code(s: &Setup, entry: Option<&str>) -> (StatusCode, Value) {
-    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("type the code for the intranet test".into()), part: Some("totp".into()) };
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("type the code for the intranet test".into()), part: Some("totp".into()), field: None };
     let resp = handle_signin(State(s.state.clone()), s.caller.clone().map(axum::Extension), Json(req)).await;
     let status = resp.status();
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
