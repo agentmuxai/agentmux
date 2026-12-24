@@ -252,8 +252,8 @@ async fn the_sweep_keeps_an_agent_that_waits_on_its_background_command() {
 }
 
 /// A dev server left running does not keep its agent for good.
-#[test]
-fn a_background_command_keeps_its_agent_only_so_long() {
+#[tokio::test]
+async fn a_background_command_keeps_its_agent_only_so_long() {
     let state = test_state();
     let now = agentmux_common::time::now_ms();
     let mut agent = live(true, AgentState::Idle, 0);

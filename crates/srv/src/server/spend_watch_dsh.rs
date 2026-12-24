@@ -229,7 +229,9 @@ mod tests {
         // The launch names the host's folder in every pane's environment; a container's logs are not in it.
         meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": "/home/x/.dsh" }));
         meta.insert("cmd:cwd".into(), serde_json::json!("/work/agent"));
-        let mut block = obj::Block { oid: "boxed-dsh".into(), meta, ..Default::default() };
+        // A real block id: the meta update that writes the stop card takes only a UUID.
+        let oid = uuid::Uuid::new_v4().to_string();
+        let mut block = obj::Block { oid: oid.clone(), meta, ..Default::default() };
         state.mstore.insert(&mut block).unwrap();
         assert_eq!(containers(&state), vec!["agentmux-dsh-boxed".to_string()]);
 
@@ -239,7 +241,7 @@ mod tests {
         refresh(&state, &def, now);
 
         assert_eq!(spend::today_on("dsh-boxed-day", dsh_spend::ROUTE, now).requests, 1);
-        let block = state.mstore.get::<obj::Block>("boxed-dsh").unwrap().unwrap();
+        let block = state.mstore.get::<obj::Block>(&oid).unwrap().unwrap();
         assert!(block.meta.get(STOPPED_META_KEY).is_some_and(|card| !card.is_null()), "{:?}", block.meta);
     }
 }
