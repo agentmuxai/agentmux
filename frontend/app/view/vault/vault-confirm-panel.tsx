@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// "Confirm it's you", asked inside the Reveal card where the system has no prompt of its own
+// "Confirm it's you", asked inside the Reveal card or the export panel where the system has no prompt of its own
 // (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §3.1): the login
 // password, which the system checks, or the Vault passphrase (choosing one the first time). The answer goes to
 // the host and nowhere else; the card keeps nothing of it once the panel closes.
@@ -11,7 +11,7 @@ import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 
 import { Button, ConfirmPanel, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/util/app-api";
-import type { ConfirmReply } from "./vault-store";
+import type { ConfirmAction, ConfirmReply } from "./vault-store";
 
 /** The shortest passphrase the host takes. */
 export const MIN_PASSPHRASE = 8;
@@ -45,10 +45,10 @@ function useSystemLine(on: boolean): [Accessor<string | null>, () => void] {
 export interface VaultConfirmPanelProps {
     /** The login password, checked by the system, or the Vault passphrase. */
     way: "password" | "passphrase";
-    /** What is about to be shown or copied, in the person's words: "Intranet (password)". */
+    /** What is about to be shown or copied, in the person's words: "Intranet (password)". Unused for the export. */
     what: string;
-    /** Showing it or copying it. */
-    use: "revealed" | "copied";
+    /** Showing it, copying it, or the unencrypted export. */
+    use: ConfirmAction;
     /** No passphrase exists yet: the panel is for choosing one. */
     setting: boolean;
     /** Seconds this way is paused for when the panel opens. */
@@ -64,8 +64,9 @@ export interface VaultConfirmPanelProps {
     onUnavailable?: () => void;
 }
 
-/** The line that says what is about to be shown or copied, and what to enter. */
-function askKey(use: "revealed" | "copied", password: boolean): string {
+/** The line that says what is about to be shown, copied or exported, and what to enter. */
+function askKey(use: ConfirmAction, password: boolean): string {
+    if (use === "exported") return password ? "vault.confirm.askExportPassword" : "vault.confirm.askExport";
     if (password) return use === "copied" ? "vault.confirm.askCopyPassword" : "vault.confirm.askShowPassword";
     return use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow";
 }
