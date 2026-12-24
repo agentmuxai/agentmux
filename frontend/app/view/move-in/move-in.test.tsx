@@ -704,7 +704,7 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect(sent?.keepAgents).toBe(false);
-        expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
+        expect(getByText(/Removed 1 agent and 0 folders/)).toBeTruthy();
         // The record was not kept, so the plan is gone: nothing of it is offered any more.
         expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
         expect(queryByText("1 agent made")).toBeNull();
@@ -1241,6 +1241,107 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("files changed since the pass read them: notes.md");
         // Nothing was applied, so the same action is still offered for the retry.
         expect(getByRole("button", { name: "Apply pass" })).toBeTruthy();
+    });
+
+    it("offers to undo an import when no agent was made", async () => {
+        const report = { planId: "1-2", imported: 2, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 };
+        const undone = { ok: true, planId: "1-2", ready: null, removed: [], workspaces: [], imported: 2, notes: [], undone: true };
+        let sent: { keepAgents?: boolean } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/ingest")
+                    ? { ok: true, planId: "1-2", report }
+                    : u.endsWith("/api/v1/move-in/undo")
+                      ? ((sent = JSON.parse(init?.body ?? "{}")), undone)
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, queryByTestId } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(queryByTestId("move-in-undo")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Undo this import" }));
+        await settle();
+        expect(queryByTestId("move-in-undo-confirm-keep")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent?.keepAgents).toBe(false);
+        expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
+    });
+
+    it("says the sessions are still there after an undo that kept the agents, and can remove them", async () => {
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [] };
+        const undone = { ok: true, planId: "1-2", ready: { ...READY, undoneMs: 9 }, removed: [], workspaces: [], imported: 0, importsKept: 3, notes: [], undone: true };
+        const sent: boolean[] = [];
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : u.endsWith("/api/v1/move-in/undo")
+                        ? (sent.push(JSON.parse(init?.body ?? "{}").keepAgents), undone)
+                        : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByTestId, getByText, queryByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent", "Undo this move-in", "Undo but keep the agents"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(/3 imported sessions stay\./)).toBeTruthy();
+        expect(queryByText(/and imported sessions\./)).toBeNull();
+        fireEvent.click(getByTestId("move-in-remove-kept"));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent).toEqual([true, false]);
+    });
+
+    it("says why an agent's tab was not opened", async () => {
+        const note = "Webby's tab could not be opened: the window closed";
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [], environmentNotes: [note] };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(note)).toBeTruthy();
     });
 
     it("registers as a native pane tab with its label and icon", () => {
