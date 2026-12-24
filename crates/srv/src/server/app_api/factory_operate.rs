@@ -23,7 +23,7 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::storage::work_board::{BoardTask, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
-use crate::backend::factory::hold::blocking;
+use crate::backend::factory::hold::{blocking, Move};
 pub(super) use crate::backend::factory::hold::waits_at;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_spend::{stage_of, AFTER_RELEASE};
@@ -286,10 +286,25 @@ fn count_in(store: &Store, board: &Board, stage: &str, now: i64) -> Result<i64, 
     Ok(tasks.iter().filter(|t| stage_id(board, stage_of(t)) == stage).count() as i64)
 }
 
-fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value) -> Result<(), String> {
+fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value, mv: Move) -> Result<(), String> {
     let marks = store.factory_gate_marks(Some(task.card.board_id.as_str()), None).map_err(store_err)?;
-    let Some(block) = blocking(task, &super::factory_gates::rules_of(graph), &marks) else { return Ok(()) };
+    let Some(block) = blocking(task, &super::factory_gates::rules_of(graph), &marks, mv) else { return Ok(()) };
     Err(format!("REFUSED: {}", block.says()))
+}
+
+/// The gates on the way to where `route` takes `task`, under the kind it will have there.
+fn refuse_route(store: &Store, task: &BoardTask, graph: &Value, route: &Route) -> Result<(), String> {
+    let mv = match route.to {
+        "review" => Move::HandIn,
+        "merged" => Move::Finish,
+        _ => Move::Start,
+    };
+    let mut moved = task.clone();
+    if let Some(kind) = route.kind {
+        super::factory_gates::refuse_unapproving(store, task, kind)?;
+        moved.item.kind = kind.to_string();
+    }
+    refuse_gate(store, &moved, graph, mv)
 }
 
 fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String> {
@@ -468,7 +483,6 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
         return Err("REFUSED: a released task has no next stage".into());
     }
     let seen = store.factory_evidence_rev(&task.item.id).map_err(store_err)?;
-    refuse_gate(store, &task, &graph)?;
     if from == "merged" {
         return Err("REFUSED: advance does not release a task".into());
     }
@@ -478,6 +492,7 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     if to.is_empty() {
         return Err(no_move(&task));
     }
+    refuse_route(store, &task, &graph, &route)?;
     refuse_held(store, &board, from)?;
     refuse_limit(store, &board, to, now)?;
     let mut answer = json!({"ok": true, "task": task.card.task_ref, "from": from, "to": to, "by": who.1});
@@ -681,7 +696,7 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
     }
     refuse_limit(store, &board, route.to, now)?;
     let graph = graph_of(&board);
-    refuse_gate(store, task, &graph)?;
+    refuse_route(store, task, &graph, &route)?;
     let agent = match choose(task, &board, &seat, cands) {
         Ok(c) => c,
         Err(Choose::Aimed) => return Err("REFUSED: the task is aimed at another agent".into()),

@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! A factory's gates as they hold a card: which gate, if any, keeps a card from leaving the stage it is in. Every way a
-//! card moves on asks here (`Factory advance`, accept, complete, submit and a merge). A board with no factory record
-//! holds nothing.
+//! A factory's gates as they hold a card: which gate, if any, keeps a move from happening. Every way a card moves on
+//! asks here (a claim or a start, `Factory advance`, submit, complete, accept, a merge, a move to another board), and
+//! is asked every gate on the way to where it lands, not only the one after the stage the card shows. A board with no
+//! factory record holds nothing.
 
 use std::collections::BTreeSet;
 
@@ -112,10 +113,62 @@ fn computed_blocks(task: &BoardTask, id: &str) -> bool {
     }
 }
 
-/// The first gate after the task's stage that has not passed.
-pub fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<GateBlock> {
-    let stage = stage_of(task);
-    rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
+/// A move a card makes, by where it lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    /// Claimed, or started on an agent.
+    Start,
+    /// Handed in to Review.
+    HandIn,
+    /// Finished: completed, accepted or closed by a merge.
+    Finish,
+    /// Taken to another board.
+    Leave,
+}
+
+/// Where a stage comes on a card's way; `needs` is a wait inside the work.
+fn place(stage: &str) -> usize {
+    match stage {
+        "backlog" => 0,
+        "research" => 1,
+        "specd" => 2,
+        "progress" | "needs" => 3,
+        "review" => 4,
+        "merged" => 5,
+        _ => 6,
+    }
+}
+
+fn is_research(task: &BoardTask) -> bool {
+    matches!(task.item.kind.trim().to_ascii_lowercase().as_str(), "spec" | "research")
+}
+
+fn lands(task: &BoardTask, mv: Move) -> usize {
+    match mv {
+        Move::Start if is_research(task) => place("research"),
+        Move::Start => place("progress"),
+        Move::HandIn => place("review"),
+        Move::Finish => place("merged"),
+        Move::Leave => place("released"),
+    }
+}
+
+/// The first gate on the way to where `mv` takes `task` that has not passed. A finished card leaves a board freely.
+pub fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark], mv: Move) -> Option<GateBlock> {
+    if mv == Move::Leave && matches!(task.item.state.as_str(), work_state::DONE | work_state::CANCELLED) {
+        return None;
+    }
+    let to = lands(task, mv);
+    rules.iter().filter(|r| place(&r.after) < to).find_map(|rule| {
+        if rule.needs_marks {
+            return one_gate(task, rule, marks);
+        }
+        // A computed gate reads the pull request as it is now, and holds what finishes the card: a hand-in is how a
+        // card gets to where its checks and its review happen. A spec is approved by accepting it from Review.
+        let ends = matches!(mv, Move::Finish | Move::Leave);
+        let held = if rule.id == "spec-approval" { ends && is_research(task) && task.item.state != work_state::REVIEW } else { ends && computed_blocks(task, &rule.id) };
+        held.then(|| GateBlock { id: rule.id.clone(), how: "waiting", who: who_marks(rule), by: rule.by.clone() })
+    })
 }
 
 /// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
@@ -136,26 +189,39 @@ fn one_gate(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> Option<Gat
     }
 }
 
-/// What keeps `task` from leaving its stage on a factory's board; nothing on any other board.
-pub fn holding(store: &Store, task: &BoardTask) -> Result<Option<GateBlock>, StoreError> {
+/// What keeps `task` from the move `mv` on a factory's board; nothing on any other board.
+pub fn holding(store: &Store, task: &BoardTask, mv: Move) -> Result<Option<GateBlock>, StoreError> {
     let Some(graph) = super::graph_for_board(store, &task.card.board_id) else { return Ok(None) };
     let marks = store.factory_gate_marks(Some(task.card.board_id.as_str()), None)?;
-    Ok(blocking(task, &rules_of(&graph), &marks))
+    Ok(blocking(task, &rules_of(&graph), &marks, mv))
 }
 
-/// [`holding`] for a task its holder is finishing, to Review (`to_review`) or to done. The holder is at the stage it
-/// works in although the task waits on a question, its lease ran out, or its pull request merged meanwhile. A hand-in
-/// that leaves the task in the review stage moves it past nothing.
+/// The waiting cards no agent may take now: what the claim that picks the next task leaves out.
+pub fn unstartable(store: &Store, now_ms: i64) -> Result<Vec<String>, StoreError> {
+    let mut held = Vec::new();
+    for record in store.factory_records_list()? {
+        let Some(graph) = super::graph_for_board(store, &record.board_id) else { continue };
+        let rules = rules_of(&graph);
+        let marks = store.factory_gate_marks(Some(record.board_id.as_str()), None)?;
+        // Only the unfinished: nothing finished since the end of time.
+        for t in store.work_board_list_in(Some(record.board_id.as_str()), i64::MAX, 100_000, now_ms)? {
+            if t.item.state == work_state::OPEN && blocking(&t, &rules, &marks, Move::Start).is_some() {
+                held.push(t.item.id);
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// [`holding`] for a task its holder is finishing, to Review (`to_review`) or to done. The holder is at work although
+/// the task waits on a question, its lease ran out, or its pull request merged meanwhile.
 pub fn holding_a_finish(store: &Store, task: &BoardTask, to_review: bool) -> Result<Option<GateBlock>, StoreError> {
     let mut worked = task.clone();
     worked.item.state = work_state::CLAIMED.to_string();
     if let Some(pr) = worked.card.pr.as_mut() {
         pr.merged_at = None;
     }
-    if to_review && stage_of(&worked) == "review" {
-        return Ok(None);
-    }
-    holding(store, &worked)
+    holding(store, &worked, if to_review { Move::HandIn } else { Move::Finish })
 }
 
 #[cfg(test)]

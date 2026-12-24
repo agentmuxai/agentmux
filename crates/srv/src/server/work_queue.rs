@@ -658,7 +658,8 @@ async fn claim_named(
         _ => named.to_string(),
     };
     let id = super::work_tasks::resolve_id(state, &named);
-    if let Some(why) = unclaimable_board(state, &id, &named, filter) {
+    let gated = || super::app_api::factory_gates::held_from_start(&state.work_store, &id);
+    if let Some(why) = unclaimable_board(state, &id, &named, filter).or_else(gated) {
         return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
     }
     let claimed = match state.work_store.work_claim_one(&id, filter, now, lease) {

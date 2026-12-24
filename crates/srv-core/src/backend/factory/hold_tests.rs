@@ -85,35 +85,49 @@ fn pass(s: &Store, id: &str, gate: &str) {
 fn an_open_gate_holds_a_factory_card_and_no_card_of_an_ordinary_board() {
     let (s, _dir) = store();
     let t = in_review(&s, "a");
-    assert_eq!(holding(&s, &t).unwrap(), None, "an ordinary board");
+    assert_eq!(holding(&s, &t, Move::Finish).unwrap(), None, "an ordinary board");
 
     make_factory(&s, &[("parity", "review")]);
-    let gate = holding(&s, &t).unwrap().expect("held");
+    let gate = holding(&s, &t, Move::Finish).unwrap().expect("held");
     assert_eq!((gate.id.as_str(), gate.how), ("parity", "waiting"));
     assert_eq!(gate.says(), "gate parity is waiting; an agent that can see the board can pass it");
 
     pass(&s, "a", "parity");
-    assert_eq!(holding(&s, &task(&s, "a")).unwrap(), None);
+    assert_eq!(holding(&s, &task(&s, "a"), Move::Finish).unwrap(), None);
 }
 
+/// A move asks every gate on the way to where it lands, whatever stage the card shows now.
 #[test]
-fn a_finish_is_held_only_when_it_would_leave_the_stage() {
+fn a_move_asks_every_gate_it_passes() {
     let (s, _dir) = store();
-    make_factory(&s, &[("built", "progress")]);
     let mut t = held(&s, "a");
-    for to_review in [true, false] {
-        assert_eq!(holding_a_finish(&s, &t, to_review).unwrap().map(|g| g.id), Some("built".into()), "to_review {to_review}");
-    }
-    // A card waiting on a question is still where it was worked.
-    t.item.state = work_state::BLOCKED.to_string();
-    assert!(holding_a_finish(&s, &t, false).unwrap().is_some());
-
-    make_factory(&s, &[("parity", "review")]);
-    // With a pull request the card is in the review stage already: handing it in moves it past nothing, finishing it does.
-    t.item.state = work_state::CLAIMED.to_string();
+    make_factory(&s, &[("early", "backlog"), ("built", "progress"), ("parity", "review")]);
+    let asked = |t: &BoardTask, mv: Move| holding(&s, t, mv).unwrap().map(|g| g.id);
+    assert_eq!(asked(&t, Move::Start), Some("early".into()), "a claim passes the backlog");
+    pass(&s, "a", "early");
+    assert_eq!(asked(&t, Move::Start), None);
+    assert_eq!(asked(&t, Move::HandIn), Some("built".into()));
+    assert_eq!(asked(&t, Move::Finish), Some("built".into()));
+    // A linked pull request shows the card in review: the gate after progress is still asked.
     t.card.pr_url = "https://github.com/o/r/pull/7".into();
-    assert_eq!(holding_a_finish(&s, &t, true).unwrap(), None);
-    assert!(holding_a_finish(&s, &t, false).unwrap().is_some());
+    assert_eq!(holding_a_finish(&s, &t, true).unwrap().map(|g| g.id), Some("built".into()));
+    pass(&s, "a", "built");
+    assert_eq!(holding_a_finish(&s, &t, true).unwrap(), None, "the hand-in stops before the gate after review");
+    assert_eq!(holding_a_finish(&s, &t, false).unwrap().map(|g| g.id), Some("parity".into()), "done without review passes it");
+    assert_eq!(asked(&t, Move::Leave), Some("parity".into()));
+}
+
+/// The claim that picks the next task leaves out one a gate holds.
+#[test]
+fn the_next_claim_skips_a_card_a_gate_holds() {
+    let (s, _dir) = store();
+    make_factory(&s, &[("early", "backlog")]);
+    held(&s, "a");
+    s.work_queue_release("a", "agent-a", "", 1, "back", NOW).unwrap().unwrap();
+    let filter = ClaimFilter { agent_id: "agent-b".into(), ..ClaimFilter::default() };
+    assert!(s.work_queue_claim_in(&filter, None, NOW, 120_000, None).unwrap().is_none());
+    pass(&s, "a", "early");
+    assert_eq!(s.work_queue_claim_in(&filter, None, NOW, 120_000, None).unwrap().map(|i| i.id), Some("a".into()));
 }
 
 #[test]

@@ -98,7 +98,10 @@ impl Act<'_> {
         let store = &state.work_store;
         let t = self.task()?;
         let id = &t.item.id;
-        // First: a refused list changes nothing.
+        // First: a refused list, or a refused kind, changes nothing.
+        if let Some(kind) = req.kind.as_deref().filter(|_| !actor.is_operator) {
+            crate::server::app_api::factory_gates::refuse_unapproving(store, &t, kind)?;
+        }
         let payload = req.payload.as_deref().map(crate::server::work_tasks::payload_text).transpose()?;
         let after = req.after.as_ref().map(|given| resolve_after(state, given)).transpose()?;
         if let Some(after) = &after {
@@ -148,6 +151,9 @@ impl Act<'_> {
             if who.is_some_and(|(a, u)| !from.visible_to(a, u)) {
                 return Err("no such task".into());
             }
+        }
+        if !actor.is_operator {
+            crate::server::app_api::factory_gates::refuse_move(&state.work_store, &t, crate::server::app_api::factory_gates::Move::Leave)?;
         }
         let moved = state
             .work_store
@@ -210,6 +216,9 @@ impl Act<'_> {
         }
         let uid = reg.uid.clone().unwrap_or_default();
         self.receiver_sees_board(&t.item.id, &reg.agent_id, &uid)?;
+        if !actor.is_operator {
+            crate::server::app_api::factory_gates::refuse_move(store, &t, crate::server::app_api::factory_gates::Move::Start)?;
+        }
         let started = store
             .work_start_for(&t.item.id, &reg.agent_id, &uid, now, LEASE_MS)
             .map_err(|e| e.to_string())?

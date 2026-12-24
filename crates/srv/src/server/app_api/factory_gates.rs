@@ -55,7 +55,7 @@ const RECENT_PASSED_MS: i64 = 24 * 60 * 60 * 1000;
 
 // ---- the graph's gates ----
 
-pub(crate) use crate::backend::factory::hold::{head_key, head_key_since, rules_of};
+pub(crate) use crate::backend::factory::hold::{head_key, head_key_since, rules_of, Move};
 
 /// Accept a task in Review. For an agent the gates were judged against evidence at revision `seen`: nothing moves if
 /// the card's evidence moved since. The person moves it all the same.
@@ -76,11 +76,41 @@ pub(super) fn accepted_past(store: &Store, t: &BoardTask, by_person: bool) -> Re
     if t.item.state != work_state::REVIEW {
         return Ok(String::new());
     }
-    match crate::backend::factory::hold::holding(store, t).map_err(|e| e.to_string())? {
+    match crate::backend::factory::hold::holding(store, t, Move::Finish).map_err(|e| e.to_string())? {
         None => Ok(String::new()),
         Some(gate) if by_person => Ok(format!(" (accepted while {})", gate.says())),
         Some(gate) => Err(format!("REFUSED: {}. It stays in Review", gate.says())),
     }
+}
+
+/// Refuse the move `mv` of `t` while a factory's gate holds it, for a caller that is not the person.
+pub(crate) fn refuse_move(store: &Store, t: &BoardTask, mv: Move) -> Result<(), String> {
+    match crate::backend::factory::hold::holding(store, t, mv).map_err(|e| format!("factory: {e}"))? {
+        Some(gate) => Err(format!("REFUSED: {}", gate.says())),
+        None => Ok(()),
+    }
+}
+
+/// Why the waiting task `id` may not be claimed or started: the gate that holds it.
+pub(crate) fn held_from_start(store: &Store, id: &str) -> Option<String> {
+    let task = store.work_board_get(id).ok().flatten()?;
+    if task.item.state != work_state::OPEN && task.item.state != work_state::HELD {
+        return None;
+    }
+    refuse_move(store, &task, Move::Start).err()
+}
+
+/// A spec is approved by accepting it: on a factory that has that gate, its kind doesn't change to one that skips it.
+pub(crate) fn refuse_unapproving(store: &Store, t: &BoardTask, new_kind: &str) -> Result<(), String> {
+    let research = |k: &str| matches!(k.trim().to_ascii_lowercase().as_str(), "spec" | "research");
+    if !research(&t.item.kind) || research(new_kind) || t.item.state == work_state::DONE {
+        return Ok(());
+    }
+    let Some(graph) = crate::backend::factory::graph_for_board(store, &t.card.board_id) else { return Ok(()) };
+    if rules_of(&graph).iter().any(|r| r.id == "spec-approval") {
+        return Err("REFUSED: gate spec-approval: a spec is approved by accepting it, not by changing its kind".into());
+    }
+    Ok(())
 }
 
 // ---- what the counts take from the marks ----

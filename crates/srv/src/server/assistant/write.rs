@@ -104,6 +104,9 @@ pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
     }
     let filter = ClaimFilter { agent_id: holder, ..Default::default() };
     let now = agentmux_common::time::now_ms();
+    if let Some(why) = crate::server::app_api::factory_gates::held_from_start(&state.work_store, &work_id) {
+        return Answer::refused(why);
+    }
     match state.work_store.work_claim_one(&work_id, &filter, now, LEASE_MS) {
         Ok(Some((item, before))) => {
             record(state, &work_id, &entry.actor(), "agent", "claimed", &before, work_state::CLAIMED, "");

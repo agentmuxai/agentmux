@@ -334,7 +334,7 @@ fn held_at_a_gate(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> b
     if t.item.state != work_state::REVIEW {
         return false;
     }
-    let said = match crate::backend::factory::hold::holding(identity, &t) {
+    let said = match crate::backend::factory::hold::holding(identity, &t, crate::backend::factory::hold::Move::Finish) {
         Ok(None) => return false,
         Ok(Some(gate)) => format!("PR #{} merged; {}", pr.number, gate.says()),
         Err(e) => {

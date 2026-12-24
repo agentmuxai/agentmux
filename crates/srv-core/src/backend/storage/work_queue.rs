@@ -255,6 +255,8 @@ impl Store {
         lease_ms: i64,
         min_priority: Option<i64>,
     ) -> Result<Option<WorkItem>, StoreError> {
+        // Asked before the lock: what a factory's gates keep from being taken.
+        let gated = serde_json::to_string(&crate::backend::factory::hold::unstartable(self, now_ms)?).unwrap_or_else(|_| "[]".to_string());
         let conn = self.conn().lock().unwrap();
         super::work_boards::number_unboarded(&conn)?;
         let sql = Self::claim_sql(filter.groups.len(), min_priority);
@@ -277,6 +279,7 @@ impl Store {
         }
         let board = board_id.unwrap_or("");
         binds.push(&board);
+        binds.push(&gated);
 
         let item = stmt
             .query_row(binds.as_slice(), row_to_item)
@@ -298,6 +301,7 @@ impl Store {
             format!(" OR target_group IN ({})", marks.join(","))
         };
         let board_mark = format!("?{}", 6 + group_count);
+        let gated_mark = format!("?{}", 7 + group_count);
 
         format!(
             "UPDATE db_work_queue
@@ -350,6 +354,8 @@ impl Store {
                        -- Kanban §6.15: not while a task it starts after
                        -- is unfinished.
                        AND NOT {waits}
+                       -- Not a card a factory's gate holds.
+                       AND q.id NOT IN (SELECT value FROM json_each({gated}))
                      -- Kanban §6.5: an agent's own tasks (the requests it
                      -- filed for later, or the operator gave it) before
                      -- anyone's; then priority; then the operator's order in
@@ -369,6 +375,7 @@ impl Store {
             quota = quota,
             visible = super::work_boards::card_visible_to_agent("?1", "?5"),
             board = board_mark,
+            gated = gated_mark,
             hold = super::work_factory_stages::hold_exclusion_sql("q"),
             waits = super::work_deps::WAITS_ON_UNFINISHED,
             cols = COLS,
