@@ -66,8 +66,8 @@ describe("the open drone's runs", () => {
         expect(shown()).toBe("done");
     });
 
-    it("are left alone once every one has ended", async () => {
-        await openWith("done");
+    it.each(["done", "failed", "cancelled", "interrupted"])("are left alone once every one has ended, %s included", async (status) => {
+        await openWith(status);
         listRuns.mockClear();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(listRuns).not.toHaveBeenCalled();

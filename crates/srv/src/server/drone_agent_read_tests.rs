@@ -267,3 +267,19 @@ async fn a_waits_key_is_shown_when_the_graph_the_run_is_on_was_not_kept() {
     assert_eq!(shown["waiting"][0]["resume_key"], json!(event), "{shown:#}");
     assert!(shown["waiting"][1].get("resume_key").is_none(), "no key for what only the person answers: {shown:#}");
 }
+
+#[tokio::test]
+async fn a_run_whose_bodies_were_removed_says_so_instead_of_having_no_checkpoint() {
+    let state = crate::server::tests::test_state();
+    let drone = saved(&state, "Old", json!([node("v", json!({ "kind": "variables" }))]));
+    let day = 24 * 3_600_000;
+    let at = 1_800_000_000_000;
+    insert_run_placeholder(&state, "run-swept", &drone.id, at).unwrap();
+    state.mstore.drone_checkpoint_put("run-swept", 0, "full", b"{}", 1).unwrap();
+    let mut row = state.mstore.drone_run_get("run-swept").unwrap().unwrap();
+    (row.status, row.ended_at) = ("done".to_string(), at + 1);
+    state.mstore.drone_run_update(&row).unwrap();
+    assert_eq!(state.mstore.drone_run_bodies_drop(at + 31 * day).unwrap(), 1);
+    let shown = checkpoint_of(&state, "run-swept");
+    assert!(shown["removed"].as_str().unwrap().contains("30 days"), "{shown:#}");
+}

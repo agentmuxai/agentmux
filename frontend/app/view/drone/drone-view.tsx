@@ -1422,7 +1422,8 @@ const AgentResultPanel = (p: {
 
 // ── Run panel ─────────────────────────────────────────────────────────
 
-const ENDED_RUN = new Set(["done", "failed", "cancelled"]);
+// `interrupted`: a run cut off by a restart (srv: jobs, `DRONE_STATUS_INTERRUPTED`).
+const ENDED_RUN = new Set(["done", "failed", "cancelled", "interrupted"]);
 
 /** The run's status as its row says it: a step that waits for a free agent slot is not yet running. */
 function runStatus(run: DroneRun): string {

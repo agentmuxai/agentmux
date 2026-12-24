@@ -238,17 +238,17 @@ fn spawn_background_task_sweep(state: &AppState) {
 /// What ended drone runs read is dropped 30 days after they end (`storage::drone_retention`): shortly after start, then
 /// daily.
 fn spawn_drone_retention_sweep(state: &AppState) {
-    use crate::backend::storage::drone_retention::BODIES_KEPT_MS;
     let mstore = Arc::clone(&state.mstore);
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(120)).await;
         let mut every = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
         loop {
             every.tick().await;
-            let (store, before) = (Arc::clone(&mstore), agentmux_common::time::now_ms() - BODIES_KEPT_MS);
-            match tokio::task::spawn_blocking(move || store.drone_run_bodies_drop(before)).await {
-                Ok(Ok(0)) => {}
-                Ok(Ok(runs)) => tracing::info!(runs, "drone: removed what runs that ended over 30 days ago had read"),
+            let (store, now) = (Arc::clone(&mstore), agentmux_common::time::now_ms());
+            match tokio::task::spawn_blocking(move || store.drone_run_bodies_sweep(now)).await {
+                Ok(Ok(Some(0))) => {}
+                Ok(Ok(Some(runs))) => tracing::info!(runs, "drone: removed what runs that ended over 30 days ago had read"),
+                Ok(Ok(None)) => tracing::warn!("drone: the clock reads over 30 days past what was last seen: old runs are kept until it has read so for a day"),
                 Ok(Err(e)) => tracing::warn!(error = %e, "drone: old runs' bodies were not removed"),
                 Err(e) => tracing::warn!(error = %e, "drone: the sweep of old runs' bodies did not finish"),
             }
