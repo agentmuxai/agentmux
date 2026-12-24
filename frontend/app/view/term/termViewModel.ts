@@ -403,6 +403,15 @@ class TermViewModel {
             }
         }
         const shellProcStatus = this.shellProcStatus();
+        // Enter is Retry's key: the terminal keeps Tab, so the button is out of the keyboard's reach. Only with no
+        // shell running, so nothing typed is taken from one.
+        const term = this.termRef.current;
+        const startFailed = term?.startWatch?.problem?.kind === "failed";
+        if (startFailed && shellProcStatus != "running" && keyutil.checkKeyPressed(muxEvent, "Enter")) {
+            void term.resyncController("retry");
+            event.preventDefault();
+            return false;
+        }
         if (shellProcStatus == "done" && keyutil.checkKeyPressed(muxEvent, "Enter")) {
             this.forceRestartController();
             return false;
