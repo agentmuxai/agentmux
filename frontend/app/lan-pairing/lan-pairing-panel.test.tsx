@@ -12,6 +12,7 @@ import { createPairingState, type LegacyPeer, type Pairing, type PairingAction, 
 afterEach(cleanup);
 
 const ME = { install_id: "amx-me", person_id: "loc:1", name: "Sam" };
+const SEND_ERROR = "error sending request for url (http://10.0.0.5:29700/agentmux/lan/pairing/accept)";
 
 function session(over: Partial<PairSession> = {}): PairSession {
     return {
@@ -162,6 +163,22 @@ describe("the pairing section", () => {
         const line = await screen.findByTestId("lan-pair-failed");
         expect(line.textContent).toContain("A pairing with pats-laptop did not match.");
         expect(line.textContent).toContain("The code was wrong three times");
+    });
+
+    it("says the other computer couldn't be reached, not that the pairing did not match", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: `couldn't reach that machine: ${SEND_ERROR}` })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "Couldn't reach pats-laptop, so no pairing was made. A firewall is the likely cause: allow AgentMux on port 29700 there."
+        );
+    });
+
+    it("says a firewall is the likely cause when the reason names no port", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: "couldn't reach that machine: operation was canceled" })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "Couldn't reach pats-laptop, so no pairing was made. A firewall is the likely cause: allow AgentMux through it there."
+        );
     });
 
     it("counts who tried to reach this machine, naming the host where the network shows it", async () => {
@@ -337,5 +354,22 @@ describe("the first-start panel", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Name" }));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         expect((await screen.findByText("that machine is not paired with this one")).textContent).toBeTruthy();
+    });
+
+    it("says a button's call did not get through without the address it tried", async () => {
+        let reads = 0;
+        const act = vi.fn(async (args: PairingAction) => {
+            // The read after the refusal is held back: a new list rebuilds the row, which closes the panel saying it.
+            if (args.action === "list" && reads++ > 0) return new Promise<never>(() => {});
+            if (args.action === "list") return { me: ME, sessions: [], pairings: [pairing()], refusals: [], legacy: [] };
+            throw new Error(`couldn't reach that machine: ${SEND_ERROR}`);
+        });
+        const state = createPairingState(act, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect(
+            await screen.findByText("Couldn't reach the other computer. A firewall is the likely cause: allow AgentMux on port 29700 there.")
+        ).toBeInTheDocument();
     });
 });
