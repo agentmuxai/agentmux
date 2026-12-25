@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, watch};
 use crate::backend::remote::conn::SshDest;
 use crate::backend::remote::host::HostSsh;
 
-use super::{client_was_detached, Client, Ended, Leave, TmuxClient};
+use super::{client_was_detached, has_words, Client, Ended, Leave, TmuxClient};
 
 fn run_for(block: &str) -> TmuxClient {
     let state = crate::test_support::core_parts();
@@ -82,6 +82,10 @@ fn ended_client(dir: &Path, code: u8) -> (Client, Holder) {
         );
         ("sh", vec!["-c".to_string(), script])
     };
+    (client_on_a_pty(program, &args), Holder(pid_file))
+}
+
+fn client_on_a_pty(program: &str, args: &[String]) -> Client {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 24,
@@ -91,7 +95,7 @@ fn ended_client(dir: &Path, code: u8) -> (Client, Holder) {
         })
         .expect("a pty");
     let mut command = CommandBuilder::new(program);
-    command.args(&args);
+    command.args(args);
     let child = pair
         .slave
         .spawn_command(command)
@@ -117,14 +121,13 @@ fn ended_client(dir: &Path, code: u8) -> (Client, Holder) {
             }
         }
     });
-    let client = Client {
+    Client {
         child,
         master: pair.master,
         writer,
         rx,
         read_task,
-    };
-    (client, Holder(pid_file))
+    }
 }
 
 async fn until_exited(client: &mut Client) {
@@ -220,4 +223,39 @@ fn a_detach_is_read_through_the_terminal_codes_around_it() {
     ] {
         assert!(!client_was_detached(other), "{other:?}");
     }
+}
+
+/// An `ssh` that takes a while to fail has only the terminal's own codes on its pty until then. That was taken for a session,
+/// and each try said "Reconnected".
+#[tokio::test]
+async fn an_ssh_that_fails_slowly_never_attached() {
+    let (program, args) = if cfg!(windows) {
+        ("cmd.exe", ["/c", "ping -n 6 127.0.0.1 >nul& echo ssh: connect to host h port 22: Connection timed out& exit 255"])
+    } else {
+        ("sh", ["-c", r"printf '\033[2J\033[H\033]0;ssh\007'; sleep 5; printf 'ssh: connect to host h port 22: Connection timed out\r\n'; exit 255"])
+    };
+    let mut run = run_for("tmux-slow-failure");
+    let mut client = client_on_a_pty(program, &args.map(String::from));
+    let (_input_tx, mut input_rx) = mpsc::unbounded_channel();
+    let (_leave_tx, mut leave_rx) = watch::channel(Leave::Stay);
+    let (left, tail, attached, store_failed) = tokio::time::timeout(
+        Duration::from_secs(30),
+        run.pump(&mut client, &mut input_rx, &mut leave_rx, true),
+    )
+    .await
+    .expect("the pane notices that its client has ended");
+    assert!(!attached, "nothing but ssh's own error was drawn");
+    let ended = run.finish(client, left, tail, attached, store_failed).await;
+    assert!(
+        matches!(&ended, Ended::Dropped { code: Some(255), attached: false, stderr } if stderr.contains("timed out")),
+        "it is a dropped link"
+    );
+}
+
+#[test]
+fn terminal_codes_alone_are_no_words() {
+    for codes in ["", "\r\n", "\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\\ssh.exe\x07\x1b[?25h", "\x1b[2", "\x1b]0;ssh"] {
+        assert!(!has_words(codes.as_bytes()), "{codes:?}");
+    }
+    assert!(has_words(b"\x1b[2J\x1b[Hssh: connect to host h port 22: Connection refused\r\n"));
 }

@@ -36,8 +36,8 @@ use crate::backend::tmux::{self, SessionName, Version};
 
 /// What a tmux client draws first: the switch to the terminal's alternate screen (`smcup` of `PANE_TERM`).
 const TMUX_SCREEN: &[u8] = b"\x1b[?1049h";
-/// A client still running this long after its first output has attached, whatever it drew: an `ssh` that says why it failed
-/// ends right after.
+/// A client still running this long after its first words has attached, whatever it drew: an `ssh` that says why it failed
+/// ends right after. Terminal codes alone are no words: Windows' ConPTY sends some before `ssh` has said anything.
 const ATTACHED_AFTER: Duration = Duration::from_secs(3);
 /// How often a running client is asked whether it has ended.
 const EXIT_POLL: Duration = Duration::from_millis(100);
@@ -498,7 +498,7 @@ impl TmuxClient {
         reconnecting: bool,
     ) -> (Option<Leave>, Vec<u8>, bool, bool) {
         let mut attached = false;
-        let mut first_output: Option<tokio::time::Instant> = None;
+        let mut first_words: Option<tokio::time::Instant> = None;
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
         // Set when the pane's terminal could not be written: the client is dropped and replaced
@@ -511,9 +511,11 @@ impl TmuxClient {
                 _ = end.read_out(client.child.as_mut()) => break,
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
-                        first_output.get_or_insert_with(tokio::time::Instant::now);
                         end.last_output = tokio::time::Instant::now();
                         tail.extend_from_slice(&bytes);
+                        if first_words.is_none() && has_words(&tail) {
+                            first_words = Some(end.last_output);
+                        }
                         if !attached && tail.windows(TMUX_SCREEN.len()).any(|w| w == TMUX_SCREEN) {
                             attached = true;
                             self.note_attached(reconnecting).await;
@@ -529,7 +531,7 @@ impl TmuxClient {
                     }
                     None => break,
                 },
-                _ = tokio::time::sleep_until(first_output.unwrap_or_else(tokio::time::Instant::now) + ATTACHED_AFTER), if !attached && first_output.is_some() && !end.seen() => {
+                _ = tokio::time::sleep_until(first_words.unwrap_or_else(tokio::time::Instant::now) + ATTACHED_AFTER), if !attached && first_words.is_some() && !end.seen() => {
                     attached = true;
                     self.note_attached(reconnecting).await;
                 }
@@ -802,6 +804,11 @@ fn client_was_detached(tail: &str) -> bool {
     let text = without_escapes(tail);
     let last = |line: &&str| !line.trim().is_empty();
     text.lines().rev().filter(last).take(2).any(|line| line.contains("[detached (from session "))
+}
+
+/// Whether terminal output shows any text, and not only codes for the terminal.
+fn has_words(output: &[u8]) -> bool {
+    !without_escapes(&String::from_utf8_lossy(output)).trim().is_empty()
 }
 
 /// Terminal output as lines of text. Windows' ConPTY redraws what a program wrote: it may move the cursor to a line instead of
