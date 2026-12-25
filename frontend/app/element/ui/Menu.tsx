@@ -55,6 +55,21 @@ export interface MenuEntry {
     submenu?: MenuEntry[];
     /** A pick runs `onSelect` and leaves the menu open (colours to try one after another); Esc, an outside press or another row closes it. */
     keepOpen?: boolean;
+    /** Buttons side by side in this row, each a pick of its own; `label` names the group and is not drawn. Up and Down
+     *  pass the row as one item, Left and Right move between the buttons. */
+    actions?: MenuAction[];
+}
+
+/** One button of a row of `actions`. */
+export interface MenuAction {
+    label: string;
+    /** The button's picture; a button with none draws `icon`. */
+    art?: () => JSX.Element;
+    icon?: string;
+    /** Shown in the tooltip, after the label. */
+    shortcut?: string;
+    disabled?: boolean;
+    onSelect?: () => void;
 }
 
 /** An element (followed live), a rect, or a point (a right-click). */
@@ -74,8 +89,8 @@ export interface MenuProps {
     /** Keep the menu inside this element (a browser pane) when it fits; with `alignToAnchorSide`, open it from the side its anchor is on. */
     containWithin?: () => HTMLElement | null | undefined;
     alignToAnchorSide?: boolean;
-    /** A pick, an outside press or Esc. The owner unmounts the menu. */
-    onClose: () => void;
+    /** A pick (`picked`), an outside press or Esc. The owner unmounts the menu. */
+    onClose: (picked?: boolean) => void;
     "aria-label"?: string;
     class?: string;
     testId?: string;
@@ -256,12 +271,67 @@ function MenuRow(props: MenuRowProps): JSX.Element {
     );
 }
 
+interface MenuActionsRowProps {
+    entry: MenuEntry;
+    /** The button the keys or the pointer are on; -1 while the row is not the active one. */
+    active: number;
+    onEnter: (action: number, e: MouseEvent) => void;
+    onLeave: (e: MouseEvent) => void;
+    onPick: (action: number) => void;
+}
+
+/** A row of buttons side by side, in equal widths. */
+function MenuActionsRow(props: MenuActionsRowProps): JSX.Element {
+    return (
+        <div class="ui-menu-actions" role="group" aria-label={props.entry.label} onMouseLeave={props.onLeave}>
+            <For each={props.entry.actions}>
+                {(action, j) => (
+                    <div
+                        role="menuitem"
+                        class={clsx("ui-menu-action", { active: props.active === j(), "ui-menu-action--disabled": action.disabled })}
+                        aria-label={action.label}
+                        aria-disabled={action.disabled || undefined}
+                        title={action.shortcut ? `${action.label} (${action.shortcut})` : action.label}
+                        onMouseEnter={(e) => props.onEnter(j(), e)}
+                        onClick={() => props.onPick(j())}
+                    >
+                        <Show when={action.art} fallback={<i class={menuIconClass(action.icon) ?? ""} aria-hidden="true" />}>
+                            {(art) => art()()}
+                        </Show>
+                    </div>
+                )}
+            </For>
+        </div>
+    );
+}
+
 /** The active row, the keys that move it, and what a pick does (open a submenu, or close the menu and run the row). */
 function useMenuNav(props: MenuPanelProps, sub: ReturnType<typeof useSubmenus>, body: () => HTMLDivElement | undefined) {
-    const [active, setActive] = createSignal(-1);
+    const [active, setActiveRow] = createSignal(-1);
+    // The button the keys or the pointer are on in a row of actions; the first again each time the row is come to.
+    const [action, setAction] = createSignal(0);
+    const firstEnabled = (i: number) => Math.max(0, props.items[i]?.actions?.findIndex((a) => !a.disabled) ?? 0);
+    const setActive = (i: number) => {
+        if (i !== active()) setAction(firstEnabled(i));
+        setActiveRow(i);
+    };
     const pickable = (i: number) => {
         const e = props.items[i];
-        return !!e && !e.divider && !e.disabled;
+        return !!e && !e.divider && !e.disabled && (!e.actions || e.actions.some((a) => !a.disabled));
+    };
+    /** Move along the active row of actions, over the disabled ones; it wraps. */
+    const along = (dir: 1 | -1) => {
+        const list = props.items[active()]?.actions ?? [];
+        for (let k = 1; k <= list.length; k++) {
+            const j = (((action() + dir * k) % list.length) + list.length) % list.length;
+            if (!list[j].disabled) return setAction(j);
+        }
+    };
+    const selectAction = (i: number, j: number) => {
+        const picked = props.items[i]?.actions?.[j];
+        if (!picked || picked.disabled || !pickable(i)) return;
+        props.onPick();
+        picked.onSelect?.();
     };
     const step = (from: number, dir: 1 | -1): number => {
         const n = props.items.length;
@@ -274,6 +344,7 @@ function useMenuNav(props: MenuPanelProps, sub: ReturnType<typeof useSubmenus>, 
     const select = (i: number) => {
         if (!pickable(i)) return;
         const entry = props.items[i];
+        if (entry.actions) return selectAction(i, action());
         if (entry.submenu) return sub.openNow(i, false);
         if (!entry.keepOpen) props.onPick();
         entry.onSelect?.();
@@ -284,6 +355,7 @@ function useMenuNav(props: MenuPanelProps, sub: ReturnType<typeof useSubmenus>, 
         else if (e.key === "ArrowUp") setActive(step(cur < 0 ? props.items.length : cur, -1));
         else if (e.key === "Home") setActive(step(-1, 1));
         else if (e.key === "End") setActive(step(props.items.length, -1));
+        else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && props.items[cur]?.actions) along(e.key === "ArrowRight" ? 1 : -1);
         else if ((e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") && props.items[cur]?.submenu && pickable(cur)) sub.openNow(cur, true);
         else if (e.key === "Enter" || e.key === " ") select(cur);
         else if (e.key === "ArrowLeft" && props.onBack) props.onBack();
@@ -300,7 +372,61 @@ function useMenuNav(props: MenuPanelProps, sub: ReturnType<typeof useSubmenus>, 
     };
     // Right or Enter on a submenu that hover already opened: it is shown, so move the keys into it now.
     createEffect(on(() => props.focusToken, () => props.focusFirst && focusBody(), { defer: true }));
-    return { active, setActive, pickable, select, onKeyDown, focusBody };
+    return { active, setActive, action, setAction, pickable, select, selectAction, onKeyDown, focusBody };
+}
+
+interface MenuRowsProps {
+    items: MenuEntry[];
+    nav: ReturnType<typeof useMenuNav>;
+    sub: ReturnType<typeof useSubmenus>;
+    /** Keep the leading slot on every row, so the labels line up. */
+    reserve: boolean;
+    /** A row's element, which its submenu hangs from. */
+    rowRef: (index: number, el: HTMLElement) => void;
+}
+
+/** A level's entries: a divider, a row of buttons, or a plain row. */
+function MenuRows(props: MenuRowsProps): JSX.Element {
+    // The panel makes these once, so the rows hold them as they are.
+    const { nav, sub } = props;
+    return (
+        <For each={props.items}>
+            {(entry, i) => (
+                <Show when={!entry.divider} fallback={<div class="menu-divider" aria-hidden="true" />}>
+                    <Show
+                        when={!entry.actions}
+                        fallback={
+                            <MenuActionsRow
+                                entry={entry}
+                                active={nav.active() === i() ? nav.action() : -1}
+                                onEnter={(j, e) => {
+                                    nav.setActive(i());
+                                    nav.setAction(j);
+                                    sub.enter(i(), false, e);
+                                }}
+                                onLeave={(e) => sub.leave(i(), e)}
+                                onPick={(j) => nav.selectAction(i(), j)}
+                            />
+                        }
+                    >
+                        <MenuRow
+                            entry={entry}
+                            active={nav.active() === i()}
+                            expanded={sub.open()?.index === i()}
+                            reserve={props.reserve}
+                            ref={(el) => props.rowRef(i(), el)}
+                            onEnter={(e) => {
+                                if (nav.pickable(i())) nav.setActive(i());
+                                sub.enter(i(), !!entry.submenu && nav.pickable(i()), e);
+                            }}
+                            onLeave={(e) => sub.leave(i(), e)}
+                            onPick={() => nav.select(i())}
+                        />
+                    </Show>
+                </Show>
+            )}
+        </For>
+    );
 }
 
 function MenuPanel(props: MenuPanelProps): JSX.Element {
@@ -309,7 +435,6 @@ function MenuPanel(props: MenuPanelProps): JSX.Element {
     let subKeep: ((target: Node) => boolean) | undefined;
     const nav = useMenuNav(props, sub, () => body);
     const rows: (HTMLElement | undefined)[] = [];
-    const reserveIcons = () => !!props.alignIcons && props.items.some(hasLeadIcon);
     // A submenu that had the keys hands them back to this level when it closes, by any path (Left, Esc, an outside
     // press, the pointer entering another row); otherwise focus falls to <body> and the arrows stop working.
     let subFocused = false;
@@ -359,25 +484,13 @@ function MenuPanel(props: MenuPanelProps): JSX.Element {
                 <Show when={props.header}>
                     <div class="ui-menu-header">{props.header}</div>
                 </Show>
-                <For each={props.items}>
-                    {(entry, i) => (
-                        <Show when={!entry.divider} fallback={<div class="menu-divider" aria-hidden="true" />}>
-                            <MenuRow
-                                entry={entry}
-                                active={nav.active() === i()}
-                                expanded={sub.open()?.index === i()}
-                                reserve={reserveIcons()}
-                                ref={(el) => (rows[i()] = el)}
-                                onEnter={(e) => {
-                                    if (nav.pickable(i())) nav.setActive(i());
-                                    sub.enter(i(), !!entry.submenu && nav.pickable(i()), e);
-                                }}
-                                onLeave={(e) => sub.leave(i(), e)}
-                                onPick={() => nav.select(i())}
-                            />
-                        </Show>
-                    )}
-                </For>
+                <MenuRows
+                    items={props.items}
+                    nav={nav}
+                    sub={sub}
+                    reserve={!!props.alignIcons && props.items.some(hasLeadIcon)}
+                    rowRef={(i, el) => (rows[i] = el)}
+                />
             </AnchoredPopover>
             <For each={openIndex() >= 0 ? [openIndex()] : []}>
                 {(index) => (
@@ -447,7 +560,7 @@ export const Menu = (props: MenuProps): JSX.Element => (
         alignIcons={props.alignIcons}
         containWithin={props.containWithin}
         alignToAnchorSide={props.alignToAnchorSide}
-        onPick={props.onClose}
+        onPick={() => props.onClose(true)}
         onDismiss={() => props.onClose()}
         aria-label={props["aria-label"]}
         class={props.class}

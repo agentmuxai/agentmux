@@ -91,6 +91,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         "first": arguments.get("first").and_then(|v| v.as_str()),
         "ui_change": arguments.get("ui_change").and_then(|v| v.as_bool()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
+        "done_when": arguments.get("done_when").filter(|a| a.is_array()),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work enqueue request failed: {e}"))?;
@@ -104,6 +105,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let name = task_name(&v, &id);
     // srv adds a note when the target can't work now (limited or signed out): the task still waits.
     let wait = v.get("note").and_then(|n| n.as_str()).map(|n| format!(" Note: {n}")).unwrap_or_default();
+    let wait = format!("{wait}{}", points_not_taken(arguments, &v));
     if let Some(build) = v.get("build_num").and_then(|n| n.as_i64()) {
         let whose = if for_me { "your backlog" } else { "the queue" };
         let build = v.get("build_ref").and_then(|r| r.as_str()).map(str::to_string).unwrap_or_else(|| format!("#{build}"));
@@ -149,13 +151,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         "kind": arguments.get("kind").and_then(|v| v.as_str()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
-        // Group membership is resolved server-side-of-this-call by the
-        // caller in the general design; the MCP path has no cheap way
-        // to know this agent's groups yet, so it claims only untargeted
-        // and self-targeted work. Group-targeted claiming arrives with
-        // the group lookup, not before — better to under-claim than to
-        // silently ignore a group restriction.
-        "groups": [],
+        // Group membership is resolved by srv from this agent's registered block, never sent by the caller.
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work claim request failed: {e}"))?;
@@ -255,15 +251,16 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
     // Carry forward why a PREVIOUS holder handed this back (Codex P2 on
     // PR #2902). WorkRelease's description promises the next claimant
     // sees the reason; dropping it here broke that promise and let
-    // agents re-hit a known blocker with no warning. `attempt > 1` is
-    // exactly "someone has held this before me".
+    // agents re-hit a known blocker with no warning. A hand-back gives the
+    // attempt back, so the next claim can be attempt 1 again: any non-empty
+    // result is the previous holder's reason.
     let prior = item.get("result").and_then(|x| x.as_str()).unwrap_or("");
-    let handback = if attempt > 1 && !prior.is_empty() {
+    let handback = if !prior.is_empty() {
+        let which = if attempt > 1 { format!(" (attempt {} of this item)", attempt - 1) } else { String::new() };
         format!(
-            "\n\nNOTE — a previous agent held this and handed it back \
-             (attempt {} of this item). Their reason: {prior}\n\
-             Read that before repeating their approach.",
-            attempt - 1
+            "\n\nNOTE — a previous agent held this and handed it back{which}. \
+             Their reason: {prior}\n\
+             Read that before repeating their approach."
         )
     } else {
         String::new()
@@ -273,11 +270,12 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
         None => v.get("num").and_then(|n| n.as_i64()).map(|n| n.to_string()).unwrap_or_else(|| id.to_string()),
     };
     let after = starts_after_text(v.get("after"));
+    let points = done_when_text(v);
     let clone = if clone.is_empty() { String::new() } else { format!("{clone}\n\n") };
     format!(
         "Claimed {name} (attempt {attempt}): pass id={short} and attempt={attempt} to \
          Tasks update, ask, submit, complete and release for this task.\n\n\
-         {clone}Title: {title}\n\n{payload}{after}{handback}"
+         {clone}Title: {title}\n\n{payload}{points}{after}{handback}"
     )
 }
 
@@ -319,12 +317,14 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "note": str_arg("note"),
         "checklist": arguments.get("checklist").filter(|c| c.is_array()),
         "pr_url": links.get("pr").and_then(|v| v.as_str()),
+        "unpr": links.get("unpr").and_then(|v| v.as_str()),
         "branch": links.get("branch").and_then(|v| v.as_str()),
         "doc": links.get("doc").and_then(|v| v.as_str()),
         "text": text,
         "media": media,
         "ui_change": arguments.get("ui_change").and_then(|v| v.as_bool()),
         "no_media_reason": str_arg("no_media_reason"),
+        "done": (segment == "submit").then(|| done_answers(arguments)),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work {segment} request failed: {e}"))?;
@@ -402,6 +402,7 @@ async fn run_work_heartbeat(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
         "result": result_text,
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
         "handback": segment == "release" && arguments.get("handback").and_then(|v| v.as_bool()).unwrap_or(false),
+        "done": (segment == "complete").then(|| done_answers(arguments)),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work {segment} request failed: {e}"))?;
@@ -529,6 +530,7 @@ const MOVE_FIELDS: &[(&str, &[&str])] = &[
     ("repo", &["edit"]),
     ("review", &["edit"]),
     ("after", &["edit"]),
+    ("done_when", &["edit"]),
     ("target_agent", &["move", "start", "reassign"]),
     ("hold", &["move"]),
     ("rank", &["move"]),
@@ -565,6 +567,17 @@ fn refuse_unused_fields(tool: &str, arguments: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What a cancel took with the task, each by its number: what waited on a cancelled spec, and what waited on those.
+fn taken_with(v: &Value) -> String {
+    [("cancelled", " Cancelled with it: "), ("held", " Put on hold: ")]
+        .iter()
+        .filter_map(|(key, said)| {
+            let tasks: Vec<&str> = v.get(*key)?.as_array()?.iter().filter_map(Value::as_str).collect();
+            (!tasks.is_empty()).then(|| format!("{said}{}.", tasks.join(", ")))
+        })
+        .collect()
+}
+
 /// The Kanban's other moves, made by this agent (`POST /agentmux/work/act`).
 async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
@@ -586,7 +599,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
     };
     let text = arguments.get("text").or_else(|| arguments.get("reason")).and_then(|v| v.as_str()).unwrap_or("");
     let mut body = serde_json::json!({ "agent_id": self_id, "action": action, "id": id, "text": text });
-    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps"] {
+    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps", "done_when"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -628,7 +641,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
     }
-    Ok(format!("Task {}: {action} done.", shown_id(id)))
+    Ok(format!("Task {}: {action} done.{}", shown_id(id), taken_with(&v)))
 }
 
 async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -827,6 +840,7 @@ fn task_text(v: &Value, id: &str, now_ms: i64) -> String {
     if !result.is_empty() {
         out.push_str(&format!("\nResult recorded on it: {result}\n"));
     }
+    out.push_str(&points_text(card.get("done")));
     out.push_str(&starts_after_text(card.get("after")));
     if let Some(events) = v.get("history").and_then(|h| h.as_array()).filter(|h| !h.is_empty()) {
         out.push_str(&format!("\n\nHistory (last {}):\n", events.len()));
@@ -1199,7 +1213,9 @@ fn hold_text(id: &str, segment: &str, v: &Value) -> String {
 /// agent goes on through its backlog).
 fn finished_text(id: &str, v: &Value) -> String {
     let state = v.get("state").and_then(|s| s.as_str()).unwrap_or("done");
-    let mut out = if state == "review" {
+    let mut out = if v.get("waiting_for_check").and_then(Value::as_bool) == Some(true) {
+        format!("Handed in task {id}: it waits in Review for its check to turn true. Nothing for you or the operator to do.")
+    } else if state == "review" {
         format!("Handed in task {id}: it waits for the operator's review in the Kanban.")
     } else {
         format!("Completed task {id}.")
@@ -1225,6 +1241,55 @@ fn finished_text(id: &str, v: &Value) -> String {
             ));
         }
         None => out.push_str(" Your backlog is empty."),
+    }
+    out
+}
+
+/// What a hand-in says about the "done means" points: always sent, empty when there is nothing, so srv can tell this tool
+/// from one that knows nothing of points.
+fn done_answers(arguments: &Value) -> Value {
+    arguments.get("done").filter(|d| d.is_array()).cloned().unwrap_or_else(|| Value::Array(Vec::new()))
+}
+
+/// An AgentMux that doesn't know "done means" takes the task and drops the points: say so.
+fn points_not_taken(arguments: &Value, reply: &Value) -> &'static str {
+    let asked = arguments.get("done_when").and_then(Value::as_array).is_some_and(|p| !p.is_empty());
+    if asked && reply.get("done_when").is_none() {
+        " The \"done means\" points were NOT taken (that AgentMux doesn't know them): put them in the payload."
+    } else {
+        ""
+    }
+}
+
+/// The numbered points of a claimed task, with how to hand them in.
+fn done_when_text(v: &Value) -> String {
+    let lines: Vec<&str> = v.get("done_when").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n\nDone means (hand it in with done: [{{point, evidence}}], by number):\n  {}", lines.join("\n  "))
+}
+
+/// A card's points and where they stand, for `get`.
+fn points_text(done: Option<&Value>) -> String {
+    let Some(points) = done.and_then(|d| d.get("points")).and_then(Value::as_array).filter(|p| !p.is_empty()) else { return String::new() };
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = "\n\nDone means:".to_string();
+    for (i, p) in points.iter().enumerate() {
+        let standing = s(p, "standing");
+        let mark = if standing == "met" { "x" } else { " " };
+        out.push_str(&format!("\n  [{mark}] {}. {}", i + 1, s(p, "text")));
+        if standing == "failed" || standing == "waiting" {
+            out.push_str(&format!(" ({standing})"));
+        }
+        let evidence = s(p, "evidence");
+        if !evidence.is_empty() {
+            out.push_str(&format!(" - {} says: {evidence}", s(p, "by")));
+        }
+    }
+    let sent_back = done.map(|d| s(d, "sent_back")).unwrap_or_default();
+    if !sent_back.is_empty() {
+        out.push_str(&format!("\n  Sent back: {sent_back}"));
     }
     out
 }
@@ -1319,6 +1384,16 @@ mod tests {
         assert!(rest.contains("PP"));
         let without = claimed_text(&v, &item, "i1", 1, "");
         assert!(without.contains("release for this task.\n\nTitle: TT"), "{without}");
+    }
+
+    #[test]
+    fn a_claim_shows_a_hand_back_reason_even_when_the_next_claim_is_attempt_one() {
+        let v = serde_json::json!({ "num": 12 });
+        let item = serde_json::json!({ "title": "TT", "payload": "PP", "result": "needs the web repo" });
+        let text = claimed_text(&v, &item, "i1", 1, "");
+        assert!(text.contains("needs the web repo"), "{text}");
+        assert!(text.contains("previous agent held this and handed it back"), "{text}");
+        assert!(!text.contains("attempt 0"), "{text}");
     }
 
     #[test]

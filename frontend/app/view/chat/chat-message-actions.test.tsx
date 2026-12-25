@@ -207,3 +207,19 @@ describe("a message from someone you blocked", () => {
         expect(screen.queryByText("Hidden: you blocked this sender")).toBeNull();
     });
 });
+
+describe("messages arriving while you pick an emoji", () => {
+    it.each([
+        ["someone else", ME],
+        ["the same author, joining the run", jory],
+    ])("leaves what you typed where it is, when the new one is by %s", async (_who, author) => {
+        await open([{ author: jory, body: "from jory" }]);
+        fireEvent.click(screen.getByRole("button", { name: "Add a reaction" }));
+        const other = screen.getByRole("textbox", { name: "Other emoji" }) as HTMLInputElement;
+        fireEvent.input(other, { target: { value: "ok" } });
+        fake.arrive({ conversation: "g1", author, body: "and another" });
+        await screen.findByText("and another");
+        expect(screen.getByRole("textbox", { name: "Other emoji" })).toBe(other);
+        expect(other.value).toBe("ok");
+    });
+});

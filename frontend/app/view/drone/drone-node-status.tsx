@@ -14,6 +14,7 @@ const NODE_STATUS_KEYS: Record<BlockRunStatus, string> = {
     pending: "drone.nodeStatus.pending",
     running: "drone.nodeStatus.running",
     waiting: "drone.nodeStatus.waiting",
+    "waiting-for-slot": "drone.nodeStatus.waitingForSlot",
     "waiting-on-person": "drone.nodeStatus.waitingOnPerson",
     "needs-attention": "drone.nodeStatus.needsAttention",
     done: "drone.nodeStatus.done",

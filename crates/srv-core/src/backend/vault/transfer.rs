@@ -709,7 +709,7 @@ fn replacing(store: &Store, key: &seal::Key, e: &StagedEntry, id: &str, profile:
     }
     if new_main {
         // A remembered yes and a refusal were the old value's.
-        tags.retain(|t| t != signins::APPROVED_USE && t != signins::REFUSED && t != super::signups::UNCONFIRMED);
+        tags.retain(|t| t != signins::APPROVED_USE && !signins::is_refusal(t) && t != super::signups::UNCONFIRMED);
     }
     tags.truncate(super::MAX_TAGS);
     let kept = changed.then(|| super::versions::of(&row, &super::history::actor_label(PERSON), "replaced"));

@@ -26,8 +26,11 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::kanban::prs::{link_if_from, pr_in_text};
 use crate::backend::reactive::types::AgentRegistration;
+use crate::backend::storage::store::Store;
+use crate::backend::storage::work_done::{Answer, Judged};
 use crate::backend::storage::work_board::{requested, BoardTask, CardUpdate, ChecklistItem, NewCard, WorkEvent};
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
+use crate::backend::work_facts::live_phrase;
 
 use super::caller::Caller;
 use super::AppState;
@@ -343,9 +346,15 @@ fn renews_lease(item: &WorkItem, unavailable: Option<&crate::backend::agent_stat
     decide(&status, Intent::Lease { aimed_at_agent, now_ms }, || false) == Decision::Renew
 }
 
+/// Whether a holder still has its claims: its process runs, or its status line says it is waiting and the time it named
+/// (`quiet_until`) has not ended. Waiting on long work is not dropping it.
+fn holds_on(running: bool, quiet_until: Option<u64>, now_ms: i64) -> bool {
+    running || quiet_until.is_some_and(|until| until > u64::try_from(now_ms).unwrap_or(0))
+}
+
 /// Keep the leases of claims whose holder is alive, so a long tool call or a
 /// model that never calls `heartbeat` doesn't lose its task (§6.8). A holder
-/// is alive while it is registered and its process runs; one that is out of
+/// is alive while it is registered and its process runs or it said it is waiting ([`holds_on`]); one that is out of
 /// quota or signed out is alive but may let go of a task nobody in particular
 /// owns (`renews_lease`). Run before the reap.
 pub(super) fn extend_live_leases(state: &AppState, now: i64) {
@@ -360,8 +369,10 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
                 || (item.claimed_by_uid.is_empty() && r.agent_id == item.claimed_by)
         });
         let alive = holder.is_some_and(|r| {
-            crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
-                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
+            let running = crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
+                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
+            let pane = state.mstore.get::<crate::backend::obj::Block>(&r.block_id).ok().flatten();
+            holds_on(running, pane.and_then(|b| live_phrase::waiting_until(&b.meta)), now)
         });
         if alive {
             let unavailable = holder.and_then(|r| {
@@ -371,6 +382,34 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
                 let _ = state.work_store.work_extend_lease(&item.id, item.attempts, now, LEASE_MS);
             }
         }
+    }
+}
+
+/// How often each srv renews the leases of the holders it runs. Other instances on the computer can share the store;
+/// they know nothing of these holders, and whichever of them claims next reaps a lease that has run out.
+const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
+/// How long every claim is kept when srv starts, while its agents are still being resumed one after another.
+const START_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// Keep claims alive on a timer, not only when a claim is about to reap. Called once, when srv starts.
+pub(crate) fn keep_leases(state: &AppState) {
+    hold_claims_over_a_start(state, now_ms());
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(RENEW_EVERY);
+        loop {
+            every.tick().await;
+            let state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || extend_live_leases(&state, now_ms())).await;
+        }
+    });
+}
+
+/// Every claim, also one that ran out while nothing was running: its holder is not back yet.
+fn hold_claims_over_a_start(state: &AppState, now: i64) {
+    let Ok(claimed) = state.work_store.work_claimed_all() else { return };
+    for item in claimed {
+        let _ = state.work_store.work_extend_lease(&item.id, item.attempts, now, START_GRACE_MS);
     }
 }
 
@@ -418,6 +457,9 @@ pub(super) struct UpdateRequest {
     /// Why it is handed in without media.
     #[serde(default)]
     pub no_media_reason: Option<String>,
+    /// `submit`: how each "done means" point was met. Absent from a caller that knows nothing of points.
+    #[serde(default)]
+    pub done: Option<Vec<crate::backend::storage::work_done::Answer>>,
 }
 
 /// The attempt of a call only a holder can make (`ask`, `submit`).
@@ -719,7 +761,7 @@ pub(super) async fn handle_work_submit(
         let names = attached.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         record(&state, &id, &req.agent_id, "agent", "media", &item.state, &item.state, &format!("attached {names}"));
     }
-    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(card_update(&req))).await;
+    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(card_update(&req)), req.done.clone()).await;
     if !attached.is_empty() {
         body["attached"] = super::work_media::attached_json(&attached);
     }
@@ -757,6 +799,15 @@ pub(super) fn viewer(state: &AppState, caller: Option<&Caller>) -> Option<(Strin
     Some((reg.agent_id.clone(), reg.uid.clone().unwrap_or_default()))
 }
 
+/// The task's "done means" points as numbered lines, on the answer to `get` and `claim`.
+pub(super) fn with_done_when(store: &Store, id: &str, body: &mut Value) {
+    if let Ok(lines) = store.work_done_lines(id) {
+        if !lines.is_empty() {
+            body["done_when"] = json!(lines);
+        }
+    }
+}
+
 /// The most history lines `GET /agentmux/work/:id` returns.
 const GET_HISTORY: usize = 30;
 
@@ -781,6 +832,7 @@ pub(super) async fn handle_work_get(
     let _ = state.work_store.work_card_ensure(&id, now_ms());
     let Ok(Some(task)) = state.work_store.work_board_get(&id) else { return none() };
     let mut v = serde_json::to_value(&task).unwrap_or_default();
+    with_done_when(state.work_store.as_ref(), &task.item.id, &mut v);
     let history = state.work_store.work_events(&task.item.id, GET_HISTORY).unwrap_or_default();
     v["history"] = serde_json::to_value(history).unwrap_or_default();
     // The one line of the task's tokens (`Tasks get` shows it; the detail is `Tasks tokens`).
@@ -1038,6 +1090,9 @@ pub(super) fn why_not_claimed(state: &AppState, id: &str, filter: &ClaimFilter, 
     if !item.target_group.is_empty() && !groups.contains(&item.target_group) {
         return format!("{name} is for group {}, which you aren't in", item.target_group);
     }
+    if let Ok(Some((stage, reason))) = state.work_store.work_hold_of(id) {
+        return format!("{name} is on stage {stage}, which is held: {reason}");
+    }
     if let Some(kind) = filter.kind.as_deref().filter(|k| !k.is_empty() && *k != item.kind) {
         return format!("{name} is not of kind {kind}");
     }
@@ -1056,6 +1111,7 @@ pub(super) fn why_not_claimed(state: &AppState, id: &str, filter: &ClaimFilter, 
 /// Finish a claimed task, for `complete` and `submit`: to Review when it needs
 /// review (the agent can't accept its own work), else done. Answers with the
 /// resulting state and the agent's next waiting task.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn finish(
     state: &AppState,
     caller: Option<&Caller>,
@@ -1064,8 +1120,9 @@ pub(super) async fn finish(
     attempt: i64,
     result: &str,
     update: Option<CardUpdate>,
+    done: Option<Vec<Answer>>,
 ) -> (StatusCode, Json<Value>) {
-    let out = finish_task(state, caller, id, agent_id, attempt, result, update).await;
+    let out = finish_task(state, caller, id, agent_id, attempt, result, update, done).await;
     // A finished task is a boundary: the caller's next work may start fresh
     // (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.5).
     if out.0.is_success() {
@@ -1078,6 +1135,7 @@ pub(super) async fn finish(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_task(
     state: &AppState,
     caller: Option<&Caller>,
@@ -1086,6 +1144,7 @@ async fn finish_task(
     attempt: i64,
     result: &str,
     update: Option<CardUpdate>,
+    done: Option<Vec<Answer>>,
 ) -> (StatusCode, Json<Value>) {
     let now = now_ms();
     let uid = holder_uid(caller);
@@ -1096,14 +1155,24 @@ async fn finish_task(
             if let Some(why) = super::work_media::submit_refusal(&state.work_store, id, item.attempts) {
                 return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
             }
+            link_handed_in_pr(state, id, update.as_ref(), now);
         }
     }
-    let review = state
-        .work_store
-        .work_board_get(id)
-        .ok()
-        .flatten()
-        .is_some_and(|t| t.card.review_required);
+    // What the card's "done means" points make of this hand-in; a refusal is the holder's to hear.
+    let judged = match state.work_store.work_done_judge(id, super::work_done::cleaned(done).as_deref()) {
+        Ok(j) => j,
+        Err(e) => return failed(e),
+    };
+    if let (Judged::Refused(why), Ok(Some(item))) = (&judged, state.work_store.work_queue_get(id)) {
+        if holds(&item, agent_id, uid, attempt) || owns_expired(state, id, agent_id, uid, attempt) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
+        }
+    }
+    let task = state.work_store.work_board_get(id).ok().flatten();
+    let waits = matches!(judged, Judged::Accept { wait: true, .. });
+    // A reopened task goes back to Review: only an accept closes it again.
+    let reopened = state.work_store.work_reopened(id).unwrap_or(false);
+    let review = reopened || waits || judged == Judged::Unanswered || task.as_ref().is_some_and(|t| t.card.review_required);
     let before = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.state).unwrap_or_default();
     let matched = if review {
         state.work_store.work_submit(id, agent_id, uid, attempt, result, now)
@@ -1112,6 +1181,9 @@ async fn finish_task(
     };
     match matched {
         Ok(Some(_)) => {
+            if let Some(t) = &task {
+                super::work_done::handed_in(state, t, &judged, agent_id, now);
+            }
             if let Some(u) = update {
                 let _ = state.work_store.work_card_ensure(id, now);
                 let _ = state.work_store.work_card_update(id, &u, now);
@@ -1136,6 +1208,9 @@ async fn finish_task(
             let holder_uid = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.claimed_by_uid).unwrap_or_default();
             let next_uid = if uid.is_empty() { holder_uid } else { uid.to_string() };
             let mut body = json!({ "ok": true, "state": to });
+            if waits {
+                body["waiting_for_check"] = json!(true);
+            }
             // An agent the operator switched off going on (`kanban:continue`)
             // is told of no next task.
             let goes_on = caller_reg(state, caller).is_none_or(|r| crate::backend::kanban::continues(&state.mstore, &r.block_id));
@@ -1147,6 +1222,16 @@ async fn finish_task(
         Ok(None) => conflict(),
         Err(e) => failed(e),
     }
+}
+
+/// A pull request named in the hand-in's own links counts for its points.
+fn link_handed_in_pr(state: &AppState, id: &str, update: Option<&CardUpdate>, now: i64) {
+    let Some(pr_url) = update.and_then(|u| u.pr_url.clone()) else { return };
+    if !state.work_store.work_done_points(id).is_ok_and(|p| !p.is_empty()) {
+        return;
+    }
+    let _ = state.work_store.work_card_ensure(id, now);
+    let _ = state.work_store.work_card_update(id, &CardUpdate { pr_url: Some(pr_url), ..Default::default() }, now);
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@
  * REPORT_LOGIN_PERSIST_FAILURE_AND_STUCK_WORKING_2026_07_27.md.
  */
 
-import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
@@ -223,13 +223,13 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
     describe("a refused send", () => {
         const file = { id: "a1", name: "shot.png" };
 
-        async function refuse(during?: (model: AgentPaneModel) => void): Promise<void> {
+        async function refuse(during?: (model: AgentPaneModel) => void, refused = true): Promise<void> {
             const model = registerPane(BLOCK_ID, fullRegistration());
             model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
             model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
             hub.agentInput.mockImplementation(async () => {
                 during?.(model);
-                throw new Error("Attachments need a working folder");
+                if (refused) throw new Error("Attachments need a working folder");
             });
             await createRoot(async (dispose) => {
                 const commands = useAgentCommands({
@@ -264,6 +264,31 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             vi.useRealTimers();
             forgetRefusedSend(BLOCK_ID);
             setComposerDraft(BLOCK_ID, "");
+            getAttachmentDraft(BLOCK_ID).removeAll();
+        });
+
+        // Else the pane, which gives an unoffered message back to the composer, would give back one that is being sent.
+        it("that is sent again is not kept while it is on its way, and is kept anew if refused", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "see this", attachments: [file] });
+            let onTheWay: unknown = "not sent";
+            await refuse(() => (onTheWay = refusedSendOf(BLOCK_ID)));
+            expect(onTheWay).toBeUndefined();
+            expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "see this", attachments: [file] });
+        });
+
+        it("kept before is left kept while another message is sent", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "an earlier one", attachments: [] });
+            let onTheWay: unknown = "not sent";
+            await refuse(() => (onTheWay = refusedSendOf(BLOCK_ID)));
+            expect(onTheWay).toEqual({ text: "an earlier one", attachments: [] });
+        });
+
+        it("kept before goes back to the composer when another message gets through, and is not dropped", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "typed while signed out", attachments: [] });
+            await refuse(undefined, false);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(getComposerDraft(BLOCK_ID)).toBe("typed while signed out");
+            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
 
         it("with no failure row puts its text and files back in the composer, and keeps no copy", async () => {
@@ -274,13 +299,23 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
 
-        it("with a failure row is kept for its Retry, and the composer is left alone", async () => {
-            await refuse((model) =>
-                raiseFailure(model, { source: "live", failure: { code: "spawn_failure", title: "t", detail: "", retryable: true } as AgentFailure, at: Date.now() }),
-            );
+        const row = (code: AgentFailure["code"]) => (model: AgentPaneModel) =>
+            raiseFailure(model, { source: "live", failure: { code, title: "t", detail: "", retryable: false } as AgentFailure, at: Date.now() });
+
+        it.each(["rate_limited", "auth", "unknown_non_zero"] as const)("with a row that can send it (%s) is kept, and the composer is left alone", async (code) => {
+            await refuse(row(code));
             await vi.advanceTimersByTimeAsync(2_000);
             expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "see this", attachments: [file] });
             expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+        });
+
+        // `spawn_failure` is what a container agent gets while Docker is not running.
+        it.each(["spawn_failure", "context_exceeded", "agent_deleted"] as const)("with a row that has no way to send it (%s) goes back to the composer", async (code) => {
+            await refuse(row(code));
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(getComposerDraft(BLOCK_ID)).toBe("see this");
+            expect(getAttachmentDraft(BLOCK_ID).items().map((i) => i.name)).toEqual(["shot.png"]);
+            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
     });
 

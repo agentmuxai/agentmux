@@ -101,6 +101,70 @@ fn reading_a_log_again_counts_nothing_twice() {
 }
 
 #[test]
+fn one_read_starts_no_more_logs_past_its_total_newest_first() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let rows = |input| [session_row("/w/mine"), call_row(now, "deepseek-v4-flash", input, 10, 0)];
+    // Written oldest first, so the newest is not the one a folder listing is likely to give first.
+    for (id, input, age_secs) in [("old", 100, 30), ("middle", 10, 20), ("new", 1, 10)] {
+        write_log(home.path(), "--a--", id, &rows(input));
+        let file = home.path().join("sessions").join("--a--").join(id).join("session.v4.jsonl.zstd");
+        let at = SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    }
+    // Room for exactly the two newest.
+    let room = (rows(1).join("\n").len() + rows(10).join("\n").len()) as u64;
+    let first = today_within(home.path(), "/w/mine", now, room);
+    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the third is not started");
+    let next = today_within(home.path(), "/w/mine", now, room);
+    assert_eq!((next.requests, next.tokens.input), (3, 111), "the two read are kept, so the total goes to the third");
+}
+
+#[test]
+fn a_log_not_read_yet_goes_before_one_that_only_grew() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let age = |id: &str, secs: u64| {
+        let file = home.path().join("sessions").join("--a--").join(id).join("session.v4.jsonl.zstd");
+        let at = SystemTime::now() - std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    };
+    let row = |input| call_row(now, "deepseek-v4-flash", input, 10, 0);
+    write_log(home.path(), "--a--", "old", &[session_row("/w/mine"), row(100)]);
+    age("old", 30);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1)]);
+    age("new", 20);
+    // Room for one log a read: the newest first.
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 1);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1), row(10)]);
+    age("new", 10);
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 101, "the one never read, and what was read of the other");
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 111);
+}
+
+#[test]
+fn a_log_once_started_is_read_to_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 5, 1, 0), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    let day = today_within(home.path(), "/w/mine", now, 1);
+    assert_eq!((day.requests, day.tokens.input), (2, 12), "the newest calls are not what the total costs");
+}
+
+#[test]
+fn a_line_too_long_is_passed_over_and_a_log_is_read_no_further_than_its_bound() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "long", &[session_row("/w/mine"), "x".repeat(MAX_LINE + 1), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    assert_eq!(today(home.path(), "/w/mine", now).tokens.input, 7, "the call after the long line counts");
+    let mut rows = vec![session_row("/w/other"), call_row(now, "deepseek-v4-flash", 3, 1, 0)];
+    rows.extend((0..40).map(|_| "y".repeat(1 << 20)));
+    rows.push(call_row(now, "deepseek-v4-flash", 100, 1, 0));
+    write_log(home.path(), "--b--", "vast", &rows);
+    assert_eq!(today(home.path(), "/w/other", now).tokens.input, 3, "what was read up to the bound counts");
+}
+
+#[test]
 fn a_folder_with_no_sessions_or_an_unreadable_log_is_a_day_of_nothing() {
     let home = tempfile::tempdir().unwrap();
     assert_eq!(today(home.path(), "/w/mine", 1_000).requests, 0, "no sessions folder at all");
@@ -129,7 +193,8 @@ fn a_log_that_cannot_be_read_today_does_not_give_back_yesterdays_day() {
     seen().lock().unwrap().insert(path.clone(), (meta.modified().unwrap() - std::time::Duration::from_secs(1), 0, yesterday.div_euclid(DAY_MS), Some("/w/mine".into()), Spend { requests: 9, ..Default::default() }, Arc::new(Vec::new())));
     std::fs::write(&path, b"being written").unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    assert!(read_one(&path, modified, 13, now).is_none(), "the cached day is yesterday's");
+    let mut left = MAX_READ;
+    assert!(read_one(&path, modified, 13, now, &mut left).is_none(), "the cached day is yesterday's");
 }
 
 #[test]

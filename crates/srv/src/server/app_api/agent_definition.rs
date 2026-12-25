@@ -157,7 +157,7 @@ fn fresh_message(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest,
         return Ok(None);
     }
     let handoff = req.handoff.as_deref().map(str::trim).unwrap_or_default();
-    super::agent_model::check_fresh(state, &agent.id, handoff).map_err(bad)?;
+    super::agent_model::check_fresh(state, &agent.id, handoff, false).map_err(bad)?;
     Ok(Some(super::agent_context::switch_message(&super::agent_model::place_label(harness, route, model), handoff)))
 }
 
