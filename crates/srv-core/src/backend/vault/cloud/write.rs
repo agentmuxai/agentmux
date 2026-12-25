@@ -5,6 +5,11 @@
 //! other record and part stays as it is, and the head follows the one this machine has checked. A record the copy already
 //! holds at that version is left out, and none is dropped: the service keeps every record it has been given. What is built
 //! passes the checks a reader applies before it is handed back, and a copy that would no longer fit is not built in part.
+//!
+//! A version the copy holds is written over only by a later one made on top of it, or by one the caller says its merge
+//! keeps current over it. The second is needed because the merge ([`crate::backend::vault::sync_merge`]) keeps one of two
+//! changes made apart with that change's own base, and keeps a value over a later delete that had not seen it: neither
+//! can be told from a change that was never merged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,11 +22,24 @@ use super::record::{self, Content, Plain};
 use super::wire::{self, key_id, Head, HeadKind, PartRef, RecordHeader};
 use super::{canon, keys};
 use crate::backend::vault::seal::Key;
+use crate::backend::vault::sync_seal::Version;
 
 /// A push on a founded copy, and the mark this machine holds once the service has taken it.
 pub struct Written {
     pub push: Push,
     pub mark: Mark,
+}
+
+/// A version the copy holds that the caller has merged: what it gives for that record is what the merge keeps current.
+pub struct Merged<'a> {
+    pub id: &'a str,
+    pub version: &'a Version,
+}
+
+/// Whether `item` may take the place of the version `held`.
+fn replaces(item: &Item<'_>, held: &Version, merged: &[Merged<'_>]) -> bool {
+    let built_on_it = *item.version > *held && item.base.is_some_and(|base| base >= held);
+    built_on_it || merged.iter().any(|m| m.id == item.id && m.version == held)
 }
 
 /// A record of the copy as it will be after the push.
@@ -61,7 +79,12 @@ fn records_of(from: &Snapshot) -> Option<Records> {
 }
 
 /// Seals `changes` over `records`. Gives the ids of the ones that differ from what was held, each with the part it was in.
-fn seal_changes(records: &mut Records, sealing: &Sealing<'_>, changes: &[Item<'_>]) -> Result<BTreeMap<String, Option<u32>>, NotBuilt> {
+fn seal_changes(
+    records: &mut Records,
+    sealing: &Sealing<'_>,
+    changes: &[Item<'_>],
+    merged: &[Merged<'_>],
+) -> Result<BTreeMap<String, Option<u32>>, NotBuilt> {
     let (mut changed, mut named) = (BTreeMap::new(), BTreeSet::new());
     for item in changes {
         let plain = Plain { id: item.id, version: item.version, base: item.base, content: item.content };
@@ -70,8 +93,14 @@ fn seal_changes(records: &mut Records, sealing: &Sealing<'_>, changes: &[Item<'_
             return Err(NotBuilt::Failed);
         }
         let version = item.version.text();
-        if records.get(&record.record_id).is_some_and(|held| held.header.version == version) {
-            continue;
+        if let Some(held) = records.get(&record.record_id) {
+            if held.header.version == version {
+                continue;
+            }
+            let theirs = record::version(&held.header.version).ok_or(NotBuilt::Failed)?;
+            if !replaces(item, &theirs, merged) {
+                return Err(NotBuilt::MergeFirst);
+            }
         }
         if framed(&record.sealed) > MAX_PART_BYTES {
             return Err(NotBuilt::TooLarge(TooLarge::Part));
@@ -177,8 +206,8 @@ fn parts_of(from: &Snapshot, records: &Records, dirty: &BTreeSet<u32>) -> Option
 }
 
 /// The push that writes `changes` to the copy `from`, which is the one `mark` has checked, signed by the machine `seed`
-/// is the key of.
-pub fn changes(seed: &[u8; 32], mark: &Mark, from: &Snapshot, changes: &[Item<'_>]) -> Result<Written, NotBuilt> {
+/// is the key of. `merged` names the versions of the copy the caller's merge went over.
+pub fn changes(seed: &[u8; 32], mark: &Mark, from: &Snapshot, changes: &[Item<'_>], merged: &[Merged<'_>]) -> Result<Written, NotBuilt> {
     if from.head.hash().as_deref() != Some(mark.head_hash.as_str()) {
         return Err(NotBuilt::Failed);
     }
@@ -187,7 +216,7 @@ pub fn changes(seed: &[u8; 32], mark: &Mark, from: &Snapshot, changes: &[Item<'_
     let (key, secret) = keys::open_mine(sealed, &from.head.collection, mark.epoch, seed).ok_or(NotBuilt::Failed)?;
     let sealing = Sealing { collection: &from.head.collection, epoch: mark.epoch, key, secret, origin: me.clone() };
     let mut records = records_of(from).ok_or(NotBuilt::Failed)?;
-    let changed = seal_changes(&mut records, &sealing, changes)?;
+    let changed = seal_changes(&mut records, &sealing, changes, merged)?;
     if changed.is_empty() {
         return Err(NotBuilt::Nothing);
     }

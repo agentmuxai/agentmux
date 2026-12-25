@@ -289,7 +289,7 @@ fn one_more(case: &Case) -> Written {
     let from = Snapshot { head: case.founding.push.head.clone(), headers: Vec::new(), parts: BTreeMap::new() };
     let version = Version::new(1_800_000_000_000, 0, "machine-a");
     let add = Item { id: "e_0000000000000001", version: &version, base: None, seq: 1, content: Content::Body(b"made-up") };
-    write::changes(&[3u8; 32], &case.founding.mark, &from, &[add]).ok().expect("it is built")
+    write::changes(&[3u8; 32], &case.founding.mark, &from, &[add], &[]).ok().expect("it is built")
 }
 
 #[test]

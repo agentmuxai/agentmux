@@ -22,6 +22,11 @@ fn item<'a>(id: &'a str, version: &'a Version, content: Content<'a>) -> Item<'a>
     Item { id, version, base: None, seq: 1, content }
 }
 
+/// `item` as changed on top of the version `base`.
+fn on<'a>(base: &'a Version, item: Item<'a>) -> Item<'a> {
+    Item { base: Some(base), ..item }
+}
+
 fn ids(count: usize) -> Vec<String> {
     (0..count).map(|n| format!("e_{n:016x}")).collect()
 }
@@ -70,8 +75,8 @@ fn a_change_and_an_addition_are_written_and_read_back() {
     let (before, now) = (version(1), version(2));
     let got = founded(&[item(FIRST, &before, Content::Body(b"one")), item(GONE, &before, Content::Tombstone)]);
     let from = copy_of(&got.push);
-    let changed = Item { base: Some(&before), seq: 2, ..item(FIRST, &now, Content::Body(b"changed")) };
-    let written = changes(&SEED, &got.mark, &from, &[changed, item(ADDED, &now, Content::Body(b"added"))]).ok().expect("it is built");
+    let changed = Item { seq: 2, ..on(&before, item(FIRST, &now, Content::Body(b"changed"))) };
+    let written = changes(&SEED, &got.mark, &from, &[changed, item(ADDED, &now, Content::Body(b"added"))], &[]).ok().expect("it is built");
 
     let push = &written.push;
     assert_eq!((push.base_generation, push.head.generation, push.head.kind), (1, 2, HeadKind::Data));
@@ -88,7 +93,9 @@ fn a_part_nothing_changed_in_is_not_sent_again() {
     let (ids, body, now) = (ids(3), vec![b'x'; 40_000], version(2));
     let got = founded_with(&ids, &body);
     let from = copy_of(&got.push);
-    let written = changes(&SEED, &got.mark, &from, &[item(&ids[1], &now, Content::Tombstone)]).ok().expect("it is built");
+    let before = version(1);
+    let gone = [on(&before, item(&ids[1], &now, Content::Tombstone))];
+    let written = changes(&SEED, &got.mark, &from, &gone, &[]).ok().expect("it is built");
 
     let push = &written.push;
     assert_eq!((push.parts.len(), push.records.len(), push.head.parts.len()), (1, 1, 3));
@@ -105,7 +112,9 @@ fn a_record_that_outgrows_its_part_moves_to_another() {
     assert_eq!(got.push.head.parts.len(), 1);
     let from = copy_of(&got.push);
     let grown = vec![b'y'; 50_000];
-    let written = changes(&SEED, &got.mark, &from, &[item(&ids[0], &now, Content::Body(&grown))]).ok().expect("it is built");
+    let before = version(1);
+    let grew = [on(&before, item(&ids[0], &now, Content::Body(&grown)))];
+    let written = changes(&SEED, &got.mark, &from, &grew, &[]).ok().expect("it is built");
 
     let push = &written.push;
     assert_eq!((push.head.parts.len(), push.parts.len(), push.records.len()), (2, 2, 1));
@@ -119,7 +128,7 @@ fn what_the_copy_already_holds_writes_nothing() {
     let got = founded(&[item(FIRST, &first, Content::Body(b"one"))]);
     let from = copy_of(&got.push);
     for same in [vec![], vec![item(FIRST, &first, Content::Body(b"one"))]] {
-        assert_eq!(changes(&SEED, &got.mark, &from, &same).err(), Some(NotBuilt::Nothing));
+        assert_eq!(changes(&SEED, &got.mark, &from, &same, &[]).err(), Some(NotBuilt::Nothing));
     }
 }
 
@@ -129,11 +138,12 @@ fn a_copy_that_would_no_longer_fit_is_not_built() {
     let got = founded_with(&ids[..MAX_PARTS], &body);
     let from = copy_of(&got.push);
     let one_more = [item(&ids[MAX_PARTS], &now, Content::Body(&body))];
-    assert_eq!(changes(&SEED, &got.mark, &from, &one_more).err(), Some(NotBuilt::TooLarge(TooLarge::Parts)));
+    assert_eq!(changes(&SEED, &got.mark, &from, &one_more, &[]).err(), Some(NotBuilt::TooLarge(TooLarge::Parts)));
 
     let huge = vec![b'x'; MAX_PART_BYTES];
-    let too_big = [item(&ids[0], &now, Content::Body(&huge))];
-    assert_eq!(changes(&SEED, &got.mark, &from, &too_big).err(), Some(NotBuilt::TooLarge(TooLarge::Part)));
+    let before = version(1);
+    let too_big = [on(&before, item(&ids[0], &now, Content::Body(&huge)))];
+    assert_eq!(changes(&SEED, &got.mark, &from, &too_big, &[]).err(), Some(NotBuilt::TooLarge(TooLarge::Part)));
 }
 
 #[test]
@@ -161,7 +171,7 @@ fn a_push_is_not_built_on_a_copy_the_mark_has_not_checked() {
     let other = founded(&[]);
     let from = copy_of(&other.push);
     let add = [item(FIRST, &now, Content::Body(b"one"))];
-    assert_eq!(changes(&SEED, &got.mark, &from, &add).err(), Some(NotBuilt::Failed));
+    assert_eq!(changes(&SEED, &got.mark, &from, &add, &[]).err(), Some(NotBuilt::Failed));
 }
 
 #[test]
@@ -170,7 +180,7 @@ fn a_change_older_than_what_the_copy_holds_is_not_written_over_it() {
     let got = founded(&[item(FIRST, &held, Content::Body(b"newer"))]);
     let from = copy_of(&got.push);
     let stale = [item(FIRST, &older, Content::Body(b"older"))];
-    assert!(changes(&SEED, &got.mark, &from, &stale).ok().is_none());
+    assert_eq!(changes(&SEED, &got.mark, &from, &stale, &[]).err(), Some(NotBuilt::MergeFirst));
 }
 
 #[test]
@@ -180,6 +190,20 @@ fn a_later_change_made_without_what_the_copy_holds_is_not_written_over_it() {
     let from = copy_of(&got.push);
     for base in [None, Some(&first)] {
         let apart = [Item { base, ..item(FIRST, &later, Content::Body(b"mine")) }];
-        assert!(changes(&SEED, &got.mark, &from, &apart).ok().is_none(), "{base:?}");
+        assert_eq!(changes(&SEED, &got.mark, &from, &apart, &[]).err(), Some(NotBuilt::MergeFirst), "{base:?}");
     }
+}
+
+#[test]
+fn what_the_merge_keeps_current_is_written_over_the_version_it_names() {
+    let (first, older, held) = (version(1), version(2), version(3));
+    let got = founded(&[on(&first, item(FIRST, &held, Content::Tombstone))]);
+    let from = copy_of(&got.push);
+    // A value kept over a later delete that had not seen it.
+    let kept = [on(&first, item(FIRST, &older, Content::Body(b"kept")))];
+    let other = [Merged { id: FIRST, version: &first }, Merged { id: GONE, version: &held }];
+    assert_eq!(changes(&SEED, &got.mark, &from, &kept, &other).err(), Some(NotBuilt::MergeFirst), "another version, another record");
+    let written = changes(&SEED, &got.mark, &from, &kept, &[Merged { id: FIRST, version: &held }]).ok().expect("it is built");
+    let copy = after(from, &written.push);
+    assert_eq!(opened(&copy, &written.mark), vec![(FIRST.to_string(), Some(4))]);
 }

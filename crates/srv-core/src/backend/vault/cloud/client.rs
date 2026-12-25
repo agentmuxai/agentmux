@@ -32,7 +32,8 @@ pub const STAGING_BASE: &str = "https://cloud.staging.agentmux.ai/vault-sync";
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The most of an answer that is read.
+/// The most of an answer that is read. The longest one is the record rows: the service keeps at most two a record, its
+/// latest and the one before, which for a full Vault is under half of this.
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
 /// The sign-in a call is made with.
@@ -47,6 +48,8 @@ pub struct SignIn {
 pub enum Failed {
     /// No answer that can be used, or one that says to wait: nothing changes here, and it is asked again later.
     Away,
+    /// The answer is longer than is read. Asking again brings the same one.
+    TooLong,
     /// The sign-in is not one staging issued: nothing was sent.
     OtherSignIn,
     /// The service said no, with its status and its short code.
@@ -116,7 +119,7 @@ async fn read_capped(mut answer: reqwest::Response) -> Result<Vec<u8>, Failed> {
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|_| Failed::Away)? {
         if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-            return Err(Failed::Away);
+            return Err(Failed::TooLong);
         }
         body.extend_from_slice(&chunk);
     }

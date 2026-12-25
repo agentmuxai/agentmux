@@ -65,7 +65,7 @@ pub fn seal(key: &Key, secret: &IdSecret, collection: &str, epoch: u32, record: 
 }
 
 /// A version from the text a header carries (`Version::text`), and only from exactly that text.
-fn version(text: &str) -> Option<Version> {
+pub(super) fn version(text: &str) -> Option<Version> {
     let mut parts = text.splitn(3, '.');
     let version = Version::new(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?);
     (version.text() == text).then_some(version)

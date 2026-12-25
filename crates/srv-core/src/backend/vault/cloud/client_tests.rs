@@ -242,3 +242,10 @@ async fn a_push_that_is_refused_for_another_reason_is_not_sent_again() {
     assert_eq!(client(&base).push(&sign_in(), &collection, &push).await, Err(refused));
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn an_answer_longer_than_is_read_is_not_taken_for_no_answer() {
+    let long: &'static str = Box::leak("x".repeat(MAX_ANSWER_BYTES + 1).into_boxed_str());
+    let (base, _) = stand_in("200 OK", String::new(), long).await;
+    assert_eq!(client(&base).collections(&sign_in()).await, Err(Failed::TooLong));
+}

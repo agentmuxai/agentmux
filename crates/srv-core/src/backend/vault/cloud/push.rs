@@ -108,6 +108,8 @@ pub enum NotBuilt {
     Failed,
     /// Nothing given differs from what the copy holds.
     Nothing,
+    /// The copy holds a version of a record that the one given was not built on: it is merged first.
+    MergeFirst,
 }
 
 type Sealed = Vec<(String, Vec<u8>)>;
