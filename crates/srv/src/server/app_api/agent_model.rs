@@ -359,6 +359,13 @@ fn fresh_refused(why: &str, model_saved: bool) -> String {
     }
 }
 
+/// Whether a fresh switch's model was already saved to the pane's runtime by the picker: only the harness's own model
+/// (an empty route with a model named) is saved before `agent.model.switch` asks for the fresh session. Going Back to
+/// the harness's own sign-in sends an empty route and model, so nothing was saved first.
+fn fresh_model_saved(route: &str, model: &str) -> bool {
+    route.is_empty() && !model.trim().is_empty()
+}
+
 /// Starts the fresh sessions of a model change. A running pane ends its session when its turn ends and starts the new one
 /// with `message`, on the model the agent is set to now; a pane with no controller (a stopped agent) forgets the session
 /// it would resume, so its next start begins a new one. Returns how many panes will start fresh, and what could not.
@@ -417,9 +424,10 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
     }
     let handoff = req.handoff.as_deref().map(str::trim).unwrap_or_default();
     // Before anything changes: a fresh session that can't be started must not leave the model moved behind it. A
-    // harness's own model is the pane runtime setting, saved by the picker before it asks for the fresh session.
+    // harness's own model (an empty route with a model named) is the pane runtime setting, saved by the picker before
+    // it asks for the fresh session; Back to the harness's own sign-in sends no model and saved nothing first.
     if req.fresh {
-        let model_saved = route.is_empty();
+        let model_saved = fresh_model_saved(route, &req.model);
         check_fresh(state, &def.id, handoff, model_saved)?;
     }
     let moved = switch::move_to(&state.mstore, &def.id, &harness, target, |r| route_key::present(&state.identity_store, r.key_label))?;
@@ -631,5 +639,14 @@ mod tests {
         assert!(!saved.contains("not made"), "{saved}");
         let not_saved = fresh_refused("the pane can't start a new session", false);
         assert!(not_saved.contains("this model change was not made"), "{not_saved}");
+    }
+
+    #[test]
+    fn a_fresh_harness_model_is_saved_only_with_an_empty_route_and_a_model_named() {
+        assert!(fresh_model_saved("", "haiku"));
+        assert!(fresh_model_saved("", "  haiku  "));
+        assert!(!fresh_model_saved("", ""), "Back to the harness's own sign-in saved no model first");
+        assert!(!fresh_model_saved("", "   "));
+        assert!(!fresh_model_saved("openrouter", "haiku"));
     }
 }
