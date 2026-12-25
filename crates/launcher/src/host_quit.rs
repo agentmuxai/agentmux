@@ -19,6 +19,7 @@
 //! pipe refuses the request, or the host does not exit in time, the launcher
 //! stops the app itself: the supervisor ends its loop, srv closes the agents
 //! and exits through its own stop path, and the job takes the host with it.
+//! A quit asked before the supervisor is that far is kept until it is, and then carried out the same way.
 //!
 //! On macOS the quit can start in the host (the app menu, ⌘Q, the Dock, logout).
 //! It sends `QuitApp` up the same pipe and is answered as the tray is.
@@ -73,6 +74,12 @@ pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>, data_dir: &Path, d
         data_dir,
         dir_hash,
     });
+    // A quit asked while AgentMux was still starting had nothing to carry it out. No window program has been started
+    // yet, so there is none to ask: the launcher stops what it did start.
+    if quit_requested() {
+        crate::log("quit: asked while AgentMux was starting");
+        FORCE.notify_one();
+    }
 }
 
 /// Whether `cmd`, from a client registered as `from`, is the host saying a quit was asked for.
@@ -97,10 +104,10 @@ pub fn quit_requested() -> bool {
     QUIT_REQUESTED.load(Ordering::SeqCst)
 }
 
-/// Completes when a quit could not be left to the host. The supervisor ends its loop on it.
+/// Completes when a quit cannot be left to the host. The supervisor ends its loop on it.
 pub async fn forced() {
     FORCE.notified().await;
-    crate::log("quit: the host did not carry it out; stopping the app from the launcher");
+    crate::log("quit: stopping the app from the launcher");
 }
 
 /// Whether the host's exit with code 0 was a finish. It is not when nobody asked for a quit and the
@@ -284,14 +291,15 @@ pub fn say_quit_held() {
 /// runtime. A quit the host does not carry out is carried out by the launcher.
 pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
     QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    // Still starting: `install` carries this out. `QUITTING` is left free, so that a later Quit still counts.
+    let Some(ctx) = INSTALLED.get() else {
+        crate::log("quit: asked before AgentMux has started");
+        return;
+    };
     if !begin(&QUITTING) {
         crate::log("quit: already quitting; this request joins it");
         return;
     }
-    let Some(ctx) = INSTALLED.get() else {
-        crate::tray::forward_tray_cmd(data_dir, dir_hash, "quit_app");
-        return;
-    };
     let own = env!("CARGO_PKG_VERSION");
     let observe = || {
         let version = ctx.runtime.block_on(async { running_host_version(&*ctx.state.lock().await) });
@@ -323,6 +331,35 @@ pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    /// The tray's Quit is there before the app is up. It is carried out once it is, without first looking for a window
+    /// program that has not been started. Runs again in a process of its own: what it sets is the whole launcher's.
+    #[test]
+    fn a_quit_asked_while_starting_is_carried_out_once_the_app_is_up() {
+        const ALONE: &str = "AGENTMUX_TEST_EARLY_QUIT";
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(ALONE).is_none() {
+            let test = concat!(module_path!(), "::a_quit_asked_while_starting_is_carried_out_once_the_app_is_up");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.split_once("::").unwrap().1, "--exact", "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        quit_host(dir.path(), "test");
+        assert!(quit_requested());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let (events, _) = tokio::sync::broadcast::channel(8);
+            let state = Arc::new(Mutex::new(State::default()));
+            install(Arc::new(HostPipe::new(events, Arc::clone(&state))), state, dir.path(), "test");
+            let stopped = tokio::time::timeout(Duration::from_secs(2), forced()).await;
+            assert!(stopped.is_ok(), "the quit was lost");
+        });
+    }
 
     #[test]
     fn the_host_is_told_apart_by_version() {
