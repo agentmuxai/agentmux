@@ -198,8 +198,8 @@ fn settle(state: &AppState, work_id: &str, shared: Option<&Path>, now: i64) -> R
         if !store.work_done_end_wait(work_id).map_err(|e| e.to_string())? {
             return Ok(false);
         }
-        // One that asked for a review stays there, now waiting on the person.
-        if !t.card.review_required {
+        // One that asked for a review, or was reopened, stays there, now waiting on the person.
+        if !t.card.review_required && !store.work_reopened(work_id).map_err(|e| e.to_string())? {
             if let Some(m) = store.work_accept(work_id, now).map_err(|e| e.to_string())? {
                 record(state, work_id, AGENTMUX, "system", "completed", &m.from, &m.to, "its checks are met");
                 crate::backend::kanban::notify_unlocked(store, &state.mstore, work_id);

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::store::Store;
 use super::work_board::BoardTask;
 use super::work_card_prs::WorkCardPr;
-use super::work_done_rules::{gate_id, hand_in, standing, words, HandIn, Point, PointKind, Standing};
+use super::work_done_rules::{gate_id, hand_in, points_named, standing, words, HandIn, Point, PointKind, Standing};
 use super::work_factory_gates::{mark_state, GateMark, NewMark};
 use super::work_queue::work_state;
 use super::StoreError;
@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS db_work_done_cards (
     unanswered     INTEGER NOT NULL DEFAULT 0,
     holder_changed INTEGER NOT NULL DEFAULT 0,
     sent_back      TEXT NOT NULL DEFAULT '',
-    told_closed    TEXT NOT NULL DEFAULT ''
+    told_closed    TEXT NOT NULL DEFAULT '',
+    going_back     TEXT NOT NULL DEFAULT ''
 );
 ";
 
@@ -336,7 +337,7 @@ impl Store {
         };
         let conn = self.conn().lock().unwrap();
         conn.execute(
-            "UPDATE db_work_done_cards SET waiting = ?2, unanswered = ?3, sent_back = '', told_closed = '' WHERE work_id = ?1",
+            "UPDATE db_work_done_cards SET waiting = ?2, unanswered = ?3, sent_back = '', told_closed = '', going_back = '' WHERE work_id = ?1",
             params![work_id, waiting, unanswered],
         )?;
         Ok(())
@@ -377,29 +378,47 @@ impl Store {
         Ok(points.iter().filter(|p| standing(p, &marks, &prs) == Standing::Failed).map(|p| p.id).collect())
     }
 
-    /// Count one round against each of `failed` and keep what was said. `None` when no point failed: an ordinary send-back.
+    /// Count one round against each of `failed` and keep what was said. A point sent back and not handed in since is on its
+    /// way already and counts no second round. `None` when none counted: an ordinary send-back.
     pub fn work_done_round(&self, work_id: &str, failed: &[i64], reason: &str) -> Result<Option<Round>, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
+        let was: String = tx
+            .query_row("SELECT going_back FROM db_work_done_cards WHERE work_id = ?1", params![work_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default();
+        let mut going_back: Vec<i64> = was.split(',').filter_map(|id| id.parse().ok()).collect();
         let mut numbers = Vec::new();
         let mut most = 0;
         for (i, (p, rounds)) in points_of(&tx, work_id)?.iter().enumerate() {
             if !failed.contains(&p.id) {
                 continue;
             }
-            tx.execute("UPDATE db_work_done SET rounds = rounds + 1 WHERE work_id = ?1 AND id = ?2", params![work_id, p.id])?;
             numbers.push((i + 1).to_string());
+            if going_back.contains(&p.id) {
+                continue;
+            }
+            tx.execute("UPDATE db_work_done SET rounds = rounds + 1 WHERE work_id = ?1 AND id = ?2", params![work_id, p.id])?;
+            going_back.push(p.id);
             most = most.max(rounds + 1);
         }
+        let going_back = going_back.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let said = match numbers.len() {
             0 => String::new(),
             1 => format!("point {}", numbers[0]),
             _ => format!("points {}", numbers.join(", ")),
         };
-        let said = if said.is_empty() || reason.is_empty() { said } else { format!("{said}: {}", reason.chars().take(200).collect::<String>()) };
+        // A reason that already opens by naming a point is the whole line.
+        let names_it = reason.to_ascii_lowercase().starts_with("point") && !points_named(reason).is_empty();
+        let why = reason.chars().take(200).collect::<String>();
+        let said = match () {
+            _ if said.is_empty() || why.is_empty() => said,
+            _ if names_it => why,
+            _ => format!("{said}: {why}"),
+        };
         tx.execute(
-            "UPDATE db_work_done_cards SET waiting = 0, unanswered = 0, sent_back = ?2 WHERE work_id = ?1",
-            params![work_id, said],
+            "UPDATE db_work_done_cards SET waiting = 0, unanswered = 0, sent_back = ?2, going_back = ?3 WHERE work_id = ?1",
+            params![work_id, said, going_back],
         )?;
         tx.commit()?;
         Ok((most > 0).then_some(Round { n: most, hold: most >= MAX_ROUNDS }))

@@ -1133,7 +1133,9 @@ async fn finish_task(
     }
     let task = state.work_store.work_board_get(id).ok().flatten();
     let waits = matches!(judged, Judged::Accept { wait: true, .. });
-    let review = waits || judged == Judged::Unanswered || task.as_ref().is_some_and(|t| t.card.review_required);
+    // A reopened task goes back to Review: only an accept closes it again.
+    let reopened = state.work_store.work_reopened(id).unwrap_or(false);
+    let review = reopened || waits || judged == Judged::Unanswered || task.as_ref().is_some_and(|t| t.card.review_required);
     let before = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.state).unwrap_or_default();
     let matched = if review {
         state.work_store.work_submit(id, agent_id, uid, attempt, result, now)

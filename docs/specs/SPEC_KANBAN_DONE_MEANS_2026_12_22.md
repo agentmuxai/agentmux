@@ -77,6 +77,9 @@ A pull request's merge already can close a task. With points, it closes the task
 - A reviewer marks a point `failed` with `Factory gate_mark` (gate `done-3`, the card's third point), or uses `send_back` and names it ("point 3"). Either way the task returns to its holder with the reason. A point is marked `failed` only while the task is claimed or in `review`: a mark on a task nobody has could not be answered.
 - Where two AgentMux on one computer share the board, a send-back for checks is made by the one that has the holder, or by either when the holder runs in neither. A round is counted once.
 - Accepting or reopening a task ends its wait, so a check that turns true later does not close a reopened task.
+- A reopened task, with points or without, stays open until someone accepts it: no merge or check closes it, and a
+  hand-in puts it in Review. Every task accepted in the last week can be reopened, whoever accepted it.
+- A point sent back and not handed in since counts no second round when it is marked again.
 - A task moved to another board keeps its points and their rounds.
 - A send-back clears the marks, so the next hand-in states every evidence point again.
 - At hand-in the holder was already offered its next task, so after an automatic send-back it holds two. AgentMux wakes it with the failed point. If it is gone, the task waits for that agent, as a send-back does today.

@@ -171,14 +171,18 @@ pub(crate) fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> O
     })
 }
 
-/// A Done task an agent accepted, for its card and Reopen.
-type DelegateAccepts = std::collections::HashMap<String, (String, String, i64)>;
+/// The recently accepted tasks, for a Done card's Reopen and the line that says an agent accepted it.
+type Accepts = std::collections::HashMap<String, (String, String, i64, String)>;
 
-fn task_json(t: &BoardTask, holder: Option<Value>, unavailable: Option<Value>, accepts: &DelegateAccepts, names: &Names) -> Value {
+fn task_json(t: &BoardTask, holder: Option<Value>, unavailable: Option<Value>, accepts: &Accepts, names: &Names) -> Value {
     let mut v = serde_json::to_value(&t.item).unwrap_or_else(|_| json!({}));
     if let Some(o) = v.as_object_mut() {
-        if let Some((name, said, at)) = accepts.get(&t.item.id).filter(|_| t.item.state == work_state::DONE) {
-            o.insert("accepted_by".into(), json!({ "name": name, "said": said, "at": at }));
+        if let Some((name, said, at, kind)) = accepts.get(&t.item.id).filter(|_| t.item.state == work_state::DONE) {
+            o.insert("reopen_by".into(), json!({ "name": name, "you": kind == "operator" }));
+            // Only an agent's acceptance is named on the card.
+            if kind == "delegate" {
+                o.insert("accepted_by".into(), json!({ "name": name, "said": said, "at": at }));
+            }
         }
         o.insert("card".into(), serde_json::to_value(&t.card).unwrap_or_default());
         o.insert("holder".into(), holder.unwrap_or(Value::Null));
@@ -300,7 +304,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             fill_media_paths(t);
         }
         super::kanban_tokens::mark_not_measured(&work, &mstore, &id_store, &mut tasks);
-        let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
+        let accepts = work.work_recent_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
         // Only a holder's matters, and only when it is limited or signed out.
         let unavailable: Vec<Option<Value>> = regs
@@ -399,7 +403,7 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     fill_media_paths(&mut t);
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
-    let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
+    let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
     // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
@@ -1167,15 +1171,22 @@ mod tests {
         let events = state.identity_store.work_events(&id, 10).unwrap();
         assert!(events.iter().any(|e| e.kind == "reopened" && e.actor_kind == "operator"), "{events:?}");
 
-        // Their own Accept then stands, and can't be reopened as an agent's.
+        // A reopened task waits for someone's accept: a merge does not close it.
+        let pr = crate::backend::kanban::prs::PrRef { repo: "o/r".into(), number: 41 };
+        assert!(!crate::backend::kanban::prs::close_merged(&state.identity_store, &id, &pr, now_ms()));
+        assert_eq!(task_of(&state, &id).await["state"], "review");
+
+        // Their own Accept can be reopened too, and no card says an agent accepted it.
         act(&state, json!({"action": "accept", "id": id})).await.unwrap();
-        assert!(task_of(&state, &id).await["accepted_by"].is_null());
-        let err = act(&state, json!({"action": "reopen", "id": id})).await.unwrap_err();
-        assert!(err.contains("an agent accepted"), "{err}");
+        let t = task_of(&state, &id).await;
+        assert!(t["accepted_by"].is_null(), "{t}");
+        assert_eq!(t["reopen_by"]["you"], true, "{t}");
+        act(&state, json!({"action": "reopen", "id": id})).await.unwrap();
+        assert!(state.identity_store.work_reopened(&id).unwrap());
     }
 
     #[tokio::test]
-    async fn only_an_agents_acceptance_within_the_week_can_be_reopened() {
+    async fn only_an_acceptance_within_the_week_can_be_reopened() {
         let state = test_state();
         let id = in_review(&state, "Naki-2").await;
         let by = Decider::agent("AgentY", false);

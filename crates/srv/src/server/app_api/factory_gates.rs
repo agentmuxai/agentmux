@@ -26,7 +26,7 @@ use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
-use crate::backend::storage::work_done_rules::{gate_id, words};
+use crate::backend::storage::work_done_rules::{as_sentence, gate_id, words};
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_factory_gates::{
     effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
@@ -367,7 +367,7 @@ fn mark_point(store: &Store, by: &str, (task, board): (&BoardTask, &Board), numb
     // This mark sends it back now: the loop over the waiting cards must not count the same failure again.
     store.work_done_end_wait(&task.item.id).map_err(|e| format!("factory: {e}"))?;
     let label = words(point).to_string();
-    let reason = format!("point {number} ({label}) is not met. {note}");
+    let reason = format!("point {number} ({label}) is not met. {}", as_sentence(note));
     Ok(MarkOutcome {
         board_id: board.id.clone(),
         board: board.slug.clone(),

@@ -153,9 +153,13 @@ async fn a_reviewers_failed_mark_on_a_claimed_task_is_told_and_does_not_block_th
     let out = crate::server::app_api::factory_gates::gate_mark(&app.1.work_store, &graph, ("", "rev"), &body, 9000).unwrap();
     let (work_id, reason) = out.failed_point.expect("a failed point");
     assert_eq!(work_id, t.item.id);
-    assert_eq!(reason, "point 1 (a) is not met. not on Linux");
+    assert_eq!(reason, "point 1 (a) is not met. Not on Linux");
     marked_failed(&app.1, &work_id, "rev", &reason).await.unwrap();
     assert_eq!(task(&app.1, num).card.done.unwrap().rounds, 1);
+    // The same mark again, on a task already going back for that point, is no second round.
+    marked_failed(&app.1, &work_id, "rev", &reason).await.unwrap();
+    let done = task(&app.1, num).card.done.unwrap();
+    assert_eq!((done.rounds, done.sent_back.as_str()), (1, "point 1 (a) is not met. Not on Linux"));
     let (s, v) = complete(&app, num, attempt, json!([{"point": 1, "evidence": "now on Linux"}])).await;
     assert_eq!((s, v["state"].as_str()), (StatusCode::OK, Some("done")), "{v}");
 }
@@ -184,7 +188,7 @@ async fn an_agent_says_why_it_accepts_past_an_unmet_point() {
     assert!(refused.contains("needs a reason"), "{refused}");
     crate::server::app_api::kanban::accept_task(&app.1, &t, &by, "checked by hand", 9100).unwrap();
     let said = app.1.work_store.work_events(&t.item.id, 50).unwrap();
-    assert!(said.iter().any(|e| e.kind == "accepted" && e.body.contains("point 1 (a) not met. checked by hand")), "{said:?}");
+    assert!(said.iter().any(|e| e.kind == "accepted" && e.body.contains("point 1 (a) not met. Checked by hand")), "{said:?}");
 }
 
 fn mark_failed(state: &AppState, num: i64) -> Result<(), String> {

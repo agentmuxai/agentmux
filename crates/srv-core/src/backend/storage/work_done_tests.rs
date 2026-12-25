@@ -208,6 +208,20 @@ fn the_third_round_on_one_point_holds_the_task_and_attempts_stay() {
 }
 
 #[test]
+fn a_point_on_its_way_back_counts_no_second_round_and_is_named_once() {
+    let (s, _d) = store();
+    claimed(&s, "t1");
+    s.work_done_set("t1", &[evidence("a")], false).unwrap();
+    let ids: Vec<i64> = s.work_done_points("t1").unwrap().iter().map(|p| p.id).collect();
+    hand_in_and_review(&s, "t1", &[said(1, "x")]);
+    let why = "point 1 (a) is not met. Not yet";
+    assert_eq!(s.work_done_round("t1", &ids, why).unwrap().map(|r| r.n), Some(1));
+    assert_eq!(s.work_done_round("t1", &ids, why).unwrap(), None);
+    let done = card_done(&s, "t1").unwrap();
+    assert_eq!((done.rounds, done.sent_back.as_str()), (1, why));
+}
+
+#[test]
 fn a_send_back_that_names_no_point_is_an_ordinary_one() {
     let (s, _d) = store();
     claimed(&s, "t1");

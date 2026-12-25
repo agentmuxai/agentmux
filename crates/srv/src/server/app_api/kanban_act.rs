@@ -277,15 +277,15 @@ impl Act<'_> {
         Ok(json!({ "ok": true }))
     }
 
-    // Take back a leader's acceptance (the spec's D5): Done to Review, for a week. What
+    // Take back an acceptance, whoever's it was: Done to Review, for a week. What
     // the acceptance set off (a started build, a merged PR) stays as it is.
     pub(super) fn reopen(&self) -> Result<Value, String> {
         let Act { state, actor, text, now, .. } = *self;
         let store = &state.work_store;
         let t = self.task()?;
-        let accepts = store.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
+        let accepts = store.work_recent_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
         if !accepts.contains_key(&t.item.id) {
-            return Err("only a task an agent accepted, in the last 7 days, can be reopened".into());
+            return Err("only a task accepted in the last 7 days can be reopened".into());
         }
         let m = store.work_reopen(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a done task can be reopened")?;
         record(state, &t.item.id, &actor.name, actor.kind(), "reopened", &m.from, &m.to, text);

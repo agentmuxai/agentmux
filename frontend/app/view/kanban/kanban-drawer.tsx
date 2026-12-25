@@ -68,7 +68,14 @@ const EVENT_KEYS: Record<string, string> = {
     tracked: "kanban.drawer.event.tracked",
     taken_back: "kanban.drawer.event.takenBack",
     reassigned: "kanban.drawer.event.reassigned",
+    pr_linked: "kanban.drawer.event.prLinked",
+    pr_unlinked: "kanban.drawer.event.prUnlinked",
 };
+
+/** The number of the pull request a person or agent linked or unlinked; its history body is the address. */
+function prNumberOf(ev: KanbanEvent): string | undefined {
+    return ev.kind === "pr_linked" || ev.kind === "pr_unlinked" ? /\/pull\/(\d+)$/.exec(ev.body)?.[1] : undefined;
+}
 
 /** The "Give it to…" choice for anyone: no agent in particular. */
 const ANYONE = "__anyone";
@@ -84,7 +91,24 @@ function EventLine(props: { ev: KanbanEvent; now: number }): JSX.Element {
             <span class="kanban-history__age">{formatAge(Math.max(0, props.now - props.ev.at))}</span>
             <span>
                 <Linkified text={line()} />
-                <Show when={props.ev.body}>
+                <Show when={prNumberOf(props.ev)}>
+                    {(n) => (
+                        <>
+                            {" "}
+                            <a
+                                href={props.ev.body}
+                                title={props.ev.body}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void openLink(props.ev.body);
+                                }}
+                            >
+                                #{n()}
+                            </a>
+                        </>
+                    )}
+                </Show>
+                <Show when={!prNumberOf(props.ev) && props.ev.body}>
                     {(b) => (
                         <span class="kanban-history__body">
                             : <Linkified text={b()} />
@@ -393,12 +417,23 @@ function DrawerDocs(props: { m: DrawerState }): JSX.Element {
  *  waits, failed, or has a holder now (claimed, or blocked on a question). */
 const HANDED_BACK_STATES: ReadonlySet<string> = new Set(["failed", "open", "held", "claimed", "blocked"]);
 
+/** The events that write the stored result: a hand-in, or a hand-back with its reason. */
+const HAND_INS: ReadonlySet<string> = new Set(["submitted", "completed"]);
+const HAND_BACKS: ReadonlySet<string> = new Set(["released", "handed_back", "taken_back", "reassigned"]);
+
+function resultHeading(state: string, events: KanbanEvent[]): string {
+    if (!HANDED_BACK_STATES.has(state)) return tr("kanban.drawer.result");
+    // A task sent back still holds what was handed in.
+    const last = events.findLast((e) => HAND_INS.has(e.kind) || HAND_BACKS.has(e.kind));
+    return tr(last && HAND_INS.has(last.kind) ? "kanban.drawer.lastHandedIn" : "kanban.drawer.lastHandedBack");
+}
+
 function DrawerResult(props: { m: DrawerState }): JSX.Element {
     const t = props.m.t;
     return (
         <Show when={props.m.whole().result}>
             <section class="kanban-drawer__section">
-                <h4>{HANDED_BACK_STATES.has(t().state) ? tr("kanban.drawer.lastHandedBack") : tr("kanban.drawer.result")}</h4>
+                <h4>{resultHeading(t().state, props.m.detail()?.events ?? [])}</h4>
                 <div class="kanban-drawer__payload">
                     <Linkified text={props.m.whole().result} surface={surfaceOf(t())} />
                 </div>
@@ -543,13 +578,13 @@ function MoveButtons(props: { m: DrawerState }): JSX.Element {
                     {tr("kanban.drawer.sendBack")}
                 </Button>
             </Show>
-            <Show when={t().accepted_by}>
+            <Show when={t().reopen_by}>
                 {(a) => (
                     <Button
                         density="compact"
                         icon="rotate-left"
                         disabled={m.busy()}
-                        title={tr("kanban.drawer.reopenTitle", { name: a().name })}
+                        title={a().you ? tr("kanban.drawer.reopenOwnTitle") : tr("kanban.drawer.reopenTitle", { name: a().name })}
                         onClick={() => m.act({ action: "reopen", text: m.text() })}
                     >
                         {tr("kanban.drawer.reopen")}

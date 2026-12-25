@@ -167,6 +167,15 @@ pub fn hand_in(points: &[Point], marks: &[GateMark], prs: &[WorkCardPr]) -> Hand
     }
 }
 
+/// `text` as a sentence of its own: it starts with a capital.
+pub fn as_sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// A point's words, for a person or an agent.
 pub fn words(point: &Point) -> &str {
     if point.kind == PointKind::Evidence {

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_done_rules::as_sentence;
 use crate::backend::storage::work_queue::work_state;
 use crate::server::work_tasks::record;
 
@@ -59,7 +60,7 @@ pub(crate) fn accept_task(state: &AppState, t: &BoardTask, by: &Decider<'_>, not
     if !unmet.is_empty() && by.kind != OPERATOR && note.trim().is_empty() {
         return Err(format!("not met: {unmet}. Accepting it needs a reason, kept in its history"));
     }
-    let said = if unmet.is_empty() { note.to_string() } else { format!("accepted with {unmet} not met. {note}") };
+    let said = if unmet.is_empty() { note.to_string() } else { format!("accepted with {unmet} not met. {}", as_sentence(note)) };
     let m = store.work_accept(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a task in Review can be accepted")?;
     record(state, &t.item.id, by.actor, by.kind, "accepted", &m.from, &m.to, &by.body(&said));
     let unlocked = crate::backend::kanban::notify_unlocked(store, &state.mstore, &t.item.id);

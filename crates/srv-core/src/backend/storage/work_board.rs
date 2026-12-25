@@ -1274,20 +1274,33 @@ impl Store {
         Ok(found.is_some())
     }
 
-    /// The tasks whose latest acceptance, since `since_ms`, was an agent's:
-    /// work id to (the agent, the history line's body, when).
-    pub fn work_delegate_accepts(&self, since_ms: i64) -> Result<std::collections::HashMap<String, (String, String, i64)>, StoreError> {
+    /// The tasks accepted since `since_ms`, whoever accepted them: work id to
+    /// (who, the history line's body, when, the kind of who), of the latest acceptance.
+    pub fn work_recent_accepts(&self, since_ms: i64) -> Result<std::collections::HashMap<String, (String, String, i64, String)>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT e.work_id, e.actor, e.body, e.at FROM db_work_events e
-              WHERE e.kind = 'accepted' AND e.actor_kind = 'delegate' AND e.at >= ?1
+            "SELECT e.work_id, e.actor, e.body, e.at, e.actor_kind FROM db_work_events e
+              WHERE e.kind = 'accepted' AND e.at >= ?1
                 AND e.id = (SELECT MAX(id) FROM db_work_events WHERE work_id = e.work_id AND kind = 'accepted')",
         )?;
-        let rows = stmt.query_map(params![since_ms], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+        let rows = stmt.query_map(params![since_ms], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
-    /// Take back an agent's acceptance: Done to Review again.
+    /// Whether a task was reopened and nobody has accepted it since. Nothing closes such a task by itself.
+    pub fn work_reopened(&self, work_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let last: Option<String> = conn
+            .query_row(
+                "SELECT kind FROM db_work_events WHERE work_id = ?1 AND kind IN ('accepted', 'reopened') ORDER BY id DESC LIMIT 1",
+                params![work_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(last.as_deref() == Some("reopened"))
+    }
+
+    /// Take back an acceptance: Done to Review again.
     pub fn work_reopen(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
         let moved = self.work_move(work_id, &[work_state::DONE], work_state::REVIEW, "", &[], now_ms)?;
         self.work_done_wait_over(work_id, moved)

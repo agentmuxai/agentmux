@@ -292,7 +292,9 @@ export interface KanbanTask {
     holder: KanbanAgent | null;
     /** Why that agent can't work, when it can't. */
     holder_unavailable?: KanbanUnavailable | null;
-    /** Set on a Done task an agent accepted, in the last 7 days (the operator can reopen it). */
+    /** Set on a Done task accepted in the last 7 days, whoever accepted it: it can be reopened. */
+    reopen_by?: { name: string; you: boolean } | null;
+    /** Set on a Done task an agent accepted, in the last 7 days. */
     accepted_by?: KanbanAcceptedBy | null;
 }
 

@@ -313,6 +313,10 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// A task's PR merged: accept it, if it is still in Review. Returns whether
 /// it moved (another srv on this computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+    // A reopened task waits for someone's accept, whatever its pull request does.
+    if identity.work_reopened(work_id).unwrap_or(true) {
+        return false;
+    }
     // A task that says what done means closes on a merge only when that is met (`work_done.rs`).
     let asks = identity.work_board_get(work_id).ok().flatten().is_some_and(|t| t.card.review_required);
     if !identity.work_done_merge_closes(work_id, asks).unwrap_or(false) {
