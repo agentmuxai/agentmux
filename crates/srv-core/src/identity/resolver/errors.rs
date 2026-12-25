@@ -70,9 +70,9 @@ pub enum SpawnGateError {
     ModelRouteUnusable { route: String, model: String },
     /// The agent has a saved model route that can't be read or checked.
     ModelRouteUnreadable,
-    /// The turn gate enforces and the CLI, started as the agent is set up, would run no hook. `what` names the flag or
-    /// the variable.
-    HooklessStart { what: String },
+    /// The turn gate enforces and the CLI, started as the agent is set up, would run no hook, or whether it would can't
+    /// be read. `why` says which and what to do (`claude_settings_check::hookless_start`).
+    HooklessStart { why: String },
 }
 
 impl std::fmt::Display for SpawnGateError {
@@ -140,11 +140,7 @@ impl std::fmt::Display for SpawnGateError {
                 "this agent's model route can't be used: its saved route can't be read. Pick a model for the agent again; \
                  it is not started on your own account instead.",
             ),
-            SpawnGateError::HooklessStart { what } => write!(
-                f,
-                "this agent's turn was not started. The turn gate is on enforce, and with {what} Claude Code runs no hook, \
-                 the gate's among them. Take it out, then send again.",
-            ),
+            SpawnGateError::HooklessStart { why } => write!(f, "this agent's turn was not started. The turn gate is on enforce, and {why}"),
             SpawnGateError::ClaudeMdSeedFailed { provider, dir, error } => write!(
                 f,
                 "could not isolate this agent's {provider} config directory ({dir}): \
@@ -182,7 +178,7 @@ mod turn_error_tests {
         let gone = SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }.turn_error();
         assert!(!is_spawn_gate_refusal(&gone) && gone.contains(super::MODEL_ROUTE_UNUSABLE_MARK) && gone.contains("gone/model"), "{gone}");
         assert!(is_spawn_gate_refusal(&SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }.turn_error()));
-        let hookless = SpawnGateError::HooklessStart { what: "the flag `--bare`".into() }.turn_error();
+        let hookless = SpawnGateError::HooklessStart { why: "with the flag `--bare` ...".into() }.turn_error();
         assert!(!is_spawn_gate_refusal(&hookless) && hookless.contains("`--bare`"), "{hookless}");
     }
 }

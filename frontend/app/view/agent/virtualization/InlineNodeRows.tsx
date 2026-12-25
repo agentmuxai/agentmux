@@ -537,7 +537,7 @@ export function CliNoticeRow(props: CliNoticeRowProps): JSX.Element {
                         <Show when={text().detail}>
                             <div class="agent-cli-notice-detail">{text().detail}</div>
                         </Show>
-                        <Show when={node().kind === "container_image" && node().imageState === "outdated" && node().blockId}>
+                        <Show when={(node().imageState === "outdated" || node().inContainer) && node().blockId}>
                             <ContainerUpdateButton blockId={node().blockId!} />
                         </Show>
                         <Show when={node().kind === "container_limit" && node().limitState === "oom" && node().agentId}>

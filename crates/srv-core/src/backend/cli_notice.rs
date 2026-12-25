@@ -314,13 +314,15 @@ pub fn mcp_left_out_frame(provider: &str, block_id: &str, names: &[String], fold
     })
 }
 
-/// An `agentmux_gate_missing` frame: the agent's process runs its tools without the turn gate's hook. Each frame is its
-/// own row.
-pub fn gate_missing_frame(provider: &str) -> Value {
+/// An `agentmux_gate_missing` frame: the agent's process runs its tools without the turn gate's hook. `runtime` says
+/// whether it runs in a container, where the row offers to update the container. Each frame is its own row.
+pub fn gate_missing_frame(provider: &str, block_id: &str, in_container: bool) -> Value {
     json!({
         "type": "system",
         "subtype": GATE_MISSING_SUBTYPE,
         "provider": provider,
+        "block_id": block_id,
+        "runtime": if in_container { "container" } else { "host" },
         "event_id": uuid::Uuid::new_v4().to_string(),
         "timestamp": chrono::Utc::now().to_rfc3339(),
     })

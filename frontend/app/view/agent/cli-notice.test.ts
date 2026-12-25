@@ -543,6 +543,13 @@ describe("an agent whose tools run without the turn gate", () => {
         });
     });
 
+    it("tells a container agent to update its container, on the row that can do it", () => {
+        const node = parseCliNoticeFrame(frame({ runtime: "container", block_id: "b-1" }), 0) as CliNoticeNode;
+        expect(node).toMatchObject({ inContainer: true, blockId: "b-1" });
+        expect(cliNoticeText(node).detail).toBe("Messages that need you are not given to it. Update its container to start it again with the gate");
+        expect(parseCliNoticeFrame(frame({ runtime: "host", block_id: "b-1" }), 0)).toMatchObject({ inContainer: false });
+    });
+
     it("ignores a frame without an id", () => {
         expect(parseCliNoticeFrame(frame({ event_id: undefined }), 0)).toBeNull();
     });

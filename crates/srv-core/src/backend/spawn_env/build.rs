@@ -168,7 +168,7 @@ async fn unless_hookless(block_meta: &crate::backend::obj::MetaMapType, env_vars
     let found = tokio::task::spawn_blocking(move || crate::backend::claude_settings_check::hookless_start(&meta, &env, &|name| std::env::var(name).ok())).await;
     match found {
         Ok(None) => Ok(env_vars),
-        Ok(Some(what)) => Err(SpawnGateError::HooklessStart { what }),
+        Ok(Some(why)) => Err(SpawnGateError::HooklessStart { why }),
         Err(e) => Err(SpawnGateError::InjectionUnavailable { detail: e.to_string() }),
     }
 }

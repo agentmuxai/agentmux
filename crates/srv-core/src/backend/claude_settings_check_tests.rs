@@ -83,8 +83,8 @@ fn a_flag_or_a_variable_that_takes_the_hooks_away_is_named() {
         env.insert("CLAUDE_CONFIG_DIR".to_string(), config.clone());
         hookless_start(&pane(args, mode), &env, &none)
     };
-    assert_eq!(why(json!(["-p", "--bare"]), "host", &[]).as_deref(), Some("the flag `--bare`"));
-    assert_eq!(why(json!(["--safe-mode"]), "container", &[]).as_deref(), Some("the flag `--safe-mode`"));
+    assert_eq!(why(json!(["-p", "--bare"]), "host", &[]), Some(runs_no_hook("the flag `--bare`")));
+    assert_eq!(why(json!(["--safe-mode"]), "container", &[]), Some(runs_no_hook("the flag `--safe-mode`")));
     assert_eq!(why(json!(["-p", "--model", "opus", "--barely"]), "host", &[]), None);
     for name in ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"] {
         for (value, on) in [("1", true), ("true", true), ("yes", true), ("", false), ("0", false), ("False", false)] {
@@ -128,4 +128,38 @@ fn a_variable_named_by_the_config_folders_settings_is_told_of_with_the_file() {
     }
     let off_by_choice = json!({ "env": { "CLAUDE_CODE_SIMPLE": "0" } });
     assert_eq!(first_unusable(&off_by_choice), None);
+}
+
+#[test]
+fn a_config_folders_settings_that_are_there_and_cannot_be_read_stop_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let env = vars(&[("CLAUDE_CONFIG_DIR", &folder.path().to_string_lossy())]);
+    let none = |_: &str| None;
+    let file = folder.path().join("settings.json");
+    let why = |mode: &str| hookless_start(&pane(json!([]), mode), &env, &none);
+    let stopped = |mode: &str| why(mode).is_some_and(|why| why.contains("can't read") && why.contains("settings.json"));
+    for mode in ["host", "container"] {
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(why(mode), None, "{mode}: no file");
+        std::fs::write(&file, " ".repeat(MAX_BYTES as usize + 1)).unwrap();
+        assert!(stopped(mode), "{mode}: over the size limit");
+        std::fs::write(&file, [0xffu8, 0xfe, b'{']).unwrap();
+        assert!(stopped(mode), "{mode}: not text");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(stopped(mode), "{mode}: not a regular file");
+        std::fs::remove_dir(&file).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_no_settings_file_in_a_folder_a_container_can_write() {
+    let folder = tempfile::tempdir().unwrap();
+    let env = vars(&[("CLAUDE_CONFIG_DIR", &folder.path().to_string_lossy())]);
+    let none = |_: &str| None;
+    // It leads nowhere on this computer, and may lead somewhere in the container.
+    std::os::unix::fs::symlink("/nowhere/on/this/computer", folder.path().join("settings.json")).unwrap();
+    assert!(hookless_start(&pane(json!([]), "container"), &env, &none).is_some());
+    assert_eq!(hookless_start(&pane(json!([]), "host"), &env, &none), None);
 }

@@ -443,7 +443,7 @@ impl StdoutReader {
         }
         // A tool that ran with no ask of the turn gate's hook ends a marked turn (`turn_gate_asked`).
         let zone = crate::backend::agent_admission::fenced_zone(self.global_output_zone.as_deref(), &self.record_fence);
-        if crate::backend::turn_gate_asked::observe(&self.block_id_read, parsed, self.broker_read.as_deref(), self.filestore_read.as_ref(), zone).is_some_and(|unasked| unasked.marked)
+        if crate::backend::turn_gate_asked::observe(&self.block_id_read, parsed, false, self.broker_read.as_deref(), self.filestore_read.as_ref(), zone).is_some_and(|unasked| unasked.marked)
             && loop_stop::interrupt_turn_of(&self.inner_read, self.my_generation_read)
         {
             self.ended_by_guard = Some(crate::backend::turn_gate_asked::ENDED.to_string());

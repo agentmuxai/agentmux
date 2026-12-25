@@ -535,6 +535,8 @@ export interface CliNoticeNode {
     /** `install`: the version being installed. */
     version?: string;
     state?: "installing" | "installed" | "failed";
+    /** `gate_missing`: the agent runs in a container, so the row offers to update it. */
+    inContainer?: boolean;
     /** `install`, once installed, and `agent_ready`: how long it took. */
     seconds?: number;
     /** `install` or `compaction_failed`: why it failed, when known. */

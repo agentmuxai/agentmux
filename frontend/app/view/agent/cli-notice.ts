@@ -140,7 +140,9 @@ function agentReadyNode(e: Record<string, unknown>, provider: string, timestamp:
 /** A process that runs its tools without the turn gate's hook (`agentmux_gate_missing`). */
 function gateMissingNode(e: Record<string, unknown>, provider: string, timestamp: number): CliNoticeNode | null {
     const eventId = str(e.event_id);
-    return eventId ? { type: "cli_notice", id: `gate-missing-${eventId}`, kind: "gate_missing", provider, timestamp } : null;
+    if (!eventId) return null;
+    const inContainer = e.runtime === "container";
+    return { type: "cli_notice", id: `gate-missing-${eventId}`, kind: "gate_missing", provider, inContainer, blockId: str(e.block_id) ?? undefined, timestamp };
 }
 
 /**
@@ -344,7 +346,8 @@ export function cliNoticeText(node: CliNoticeNode, appVersion?: string): { label
         return { label: t("cliNotice.compactFailed", { name }), detail: node.error ?? null, tone: "error" };
     }
     if (node.kind === "gate_missing") {
-        return { label: t("cliNotice.gateMissing.label"), detail: t("cliNotice.gateMissing.detail"), tone: "warn" };
+        const detail = node.inContainer ? t("cliNotice.gateMissing.detailContainer") : t("cliNotice.gateMissing.detail");
+        return { label: t("cliNotice.gateMissing.label"), detail, tone: "warn" };
     }
     if (node.kind === "mcp_health") return mcpHealthText(node);
     if (node.kind === "mcp_left_out") return mcpLeftOutText(node);

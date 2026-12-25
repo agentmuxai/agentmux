@@ -8,11 +8,14 @@
 //!
 //! The CLI also runs no hook given by `--settings` when it is started with some flags or environment variables, or when its
 //! config folder's `settings.json` names those variables: they are listed here too, and it is not started ([`hookless_start`]).
+//! Nor is it when that file is there and can't be read.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use crate::backend::confined_read::{read_to_string_within, MAX_BYTES};
 use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::runtime_adapter::RuntimeKind;
 
@@ -25,9 +28,10 @@ const HOOKLESS_FLAGS: &[&str] = &["--bare", "--safe-mode"];
 /// Environment variables with which it does the same, whether its process has them or its settings' `env` names them.
 const HOOKLESS_VARS: &[&str] = &["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
 
-/// Why the CLI of the agent on a pane with `meta` would run no hook: a flag or a variable it is started with, or a
-/// variable its config folder's `settings.json` names. `env` is what the process is given over this server's own
-/// (`inherited`), which a host agent's has too. `None` when nothing of the sort is there, or the agent is not Claude Code's.
+/// Why the CLI of the agent on a pane with `meta` is not started: a flag or a variable it is started with, or a variable
+/// its config folder's `settings.json` names, with which it runs no hook, or that file being one that can't be read. `env`
+/// is what the process is given over this server's own (`inherited`), which a host agent's has too. The answer ends the
+/// sentence the person is told and says what to do. `None` when nothing of the sort is there, or the agent is not Claude Code's.
 pub(crate) fn hookless_start(meta: &MetaMapType, env: &HashMap<String, String>, inherited: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if crate::backend::providers::resolve_provider_alias(meta_get_string(meta, "agentProvider", "").trim()) != "claude" {
         return None;
@@ -35,7 +39,7 @@ pub(crate) fn hookless_start(meta: &MetaMapType, env: &HashMap<String, String>, 
     let args = meta.get("cmd:args").and_then(Value::as_array);
     let given = |flag: &str| args.is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some(flag)));
     if let Some(flag) = HOOKLESS_FLAGS.iter().find(|flag| given(flag)) {
-        return Some(format!("the flag `{flag}`"));
+        return Some(runs_no_hook(&format!("the flag `{flag}`")));
     }
     let container = RuntimeKind::of_block_meta(meta).is_container();
     let read = |name: &str| {
@@ -43,7 +47,7 @@ pub(crate) fn hookless_start(meta: &MetaMapType, env: &HashMap<String, String>, 
         own.or_else(|| inherited(name).filter(|_| !container))
     };
     if let Some(name) = HOOKLESS_VARS.iter().find(|name| read(name).is_some_and(|value| turns_on(&value))) {
-        return Some(format!("the environment variable `{name}`"));
+        return Some(runs_no_hook(&format!("the environment variable `{name}`")));
     }
     // A container agent's config folder is one this computer mounts into it: with none named, there is none to read here.
     let folder = match read("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
@@ -52,20 +56,44 @@ pub(crate) fn hookless_start(meta: &MetaMapType, env: &HashMap<String, String>, 
         None => "~/.claude".to_string(),
     };
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(&folder);
-    named_in_settings(&std::path::Path::new(&expanded).join("settings.json"))
+    named_in_settings(&Path::new(&expanded).join("settings.json"), container)
 }
 
-/// The variable of the list that the `env` of the settings file `file` turns on, as the person is told of it. Only a
-/// regular file under the size limit is opened.
-fn named_in_settings(file: &std::path::Path) -> Option<String> {
-    std::fs::metadata(file).ok().filter(|found| found.is_file() && found.len() <= crate::backend::confined_read::MAX_BYTES)?;
-    let text = std::fs::read_to_string(file).ok()?;
-    let settings: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+fn runs_no_hook(with: &str) -> String {
+    format!("with {with} Claude Code runs no hook, the gate's among them. Take it out, then send again.")
+}
+
+/// Why the settings file `file` stops the start: it is there and can't be read, or its `env` turns on a variable of the
+/// list. One that does not parse as JSON names nothing.
+fn named_in_settings(file: &Path, container: bool) -> Option<String> {
+    let Ok(text) = settings_text(file, container) else {
+        return Some(format!("AgentMux can't read {}, which can name a variable with which Claude Code runs no hook, the gate's among them. Make it a file under 1 MB that can be read, or remove it, then send again.", file.display()));
+    };
+    let settings: Value = serde_json::from_str(text?.trim_start_matches('\u{feff}')).ok()?;
     let name = settings.get("env")?.as_object()?.iter().find_map(|(key, value)| {
         let value = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
         HOOKLESS_VARS.iter().find(|name| key.eq_ignore_ascii_case(name) && value != "null" && turns_on(&value))
     })?;
-    Some(format!("the environment variable `{name}`, set in the `env` of {},", file.display()))
+    Some(runs_no_hook(&format!("the environment variable `{name}`, set in the `env` of {},", file.display())))
+}
+
+/// The text of the settings file `file`. `Ok(None)` when there is none; `Err` when something is there that is not a
+/// regular file, is not under the size limit or can't be read. In a folder a container can write (`container`), a link is
+/// not a regular file, and what is opened has to be in that folder.
+fn settings_text(file: &Path, container: bool) -> Result<Option<String>, ()> {
+    let found = if container { std::fs::symlink_metadata(file) } else { std::fs::metadata(file) };
+    match found {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(found) if found.is_file() && found.len() < MAX_BYTES => {
+            let folder = match file.parent().filter(|_| container) {
+                Some(folder) => Some(std::fs::canonicalize(folder).map_err(|_| ())?),
+                None => None,
+            };
+            // Measured again: the file can have grown since.
+            read_to_string_within(file, folder.as_deref()).filter(|text| (text.len() as u64) < MAX_BYTES).map(Some).ok_or(())
+        }
+        _ => Err(()),
+    }
 }
 
 /// Whether `value` turns one of those variables on. Any value but an empty one, `0` and `false` counts.

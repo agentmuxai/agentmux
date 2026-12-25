@@ -18,7 +18,7 @@ use crate::backend::storage::filestore::FileStore;
 pub const ENDED: &str = "a tool ran without the turn gate's hook being asked first, so nothing could hold it";
 
 /// What the sender of a message that would mark an agent with no gate is told.
-pub const NOT_NOW: &str = "this agent's tools are running without the turn gate's hook, so it is given no message that needs the person until it is restarted";
+pub const NOT_NOW: &str = "this agent's tools are running without the turn gate's hook, so it is given no message that needs the person now; its pane says what to do";
 
 /// The words of the hook when srv did not answer it (`agentmux-bashwrap gate`): the call was refused, not run.
 const NO_ANSWER: &str = "AgentMux did not answer; retry";
@@ -45,8 +45,9 @@ fn with_pane<T>(block_id: &str, f: impl FnOnce(&mut Pane) -> T) -> T {
 /// Said once: an ask that names no call.
 static NAMELESS: Once = Once::new();
 
-/// The hook of the agent in `block_id` asked about the call `id`. An ask that names no call accounts for none: the hook
-/// program and this server ship together.
+/// The hook of the agent in `block_id` asked about the call `id`. An ask that names no call accounts for none. On this
+/// computer the hook program and this server ship together; a container runs the one in its image, which can be older, and
+/// then none of its asks name a call.
 pub fn asked(block_id: &str, id: &str) {
     if id.is_empty() {
         NAMELESS.call_once(|| tracing::warn!(block_id, "[gate] an ask named no call, so it accounts for none: the hook program is older than this server"));
@@ -99,14 +100,15 @@ pub struct Unasked {
 }
 
 /// Feed one line of Claude Code's stream of the agent in `block_id`. Only while the gate enforces. The first time a
-/// process is found to have no gate, its pane is told, whether or not the turn is marked.
-pub fn observe(block_id: &str, frame: &Value, broker: Option<&Broker>, filestore: Option<&Arc<FileStore>>, zone: Option<&str>) -> Option<Unasked> {
+/// process is found to have no gate, its pane is told, whether or not the turn is marked; `in_container` picks what the
+/// pane says to do.
+pub fn observe(block_id: &str, frame: &Value, in_container: bool, broker: Option<&Broker>, filestore: Option<&Arc<FileStore>>, zone: Option<&str>) -> Option<Unasked> {
     if !super::turn_gate::enforcing() {
         return None;
     }
     let (tool, first) = unasked(block_id, frame)?;
     if let Some(broker) = broker.filter(|_| first) {
-        let line = crate::backend::cli_notice::gate_missing_frame("claude").to_string();
+        let line = crate::backend::cli_notice::gate_missing_frame("claude", block_id, in_container).to_string();
         crate::backend::transcript::append::append_output_line(broker, block_id, &line, filestore, zone);
     }
     let marked = super::turn_gate::mark_of(block_id).is_some();
