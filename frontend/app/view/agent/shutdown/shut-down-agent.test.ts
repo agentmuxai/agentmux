@@ -9,7 +9,7 @@ const openPaneModal = vi.hoisted(() => vi.fn());
 const pushNotification = vi.hoisted(() => vi.fn());
 const beginShutdownLog = vi.hoisted(() => vi.fn());
 const endShutdownLog = vi.hoisted(() => vi.fn());
-const returnUnsent = vi.hoisted(() => vi.fn(async (_blockId: string) => 0));
+const pane = vi.hoisted(() => ({ take: vi.fn(), save: vi.fn(), putBack: vi.fn() }));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -22,7 +22,7 @@ vi.mock("@/app/store/pane-requests", () => ({ openPaneModal }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification }));
 vi.mock("./shutdown-log", () => ({ beginShutdownLog, endShutdownLog }));
 vi.mock("./shutdown-confirm", () => ({ ShutdownConfirm: () => null }));
-vi.mock("./return-unsent", () => ({ returnUnsentBeforeShutdown: returnUnsent }));
+vi.mock("./return-unsent", () => ({ takeUnsentForShutdown: pane.take, saveUnsent: pane.save, putBackUnsent: pane.putBack }));
 
 import { needsConfirm, requestShutdown, shutdownConfirmText, type ShutdownPreview } from "./shut-down-agent";
 
@@ -124,23 +124,31 @@ describe("requestShutdown", () => {
 });
 
 describe("what was typed and not sent", () => {
+    const none = { returned_typed: 0, unsaved_typed: 0, returned_files: false };
+    const unsent = { agentId: "agent-1", messages: [{ text: "held" }] };
     beforeEach(() => {
         shutdownAgent.mockReset().mockResolvedValue(summary());
         shutdownPreview.mockReset().mockResolvedValue(idle);
         pushNotification.mockReset();
-        returnUnsent.mockReset().mockResolvedValue(0);
+        pane.take.mockReset().mockReturnValue(unsent);
+        pane.save.mockReset().mockResolvedValue(none);
+        pane.putBack.mockReset();
     });
     const notice = () => pushNotification.mock.calls.at(-1)![0].message as string;
 
-    it("is in the message box before srv is asked to shut down, and the notice says so", async () => {
-        returnUnsent.mockResolvedValue(2);
+    it("is taken before srv shuts the agent down and saved after, so srv's older messages come first", async () => {
         await requestShutdown("block-1", "Korp");
-        expect(returnUnsent).toHaveBeenCalledWith("block-1");
-        expect(returnUnsent.mock.invocationCallOrder[0]).toBeLessThan(shutdownAgent.mock.invocationCallOrder[0]);
-        expect(notice()).toContain("in this agent's message box");
+        expect(pane.take.mock.invocationCallOrder[0]).toBeLessThan(shutdownAgent.mock.invocationCallOrder[0]);
+        expect(shutdownAgent.mock.invocationCallOrder[0]).toBeLessThan(pane.save.mock.invocationCallOrder[0]);
+        expect(pane.save).toHaveBeenCalledWith(unsent);
     });
 
-    it("is named in the notice when only srv had it, and not named when there was none", async () => {
+    it("is named in the notice whether the pane or srv had it, and not when there was none", async () => {
+        pane.save.mockResolvedValue({ ...none, returned_typed: 2 });
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).toContain("in this agent's message box");
+
+        pane.save.mockResolvedValue(none);
         shutdownAgent.mockResolvedValue(summary({ returned_typed: 1 }));
         await requestShutdown("block-1", "Korp");
         expect(notice()).toContain("in this agent's message box");
@@ -148,5 +156,29 @@ describe("what was typed and not sent", () => {
         shutdownAgent.mockResolvedValue(summary());
         await requestShutdown("block-1", "Korp");
         expect(notice()).not.toContain("message box");
+        expect(notice()).not.toContain("attach");
+    });
+
+    it("says when something could not be saved, and when files have to be attached again", async () => {
+        shutdownAgent.mockResolvedValue(summary({ unsaved_typed: 1 }));
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).toContain("couldn't be saved");
+
+        shutdownAgent.mockResolvedValue(summary({ returned_typed: 1, returned_files: true }));
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).toContain("attach them again");
+
+        shutdownAgent.mockResolvedValue(summary());
+        pane.save.mockResolvedValue({ returned_typed: 1, unsaved_typed: 1, returned_files: true });
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).toContain("couldn't be saved");
+        expect(notice()).toContain("attach them again");
+    });
+
+    it("goes back to the pane when the shutdown fails", async () => {
+        shutdownAgent.mockRejectedValue(new Error("no"));
+        await requestShutdown("block-1", "Korp");
+        expect(pane.putBack).toHaveBeenCalledWith("block-1", unsent);
+        expect(pane.save).not.toHaveBeenCalled();
     });
 });

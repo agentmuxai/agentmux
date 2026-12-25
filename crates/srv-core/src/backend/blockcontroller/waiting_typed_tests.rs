@@ -22,3 +22,13 @@ fn a_stream_json_line_gives_the_same_words_whatever_shape_its_content_has() {
     assert_eq!(typed_words_of_line(&line(blocks), &[]).as_deref(), Some("look at this"));
     assert_eq!(typed_words_of_line("not json", &[]), None);
 }
+
+#[test]
+fn what_another_agent_a_schedule_or_agentmux_sent_is_never_taken() {
+    use crate::backend::blockcontroller::health::TriggerKind;
+    use crate::backend::message_origin::MessageOrigin;
+    for kind in [TriggerKind::Agent, TriggerKind::Service, TriggerKind::Schedule, TriggerKind::System, TriggerKind::Task] {
+        let origin = MessageOrigin::of(kind);
+        assert_eq!(typed_words(&origin.as_model_text("do this"), &[]), None, "{kind:?}");
+    }
+}

@@ -28,7 +28,7 @@ import { useAgentCommands } from "./useAgentCommands";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
-import { takeUnsent } from "../shutdown/return-unsent";
+import { takeHeldMessages } from "../shutdown/return-unsent";
 
 const BLOCK_ID = "block-recall-waiting";
 
@@ -197,10 +197,10 @@ describe("Shut down takes back what the pane still holds", () => {
             await commands.sendMessage("the start-up document", true, null, [], true);
             await commands.sendMessage("second", true, null, [], false);
 
-            taken(await takeUnsent(BLOCK_ID));
+            taken(takeHeldMessages(BLOCK_ID));
 
-            expect(taken).toHaveBeenCalledWith(["first", "second"]);
-            expect(await takeUnsent(BLOCK_ID)).toEqual([]);
+            expect(taken).toHaveBeenCalledWith([{ text: "first" }, { text: "second" }]);
+            expect(takeHeldMessages(BLOCK_ID)).toEqual([]);
             dispose();
         });
     });

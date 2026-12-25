@@ -425,7 +425,7 @@ mod tests {
 
         let summary = run_shutdown(&state, &a, QuitOrigin::UserMenu, false).await.expect("shutdown");
 
-        assert_eq!(summary.returned_typed, 1);
+        assert_eq!((summary.returned_typed, summary.unsaved_typed, summary.returned_files), (1, 0, false));
         assert_eq!(state.mstore.input_draft_get("uid-q").unwrap().as_deref(), Some("half typed\n\nheld text"));
     }
 
