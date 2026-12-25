@@ -132,8 +132,26 @@ fn newest_first(rows: &mut [AwayPairingInfo]) {
     rows.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
 }
 
-/// The rows with this computer's own stopped pairings (`stopped`: the id, and when its offer was made).
-fn with_stopped(rows: Vec<AwayPairingInfo>, _stopped: Vec<(String, i64)>) -> Vec<AwayPairingInfo> {
+/// The rows with this computer's own stopped pairings that the cloud left out (`stopped`: the id, and when its offer was made), so each
+/// stays listed until the person dismisses it.
+fn with_stopped(mut rows: Vec<AwayPairingInfo>, stopped: Vec<(String, i64)>) -> Vec<AwayPairingInfo> {
+    for (pairing_id, created_ms) in stopped {
+        if rows.iter().any(|r| r.pairing_id == pairing_id) {
+            continue;
+        }
+        rows.push(AwayPairingInfo {
+            pairing_id,
+            created_ms,
+            revoked: true,
+            check_code: None,
+            confirmed: false,
+            ended_here: false,
+            stopped_device: None,
+            pair_again: false,
+            stopped_for_safety: true,
+        });
+    }
+    newest_first(&mut rows);
     rows
 }
 
