@@ -1063,6 +1063,7 @@ pub(super) fn session_agent_env(
     // The tool dirs ahead of the system PATH, as on the persistent path: the build-slot shims
     // live there, and an ACP agent's `cargo test` must reach them.
     crate::backend::tool_store::prepend_agent_tools_path(&mut env_vars);
+    crate::backend::process_tracker::registry::carry_memory_limit_env(&mut env_vars);
     crate::backend::gh_guard::apply_gh_guard(&mut env_vars);
     crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);

@@ -21,6 +21,9 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 
 export AGENTMUX_AGENT_ID=test BUILD_SLOT_POLL=1 BUILD_SLOT_MAX_WAIT=600
 unset BUILD_SLOT_HELD BUILD_SLOT_MAX BUILD_SLOT_LANE BUILD_SLOT_LIGHT_MAX BUILD_SLOT_NO_PRINTF_TIME
+# No memory limit unless a test sets one: an agent's own shell and a container both have theirs.
+unset BUILD_SLOT_JOB_MEMORY_GB CARGO_BUILD_JOBS
+export AGENTMUX_AGENT_MEMORY_LIMIT_MB= BUILD_SLOT_CGROUP_MEMORY_FILE=/dev/null
 lines() { wc -l <"$1" | tr -d ' '; }   # macOS wc pads its count with spaces
 newroot() { export AGENTMUX_BUILD_SLOT_DIR="$TMP/locks-$1"; rm -rf "$AGENTMUX_BUILD_SLOT_DIR"; mkdir -p "$AGENTMUX_BUILD_SLOT_DIR"; }
 
@@ -379,6 +382,49 @@ newroot run-token
 out=$(bash "$SUT" -- bash -c 'bash -c "echo run=\$BUILD_SLOT_RUN"; sed -n "s/^token=/token=/p" "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"' 2>/dev/null)
 run=$(printf '%s\n' "$out" | sed -n 's/^run=//p'); tok=$(printf '%s\n' "$out" | sed -n 's/^token=//p')
 [ -n "$run" ] && [ "$run" = "$tok" ] && ok || bad "a grandchild does not see the run's token (got '${run:-nothing}', owner '${tok:-nothing}')"
+
+# A build's job count stays inside its memory limit (a stand-in cargo prints what it was given).
+newroot jobs
+MEM="$TMP/mem"; mkdir -p "$MEM/bin" "$MEM/plain" "$MEM/big/sub"
+printf '#!/bin/sh\necho "jobs=${CARGO_BUILD_JOBS:-unset} args=$*"\n' >"$MEM/bin/cargo"; cp "$MEM/bin/cargo" "$MEM/bin/task"
+chmod +x "$MEM/bin/cargo" "$MEM/bin/task"
+printf '# per job\njob_memory_gb=16\ncheck_job_memory_gb=12\n' >"$MEM/big/.build-slot"
+jobs_run() { # <folder> <limit MB> <env assignments...> -- <tool> <args...>  -> stdout; stderr in $MEM/err
+  local dir="$1" mb="$2" vars=(); shift 2
+  while [ "$1" != "--" ]; do vars+=("$1"); shift; done; shift
+  local tool="$1"; shift
+  (cd "$dir" && env AGENTMUX_AGENT_MEMORY_LIMIT_MB="$mb" BUILD_SLOT_CPUS=32 ${vars[@]+"${vars[@]}"} \
+    bash "$SUT" -- "$MEM/bin/$tool" "$@" 2>"$MEM/err")
+}
+expect() { [ "$got" = "$1" ] && ok || bad "$2: got [$got]"; }
+got=$(jobs_run "$MEM/plain" '' -- cargo test); expect "jobs=unset args=test" "no known limit changes nothing"
+got=$(jobs_run "$MEM/plain" 24576 -- cargo test); expect "jobs=12 args=test" "a project that says nothing gets 2 GB a job"
+got=$(jobs_run "$MEM/big/sub" 24576 -- cargo test -p x); expect "jobs=1 args=test -p x" "the project's own figure, from a folder above"
+got=$(jobs_run "$MEM/big" 24576 -- cargo check --tests); expect "jobs=2 args=check --tests" "a check has its own figure"
+got=$(jobs_run "$MEM/plain" 24576 -- cargo test --manifest-path "$MEM/big/Cargo.toml")
+expect "jobs=1 args=test --manifest-path $MEM/big/Cargo.toml" "the manifest's folder is the project"
+got=$(jobs_run "$MEM/big" 49152 CARGO_BUILD_JOBS=2 -- cargo build); expect "jobs=2 args=build" "a lower CARGO_BUILD_JOBS stays"
+got=$(jobs_run "$MEM/big" 49152 CARGO_BUILD_JOBS=8 -- cargo build); expect "jobs=3 args=build" "a higher CARGO_BUILD_JOBS is lowered"
+got=$(jobs_run "$MEM/big" 49152 -- cargo build -j 8 --release); expect "jobs=3 args=build -j 3 --release" "a higher -j is lowered"
+got=$(jobs_run "$MEM/big" 49152 -- cargo build -j8); expect "jobs=3 args=build -j3" "a higher -jN is lowered"
+got=$(jobs_run "$MEM/big" 49152 -- cargo build --jobs=8); expect "jobs=3 args=build --jobs=3" "a higher --jobs= is lowered"
+got=$(jobs_run "$MEM/big" 49152 -- cargo build -j 1); expect "jobs=unset args=build -j 1" "a lower -j stays"
+got=$(jobs_run "$MEM/big" 49152 -- cargo test -- -j 8); expect "jobs=3 args=test -- -j 8" "after -- is the tests' own"
+got=$(jobs_run "$MEM/big" 49152 -- cargo nextest run -j 8); expect "jobs=3 args=nextest run -j 8" "nextest's -j is its test threads"
+got=$(jobs_run "$MEM/big" 49152 -- cargo nextest run --build-jobs 8); expect "jobs=3 args=nextest run --build-jobs 3" "nextest's compile jobs are lowered"
+got=$(jobs_run "$MEM/plain" 131072 -- cargo build); expect "jobs=unset args=build" "room for every processor changes nothing"
+got=$(jobs_run "$MEM/big" 24576 BUILD_SLOT_HELD=1 -- cargo build -j 4); expect "jobs=1 args=build -j 1" "a call inside a held slot is capped too"
+got=$(jobs_run "$MEM/big" 8192 -- cargo test); st=$?
+[ "$st" = 78 ] && [ -z "$got" ] && ok || bad "no room for one job: exit $st, ran [$got]"
+grep -q "jobmemorylimitgb to at least 16" "$MEM/err" && ok || bad "the refusal does not say what to set: $(cat "$MEM/err")"
+[ -z "$(ls "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null)" ] && ok || bad "a refused run queued"
+got=$(jobs_run "$MEM/big" 8192 -- task package); st=$?
+[ "$st" = 78 ] && ok || bad "a task with no room for one job ran (exit $st)"
+got=$(jobs_run "$MEM/big" 8192 -- cargo fmt); expect "jobs=unset args=fmt" "a command that compiles nothing is left alone"
+echo $((24576 * 1048576)) >"$MEM/cgroup"
+got=$(jobs_run "$MEM/big" '' BUILD_SLOT_CGROUP_MEMORY_FILE="$MEM/cgroup" -- cargo build); expect "jobs=1 args=build" "a container's limit counts"
+got=$(jobs_run "$MEM/big" 49152 BUILD_SLOT_CGROUP_MEMORY_FILE="$MEM/cgroup" -- cargo build); expect "jobs=1 args=build" "the lower of the two limits counts"
+got=$(jobs_run "$MEM/big" 24576 BUILD_SLOT_JOB_MEMORY_GB=4 -- cargo build); expect "jobs=6 args=build" "BUILD_SLOT_JOB_MEMORY_GB says what a job needs"
 
 # Stopped, withdrawn and hung runs. A holder runs until its marker file appears.
 hold() { # <name> <env assignments...>  -> starts a holder; sets HPID and HMARK

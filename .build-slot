@@ -1,0 +1,6 @@
+# Read by the build slot (scripts/build-slot/build-slot.sh): the memory in GB one compile job of this
+# repository needs. It sets cargo's job count from the memory limit of the agent or container.
+# A cold test build of agentmux-srv-core was ended under an 18 GB limit with one large compile
+# (process_tracker/memory_limit.rs); type-checking the server's tests holds about 10 GB.
+job_memory_gb=16
+check_job_memory_gb=12

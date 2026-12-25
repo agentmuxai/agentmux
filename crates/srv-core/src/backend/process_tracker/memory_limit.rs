@@ -22,6 +22,10 @@
 /// Settings key. A number of GB; `0` turns the limit off.
 pub const SETTING_AGENT_JOB_MEMORY_LIMIT_GB: &str = "agent:jobmemorylimitgb";
 
+/// Environment variable that tells an agent's processes their limit, in MB, so a build can size itself
+/// to it (the build slot sets cargo's job count from it). Empty where no limit is enforced.
+pub const ENV_AGENT_MEMORY_LIMIT_MB: &str = "AGENTMUX_AGENT_MEMORY_LIMIT_MB";
+
 const GB: u64 = 1024 * 1024 * 1024;
 
 /// The share of the machine's commit limit an agent may use when the setting is not set.
@@ -50,6 +54,11 @@ pub fn limit_bytes(setting: Option<f64>, commit_limit: Option<u64>) -> Option<u6
         // Unset, negative, not a number: the default.
         _ => commit_limit.map(|c| (c / 100 * DEFAULT_SHARE_PERCENT).max(DEFAULT_FLOOR).min(c / DEFAULT_CEILING.1 * DEFAULT_CEILING.0)),
     }
+}
+
+/// The value of [`ENV_AGENT_MEMORY_LIMIT_MB`] for a limit of `limit` bytes.
+pub fn env_value(limit: Option<u64>) -> String {
+    limit.map(|bytes| (bytes / (1024 * 1024)).to_string()).unwrap_or_default()
 }
 
 /// What the machine can commit, in bytes: RAM plus page file on Windows, RAM
@@ -145,6 +154,12 @@ mod tests {
     #[test]
     fn no_limit_when_the_machine_size_is_not_known_and_nothing_is_set() {
         assert_eq!(limit_bytes(None, None), None);
+    }
+
+    #[test]
+    fn an_agent_is_told_its_limit_in_mb_and_nothing_without_one() {
+        assert_eq!(env_value(Some(24 * GB)), "24576");
+        assert_eq!(env_value(None), "");
     }
 
     #[test]
