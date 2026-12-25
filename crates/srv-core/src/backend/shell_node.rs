@@ -87,6 +87,13 @@ struct ShellEntry {
     stdin_tx: Option<mpsc::UnboundedSender<String>>,
 }
 
+/// A reserved shell whose process has not started: it can be stopped already, and is then not started.
+struct Starting {
+    stop_tx: Option<oneshot::Sender<()>>,
+    /// Held until the runner takes it.
+    stop_rx: Option<oneshot::Receiver<()>>,
+}
+
 /// Per-shell stop handles + status. `ShellStop` fires the oneshot; `ShellInput`
 /// sends to the stdin relay; `ShellStatus` reads the live status arc.
 /// Lives in `AppState.shell_sessions`.
@@ -99,6 +106,8 @@ const MAX_EXITED_STATUS: usize = 512;
 #[derive(Default)]
 pub struct ShellSessionRegistry {
     shells: Mutex<HashMap<String, ShellEntry>>,
+    // Locked before `shells` where both are held, so a shell that is just starting is always in one of them.
+    starting: Mutex<HashMap<String, Starting>>,
     // Status entries persist after exit so ShellStatus can query final
     // exit_code/line_count. Exited entries are capped at MAX_EXITED_STATUS
     // (oldest-first eviction via status_order); running entries are never
@@ -133,18 +142,53 @@ impl ShellSessionRegistry {
         };
         self.status_map.lock().insert(shell_id.to_string(), Arc::new(Mutex::new(status)));
         self.status_order.lock().push_back(shell_id.to_string());
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let starting = Starting { stop_tx: Some(stop_tx), stop_rx: Some(stop_rx) };
+        self.starting.lock().insert(shell_id.to_string(), starting);
+    }
+
+    /// The runner's end of a shell's stop handle; reserves the shell first when nothing did.
+    fn claim(&self, shell_id: &str, block_id: &str, cmd: &str, title: &str) -> oneshot::Receiver<()> {
+        if !self.starting.lock().contains_key(shell_id) {
+            self.reserve(shell_id, block_id, cmd, title);
+        }
+        let claimed = self.starting.lock().get_mut(shell_id).and_then(|s| s.stop_rx.take());
+        claimed.unwrap_or_else(|| {
+            // Claimed already: it reads as stopped, so it is not run a second time.
+            let (stop_tx, stop_rx) = oneshot::channel();
+            let _ = stop_tx.send(());
+            stop_rx
+        })
     }
 
     /// The process of a reserved shell never started.
-    fn not_started(&self, shell_id: &str) {
+    fn not_started(&self, shell_id: &str, exit_code: i32) {
+        self.starting.lock().remove(shell_id);
         if let Some(status) = self.status_map.lock().get(shell_id) {
             let mut status = status.lock();
             status.running = false;
-            status.exit_code = Some(1);
+            status.exit_code = Some(exit_code);
         }
     }
 
-    // Full registration called by the runner after spawning the child.
+    /// The process of a claimed shell has started: its stop handle moves to the running shells. A shell stopped while
+    /// it was starting has none left, and its runner's receiver holds the signal. Returns what `register_full` does.
+    fn register_started(
+        &self,
+        shell_id: &str,
+        stdin_tx: Option<mpsc::UnboundedSender<String>>,
+        status: Arc<Mutex<ShellStatusInfo>>,
+    ) -> Vec<String> {
+        {
+            let mut starting = self.starting.lock();
+            if let Some(stop_tx) = starting.remove(shell_id).and_then(|s| s.stop_tx) {
+                self.shells.lock().insert(shell_id.to_string(), ShellEntry { stop_tx, stdin_tx });
+            }
+        }
+        self.keep_status(shell_id.to_string(), status)
+    }
+
+    // Registers a running shell in one step: what tests use to seed one without a process.
     // stdin_tx is None when capture_stdin is false (stdin is /dev/null).
     // Returns shell_ids evicted by the prune pass — the caller (which holds
     // the Broker, unlike this registry) purges their `shell:<id>` persisted
@@ -164,6 +208,10 @@ impl ShellSessionRegistry {
         status: Arc<Mutex<ShellStatusInfo>>,
     ) -> Vec<String> {
         self.shells.lock().insert(shell_id.clone(), ShellEntry { stop_tx, stdin_tx });
+        self.keep_status(shell_id, status)
+    }
+
+    fn keep_status(&self, shell_id: String, status: Arc<Mutex<ShellStatusInfo>>) -> Vec<String> {
         // A reserved shell is in the eviction order already.
         if self.status_map.lock().insert(shell_id.clone(), status).is_none() {
             self.status_order.lock().push_back(shell_id);
@@ -213,13 +261,15 @@ impl ShellSessionRegistry {
     pub fn stop(&self, shell_id: &str) -> bool {
         // Do NOT remove from status_map here — the runner task is still live
         // and will persist the final exit status after child.wait() returns.
+        let mut starting = self.starting.lock();
         if let Some(entry) = self.shells.lock().remove(shell_id) {
             // stdin_tx dropped here → relay closes → child gets stdin EOF
             let _ = entry.stop_tx.send(());
-            true
-        } else {
-            false
+            return true;
         }
+        // The entry stays: the runner may not have taken its receiver yet.
+        let stop_tx = starting.get_mut(shell_id).and_then(|s| s.stop_tx.take());
+        stop_tx.map(|tx| tx.send(())).is_some()
     }
 
     /// Called by the runner on natural exit (stdout/stderr closed). Removes the
@@ -235,7 +285,8 @@ impl ShellSessionRegistry {
     pub fn stop_all(&self) -> usize {
         self.status_map.lock().clear();
         self.status_order.lock().clear();
-        let drained: Vec<_> = self.shells.lock().drain().map(|(_, e)| e.stop_tx).collect();
+        let mut drained: Vec<_> = self.starting.lock().values_mut().filter_map(|s| s.stop_tx.take()).collect();
+        drained.extend(self.shells.lock().drain().map(|(_, e)| e.stop_tx));
         let n = drained.len();
         for tx in drained {
             let _ = tx.send(());
@@ -402,7 +453,13 @@ impl ShellNodeRunner {
         let message = format!("[spawn error: {error}]");
         publish_chunk(&self.broker, &self.block_id, &self.shell_id, "system", &message, now_ms());
         publish_exit(&self.broker, &self.block_id, &self.shell_id, 1, false, now_ms());
-        self.registry.not_started(&self.shell_id);
+        self.registry.not_started(&self.shell_id, 1);
+    }
+
+    /// Stopped before its process was started, so it is not started.
+    fn stopped_before_start(&self) {
+        publish_exit(&self.broker, &self.block_id, &self.shell_id, -1, true, now_ms());
+        self.registry.not_started(&self.shell_id, -1);
     }
 
     pub async fn run(mut self) {
@@ -484,6 +541,10 @@ impl ShellNodeRunner {
         // Joins the agent's tracker before it runs, so the shell and everything
         // it starts (`task dev` → task.exe/node) end with the agent on every
         // teardown path (agent_teardown spec §6.5).
+        let mut stop_rx = self.registry.claim(&shell_id, &block_id, &self.cmd, &self.title);
+        if stop_rx.try_recv().is_ok() {
+            return self.stopped_before_start();
+        }
         let mut child = match crate::backend::process_tracker::registry::spawn_tracked(&block_id, &mut child_cmd, crate::backend::process_tracker::registry::Join::Adopted) {
             Ok(c) => c,
             Err(e) => return self.spawn_failed(e),
@@ -534,18 +595,12 @@ impl ShellNodeRunner {
             tail: (self.scrubber.is_some() || self.capture.is_some()).then(|| Arc::new(Mutex::new(VecDeque::new()))),
             ..Default::default()
         }));
-        let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-        let evicted = self.registry.register_full(
-            shell_id.clone(),
-            cancel_tx,
-            stdin_tx,
-            Arc::clone(&status_arc),
-        );
+        let evicted = self.registry.register_started(&shell_id, stdin_tx, Arc::clone(&status_arc));
         for evicted_id in evicted {
             broker.purge_scope(&format!("shell:{evicted_id}"));
         }
         let kill_task = tokio::spawn(async move {
-            match cancel_rx.await {
+            match stop_rx.await {
                 Ok(()) => {
                     if let Some(pid) = pid {
                         let _ = tokio::task::spawn_blocking(move || kill_tree(pid)).await;
@@ -943,9 +998,70 @@ mod tests {
         registry.reserve("r-1", "block-1", "sleep 8", "sleep 8");
         let status = registry.get_status("r-1");
         assert_eq!((status.running, status.exit_code, status.block_id.as_str()), (true, None, "block-1"));
-        registry.not_started("r-1");
+        registry.not_started("r-1", 1);
         let status = registry.get_status("r-1");
         assert_eq!((status.running, status.exit_code), (false, Some(1)));
+    }
+
+    #[test]
+    fn a_reserved_shell_can_be_stopped_before_its_runner_takes_it_up() {
+        let registry = ShellSessionRegistry::new();
+        registry.reserve("r-2", "block-1", "sleep 8", "sleep 8");
+        registry.reserve("r-3", "block-1", "sleep 9", "sleep 9");
+        assert!(registry.stop("r-2"));
+        assert!(!registry.stop("r-2"));
+        assert_eq!(registry.stop_all(), 1);
+        for id in ["r-2", "r-3"] {
+            assert!(registry.claim(id, "block-1", "", "").try_recv().is_ok(), "{id} was told to stop");
+        }
+    }
+
+    #[test]
+    fn a_shell_stopped_while_it_starts_is_not_stoppable_again() {
+        let registry = ShellSessionRegistry::new();
+        registry.reserve("r-4", "block-1", "sleep 8", "sleep 8");
+        let mut stop_rx = registry.claim("r-4", "block-1", "", "");
+        assert!(registry.stop("r-4"));
+        let status = Arc::new(Mutex::new(ShellStatusInfo { running: true, ..Default::default() }));
+        registry.register_started("r-4", None, status);
+        assert!(stop_rx.try_recv().is_ok(), "its runner still learns of the stop");
+        assert!(!registry.stop("r-4"));
+    }
+
+    #[tokio::test]
+    async fn a_shell_stopped_before_its_process_starts_is_not_run() {
+        let dir = std::env::temp_dir().join(format!("amx-stopped-before-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let broker = Arc::new(Broker::new());
+        let registry = ShellSessionRegistry::new();
+        registry.reserve("early-1", "block-1", "echo ran> ran.txt", "t");
+        assert!(registry.stop("early-1"));
+        let runner = ShellNodeRunner {
+            shell_id: "early-1".into(),
+            block_id: "block-1".into(),
+            cmd: "echo ran> ran.txt".into(),
+            title: "t".into(),
+            cwd: Some(dir.display().to_string()),
+            launch: None,
+            askpass_secret: None,
+            extra_env: HashMap::new(),
+            broker: Arc::clone(&broker),
+            registry: Arc::clone(&registry),
+            capture_stdin: false,
+            scrubber: None,
+            stdin_once: None,
+            secret_dir: None,
+            capture: None,
+        };
+        runner.run().await;
+        let ran = dir.join("ran.txt").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ran, "the command ran");
+        let status = registry.get_status("early-1");
+        assert_eq!((status.running, status.exit_code), (false, Some(-1)));
+        let events = broker.read_event_history(crate::backend::mps::EVENT_SHELL_CHUNK, "shell:early-1", 20);
+        let text: String = events.iter().map(|e| e.data.clone().unwrap_or_default().to_string()).collect();
+        assert!(text.contains("\"stopped\":true"), "{text}");
     }
 
     #[test]
