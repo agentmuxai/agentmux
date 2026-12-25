@@ -103,16 +103,15 @@
     }
 }
 
-// Keeping those words makes this the longest chip a narrow row carries: the row takes a second line for it, at its end,
-// rather than run it past the pane or cut the name to keep it on the first.
-@container swarm-tree (max-width: 380px) {
-    .swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
-        flex-wrap: wrap;
-        row-gap: 2px;
+// "not judged" makes this the longest chip a row carries: where the row has no line wide enough for it beside the rest,
+// the chip takes a second line, at its end, rather than run past the pane or cut the name or the status word to stay on
+// the first. No width limit: how wide that is depends on the name, its seat badge, tags and counts.
+.swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
+    flex-wrap: wrap;
+    row-gap: 2px;
 
-        .swarm-supervisor-chip {
-            margin-left: auto;
-        }
+    .swarm-supervisor-chip {
+        margin-left: auto;
     }
 }
 
