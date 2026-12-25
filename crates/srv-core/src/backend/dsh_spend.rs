@@ -24,6 +24,9 @@ use crate::backend::model_gateway::spend::Spend;
 use crate::backend::token_ledger::FoundCall;
 use crate::backend::usage_of::{Buckets, CallKind, CallUsage, Source};
 
+/// The logs of a harness that runs in its agent's container.
+pub mod container;
+
 /// The route id the agent's day is filed under in the spend table.
 pub const ROUTE: &str = "dsh";
 
@@ -130,7 +133,7 @@ pub fn day_of(log: &SessionLog, now_ms: i64) -> Spend {
 
 /// The same folder written two ways (`C:\a\b`, `C:/a/b/`) compares equal. Case counts only where the filesystem keeps it:
 /// on Linux `/work/Foo` and `/work/foo` are two folders.
-fn same_folder(a: &str, b: &str) -> bool {
+pub fn same_folder(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         let s = s.replace('\\', "/").trim_end_matches('/').to_string();
         if cfg!(any(windows, target_os = "macos")) { s.to_ascii_lowercase() } else { s }
@@ -138,7 +141,9 @@ fn same_folder(a: &str, b: &str) -> bool {
     !a.is_empty() && norm(a) == norm(b)
 }
 
-/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`, the newest first.
+/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`: those not read yet today
+/// first, then the newest first. One never read is missing all of its spend, one that grew only its latest calls, so a
+/// log that keeps growing does not use a read's whole total before the others have had a turn.
 fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime, u64)> {
     let day_start = std::time::UNIX_EPOCH + std::time::Duration::from_millis((now_ms.div_euclid(DAY_MS) * DAY_MS).max(0) as u64);
     let mut found = Vec::new();
@@ -157,7 +162,8 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
             }
         }
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1));
+    let day = now_ms.div_euclid(DAY_MS);
+    found.sort_by_cached_key(|(path, modified, _)| (seen().lock().unwrap().get(path).is_some_and(|s| s.2 == day), std::cmp::Reverse(*modified)));
     found
 }
 
@@ -185,7 +191,15 @@ fn decode(path: &Path, left: &mut u64) -> std::io::Result<Option<SessionLog>> {
     if *left == 0 {
         return Ok(None);
     }
-    let mut lines = std::io::BufReader::new(zstd::Decoder::new(std::fs::File::open(path)?)?.take(MAX_LOG));
+    unpack(std::fs::File::open(path)?, path, left)
+}
+
+/// [`decode`] for a log's compressed bytes from anywhere; `path` names it where something is said about it.
+fn unpack(packed: impl std::io::Read, path: &Path, left: &mut u64) -> std::io::Result<Option<SessionLog>> {
+    if *left == 0 {
+        return Ok(None);
+    }
+    let mut lines = std::io::BufReader::new(zstd::Decoder::new(packed)?.take(MAX_LOG));
     let (mut log, mut line, mut decoded) = (SessionLog::default(), Vec::new(), 0u64);
     let read = loop {
         line.clear();
@@ -260,14 +274,19 @@ fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64) -> Spend
         if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
             continue;
         }
-        sum.requests += spend.requests;
-        sum.cost_usd += spend.cost_usd;
-        sum.tokens.input += spend.tokens.input;
-        sum.tokens.output += spend.tokens.output;
-        sum.tokens.cache_creation += spend.tokens.cache_creation;
-        sum.tokens.cache_read += spend.tokens.cache_read;
+        add(&mut sum, &spend);
     }
     sum
+}
+
+/// Adds `more` to `sum`.
+pub fn add(sum: &mut Spend, more: &Spend) {
+    sum.requests += more.requests;
+    sum.cost_usd += more.cost_usd;
+    sum.tokens.input += more.tokens.input;
+    sum.tokens.output += more.tokens.output;
+    sum.tokens.cache_creation += more.tokens.cache_creation;
+    sum.tokens.cache_read += more.tokens.cache_read;
 }
 
 /// What the call counts as for the per-task token ledger: the harness's four counts, in the ledger's buckets. The
@@ -291,6 +310,21 @@ fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
     HANDED.get_or_init(Default::default)
 }
 
+/// Appends the calls of the log at `path` made on `day` that were not handed out before.
+fn gained(path: &Path, calls: &[Call], day: i64, found: &mut Vec<FoundCall>) {
+    // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
+    let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let from = {
+        let mut handed = handed_out().lock().unwrap();
+        let from = handed.get(path).copied().unwrap_or(0).min(calls.len());
+        handed.insert(path.to_path_buf(), calls.len());
+        from
+    };
+    for (n, call) in calls.iter().enumerate().skip(from).filter(|(_, c)| c.at_ms.div_euclid(DAY_MS) == day) {
+        found.push(FoundCall { id: format!("dsh|{session}|{n}"), at_ms: call.at_ms, call: usage_of_call(call) });
+    }
+}
+
 /// The calls the session logs under `dsh_home` that ran in `cwd` have gained since the last call of this, made on the UTC
 /// day of `now_ms`, for the Kanban's token tally (`token_ledger::note_found`). A call's id is its session and its place in
 /// the log, which only grows, so a restart (which forgets what was handed out) counts nothing twice: the ledger keeps each
@@ -304,17 +338,7 @@ pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
         if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
             continue;
         }
-        // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
-        let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let from = {
-            let mut handed = handed_out().lock().unwrap();
-            let from = handed.get(&path).copied().unwrap_or(0).min(calls.len());
-            handed.insert(path.clone(), calls.len());
-            from
-        };
-        for (n, call) in calls.iter().enumerate().skip(from).filter(|(_, c)| c.at_ms.div_euclid(DAY_MS) == day) {
-            found.push(FoundCall { id: format!("dsh|{session}|{n}"), at_ms: call.at_ms, call: usage_of_call(call) });
-        }
+        gained(&path, &calls, day, &mut found);
     }
     found
 }

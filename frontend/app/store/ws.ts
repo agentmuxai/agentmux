@@ -24,6 +24,15 @@ const dlog = debugLog("wave:ws");
 
 const WarnWebSocketSendSize = 1024 * 1024; // 1MB
 const MaxWebSocketSendSize = 5 * 1024 * 1024; // 5MB
+// A save carries the whole file. The Editor opens files up to 10 MB (srv's MAX_EDITOR_FILE_BYTES) and JSON escaping makes
+// them longer, so a save gets more room, still under the 16 MB frame srv takes (axum's default).
+const MaxEditorSaveSendSize = 15 * 1024 * 1024;
+
+/** The most bytes this window sends in one message of this kind. */
+function maxSendSize(data: WSCommandType): number {
+    const command = data.wscommand === "rpc" ? (data as WSRpcCommand).message?.command : undefined;
+    return command === "writeeditorfile" ? MaxEditorSaveSendSize : MaxWebSocketSendSize;
+}
 const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
@@ -486,7 +495,7 @@ class WSControl {
         }
         const msg = JSON.stringify(data);
         const byteSize = new Blob([msg]).size;
-        if (byteSize > MaxWebSocketSendSize) {
+        if (byteSize > maxSendSize(data)) {
             console.log("ws message too large", byteSize, data.wscommand, msg.substring(0, 100));
             this.failOversized(data);
             return;

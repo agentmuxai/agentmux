@@ -733,6 +733,12 @@ declare global {
          *  the user cancelled. See
          *  docs/specs/SPEC_ABF_IMPORT_UI_PHASE3_2026_08_02.md §4 Step 1. */
         showOpenBundleDialog(): Promise<string | null>;
+        /** Native "save file" dialog for a file the page holds, with
+         *  `defaultName` suggested. AgentMux's own windows have no download
+         *  handler, so saving asks here and srv writes the file. Resolves to
+         *  the chosen absolute path, or null if cancelled. Writes nothing
+         *  itself. */
+        showSaveFileDialog(defaultName: string): Promise<string | null>;
         /** Native "save file" dialog for an exported workspace
          *  (`*.agentmux-workspace.json`), opening in
          *  `~/.agentmux/shared/workspaces/` with `<defaultName>` suggested.
@@ -745,6 +751,10 @@ declare global {
          *  `~/.agentmux/shared/workspaces/`. Resolves to the chosen absolute
          *  path, or null if cancelled. Reads nothing itself. */
         showImportWorkspaceDialog(): Promise<string | null>;
+        /** Asks where to save `data` with the native "save file" dialog, `name` suggested, and writes it there once.
+         *  Resolves to true once the file is written and to false when the person cancels; rejects when it can't be
+         *  written. Never says where. Only on a host with `nativeDialogs`. */
+        saveFile?(name: string, data: Uint8Array): Promise<boolean>;
         captureScreenshot(rect: { x: number; y: number; width: number; height: number }): Promise<string>;
         openAgent: (agentId: string) => Promise<void>;
         setProviderAuth: (provider: string, token: string) => Promise<void>;

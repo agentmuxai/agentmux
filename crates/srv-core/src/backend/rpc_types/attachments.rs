@@ -95,6 +95,15 @@ pub struct AttachmentsCopyToWorkdirResult {
     pub path: String,
 }
 
+/// `attachments.save-as` — write a stored attachment's original to the path the
+/// person chose in the window's save dialog.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAttachmentsSaveAsData {
+    pub id: String,
+    pub path: String,
+}
+
 /// `attachments.info` — look up processed attachments by id (transcript
 /// replay, lightbox details).
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

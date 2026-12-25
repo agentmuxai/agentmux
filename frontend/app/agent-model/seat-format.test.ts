@@ -74,6 +74,19 @@ describe("seat-format", () => {
         expect(seatTooltipLine({ ...worker, area: null })).toBe("Worker — reports to Camper");
     });
 
+    it("carries the steward duty into the tooltip, the block meta and the list", () => {
+        const steward: SeatSummary = { ...worker, area: null, steward: true };
+        expect(seatTooltipLine(steward)).toBe("Worker — Steward — reports to Camper");
+        expect(readSeatMeta({ "agent:seat": steward })?.steward).toBe(true);
+        expect(readSeatMeta({ "agent:seat": { role: "worker", steward: "yes" } })).not.toHaveProperty("steward");
+        const seats = seatsByAgent([
+            { id: "a", name: "A", steward: true, seat: { role: "worker", set_at_ms: 1 } },
+            { id: "b", name: "B", seat: { role: "worker", set_at_ms: 1 } },
+        ]);
+        expect(seats.get("a")?.steward).toBe(true);
+        expect(seats.get("b")).not.toHaveProperty("steward");
+    });
+
     it("reads agent:seat from block meta, and nothing it can't trust", () => {
         expect(readSeatMeta({ "agent:seat": worker })).toEqual(worker);
         expect(readSeatMeta({ "agent:seat": { role: "leader" } })).toEqual({

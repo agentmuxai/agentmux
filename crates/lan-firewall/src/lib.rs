@@ -149,3 +149,8 @@ mod tests {
         assert_eq!(requested_ports(&args(&[TCP_PORTS_FLAG, "22,80,x,*,7380-7381,8000,8001,8002,8003,8004"])), vec![8000, 8001, 8002, 8003]);
     }
 }
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!();
