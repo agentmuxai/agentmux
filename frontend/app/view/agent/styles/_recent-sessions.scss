@@ -525,7 +525,8 @@
     outline: none;
 
     &::placeholder {
-        color: color-mix(in srgb, var(--secondary-text-color) 60%, transparent);
+        color: var(--placeholder-text-color);
+        opacity: 1;
     }
 
     &:focus {

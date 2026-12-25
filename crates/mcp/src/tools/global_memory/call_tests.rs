@@ -104,12 +104,31 @@ fn cases() -> Vec<Case> {
             &["(id: ?)"],
         ),
         c(
+            "GlobalMemoryWrite",
+            json!({ "name": "N", "content": "C" }),
+            json!({ "id": "e1", "peers_not_in_step": {
+                "h1": { "error": "could not be reached", "not_applied": {} },
+                "h2": { "error": null, "not_applied": { "e7": "name_taken" } },
+            } }),
+            "/api/v1/agent/globalmemory/write",
+            json!({ "name": "N", "content": "C" }),
+            &["(id: e1)", "may not get this entry", "h1: could not be reached", "h2: kept 1 entry back (name_taken)"],
+        ),
+        c(
             "GlobalMemoryReach",
             json!({ "id": "e1", "reach": "fleet" }),
             json!({}),
             "/api/v1/agent/globalmemory/reach",
             json!({ "id": "e1", "reach": "fleet", "agent_id": "tester" }),
-            &["now goes to every proven machine on the LAN"],
+            &["now goes to every proven host on the network"],
+        ),
+        c(
+            "GlobalMemoryReach",
+            json!({ "id": "e1", "reach": "network" }),
+            json!({}),
+            "/api/v1/agent/globalmemory/reach",
+            json!({ "id": "e1", "reach": "fleet", "agent_id": "tester" }),
+            &["now goes to every proven host on the network"],
         ),
         c(
             "GlobalMemoryReach",

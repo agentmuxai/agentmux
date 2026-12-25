@@ -83,7 +83,7 @@ import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from 
 
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
-const user = (message: string) => ev({ type: "user_message", message });
+const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 /** Write records to "disk" and emit the append event the backend would. */
 function write(recs: string[], opts: { emit?: boolean } = {}): void {

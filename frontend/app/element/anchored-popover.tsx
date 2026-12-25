@@ -67,7 +67,8 @@ interface AnchoredPopoverProps {
     motion?: EnterKind;
     /** Keep the panel hidden until its first placement, so it never shows at the corner (implied by `motion`). */
     hideUntilPlaced?: boolean;
-    /** Forward keys to the panel while a native browser pane has focus. Default: when `onDismiss` is given. */
+    /** Forward keys to the panel while a native browser pane has focus. Default: when `onDismiss` is given. `false`
+     *  says the panel never takes the keyboard: over a pane, the page keeps it, and the mouse outside the panel. */
     overlayKeys?: boolean;
     /** Once, when the panel is first shown in place. With `motion` that is after its first placement, not at mount. */
     onShown?: () => void;
@@ -184,6 +185,9 @@ function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement 
         if (e.key !== "Escape") return;
         // Esc in a field inside the panel belongs to the field (e.g. cancel a rename).
         if (isEditable(e.target) && shell()?.contains(e.target as Node)) return;
+        // Or to a question open inside it (ConfirmPanel): the innermost open thing, whose Escape cancels it alone.
+        const asking = e.target instanceof Element ? e.target.closest("[data-takes-escape]") : null;
+        if (asking && shell()?.contains(asking)) return;
         e.stopPropagation();
         props.onDismiss?.("escape");
     };
@@ -209,6 +213,21 @@ function usePaneScope(props: AnchoredPopoverProps, shell: () => HTMLElement | un
     return () => stop?.();
 }
 
+/**
+ * What autoUpdate does not see, watched so the panel is placed again: a resize of its container, and content arriving in
+ * a capped body, which does not grow with it. Returns the function that stops watching.
+ */
+function watchRoom(container: HTMLElement | undefined, body: HTMLElement | undefined, capped: boolean, update: () => Promise<void>): () => void {
+    const resized = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
+    if (container) resized?.observe(container);
+    const content = capped && body && typeof MutationObserver !== "undefined" ? new MutationObserver(() => void update()) : undefined;
+    if (body) content?.observe(body, { childList: true, subtree: true, characterData: true });
+    return () => {
+        resized?.disconnect();
+        content?.disconnect();
+    };
+}
+
 export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     // Portal-mounted: drop its pane hole while its window tab is hidden (pane-overlay.ts).
     const hiddenTab = useHiddenTabMarker();
@@ -230,8 +249,8 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     let frame: number | undefined;
     let disposed = false;
     const stopScope = usePaneScope(props, () => shell);
-    // A dismissible popover takes Escape; a passive one (a tooltip) does not.
-    usePaneOverlay(() => shell, { keys: props.overlayKeys ?? !!props.onDismiss });
+    // A dismissible popover takes Escape; one that says it takes no keys tells the host too, or macOS takes the page's.
+    usePaneOverlay(() => shell, { keys: props.overlayKeys ?? !!props.onDismiss, passive: props.overlayKeys === false });
 
     const registerShell = (el: HTMLDivElement) => {
         shell = el;
@@ -262,18 +281,16 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
                     el,
                 );
                 if (disposed) return;
-                setShellStyle(holdBottomEdge(pos, el.getBoundingClientRect().height, window.innerHeight));
+                setShellStyle(holdBottomEdge(pos, pos.height ?? el.getBoundingClientRect().height, window.innerHeight));
                 setRoom(roomFor(pos.maxHeight, container, untrack(() => props.fitHeight), untrack(() => props.fitWidth), (pos.placement ?? placement).startsWith("top") ? reference.getBoundingClientRect().top : undefined));
                 shown();
             };
             stopAutoUpdate?.();
             const stopFloating = autoUpdate(reference, el, update);
-            // autoUpdate watches the anchor and the panel, not the container: a pane resized under an open panel moves it.
-            const observer = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
-            if (container) observer?.observe(container);
+            const stopRoom = watchRoom(container, body, !!(container || untrack(() => props.fitHeight)), update);
             stopAutoUpdate = () => {
                 stopFloating();
-                observer?.disconnect();
+                stopRoom();
             };
         });
     };

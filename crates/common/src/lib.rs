@@ -33,6 +33,7 @@ pub mod credential_prompt;
 pub mod errors;
 pub mod event_log;
 pub mod hash16;
+pub mod home;
 pub mod ipc;
 pub mod jekt_files;
 pub mod jekt_local;
@@ -89,6 +90,7 @@ pub mod shown_url;
 pub mod secret_eq;
 pub mod secret_env;
 pub mod system_certs;
+pub mod task_scheduler;
 #[cfg(feature = "local-http")]
 pub mod local_http;
 pub mod settings_file;

@@ -82,7 +82,7 @@ async fn itest_credentials_are_the_agents_alone() {
     let _ = cm.inner.docker.remove_volume(&format!("agentmux-claude-{name}"), None).await;
     let spec = ContainerMountSpec { claude_config_host_dir: Some(root.to_string_lossy().into_owned()), ..Default::default() };
     cm.ensure_running_observed(name, image, &[], &[], &spec, &|_| {}).await.expect("ensure_running");
-    let seen = run(&cm, name, "stat -c '%u:%g %a' /home/agent/.claude /home/agent/.claude/.credentials.json; id -u").await;
+    let seen = run(&cm, name, "stat -c '%u:%g %a' /home/agent/.claude /home/agent/.claude-login/.credentials.json; id -u").await;
     let on_host = std::fs::metadata(&creds).unwrap().permissions().mode() & 0o777;
 
     let _ = cm.remove(name, true).await;

@@ -16,6 +16,7 @@ import { SETTINGS_INDEX, searchSettings, settingsPath } from "./settings-index";
 import type { SettingsIndexEntry } from "./settings-model";
 import "./settings-search-bar.scss";
 import { tip } from "@/app/element/tip";
+import { shownHere } from "./settings-model";
 
 const MAX_RESULTS = 8;
 
@@ -32,7 +33,7 @@ export function SettingsSearchBar(props: SettingsSearchBarProps): JSX.Element {
     const results = createMemo(() => {
         const q = props.query().trim();
         if (!q) return [];
-        const shown = devModeOn() ? SETTINGS_INDEX : SETTINGS_INDEX.filter((e) => !e.devOnly);
+        const shown = SETTINGS_INDEX.filter((e) => (devModeOn() || !e.devOnly) && shownHere(e));
         return searchSettings(shown, q).slice(0, MAX_RESULTS);
     });
 

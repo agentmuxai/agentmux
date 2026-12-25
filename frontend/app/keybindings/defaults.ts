@@ -76,6 +76,8 @@ export const DEFAULT_KEYBINDINGS: KeyBindingRow[] = [
     { command: "open:agent", labelKey: "keys.pane.newAgent", category: "Panes", mac: ["meta+shift+a"], other: ["ctrl+shift+a"], skipShell: true },
     { command: "split:right", labelKey: "keys.pane.splitRight", category: "Panes", mac: ["meta+d"], other: ["ctrl+shift+d"], skipShell: true },
     { command: "split:down", labelKey: "keys.pane.splitBelow", category: "Panes", mac: ["meta+shift+d"], other: ["ctrl+shift+alt+d"], skipShell: true },
+    { command: "split:left", labelKey: "keys.pane.splitLeft", helpGroup: "Split in a direction", category: "Panes", mac: ["ctrl+shift+s ArrowLeft"], other: ["ctrl+shift+s ArrowLeft"], skipShell: true },
+    { command: "split:up", labelKey: "keys.pane.splitAbove", helpGroup: "Split in a direction", category: "Panes", mac: ["ctrl+shift+s ArrowUp"], other: ["ctrl+shift+s ArrowUp"], skipShell: true },
     { command: "split:down", labelKey: "keys.pane.splitBelow", helpGroup: "Split in a direction", category: "Panes", mac: ["ctrl+shift+s ArrowDown"], other: ["ctrl+shift+s ArrowDown"], skipShell: true },
     { command: "split:right", labelKey: "keys.pane.splitRight", helpGroup: "Split in a direction", category: "Panes", mac: ["ctrl+shift+s ArrowRight"], other: ["ctrl+shift+s ArrowRight"], skipShell: true },
     { command: "pane:close", labelKey: "blockCrash.close", category: "Panes", mac: ["meta+w"], other: ["ctrl+shift+w"], skipShell: true },

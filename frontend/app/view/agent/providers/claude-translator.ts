@@ -218,7 +218,7 @@ export class ClaudeTranslator implements OutputTranslator {
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
         this.noteTurnBoundary(rawEvent);
-        // Case 1: Already a StreamEvent (type is text/thinking/tool_call/tool_result/etc.)
+        // Case 1: Already a StreamEvent (text/thinking/tool_call/...). Never a message's row: that is from its record.
         if (this.isStreamEvent(rawEvent)) {
             return [rawEvent as StreamEvent];
         }
@@ -384,8 +384,6 @@ export class ClaudeTranslator implements OutputTranslator {
             "thinking",
             "tool_call",
             "tool_result",
-            "agent_message",
-            "user_message",
             "session_end",
             "provider_waiting",
         ];

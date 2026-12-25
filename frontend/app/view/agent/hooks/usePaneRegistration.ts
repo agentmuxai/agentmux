@@ -14,11 +14,14 @@
  * Also registers the pane with the Swarm view (same path as the PTY/OSC flow) and the layout
  * store, and owns the `layoutView` signal the list renders from. `zoom` there is a no-op: the one
  * CSS `zoom` on `.agent-view-zoomed` does the scaling.
+ *
+ * A pane moved to another tab of its window mounts there before the old one is disposed, both under one block id. So a
+ * pane takes away only what is still its own.
  */
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 import { registerPane as registerLayoutPane, snapshot as layoutSnapshot, unregisterPane as unregisterLayoutPane, type LayoutView } from "@/app/store/agent-pane-layout-store";
-import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { getPaneModel, registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { registerActivity, unregisterActivity } from "@/app/store/agentActivity";
 import { getRecentDispatches } from "@/app/store/command-source";
 import { workingFromPhase } from "@/app/store/agent-pane-state/types";
@@ -49,14 +52,18 @@ export function usePaneRegistration(opts: {
                 /* best-effort diagnostic */
             }
         }
+        // A newer pane on this block owns what the block id names now.
+        const current = getPaneModel(blockId);
+        if (current && current !== paneModel) return;
         unregisterPane(blockId);
         unregisterActivity(blockId);
         handleAgentIdChange(blockId, undefined);
     });
 
     const [layoutView, setLayoutView] = createSignal<LayoutView | null>(null);
-    registerLayoutPane(blockId, { layout: setLayoutView, zoom: () => {} });
-    onCleanup(() => unregisterLayoutPane(blockId));
+    const layout = { layout: setLayoutView, zoom: () => {} };
+    registerLayoutPane(blockId, layout);
+    onCleanup(() => unregisterLayoutPane(blockId, layout));
     // `__agentLayout()` in the console snapshots the slice, for CDP validation.
     if (import.meta.env.DEV) {
         (window as unknown as { __agentLayout?: () => unknown }).__agentLayout = () => layoutSnapshot(blockId);

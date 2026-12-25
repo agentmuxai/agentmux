@@ -9,5 +9,5 @@ import type { MarkdownMediaOpts } from "@/app/element/markdown-media";
 /** The pane's author for its messages; none for text that is not the agent's own (a tool result), which is not linked. */
 export function paneSurface(media: MarkdownMediaOpts | undefined): SurfaceContext | undefined {
     if (!media?.blockId) return undefined;
-    return { author: { kind: "agent", id: media.blockId, confined: Boolean(media.confined) } };
+    return { author: { kind: "agent", id: media.blockId, confined: Boolean(media.confined) }, places: true };
 }
