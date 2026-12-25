@@ -84,14 +84,18 @@ export function mergeAttention(
 ): AttentionItem[] {
     const byBlock = new Map<string, AgentRuntime>();
     for (const r of rows) if (r.block_id) byBlock.set(r.block_id, r);
+    // The agent that waits in a pane which is not its own (a Browser pane it asked a click in): the row is that agent's.
+    const askers = new Map<string, AgentRuntime>();
+    for (const r of rows) if (r.waiting_in) askers.set(r.waiting_in, r);
     const items: AttentionItem[] = panes.map((p) => {
         const row = byBlock.get(p.blockId);
-        const own = row ? undefined : paneName(p.blockId);
+        const asker = row ? undefined : askers.get(p.blockId);
+        const own = row || asker ? undefined : paneName(p.blockId);
         return {
             blockId: p.blockId,
-            name: row?.name || own || UNKNOWN_NAME,
+            name: row?.name || asker?.name || own || UNKNOWN_NAME,
             agentId: row?.agent_id,
-            color: row?.color,
+            color: row?.color ?? asker?.color,
             what: p.what,
             since: p.since,
             kinds: p.kinds ?? [],

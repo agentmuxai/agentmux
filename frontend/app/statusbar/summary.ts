@@ -126,7 +126,12 @@ function appRows(apps: WaitingApp[]): SummaryRow[] {
     return rows;
 }
 
-function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: AttentionItem[]): SummaryRow[] {
+function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: AttentionItem[], agents: AgentRuntime[]): SummaryRow[] {
+    // A request names its agent by id. The asking agent's own pane finds its row, which has the name and colour.
+    const asker = (r: { agent: string; block_id: string; pane: string }) => {
+        const row = agents.find((a) => a.block_id && (a.block_id === r.pane || a.block_id === r.block_id));
+        return { name: row?.name || r.agent || "An agent", color: row?.color };
+    };
     const known = new Map(items.map((i) => [i.blockId, i]));
     // The pane's own card when this window knows the pane; otherwise the Vault's Requests list.
     const click = (blockId: string, id: string): SummaryClick => {
@@ -136,7 +141,7 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
     const rows: SummaryRow[] = uses.map((u) => ({
         key: `vault-use:${u.id}`,
         part: "vault" as const,
-        name: u.agent || "An agent",
+        ...asker(u),
         what: u.entry_label ? `asks to use ${u.entry_label}` : "asks to use a secret",
         since: u.requested_ms,
         goesAheadAtMs: u.goes_ahead ? u.deadline_ms : undefined,
@@ -146,7 +151,7 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
         rows.push({
             key: `vault-request:${r.id}`,
             part: "vault",
-            name: r.agent || "An agent",
+            ...asker(r),
             what: r.label ? `asks to add ${r.label}` : "asks to add a new entry",
             since: r.requested_ms,
             click: click(r.block_id, r.id),
@@ -250,7 +255,7 @@ export function summarize(input: SummaryInput): Summary {
     const rows = [
         ...paneRows(input.items),
         ...appRows(input.apps),
-        ...vaultRows(input.uses, input.requests, input.items),
+        ...vaultRows(input.uses, input.requests, input.items, input.agents ?? []),
         ...accountRows(input.agents ?? [], input.items, now),
         ...heldRows(input.held ?? []),
     ];

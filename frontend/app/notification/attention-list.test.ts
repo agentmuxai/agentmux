@@ -46,6 +46,12 @@ describe("mergeAttention", () => {
         ]);
     });
 
+    it("names a Browser pane an agent waits in by that agent, not by the page", () => {
+        const rows = [row({ name: "Juno", color: "#00aa00", block_id: "a1", waiting_in: "web", state: "waiting_on_user" })];
+        const items = mergeAttention([pane("web", "needs you in the browser", 100)], rows, seen, () => undefined, () => "Weather page");
+        expect(items.map((i) => [i.blockId, i.name, i.color, i.pane, i.agentId])).toEqual([["web", "Juno", "#00aa00", undefined, undefined]]);
+    });
+
     it("names a pane that is not an agent's by its own name, and says it is a pane", () => {
         const paneName = (blockId: string) => (blockId === "remotes" ? "Connectors · Remotes" : undefined);
         const items = mergeAttention(
