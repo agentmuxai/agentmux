@@ -20,7 +20,7 @@ use agentmux_common::time::now_ms;
 use serde_json::Value;
 
 use super::Admission;
-use crate::backend::jobs::definition::{DEFAULT_EVENT_RATE_PER_HOUR, MAX_EVENT_DELAY_MINUTES, MAX_EVENT_RATE_PER_HOUR};
+use crate::backend::jobs::definition::{event_source, DEFAULT_EVENT_RATE_PER_HOUR, MAX_EVENT_DELAY_MINUTES, MAX_EVENT_RATE_PER_HOUR};
 use crate::backend::jobs::caps::Refusal;
 use crate::backend::jobs::policy::Decision;
 use crate::backend::jobs::{Begin, RunLedger, BY_EVENT, SOURCE_CRON, TRIGGER_EVENT};
@@ -55,7 +55,8 @@ impl RunLedger {
 
     /// Record the event `event_id` for `job` and decide whether its run starts. `Taken` is an event the job already
     /// heard of; `Skipped` is a fire that Pause all, the rate limit, overlap policy or a cap refused (it has its row).
-    /// An event that starts no run stays heard but does not count toward the rate limit.
+    /// An event that starts no run does not count toward the rate limit. One whose source offers it again (a poll's
+    /// item, a watched job's gap, a call that is told no) is forgotten, so the next offer is heard; any other stays heard.
     pub fn admit_event(&self, job: &CronJob, event_id: &str, source: &str, input: &Value) -> Admission {
         let _one_at_a_time = self.agent_capacity.lock_admission();
         let now = now_ms();
@@ -74,7 +75,9 @@ impl RunLedger {
         }
         let admission = self.admit_claimed(job, id, source, input, now);
         if matches!(admission, Admission::Skipped | Admission::Capped(_) | Admission::Refused) {
-            if let Err(e) = self.store.job_event_unadmit(&job.id, event_id) {
+            let offered_again = [event_source::POLL, event_source::EXPECT, event_source::WEBHOOK_LOCAL].contains(&source);
+            let marked = if offered_again { self.store.job_event_forget(&job.id, event_id) } else { self.store.job_event_unadmit(&job.id, event_id) };
+            if let Err(e) = marked {
                 tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't mark an event as not started");
             }
         }

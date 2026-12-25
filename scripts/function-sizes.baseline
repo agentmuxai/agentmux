@@ -145,7 +145,7 @@
 204 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
 210 crates/srv-core/src/backend/bundle_export.rs::export_bundle
 130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
-115 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
+104 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
 119 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start
@@ -155,7 +155,7 @@
 201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
-188 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
+181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
 127 crates/srv-core/src/backend/layout_file.rs::view_from_block
 113 crates/srv-core/src/backend/lsp/supervisor.rs::LspSupervisor::start
 114 crates/srv-core/src/backend/memory/adopt.rs::adopt_under_lease
@@ -176,7 +176,6 @@
 143 crates/srv-core/src/backend/storage/filestore/offset_ops.rs::FileStore::write_at
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
-106 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
 168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses
@@ -211,11 +210,11 @@
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-197 frontend/app-init.ts::initAppInner
+196 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
-136 frontend/app/block/block.tsx::BlockFull
+134 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
@@ -273,11 +272,11 @@
 147 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
 218 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
 171 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
-136 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
+134 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
 134 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
 270 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
-266 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
+264 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth
 140 frontend/app/view/agent/hooks/useShellNodeStream.ts::useShellNodeStream
@@ -321,7 +320,7 @@
 101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
-461 frontend/app/workspace/workspace.tsx::WorkspaceElem
+460 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 167 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 138 frontend/layout/lib/layoutNodeModels.ts::getNodeModel

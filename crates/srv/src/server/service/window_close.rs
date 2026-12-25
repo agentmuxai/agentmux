@@ -202,6 +202,10 @@ pub(crate) async fn close_workspace(state: &AppState, ws_id: String) {
     super::session_slots::forget(&state.mstore, &ws_id);
     let st = state.clone();
     let done = crate::sagas::agent_teardown::detached(async move {
+        // What their agents left running goes with the panes. A quit has recorded it already, as the quit's.
+        if !super::session_closed::quit_under_way(&st.mstore) {
+            crate::backend::background_work::record_closing(&store_block_ids(&st.mstore, &ws_id)).await;
+        }
         let reducer_knows_ws = st.srv_state.lock().await.workspaces.contains_key(&ws_id);
         let result = if reducer_knows_ws {
             crate::sagas::delete_workspace::run(&st, ws_id.clone()).await.map(|_| ())

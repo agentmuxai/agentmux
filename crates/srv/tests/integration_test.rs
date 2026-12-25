@@ -120,7 +120,7 @@ fn assign_to_kill_on_close_job(child: &std::process::Child) -> Option<JobHandle>
 }
 
 /// Helper: spawn agentmux-srv as a subprocess and parse AGENTMUXSRV-ESTART.
-/// Returns (guard, web_addr, ws_addr, auth_key). The guard owns cleanup —
+/// Returns (guard, web_addr, ws_addr, window_key). The guard owns cleanup —
 /// tests must NOT call `kill()` for cleanup (scope exit / panic unwind does
 /// it, and on Windows the job object reaps the whole tree).
 fn spawn_backend() -> (SrvGuard, String, String, String) {
@@ -139,13 +139,16 @@ fn spawn_backend() -> (SrvGuard, String, String, String) {
 /// process exit, not just an in-process code path.
 fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String, String, String) {
     let auth_key = "integration-test-key-12345";
+    let host_secret = "integration-test-host-secret";
     let binary = env!("CARGO_BIN_EXE_agentmux-srv");
 
     let child = Command::new(binary)
         .env("AGENTMUX_AUTH_KEY", auth_key)
         .env("AGENTMUX_DATA_DIR", data_dir)
-        // The test drives the service route with the instance key, which only a source-tree build started open admits.
-        .env("AGENTMUX_DEV_OPEN_RPC", "1")
+        // The test stands in for the host: it registers with this secret and gets the window's credential. The dev switch
+        // is taken away so the run is the same wherever the binary was built: it only counts under `target/`.
+        .env("AGENTMUX_HOST_REG_SECRET", host_secret)
+        .env_remove("AGENTMUX_DEV_OPEN_RPC")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
         .env("AGENTMUX_SHARED_DIR", data_dir.join("shared"))
         // And so do the build lock and the shell files; those go to the person's home whatever the override says.
@@ -193,7 +196,21 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
     assert!(!web_addr.is_empty(), "failed to parse web addr from ESTART");
     assert!(!ws_addr.is_empty(), "failed to parse ws addr from ESTART");
 
-    (guard, web_addr, ws_addr, auth_key.to_string())
+    let window_key = register_as_host(&web_addr, auth_key, host_secret);
+    (guard, web_addr, ws_addr, window_key)
+}
+
+/// Register as this srv's host, as the CEF host does, and return the window credential the app's page calls the service
+/// route with. The instance key reaches registration and nothing else these tests call. Nothing listens on the port given.
+fn register_as_host(web_addr: &str, auth_key: &str, host_secret: &str) -> String {
+    agentmux_common::tls_provider::install_ring_provider();
+    let client = reqwest::blocking::Client::new();
+    let args = serde_json::json!([1, "integration-test-host-token", host_secret]);
+    let registered = rpc(&client, web_addr, auth_key, "host_ipc", "Register", args);
+    registered["window_key"]
+        .as_str()
+        .expect("window key in the registration answer")
+        .to_string()
 }
 
 /// Minimal RPC helper: POST to `/agentmux/service`, assert success, return `data`.

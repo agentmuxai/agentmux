@@ -46,7 +46,7 @@ pub(super) fn owner(state: &AppState, name: &str) -> Option<FormerSlugOwner> {
 /// as), else the agent's it is a former name of. A live name here is its
 /// holder's. The request still goes out addressed to `name`, so its
 /// signatures cover what the sender signed (#1459).
-pub(super) fn delivery_alias(state: &AppState, name: &str) -> Option<String> {
+pub(crate) fn delivery_alias(state: &AppState, name: &str) -> Option<String> {
     if state.reactive_handler.has_live_name(name) {
         return None;
     }
