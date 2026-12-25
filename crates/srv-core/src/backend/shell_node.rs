@@ -1030,19 +1030,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_shell_stopped_before_its_process_starts_is_not_run() {
-        let dir = std::env::temp_dir().join(format!("amx-stopped-before-start-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let broker = Arc::new(Broker::new());
         let registry = ShellSessionRegistry::new();
-        registry.reserve("early-1", "block-1", "echo ran> ran.txt", "t");
+        registry.reserve("early-1", "block-1", "x", "t");
         assert!(registry.stop("early-1"));
         let runner = ShellNodeRunner {
             shell_id: "early-1".into(),
             block_id: "block-1".into(),
-            cmd: "echo ran> ran.txt".into(),
+            cmd: "x".into(),
             title: "t".into(),
-            cwd: Some(dir.display().to_string()),
-            launch: None,
+            cwd: None,
+            // No such program, so an attempt to start it shows as a spawn error, however fast a stop would be.
+            launch: Some(("amx-no-such-program".into(), Vec::new())),
             askpass_secret: None,
             extra_env: HashMap::new(),
             broker: Arc::clone(&broker),
@@ -1054,14 +1053,11 @@ mod tests {
             capture: None,
         };
         runner.run().await;
-        let ran = dir.join("ran.txt").exists();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(!ran, "the command ran");
         let status = registry.get_status("early-1");
         assert_eq!((status.running, status.exit_code), (false, Some(-1)));
         let events = broker.read_event_history(crate::backend::mps::EVENT_SHELL_CHUNK, "shell:early-1", 20);
         let text: String = events.iter().map(|e| e.data.clone().unwrap_or_default().to_string()).collect();
-        assert!(text.contains("\"stopped\":true"), "{text}");
+        assert!(text.contains("\"stopped\":true") && !text.contains("spawn error"), "{text}");
     }
 
     #[test]
