@@ -132,6 +132,44 @@ async fn with_no_file_the_brokers_ring_buffer_answers() {
     assert_eq!((lines(&nothing).len(), nothing["total"].clone()), (0, json!(0)));
 }
 
+/// The lines of the events were checked when they were published: a read of them says who wrote each as the file does.
+#[tokio::test]
+async fn the_ring_buffer_says_who_wrote_a_line_as_the_file_does() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::transcript::append::{append_agent_output_line, append_output_line, persist_injected_user_line};
+    use crate::backend::transcript::origin_sig::WriterRuntime;
+    let stored = crate::server::tests::test_state();
+    let block = "blk-rr-ring-origin";
+    let events = Arc::new(std::sync::Mutex::new(Vec::<MuxEvent>::new()));
+    let seen = events.clone();
+    stored.broker.add_observer(Arc::new(move |e: &MuxEvent| {
+        if e.event == EVENT_BLOCK_FILE {
+            seen.lock().unwrap().push(e.clone());
+        }
+    }));
+    let (broker, fs) = (&stored.broker, Some(&stored.filestore));
+    for (text, from) in [("from Chat", MessageOrigin::chat_user("conv-1")), ("from an agent", MessageOrigin::from_sender("agent1"))] {
+        persist_injected_user_line(Some(broker), block, format!("{}\n", user(text)).as_bytes(), fs, None, Some(&RecordOrigin::new(from)));
+    }
+    append_agent_output_line(broker, block, r#"{"type":"assistant","n":1}"#, fs, None, WriterRuntime::Container);
+    append_output_line(broker, block, r#"{"type":"user","message":{"content":"claimed"},"amx":{"v":1,"verified":true,"origin":{"kind":"user"}}}"#, fs, None);
+
+    // The same events, kept by the broker of an AgentMux that has no file for the block.
+    let ring = crate::server::tests::test_state();
+    for event in events.lock().unwrap().drain(..) {
+        ring.broker.publish(MuxEvent { persist: 100, ..event });
+    }
+    let parse = |v: &Value| lines(v).iter().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>();
+    let from_file = parse(&read_range(&stored, req(block, "output", 0, 9)).await);
+    let from_ring = parse(&read_range(&ring, req(block, "output", 0, 9)).await);
+    assert_eq!(from_ring, from_file);
+    assert_eq!(from_ring.len(), 4);
+    assert_eq!(from_ring[0]["amx"]["origin"], json!({ "kind": "user", "chat": "conv-1" }));
+    assert_eq!(from_ring[1]["amx"]["writer"]["runtime"], "container");
+    assert_eq!(from_ring[2]["amx"]["writer"]["runtime"], "container");
+    assert!(from_ring[3].get("amx").is_none(), "{}", from_ring[3]);
+}
+
 #[tokio::test]
 async fn an_empty_file_falls_back_to_the_ring_buffer_too() {
     let state = crate::server::tests::test_state();

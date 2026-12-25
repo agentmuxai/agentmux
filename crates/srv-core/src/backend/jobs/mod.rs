@@ -380,7 +380,8 @@ impl RunLedger {
         delivery_started_ms: i64,
     ) {
         let now = now_ms();
-        let latest = job.catch_up == CATCH_UP_LATEST;
+        // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
+        let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
@@ -426,14 +427,23 @@ impl RunLedger {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
             }
-            FireOutcome::Missed { .. } => Ok(()),
-            FireOutcome::Failed { error } if retry_later(error) => Ok(()),
+            FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
+            FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };
         if let Err(e) = result {
             tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a pending fire's delivery");
         }
         self.changed(&run.job_id);
+    }
+
+    /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the
+    /// drone run attaches.
+    fn wait_again(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        if self.store.job_run_get(run_id)?.is_some_and(|r| r.state != state::PENDING) {
+            self.store.job_run_set_undelivered(run_id, state::PENDING, reason::TARGET_STOPPED, now)?;
+        }
+        Ok(())
     }
 
     /// End a pending fire whose next fire time passed, or whose job is gone.
@@ -581,6 +591,14 @@ impl RunLedger {
         if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
         }
+    }
+
+    /// A Drone run ended and no step of it could have spent anything.
+    pub fn drone_spent_nothing(&self, run_id: &str) {
+        if let Err(e) = self.store.job_run_cost_is_nothing(run_id) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record that a run cost nothing");
+        }
+        self.run_changed(run_id);
     }
 
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
@@ -778,6 +796,12 @@ impl RunLedger {
         for run in stale {
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
+                // It had started and said no cost: with a retry to follow, its cap counts toward the day.
+                if run.state == state::RUNNING {
+                    let _ = self.store.job_run_add_links(&run.id, &json!({ "cut_by_restart": true }));
+                }
+                // A crash is the infrastructure's failure, which is what a job's retries are for.
+                self.maybe_retry(&run.id);
                 jobs.insert(run.job_id);
             }
         }
@@ -807,6 +831,7 @@ impl RunLedger {
 fn retry_later(error: &str) -> bool {
     crate::backend::reactive::is_transient_delivery_error(error)
         || crate::backend::reactive::is_spawn_gate_refusal(error)
+        || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
         || crate::backend::reactive::is_unavailable_refusal(error)
         || error.contains("out of quota")
         || error.contains("usage limit")

@@ -156,6 +156,13 @@ fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_b
 }
 
 #[test]
+fn a_resumed_move_refused_for_its_saved_route_says_to_resume() {
+    // At the offer the agent is already handed over, so what is left to do after picking a model is the resume.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"route_to_copy(state, &target, "resume the move").map_err(stopped)"#), "the refusal at the offer names the resume");
+}
+
+#[test]
 fn a_resume_goes_only_to_the_install_the_move_was_offered_to() {
     let src = include_str!("agent_move.rs");
     assert!(src.contains("dest_install: tell.dest_install.to_string()"), "the journal keeps the destination's install");
@@ -481,4 +488,70 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
         assert_eq!(row.source_agent.as_deref(), Some("you"), "{row:?}");
         assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
     }
+}
+
+#[test]
+fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
+    let cut = "memory file notes.md could not be read and was left out: access denied";
+    let contents = contents_of(&json!({ "memory_files": 1, "sessions": 1, "warnings": [cut] }));
+    assert!(contents.iter().any(|line| line.contains("notes.md")), "the offer names it: {contents:?}");
+
+    let answer = warnings_of(&contents, &json!({ "warnings": ["one session was opened read-only"] }));
+    assert_eq!(answer, vec![json!(cut), json!("one session was opened read-only")]);
+
+    let many: Vec<String> = (0..25).map(|i| format!("memory file {i}.md was cut")).collect();
+    let contents = contents_of(&json!({ "warnings": many }));
+    assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
+}
+
+#[tokio::test]
+async fn a_move_goes_on_when_its_caller_stops_waiting() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _ = done.send(());
+        Ok(json!({}))
+    };
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), to_completion(work)).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished).await.expect("still running").expect("it finished");
+}
+
+/// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
+/// so the destination keeps the route.
+#[tokio::test]
+async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
+    let (state, _dir) = seated_state();
+    state
+        .id_store
+        .bundle_upsert(&crate::backend::storage::store::Bundle {
+            id: "b-offer".into(),
+            name: "b-offer".into(),
+            description: String::new(),
+            is_blank: false,
+            is_global: false,
+            provider: "claude".into(),
+            model: String::new(),
+            instructions: String::new(),
+            instructions_by_provider: "{}".into(),
+            context_files: "[]".into(),
+            mcp_servers: "[]".into(),
+            skills: "[]".into(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        })
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Bundled", "", "host", 1, "");
+    def.memory_id = "b-offer".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let def = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    assert!(def.provider.is_empty(), "the agent has no provider of its own: {:?}", def.provider);
+    let saved = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, "claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017").unwrap();
+
+    let (harness, route) = offered_harness(&state, &def, crate::backend::model_gateway::launch::choice_of(&state.mstore, &id));
+    assert_eq!(harness, "claude");
+    let route = route.expect("the picked route is offered");
+    assert_eq!((route.harness, route.route, route.model), ("claude".to_string(), saved.route, saved.model));
 }

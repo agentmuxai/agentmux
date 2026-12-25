@@ -310,6 +310,28 @@ impl Staging {
         }
     }
 
+    /// Commits begun longer ago than the staging time and never finished: `(move id, who filed it, the offer's summary)`.
+    /// The sweep leaves them, because only the caller can take back what such a commit already placed.
+    pub fn stale_commits(&self, now_ms: i64) -> Vec<(String, Counterpart, String)> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let stale = |r: &Record| r.state == MoveState::Committing && now_ms - r.created_ms > self.quotas.staging_ttl_ms;
+        self.records().into_iter().filter(stale).map(|r| (r.move_id, r.counterpart, r.summary)).collect()
+    }
+
+    /// Ends a commit that was cut short, once what it placed is taken back: the move is over and its chunks go.
+    pub fn abandon_commit(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rec = self.owned(move_id, who)?;
+        if rec.state != MoveState::Committing {
+            return Err(StageError::WrongState(rec.state));
+        }
+        rec.state = MoveState::Aborted;
+        self.write(&rec)?;
+        let _ = fs::remove_dir_all(self.dir(move_id).join(CHUNKS_DIR));
+        let _ = fs::remove_file(self.dir(move_id).join(SCRATCH_FILE));
+        Ok(())
+    }
+
     /// Files an offer. An offer for a move already filed by the same counterpart with the same numbers is accepted again
     /// (a source that did not hear the first answer); a different one for the same move id is refused.
     pub fn offer(&self, offer: &Offer, now_ms: i64) -> Result<(), StageError> {
