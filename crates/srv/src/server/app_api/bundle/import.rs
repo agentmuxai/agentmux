@@ -302,12 +302,16 @@ pub(super) fn register_bundle_import(engine: &Arc<WshRpcEngine>, state: &AppStat
 /// for compression/container overhead and imperfectly-compressed content.
 pub(super) const MAX_ABF_FILE_SIZE_BYTES: u64 = 100 * 1024 * 1024;
 
+/// The largest file an export with history can be. Over [`MAX_ABF_FILE_SIZE_BYTES`] only what an import reads is taken
+/// from it, and the conversations are left where they are.
+pub(super) const MAX_ABF_FILE_WITH_HISTORY_BYTES: u64 = MAX_ABF_FILE_SIZE_BYTES + super::export_for_agent::MAX_TOTAL_HISTORY_BYTES;
+
 /// Reads a `file_path` input server-side (Phase 3 spec §3.0.5). Opens the
 /// path with a no-follow mechanism so a symlink fails to open at all
 /// rather than being silently resolved to its target (round 6) — one
 /// handle, one continuous read, no second path resolution for anything to
 /// race against (round 5's TOCTOU fix): metadata comes from that SAME open
-/// handle and is checked against `MAX_ABF_FILE_SIZE_BYTES` BEFORE any read
+/// handle and is checked against the size limits BEFORE any read
 /// (round 4); the actual read is still hard-bounded via `.take(...)`
 /// regardless of what the metadata claimed.
 pub(super) fn read_abf_file_path(path: &str) -> Result<Vec<u8>, String> {
@@ -352,11 +356,15 @@ pub(super) fn read_abf_file_path(path: &str) -> Result<Vec<u8>, String> {
     if !metadata.is_file() {
         return Err(format!("{path}: not a regular file"));
     }
-    if metadata.len() > MAX_ABF_FILE_SIZE_BYTES {
+    if metadata.len() > MAX_ABF_FILE_WITH_HISTORY_BYTES {
         return Err(format!(
-            "{path}: size ({} bytes) exceeds the limit ({MAX_ABF_FILE_SIZE_BYTES} bytes)",
+            "{path}: size ({} bytes) exceeds the limit ({MAX_ABF_FILE_WITH_HISTORY_BYTES} bytes)",
             metadata.len()
         ));
+    }
+    if metadata.len() > MAX_ABF_FILE_SIZE_BYTES {
+        let input = std::io::BufReader::new(file);
+        return crate::backend::bundle_import::without_history(input, MAX_ABF_FILE_SIZE_BYTES).map_err(|e| format!("{path}: {e}"));
     }
 
     let mut buf: Vec<u8> = Vec::new();

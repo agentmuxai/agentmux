@@ -1010,8 +1010,49 @@ pub fn unzip_bundle_import(zip_bytes: &[u8]) -> Result<(Vec<BundleImportFile>, V
     unzip_bundle_import_with_budget(zip_bytes, WarningBudget::unbounded())
 }
 
+/// The archive, unless it has more entries than an import reads.
+fn open_archive<R: std::io::Read + std::io::Seek>(input: R) -> Result<zip::ZipArchive<R>, String> {
+    let archive = zip::ZipArchive::new(input).map_err(|e| format!("not a valid zip archive: {e}"))?;
+    if archive.len() > MAX_ENTRY_COUNT {
+        return Err(format!(
+            "zip archive: {} entries exceeds the limit ({MAX_ENTRY_COUNT}) — rejecting the whole import",
+            archive.len()
+        ));
+    }
+    Ok(archive)
+}
+
+/// An archive too large to read whole, without the conversations that make it so (#51445): every other entry as it is,
+/// still compressed, and each conversation by its name alone, so [`unzip_bundle_import`] still counts it. Refused when
+/// what is left takes more than `limit` bytes. The same input always gives the same bytes: a digest is made of them.
+pub fn without_history<R: std::io::Read + std::io::Seek>(input: R, limit: u64) -> Result<Vec<u8>, String> {
+    let mut archive = open_archive(input)?;
+    let strip_len = wrapper_len(&mut archive)?.unwrap_or(0);
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let name_only = zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+    let mut kept: u64 = 0;
+    for i in 0..archive.len() {
+        let failed = |e: zip::result::ZipError| format!("zip archive: failed to read entry {i}: {e}");
+        let entry = archive.by_index_raw(i).map_err(failed)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(failed)?.into_owned();
+        if name.get(strip_len..).is_some_and(|n| n.starts_with(HISTORY_DIR)) {
+            out.start_file(name, name_only).map_err(failed)?;
+            continue;
+        }
+        kept = kept.saturating_add(entry.compressed_size());
+        if kept > limit {
+            return Err(format!("what the file holds besides conversations exceeds the limit ({limit} bytes)"));
+        }
+        out.raw_copy_file(entry).map_err(failed)?;
+    }
+    Ok(out.finish().map_err(|e| format!("zip archive: {e}"))?.into_inner())
+}
+
 /// How much of every entry's name is the one folder the whole archive is wrapped in, or `None` without one.
-fn wrapper_len(archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Result<Option<usize>, String> {
+fn wrapper_len<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<Option<usize>, String> {
     // First pass: collect every non-dir entry's raw name, to DETECT
     // whether every single one shares one common wrapping directory
     // (`zip_bundle_export`'s convention: `<root_slug>/bundle.json`, etc.)
@@ -1054,16 +1095,7 @@ pub fn unzip_bundle_import_with_budget(
     budget: WarningBudget,
 ) -> Result<(Vec<BundleImportFile>, Vec<String>), String> {
     use std::io::Read;
-    let cursor = std::io::Cursor::new(zip_bytes);
-    let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("not a valid zip archive: {e}"))?;
-
-    if archive.len() > MAX_ENTRY_COUNT {
-        return Err(format!(
-            "zip archive: {} entries exceeds the limit ({MAX_ENTRY_COUNT}) — rejecting the whole import",
-            archive.len()
-        ));
-    }
-
+    let mut archive = open_archive(std::io::Cursor::new(zip_bytes))?;
     let strip_len = wrapper_len(&mut archive)?;
 
     let mut out = Vec::new();

@@ -223,9 +223,13 @@ async fn an_agent_waiting_for_its_background_command_is_kept_until_the_command_e
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let waits = parked_running(&state, &tabs[0], "ag-bg").await;
-    state.mstore.background_task_observe("toolu-bg", &waits, "task dev", 1, 1).unwrap();
     set_limits(&state, 1);
     let live = live_agents(&state).into_iter().find(|l| l.block_id == waits).expect("it runs");
+    let now = agentmux_common::time::now_ms();
+    let long_ago = now - BACKGROUND_WAIT_MS - 60_000;
+    state.mstore.background_task_observe("toolu-server", &waits, "task dev", long_ago, now).unwrap();
+    assert_eq!(exempt(&state, &live), None, "a server is not waited for");
+    state.mstore.background_task_observe("toolu-bg", &waits, "cargo test", now, now).unwrap();
     assert_eq!(exempt(&state, &live), Some("waits for its background work"));
     let err = admit_start_with(&state, "ag-bg-new", || None).await.unwrap_err();
     assert!(err.starts_with("capacity:"), "{err}");
