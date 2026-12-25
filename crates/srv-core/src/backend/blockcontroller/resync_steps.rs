@@ -11,6 +11,8 @@ use super::*;
 /// instead of fifteen parameters.
 pub(super) struct ResyncCtx<'a> {
     pub block: &'a Block,
+    /// Somebody stopped this agent: register its controller, start nothing.
+    pub leave_stopped: bool,
     pub tab_id: &'a str,
     pub rt_opts: Option<serde_json::Value>,
     pub force: bool,
@@ -150,6 +152,9 @@ impl ResyncCtx<'_> {
     }
 
     fn restart_existing(&self, ctrl: &Arc<dyn Controller>) -> Result<(), String> {
+        if self.leave_stopped {
+            return Ok(());
+        }
         refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
         ctrl.start(self.block.meta.clone(), self.rt_opts.clone(), self.force)
     }
@@ -307,8 +312,10 @@ impl ResyncCtx<'_> {
         ctrl.set_self_ref();
         register_controller(&self.block.oid, ctrl.clone());
         // What the controller this one replaces had queued behind its turn runs now.
-        ctrl.run_queue_left_by_replaced();
-        let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
+        if !self.leave_stopped {
+            ctrl.run_queue_left_by_replaced();
+        }
+        let result = start_new(ctrl.as_ref(), self.leave_stopped, self.block, self.rt_opts, self.force);
         notify_tracked_blocks_changed();
         result
     }
@@ -328,7 +335,7 @@ impl ResyncCtx<'_> {
         let ctrl = Arc::new(ctrl);
         ctrl.set_self_ref();
         register_controller(&self.block.oid, ctrl.clone());
-        let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
+        let result = start_new(ctrl.as_ref(), self.leave_stopped, self.block, self.rt_opts, self.force);
         notify_tracked_blocks_changed();
         result
     }
@@ -350,7 +357,7 @@ impl ResyncCtx<'_> {
         .with_id_store(self.id_store.clone());
         let ctrl = Arc::new(ctrl);
         register_controller(&self.block.oid, ctrl.clone());
-        let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
+        let result = start_new(ctrl.as_ref(), self.leave_stopped, self.block, self.rt_opts, self.force);
         notify_tracked_blocks_changed();
         result
     }
@@ -371,7 +378,7 @@ impl ResyncCtx<'_> {
         .with_id_store(self.id_store.clone());
         let ctrl = Arc::new(ctrl);
         register_controller(&self.block.oid, ctrl.clone());
-        let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
+        let result = start_new(ctrl.as_ref(), self.leave_stopped, self.block, self.rt_opts, self.force);
         notify_tracked_blocks_changed();
         result
     }
@@ -398,7 +405,31 @@ impl ResyncCtx<'_> {
         let ctrl = Arc::new(ctrl);
         ctrl.set_self_ref();
         register_controller(&self.block.oid, ctrl.clone());
-        ctrl.start(self.block.meta.clone(), self.rt_opts, self.force)
+        start_new(ctrl.as_ref(), self.leave_stopped, self.block, self.rt_opts, self.force)
+    }
+}
+
+/// Whether this resync leaves the agent stopped: somebody stopped it, and nobody asks for a start (`force`). Only for a
+/// controller that runs an agent's CLI, not a terminal's shell or command.
+pub(super) fn leaves_stopped(block: &Block, controller_type: &str, force: bool) -> bool {
+    let runs_an_agent = matches!(
+        controller_type,
+        BLOCK_CONTROLLER_SUBPROCESS | BLOCK_CONTROLLER_PERSISTENT | BLOCK_CONTROLLER_ACP | BLOCK_CONTROLLER_MSP | BLOCK_CONTROLLER_APP_SERVER
+    );
+    let leaves = !force && runs_an_agent && core::stopped_on_purpose(&block.meta);
+    if leaves {
+        tracing::info!(block_id = %block.oid, "resync_controller: the agent is recorded as stopped; its controller is registered and not started");
+    }
+    leaves
+}
+
+/// Start the agent controller just registered. For an agent somebody stopped, put it in the state a stop leaves one in
+/// instead: no process, `done`, and started by the next message or an explicit start.
+fn start_new(ctrl: &dyn Controller, leave_stopped: bool, block: &Block, rt_opts: Option<serde_json::Value>, force: bool) -> Result<(), String> {
+    if leave_stopped {
+        ctrl.stop(true, STATUS_DONE)
+    } else {
+        ctrl.start(block.meta.clone(), rt_opts, force)
     }
 }
 
