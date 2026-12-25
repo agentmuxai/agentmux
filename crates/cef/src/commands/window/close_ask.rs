@@ -201,12 +201,28 @@ wrap_task! {
             let args = serde_json::json!({ "label": self.label });
             // A floating pane closes by its label: `close_window`'s task does not fit its window.
             let _ = if is_floating(&self.label) {
+                tell_srv_closed(&self.state, &self.label);
                 super::close_window_by_label(&self.state, &args)
             } else {
                 super::close_window(&self.state, &args)
             };
         }
     }
+}
+
+/// A floating pane's srv window is normally removed once its browser has closed. That of a page that never answers may
+/// not finish closing, and the pane would then be back at the next start and still count as open, so srv is told here.
+fn tell_srv_closed(state: &Arc<AppState>, label: &str) {
+    let Some(window_id) = state.backend_window_id(label) else { return };
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let stays = state.stays_running_after_close();
+    let label = label.to_string();
+    crate::launcher_ipc::report_panes_reaped(label.clone());
+    std::thread::spawn(move || {
+        crate::client::backend_close_window(&web_endpoint, &window_id, stays);
+        // Forgotten, so a browser that does finish closing does not ask srv a second time.
+        crate::launcher_ipc::report_backend_window_id_unregistered(label);
+    });
 }
 
 #[cfg(test)]
