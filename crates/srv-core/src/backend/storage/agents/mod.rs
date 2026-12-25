@@ -260,10 +260,19 @@ pub fn default_agent_working_dir(agent_name: &str) -> String {
     format!("~/.agentmux/agents/{}", agentmux_common::slug::path_slug(agent_name))
 }
 
-/// Whether an agent's stored working folder is that fallback: none stored, or a name's fallback written out, as a rename
-/// does. Every launch under the name uses such a folder, unlike one the person chose or a launch allocated.
-pub fn is_default_agent_working_dir(stored: &str) -> bool {
-    stored.is_empty() || stored.strip_prefix("~/.agentmux/agents/").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '\\']))
+/// Agent content only srv writes: the fallback folder a rename stored for an agent that had none, written out from the
+/// name it had. Every launch under that name uses it. An import or a launch stores folders of the same shape that are
+/// the agent's own, so this is recorded and never read off a path.
+pub const FALLBACK_FOLDER_CONTENT: &str = "agent:fallback_folder";
+
+impl crate::backend::storage::store::Store {
+    /// Whether `folder` is the fallback folder a rename recorded for the agent, however it is spelled: written out under
+    /// `~`, or resolved on disk.
+    pub fn is_recorded_fallback_folder(&self, agent_id: &str, folder: &str) -> bool {
+        let Ok(Some(recorded)) = self.agent_content_get(agent_id, FALLBACK_FOLDER_CONTENT) else { return false };
+        let name = std::path::Path::new(&recorded.content).file_name();
+        name.is_some_and(|name| std::path::Path::new(folder).ends_with(std::path::Path::new("agents").join(name)))
+    }
 }
 
 /// Derive a filesystem-safe slug from a display name

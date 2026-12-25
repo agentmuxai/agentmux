@@ -526,7 +526,7 @@ pub(super) fn write_agent_config_files(
     work_dir: &str,
 ) -> Result<(), String> {
     // The fallback `~/.agentmux/agents/<slug>`, also when a rename has stored it, is shared by every same-name launch.
-    let workdir_is_shared = crate::backend::storage::agents::is_default_agent_working_dir(&agent.working_directory);
+    let workdir_is_shared = agent.working_directory.is_empty() || mstore.is_recorded_fallback_folder(&agent.id, work_dir);
     let config_files = super::agent_config_render::render_agent_config_files(
         mstore,
         id_store,

@@ -258,8 +258,8 @@ fn known_shared_or_vetoed(
     deadline: std::time::Instant,
 ) -> Option<SharedReason> {
     let own = mstore.agent_def_get(uid).ok().flatten();
-    // No folder of its own: none stored, or the name's fallback written out, as a rename does.
-    if own.as_ref().is_none_or(|a| crate::backend::storage::agents::is_default_agent_working_dir(a.working_directory.trim())) {
+    // No folder of its own: none stored, or the name's fallback that a rename stored and recorded.
+    if own.as_ref().is_none_or(|a| a.working_directory.trim().is_empty() || mstore.is_recorded_fallback_folder(uid, a.working_directory.trim())) {
         return Some(SharedReason::KnownSharedLocation);
     }
     let cwd = crate::backend::base::expand_home_dir_safe(cwd);
@@ -325,6 +325,28 @@ mod tests {
         );
     }
 
+    fn record_fallback(store: &Store, id: &str, folder: &str) {
+        let content_type = crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT.to_string();
+        let record = crate::backend::storage::store::AgentContent { agent_id: id.to_string(), content_type, content: folder.to_string(), updated_at: 1 };
+        store.agent_content_set(&record).unwrap();
+    }
+
+    /// An import and a launch store a folder shaped like the fallback: it is the agent's own.
+    #[test]
+    fn a_folder_named_like_the_fallback_is_the_agents_own_unless_a_rename_recorded_it() {
+        let _g = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fs = FileStore::open_in_memory().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        agent(&store, "imported", "~/.agentmux/agents/wanderer");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(check_and_claim_now(&fs, &store, "imported", dir.path(), "~/.agentmux/agents/wanderer").unwrap(), Exclusivity::Exclusive);
+        // Recorded, and then stored as a launch resolved it.
+        record_fallback(&store, "imported", "~/.agentmux/agents/wanderer");
+        assert!(store.is_recorded_fallback_folder("imported", "/home/u/.agentmux/agents/wanderer"));
+        assert!(!store.is_recorded_fallback_folder("imported", "/home/u/.agentmux/agents/wanderer-2"));
+        assert!(!store.is_recorded_fallback_folder("imported", "/home/u/wanderer"));
+    }
+
     fn memory_dir(store: &Store, def: &AgentDefinition) -> PathBuf {
         crate::backend::memory::native_files::memory_dir_for_agent_by_id(store, def).unwrap()
     }
@@ -366,8 +388,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let shared = Exclusivity::Shared(SharedReason::KnownSharedLocation);
         assert_eq!(check_and_claim_now(&fs, &store, "blank", tmp.path(), "~/.agentmux/agents/blank").unwrap(), shared);
-        // The same folder, stored by a rename.
+        // The same folder, stored and recorded by a rename.
         agent(&store, "renamed", "~/.agentmux/agents/winny");
+        record_fallback(&store, "renamed", "~/.agentmux/agents/winny");
         let its_own = tempfile::tempdir().unwrap();
         assert_eq!(check_and_claim_now(&fs, &store, "renamed", its_own.path(), "~/.agentmux/agents/winny").unwrap(), shared);
         assert_eq!(check_and_claim_now(&fs, &store, "parent", tmp.path(), "/work/repo").unwrap(), shared);
