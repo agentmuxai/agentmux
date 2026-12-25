@@ -7317,6 +7317,8 @@
     "windowClose.title": "{{working}}. Close this window?",
     "windowClose.stopsQuit.one": "This stops {{count}} agent. AgentMux closes; the window stays in {{workspace}} and opens again at the next launch. An agent's own task dev build stops with its pane.",
     "windowClose.stopsQuit.other": "This stops {{count}} agents. AgentMux closes; the window stays in {{workspace}} and opens again at the next launch. An agent's own task dev build stops with its pane.",
+    "windowClose.stopsStays.one": "This stops {{count}} agent. AgentMux keeps running; the window stays in {{workspace}} and comes back with the next window you open. An agent's own task dev build stops with its pane.",
+    "windowClose.stopsStays.other": "This stops {{count}} agents. AgentMux keeps running; the window stays in {{workspace}} and comes back with the next window you open. An agent's own task dev build stops with its pane.",
     "windowClose.stops.one": "This stops {{count}} agent. The window stays in {{workspace}}, and you can reopen it from the version panel. An agent's own task dev build stops with its pane.",
     "windowClose.stops.other": "This stops {{count}} agents. The window stays in {{workspace}}, and you can reopen it from the version panel. An agent's own task dev build stops with its pane.",
     "windowClose.removeTitle": "{{working}}. Remove this window from {{workspace}}?",
