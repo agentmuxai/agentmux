@@ -75,6 +75,9 @@ pub struct GmailArgs {
     /// `update_draft`, `send_draft`: a draft id from `create_draft`.
     #[serde(default)]
     pub draft_id: Option<String>,
+    /// `update_draft`: after a refusal because the draft changed, the `draft_version` that answer gave.
+    #[serde(default)]
+    pub draft_version: Option<String>,
     /// `label_thread`: label ids (from `list_labels`) to put on the thread and to take off it.
     #[serde(default)]
     pub add_label_ids: Option<Vec<String>>,

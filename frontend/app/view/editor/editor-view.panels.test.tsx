@@ -219,7 +219,7 @@ describe("the language server's install banner and status chip", () => {
         const v = await mountWith("/home/u/a.ts");
         await expect(markup(q(v.container, ".editor-lsp-banner"), q(v.container, ".editor-lsp-status"))).toMatchFileSnapshot(snap("lsp-missing"));
         fireEvent.click([...v.container.querySelectorAll(".editor-lsp-banner button")].find((b) => b.textContent === "Copy")!);
-        expect(h.clip).toHaveBeenCalledWith("npm install -g typescript-language-server typescript");
+        expect(h.clip).toHaveBeenCalledWith("npm install -g typescript-language-server typescript@6");
     });
 
     it("dismisses the banner for the session", async () => {

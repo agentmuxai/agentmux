@@ -173,6 +173,9 @@ export class DroneRunsModel {
                         // A filter change meanwhile supersedes this page: its rows are the old filter's.
                         if (gen === this.filterGen) {
                             await this.applyRefreshed(res, gen);
+                            // A run that asks may ask about its next step by now: read what it says again.
+                            const open = this.selectedRow();
+                            if (open?.drone_run_id && open.result === "needs_attention") await this.loadSteps(open, open.drone_run_id);
                             if (gen === this.filterGen) this.setError(null);
                         }
                     } catch {

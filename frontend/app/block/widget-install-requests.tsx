@@ -25,7 +25,7 @@ import type { WidgetInstallRequest } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
 import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
-import { WidgetInstallCard } from "./widget-install-card";
+import { InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
 import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<WidgetInstallRequest[]>([]);
@@ -65,7 +65,7 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
     return (
         <ConfirmModal
             open={true}
-            title={t("widgetInstall.title", { agent: r.agent, name: r.name })}
+            title={installTitle(r)}
             attention
             operatorOnly
             // Not signed by the publisher's usual key: the risky choice isn't
@@ -76,6 +76,7 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
             onConfirm={() => answer(true)}
             onCancel={() => void answer(false)}
         >
+            <InstallNote request={r} />
             <WidgetApprovalDetails pkg={r} />
             {error() && (
                 <div class="settings-config-error" role="alert">
@@ -94,7 +95,7 @@ function showCard(r: WidgetInstallRequest): PaneRequestHandle {
         operatorOnly: true,
         Component: WidgetInstallCard,
         props: { request: r, decide: (approve: boolean) => decide(r, approve) },
-        summary: `${r.agent}: install ${r.name}`,
+        summary: r.source ? installTitle(r) : `${r.agent}: install ${r.name}`,
         waits: false,
         // The pane was closed with the question open: No.
         onGone: () => void decide(r, false).catch(() => {}),

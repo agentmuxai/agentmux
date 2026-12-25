@@ -19,8 +19,8 @@
  *      - Enum value mismatch → error listing allowed values.
  *   4. Invokes the handler with the validated arg.
  *   5. Formats the result:
- *      - "ok" → log the success message (if any) at info level
- *      - "error" → log at warn level
+ *      - "ok" → log the success message (if any) at info level; an `answer` also opens the log
+ *      - "error" → log at warn level and open the log, or the person never sees why
  *      - "passthrough" → caller falls through
  *
  * Handlers are pure async functions — they return a SlashResult and the
@@ -155,11 +155,13 @@ function formatResult(
     if (result.kind === "ok") {
         if (result.message) {
             ctx.log("system", result.message);
+            if (result.answer) ctx.showLog?.();
         }
         return;
     }
     if (result.kind === "error") {
         ctx.log("system", result.message, "warn");
+        ctx.showLog?.();
         return;
     }
     // passthrough from a handler is a noop here — the dispatcher returns

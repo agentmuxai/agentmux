@@ -105,11 +105,7 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
     // live block_id per name (lowercased) so an addressable row can surface its
     // real delivery block; the SQLite directory below does not carry one.
     let reachable = state.reactive_handler.list_agents();
-    let reachable_block: std::collections::HashMap<String, String> = reachable
-        .iter()
-        .map(|a| (a.agent_id.to_lowercase(), a.block_id.clone()))
-        .collect();
-    let agents = host_agent_rows(&state, &reachable_block).await;
+    let agents = host_agents(&state).await;
 
     let wan_agents = crate::muxbus::cloud_subscriber::get_global_subscriber()
         .map(|s| s.subscribed_agents())
@@ -137,6 +133,12 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
         "lan": lan,
         "wan": { "local_agents_subscribed": wan_agents },
     }))
+}
+
+/// This host's agent directory, as `host.agents` of the discovery answer has it.
+pub(super) async fn host_agents(state: &AppState) -> Vec<serde_json::Value> {
+    let reachable_block = state.reactive_handler.list_agents().into_iter().map(|a| (a.agent_id.to_lowercase(), a.block_id)).collect();
+    host_agent_rows(state, &reachable_block).await
 }
 
 /// This host's agent directory: the live SQLite instances, then the agents created on another channel of
