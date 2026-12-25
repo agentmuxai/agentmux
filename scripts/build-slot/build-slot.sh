@@ -471,7 +471,9 @@ withdraw() {
       case "$who" in "$ME: "*) ;; *) continue ;; esac
       [ -z "$only" ] || [ "${t##*-}" = "$only" ] || continue
       printf '%s\n' "$reason" >"$q/.withdrawn-${t##*/}" 2>/dev/null || continue
-      rm -f "$t"
+      # One rename takes the ticket: it fails when the waiter has already taken its slot.
+      if ! mv "$t" "$q/.taking-${t##*/}" 2>/dev/null; then rm -f "$q/.withdrawn-${t##*/}"; continue; fi
+      rm -f "$q/.taking-${t##*/}"
       n=$((n + 1)); echo "withdrawn (pid ${t##*-}): ${who#"$ME: "}"
     done
   done
@@ -545,7 +547,14 @@ trap release EXIT
 trap 'exit 130' INT TERM HUP
 
 first_in_line() {
-  local t oldest=""
+  local t oldest="" at
+  # A waiter removes what a withdrawal left for it within a poll; an old one was for a dead waiter.
+  for t in "$QUEUE"/.withdrawn-* "$QUEUE"/.taking-*; do
+    [ -e "$t" ] || continue
+    at=$(mtime "$t"); [ -n "$at" ] || continue
+    now_set
+    [ $((NOW - at)) -le "$TICKET_MAX_SECS" ] || rm -f "$t"
+  done
   for t in "$QUEUE"/*; do
     [ -e "$t" ] || continue
     case "${t##*/}" in .*) continue ;; esac
@@ -645,6 +654,7 @@ waiting_line() { # waited-seconds
 leave_if_withdrawn() {
   [ -e "$WITHDRAWN" ] || return 0
   echo "build-slot: withdrawn from the queue, nothing ran: $(cat "$WITHDRAWN" 2>/dev/null)" >&2
+  LOGGED=1   # nothing ran: no line in the history
   exit 75   # the EXIT trap removes the ticket, and the slot if it was just taken
 }
 
@@ -687,7 +697,6 @@ while :; do
   sleep "$POLL" & wait $! 2>/dev/null
 done
 
-leave_if_withdrawn
 # winpid: this process's Windows pid, which Git Bash does not report as $$. srv needs it to find
 # the holder's process tree (empty on Linux and macOS, where pid is the real one).
 WINPID=$(cat "/proc/$$/winpid" 2>/dev/null | tr -dc '0-9')
@@ -696,6 +705,9 @@ now_set
   [ -n "$REASON" ] && echo "reason=$REASON"; } > "$SLOT/owner"
 touch "$SLOT/heartbeat"
 rm -f "$TICKET"
+# Asked once more: the slot now has our name on it, so leaving frees it, and with the ticket gone no
+# later withdrawal can find this run.
+leave_if_withdrawn
 # A light run is short. One that holds the slot longer than this gives it up and goes on running, so
 # a hung one can't keep the lane's line waiting. 0: never.
 LIGHT_MAX_HOLD="${BUILD_SLOT_LIGHT_MAX_HOLD:-900}"

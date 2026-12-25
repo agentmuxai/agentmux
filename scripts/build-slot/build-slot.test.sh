@@ -482,5 +482,28 @@ wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" || bad "no holder"
 sleep 4; [ -d "$AGENTMUX_BUILD_SLOT_DIR/slot" ] && ok || bad "a heavy run lost its slot to the light cap"
 : >"$HMARK"; wait "$HPID" 2>/dev/null
 
+# A withdrawal that lands as the slot is being taken frees the slot it took. This mkdir stands for
+# that moment: the withdrawal arrives between the waiter's last look and its claim.
+newroot withdraw-late; LATE="$TMP/late"; mkdir -p "$LATE"
+cat >"$LATE/mkdir" <<'LATEMKDIR'
+#!/bin/sh
+for last; do :; done
+case "$last" in */slot) for t in "$AGENTMUX_BUILD_SLOT_DIR"/queue/[0-9]*; do [ -e "$t" ] && : >"${t%/*}/.withdrawn-${t##*/}"; done ;; esac
+exec /bin/mkdir "$@"
+LATEMKDIR
+chmod +x "$LATE/mkdir"
+got=$(PATH="$LATE:$PATH" bash "$SUT" -- bash -c 'echo late-ran' 2>/dev/null); st=$?
+[ "$st" = 75 ] && [ -z "$got" ] && ok || bad "a late withdrawal: exit $st, ran [$got]"
+[ ! -e "$AGENTMUX_BUILD_SLOT_DIR/slot" ] && ok || bad "a late withdrawal left the slot: $(ls -A "$AGENTMUX_BUILD_SLOT_DIR/slot")"
+[ -z "$(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue")" ] && ok || bad "a late withdrawal left files: $(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue")"
+
+# What a withdrawal left for a waiter that was already dead is removed once it is old.
+newroot withdraw-old; mkdir -p "$AGENTMUX_BUILD_SLOT_DIR/queue"
+OLD="$AGENTMUX_BUILD_SLOT_DIR/queue/.withdrawn-1-999999"; FRESH="$AGENTMUX_BUILD_SLOT_DIR/queue/.withdrawn-2-999999"
+: >"$OLD"; : >"$FRESH"; touch -t 202001010000 "$OLD"
+bash "$SUT" -- true >/dev/null 2>&1
+[ ! -e "$OLD" ] && ok || bad "an old withdrawal file stayed"
+[ -e "$FRESH" ] && ok || bad "a fresh withdrawal file, which its waiter may not have read, was removed"
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
