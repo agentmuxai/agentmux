@@ -313,11 +313,20 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// A task's PR merged at `merged_ms`: accept it, if it is still in Review and nobody has brought it back since that
 /// merge. Returns whether it moved (another srv on this computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
+    // A reopened task waits for someone's accept, whatever its pull request does.
+    if identity.work_reopened(work_id).unwrap_or(true) {
+        return false;
+    }
     // Reopened or sent back after the merge: that is newer word on the task than the merge is.
     let brought_back = identity
         .work_events(work_id, 200)
         .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms));
     if brought_back {
+        return false;
+    }
+    // A task that says what done means closes on a merge only when that is met (`work_done.rs`).
+    let asks = identity.work_board_get(work_id).ok().flatten().is_some_and(|t| t.card.review_required);
+    if !identity.work_done_merge_closes(work_id, asks).unwrap_or(false) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {

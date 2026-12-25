@@ -35,6 +35,7 @@ import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, ty
 import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
 import { widgetSession } from "./widget-session";
+import { waitingFeed } from "./widget-waiting-feed";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -46,6 +47,18 @@ const MAX_IN_FLIGHT = 64;
 const MAX_PENDING_COMMANDS = 20;
 /** How long a closing pane's widget has to save in its `dispose` handler: its frame, port and srv session stay this long. */
 const DISPOSE_GRACE_MS = 1000;
+
+/** A widget's toast, under the widget's own name. */
+function toastFrom(name: string, text: string, kind: "info" | "success" | "warning" | "error"): void {
+    pushNotification({
+        icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
+        title: name,
+        message: text,
+        timestamp: new Date().toISOString(),
+        type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
+        expiration: Date.now() + 6000,
+    });
+}
 
 export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPaneInfo): PaneTabManifest {
     return {
@@ -199,6 +212,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     };
 
     const session = widgetSession(pkg, ctx.blockId);
+    const waiting = waitingFeed(pkg, () => state.ready && notify("waiting", {}));
 
     const host: BridgeHost = {
         pkg,
@@ -207,15 +221,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         setTitle,
         setActions,
         setMenu,
-        toast: (text, kind) =>
-            pushNotification({
-                icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
-                title: pkg.name,
-                message: text,
-                timestamp: new Date().toISOString(),
-                type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
-                expiration: Date.now() + 6000,
-            }),
+        toast: (text, kind) => toastFrom(pkg.name, text, kind),
         openUrl: async (url) => {
             await createBlockSplitHorizontally({ meta: { view: "browser", url } }, ctx.blockId, "after");
         },
@@ -239,6 +245,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
         saveFile: (name, type, data) => saveFile(name, type, data),
         writeClipboard: (text) => writeText(text),
+        waiting: waiting.waiting,
         setStatusItem: (id, look) => setStatusLook(pkg.id, id, ctx.blockId, look),
     };
 
@@ -383,6 +390,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
             stopTheme();
             closeWithGrace(iframe, state.ready, () => notify("dispose", {}), () => {
                 session.end();
+                waiting.end();
                 closePort();
             });
         },

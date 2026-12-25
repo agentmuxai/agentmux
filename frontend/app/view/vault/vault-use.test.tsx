@@ -762,3 +762,47 @@ describe("the Requests list's answers", () => {
         expect(document.querySelector(".vault-requests")!.hasAttribute("data-operator-only")).toBe(false);
     });
 });
+
+describe("the question about a password an agent typed itself", () => {
+    beforeEach(() => vault.mockClear());
+    afterEach(cleanup);
+    const change = (over: Partial<UseRequest> = {}) =>
+        use({ id: "use-change", agent: "vale", entry_id: "", entry_label: "your password on https://shop.example", what: "password change", origin: "https://shop.example", field: "", offer_always: false, reason: "a changed password stops the old one working on the site; the Vault keeps the old one for 7 days", kind: "login", account: true, change: true, deadline_ms: Date.now() + 600_000, ...over });
+    const card = async (request: UseRequest) => {
+        uses = [request];
+        await refreshVault();
+        render(() => <UsePrompt use={uses[0]} close={vi.fn()} />);
+        return await screen.findByRole("group");
+    };
+
+    it("says the agent changed it and knows it, and asks only whether to save it", async () => {
+        const dialog = await card(change({ agent_typed: true }));
+        const text = dialog.textContent ?? "";
+        expect(text).toContain("The new password was typed into the password-change form on");
+        expect(text).toContain("vale typed the new password, so it knows it.");
+        expect(text).toContain("If you don't save it, the password in your Vault may no longer work.");
+        expect(text).toContain("the old one is kept in the entry's history");
+        expect(document.body.textContent).toContain("vale changed your password on shop.example. Save the new one?");
+        for (const untrue of ["wants to change", "The Vault makes", "the Vault makes", "never sees it", "ID and card details", "says:", "asked because"]) {
+            expect(document.body.textContent).not.toContain(untrue);
+        }
+        expect(within(dialog).queryByRole("button", { name: "Allow once" })).toBeNull();
+        expect(within(dialog).queryByRole("button", { name: "Deny" })).toBeNull();
+        expect(within(dialog).getByRole("button", { name: "Don't save" })).toBeEnabled();
+        fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-change", decision: "once" }]));
+    });
+
+    it("leaves the question about a password the Vault makes as it was", async () => {
+        const dialog = await card(change({ agent_reason: "rotating it" }));
+        const text = dialog.textContent ?? "";
+        expect(document.body.textContent).toContain("vale wants to change your password on shop.example");
+        expect(text).toContain("A new password the Vault makes is typed into the password-change form on");
+        expect(text).toContain("The Vault makes the new password. The agent never sees it.");
+        expect(text).toContain("ID and card details are never used without a yes");
+        expect(text).toContain("rotating it");
+        expect(text).toContain("asked because");
+        expect(within(dialog).getByRole("button", { name: "Allow once" })).toBeEnabled();
+        expect(within(dialog).getByRole("button", { name: "Deny" })).toBeEnabled();
+    });
+});

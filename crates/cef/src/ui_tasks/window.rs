@@ -149,7 +149,6 @@ wrap_task! {
                 }
                 crate::launcher_ipc::report_panes_reaped(self.label.clone());
                 let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-                let auth_key = self.state.auth_key.lock().clone();
                 let sleep_fn = |d: std::time::Duration| std::thread::sleep(d);
                 match crate::client::retry_backend_window_id_lookup(
                     crate::client::BACKEND_WINDOW_ID_RETRY_ATTEMPTS,
@@ -158,7 +157,7 @@ wrap_task! {
                     sleep_fn,
                 ) {
                     Some(window_id) => {
-                        crate::client::backend_close_window(&web_endpoint, &auth_key, &window_id);
+                        crate::client::backend_close_window(&web_endpoint, &window_id, self.state.stays_running_after_close());
                         crate::launcher_ipc::report_backend_window_id_unregistered(self.label.clone());
                     }
                     None => {

@@ -121,6 +121,28 @@ fn one_read_starts_no_more_logs_past_its_total_newest_first() {
 }
 
 #[test]
+fn a_log_not_read_yet_goes_before_one_that_only_grew() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let age = |id: &str, secs: u64| {
+        let file = home.path().join("sessions").join("--a--").join(id).join("session.v4.jsonl.zstd");
+        let at = SystemTime::now() - std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    };
+    let row = |input| call_row(now, "deepseek-v4-flash", input, 10, 0);
+    write_log(home.path(), "--a--", "old", &[session_row("/w/mine"), row(100)]);
+    age("old", 30);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1)]);
+    age("new", 20);
+    // Room for one log a read: the newest first.
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 1);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1), row(10)]);
+    age("new", 10);
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 101, "the one never read, and what was read of the other");
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1).tokens.input, 111);
+}
+
+#[test]
 fn a_log_once_started_is_read_to_its_end() {
     let home = tempfile::tempdir().unwrap();
     let now = agentmux_common::time::now_ms();

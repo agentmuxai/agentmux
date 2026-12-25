@@ -17,6 +17,7 @@
 // Server-pushed messages (publishDiagnostics, $/progress, etc.) are
 // broadcast via the EventBus as `lsp:message` events.
 
+mod handshake;
 pub mod supervisor;
 pub mod workspace;
 

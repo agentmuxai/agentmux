@@ -152,6 +152,22 @@ async fn a_new_job_defaults_to_catch_up_skip_and_refuses_another_value() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
 }
 
+/// A name is shown where the message is not (a widget granted `drones:read`), so one is never made from the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_without_a_name_is_refused_not_named_after_its_message() {
+    let (state, owner, _) = state();
+    for name in [None, Some(""), Some("  ")] {
+        let mut body = json!({"expression": "0 0 1 1 *", "prompt": "write to the client", "target": "jobs-target"});
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/cron", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name:?}: {v}");
+        assert!(v.to_string().contains("name"), "it says what is missing: {v}");
+    }
+    assert!(state.mstore.cron_list().unwrap().is_empty());
+}
+
 /// Run now: the owner and the operator may; another agent may not. The run
 /// shows in the history and in list's last run.
 #[tokio::test]

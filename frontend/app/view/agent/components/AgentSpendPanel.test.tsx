@@ -6,6 +6,7 @@
  * dollars, no cap, or the default, each as one `agent.spend` call.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const spend = vi.fn();
@@ -62,6 +63,17 @@ describe("AgentSpendPanel", () => {
         fireEvent.click(button("Set cap"));
         await waitFor(() => expect(calls("set")).toHaveLength(1));
         expect(calls("set")[0][1]).toEqual({ blockid: "blk-1", agent: null, action: "set", cap_usd: 100 });
+    });
+
+    it("shows the chip's figure as it changes while open, not the one it loaded", async () => {
+        spend.mockResolvedValueOnce(answer());
+        const [now, setNow] = createSignal(0.6);
+        render(() => <AgentSpendPanel blockId="blk-1" agentName="AgentY" spentNow={now()} />);
+        const line = () => screen.getByTestId("agent-spend-line").textContent;
+        await waitFor(() => expect(line()).toContain("Used today: $0.6."));
+        setNow(3.6);
+        await waitFor(() => expect(line()).toContain("Used today: $3.6."));
+        expect(calls("get")).toHaveLength(1);
     });
 
     it("says in one line each of the four ways a cap can stand", () => {
