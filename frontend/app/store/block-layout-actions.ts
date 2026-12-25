@@ -6,10 +6,12 @@
 // cycle; scripts/RATCHETS.md).
 
 import {
+    closeBlockInStack,
     getLayoutModelForStaticTab,
     LayoutTreeActionType,
     LayoutTreeInsertNodeAction,
     newLayoutNode,
+    openBlockInStack,
 } from "@/layout/index";
 import { peekLayoutModelForTab } from "@/layout/lib/layoutModelHooks";
 import { effectiveStack } from "@/layout/lib/stackMembers";
@@ -114,16 +116,37 @@ function layoutHolding(blockId: string) {
     return home && homeNodeId != null ? { layoutModel: home, nodeId: homeNodeId, tabId: pane.tabId } : null;
 }
 
-/** Every tab of the pane that holds `blockId`: replacing that pane takes them all off the screen. */
+/** Every tab of the pane that holds `blockId`. */
 export function tabsOfPane(blockId: string): string[] {
     const data = layoutHolding(blockId)?.layoutModel.getNodeByBlockId(blockId)?.data;
     return data ? effectiveStack(data) : [blockId];
+}
+
+/** `replaceBlock` for one tab of a pane with several: the new block joins the pane as a tab and the old one closes, so
+ *  the other tabs stay where they are. The person has been asked already, so the close asks nothing more. */
+async function replaceTabOfPane(
+    holder: NonNullable<ReturnType<typeof layoutHolding>>,
+    blockId: string,
+    blockDef: BlockDef
+): Promise<string> {
+    const { layoutModel, nodeId } = holder;
+    const newBlockId = await openBlockInStack(layoutModel, { blockId }, String(blockDef.meta?.view), blockDef.meta as MetaType);
+    if (newBlockId == null) throw new Error(`targetNodeId not found for blockId: ${blockId}`);
+    recordBlockOpened(blockDef);
+    // The pin moves before its block goes.
+    if (pinnedPane()?.blockId === blockId) {
+        await unpinPane(blockId);
+        await pinPane(newBlockId);
+    }
+    await closeBlockInStack(layoutModel, nodeId, blockId, { confirmed: true });
+    return newBlockId;
 }
 
 export async function replaceBlock(blockId: string, blockDef: BlockDef, focus: boolean): Promise<string> {
     // Before anything is created or deleted: a block no layout holds is left as it is.
     const holder = layoutHolding(blockId);
     if (holder == null) throw new Error(`targetNodeId not found for blockId: ${blockId}`);
+    if (tabsOfPane(blockId).length > 1) return replaceTabOfPane(holder, blockId, blockDef);
     const { layoutModel, nodeId: targetNodeId, tabId } = holder;
     // The block the pin is on, when the pane replaced is the pinned one: in a pane with several tabs it may be
     // another tab than the one replaced.

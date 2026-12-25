@@ -7,13 +7,13 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ ask: vi.fn<(ids: readonly string[]) => Promise<boolean>>() }));
+const h = vi.hoisted(() => ({ ask: vi.fn<(ids: readonly string[]) => Promise<boolean>>(), tabs: [] as string[] }));
 
 vi.mock("@/app/element/confirm-modal", () => ({
-    ConfirmModal: (props: { onConfirm: () => void }) => <button onClick={() => props.onConfirm()}>replace</button>,
+    ConfirmModal: (props: { title: string; onConfirm: () => void }) => <button onClick={() => props.onConfirm()}>{props.title}</button>,
 }));
 vi.mock("@/app/i18n/i18n", () => ({ t: (key: string) => key }));
-vi.mock("@/app/store/block-layout-actions", () => ({ tabsOfPane: (id: string) => [id, `${id}-editor`] }));
+vi.mock("@/app/store/block-layout-actions", () => ({ tabsOfPane: (id: string) => [id, ...h.tabs] }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: h.ask }));
 
 import { ReplacePaneConfirm } from "./replace-pane-confirm";
@@ -31,6 +31,7 @@ async function confirm(): Promise<void> {
 
 beforeEach(() => {
     h.ask.mockReset();
+    h.tabs = [];
     replaced.mockReset();
     closed.mockReset();
 });
@@ -43,9 +44,17 @@ describe("ReplacePaneConfirm", () => {
     it("leaves the pane when its unsaved text is kept", async () => {
         h.ask.mockResolvedValue(false);
         await confirm();
-        expect(h.ask).toHaveBeenCalledWith(["b1", "b1-editor"]);
+        expect(h.ask).toHaveBeenCalledWith(["b1"]);
         expect(closed).toHaveBeenCalled();
         expect(replaced).not.toHaveBeenCalled();
+    });
+
+    it("says it replaces one tab, and asks only that tab, in a pane with several", async () => {
+        h.tabs = ["b2"];
+        h.ask.mockResolvedValue(true);
+        await confirm();
+        expect(document.querySelector("button")!.textContent).toBe("replacePane.tabTitle");
+        expect(h.ask).toHaveBeenCalledWith(["b1"]);
     });
 
     it("replaces the pane when nothing is unsaved, or the text is to be dropped", async () => {

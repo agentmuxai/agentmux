@@ -2006,6 +2006,8 @@
     "replacePane.title": "Replace this pane with Shortcuts?",
     "replacePane.description": "What's in this pane closes. Pick a new pane type from Shortcuts.",
     "replacePane.confirm": "Replace",
+    "replacePane.tabTitle": "Replace this tab with Shortcuts?",
+    "replacePane.tabDescription": "What's in this tab closes. The pane's other tabs stay.",
     "agentStalled.text": "The agent is running; its history is loading. If this stays, reload the window.",
     "agentStalled.reload": "Reload",
     "paneClose.title": "Close this pane?",

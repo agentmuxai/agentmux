@@ -17,6 +17,7 @@ import { ShutdownConfirm } from "@/app/view/agent/shutdown/shutdown-confirm";
 import { ReplacePaneConfirm } from "./replace-pane-confirm";
 
 vi.mock("@/app/notification/waiting-for-you", () => ({ startWaitingForYou: () => {}, endWaitingForYou: () => {} }));
+vi.mock("@/app/store/block-layout-actions", () => ({ tabsOfPane: (id: string) => [id] }));
 // The panes that exist, by id: a test deletes one by setting it to undefined.
 const panes = new Map<string, ReturnType<typeof createSignal<object | undefined>>>();
 const pane = (id: string) => {

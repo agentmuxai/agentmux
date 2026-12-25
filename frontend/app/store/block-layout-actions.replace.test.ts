@@ -25,6 +25,12 @@ vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => showing,
     LayoutTreeActionType: { ReplaceNode: "replace" },
     newLayoutNode: () => ({}),
+    openBlockInStack: async (_model: unknown, target: { blockId: string }, view: string) => {
+        h.log.push(`add tab ${view} beside ${target.blockId}`);
+        return "new";
+    },
+    closeBlockInStack: async (_model: unknown, nodeId: string, blockId: string, opts: { confirmed?: boolean }) =>
+        void h.log.push(`close tab ${blockId} of ${nodeId} confirmed=${opts.confirmed}`),
 }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ peekLayoutModelForTab: (id: string) => (id === "t1" ? home : undefined) }));
 vi.mock("./pin-state", () => ({ pinnedPane: () => h.pinned }));
@@ -72,6 +78,18 @@ describe("replaceBlock", () => {
         h.stack = ["pinned", "editor"];
         expect(tabsOfPane("pinned")).toEqual(["pinned", "editor"]);
         expect(tabsOfPane("gone")).toEqual(["gone"]);
+    });
+
+    it("swaps only the shown tab of a pane with several, so the others stay", async () => {
+        h.stack = ["in-tab", "agent"];
+        await run("in-tab");
+        expect(h.log).toEqual(["add tab term beside in-tab", "close tab in-tab of node-in-tab confirmed=true"]);
+    });
+
+    it("moves the pin to the new tab before the pinned one closes", async () => {
+        h.stack = ["pinned", "agent"];
+        await run("pinned");
+        expect(h.log).toEqual(["add tab term beside pinned", "unpin pinned", "pin new", "close tab pinned of node-pinned confirmed=true"]);
     });
 
     it("replaces a pane of the showing tab", async () => {
