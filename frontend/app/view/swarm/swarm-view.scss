@@ -83,6 +83,19 @@
     }
 }
 
+// Keeping those words makes this the longest chip a narrow row carries: the row takes a second line for it, at its end,
+// rather than run it past the pane or cut the name to keep it on the first.
+@container swarm-tree (max-width: 380px) {
+    .swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
+        flex-wrap: wrap;
+        row-gap: 2px;
+
+        .swarm-supervisor-chip {
+            margin-left: auto;
+        }
+    }
+}
+
 // Narrower, where the row's fixed parts leave no line wide enough for a whole chip: the Supervisor chip goes (its
 // colour and tooltip still say the mode where it is shown, and the Agents list says it there), so the name's chip
 // group keeps room for a whole chip instead of cutting one to a stub (Kanban #49711).
