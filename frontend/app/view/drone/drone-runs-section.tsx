@@ -339,7 +339,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                                     <span class="drone-runs-step-id">{blockId}</span>
                                     <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
                                         <OutcomeGlyph result={status()} animateKey={`step:${row().id}:${blockId}:${status()}`} />
-                                        {held() ? "held" : status()}
+                                        {held() ? t("drone.runs.stepHeld") : status()}
                                     </Pill>
                                     <span class="drone-runs-step-text">{text()}</span>
                                 </div>
