@@ -763,7 +763,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
         );
         -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
         -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
-        CREATE TABLE IF NOT EXISTS db_away_confirmed (
+        -- The confirmations of earlier versions (db_away_confirmed) are not carried over: such a browser pairs once more.
+        DROP TABLE IF EXISTS db_away_confirmed;
+        CREATE TABLE IF NOT EXISTS db_away_compared (
             pairing_id   TEXT PRIMARY KEY,
             jkt          TEXT NOT NULL,
             confirmed_ms INTEGER NOT NULL

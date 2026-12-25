@@ -40,7 +40,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT pairing_id FROM db_away_offers WHERE pairing_id <> ?1
                  AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)
-                 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_confirmed)",
+                 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_compared)",
             )?;
             let rows = stmt.query_map(params![pairing_id], |row| row.get(0))?;
             let ids = rows.collect::<Result<Vec<String>, rusqlite::Error>>()?;
@@ -136,12 +136,12 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         // One statement, so an offer that a newer one ends at this moment is not confirmed after it.
         conn.execute(
-            "INSERT OR IGNORE INTO db_away_confirmed (pairing_id, jkt, confirmed_ms) SELECT pairing_id, ?2, ?3 FROM db_away_offers
+            "INSERT OR IGNORE INTO db_away_compared (pairing_id, jkt, confirmed_ms) SELECT pairing_id, ?2, ?3 FROM db_away_offers
              WHERE pairing_id = ?1 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)",
             params![pairing_id, jkt, confirmed_ms],
         )?;
         let n: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM db_away_confirmed WHERE pairing_id = ?1 AND jkt = ?2 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)",
+            "SELECT COUNT(*) FROM db_away_compared WHERE pairing_id = ?1 AND jkt = ?2 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)",
             params![pairing_id, jkt],
             |row| row.get(0),
         )?;
@@ -151,7 +151,7 @@ impl Store {
     /// The browser key this pairing was confirmed for, if the person confirmed one.
     pub fn away_confirmed_jkt(&self, pairing_id: &str) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT jkt FROM db_away_confirmed WHERE pairing_id = ?1")?;
+        let mut stmt = conn.prepare("SELECT jkt FROM db_away_compared WHERE pairing_id = ?1")?;
         let mut rows = stmt.query(params![pairing_id])?;
         Ok(match rows.next()? {
             Some(row) => Some(row.get(0)?),
