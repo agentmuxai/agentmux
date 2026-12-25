@@ -17,7 +17,7 @@ use crate::backend::storage::away_offers::Reveal;
 use crate::backend::storage::store::Store;
 use crate::backend::viewer::away_check::{check_code, commit, same_code};
 use crate::backend::viewer::away_computer::ComputerKey;
-use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
+use crate::backend::viewer::away_grant::{verify_grant, AwayGrant, GrantExpect, GrantRefused};
 use crate::backend::viewer::away_proof::{new_nonce, thumbprints_match, NONCE_LEN};
 use crate::muxbus::away_install;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -783,6 +783,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::viewer::away_grant::pinned_grant_keys;
     use crate::backend::viewer::ViewerService;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
