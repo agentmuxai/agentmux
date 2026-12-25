@@ -65,7 +65,8 @@ fn make_offer_of(state: &AppState, caller: &RemoteCaller, who: (&str, &str), arc
 /// The same, for an agent that runs on `harness` (empty: the offer names none).
 fn make_offer_on(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64), harness: &str) -> Sent {
     let dest = me(state);
-    let move_id = "0123456789abcdef0123456789abcdef".to_string();
+    // One id per agent: a commit claims its move for the whole process, and tests share one.
+    let move_id = crate::backend::memory::record::sha256_hex(uid.as_bytes())[..32].to_string();
     let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, chunks).unwrap();
     let key = ContentKey::generate().unwrap();
     let to = seal::recipient(&dest.public_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
@@ -117,7 +118,7 @@ fn steps(state: &AppState, move_id: &str) -> Vec<String> {
     state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == move_id).filter_map(|e| e.outcome).collect()
 }
 
-/// How many rows `step` left for `agent`: the tests of this file share one move id, and only this test names this agent.
+/// How many rows `step` left for `agent`: the audit is one process-wide log, and only this test names this agent.
 fn rows_for(state: &AppState, step: &str, agent: &str) -> usize {
     let action = format!("agent.move.{step}");
     state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.target_agent == agent && e.outcome.as_deref() == Some(action.as_str())).count()
@@ -197,7 +198,9 @@ async fn no_chunk_is_taken_before_the_move_is_allowed_and_only_the_offering_pair
     let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
     state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, 1, true).unwrap();
     let after = chunk(&state, &caller, chunk_params(&first)).await.unwrap();
-    assert_eq!((after["received"].as_u64(), after["missing"].clone()), (Some(1), json!([1])), "{after}");
+    assert_eq!((after["received"].as_u64(), after.get("missing")), (Some(1), None), "a chunk's answer is short, however many there are: {after}");
+    let stands = status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((stands["received"].as_u64(), stands["missing"].clone()), (Some(1), json!([1])), "{stands}");
     // Sent again: nothing changes.
     assert_eq!(chunk(&state, &caller, chunk_params(&first)).await.unwrap()["received"], json!(1));
 
@@ -259,7 +262,7 @@ async fn an_offer_asks_the_person_in_the_words_of_the_signed_summary_and_the_cou
     assert_eq!(request.facts["carries"], "memory: 1 file");
     assert_eq!(request.facts["size"], "257 KB");
     assert_eq!(request.facts["asked_by"], "rop-ask (agent)", "who asked, as the source signed it");
-    assert_eq!(request.facts["move"], "01234567 attempt 1");
+    assert_eq!(request.facts["move"], format!("{} attempt 1", &sent.move_id[..8]));
     let banner = crate::backend::sensitive_ops::spec("agent_move_in").unwrap().summary(&request.facts);
     assert!(banner.contains("history carried as it is") && banner.contains("Asked-mover"), "{banner}");
 
@@ -347,7 +350,9 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     let mut asked: Vec<_> = crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().filter(|r| r.facts.get("agent").is_some_and(|a| a == "Attempts-mover")).collect();
     asked.sort_by(|a, b| a.facts["move"].cmp(&b.facts["move"]));
     assert_eq!(asked.len(), 2, "one request per attempt: {asked:?}");
-    assert_eq!((asked[0].facts["move"].as_str(), asked[1].facts["move"].as_str()), ("01234567 attempt 1", "01234567 attempt 2"));
+    for (request, attempt) in asked.iter().zip(1..) {
+        assert_eq!(request.facts["move"], format!("{} attempt {attempt}", &sent.move_id[..8]));
+    }
     // The countdown of attempt 1 allows attempt 1 only: the staged move (attempt 1) is allowed, attempt 2 is a request still open.
     super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.unwrap();
     assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("granted"));
@@ -409,6 +414,12 @@ async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_on
     let again = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
     assert_eq!((again["status"].as_str(), again["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
     assert_eq!(rows_for(&state, "registered", "Arriver"), 1, "the arrival is one row, however often the answer is asked for");
+
+    // Asked again days later, after the old moves were cleaned up: still the same answer, so the source can finish.
+    state.move_staging.as_ref().unwrap().sweep(agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000);
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("committed"));
+    let late = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!((late["status"].as_str(), late["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
 }
 
 #[tokio::test]
@@ -546,6 +557,7 @@ async fn a_paid_route_the_offer_names_is_shown_to_the_person_and_kept_only_when_
     let named = RouteRef { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string() };
     let RouteCall::Drop(why) = route_call(&state, Some(&named)) else { panic!("a route without its key is dropped") };
     assert!(why.contains(first.key_label), "the key to add is named: {why}");
+    assert!(why.contains("takes the route by itself") && why.contains("costs money for every turn until it is stopped"), "{why}");
     // Only a route the catalog has, short of its key, has a key to ask the person for.
     use crate::server::app_api::agent_spawn::import::moved::missing_key;
     assert_eq!(missing_key(&state, Some(&named)), Some(first.key_label));
@@ -600,4 +612,84 @@ async fn a_container_agent_moved_to_run_natively_arrives_as_a_native_agent_witho
     let def = state.mstore.agent_def_get("uid-boxed").unwrap().expect("the agent is here");
     assert_eq!((def.agent_type.as_str(), def.container_image.as_str()), ("host", ""), "the offer said native, so it runs here natively");
     assert!(answer["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("ran container and runs native")), "{answer}");
+}
+
+#[tokio::test]
+async fn a_commit_cut_short_long_ago_does_not_hold_the_source_out_for_good() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-stale");
+    let sent = staged_move(&state, &caller, ("uid-stale", "Stale-name"), archive_of("uid-stale", "Stale-name", SOURCE_SEED)).await;
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    let staging = state.move_staging.as_ref().unwrap();
+    staging.mark_staged(&sent.move_id, &who, 1).unwrap();
+    staging.begin_commit(&sent.move_id, &who, 1).unwrap();
+    let next = make_offer(&state, &caller, "uid-next", "Next-name");
+    assert_eq!(offer(&state, &caller, offer_params(&next)).await.unwrap_err().code, "busy");
+
+    end_stale_commits(&state, agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000);
+
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+    offer(&state, &caller, offer_params(&next)).await.expect("the source can offer again");
+}
+
+/// A move whose commit was cut short after it placed a conversation, for an agent that was made all the same.
+async fn commit_cut_short_with_the_agent_here(slug: &str, uid: &str, name: &str) -> (AppState, tempfile::TempDir, RemoteCaller, Sent, Arc<crate::backend::storage::filestore::FileStore>, String) {
+    let (mut state, keep) = with_identity();
+    let history = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    state.global_transcript_store = Some(history.clone());
+    let caller = source_caller(&state, slug);
+    let sent = staged_move(&state, &caller, (uid, name), archive_of(uid, name, SOURCE_SEED)).await;
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    let staging = state.move_staging.as_ref().unwrap();
+    staging.mark_staged(&sent.move_id, &who, 1).unwrap();
+    staging.begin_commit(&sent.move_id, &who, 1).unwrap();
+    let zone = crate::backend::agent_session::agent_current_zone(uid);
+    crate::backend::agent_archive::place::place_session(&history, &zone, b"{\"type\":\"user\"}\n").unwrap();
+    let mut def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    (state, keep, caller, sent, history, zone)
+}
+
+/// Every read of the agents table fails, as it does on a locked or damaged database, until `mend_agent_reads`.
+fn break_agent_reads(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute_batch("ALTER TABLE db_agents RENAME TO db_agents_away").unwrap();
+}
+
+fn mend_agent_reads(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute_batch("ALTER TABLE db_agents_away RENAME TO db_agents").unwrap();
+}
+
+fn holds_a_conversation(history: &crate::backend::storage::filestore::FileStore, zone: &str) -> bool {
+    history.stat(zone, crate::backend::agent_session::OUTPUT_FILE).unwrap().is_some_and(|f| f.size > 0)
+}
+
+#[tokio::test]
+async fn a_stale_commit_is_left_alone_while_the_agent_cannot_be_looked_up() {
+    let (state, _keep, caller, sent, history, zone) = commit_cut_short_with_the_agent_here("rop-locked", "uid-locked", "Locked-name").await;
+    let later = agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000;
+
+    break_agent_reads(&state);
+    end_stale_commits(&state, later);
+    mend_agent_reads(&state);
+    assert!(holds_a_conversation(&history, &zone), "nothing was taken back");
+    assert_ne!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+
+    // The next round reads the agent and records the commit as done.
+    end_stale_commits(&state, later);
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("committed"));
+    assert!(holds_a_conversation(&history, &zone));
+}
+
+#[tokio::test]
+async fn a_commit_asked_again_takes_nothing_back_while_the_agent_cannot_be_looked_up() {
+    let (state, _keep, caller, sent, history, zone) = commit_cut_short_with_the_agent_here("rop-again", "uid-again", "Again-name").await;
+    let ask = json!({ "move_id": sent.move_id, "attempt": 1 });
+
+    break_agent_reads(&state);
+    assert!(commit(&state, &caller, ask.clone()).await.is_err());
+    mend_agent_reads(&state);
+    assert!(holds_a_conversation(&history, &zone), "nothing was taken back");
+
+    assert_eq!(commit(&state, &caller, ask).await.unwrap()["status"], "registered");
+    assert!(holds_a_conversation(&history, &zone));
 }

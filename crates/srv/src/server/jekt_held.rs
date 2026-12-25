@@ -47,6 +47,11 @@ pub(crate) fn mark_needs_login(uid: &str) {
     needs_login().lock().unwrap().insert(uid.to_string(), std::time::Instant::now());
 }
 
+/// A turn the spawn gate refused and a sign-in or another model lets through: signed out, or a model route that can't be used.
+pub(super) fn waits_for_the_gate(error: &str) -> bool {
+    is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
+}
+
 /// What the replay should do about a target's sign-in, given when its gate was
 /// last checked (`None`: never refused).
 #[derive(Debug, PartialEq, Eq)]
@@ -105,7 +110,7 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     .unwrap_or(false);
     if passed {
         needs_login().lock().unwrap().remove(uid);
-        tracing::info!(target_uid = %uid, "durable jekt: signed in, delivering held messages");
+        tracing::info!(target_uid = %uid, "durable jekt: the spawn gate passes, delivering held messages");
         return false;
     }
     mark_needs_login(uid);
@@ -150,6 +155,10 @@ const PEER_PASS_LIMIT: Duration = Duration::from_secs(60);
 /// 30 s. Installed after `AppState` exists. The messages held for peers' agents are replayed by a loop
 /// of their own, so a slow relay never delays the local replay.
 pub(crate) fn install(state: &AppState) {
+    // Before the first pass: a held message with files waits for the older versions' attachments.
+    crate::backend::old_versions_service::expect_attachments();
+    // A person's own words kept for an agent are a held message too: take them up again.
+    super::person_hold::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -198,6 +207,11 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
 /// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
 /// still absent costs a map lookup — no rate-limit token, no audit entry.
 pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
+    replay_pass_while(state, crate::backend::old_versions_service::attachments_pending()).await
+}
+
+/// [`replay_pass`]; `files_pending` while older versions' attachments are still to be brought forward.
+async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String, ReplayOutcome)> {
     let mstore = state.mstore.clone();
     let now = agentmux_common::time::now_ms();
     let targets = tokio::task::spawn_blocking(move || {
@@ -273,7 +287,7 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
             .unwrap_or_default();
         for row in rows {
             let id = row.request_id.clone();
-            let outcome = replay_one(state, row).await;
+            let outcome = replay_row(state, row, files_pending).await;
             outcomes.push((id, outcome));
             // A deferral (queue full, starting) applies to this target's
             // later rows too: move on, spending no budget. A failure also
@@ -299,6 +313,15 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
 }
 
 pub(crate) use crate::backend::reactive::held_request::request_from_held;
+
+/// [`replay_one`], unless the row's files may still be only in an older version's store: it waits, and so does what is
+/// behind it.
+async fn replay_row(state: &AppState, row: HeldJekt, files_pending: bool) -> ReplayOutcome {
+    if files_pending && !row.files_json.is_empty() {
+        return ReplayOutcome::Deferred;
+    }
+    replay_one(state, row).await
+}
 
 async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     // The sender's expiry (issue #3894): a notice that mattered for ten
@@ -352,7 +375,7 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
             owed.send(crate::backend::jekt_receipts::State::Delivered);
         }
         // A held urgent resend that has now landed: the copies it replaced are told too.
-        crate::backend::jekt_receipts::resend_landed(Some(&row.request_id));
+        crate::backend::jekt_receipts::resend_landed(&state.mstore, Some(&row.request_id));
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -363,9 +386,10 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
-    // Not signed in: wait for sign-in, uncounted (G6 counted it, so a
-    // signed-out receiver lost its messages after 20 tries).
-    if is_spawn_gate_refusal(&error) {
+    // Not signed in, or on a model route that can't be used now: wait for the spawn gate, uncounted (G6 counted it, so
+    // a signed-out receiver lost its messages after 20 tries). Signing in or picking a model opens it, and a saved route
+    // that could not be read may read the next time.
+    if waits_for_the_gate(&error) {
         mark_needs_login(&row.target_uid);
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
@@ -552,6 +576,10 @@ mod tests {
 #[cfg(test)]
 #[path = "jekt_held_starting_tests.rs"]
 mod starting_tests;
+
+#[cfg(test)]
+#[path = "jekt_held_sign_in_tests.rs"]
+mod sign_in_tests;
 
 #[cfg(test)]
 #[path = "jekt_held_gate_tests.rs"]

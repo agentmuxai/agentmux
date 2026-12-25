@@ -52,7 +52,7 @@ if [ -z "$VERSION" ]; then
     ROOT="$(cd "$(dirname "$0")/.." && pwd)"
     VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 fi
-printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$' || die "the version '$VERSION' does not look like 0.60.14"
+grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$' <<< "$VERSION" || die "the version '$VERSION' does not look like 0.60.14"
 
 TOP="agentmux-headless-${VERSION}-${OS}-${ARCH}"
 STAGE="$(mktemp -d)"
@@ -90,7 +90,7 @@ if [ "$OS" = windows ]; then
     if command -v cygpath > /dev/null 2>&1; then pack="$(cygpath -m "$pack")"; archive="$(cygpath -m "$archive")"; fi
     node "$(dirname "$0")/zip-deterministic.mjs" "$pack" "$archive" > /dev/null
     archive="$OUT/$TOP.zip"
-elif tar --version 2> /dev/null | grep -q 'GNU tar'; then
+elif grep -q 'GNU tar' <<< "$(tar --version 2> /dev/null)"; then
     archive="$OUT/$TOP.tar.gz"
     (cd "$STAGE" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00:00Z' -cf - "$TOP") | gzip -n -9 > "$archive"
 else

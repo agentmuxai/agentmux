@@ -7,7 +7,10 @@
 //! them. The shared folder (the person's agents, accounts and history, which the desktop app uses too) is never
 //! touched. SPEC_HEADLESS_RENAME_AND_PER_PLATFORM section 4.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use super::process::Proc;
 
 /// The command that installs the current release over this one, checked against the signed manifest.
 pub const INSTALL_COMMAND: &str = "curl -fsSL https://agentmux.ai/install.sh | sh -s -- --headless";
@@ -17,6 +20,15 @@ pub fn update_text(channel: &str, default_channel: &str) -> String {
     let restart = if channel == default_channel { "agentmux restart".to_string() } else { format!("agentmux --channel {channel} restart") };
     format!(
         "AgentMux Headless is updated by running its install command again; it checks the new version against the signed manifest and puts it beside this one:\n  {INSTALL_COMMAND}\nThen run `{restart}` to start the new version."
+    )
+}
+
+/// What `--remove-data` asks before it deletes `dir`, the channel's own folder. An agent's working folder can be inside
+/// it, so the question says those go too.
+pub fn remove_data_question(dir: &Path) -> String {
+    format!(
+        "Also delete {}: its settings, key and log, the workspaces, windows, tabs and files this channel keeps, and any agents' folders inside it with the files in them?",
+        dir.display()
     )
 }
 
@@ -31,6 +43,28 @@ pub fn other_channels(channels_dir: &Path, this: &str) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The servers that run from a program inside `base` and are not this channel's running server (`own`) or started by it.
+/// One started with another `--home` keeps its record there, so the channel folders of this one do not list it.
+pub fn strays<'a>(processes: &'a [Proc], own: Option<u32>, base: &Path) -> Vec<&'a Proc> {
+    let parents: HashMap<u32, Option<u32>> = processes.iter().map(|p| (p.pid, p.parent)).collect();
+    let own_family = |mut pid: u32| {
+        // Bounded: a reused process id can make the parents run in a circle.
+        for _ in 0..parents.len() {
+            if Some(pid) == own {
+                return true;
+            }
+            let Some(Some(parent)) = parents.get(&pid) else { break };
+            pid = *parent;
+        }
+        false
+    };
+    processes
+        .iter()
+        .filter(|p| p.server.as_ref().is_some_and(|image| is_under(&super::service::plain_path(image), base)))
+        .filter(|p| !own_family(p.pid))
+        .collect()
 }
 
 /// Is `path` inside `base`? By whole path components, so `~/.agentmux/headless-old/bin/x` is not inside
@@ -187,6 +221,27 @@ mod tests {
     }
 
     #[test]
+    fn a_server_run_from_the_install_for_another_home_is_found() {
+        let base = Path::new(if cfg!(windows) { r"C:\Users\a\AppData\Local\AgentMux\Headless" } else { "/home/a/.agentmux/headless" });
+        let srv = base.join("0.60.31").join("bin").join("agentmux-srv");
+        let unpacked = Path::new(if cfg!(windows) { r"D:\unpacked\bin\agentmux-srv.exe" } else { "/opt/unpacked/bin/agentmux-srv" });
+        let p = |pid, parent, server: Option<&Path>| Proc { pid, parent, server: server.map(Path::to_path_buf) };
+        let processes = [
+            p(10, Some(1), Some(&srv)),      // this channel's server
+            p(11, Some(10), Some(&srv)),     // its crash monitor
+            p(12, Some(10), None),           // a shell in one of its panes
+            p(13, Some(12), Some(&srv)),     // a server command run there
+            p(20, Some(1), Some(&srv)),      // another home's server
+            p(30, Some(1), Some(unpacked)),  // a copy unpacked by hand
+            p(40, Some(41), Some(unpacked)), // reused ids: the parents run in a circle
+            p(41, Some(40), None),
+        ];
+        let found = |own| -> Vec<u32> { strays(&processes, own, base).iter().map(|p| p.pid).collect() };
+        assert_eq!(found(Some(10)), [20]);
+        assert_eq!(found(None), [10, 11, 13, 20], "with no server of this channel, every one from the install counts");
+    }
+
+    #[test]
     fn a_path_is_inside_an_install_by_whole_components() {
         let base = Path::new(if cfg!(windows) { r"C:\Users\a\AppData\Local\AgentMux\Headless" } else { "/home/a/.agentmux/headless" });
         assert!(is_under(&base.join("current").join("bin").join("agentmux"), base));
@@ -234,6 +289,13 @@ mod tests {
         let xml = render_task_xml(&task_base.join(r"current\bin\agentmux.exe"), "stable", None, None);
         assert!(text_names_under(&xml, task_base), "{xml}");
         assert!(!text_names_under(&unit, ampersand), "another install's path is still not this one");
+    }
+
+    #[test]
+    fn the_question_before_deleting_data_says_agents_folders_go_with_it() {
+        let asked = remove_data_question(Path::new("/home/u/.agentmux/channels/headless"));
+        assert!(asked.contains("agents' folders inside it with the files in them"), "{asked}");
+        assert!(asked.contains("headless"), "it names the folder: {asked}");
     }
 
     #[test]

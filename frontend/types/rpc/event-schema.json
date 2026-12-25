@@ -1002,15 +1002,6 @@
     }
   },
   {
-    "event": "pinasks",
-    "payloadTs": {
-      "imports": [
-        "PinAsksEvent"
-      ],
-      "name": "PinAsksEvent"
-    }
-  },
-  {
     "event": "pins:changed",
     "payloadTs": {
       "imports": [],
@@ -1093,6 +1084,15 @@
         "SensitiveView"
       ],
       "name": "SensitiveView"
+    }
+  },
+  {
+    "event": "sensitive:unknown",
+    "payloadTs": {
+      "imports": [
+        "SensitiveUnknownEvent"
+      ],
+      "name": "SensitiveUnknownEvent"
     }
   },
   {

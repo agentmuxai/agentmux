@@ -83,6 +83,15 @@ fn answer(plan: &BatchPlan, approved: &Approved, results: &[ItemResult], outcome
     })
 }
 
+/// Files each new login's held site for review, as a single import does, and says on its row what became of it.
+async fn file_held_sites(state: &AppState, who: &Who, reason: &str, results: &mut [ItemResult]) {
+    for row in results.iter_mut().filter(|r| !r.held.is_empty()) {
+        let Some(id) = row.id.clone() else { continue };
+        let updated = crate::backend::vault::inspect::Updated { id, label: row.label.clone(), held: std::mem::take(&mut row.held), changed: Vec::new() };
+        row.site_note = Some(super::vault_place_hold::file(state, &who.agent, &who.uid, &updated, reason, None).await);
+    }
+}
+
 /// Reads the approved rows under one AWS session (one broker mint for a container agent, whatever the rows), and
 /// records the batch's own line.
 async fn run(state: &AppState, plan: &BatchPlan, approved: &Approved, who: &Who, spent: &[Act]) -> Response {
@@ -98,7 +107,8 @@ async fn run(state: &AppState, plan: &BatchPlan, approved: &Approved, who: &Who,
         false => None,
     };
     let via = minted.as_ref().map_or(Via::Host, Via::Session);
-    let results = aws_import_batch::perform(&state.identity_store, &HostRunner, &approved.items, via, &who.agent, BUDGET).await;
+    let mut results = aws_import_batch::perform(&state.identity_store, &HostRunner, &approved.items, via, &who.agent, BUDGET).await;
+    file_held_sites(state, who, &plan.reason, &mut results).await;
     // A row that stored nothing does not use up the agent's pace.
     let failed: Vec<Act> = spent.iter().enumerate().filter(|(i, _)| results.get(*i).map_or(true, |r| r.error.is_some())).map(|(_, a)| a.clone()).collect();
     pace::refund(&who.agent, &failed);
@@ -194,7 +204,7 @@ mod tests {
     fn the_answer_is_a_row_per_approved_secret_and_the_rows_left_out() {
         let plan = plan();
         let approved = plan.approved(&[0]);
-        let results = [ItemResult { label: "Alpha".into(), id: Some("login-alpha".into()), error: None }];
+        let results = [ItemResult { label: "Alpha".into(), id: Some("login-alpha".into()), ..Default::default() }];
         let (outcome, _) = plan.ran_text(&approved, &results);
         let said = answer(&plan, &approved, &results, outcome);
         assert_eq!(said["items"], json!([{ "label": "Alpha", "id": "login-alpha" }]));

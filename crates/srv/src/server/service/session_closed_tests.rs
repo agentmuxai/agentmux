@@ -36,7 +36,7 @@ pub(super) async fn open_window(state: &AppState, label: &str, cold_start: bool)
 
 /// A window the tray opens: it asks to restore; `another_opening` when the
 /// host has another window still opening beside it.
-async fn open_tray_window(state: &AppState, label: &str, another_opening: bool) -> Window {
+pub(super) async fn open_tray_window(state: &AppState, label: &str, another_opening: bool) -> Window {
     let args = vec![Value::Null, json!(""), json!(label), json!(true), Value::Null, Value::Null, Value::Null, json!(another_opening)];
     let ret = rpc(state, "CreateWindow", args).await;
     assert!(ret.success, "CreateWindow failed: {:?}", ret.error);
@@ -512,8 +512,12 @@ async fn reopening_a_closed_window_brings_back_the_same_panes() {
     assert_eq!(closed_ids(&state), [other.workspaceid.clone()]);
     user_workspace::save_now(&state.mstore);
     assert!(record_states(&state).contains(&(other.workspaceid.clone(), "closed".to_string())));
+    // A second take while that window opens would put two windows on one workspace.
+    let twice = rpc(&state, "TakeClosedWindow", vec![json!(other.workspaceid)]).await;
+    assert!(!twice.success, "it is opening already");
+    assert!(rpc(&state, "ReleaseClosedWindow", vec![json!(other.workspaceid)]).await.success);
     let again = rpc(&state, "TakeClosedWindow", vec![json!(other.workspaceid)]).await;
-    assert!(again.success, "{:?}", again.error);
+    assert!(again.success, "the host's open failed: {:?}", again.error);
 
     // Its window reopens onto its contents and gets its name back.
     let ret = rpc(&state, "CreateWindow", vec![Value::Null, json!(other.workspaceid)]).await;
@@ -523,6 +527,23 @@ async fn reopening_a_closed_window_brings_back_the_same_panes() {
     assert!(closed_ids(&state).is_empty(), "open now");
     let late = rpc(&state, "TakeClosedWindow", vec![json!(other.workspaceid)]).await;
     assert!(!late.success, "not closed any more");
+}
+
+#[tokio::test]
+async fn a_window_closed_again_can_be_reopened_at_once() {
+    let state = fresh_state().await;
+    let _main = open_window(&state, "main", false).await;
+    let other = open_window(&state, "window-2", false).await;
+    add_user_pane(&state, &other.workspaceid, "term").await;
+    close(&state, &other.oid).await;
+    assert!(rpc(&state, "TakeClosedWindow", vec![json!(other.workspaceid)]).await.success);
+    let ret = rpc(&state, "CreateWindow", vec![Value::Null, json!(other.workspaceid)]).await;
+    let reopened: Window = serde_json::from_value(ret.data.unwrap()).unwrap();
+
+    close(&state, &reopened.oid).await;
+
+    let taken = rpc(&state, "TakeClosedWindow", vec![json!(other.workspaceid)]).await;
+    assert!(taken.success, "{:?}", taken.error);
 }
 
 #[tokio::test]

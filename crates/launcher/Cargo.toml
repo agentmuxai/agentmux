@@ -75,6 +75,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 png = "0.18"
 windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
+    # GetCommandLineW: the launcher started again without Redirection Guard gets the same command line (redirection_guard.rs).
+    "Win32_System_Environment",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
     # RegisterApplicationRestart: a Store install is opened again after an update (src/store_restart.rs).
@@ -176,6 +178,8 @@ png = "0.17"
 png = "0.17"
 
 [dev-dependencies]
+# Names a temporary home once, before the tests start (own_home_test_init.rs).
+ctor = "1"
 # Phase B.3: property-based testing for the reducer. Generates
 # arbitrary command sequences and asserts the reducer's invariants
 # hold across all of them — catches edge cases unit tests miss.

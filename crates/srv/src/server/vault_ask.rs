@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use crate::backend::vault::agent_set;
+use crate::backend::vault::{agent_off, agent_set};
 use crate::backend::vault::no_card::{self, Verdict};
 use crate::backend::vault::uses::{self, Ended, UseAnswer, UseRequest};
 
@@ -49,6 +49,11 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
+    // An entry the person keeps behind a card asks every time: no "Always", and silence is a no.
+    if no_card::holds_back(&state.identity_store, &request.entry_id) {
+        request.offer_always = false;
+        request.silence_is_no = true;
+    }
     // "Always" is no longer offered, so a late answer cannot save a grant for it.
     if !request.offer_always {
         request.standing.clear();
@@ -62,11 +67,12 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let target = target_of(&request);
     let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
+    let about = if request.agent_typed { "changed-password" } else { "" };
     let standing = request.standing.clone();
     let answer = uses::uses().ask(request, wait);
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
-    let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
+    let _asking = crate::backend::user_attention::Asking::start_about(&state.broker, &state.mstore, &attention_block, "vault", about, &headline);
     let answer = match wait_for_answer(answer, wait + GRACE).await {
         AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.
@@ -80,6 +86,10 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         }
     };
     let mut ended = Ended::of(answer.as_ref());
+    // The agent turned off, or the entry kept for the person, while the question counted down: silence approves neither.
+    if ended == Ended::WentAhead && !agent_off::may_skip_card(&state.identity_store, &agent, &entry) {
+        ended = Ended::NoAnswer;
+    }
     // The value was replaced by an agent while the person was being asked: the card did not say so, and silence does not
     // approve a value nobody has seen. An answer they gave stands for this use, with no Always and no look at it counted.
     let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&state.identity_store, &entry);

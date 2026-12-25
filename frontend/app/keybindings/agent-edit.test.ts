@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { planAgentReset, planAgentSet } from "./agent-edit";
+import { planChange } from "./edit";
 import { setUserKeybindings } from "./registry";
 
 const NEW_TAB_MINE = [
@@ -117,6 +118,15 @@ describe("planAgentReset", () => {
     it("leaves the other commands' entries as they are", () => {
         const other = { command: "-pane:close", platform: "other" };
         expect(planAgentReset([...NEW_TAB_MINE, other], { command: "tab:new" }, "other")).toMatchObject({ changed: true, entries: [other] });
+    });
+
+    it("does not take a default key back from the command that has it now", () => {
+        const entries = planChange([], "open:agent", [{ key: "ctrl+shift+d" }], "other", { replace: true }).entries;
+        expect(planAgentReset(entries, { command: "split:right" }, "other")).toEqual({
+            changed: false,
+            reason: "Ctrl+Shift+D is New agent pane; an agent does not take a key from another command (ask the person, or use another key)",
+            taken: [{ command: "open:agent", label: "New agent pane", key: "ctrl+shift+d" }],
+        });
     });
 
     it("says so when the command is already on its defaults, or is not in the table", () => {

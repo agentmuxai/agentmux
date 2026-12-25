@@ -59,14 +59,17 @@ import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwi
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, accountInitial, foldJumpWidth, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
+import { useHeldAccount } from "./composer-first-draw";
 import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
 import { useStatsZone } from "./composer-stats-zone";
-import { isContainerAgentMode, parseRuntimeKind } from "@/util/runtime-kind";
+import { isContainerAgentMode, runtimeKindOfAgentMode } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
+import { SeatTag } from "@/app/agent-model/seat-tag";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { fitChipLabel, unknownAccount } from "./account-unknown";
 
@@ -310,6 +313,34 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
         return ctxText() != null;
     };
     return { showControls, ctxClass, hasSessionToManage, ctxText, ctxCountdownText, offersCompact, canCompact };
+}
+
+/** The seat the pane's meta carries (`agent:seat`, srv), the one the Swarm row and My Agents show. */
+const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?.()?.meta);
+
+/**
+ * The agent's role, as the tag every other surface draws (seat-tag.tsx): "Leader · product", and without the
+ * qualifier when the row is tight (a steward's second tag stays). An agent with no seat has no slot.
+ */
+function seatSlot(props: AgentComposerStripProps): Slot {
+    return {
+        key: SEAT_KEY,
+        side: "left",
+        interactive: false,
+        compact: true,
+        render: (_rowSide, compact) => (
+            <Show when={seatOf(props)}>
+                {(seat) => (
+                    <SeatTag
+                        class="agent-composer-strip-seat"
+                        size="xs"
+                        seat={compact() ? { role: seat().role, qualifier: null, steward: seat().steward } : seat()}
+                        title={seatTooltipLine(seat())}
+                    />
+                )}
+            </Show>
+        ),
+    };
 }
 
 function runtimeSlot(props: AgentComposerStripProps): Slot {
@@ -579,34 +610,35 @@ function viewEye(props: AgentComposerStripProps): JSX.Element {
     );
 }
 
-/** The jump arrow, drawn in Shell and left of the eye. A probe omits it, so Shell's probed width does not count it twice. */
-function jumpInStrip(props: AgentComposerStripProps, shed: Accessor<boolean>, forProbe: boolean | undefined): JSX.Element {
+/** The jump arrow, drawn in Shell and left of the eye, at every width: it has no form that leaves it out. */
+function jumpInStrip(props: AgentComposerStripProps): JSX.Element {
     return (
-        <Show when={!forProbe && props.onJumpPrevious && props.showJumpPrevious?.() && !shed()}>
+        <Show when={props.onJumpPrevious && props.showJumpPrevious?.()}>
             <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />
         </Show>
     );
 }
 
+/** NATIVE / CONTAINER. A stored `agentMode` that is not "container" (the legacy "standalone", or none) is the host. */
+function runtimeTag(props: AgentComposerStripProps, short: Accessor<boolean>): JSX.Element {
+    return <RuntimeBadge runtime={runtimeKindOfAgentMode(props.agentMode)} size="tag" short={short()} />;
+}
+
 /**
- * Measures the jump arrow. The live control is drawn inside Shell; this slot is not placed in a row.
- * Its compact form is an empty shed mark, so the measured compact width is 0 and the arrow can leave.
+ * Measures the tag in both forms. The live tag is drawn inside Shell, and this slot is not placed in a row
+ * (`foldLabelWidth`).
  */
-function jumpProbeSlot(props: AgentComposerStripProps): Slot {
+function labelProbeSlot(props: AgentComposerStripProps): Slot {
     return {
-        key: "jump",
+        key: LABEL_KEY,
         side: "right",
-        interactive: true,
+        interactive: false,
         compact: true,
-        render: (_rowSide, compact, _budget, forProbe) => {
-            if (!forProbe) return null;
-            if (compact()) return <span data-shed="" />;
-            return <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />;
-        },
+        render: (_rowSide, compact, _budget, forProbe) => (forProbe ? runtimeTag(props, compact) : null),
     };
 }
 
-function hostShellSlot(props: AgentComposerStripProps, jumpShed: Accessor<boolean>): Slot {
+function hostShellSlot(props: AgentComposerStripProps, labelShort: Accessor<boolean>): Slot {
     return {
         key: "hostShell",
         side: "right",
@@ -628,11 +660,8 @@ function hostShellSlot(props: AgentComposerStripProps, jumpShed: Accessor<boolea
         // "NATIVE just left of Shell" pairing when the two directives
         // collided (see _composer-strip.scss's removal note).
         render: (rowSide, compact, _budget, forProbe) => {
-            const hostBadge = () => (
-                <Show when={parseRuntimeKind(props.agentMode) !== undefined}>
-                    <RuntimeBadge runtime={props.agentMode!} size="tag" />
-                </Show>
-            );
+            // A probe of Shell leaves the tag out: the tag has probes of its own (`labelProbeSlot`).
+            const hostBadge = () => (forProbe ? null : runtimeTag(props, labelShort));
             const shellBtn = () => (
                 <Button
                     tone="accent"
@@ -647,13 +676,13 @@ function hostShellSlot(props: AgentComposerStripProps, jumpShed: Accessor<boolea
                     {compact() ? undefined : t("composerStrip.shell")}
                 </Button>
             );
-            // The jump arrow, then the eye, sit right of the NATIVE / CONTAINER label. The arrow leaves
-            // before the eye (composer-forms.ts); the eye never does.
+            // The jump arrow, then the eye, sit right of the NATIVE / CONTAINER label. None of the three leaves
+            // the strip: the label only shortens to its initial (composer-forms.ts).
             return (
                 <>
                     {rowSide === "left" && shellBtn()}
                     {hostBadge()}
-                    {jumpInStrip(props, jumpShed, forProbe)}
+                    {jumpInStrip(props)}
                     {viewEye(props)}
                     {rowSide === "right" && shellBtn()}
                 </>
@@ -741,6 +770,10 @@ const zoomRatio = (refs: StripRefs): number => {
 const stripGap = (refs: StripRefs): number =>
     refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-2")) || 8) * zoomRatio(refs) : 8;
 
+/** The flex gap between a row's right-hand children (`--space-1-5`), which the tag adds one of inside Shell, zoomed like the widths. */
+const shellChildGap = (refs: StripRefs): number =>
+    refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-1-5")) || 6) * zoomRatio(refs) : 6;
+
 // Re-measures every current slot whenever the pool changes shape OR
 // any slot's own content changes width (both flow through `slots()`
 // recomputing — e.g. ctx text ticking with token counts). Each
@@ -783,9 +816,7 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
         for (const key of keys) {
             const el = refs.measureRefs[key];
             if (!el) continue;
-            // The jump arrow is drawn inside Shell and its width is added back from its own probe
-            // (`foldJumpWidth`). Counting it here as well would double it once that probe lands.
-            const children = Array.from(el.children).filter((child) => key !== "hostShell" || !child.classList.contains("agent-jump-last-message"));
+            const children = Array.from(el.children);
             let total = 0;
             for (const child of children) {
                 total += child.getBoundingClientRect().width;
@@ -798,26 +829,25 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
                 const gapPx = (parseFloat(getComputedStyle(el.parentElement).columnGap) || 0) * zoomRatio(refs);
                 total += gapPx * (children.length - 1);
             }
-            // Rounded UP to an 8px bucket — the live turn ticker (elapsed
-            // time, token counts) can shift a slot's text width by a
-            // pixel or two every second; without bucketing, the balance
-            // below could flip-flop every tick even though nothing
-            // meaningful about the content actually changed. `ceil`, not
-            // `round` (user-reported regression, 2026-08-26): nearest-8
-            // can UNDER-report a slot by up to 4px, making the fit check
-            // in `computeComposerRows` optimistic — the row's own CSS
-            // flex-wrap safety net then overflows a couple of pixels
-            // BEFORE the JS split threshold, so a resize shows two
-            // distinct layout breaks within a few px of each other.
-            // Rounding up keeps the anti-jitter bucketing while
-            // guaranteeing the JS decision always fires at-or-before the
-            // point real layout would overflow.
-            widths[key] = Math.ceil(total / 8) * 8;
+            // Beside a seat tag the model button can be measured while a row it shares has cut its label short (a pane
+            // as it first lays out, or as the tag arrives). Kept, that width pairs it with whatever only fits because it
+            // is cut, and the account gives up its words to join it. So it counts at its whole label, up to the strip.
+            const cut = key === "runtime" && keys.includes(SEAT_KEY) ? labelCutOff(el) * zoomRatio(refs) : 0;
+            if (cut > 0) total = Math.min(total + cut, stripWidth() || Infinity);
+            // Rounded up, never to the nearest: a width reported short makes the fit check optimistic, and the row's
+            // own CSS wrap then breaks a few px before the JS split does (composer-forms.ts `slotWidthBucket`).
+            widths[key] = slotWidthBucket(key, total);
         }
         setSlotWidths(widths);
     });
     return slotWidths;
 }
+
+/** How much of the model button's label a squeezed row is cutting off, in the label's own px. */
+const labelCutOff = (slot: HTMLElement): number => {
+    const label = slot.querySelector<HTMLElement>(".agent-runtime-dropup-trigger-label");
+    return label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0;
+};
 
 // reagent P1 on PR #2808: `<For>` (below) reconciles by referential
 // identity of each item in its `each` array — passing `slots()`
@@ -941,7 +971,8 @@ function createSlotRenderer(
     slotByKey: Accessor<Map<string, Slot>>,
     refs: StripRefs,
     compactKeys: Accessor<Set<string>>,
-    budgets: Accessor<Record<string, number>>
+    budgets: Accessor<Record<string, number>>,
+    unseen: (key: string) => boolean
 ): (key: string, rowSide: Side) => JSX.Element {
     const renderSlot = (key: string, rowSide: Side) => {
         // untrack: see `slotByKey`'s own doc comment above — without
@@ -957,7 +988,11 @@ function createSlotRenderer(
             // wrapper changes nothing about how the slot's own children
             // flex/wrap; it exists only to give the measurement effect
             // above a stable per-slot anchor.
-            <span class="agent-composer-strip-slot-measure" ref={(el) => (refs.measureRefs[key] = el)}>
+            <span
+                class="agent-composer-strip-slot-measure"
+                classList={{ "agent-composer-strip-slot-measure--unseen": unseen(key) }}
+                ref={(el) => (refs.measureRefs[key] = el)}
+            >
                 {rendered}
             </span>
         );
@@ -1043,7 +1078,12 @@ function StripView(view: StripViewParts): JSX.Element {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-function createSlots(props: AgentComposerStripProps, d: StripDerived, jumpShed: Accessor<boolean>): Accessor<Slot[]> {
+function createSlots(
+    props: AgentComposerStripProps,
+    d: StripDerived,
+    labelShort: Accessor<boolean>,
+    account: ReturnType<typeof useHeldAccount<AgentComposerStripProps>>,
+): Accessor<Slot[]> {
     // Dynamic left/right pooling — see the file-header comment for why a
     // static per-item zone assignment left the controls zone empty for
     // non-Claude/no-process/unknown-auth panes. Each slot's `render`
@@ -1072,29 +1112,36 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived, jumpShed: 
     // Whether the readout has figures yet: the memo changes once, so the slots are not rebuilt by its ticks.
     const stats = props.blockId ? useBlockStats(props.blockId) : () => null;
     const hasStats = createMemo(() => stats() != null);
+    // The same for the seat: a change of role redraws the tag, not the strip.
+    const hasSeat = createMemo(() => seatOf(props) != null);
     const slots = createMemo((): Slot[] => {
         const out: Slot[] = [];
 
         if (d.showControls()) out.push(runtimeSlot(props));
 
-        if (props.authStatus === "authenticated" || props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(props));
+        if (hasSeat()) out.push(seatSlot(props));
+
+        // `account.props` are the pane's own, but for the moment after a reload (composer-first-draw.ts).
+        if (account.props.authStatus === "authenticated" || account.props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(account.props));
 
         // A pane whose provider reports no context reading (codex, gemini, …)
         // still gets the popover — cost and processed tokens — once a turn
         // has reported totals.
         if (d.ctxText() != null || d.hasSessionToManage() || props.sessionTotals != null) out.push(ctxSlot(props, d));
 
-        // The CPU and memory readout, after the context reading (the last of the forms to give way).
+        // The CPU and memory readout, after the context reading.
         if (hasStats()) out.push(statsSlot(props));
 
-        // The jump probe is not a row of its own (filtered out before the layout). It exists so the arrow's
-        // width is measured, and so it can leave just before the eye.
-        if (props.onJumpPrevious && props.showJumpPrevious?.()) out.push(jumpProbeSlot(props));
+        // The tag's probe is not a row of its own (filtered out before the layout).
+        out.push(labelProbeSlot(props));
+
+        // Read so the slots are measured again when the arrow comes or goes: it is part of Shell's width.
+        void props.showJumpPrevious?.();
 
         // Always present (Shell has no visibility gate) and always last
         // in pool order — see `createLayout` for why that keeps it on the
         // right except in the fully degenerate one-slot-total case.
-        out.push(hostShellSlot(props, jumpShed));
+        out.push(hostShellSlot(props, labelShort));
 
         return out;
     });
@@ -1104,20 +1151,25 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived, jumpShed: 
 export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element => {
     const d = createStripDerived(props);
 
-    // Assigned once the forms exist, before the first paint, so the arrow's first draw already knows if it left.
-    const jumpShed = { current: (() => false) as Accessor<boolean> };
-    const slots = createSlots(props, d, () => jumpShed.current());
-    // The jump probe is measured, then folded into Shell. It is not a slot the balancer can move.
-    const layoutSlots = createMemo(() => slots().filter((s) => s.key !== "jump"));
+    // Assigned once the forms exist, before the first paint, so the tag's first draw already has its form.
+    const labelShort = { current: (() => false) as Accessor<boolean> };
+    const account = useHeldAccount(props, () => accountKnown(props));
+    const slots = createSlots(props, d, () => labelShort.current(), account);
+    // The tag's probe is measured, then folded into Shell. It is not a slot the balancer can move.
+    const layoutSlots = createMemo(() => slots().filter((s) => s.key !== LABEL_KEY));
 
     const refs: StripRefs = { stripRef: undefined, rowsRef: undefined, measureRefs: {} };
     const stripWidth = useStripWidth(refs);
     const slotWidths = useSlotWidths(slots, stripWidth, refs);
     // Which slots show their compact form, from hidden probes of both forms (composer-forms-probes.tsx).
-    const forms = useSlotForms(slots, stripWidth, slotWidths, (widths) =>
-        rowCountFor(layoutSlots(), foldJumpWidth(widths, widths.jump ?? 0), stripWidth(), stripGap(refs)),
+    const forms = useSlotForms(
+        slots,
+        stripWidth,
+        slotWidths,
+        (widths) => rowCountFor(layoutSlots(), foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, shellChildGap(refs)), stripWidth(), stripGap(refs)),
+        () => shellChildGap(refs),
     );
-    jumpShed.current = () => forms.compactKeys().has("jump");
+    labelShort.current = () => forms.compactKeys().has(LABEL_KEY);
     // The stats zone and its measured footprint (composer-stats-zone.tsx).
     const { statsWidth, statsZone } = useStatsZone(stripWidth, slotWidths);
     const slotByKey = createSlotMap(slots);
@@ -1152,7 +1204,7 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
     const precedingRowIndices = createMemo(() => rows().slice(0, -1).map((_, i) => i));
     const lastRowIndex = createMemo(() => rows().length - 1);
 
-    const renderSlot = createSlotRenderer(slotByKey, refs, forms.compactKeys, forms.budgets);
+    const renderSlot = createSlotRenderer(slotByKey, refs, forms.compactKeys, forms.budgets, (key) => key === "auth" && account.holding());
 
     return (
         <StripView props={props} refs={refs} rows={rows} statsInline={statsInline} statsZone={statsZone} precedingRowIndices={precedingRowIndices} lastRowIndex={lastRowIndex} renderSlot={renderSlot} probes={forms.probes} />

@@ -126,6 +126,15 @@ async fn clean_exit_ends_windows_run(
         .await
 }
 
+/// Ends a launch whose srv did not start. The launcher has the `windows` subsystem in release, so what was printed
+/// to stderr goes nowhere there: the person gets a dialog that says what happened.
+#[cfg(target_os = "windows")]
+fn end_on_spawn_failure(error: &srv_spawner::SrvSpawnError, data_dir: &std::path::Path, job: Option<JobHandle>) -> ! {
+    srv_spawner::show_spawn_failure(error, data_dir);
+    drop(job);
+    std::process::exit(1);
+}
+
 /// Windows main flow: resolve paths → create J0 → spawn srv → spawn
 /// host with srv endpoints in env → supervised wait → cleanup.
 #[cfg(target_os = "windows")]
@@ -264,7 +273,7 @@ pub(crate) async fn run_windows(
                         log(&format!("forward transient: {} — exiting 0 silently", reason));
                         std::process::exit(0);
                     }
-                    Handoff::GaveUp(ForwardError::Fatal(reason)) => {
+                    Handoff::GaveUp(ForwardError::Fatal(reason) | ForwardError::Unanswered(reason)) => {
                         // Published its port but never answered: hung. Show
                         // the dialog rather than a silent no-op (#598).
                         log(&format!("forward fatal: {} — surfacing dialog", reason));
@@ -420,8 +429,8 @@ pub(crate) async fn run_windows(
         launcher_setup,
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, job_handle, &startup_sink, None)
     );
-    let (saga_coord, _ipc_handle, host_pipe) = setup_result;
-    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state));
+    let (saga_coord, ipc_handle, host_pipe) = setup_result;
+    crate::host_quit::install(std::sync::Arc::clone(&host_pipe), std::sync::Arc::clone(&state), &paths.data_dir, &dir_hash);
     // `mut`: SPEC_SRV_SUPERVISION_RECYCLE — an srv respawn rebinds this to
     // the new endpoints; the subsequent (deliberate) host restart then picks
     // them up through the existing `spawn_host_supervised(..., &srv_result,
@@ -431,12 +440,10 @@ pub(crate) async fn run_windows(
         Err(e) => {
             log(&format!("FATAL: srv spawn failed: {}", e));
             eprintln!("Failed to start backend: {}", e);
-            // The launcher has the `windows` subsystem in release, so the eprintln above goes
-            // nowhere there: a failure the launcher can explain gets a dialog (migration failure,
-            // another server holding the data folder); anything else is only in the log.
-            srv_spawner::show_spawn_failure(&e, &paths.data_dir);
-            drop(job);
-            std::process::exit(1);
+            // The single-instance pipe goes first: a start made while the box is up then starts, instead of
+            // waiting on this launcher and leaving without a word.
+            ipc::server::stop(ipc_handle).await;
+            end_on_spawn_failure(&e, &paths.data_dir, job)
         }
     };
 
@@ -580,15 +587,15 @@ pub(crate) async fn run_windows(
                 startup_events::StartupStatus::Error,
                 Some("spawn failed".to_string()),
             );
-            // First-launch failure is fatal. Happy path: drop(job) →
-            // KILL_ON_JOB_CLOSE reaps srv. Degraded path (J0 absent):
-            // kill srv explicitly or it orphans (kill_on_drop is false).
+            // First-launch failure is fatal. drop(job) → KILL_ON_JOB_CLOSE reaps srv; without J0 it is killed or it orphans.
+            // The single-instance pipe goes before the box, so a start made while the box is up starts.
             log("FATAL: could not start CEF host — terminating");
-            eprintln!("Failed to launch AgentMux.");
             if job.is_none() {
                 let _ = srv_child.start_kill();
             }
             drop(job);
+            ipc::server::stop(ipc_handle).await;
+            crate::install_gate::host_start_failed();
             std::process::exit(1);
         }
     };
@@ -915,6 +922,7 @@ pub(crate) async fn run_windows(
                                 mem_supervisor::OOM_GIVEUP_TITLE,
                                 mem_supervisor::OOM_GIVEUP_BODY,
                             );
+                            crate::last_words::said();
                             break code;
                         }
                         log(&format!(
@@ -947,6 +955,7 @@ pub(crate) async fn run_windows(
                                 mem_supervisor::OOM_GIVEUP_TITLE,
                                 mem_supervisor::OOM_GIVEUP_BODY,
                             );
+                            crate::last_words::said();
                             break code;
                         }
                         // Relaunch degraded: the GPU process is a large commit
@@ -1140,6 +1149,7 @@ pub(crate) async fn run_windows(
                             mem_supervisor::OOM_GIVEUP_TITLE,
                             mem_supervisor::OOM_GIVEUP_BODY,
                         );
+                        crate::last_words::said();
                         break code;
                     }
                     log(&format!(
@@ -1173,6 +1183,7 @@ pub(crate) async fn run_windows(
                             mem_supervisor::OOM_GIVEUP_TITLE,
                             mem_supervisor::OOM_GIVEUP_BODY,
                         );
+                        crate::last_words::said();
                         break code;
                     }
                     log(&format!(
@@ -1308,6 +1319,12 @@ pub(crate) async fn run_windows(
         let _ = srv_child.start_kill();
     }
     drop(job);
+    // A start that ended before any window is said: otherwise AgentMux just vanishes. The single-instance pipe goes first,
+    // so a start made while the box is up starts.
+    if let Some((title, body)) = crate::last_words::at_the_end(exit_code) {
+        ipc::server::stop(ipc_handle).await;
+        crate::install_gate::show_start_failure(title, &body);
+    }
     // srv has stopped, so the new version copies complete data on its first
     // start. Only after a clean quit the user confirmed recently.
     if let Some((staged, at)) = relaunch.filter(|(_, at)| exit_code == 0 && crate::upgrade_restart::still_confirmed(*at)) {

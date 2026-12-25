@@ -105,8 +105,8 @@ fn expiry(month: &Option<String>, year: &Option<String>) -> Option<String> {
     Some(format!("{m:02}/{y}"))
 }
 
-/// A login item: its passkeys, and the login itself when it has a password. A login that is only a passkey has no password to be
-/// missing.
+/// A login item: its passkeys, and the login itself when it has a password or a one-time code key. A login that is only a
+/// passkey has no password to be missing.
 fn login(item: &Item, label: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) {
     let l = item.login.as_ref();
     // A password is kept exactly as exported, spaces and all.
@@ -116,7 +116,15 @@ fn login(item: &Item, label: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(
         super::passkey::from_bitwarden(label, page, &l.fido2_credentials, made, skipped);
     }
     match password {
-        None if made.iter().any(|e| e.kind == "passkey") => {}
+        None => {
+            let username = l.and_then(|l| present(&l.username)).unwrap_or("");
+            match l.and_then(|l| present(&l.totp)).map(|t| super::shared::code_only_login(label, username, page, t)) {
+                Some(Ok(login)) => made.push(login),
+                Some(Err(why)) => skipped.push((super::shared::code_label(label), why)),
+                None if made.iter().any(|e| e.kind == "passkey") => {}
+                None => skipped.push((label.to_string(), "it has no password".to_string())),
+            }
+        }
         Some(password) => {
             let mut e = Incoming::new("login", label).part("password", password);
             if let Some(totp) = l.and_then(|l| present(&l.totp)) {
@@ -127,7 +135,6 @@ fn login(item: &Item, label: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(
             }
             made.push(e);
         }
-        None => skipped.push((label.to_string(), "it has no password".to_string())),
     }
 }
 

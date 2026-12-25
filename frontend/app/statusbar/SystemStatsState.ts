@@ -8,10 +8,12 @@ import { attentionLevel, onAttention } from "@/app/attention/attention";
 import { onMuxEvent } from "@/app/store/mps";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { WpsEvent } from "@/app/store/mps-events";
+import { serverCapIs } from "@/app/store/server-caps";
+import { freshSrvInfo, OLDER_SRV, versionSkew } from "@/app/store/srv-info";
 import { hostHas } from "@/util/host-caps";
 import { createSignal, onCleanup, onMount } from "solid-js";
 import { parseDiskVolumes, type DiskVolume } from "./disk-volumes";
-import { createLowDiskTracker, readingFromSysinfo } from "./low-disk";
+import { createLowDiskTracker, DISK_LEVELS, readingFromSysinfo, SHARE_DISK_LEVELS } from "./low-disk";
 import type { LowDiskNoticeData } from "./LowDiskNotice";
 
 export type SysStats = {
@@ -110,14 +112,20 @@ export function createSystemStats() {
                     show(vals, volumes);
                 }
                 if (!hostHas("hostHealthSignals")) {
-                    const reading = readingFromSysinfo(vals);
+                    // What the warning goes by is the server's to say (`disk.warn`, in `srvinfo`), and until it has, a
+                    // reading is judged by neither set of lines: at page load a half-full 20 GB workspace would be under
+                    // the free-space ones. A server too old to say (no `srvinfo`, or no such row) keeps those.
+                    const notSaidYet = freshSrvInfo() === null && versionSkew() !== OLDER_SRV;
+                    const reading = notSaidYet ? null : readingFromSysinfo(vals);
                     if (reading) {
-                        const step = lowDiskTracker.observe(reading);
+                        const lines = serverCapIs("disk.warn", "share-used") ? SHARE_DISK_LEVELS : DISK_LEVELS;
+                        const step = lowDiskTracker.observe(reading, lines);
                         if (step.level === "normal") {
                             setLowDisk(null);
                             setLowDiskOpen(false);
                         } else {
-                            setLowDisk({ level: step.level, reading, label: volumes.find((v) => v.isWatch)?.label });
+                            const watched = volumes.find((v) => v.isWatch);
+                            setLowDisk({ level: step.level, reading, label: watched?.label, onDataVolume: watched?.isData === true });
                             if (step.crossed) setLowDiskOpen(true);
                         }
                     }

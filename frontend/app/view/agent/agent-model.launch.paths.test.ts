@@ -45,7 +45,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     ),
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ homeDir: "/srv/home" }) }));
+vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ homeDir: "/srv/home" }), srvOnWindows: () => false }));
 vi.mock("@/app/store/global", () => ({
     atoms: { staticTabId: () => "tab-static" },
     getApi: () => ({}),
@@ -81,6 +81,7 @@ vi.mock("../../agent-model/composer-focus", () => ({
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import { SEALED_ENV_PLACEHOLDER } from "./agent-env";
 import { AgentViewModel } from "./agent-model";
 import { CATCH_UP_META_KEY } from "./catch-up-request";
 import type { LaunchOverrides } from "./launch-overrides";
@@ -228,6 +229,24 @@ describe("whether it runs in a container", () => {
             `${getProvider("muse")!.displayName} runs on this computer, not in a container.`
         );
         expect(cmds()).not.toContain("SetMeta");
+    });
+
+    it("an environment sealed with a Vault key AgentMux does not have stops the launch: no pane, no instance, no start", async () => {
+        const SEALED = SEALED_ENV_PLACEHOLDER;
+        answers.GetAllAgentContentCommand = [{ content_type: "env", content: SEALED }];
+        const { ok, model } = await launch(def(), HOST);
+        expect(ok).toBe(false);
+        expect(model.launchError).toContain("environment is sealed with the Vault key");
+        for (const started of ["CreateAgentInstance", "SetMeta", "ControllerResync", "WriteAgentConfig"]) {
+            expect(cmds(), started).not.toContain(started);
+        }
+    });
+
+    it("a readable environment, even one that is only comments, still launches", async () => {
+        answers.GetAllAgentContentCommand = [{ content_type: "env", content: "# nothing here yet\n" }];
+        const { ok, model } = await launch(def(), HOST);
+        expect(ok).toBe(true);
+        expect(model.launchError).toBeNull();
     });
 
     it("a container-capable harness is still launched into one", async () => {

@@ -142,6 +142,13 @@ pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
     let wan = wan(state).ok_or("this machine has no identity store to pair with")?;
     let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| format!("this machine's install key could not be made: {e}"))?;
     let (person_id, name, account) = local_person(state, &wan).await?;
+    // Every id this machine has had stays "me" to it, so what was made under one outlives a sign-in or a sign-out.
+    let stored = wan.lan_person_get().ok().flatten().map(|(id, _)| id);
+    for id in stored.iter().chain([&person_id]) {
+        if let Err(e) = wan.lan_person_hold(id) {
+            tracing::warn!(error = %e, "lan pairing: this machine's person id could not be kept");
+        }
+    }
     Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name, account })
 }
 
@@ -157,7 +164,7 @@ pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
 /// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused.
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
     let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&peer.address, peer.port));
-    let response = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
+    let response = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
     let response = response.map_err(|e| format!("couldn't reach that machine: {e}"))?;
     if response.status().is_success() {
         return Ok(());

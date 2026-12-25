@@ -15,6 +15,8 @@ import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAgentDefinitions } from "@/app/view/agent/components/agent-definition-hooks";
+import { makeHistoryAt } from "@/app/view/agent/history/history-start-at";
+import { openOrFocusHistoryTab } from "@/app/view/agent/open-history-tab";
 import { countText } from "./dream-metrics-model";
 import { errorText } from "./dreams-model";
 import { blockerOf, entriesOf, kindLabelKey, parseLayer, rangeText, topicName, type HistoryAnswer, type HistoryEntry, type HistoryPass } from "./history-layer-model";
@@ -28,8 +30,38 @@ const when = (ms: number): string => (ms > 0 ? new Date(ms).toLocaleString(forma
 /** The first characters of a session's id: enough to tell sessions apart in a line. */
 const shortSession = (id: string): string => id.slice(0, 8);
 
-function EntryLine(props: { entry: HistoryEntry; topic: string }): JSX.Element {
+/** The agent whose layer is on screen, as its conversation is opened. */
+type LayerAgent = { id: string; name: string; provider?: string };
+
+function EntryLine(props: { entry: HistoryEntry; topic: string; blockId: string; agent: LayerAgent }): JSX.Element {
     const e = () => props.entry;
+    const [opening, setOpening] = createSignal(false);
+    const [openFailed, setOpenFailed] = createSignal<string | null>(null);
+    const open = async () => {
+        // Read once: another agent's layer can arrive while the place is looked up, and the click was on this one's.
+        const agent = props.agent;
+        setOpening(true);
+        setOpenFailed(null);
+        try {
+            const loc = await RpcApi.HistoryEntryLocationCommand(TabRpcClient, {
+                definition_id: agent.id,
+                session_id: e().session_id,
+                first_pos: e().first_pos,
+                last_pos: e().last_pos,
+            });
+            await openOrFocusHistoryTab({
+                currentBlockId: props.blockId,
+                agentId: agent.id,
+                provider: agent.provider,
+                agentName: agent.name,
+                at: makeHistoryAt({ at_byte: loc.at_byte, ...(loc.zone ? { zone: loc.zone } : {}) }),
+            });
+        } catch (err) {
+            setOpenFailed(errorText(err));
+        } finally {
+            setOpening(false);
+        }
+    };
     return (
         <li class="history-entry">
             <div class="history-entry-head">
@@ -42,6 +74,16 @@ function EntryLine(props: { entry: HistoryEntry; topic: string }): JSX.Element {
             <p class="history-entry-text">{e().text}</p>
             <blockquote class="history-quote">{e().quote}</blockquote>
             <span class="history-link">{t("memory.history.link", { range: rangeText(e()), session: shortSession(e().session_id) })}</span>
+            <Show when={props.blockId && props.agent.id}>
+                <Button variant="link" density="compact" busy={opening()} onClick={open}>
+                    {t("history.agents.openConversation")}
+                </Button>
+            </Show>
+            <Show when={openFailed()}>
+                <span class="history-failed" role="status">
+                    {t("memory.history.openFailed", { error: openFailed() })}
+                </span>
+            </Show>
         </li>
     );
 }
@@ -150,6 +192,8 @@ function Layer(props: {
     shown: HistoryEntry[];
     topic: string | null;
     quiet: boolean;
+    blockId: string;
+    agent: LayerAgent;
     onTopic: (id: string | null) => void;
     onUndo: (pass: HistoryPass) => Promise<string | null>;
 }): JSX.Element {
@@ -179,7 +223,11 @@ function Layer(props: {
                         </For>
                     </ul>
                     <ul class="history-entries">
-                        <For each={props.shown}>{(e) => <EntryLine entry={e} topic={topicName(a(), e.topic_id)} />}</For>
+                        <For each={props.shown}>
+                            {(e) => (
+                                <EntryLine entry={e} topic={topicName(a(), e.topic_id)} blockId={props.blockId} agent={props.agent} />
+                            )}
+                        </For>
                     </ul>
                 </div>
             </Show>
@@ -188,6 +236,36 @@ function Layer(props: {
                 <ul class="history-passes">
                     <For each={a().passes}>{(p) => <PassLine pass={p} onUndo={props.onUndo} />}</For>
                 </ul>
+            </Show>
+        </>
+    );
+}
+
+/** Whose layer to read, and Refresh. */
+function LayerControls(props: {
+    agents: LayerAgent[];
+    agentId: string;
+    loading: boolean;
+    embedded: boolean;
+    onAgent: (id: string) => void;
+    onRefresh: () => void;
+}): JSX.Element {
+    return (
+        <>
+            <Show when={props.agents.length > 0}>
+                <Select
+                    density="compact"
+                    ariaLabel={t("memory.history.agent")}
+                    value={props.agentId}
+                    options={props.agents.map((a) => ({ value: a.id, label: a.name }))}
+                    onChange={props.onAgent}
+                />
+            </Show>
+            <Button density="compact" busy={props.loading} disabled={!props.agentId} title={t("memory.history.refreshTip")} onClick={props.onRefresh}>
+                {t("memory.history.refresh")}
+            </Button>
+            <Show when={props.embedded}>
+                <span class="history-compact-note">{t("memory.history.summary")}</span>
             </Show>
         </>
     );
@@ -214,7 +292,7 @@ function createHistoryLayerState() {
     const mine = createMemo(() =>
         agents()
             .filter((a) => a.is_seeded === 0)
-            .map((a) => ({ id: a.id, name: a.name || a.slug || a.id }))
+            .map((a) => ({ id: a.id, name: a.name || a.slug || a.id, provider: a.provider }))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
     );
     const [agentId, setAgentId] = createSignal("");
@@ -277,6 +355,12 @@ function createHistoryLayerState() {
         const a = answer();
         return a ? entriesOf(a, topic()) : [];
     });
+    // Whose layer is on screen: the answer's agent, not the picker's, which can be ahead of it while a read runs or after one failed.
+    const shownAgent = createMemo((): LayerAgent => {
+        const { id, name } = answer()?.agent ?? { id: "", name: "" };
+        const known = mine().find((a) => a.id === id);
+        return { id, name: known?.name ?? name, provider: known?.provider };
+    });
     return {
         mine,
         agentId,
@@ -297,10 +381,11 @@ function createHistoryLayerState() {
         turnOnLessons,
         undoPass,
         shown,
+        shownAgent,
     };
 }
 
-export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Element {
+export function HistoryLayerManager(props: { embedded?: boolean; paneBlockId?: string } = {}): JSX.Element {
     const {
         mine,
         agentId,
@@ -321,26 +406,11 @@ export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Ele
         turnOnLessons,
         undoPass,
         shown,
+        shownAgent,
     } = createHistoryLayerState();
 
     const controls = (embedded: boolean) => (
-        <>
-            <Show when={mine().length > 0}>
-                <Select
-                    density="compact"
-                    ariaLabel={t("memory.history.agent")}
-                    value={agentId()}
-                    options={mine().map((a) => ({ value: a.id, label: a.name }))}
-                    onChange={setAgentId}
-                />
-            </Show>
-            <Button density="compact" busy={loading()} disabled={!agentId()} title={t("memory.history.refreshTip")} onClick={() => load(agentId())}>
-                {t("memory.history.refresh")}
-            </Button>
-            <Show when={embedded}>
-                <span class="history-compact-note">{t("memory.history.summary")}</span>
-            </Show>
-        </>
+        <LayerControls agents={mine()} agentId={agentId()} loading={loading()} embedded={embedded} onAgent={setAgentId} onRefresh={() => load(agentId())} />
     );
     const content = (embedded: boolean) => (
         <>
@@ -374,6 +444,8 @@ export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Ele
                         shown={shown()}
                         topic={topic()}
                         quiet={!loading() && !error()}
+                        blockId={props.paneBlockId ?? ""}
+                        agent={shownAgent()}
                         onTopic={setTopic}
                         onUndo={undoPass}
                     />

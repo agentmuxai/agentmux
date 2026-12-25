@@ -621,7 +621,7 @@ pub(crate) async fn ask_user(
     body["timeout_ms"] = serde_json::json!(DIALOG_TIMEOUT_MS);
     let url = format!("http://127.0.0.1:{}/agentmux/approval/ask", host.port);
     let resp = state
-        .http_client
+        .local_http_client
         .post(&url)
         .header("Authorization", format!("Bearer {}", host.token))
         .timeout(std::time::Duration::from_millis(DIALOG_TIMEOUT_MS + 15_000))

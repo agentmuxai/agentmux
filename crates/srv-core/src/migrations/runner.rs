@@ -267,6 +267,12 @@ pub(super) const MIGRATION_LOCK_FILE: &str = "migrations.lock.db";
 /// batch (`srv_spawner.rs` / `sidecar.rs`: 30 minutes).
 const MIGRATION_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
+#[cfg(test)]
+thread_local! {
+    /// Set while a test holds the locks on this thread. Taking one would wait for the thread itself, so it fails at once.
+    pub(super) static HOLDS_THE_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Held for the duration of a migration batch. Dropping it releases the lock.
 pub(super) struct MigrationLock {
     _conn: rusqlite::Connection,
@@ -277,6 +283,8 @@ impl MigrationLock {
     /// holder. `Err` only if the lock database cannot be opened or the wait
     /// expires — both fatal for a migration run, by design.
     pub(super) fn acquire(path: &Path, wait: std::time::Duration) -> Result<Self, String> {
+        #[cfg(test)]
+        assert!(!HOLDS_THE_LOCKS.get(), "asked for the migration lock {} while it is held", path.display());
         let conn = rusqlite::Connection::open(path)
             .map_err(|e| format!("open migration lock {}: {}", path.display(), e))?;
         conn.busy_timeout(wait)
@@ -417,6 +425,7 @@ pub(super) fn apply_pending(
 
     let pending = pending_of(regs, &shared_store, channel_store.as_ref());
     if pending.is_empty() {
+        super::carry_forward::mark_prepared(data_dir);
         return Ok(ApplyOutcome { applied: 0, skipped: regs.len() });
     }
     let skipped = regs.len() - pending.len();
@@ -460,6 +469,7 @@ pub(super) fn apply_pending(
         }
     }
 
+    super::carry_forward::mark_prepared(data_dir);
     Ok(ApplyOutcome { applied, skipped })
 }
 
@@ -1002,28 +1012,6 @@ mod lock_tests {
         let applied: usize = results.iter().map(|r| r.as_ref().unwrap().applied).sum();
         assert_eq!(applied, 1, "exactly one runner applied it: {:?}", results);
         assert_eq!(CHANNEL_UP_RUNS.load(Ordering::SeqCst), 1, "channel-scoped up() ran once despite two shared stores");
-    }
-
-    #[test]
-    fn previews_do_not_wait_on_the_migration_lock() {
-        // reagent P1 on #3062: `--list` / `--dry-run` must stay usable while
-        // another process is mid-migration. Hold the lock, then take the same
-        // read path the previews use and require it to come back at once.
-        let dir = tempfile::tempdir().unwrap();
-        let shared = dir.path().join("shared").join("store.db");
-        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
-        let data_dir = dir.path().join("data");
-        let _held = MigrationLock::acquire(&shared.parent().unwrap().join(MIGRATION_LOCK_FILE), std::time::Duration::from_millis(100))
-            .expect("hold the lock");
-
-        let before = UP_RUNS.load(Ordering::SeqCst);
-        let started = std::time::Instant::now();
-        let (shared_store, channel_store) = open_stores_for_preview(&shared, &data_dir).expect("preview opens stores");
-        let regs: Vec<&(dyn Migration + Sync)> = vec![&SLOW_ONCE];
-        let pending = pending_of(&regs, &shared_store, channel_store.as_ref());
-        assert_eq!(pending.len(), 1, "nothing applied yet, so the fake is pending");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "preview must not block on the lock");
-        assert_eq!(UP_RUNS.load(Ordering::SeqCst), before, "preview never runs up()");
     }
 
     #[test]

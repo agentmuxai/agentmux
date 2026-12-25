@@ -38,6 +38,7 @@ import { splitAttachedImages } from "./attachments/attached-images";
 import { parseCliTurn } from "../../agent-model/cli-wrappers";
 import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
+import { agentRouteName } from "./agent-slug";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { t } from "@/app/i18n/i18n";
@@ -79,8 +80,8 @@ const BROADCAST_HEADER_RE = /^\[BROADCAST:([^\]\n]+)\]\r?\n([\s\S]*)$/;
 
 /**
  * Splits a broadcast header off a user message. Only the exact shape srv writes
- * counts (`FROM=user VIA=swarm`); anything else falls through to plain text, so a
- * malformed or lookalike header is shown as written rather than dressed up.
+ * counts (`FROM=user VIA=swarm`, or `VIA=fleet`, the pane's coming name); anything else falls through
+ * to plain text, so a malformed or lookalike header is shown as written rather than dressed up.
  */
 function parseBroadcastHeader(
     message: string,
@@ -88,7 +89,7 @@ function parseBroadcastHeader(
     const match = BROADCAST_HEADER_RE.exec(message.trim());
     if (!match) return null;
     const fields = parseJektTagFields(match[1]);
-    if (fields.FROM !== "user" || fields.VIA !== "swarm") return null;
+    if (fields.FROM !== "user" || (fields.VIA !== "swarm" && fields.VIA !== "fleet")) return null;
     const recipients = Number.parseInt(fields.RECIPIENTS ?? "", 10);
     return {
         body: match[2],
@@ -99,11 +100,11 @@ function parseBroadcastHeader(
 
 /**
  * The mark srv puts in front of what the person typed, for the model: `[USER:FROM=user TS=<secs>]` on its own line
- * (or `[USER:FROM=user VIA=chat TS=<secs>]` for their message from a Chat pane)
+ * (or `[USER:FROM=user VIA=chat CHAT=<conversation> TS=<secs>]` for their message from a Chat pane; older records have no `CHAT=`)
  * (`user_turn_message`, `crates/srv-core/src/backend/reactive/sanitize.rs`). The record stores the words without it;
  * this drops it from a record that kept it, so the pane shows what was typed. Only the exact shape counts.
  */
-const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat )?TS=\d+\]\r?\n/;
+const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat (?:CHAT=[^\s=[\]]+ )?)?TS=\d+\]\r?\n/;
 
 function stripUserMark(message: string): string {
     return message.replace(USER_MARK_RE, "");
@@ -620,6 +621,8 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentTextNode = { ...this.currentTextNode, content: this.currentTextNode.content + event.content };
         }
+        // The open row holds the mark itself, so the copy a later record returns still has it.
+        if (this.fromContainer) (this.currentTextNode as WriterTag).fromContainer = true;
         return { ...this.currentTextNode };
     }
 
@@ -655,6 +658,7 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentThinkingNode = { ...this.currentThinkingNode, content: this.currentThinkingNode.content + event.content };
         }
+        if (this.fromContainer) (this.currentThinkingNode as WriterTag).fromContainer = true;
         return { ...this.currentThinkingNode };
     }
 
@@ -726,6 +730,7 @@ export class ClaudeCodeStreamParser {
                         type: "ask_user_question",
                         tool_use_id: event.id,
                         questions: questions as import("../../agent-model/types").AskUserQuestionItem[],
+                        ...(this.isReplay ? {} : { live: true }),
                     },
                 };
             }
@@ -1109,11 +1114,10 @@ export class ClaudeCodeStreamParser {
         // the declared recipient, outgoing when it's the declared sender
         // (spec §3.2's outgoing echo, emitted by srv's `server/jekt_echo.rs`).
         // Falls back to incoming.
-        const lowerAgentId = this.currentAgentId?.toLowerCase();
-        const direction: "incoming" | "outgoing" =
-            lowerAgentId && fields.FROM.toLowerCase() === lowerAgentId && fields.TO.toLowerCase() !== lowerAgentId
-                ? "outgoing"
-                : "incoming";
+        // By route name: the marker carries it, and the pane's agent may be shown under another form ("Loap #3" is "Loap-3").
+        const route = (name: string): string => agentRouteName(name).toLowerCase();
+        const own = this.currentAgentId ? route(this.currentAgentId) : undefined;
+        const direction: "incoming" | "outgoing" = own && route(fields.FROM) === own && route(fields.TO) !== own ? "outgoing" : "incoming";
 
         // Files sent with it: srv puts its `<attached_files>` list last in the
         // body and says so with FILES= (a sender's own text can't write one).

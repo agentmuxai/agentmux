@@ -38,6 +38,10 @@ pub struct AttachObserveReq {
     /// Every window of AgentMux's own, not only the one that holds `block_id`.
     #[serde(default)]
     pub all: bool,
+    /// Read only this window (the label `attach_profile` answered at its start), not whichever window holds `block_id` now: a profile
+    /// is watched in the window it runs in, even when the pane has moved to another since.
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 /// The expression that asks the page for a snapshot of the named groups (all of them when none is named).
@@ -53,7 +57,19 @@ fn call_expr(groups: &[String]) -> String {
 
 /// `POST /agentmux/browser/attach_observe`
 pub async fn attach_observe(State(state): State<Arc<AppState>>, Json(req): Json<AttachObserveReq>) -> Reply {
-    reply(observe_windows(&state, &req.block_id, &call_expr(&req.groups), req.all).await)
+    reply(observe_windows(&state, &req.block_id, &call_expr(&req.groups), req.all, req.window.as_deref()).await)
+}
+
+/// The window a profile was started in, if it is still one of AgentMux's own (an app window or floater, never an approval window).
+pub(super) fn pinned_window(state: &Arc<AppState>, label: &str) -> Result<String, String> {
+    check_pinned(label, state.is_approval_window(label), state.top_level_labels().iter().any(|l| l == label))
+}
+
+fn check_pinned(label: &str, is_approval: bool, is_top_level: bool) -> Result<String, String> {
+    if is_approval || !is_top_level {
+        return Err("the window the profile ran in is gone".to_string());
+    }
+    Ok(label.to_string())
 }
 
 /// The windows to read: the one that holds the caller's pane first, then (when `all`) the other windows of AgentMux's own.
@@ -71,8 +87,11 @@ pub(super) async fn windows_to_read(state: &Arc<AppState>, block_id: &str, all: 
 }
 
 /// `{ windows: [{ window, own_pane_here, snapshot | error }] }`: a window is named by its place in the list, never by its label.
-async fn observe_windows(state: &Arc<AppState>, block_id: &str, expr: &str, all: bool) -> Result<Value, String> {
-    let labels = windows_to_read(state, block_id, all).await?;
+async fn observe_windows(state: &Arc<AppState>, block_id: &str, expr: &str, all: bool, pinned: Option<&str>) -> Result<Value, String> {
+    let labels = match pinned {
+        Some(window) => vec![pinned_window(state, window)?],
+        None => windows_to_read(state, block_id, all).await?,
+    };
     // All the windows are read at once, each within its own wait, so the whole observe takes about one wait however many windows
     // hang: it answers inside the client's own request deadline.
     let mut reads = tokio::task::JoinSet::new();
@@ -115,6 +134,21 @@ mod tests {
     #[test]
     fn no_group_named_asks_for_the_page_default() {
         assert!(call_expr(&[]).contains("a.snapshot([])"));
+    }
+
+    #[test]
+    fn a_pinned_window_is_read_only_while_it_is_one_of_ours() {
+        assert_eq!(check_pinned("main", false, true), Ok("main".to_string()));
+        assert!(check_pinned("main", false, false).is_err(), "the window closed");
+        assert!(check_pinned("approval-1", true, true).is_err(), "an approval window is never read");
+    }
+
+    #[test]
+    fn the_request_names_a_window_only_when_asked() {
+        let plain: AttachObserveReq = serde_json::from_value(json!({ "block_id": "b", "groups": ["frames"] })).unwrap();
+        assert_eq!(plain.window, None);
+        let pinned: AttachObserveReq = serde_json::from_value(json!({ "block_id": "b", "window": "main-2" })).unwrap();
+        assert_eq!(pinned.window.as_deref(), Some("main-2"));
     }
 
     #[test]

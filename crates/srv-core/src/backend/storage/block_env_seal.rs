@@ -31,10 +31,10 @@ use crate::backend::vault::seal::{self, Parts};
 /// The start of a sealed value.
 pub(crate) const PREFIX: &str = "agentmux-sealed-block-env:1:";
 /// The meta key holding the pane's environment.
-const ENV_KEY: &str = "cmd:env";
+pub(super) const ENV_KEY: &str = "cmd:env";
 
 /// Whether `value` is a sealed environment value.
-fn is_sealed(value: &str) -> bool {
+pub(super) fn is_sealed(value: &str) -> bool {
     value.starts_with(PREFIX)
 }
 

@@ -20,6 +20,7 @@ import { placedProps, withKanbanPlace } from "./kanban-place";
 import { createKanbanSection, type SectionProps } from "./kanban-section-state";
 import { KanbanBoardsPanel } from "./kanban-boards-panel";
 import { KanbanNewTask } from "./kanban-new-task";
+import { KanbanPendingDeletes } from "./kanban-pending-delete";
 import { KanbanUnmatchedPrsPanel } from "./kanban-unmatched-prs";
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -35,7 +36,7 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
             <div class="warden-manager-body kanban">
                 <KanbanToolbar s={s} />
 
-                <Show when={s.model.error()}>
+                <Show when={s.model.error() ?? s.model.loadError()}>
                     {(e) => (
                         <div class="warden-manager-error kanban-error" role="alert">
                             {e()}
@@ -43,6 +44,8 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                         </div>
                     )}
                 </Show>
+
+                <KanbanPendingDeletes s={s} />
 
                 <Show when={s.managing() === "prs"}>
                     <KanbanUnmatchedPrsPanel s={s} />

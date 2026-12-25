@@ -14,6 +14,7 @@ use crate::backend::wconfig;
 mod agent_move_here_tests;
 mod container_listener_tests;
 mod listener_itest;
+mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
@@ -177,6 +178,7 @@ pub(crate) fn test_state() -> AppState {
         config_watcher,
         messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
         http_client: reqwest::Client::new(),
+        local_http_client: crate::http_client::local_client_with(|b| b),
         host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: Some("test-host-reg-secret".to_string()),
         local_web_url: String::new(),
@@ -5225,20 +5227,19 @@ async fn a_running_ptyshell_on_another_connection_is_refused_and_left_running() 
 }
 
 /// pane.open over HTTP (the agents' path) on an SSH host: refused without
-/// the agent's signed identity, whether the host is the `connection` field or
-/// sits in a caller's `meta`; this computer and WSL open as before.
+/// the agent's signed identity when the host is the `connection` field, and
+/// refused outright in a caller's `meta`; this computer and WSL open as before.
 #[tokio::test]
 async fn http_pane_open_on_an_ssh_host_needs_the_agents_identity() {
     let state = test_state();
     let app = build_router(state.clone());
-    for body in [
-        serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" }),
-        serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } }),
-    ] {
-        let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
-        assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
-    }
+    let body = serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
+    assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
+    let body = serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json:?}");
     let (status, json) = post_json(
         &app,
         "/api/v1/pane/open",
@@ -6260,6 +6261,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             "memory_history",
             Method::GET,
             q("/api/v1/agent/memory/history", "&filename=..%2Fm4a2"),
+            json!(null),
+        ),
+        (
+            "memory_history_search",
+            Method::GET,
+            q("/api/v1/agent/memory/history/search", "&query=m4a2"),
             json!(null),
         ),
         (

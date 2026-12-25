@@ -45,6 +45,15 @@ pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
     }
 }
 
+/// When the person's typing is what stands in the way, the time it no longer does; `None` when something else does, or
+/// nothing.
+pub fn typing_ends_ms(facts: &SendFacts, now_ms: u64) -> Option<u64> {
+    if facts.waiting_on_person || facts.queued > 0 {
+        return None;
+    }
+    facts.person_active_ms.map(|at| at.saturating_add(TYPING_QUIET_MS)).filter(|end| *end > now_ms)
+}
+
 /// [`SendFacts`] for the agent in `block`, as the app reads them now.
 pub fn facts_of(mstore: &Store, block: &Block, now_ms: u64) -> SendFacts {
     let controller = blockcontroller::get_controller(&block.oid);
@@ -94,6 +103,10 @@ pub fn set_turn_starter(starter: TurnStarter) {
     let _ = STARTER.set(starter);
 }
 
+/// What the server layer answers when it drops a continuation just before dispatching it, because the Supervisor no longer
+/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, while the turn was being prepared.
+pub const NO_LONGER_WANTED: &str = "the Supervisor no longer wants this continuation sent";
+
 /// Start a turn of `text` in `block_id`, as the Supervisor's own input.
 pub async fn start_turn(block_id: &str, text: &str) -> Result<(), String> {
     match STARTER.get() {
@@ -121,6 +134,15 @@ mod tests {
         assert!(blocker(&typed(TYPING_QUIET_MS - 1), NOW).is_some());
         assert_eq!(blocker(&typed(TYPING_QUIET_MS), NOW), None, "two minutes have passed");
         assert!(blocker(&SendFacts { person_active_ms: Some(NOW + 5), ..idle }, NOW).is_some(), "a clock a little ahead is still recent");
+    }
+
+    #[test]
+    fn typing_alone_says_when_it_stops_standing_in_the_way() {
+        let typed = SendFacts { person_active_ms: Some(NOW - 30_000), ..Default::default() };
+        assert_eq!(typing_ends_ms(&typed, NOW), Some(NOW - 30_000 + TYPING_QUIET_MS));
+        assert_eq!(typing_ends_ms(&SendFacts { queued: 1, ..typed }, NOW), None);
+        assert_eq!(typing_ends_ms(&SendFacts { waiting_on_person: true, ..typed }, NOW), None);
+        assert_eq!(typing_ends_ms(&typed, NOW + TYPING_QUIET_MS), None, "passed");
     }
 
     #[test]

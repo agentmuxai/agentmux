@@ -60,7 +60,7 @@ const tiles = [...document.querySelectorAll('.agent-recent-sessions-row')].map((
   return {
     name: li.querySelector('.agent-recent-sessions-name')?.textContent,
     seat: seatEl ? { ...box(seatEl), scrollWidth: seatEl.scrollWidth, clientWidth: seatEl.clientWidth, display: getComputedStyle(seatEl).display, overflowX: getComputedStyle(seatEl).overflowX, textOverflow: getComputedStyle(seatEl).textOverflow } : null,
-    li: liBox, entry: box(entry), toggle: toggleBox, stamps: stampsBox,
+    li: liBox, entry: box(entry), line: box(li.querySelector('.agent-recent-sessions-line1')), toggle: toggleBox, stamps: stampsBox,
     liBorderTop: parseFloat(getComputedStyle(li).borderTopWidth),
     hitCentre: hitAt(...centre(liBox)),
     hitStamps: stampsBox ? hitAt(...centre(stampsBox)) : null,
@@ -83,6 +83,7 @@ interface Tile {
     seat: (Box & { scrollWidth: number; clientWidth: number; display: string; overflowX: string; textOverflow: string }) | null;
     li: Box;
     entry: Box;
+    line: Box;
     toggle: Box;
     stamps: Box | null;
     liBorderTop: number;
@@ -198,7 +199,9 @@ describe.skipIf(!BROWSER)("My Agents tile layout (real browser)", () => {
         const t = tiles.find((x) => x.name === "Long seat")!;
         expect(t.seat, "the seat badge is drawn").not.toBeNull();
         expect(t.seat!.right).toBeLessThanOrEqual(t.li.right);
-        expect(t.seat!.right, "the badge never passes the entry").toBeLessThanOrEqual(t.entry.right);
+        // The name's line, not the name's button: a runtime badge can share that line with the button, and the seat then
+        // takes the next one at the line's full width.
+        expect(t.seat!.right, "the badge never passes its line").toBeLessThanOrEqual(t.line.right);
         // The seat is too long for the tile, and its text is clipped to the badge with an ellipsis instead of running on
         // past the outline. A flex box does not clip its own text, so the badge has to be a block that does.
         expect(t.seat!.scrollWidth).toBeGreaterThan(t.seat!.clientWidth);

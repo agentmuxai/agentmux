@@ -12,18 +12,24 @@ import { takeFloatRequest } from "@/app/store/float-modifier";
 import { getApi, openLink } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
 import type { MediaOwner } from "./local-media";
+import { sayFailed } from "./link-failed";
 import { classifyHref } from "./link-target";
 
 /** Open what `href` points at inside AgentMux. False for a link that isn't one of those. */
 function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean {
     const target = classifyHref(href);
-    const failed = (err: unknown) => console.warn("[link] couldn't open", href, err);
+    const failed = (err: unknown) => sayFailed(href, err);
     switch (target.kind) {
         case "file":
             void import("./link-destinations").then((d) => d.openPathLink(target.path, { floating, owner })).catch(failed);
             return true;
         case "task":
-            void import("./link-destinations").then((d) => d.openTaskLink(target.num, { floating })).catch(failed);
+            void import("./link-destinations")
+                .then((d) => d.openTaskLink(target.num, { floating, ...(target.board ? { board: target.board } : {}) }))
+                .then((refused) => {
+                    if (refused) failed(refused);
+                })
+                .catch(failed);
             return true;
         case "agent":
             // The agent's pane: shown if open, else opened (the palette's and the Swarm's way).

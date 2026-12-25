@@ -33,6 +33,7 @@ import { keyLabel } from "@/app/keybindings";
 import { OpenFromRemoteModal } from "./open-from-remote-modal";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { EditorDiskConflictPanel } from "./editor-disk-conflict-panel";
+import { EditorUnsavedPanel } from "./editor-unsaved-panel";
 import { gatedPlaceOf } from "./editor-protected-gate";
 import { EditorErrorPanel, EditorLspBanner, EditorProtectedNotice, EditorLspStatusChip, EditorMarkdownPreview, EditorModeToolbar } from "./EditorPanels";
 import { lspStatusChipText } from "./editor-lsp-status";
@@ -311,7 +312,8 @@ function EditorMainColumn(props: {
                     <EditorLspBanner state={lspState} onDismiss={banner.dismissBanner} onCopy={copyToClipboard} />
                 </Show>
 
-                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined)}>
+                <EditorUnsavedPanel question={model.unsavedQuestion} />
+                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined) || model.diskConflicts.isGone(model.activeIdAtom() ?? undefined)}>
                     <EditorDiskConflictPanel model={model} />
                 </Show>
 

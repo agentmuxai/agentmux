@@ -24,7 +24,8 @@
  * means for each and must match the server's own hash of the same row.
  */
 
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import { createMemo, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 
 type MemoryConflictReason = "changed" | "refused";
 
@@ -54,6 +55,10 @@ function isConflictError(e: unknown): boolean {
     const msg = e instanceof Error ? e.message : String(e ?? "");
     return msg.includes("conflict:");
 }
+
+/** The editors on screen. A dirty draft lives only in the page, so the idle reload waits for it. */
+const live = new Set<{ dirtyAtom: Accessor<boolean> }>();
+registerRecycleBlocker(() => ([...live].some((m) => m.dirtyAtom()) ? "a memory entry has unsaved changes" : null));
 
 export class MemoryDraftModel<T> {
     private readonly opts: MemoryDraftOptions<T>;
@@ -102,6 +107,8 @@ export class MemoryDraftModel<T> {
             if (base === null) return true;
             return !this.opts.equals(draft, base);
         });
+        live.add(this);
+        if (getOwner()) onCleanup(() => live.delete(this));
     }
 
     /** Open the editor on `current`, which becomes the base. */

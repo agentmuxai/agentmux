@@ -22,6 +22,7 @@ import {
 import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
+import { SentFiles } from "./sent-files";
 
 const s = () => settingsAtom() ?? ({} as any);
 
@@ -86,7 +87,7 @@ function LimitInput(props: { settingKey: "agent:container_memory" | "agent:conta
 }
 
 /** Conversation history: where it is kept and for how long is the Audit pane's Storage section, and
- *  bringing another tool's history in is the Move in pane; these rows open them. */
+ *  bringing another tool's history in is the Move in pane; two rows open them. Between them, the files sent to agents. */
 export function HistoryGroup(): JSX.Element {
     return (
         <>
@@ -97,6 +98,7 @@ export function HistoryGroup(): JSX.Element {
                 description={ADVANCED_SETTINGS.historyStorage.description}
                 control={<Button onClick={openHistoryStorage}>{t("settings.advanced.historyStorage.open")}</Button>}
             />
+            <SentFiles />
             <SettingRow
                 id={ADVANCED_SETTINGS.moveIn.id}
                 label={ADVANCED_SETTINGS.moveIn.label}
@@ -186,7 +188,13 @@ function AgyVertexSpendSettings(): JSX.Element {
         const value = s()[AGY_VERTEX_SERVICE_ACCOUNT];
         return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
     };
-    const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
+    // The projects confirmed for billing; an earlier build stored the one name alone.
+    const confirmedProjects = (): string[] => {
+        const value = s()[AGY_VERTEX_CONFIRMED_PROJECT];
+        const all = Array.isArray(value) ? value : [value];
+        return s()[AGY_VERTEX_CONFIRMED] === true ? all.filter((p): p is string => typeof p === "string" && p !== "") : [];
+    };
+    const confirmed = () => confirmedProjects().includes(project() ?? "");
     return (
         <>
             <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
@@ -216,10 +224,13 @@ function AgyVertexSpendSettings(): JSX.Element {
                             onChange={(value) => {
                                 // The cap and the lost acknowledgement are one write: the new cap cannot take effect
                                 // while the old owner_confirmed=true still stands before reconfirmation.
-                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false });
+                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false, [AGY_VERTEX_CONFIRMED_PROJECT]: [] });
                             }}
                         />
                         <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
+                        <Show when={project() && !confirmed()}>
+                            <div role="status">{t("settings.advanced.agyVertexSpend.notConfirmed")}</div>
+                        </Show>
                         <Show
                             when={confirmed()}
                             fallback={
@@ -228,8 +239,10 @@ function AgyVertexSpendSettings(): JSX.Element {
                                     onClick={() => {
                                         const connectedProject = project();
                                         if (!connectedProject) return;
-                                        set(AGY_VERTEX_CONFIRMED, true);
-                                        set(AGY_VERTEX_CONFIRMED_PROJECT, connectedProject);
+                                        // One write: confirmed=true on its own would confirm whatever name is stored
+                                        // from before a cap change.
+                                        const all = [...confirmedProjects(), connectedProject];
+                                        setMany({ [AGY_VERTEX_CONFIRMED]: true, [AGY_VERTEX_CONFIRMED_PROJECT]: all });
                                     }}
                                 >
                                     {t("settings.advanced.agyVertexSpend.confirm")}

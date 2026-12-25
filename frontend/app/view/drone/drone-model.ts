@@ -13,6 +13,7 @@
 // What stays as view-model state (pure UI editing, no event-folded):
 //   - draft graph, selection, running button-flag, runs list, errors
 
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -30,6 +31,7 @@ import {
 import { t } from "@/app/i18n/i18n";
 import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { onMuxEvent } from "@/app/store/mps";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
@@ -105,6 +107,18 @@ const BLANK_DRONE = (): DroneDefinition => ({
     updated_at: 0,
 });
 
+/** What the model asks of an open trigger editor. */
+export interface OpenTriggerForm {
+    /** Whether something was typed that is not in the draft. */
+    edited(): boolean;
+    /** Put it in the draft; false when the form shows errors instead. */
+    commit(): boolean;
+}
+
+/** A pane's draft lives only in the page, so the idle reload waits for one with unsaved edits. */
+const live = new Set<{ hasUnsavedEdits(): boolean }>();
+registerRecycleBlocker(() => ([...live].some((m) => m.hasUnsavedEdits()) ? "a drone has unsaved changes" : null));
+
 export class DroneViewModel {
     viewType = "drone";
     blockId: string;
@@ -148,8 +162,10 @@ export class DroneViewModel {
     private _screen = createSignal<"cards" | "canvas">("cards");
     screenAtom: Accessor<"cards" | "canvas"> = this._screen[0];
     showCards = (): void => {
-        this._screen[1]("cards");
-        void this.refreshCards();
+        this.leaveDraft(() => {
+            this._screen[1]("cards");
+            void this.refreshCards();
+        });
     };
     showCanvas = (): void => {
         this._screen[1]("canvas");
@@ -186,6 +202,7 @@ export class DroneViewModel {
      *  and edges are diffed in place rather than torn down + rebuilt. */
     private setDraft(next: DroneDefinition): void {
         this._draftGeneration[1]((n) => n + 1);
+        this.kept = droneContent(next);
         this.setDraftStore(reconcile(next));
     }
 
@@ -469,9 +486,17 @@ export class DroneViewModel {
     errorAtom: Accessor<string | null> = this._error[0];
     setError = this._error[1];
 
-    // The drone on the canvas as it was when loaded or last saved here: what the person's own edits are measured against, and the
-    // revision srv gave it. An agent saves through the Drone tool, so the stored drone can move while it is open.
-    private base: { content: string; revision: string } | null = null;
+    // The drone on the canvas as it was when loaded or last saved here: what the person's own edits are measured against.
+    // It is the content alone, from the same read that supplied it, so a save landing between two reads cannot pair old
+    // content with a newer revision. An agent saves through the Drone tool, so the stored drone can move while it is open.
+    private base: { content: string } | null = null;
+    // The draft as it was last loaded, started or saved here: what "unsaved edits" is measured against. Unlike `base` a new
+    // drone has one too.
+    private kept = droneContent(BLANK_DRONE());
+    private pendingLeave: ((leave: boolean) => void) | null = null;
+    private _leaving = createSignal(false);
+    /** True while the pane asks what to do with unsaved edits before it leaves the draft. */
+    leavingAtom: Accessor<boolean> = this._leaving[0];
     private saving = false;
     private _changed = createSignal<DroneChangedNotice | null>(null);
     /** Set when the open drone was saved by someone else: reloaded for a clean pane, a choice for one with unsaved edits. */
@@ -484,6 +509,7 @@ export class DroneViewModel {
     // `drones:changed`: a drone was saved, deleted or defined elsewhere (another window, an agent),
     // so the list this pane shows is read again.
     private dronesChangedUnsub: (() => void) | null = null;
+    private reconnectUnsub: (() => void) | null = null;
 
     // Idempotency flag — block-cleanup paths can call dispose() more
     // than once on the same view model. A second call would re-fire
@@ -495,6 +521,7 @@ export class DroneViewModel {
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
     // (drone.tsx); its own block's meta comes from the host context.
     constructor(ctx: PaneTabHostContext) {
+        live.add(this);
         this.blockId = ctx.blockId;
         this.meta = ctx.meta;
         this.setMeta = (patch) => {
@@ -550,11 +577,14 @@ export class DroneViewModel {
 
         void this.refreshList();
         void this.refreshCards();
-        this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, () => {
+        const catchUp = () => {
             void this.refreshList();
             void this.refreshCards();
             void this.checkOpenDrone();
-        });
+        };
+        this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, catchUp);
+        // An event sent while the connection was down is not sent again.
+        this.reconnectUnsub = onReconnectRefresh(catchUp);
     }
 
     /** Read again who made each drone, whether it is on and how its last run went. A failure leaves the cards as they were. */
@@ -578,14 +608,66 @@ export class DroneViewModel {
     }
 
     /** Remember what the open drone is now, as srv has it, so a later change by someone else can be told from the person's own edits. */
-    private async markBase(stored: DroneDefinition): Promise<void> {
-        this.base = null;
-        try {
-            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id: stored.id });
-            if (this.draftAtom().id === stored.id) this.base = { content: droneContent(stored), revision: st.revision };
-        } catch {
-            // Without it a change by someone else is not noticed; saving still works.
+    private markBase(stored: DroneDefinition): void {
+        // Content and its base come from this one definition read; srv's revision is not read separately for the base.
+        this.base = this.draftAtom().id === stored.id ? { content: droneContent(stored) } : null;
+    }
+
+    /** The open trigger form, whose typing is not in the draft until it is committed. */
+    private openForm: OpenTriggerForm | null = null;
+
+    /** The open trigger form says what it holds; the answer undoes it when the form closes. */
+    watchTriggerForm(form: OpenTriggerForm): () => void {
+        this.openForm = form;
+        return () => {
+            if (this.openForm === form) this.openForm = null;
+        };
+    }
+
+    private unsaved(): boolean {
+        return droneContent(this.draftAtom()) !== this.kept || !!this.openForm?.edited();
+    }
+
+    /** Would a reload of the page lose something typed here? */
+    hasUnsavedEdits(): boolean {
+        return this.unsaved();
+    }
+
+    /** Puts back what "Discard changes" let go of, for a drone that then could not be opened in the draft's place. */
+    private undoDiscard: (() => void) | null = null;
+
+    /** True at once when the draft holds nothing unsaved; else what the person answers to the panel that asks. */
+    private mayLeave(): true | Promise<boolean> {
+        if (!this.unsaved()) return true;
+        this.pendingLeave?.(false);
+        this.selectSection("drones");
+        this.showCanvas();
+        this._leaving[1](true);
+        return new Promise((resolve) => (this.pendingLeave = resolve));
+    }
+
+    private leaveDraft(go: () => void): void {
+        const may = this.mayLeave();
+        if (may === true) go();
+        else void may.then((leave) => leave && go());
+    }
+
+    /** The person's answer: save the edits and go (staying if the save fails), drop them and go, or stay. */
+    async answerLeave(choice: "save" | "discard" | "stay"): Promise<void> {
+        const done = this.pendingLeave;
+        if (!done) return;
+        this.pendingLeave = null;
+        this._leaving[1](false);
+        if (choice === "discard") {
+            const [kept, form] = [this.kept, this.openForm];
+            this.undoDiscard = () => {
+                this.kept = kept;
+                this.openForm = form;
+            };
+            this.kept = droneContent(this.draftAtom());
+            this.openForm = null;
         }
+        done(choice === "save" ? (await this.save()) != null : choice === "discard");
     }
 
     /** The open drone was saved by someone else? A clean pane shows theirs; one with unsaved edits asks. Nothing typed is lost unasked. */
@@ -594,18 +676,20 @@ export class DroneViewModel {
         const base = this.base;
         if (!id || !base || this.saving || this.disposed) return;
         try {
-            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id });
-            if (st.revision === base.revision) return;
             const stored = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             // A save of ours began, or another drone was opened, while this was asked.
             if (!stored || this.saving || this.base !== base || this.draftAtom().id !== id) return;
+            // One definition read: unchanged content means no newer save to report.
+            if (droneContent(stored) === base.content) return;
+            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id });
+            if (this.saving || this.base !== base || this.draftAtom().id !== id) return;
             const by = savedByName(st.saved_by);
-            if (droneContent(this.draftAtom()) === base.content) {
+            if (droneContent(this.draftAtom()) === base.content && !this.openForm?.edited()) {
                 this.setDraft(stored);
-                this.base = { content: droneContent(stored), revision: st.revision };
-                this._changed[1]({ by, reloaded: true, stored, revision: st.revision });
+                this.base = { content: droneContent(stored) };
+                this._changed[1]({ by, reloaded: true, stored });
             } else {
-                this._changed[1]({ by, reloaded: false, stored, revision: st.revision });
+                this._changed[1]({ by, reloaded: false, stored });
             }
         } catch {
             // The drone may be gone, or srv busy: the canvas stays as it is.
@@ -617,7 +701,7 @@ export class DroneViewModel {
         const c = this._changed[0]();
         if (!c) return;
         this.setDraft(c.stored);
-        this.base = { content: droneContent(c.stored), revision: c.revision };
+        this.base = { content: droneContent(c.stored) };
         this._changed[1](null);
     }
 
@@ -625,7 +709,9 @@ export class DroneViewModel {
     keepMine(): void {
         const c = this._changed[0]();
         if (!c) return;
-        this.base = { content: droneContent(c.stored), revision: c.revision };
+        // The next save says it was made over theirs.
+        this.setDraftStore("updated_at", c.stored.updated_at);
+        this.base = { content: droneContent(c.stored) };
         this._changed[1](null);
     }
 
@@ -633,8 +719,17 @@ export class DroneViewModel {
         this._changed[1](null);
     }
 
-    /** Load a drone into the canvas as the draft. */
-    async openDrone(id: string): Promise<void> {
+    /** Load a drone into the canvas as the draft. False when it was not opened. */
+    async openDrone(id: string): Promise<boolean> {
+        // The drone asked for is the one on the canvas with its edits: show it, rather than read over them.
+        if (id === this.draftAtom().id && this.unsaved()) {
+            void this.answerLeave("stay");
+            this.showCanvas();
+            return true;
+        }
+        this.undoDiscard = null;
+        const may = this.mayLeave();
+        if (may !== true && !(await may)) return false;
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
@@ -650,21 +745,33 @@ export class DroneViewModel {
                     this.setDraft(wf);
                 });
                 this._changed[1](null);
-                void this.markBase(wf);
+                this.markBase(wf);
                 this.setSelected(null);
                 this.setViewport(wf.viewport ?? defaultViewport());
                 this.dispatchIfAlive({ type: "Reset" }, "user");
                 this.showCanvas();
                 await this.refreshRuns(id);
                 void this.refreshPayloadSchema(id);
+                return true;
             }
         } catch (e) {
             this.setError(`Failed to open drone: ${(e as Error).message ?? e}`);
         }
+        // The draft stays, so its edits still ask before anything takes its place.
+        (this.undoDiscard as (() => void) | null)?.();
+        return false;
     }
 
-    /** Start a fresh blank drone in the canvas. */
-    newDrone(): void {
+    /** Start a fresh drone in the canvas. What `seed` puts on it is part of the start, not an unsaved edit. */
+    newDrone(seed?: () => void): void {
+        this.leaveDraft(() => {
+            this.startBlankDraft();
+            seed?.();
+            this.kept = droneContent(this.draftAtom());
+        });
+    }
+
+    private startBlankDraft(): void {
         this.showCanvas();
         this.base = null;
         this._changed[1](null);
@@ -688,6 +795,8 @@ export class DroneViewModel {
 
     /** Persist the current draft. Returns the saved id. */
     async save(): Promise<string | null> {
+        // What is typed in the open trigger form is part of the drone being saved. A form with errors shows them instead.
+        if (this.openForm?.edited() && !this.openForm.commit()) return null;
         // In Auto, bake the current derived positions in as the stored ones before saving:
         // derived positions are view state, but a node added in Auto carries a viewport/drop
         // position, and saving position-less nodes at (0,0) beside it would reopen the graph
@@ -705,18 +814,68 @@ export class DroneViewModel {
                 : wf;
         this.saving = true;
         try {
-            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, toSave);
+            const saved = await this.upsertFrom(toSave);
             this.setDraft(saved);
             this._changed[1](null);
-            await this.markBase(saved);
+            this.markBase(saved);
+            // Saved from the bar while a leave was asking: there is nothing left to ask about.
+            void this.answerLeave("stay");
             await this.refreshList();
             return saved.id;
         } catch (e) {
-            this.setError(`Save failed: ${(e as Error).message ?? e}`);
+            const why = String((e as Error).message ?? e);
+            // srv saved nothing: the drone is not the one this draft was read from. Say so and let the person choose.
+            if (why.includes(SAVE_REFUSED_DELETED)) this._changed[1]({ by: "", reloaded: false, deleted: true, stored: wf });
+            else if (why.includes(SAVE_REFUSED_CHANGED)) await this.showTheirs(wf.id);
+            else this.setError(`Save failed: ${why}`);
             return null;
         } finally {
             this.saving = false;
         }
+    }
+
+    /**
+     * Upsert `draft`, which says when it was read (`updated_at`), and srv refuses it over a newer save. When the stored
+     * content is still the base (only the save time moved), it is sent again with the new time; any content change is
+     * refused so the person is asked instead.
+     */
+    private async upsertFrom(draft: DroneDefinition): Promise<DroneDefinition> {
+        try {
+            return await RpcApi.UpsertDroneCommand(TabRpcClient, draft);
+        } catch (e) {
+            const base = this.base;
+            if (!base || !String((e as Error).message ?? e).includes(SAVE_REFUSED_CHANGED)) throw e;
+            const stored = await RpcApi.GetDroneCommand(TabRpcClient, { id: draft.id });
+            if (!stored || droneContent(stored) !== base.content) throw e;
+            return await RpcApi.UpsertDroneCommand(TabRpcClient, { ...draft, updated_at: stored.updated_at });
+        }
+    }
+
+    /** Their newer version of drone `id`, offered beside the unsaved edits. */
+    private async showTheirs(id: string): Promise<void> {
+        try {
+            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id });
+            const stored = await RpcApi.GetDroneCommand(TabRpcClient, { id });
+            if (this.draftAtom().id === id) this._changed[1]({ by: savedByName(st.saved_by), reloaded: false, stored });
+        } catch (e) {
+            this.setError(`Save failed: ${(e as Error).message ?? e}`);
+        }
+    }
+
+    /** The open drone was deleted elsewhere: keep what is on the canvas as a drone of its own. */
+    async saveAsNew(): Promise<void> {
+        this.base = null;
+        this._changed[1](null);
+        this.setDraftStore(
+            produce((d) => {
+                d.id = "";
+                d.created_at = 0;
+                d.updated_at = 0;
+                // Its triggers went with it: each is a new one.
+                for (const trigger of d.triggers ?? []) trigger.id = `${UNSAVED_TRIGGER_PREFIX}${++this._unsavedTriggerSeq}`;
+            })
+        );
+        await this.save();
     }
 
     /** Save (if needed) then run. */
@@ -756,6 +915,7 @@ export class DroneViewModel {
             // (Phase 1.5 PR 3, #830).
             await this.refreshRuns(id);
             if (this.disposed) return;
+            this.seedFromRunningRow(r.run_id);
             // Race recovery: ultra-fast drones can finish + persist
             // their final row before we subscribe (codex P2 on #843).
             // Dispatched as `BackfilledFromRow`, the reducer treats
@@ -856,6 +1016,9 @@ export class DroneViewModel {
                     });
                 }
                 break;
+            case "agent_slot":
+                if (ev.block_id) this.dispatchIfAlive({ type: "BlockAgentSlot", blockId: ev.block_id, waiting: ev.waiting });
+                break;
             case "wait_ended":
                 if (ev.block_id) this.dispatchIfAlive({ type: "BlockWaitEnded", blockId: ev.block_id });
                 break;
@@ -899,6 +1062,20 @@ export class DroneViewModel {
             },
             "system",
         );
+    }
+
+    /** Show on the canvas the steps that started before we subscribed: their events went to no one, the row has them. */
+    private seedFromRunningRow(runId: string): void {
+        const row = this.runsAtom().find((r) => r.id === runId);
+        if (!row || this.terminalRow(runId)) return;
+        const blocks: { blockId: string; status: "running" | "waiting-for-slot" }[] = [];
+        for (const [blockId, step] of Object.entries(row.block_states ?? {})) {
+            // srv marks a step that waits for an agent slot `pending`. A run that is waiting or needs attention may hold
+            // a step at its Wait or Approval under `running`, so those are left to their own events.
+            if (step.status === "pending") blocks.push({ blockId, status: "waiting-for-slot" });
+            else if (step.status === "running" && row.status === "running") blocks.push({ blockId, status: "running" });
+        }
+        if (blocks.length > 0) this.dispatchIfAlive({ type: "SeededFromRow", runId, blocks }, "system");
     }
 
     private terminalRow(runId: string): DroneRun | undefined {
@@ -1145,8 +1322,8 @@ export class DroneViewModel {
      * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
      * only reports its outcome.
      */
-    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
-        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now", confirmTurnOn = false): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id, ...(confirmTurnOn ? { confirm_turn_on: true } : {}) });
         if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
         return result;
     }
@@ -1192,8 +1369,11 @@ export class DroneViewModel {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        live.delete(this);
         this.dronesChangedUnsub?.();
         this.dronesChangedUnsub = null;
+        this.reconnectUnsub?.();
+        this.reconnectUnsub = null;
         if (this.activeRunUnsub) {
             this.activeRunUnsub();
             this.activeRunUnsub = null;
@@ -1244,13 +1424,18 @@ function inOrder(v: unknown): unknown {
 export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
-    // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
-    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    // Triggers are edited like the graph, so a trigger-only edit is a change. Operational state and authorship metadata
+    // are left out, the same trigger fields srv's revision leaves out; a not-yet-saved trigger carries a client-only id
+    // the stored copy cannot match.
     const triggers = (d.triggers ?? []).map((trigger) => ({
         ...trigger,
         id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
         enabled: undefined,
         paused_reason: undefined,
+        owner: undefined,
+        created_by: undefined,
+        created_by_uid: undefined,
+        last_written_by: undefined,
     }));
     return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }
@@ -1260,5 +1445,10 @@ function savedByName(savedBy: string): string {
     return savedBy.startsWith("agent:") ? savedBy.slice("agent:".length) : t("drone.changed.someone");
 }
 
-/** The open drone was saved by someone else: `reloaded` when the pane had no unsaved edits and now shows theirs. */
-type DroneChangedNotice = { by: string; reloaded: boolean; stored: DroneDefinition; revision: string };
+/** The open drone was saved by someone else: `reloaded` when the pane had no unsaved edits and now shows theirs.
+ *  `deleted` when it is gone, found on saving. */
+type DroneChangedNotice = { by: string; reloaded: boolean; deleted?: boolean; stored: DroneDefinition };
+
+/** What srv's `upsertdrone` says when it saves nothing (`drone_handlers::upsert_drone_from_client`). */
+const SAVE_REFUSED_CHANGED = "drone-changed:";
+const SAVE_REFUSED_DELETED = "drone-deleted:";

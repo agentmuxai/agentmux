@@ -32,6 +32,13 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const reconnect: Array<() => void> = [];
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (f: () => void) => {
+        reconnect.push(f);
+        return () => {};
+    },
+}));
 
 import { primeAccountCache, loadAccounts, subscribeAccountChanges } from "./identity-model";
 
@@ -77,6 +84,15 @@ describe("account cache live sync (identityaccounts:changed)", () => {
         await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0));
         expect(loadAccounts().some((a) => a.name === "new-account")).toBe(true);
         unsub();
+    });
+
+    it("refreshes the cache again after a reconnect, once however often it is primed", async () => {
+        primeAccountCache();
+        primeAccountCache();
+        expect(reconnect).toHaveLength(1);
+        listAccountsMock.mockClear();
+        reconnect[0]();
+        await vi.waitFor(() => expect(listAccountsMock).toHaveBeenCalledTimes(1));
     });
 
     it("a superseded refresh does not overwrite a newer one (latest-call-wins, codex P2 on #2474)", async () => {

@@ -78,7 +78,7 @@ function expectWords(expect: CloudExpect | null | undefined): string {
     return t("jobs.approval.expectCron", { cron: describeCron(expect.cron, expect.tz), grace: expect.graceMinutes });
 }
 
-function triggerWords(trigger: Record<string, unknown> | null | undefined): string {
+export function triggerWords(trigger: Record<string, unknown> | null | undefined): string {
     if (!trigger) return t("jobs.approval.triggerNone");
     switch (trigger.kind) {
         case "cron":

@@ -37,13 +37,80 @@ export const createEnvDraft = () => {
     /** The text as stored; `draft` is what the box holds. */
     const [stored, setStored] = createSignal("");
     const [draft, setDraft] = createSignal("");
+    /** The stored text the edits in the box started from. */
+    const [base, setBase] = createSignal("");
     const [loaded, setLoaded] = createSignal(false);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [saved, setSaved] = createSignal(false);
-    return { stored, setStored, draft, setDraft, loaded, setLoaded, busy, setBusy, error, setError, saved, setSaved };
+    return { stored, setStored, draft, setDraft, base, setBase, loaded, setLoaded, busy, setBusy, error, setError, saved, setSaved };
 };
 export type EnvDraft = ReturnType<typeof createEnvDraft>;
+
+/** Reading and writing what the box holds. */
+function envActions(agentId: () => string, box: EnvDraft) {
+    const { stored, setStored, draft, setDraft, base, setBase, loaded, setLoaded, setBusy, setError, setSaved } = box;
+    const dirty = () => draft() !== stored();
+    const read = async (): Promise<string> => {
+        const content = await RpcApi.GetAgentContentCommand(TabRpcClient, {
+            agent_id: agentId(),
+            content_type: ENV_CONTENT_TYPE,
+        });
+        return content?.content ?? "";
+    };
+
+    const load = async (): Promise<void> => {
+        try {
+            const text = await read();
+            const keepEdits = loaded() && dirty();
+            setStored(text);
+            if (!keepEdits) {
+                setDraft(text);
+                setBase(text);
+            }
+            setLoaded(true);
+            setError(null);
+        } catch (e) {
+            setError(errorText(e));
+        }
+    };
+
+    const save = async (): Promise<void> => {
+        setBusy(true);
+        setError(null);
+        setSaved(false);
+        try {
+            const text = draft();
+            // An agent may have changed it since these edits began: say so once, and save only when asked again.
+            const current = await read();
+            if (current !== base()) {
+                setStored(current);
+                setBase(current);
+                setError(t("form.changedElsewhere"));
+                return;
+            }
+            await RpcApi.SetAgentContentCommand(TabRpcClient, {
+                agent_id: agentId(),
+                content_type: ENV_CONTENT_TYPE,
+                content: text,
+            });
+            setStored(text);
+            setBase(text);
+            setSaved(true);
+        } catch (e) {
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const revert = (): void => {
+        setDraft(stored());
+        setBase(stored());
+    };
+
+    return { dirty, load, save, revert };
+}
 
 interface AgentEnvPanelProps {
     agentId: string;
@@ -55,53 +122,16 @@ interface AgentEnvPanelProps {
 }
 
 export const AgentEnvPanel = (props: AgentEnvPanelProps): JSX.Element => {
-    const { stored, setStored, draft, setDraft, loaded, setLoaded, busy, setBusy, error, setError, saved, setSaved } =
-        props.draft ?? createEnvDraft();
+    const box = props.draft ?? createEnvDraft();
+    const { stored, draft, setDraft, loaded, busy, error, saved, setSaved } = box;
+    const { dirty, load, save, revert } = envActions(() => props.agentId, box);
 
-    const dirty = () => draft() !== stored();
     const parsed = createMemo(() => parseEnvText(draft()));
-
-    const load = async (): Promise<void> => {
-        try {
-            const content = await RpcApi.GetAgentContentCommand(TabRpcClient, {
-                agent_id: props.agentId,
-                content_type: ENV_CONTENT_TYPE,
-            });
-            const text = content?.content ?? "";
-            const keepEdits = loaded() && dirty();
-            setStored(text);
-            if (!keepEdits) setDraft(text);
-            setLoaded(true);
-            setError(null);
-        } catch (e) {
-            setError(errorText(e));
-        }
-    };
 
     onMount(() => {
         void load();
         onCleanup(onMuxEvent(WpsEvent.AgentContentChanged, () => void load()));
     });
-
-    const save = async (): Promise<void> => {
-        setBusy(true);
-        setError(null);
-        setSaved(false);
-        try {
-            const text = draft();
-            await RpcApi.SetAgentContentCommand(TabRpcClient, {
-                agent_id: props.agentId,
-                content_type: ENV_CONTENT_TYPE,
-                content: text,
-            });
-            setStored(text);
-            setSaved(true);
-        } catch (e) {
-            setError(errorText(e));
-        } finally {
-            setBusy(false);
-        }
-    };
 
     return (
         <div class="agent-primitive-modal-detail agent-env-panel" data-testid="agent-env-panel">
@@ -158,7 +188,7 @@ export const AgentEnvPanel = (props: AgentEnvPanelProps): JSX.Element => {
                 </Show>
                 <div class="agent-primitive-modal-actions">
                     <Show when={props.onClose}>{(close) => <Button onClick={() => close()()}>{t("agentEnv.close")}</Button>}</Show>
-                    <Button disabled={!dirty() || busy()} onClick={() => setDraft(stored())}>
+                    <Button disabled={!dirty() || busy()} onClick={revert}>
                         {t("agentEnv.revert")}
                     </Button>
                     <Button tone="accent" busy={busy()} disabled={!dirty() || busy()} onClick={() => save()}>

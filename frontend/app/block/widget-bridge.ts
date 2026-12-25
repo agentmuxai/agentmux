@@ -8,13 +8,16 @@
  * the protocol is tested without an iframe.
  */
 
+import type { Summary, SummaryClick } from "@/app/statusbar/summary";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
-import { isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
+import { currentViewNames, isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
 import { scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
+import { WaitingIds, waitingClick, waitingRows } from "./widget-waiting";
 
 export const ERR = {
     INVALID_PARAMS: -32602,
@@ -32,6 +35,8 @@ export const ERR = {
 const META_LIMIT_BYTES = 64 * 1024;
 const FILES_LIMIT_BYTES = 25 * 1024 * 1024;
 const CLIPBOARD_LIMIT_CHARS = 1024 * 1024;
+/** srv's own limit on a request body; past it, nothing is sent (`MAX_REQUEST_BYTES` in net.rs). */
+const FETCH_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const MAX_ACTIONS = 4;
 const MAX_MENU_ITEMS = 20;
 const TONES: StatusTone[] = ["info", "success", "warning", "error"];
@@ -40,7 +45,16 @@ const FA_NAME = /^[a-z0-9-]{1,60}$/;
 export interface BridgeState {
     ready: boolean;
     inFlight: number;
+    /** The ids this session's widget was given for what waits on the person. */
+    waitingIds?: WaitingIds;
     lastMetaSent?: string;
+}
+
+/** What waits on the person, and the way to where a row is answered. */
+export interface WaitingFeed {
+    summary(): Summary;
+    /** Throws a `BridgeError` when the person didn't click. */
+    go(click: SummaryClick): Promise<void>;
 }
 
 export interface BridgeHost {
@@ -65,6 +79,8 @@ export interface BridgeHost {
     /** The host's save dialog; false when the user cancels it. */
     saveFile?(name: string, type: string, data: Uint8Array): Promise<boolean>;
     writeClipboard?(text: string): Promise<void>;
+    /** Only for a widget granted `waiting:read`; null once the pane is closing. */
+    waiting?(): Promise<WaitingFeed | null>;
     /** Sets one of the package's status bar items (null: the manifest's look). */
     setStatusItem?(id: string, look: StatusLook | null): void;
 }
@@ -93,6 +109,7 @@ export function bridgeErrorOf(e: unknown): BridgeError {
             // Not srv's error object: an internal error, below.
         }
     }
+    if (message === MessageTooLargeError) return new BridgeError(ERR.LIMIT_EXCEEDED, message, { limit: "request" });
     return new BridgeError(ERR.INTERNAL, message);
 }
 
@@ -160,8 +177,11 @@ export function permissionFor(method: string, params: Record<string, unknown>, p
     if (method === "clipboard.writeText") return "clipboard:write";
     if (method === "ui.openUrl") return "links:open";
     if (method === "agents.list") return "agents:read";
+    if (method === "agents.details") return "agents:details";
     if (method === "agents.send") return "agents:send";
     if (method === "tasks.list") return "tasks:read";
+    if (method.startsWith("waiting.")) return "waiting:read";
+    if (method === "drones.list") return "drones:read";
     if (method === "panes.open") {
         const own = pkg.panes.some((p) => p.view === params.view);
         return own ? null : "panes";
@@ -205,7 +225,7 @@ export async function handleBridgeRequest(host: BridgeHost, state: BridgeState, 
     }
 }
 
-const b64 = {
+export const b64 = {
     encode(bytes: Uint8Array): string {
         let s = "";
         for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -218,6 +238,60 @@ const b64 = {
         return out;
     },
 };
+
+/** The bytes a `net.fetch` would send: its text as UTF-8, or what its base64 stands for. */
+function fetchBodyBytes(p: Record<string, unknown>): number {
+    if (typeof p.bodyBase64 === "string") return Math.floor((p.bodyBase64.replace(/=+$/, "").length * 3) / 4);
+    return typeof p.body === "string" ? new Blob([p.body]).size : 0;
+}
+
+/** A call srv answers, once what can be checked here is. */
+async function askSrv(host: BridgeHost, method: string, p: Record<string, unknown>): Promise<unknown> {
+    if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
+        throw new BridgeError(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
+    }
+    if (!host.srv) throw new BridgeError(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+    if (method === "net.fetch" && fetchBodyBytes(p) > FETCH_BODY_LIMIT_BYTES) {
+        throw new BridgeError(ERR.LIMIT_EXCEEDED, "a request body is limited to 10 MB", { limit: "requestBody" });
+    }
+    return host.srv(method, p);
+}
+
+/** The refusal of a call that may not run, or null: a `net.fetch` address that isn't absolute, which has no origin to
+ *  check a permission for, then a permission the widget wasn't granted. */
+function refusedAtOnce(method: string, p: Record<string, unknown>, pkg: WidgetPackageInfo): BridgeReply | null {
+    if (method === "net.fetch" && !URL.canParse(String(p.url))) return fail(ERR.INVALID_PARAMS, "net.fetch needs an absolute http(s) url");
+    const needs = permissionFor(method, p, pkg);
+    if (!needs || pkg.granted.includes(needs)) return null;
+    return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
+}
+
+/** The methods srv answers, on the pane's session. */
+const SRV_METHODS: ReadonlySet<string> = new Set([
+    "storage.get",
+    "storage.set",
+    "storage.delete",
+    "storage.list",
+    "agents.list",
+    "agents.details",
+    "agents.send",
+    "tasks.list",
+    "drones.list",
+    "net.fetch",
+]);
+
+/** `waiting.list` and `waiting.open`: answered in this window, which holds the summary. */
+async function answerWaiting(host: BridgeHost, state: BridgeState, method: "waiting.list" | "waiting.open", p: Record<string, unknown>): Promise<BridgeReply> {
+    const feed = await host.waiting?.();
+    if (!feed) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+    const ids = (state.waitingIds ??= new WaitingIds());
+    if (method === "waiting.list") return ok({ waiting: waitingRows(feed.summary(), ids) });
+    if (!str(p.id, 100) || !p.id) return fail(ERR.INVALID_PARAMS, "waiting.open needs { id }, from waiting.list");
+    const click = waitingClick(feed.summary(), ids, p.id);
+    if (!click) return fail(ERR.NOT_FOUND, "that no longer waits");
+    await feed.go(click);
+    return ok();
+}
 
 async function answer(host: BridgeHost, state: BridgeState, method: string, params: unknown): Promise<BridgeReply> {
     const p = isObj(params) ? params : {};
@@ -240,10 +314,9 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
     }
     if (!state.ready) return fail(ERR.NOT_READY, "say hello first");
 
-    const needs = permissionFor(method, p, pkg);
-    if (needs && !pkg.granted.includes(needs)) {
-        return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
-    }
+    const refused = refusedAtOnce(method, p, pkg);
+    if (refused) return refused;
+    if (SRV_METHODS.has(method)) return ok(await askSrv(host, method, p));
 
     switch (method) {
         case "meta.get":
@@ -347,14 +420,14 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "panes.open": {
             if (!str(p.view, 200)) return fail(ERR.INVALID_PARAMS, "panes.open needs { view }");
             // A section that moved opens where it lives now (`panes.open("warden", { "warden:section": "kanban" })`, or Warden's Vault, History, Audit and Host).
-            const own = pkg.panes.some((pane) => pane.view === p.view);
+            const { own, ...asked } = askedPane(p, pkg.panes);
             // A section that is gone says where it went instead of opening something else.
-            const retiredNow = !own && isObj(p.meta) ? retiredSection(String(p.view), String(p.meta[sectionKeyOf(String(p.view))])) : null;
+            const retiredNow = !own && isObj(asked.meta) ? retiredSection(asked.view, String(asked.meta[sectionKeyOf(asked.view)])) : null;
             if (retiredNow) return fail(ERR.INVALID_PARAMS, `that section is gone: ${retiredNow}`);
-            const moved = !own ? movedMeta({ ...(isObj(p.meta) ? p.meta : {}), view: p.view }) : undefined;
+            const moved = !own ? movedMeta({ ...(isObj(asked.meta) ? asked.meta : {}), view: asked.view }) : undefined;
             const { view: movedView, ...movedRest } = moved ?? {};
-            const openView = moved && movedView !== p.view ? (movedView as string) : p.view;
-            const openMeta = moved && movedView !== p.view ? movedRest : isObj(p.meta) ? p.meta : {};
+            const openView = moved && movedView !== asked.view ? (movedView as string) : asked.view;
+            const openMeta = moved && movedView !== asked.view ? movedRest : isObj(asked.meta) ? asked.meta : {};
             const split = p.split === "down" || p.split === "tab" ? p.split : "right";
             if (isObj(p.meta) && pkg.panes.some((pane) => pane.view === p.view) && Object.keys(p.meta).some((k) => !k || k.length > 200)) {
                 return fail(ERR.INVALID_PARAMS, "meta keys are non-empty strings");
@@ -367,20 +440,9 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             if (!host.openPane) return fail(ERR.UNAVAILABLE, "this AgentMux can't open panes from widgets");
             return ok({ pane: await host.openPane(openView, meta, split) });
         }
-        case "storage.get":
-        case "storage.set":
-        case "storage.delete":
-        case "storage.list":
-        case "agents.list":
-        case "agents.send":
-        case "tasks.list":
-        case "net.fetch": {
-            if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
-                return fail(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
-            }
-            if (!host.srv) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
-            return ok(await host.srv(method, p));
-        }
+        case "waiting.list":
+        case "waiting.open":
+            return answerWaiting(host, state, method, p);
         case "files.pick": {
             if (!host.pickFiles) return fail(ERR.UNAVAILABLE, "this AgentMux has no file dialog for widgets");
             const accept = Array.isArray(p.accept) ? p.accept.filter((a): a is string => str(a, 100)) : [];
@@ -410,9 +472,8 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             return ok({ saved: await host.saveFile(p.name, str(p.type, 100) ? p.type : "", data) });
         }
         case "clipboard.writeText": {
-            if (typeof p.text !== "string" || p.text.length > CLIPBOARD_LIMIT_CHARS) {
-                return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text } (at most 1 MB)");
-            }
+            if (typeof p.text !== "string") return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text }");
+            if (p.text.length > CLIPBOARD_LIMIT_CHARS) return fail(ERR.LIMIT_EXCEEDED, "copied text is limited to 1,048,576 characters", { limit: "clipboard" });
             if (!host.writeClipboard) return fail(ERR.UNAVAILABLE, "this AgentMux can't write the clipboard for widgets");
             await host.writeClipboard(p.text);
             return ok();
@@ -434,6 +495,14 @@ const isWebUrl = (v: unknown): boolean => {
 
 /** Whether a widget may set `key` on a pane of view `view`: the section a sectioned pane opens on
  *  (one its manifest declares, pane-sections.ts), and a browser's http(s) address. */
+/** What a `panes.open` asks for, with the names the Swarm pane is being renamed to read as today's.
+ *  The widget's own panes are left as asked. */
+function askedPane(p: Record<string, unknown>, panes: WidgetPackageInfo["panes"]): { own: boolean; view: string; meta: unknown } {
+    if (panes.some((pane) => pane.view === p.view)) return { own: true, view: String(p.view), meta: p.meta };
+    const { view, ...meta } = currentViewNames({ ...(isObj(p.meta) ? p.meta : {}), view: p.view });
+    return { own: false, view: String(view), meta };
+}
+
 function otherViewAllows(view: string, key: string, value: unknown): boolean {
     if (view === "browser") return key === "url" && isWebUrl(value);
     return isSectionMeta(view, key, value);

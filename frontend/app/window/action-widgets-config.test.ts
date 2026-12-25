@@ -280,6 +280,11 @@ function barWmap(): Record<string, WidgetConfigType> {
 describe("a retired pin", () => {
     const wmap = () => ({ ...barWmap(), "defwidget@term": widget({ label: "Terminal", blockdef: { meta: { view: "term" } } }) });
 
+    it("reads a pin written with the Swarm pane's coming name", () => {
+        const withSwarm = { ...wmap(), "defwidget@swarm": widget({ label: "Swarm", blockdef: { meta: { view: "swarm" } } }) };
+        expect(getSavedPinNames({ "widget:pinned": ["term", "fleet"] }, withSwarm)).toEqual(["term", "swarm"]);
+    });
+
     it("keeps the Media pane's place on the bar as the Editor", () => {
         expect(getSavedPinNames({ "widget:pinned": ["term", "media", "agent"] }, wmap())).toEqual(["term", "editor", "agent"]);
     });
@@ -357,6 +362,16 @@ describe("a retired pin", () => {
 
     it("isn't pinned twice when the Editor already is", () => {
         expect(getSavedPinNames({ "widget:pinned": ["editor", "media"] }, wmap())).toEqual(["editor"]);
+    });
+});
+
+describe("a pin whose widget isn't loaded", () => {
+    const wmap = () => ({ ...barWmap(), "defwidget@term": widget({ label: "Terminal", blockdef: { meta: { view: "term" } } }) });
+    it("is kept when another widget is pinned, moved or hidden, and stays off the bar meanwhile", () => {
+        const settings = { "widget:pinned": ["term", "ext@a.b/main"] };
+        expect(getPinnedKeys(settings, wmap())).toEqual(["term"]);
+        expect(nextWidgetBarConfig("defwidget@editor", "pinned", settings, wmap())["widget:pinned"]).toEqual(["term", "ext@a.b/main", "editor"]);
+        expect(nextWidgetBarConfig("defwidget@term", "hidden", settings, wmap())["widget:pinned"]).toEqual(["ext@a.b/main"]);
     });
 });
 
@@ -471,14 +486,14 @@ describe("getWidgetBarModel", () => {
 
     it("pins an installed widget under its full key, and reads old short names as before", () => {
         const settings = { "widget:pinned": ["agent", "ext@acme.board/main", "ext@gone.widget/main"] };
-        // A pin whose widget isn't installed any more is dropped, not shown.
+        // A pin whose widget isn't there is not shown; it stays saved, since it may only be unloaded for now.
         expect(getPinnedKeys(settings, barWmap())).toEqual(["agent", "ext@acme.board/main"]);
         expect(getPinnedWidgets(settings, barWmap()).map((e) => e.key)).toEqual(["defwidget@agent", "ext@acme.board/main"]);
         expect(getMoreWidgets(settings, barWmap()).some((e) => e.key === "ext@acme.board/main")).toBe(false);
         const board = getWidgetBarModel(settings, barWmap()).find((e) => e.key === "ext@acme.board/main")!;
         expect([board.state, board.pinIndex, board.pinCount]).toEqual(["pinned", 1, 2]);
         expect(nextWidgetBarConfig("ext@acme.board/main", "more", settings, barWmap())).toEqual({
-            "widget:pinned": ["agent"],
+            "widget:pinned": ["agent", "ext@gone.widget/main"],
         });
         expect(nextWidgetBarConfig("ext@acme.board/main", "hidden", { "widget:pinned": ["agent"] }, barWmap())).toEqual({
             "widget:hidden": ["ext@acme.board/main"],

@@ -169,6 +169,16 @@ fn main_secret(fields: &[Field], ids: &[&str]) -> Option<String> {
     find(fields, ids).map(|f| f.value.clone())
 }
 
+/// A login item with no password but a one-time code key is a login with that key. A key that can't make codes stays
+/// with the item's other fields, in the note.
+fn code_only_item(fields: &[Field], username: &str, title: &str, site: &str, made: &mut Vec<Incoming>, used: &mut HashSet<usize>) {
+    let Some((at, key)) = fields.iter().enumerate().find(|(_, f)| f.kind == "totp") else { return };
+    if let Ok(login) = super::shared::code_only_login(title, username, site, &key.value) {
+        made.push(login);
+        used.insert(at);
+    }
+}
+
 fn item_into(item: &Value, tag: &str, entries: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) {
     let overview = item.get("overview").cloned().unwrap_or(Value::Null);
     let details = item.get("details").cloned().unwrap_or(Value::Null);
@@ -219,8 +229,8 @@ fn item_into(item: &Value, tag: &str, entries: &mut Vec<Incoming>, skipped: &mut
                     }
                     made.push(e);
                 }
-                // No password: the username, addresses and anything else go to the note below.
-                None => {}
+                // No password: a code key makes a login by itself, and anything else goes to the note below.
+                None => code_only_item(&fields, &login("username").unwrap_or_default(), &title, &site, &mut made, &mut used),
             }
         }
         "002" => match fields.iter().find(|f| f.kind == "creditCardNumber").or_else(|| find(&fields, &["ccnum"])) {

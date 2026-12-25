@@ -14,7 +14,7 @@
 
 import { findTabHolding } from "@/app/util/reveal-block";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
-import { closeAgentTab } from "../close-agent-tab";
+import { closeBlockInStack } from "@/layout/lib/layoutStack";
 import { markHolderMoved } from "./moved-holder";
 
 /** A mark that was never answered (the agent was free, so nothing refused the pane) lapses. */
@@ -61,6 +61,6 @@ export async function closeHolderPane(holderBlockId: string): Promise<boolean> {
     if (!layoutModel || !node) return false;
     // The agent runs in the pane the person picked it in: the close must not say it keeps running without one.
     markHolderMoved(holderBlockId);
-    await closeAgentTab({ layoutModel, ownNodeId: node.id, blockId: holderBlockId });
+    await closeBlockInStack(layoutModel, node.id, holderBlockId);
     return true;
 }

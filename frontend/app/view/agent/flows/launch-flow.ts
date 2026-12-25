@@ -46,6 +46,7 @@
 import { translateError } from "@/app/errors/translate";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import { ensureCapability, getCapability } from "@/app/store/toolchain-capabilities";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -59,6 +60,7 @@ import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
 import { withAccountEnv } from "./agy-account";
+import { geminiCheckEnv } from "./gemini-sign-in";
 import type { ProviderDefinition } from "../providers";
 
 import type { LogFn } from "../../../agent-model/types";
@@ -154,7 +156,7 @@ export const RUNTIME_CHECK_RETRY_MS = 2000;
 /**
  * Whether the container runtime is up, for a container agent's launch (`containerRuntimeMissing` acts on it). A probe that got no answer is not a "no": a
  * restart that re-creates the containers keeps the daemon busy for longer than the probe's timeout, and a "no" there
- * ended the launch as fatal, which leaves the pane on a "Working…" row that never clears. So an unanswered probe is
+ * would end as fatal the launch of a container agent that was only slow to answer. So an unanswered probe is
  * asked again, and after the last attempt it is `unknown`, which the launch goes on from (the backend starts the
  * container with the first message and says so if it cannot). Only the daemon's own "not available" is `missing`.
  */
@@ -171,7 +173,7 @@ async function probeContainerRuntime(log: LogFn): Promise<"available" | "missing
 }
 
 /** Phase 0 for a container agent: true when the launch must stop (the runtime is missing), after saying so. */
-async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void): Promise<boolean> {
+async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): Promise<boolean> {
     const docker = await probeContainerRuntime(log);
     if (docker === "available") {
         log("docker", "container runtime available");
@@ -182,7 +184,13 @@ async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase
         return false;
     }
     log("docker", "Container runtime not found", "error");
-    log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
+    const cloud = serverCapIs("container.agents", "no");
+    const why = cloud
+        ? "A cloud workspace can't run container agents. A new agent made here runs in the workspace itself."
+        : "Container agents require a compatible container runtime (e.g. Docker) to run.";
+    log("docker", why, "error");
+    // The launch log is not shown, so the pane is told too.
+    notify(cloud ? why : "This agent runs in a container, and Docker or Podman isn't running. Start it, then send your message.", "warning");
     setPhase({ kind: "failed", reason: "container runtime not found" });
     return true;
 }
@@ -240,6 +248,7 @@ function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: bo
 const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
+    if (provider.id === "gemini") return geminiCheckEnv(blockId, authEnv);
     if (provider.id !== "agy") return authEnv;
     const env = blockEnv(blockId);
     return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
@@ -255,6 +264,23 @@ function refusedForContainer(provider: ProviderDefinition, agentMode: string, lo
     setPhase({ kind: "failed", reason: why });
     notify(why, "warning");
     return true;
+}
+
+/** Phase 1's failure: say why ResolveCli failed, in the log and in the pane. */
+function cliResolveFailed(err: unknown, log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): void {
+    // Route through translateError so typed wire-format errors
+    // from ResolveCli render as readable text in the activity
+    // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
+    // Legacy free-text errors pass through unchanged.
+    const t = translateError(err);
+    // Log the retry hint FIRST so the error line is the most
+    // recent entry — reads better in the shell terminal with the
+    // error message last, right before the user's eye.
+    if (t.retry) log("cli", t.retry, "warn");
+    log("cli", `${t.title}: ${t.message}`, "error");
+    setPhase({ kind: "failed", reason: t.message });
+    // The launch log is not shown, so the pane is told too.
+    notify(`${t.title}: ${t.message}`, "warning");
 }
 
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
@@ -334,7 +360,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     if (isContainerAgentMode(agentMode)) {
         log("docker", "container agent — checking for container runtime...");
-        if (await containerRuntimeMissing(log, setPhase)) return "fatal";
+        if (await containerRuntimeMissing(log, setPhase, notify)) return "fatal";
     }
 
     // A container agent's CLI is installed inside its container on the first
@@ -353,7 +379,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         }
         if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
             await markLaunchBlockedOnSignIn(blockId);
             return "auth_failed";
@@ -369,17 +395,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         cliResult = await cliDone;
     } catch (err: any) {
         unsubInstall();
-        // Route through translateError so typed wire-format errors
-        // from ResolveCli render as readable text in the activity
-        // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
-        // Legacy free-text errors pass through unchanged.
-        const t = translateError(err);
-        // Log the retry hint FIRST so the error line is the most
-        // recent entry — reads better in the shell terminal with the
-        // error message last, right before the user's eye.
-        if (t.retry) log("cli", t.retry, "warn");
-        log("cli", `${t.title}: ${t.message}`, "error");
-        setPhase({ kind: "failed", reason: t.message });
+        cliResolveFailed(err, log, setPhase, notify);
         return "fatal";
     }
     unsubInstall();
@@ -463,10 +479,10 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         // for why first-login and auth-expired still get different wording.
         if (existingAccountId) {
             setPhase({ kind: "auth-expired" });
-            notify(`Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
+            notify(provider.signInHelp ?? `Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
         } else {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
         }
         log("auth", "not authenticated — waiting for the user to start a login");
         await markLaunchBlockedOnSignIn(blockId);

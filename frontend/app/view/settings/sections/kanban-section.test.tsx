@@ -36,6 +36,8 @@ vi.mock("@/app/store/mps", () => ({
 
 import { resetBoardFollowing } from "@/app/view/kanban/kanban-follow";
 import { KanbanSection } from "./kanban-section";
+import { recycleBlockers } from "@/app/store/recycle-blockers";
+import { resetStageDrafts } from "./kanban-section-state";
 
 function info(slug: string, over: Record<string, unknown> = {}) {
     return {
@@ -71,6 +73,7 @@ async function shown() {
 
 beforeEach(() => {
     resetBoardFollowing();
+    resetStageDrafts();
     h.acts = [];
     h.actFails = "";
     h.onQueue = null;
@@ -87,6 +90,20 @@ describe("Settings → Kanban", () => {
         expect(names()).toEqual(["Backlog", "In Research", "Spec'd", "In progress", "Needs you", "Review", "Merged", "Released"]);
         expect(apply().disabled).toBe(true);
         expect(h.acts).toEqual([]);
+    });
+
+    it("holds the idle reload back while a change is not applied, also after the section is left", async () => {
+        const why = "a board's stages have unapplied changes";
+        const rename = (value: string) => fireEvent.input(screen.getAllByLabelText("Stage name")[0], { target: { value } });
+        await shown();
+        expect(recycleBlockers()).not.toContain(why);
+        rename("Waiting");
+        cleanup();
+        expect(recycleBlockers()).toContain(why);
+        render(() => <KanbanSection />); // the draft is still there
+        await screen.findByDisplayValue("Waiting");
+        rename("Backlog"); // back to what it was: a reload would lose nothing
+        expect(recycleBlockers()).not.toContain(why);
     });
 
     it("sends a rename with the revision it read, only when applied", async () => {
@@ -325,6 +342,28 @@ describe("Settings → Kanban", () => {
         await waitFor(() => expect(board().value).toBe("work"));
         setAsk(2);
         await waitFor(() => expect(board().value).toBe("main"));
+    });
+
+    it("keeps each board's unapplied changes through another board and another section", async () => {
+        await shown();
+        const board = () => screen.getByLabelText("Board") as HTMLSelectElement;
+        const pick = async (slug: string) => {
+            fireEvent.change(board(), { target: { value: slug } });
+            await waitFor(() => expect(board().value).toBe(slug));
+        };
+        fireEvent.input(screen.getAllByLabelText("Stage name")[0], { target: { value: "Waiting" } });
+        await pick("work");
+        expect([names()[0], apply().disabled]).toEqual(["Backlog", true]);
+        await pick("main");
+        expect([names()[0], apply().disabled]).toEqual(["Waiting", false]);
+        // Leaving the section unmounts it; coming back finds the change still to apply.
+        cleanup();
+        render(() => <KanbanSection />);
+        await screen.findByDisplayValue("Waiting");
+        fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+        cleanup();
+        await shown();
+        expect(apply().disabled).toBe(true);
     });
 
     it("says an archived board's stages can't be changed", async () => {
