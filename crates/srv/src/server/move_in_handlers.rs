@@ -17,6 +17,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::backend::agent_folders;
 use crate::backend::base::get_mux_data_dir;
 use crate::backend::move_in::{
     create, domains, dream, environment, ingest, inventory, manifest, never_read, plan, stores, team, vault_store,
@@ -424,11 +425,15 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
         }
         let domains = plan::read_domains(&data_dir, &plan_id)?.ok_or("group your work into domains first")?;
         let previous = plan::read_team(&data_dir, &plan_id)?;
+        let agents_root = agent_folders::agents_root(&data_dir);
+        let moved_in = agents_root.join(team::MOVED_IN);
         if let Some(existing) = &previous {
             // A proposal built before the map changed describes the old grouping: rebuild it below, and only
             // the person's choices are carried over.
             if existing.domains_ms == domains.updated_ms {
-                return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
+                let mut shown = existing.clone();
+                team::place_new_folders(&mut shown, &moved_in);
+                return Ok(json!({ "ok": true, "planId": plan_id, "team": shown }));
             }
         }
         let lines = team::instruction_lines_for(&domains);
@@ -438,14 +443,12 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
             .into_iter()
             .map(|agent| agent.name)
             .collect();
-        let root = agentmux_common::data_paths::agentmux_root()
-            .ok()
-            .map(|path| path.join("agents").to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let root = agents_root.to_string_lossy().into_owned();
         let mut proposal = team::build(&domains, &root, &taken, &lines, agentmux_common::time::now_ms());
         if let Some(previously) = &previous {
             team::carry_choices(&mut proposal, previously);
         }
+        team::place_new_folders(&mut proposal, &moved_in);
         plan::write_team(&data_dir, &proposal).map_err(|e| format!("the proposal could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "team": proposal }))
     })
@@ -477,6 +480,7 @@ pub(crate) async fn handle_team_edit(_state: State<AppState>, Json(body): Json<T
         }
         let mut state = plan::read_team(&data_dir, &plan_id)?.ok_or("propose the team first")?;
         team::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
+        team::place_new_folders(&mut state, &agent_folders::agents_root(&data_dir).join(team::MOVED_IN));
         state.updated_ms = agentmux_common::time::now_ms();
         plan::write_team(&data_dir, &state).map_err(|e| format!("the proposal could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "team": state }))
@@ -525,10 +529,7 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         // undone record will not remove.
         return fail(StatusCode::BAD_REQUEST, "this move-in was undone; run a new dry run to move in again");
     }
-    let Some(root) = agentmux_common::data_paths::agentmux_root().ok() else {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "the AgentMux data folder is not known");
-    };
-    let moved_in = root.join("agents").join(team::MOVED_IN);
+    let moved_in = agent_folders::agents_root(&data_dir).join(team::MOVED_IN);
     let pending = create::pending(&team, &ready);
     let mut failed: Vec<create::CreateFailure> = create::duplicate_names(&pending).into_iter().map(create::CreateFailure::from).collect();
     let mut created = Vec::new();
@@ -590,9 +591,13 @@ async fn record_agent(
 async fn make_agent(state: &AppState, proposed: &team::ProposedAgent, moved_in: &Path) -> Result<create::CreatedAgent, String> {
     let agent = proposed.clone();
     let root = moved_in.to_path_buf();
-    let prepared = tokio::task::spawn_blocking(move || create::prepare(&agent, &root))
-        .await
-        .map_err(|e| format!("the workspace could not be prepared: {e}"))??;
+    let store = state.mstore.clone();
+    let prepared = tokio::task::spawn_blocking(move || -> Result<create::Prepared, String> {
+        let taken = agent_folders::all(&store).ok_or("the agents' folders could not be read")?;
+        create::prepare(&agent, &root, &taken)
+    })
+    .await
+    .map_err(|e| format!("the workspace could not be prepared: {e}"))??;
     let made = crate::server::app_api::agent_define_core(state.mstore.clone(), state.broker.clone(), create::definition(&prepared)).await;
     match made {
         Ok(result) => Ok(create::created(proposed, &prepared, result, agentmux_common::time::now_ms())),

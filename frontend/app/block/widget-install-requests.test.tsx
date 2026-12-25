@@ -40,6 +40,8 @@ vi.mock("@/app/store/global", () => ({
 import { paneRequests } from "@/app/store/pane-requests";
 import { startWidgetInstallRequests } from "./widget-install-requests";
 
+const OFFERED_BEFORE = "It was offered before AgentMux restarted; who offered it isn't recorded.";
+
 const REQUEST = {
     id: "acme.clock",
     hash: "h1",
@@ -93,6 +95,32 @@ describe("agents' widget install requests", () => {
         fireEvent.click(screen.getByRole("button", { name: "Don't install" }));
         await vi.waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.clock", "h1", false, "", { kind: "sandboxed", permissions: [] }));
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    });
+
+    it("says where a request no agent made comes from, not a name that wants something", async () => {
+        for (const [source, said] of [
+            ["catalog", "Clock has an update from the widget catalog"],
+            ["waiting", "An update of Clock is waiting for your approval"],
+        ]) {
+            onEvent!({ requests: [{ ...REQUEST, id: `acme.${source}`, agent: "", source }] });
+            await Promise.resolve();
+            const card = cardOf()!;
+            expect(card.summary).toBe(said);
+            const Card = card.Component;
+            render(() => <Card {...card.props} close={vi.fn()} />);
+            expect(screen.getByLabelText(said)).toBeTruthy();
+            // An update still waiting after a restart was offered by someone, and the prompt no longer knows who.
+            expect(screen.queryByText(OFFERED_BEFORE) !== null).toBe(source === "waiting");
+            cleanup();
+        }
+    });
+
+    it("says so in the window prompt too, when the waiting update names no pane", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "acme.window", agent: "", block_id: "", source: "waiting" }] });
+        await Promise.resolve();
+        const { comp: Prompt, props } = opened[opened.length - 1];
+        render(() => <Prompt {...props} close={vi.fn()} />);
+        expect(screen.getByText(OFFERED_BEFORE)).toBeTruthy();
     });
 
     it("shows a failed answer and stays", async () => {

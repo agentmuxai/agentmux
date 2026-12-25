@@ -190,6 +190,12 @@ $kanban-narrow: 760px;
     }
 }
 
+// The counted strip is the board's first row and is only as tall as its words. With two `auto` rows the grid splits a
+// tall pane's spare height between the strip and the columns, which leaves a blank band above the columns.
+.kanban-board:has(> .kanban-stage-strip) {
+    grid-template-rows: min-content;
+}
+
 // Narrow panes: one long list with one scrollbar, each column a section under its sticky header, Needs you
 // first; empty sections are a header line, Merged and Released folded until opened (§8).
 @container kanban (max-width: #{$kanban-narrow}) {

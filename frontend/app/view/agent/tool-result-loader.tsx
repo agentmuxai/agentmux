@@ -14,13 +14,17 @@ import { createContext, useContext, type JSX } from "solid-js";
 import { parseHistoryLines } from "./parseHistoryLines";
 import type { ToolNode, ToolResult } from "../../agent-model/types";
 
-/** Reads one transcript line of a block's output: `null` lines on failure. */
-type ReadLine = (offset: number) => Promise<{ lines?: string[] | null; stream?: string; gen?: string }>;
+/** Reads one transcript line of a block's output, from generation `gen` only: `null` lines on failure. A read of a
+ *  generation that is gone answers `gen_mismatch`, with `offset` naming where the line after `line` is in `gen` now. */
+type ReadLine = (
+    line: number,
+    gen: string,
+) => Promise<{ lines?: string[] | null; stream?: string; gen?: string; gen_mismatch?: boolean; offset?: number }>;
 
 /**
  * The node's result, read back from its recorded line, or null when it's
- * gone: the stream or generation moved on (replaced, truncated), the line is
- * missing, or the line no longer holds this tool's result.
+ * gone: the stream moved on, the transcript was replaced, the line is missing,
+ * or the line no longer holds this tool's result.
  */
 export async function readToolResult(node: ToolNode, outputFormat: string, readLine: ReadLine): Promise<ToolResult | null> {
     // Each way it can fail says why: a row that shows "no longer available"
@@ -32,19 +36,27 @@ export async function readToolResult(node: ToolNode, outputFormat: string, readL
     const src = node.resultSource;
     if (!src) return miss("no transcript line recorded");
     let resp: Awaited<ReturnType<ReadLine>>;
+    let gen = src.gen;
+    let line_no = src.line;
     try {
-        resp = await readLine(src.line);
+        resp = await readLine(line_no, gen);
+        // The history pass joins pieces into a new generation: the line is still there, higher up.
+        if (resp.gen_mismatch && resp.stream === src.stream && resp.gen && resp.offset) {
+            gen = resp.gen;
+            line_no = resp.offset - 1;
+            resp = await readLine(line_no, gen);
+        }
     } catch (e) {
         return miss(`read failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (resp.stream !== src.stream || resp.gen !== src.gen) {
+    if (resp.gen_mismatch || resp.stream !== src.stream || resp.gen !== gen) {
         return miss(`transcript moved on: ${src.stream}@${src.gen} → ${resp.stream}@${resp.gen}`);
     }
     const line = resp.lines?.[0];
-    if (!line) return miss(`line ${src.line} missing`);
+    if (!line) return miss(`line ${line_no} missing`);
     const { nodes } = parseHistoryLines([line], outputFormat);
     const found = nodes.find((n) => n.type === "tool" && n.id === node.id) as ToolNode | undefined;
-    if (!found?.result) return miss(`line ${src.line} has no result for this tool`);
+    if (!found?.result) return miss(`line ${line_no} has no result for this tool`);
     return found.result;
 }
 

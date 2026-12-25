@@ -20,7 +20,10 @@ use crate::backend::storage::AgentDefinition;
 use crate::registry::AgentSeat;
 
 /// The roles a seat may name, as stored.
-pub const ROLES: [&str; 6] = ["leader", "worker", "specialist", "platform_tester", "analyst", SUPER_ROLE];
+pub const ROLES: [&str; 7] = [FOREMAN_ROLE, "leader", "worker", "specialist", "platform_tester", "analyst", SUPER_ROLE];
+/// The role of the one agent the person works with, above the leaders: at most one in the shared agent roster, and never
+/// the super agent. It does with seats and retiring what a leader does ([`leads_the_roster`]).
+pub const FOREMAN_ROLE: &str = "foreman";
 /// The role of the one agent that reviews sensitive operations
 /// (`SPEC_SUPER_AGENT_2026_10_25.md`): at most one in the shared agent roster,
 /// since a seat is stored on the shared definition.
@@ -219,14 +222,28 @@ pub fn effective_seat_by_id(mstore: &Store, id: &str) -> Option<AgentSeat> {
 
 /// The uid of the agent whose stored seat is the super agent's, if any.
 pub fn super_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    holder_of(mstore, defs, SUPER_ROLE)
+}
+
+/// The uid of the agent whose stored seat is the foreman's, if any.
+pub fn foreman_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    holder_of(mstore, defs, FOREMAN_ROLE)
+}
+
+fn holder_of(mstore: &Store, defs: &[AgentDefinition], role: &str) -> Option<String> {
     defs.iter()
         .filter(|d| d.is_seeded == 0)
-        .find(|d| mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == SUPER_ROLE))
+        .find(|d| mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == role))
         .map(|d| d.id.clone())
 }
 
 /// The role of a leader.
 pub const LEADER_ROLE: &str = "leader";
+
+/// Whether `role` may change any agent's seat and retire any agent: a leader, the foreman or the super agent.
+pub fn leads_the_roster(role: &str) -> bool {
+    [LEADER_ROLE, FOREMAN_ROLE, SUPER_ROLE].contains(&role)
+}
 
 /// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
 /// leads (`also_leads`, which assign and unblock its work and are given nothing more), or neither.
@@ -296,8 +313,8 @@ pub enum SeatCaller<'a> {
 
 /// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
 ///
-/// - An agent may set its own seat, but not give itself the leader role.
-/// - Another agent's seat is changed only by its current lead, by a leader, or by the super agent. (A person's own window sets
+/// - An agent may set its own seat, but not give itself the leader or the foreman role.
+/// - Another agent's seat is changed only by its current lead, by a leader, the foreman or the super agent. (A person's own window sets
 ///   seats through `agent.setSeat`, which does not come here.)
 /// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
 ///
@@ -315,7 +332,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
         SeatCaller::Remote { role, .. } => role.map(str::to_string),
     };
-    let leads = role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE);
+    let leads = role.as_deref().is_some_and(leads_the_roster);
     if new_role == Some(SUPER_ROLE) {
         match holder.as_deref() {
             // Nobody holds it: only a leader (or the person, through the window) sets it, for itself or another agent.
@@ -331,9 +348,13 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
     }
     if itself {
-        let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);
-        if new_role == Some(LEADER_ROLE) && !was_leader && !is_holder {
+        let was = mstore.agent_seat_get(target_id).map(|s| s.role);
+        let had = |r: &str| was.as_deref() == Some(r);
+        if new_role == Some(LEADER_ROLE) && !had(LEADER_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
             return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
+        }
+        if new_role == Some(FOREMAN_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
+            return Err("an agent does not make itself the foreman: ask a leader, the super agent or the person".to_string());
         }
         return Ok(());
     }
@@ -346,7 +367,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         return Ok(());
     }
     let name = defs.iter().find(|d| d.id == target_id).map_or(target_id, |d| d.name.as_str());
-    Err(format!("only {name}, its lead, a leader or the super agent can change its seat: {ask}"))
+    Err(format!("only {name}, its lead, a leader, the foreman or the super agent can change its seat: {ask}"))
 }
 
 /// Give every definition in `defs` (as `agent_def_list` returns them) its

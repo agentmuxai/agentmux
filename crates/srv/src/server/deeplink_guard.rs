@@ -47,7 +47,7 @@ pub(crate) struct OpenLinkRequest {
 pub(crate) struct CallerFacts {
     /// The agent's id (its slug).
     pub agent_id: String,
-    /// The uid of its token: what the rate limit counts by, as placing a pane does.
+    /// The agent's uid, which the pane rate limit is kept by, as placing a pane does; empty where it is not known.
     pub uid: String,
     pub container: bool,
     pub block_id: Option<String>,
@@ -280,7 +280,7 @@ pub(crate) fn guard(req: &OpenLinkRequest, who: &CallerFacts, pane_tab: impl Fn(
     check_rules(&mut link, who)?;
     let (target, note) = resolve_target(req.target.as_deref(), who, pane_tab)?;
     check_path(&mut link)?;
-    check_rate(&who.uid)?;
+    check_rate(if who.uid.is_empty() { &who.agent_id } else { &who.uid })?;
     link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref(), link.host.as_deref());
     Ok((link, target, note))
 }
@@ -383,7 +383,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str) -> CallerFacts {
-        CallerFacts { agent_id: id.into(), uid: id.into(), container: false, block_id: Some("b-own".into()), tab_id: Some("t-own".into()), window_id: Some("w1".into()) }
+        CallerFacts { agent_id: id.into(), uid: String::new(), container: false, block_id: Some("b-own".into()), tab_id: Some("t-own".into()), window_id: Some("w1".into()) }
     }
 
     fn parse(link: &str) -> ParsedLink {
@@ -393,6 +393,26 @@ mod tests {
     fn rules(link: &str, who: &CallerFacts) -> Result<ParsedLink, Refusal> {
         let mut l = parse(link);
         check_rules(&mut l, who).map(|()| l)
+    }
+
+    #[tokio::test]
+    async fn opening_links_and_placing_panes_share_one_limit_for_an_agent() {
+        let state = crate::server::tests::test_state();
+        let uid = format!("uid-rate-{}", uuid::Uuid::new_v4().simple());
+        let slug = format!("rate-{}", uuid::Uuid::new_v4().simple());
+        let mut def = crate::backend::storage::agents::test_agent_def(&uid, &slug, "claude", "host", 1, "");
+        def.slug = slug.clone();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state.mstore.attach_token_index().unwrap();
+        // Deep links name the agent by its slug; placing a pane names it by its uid.
+        let found = facts_of(&state, &uid, false);
+        assert_eq!(found.agent_id, slug);
+        let who = CallerFacts { block_id: Some("b-own".into()), tab_id: Some("t-own".into()), window_id: Some("w1".into()), ..found };
+        for _ in 0..RATE_LIMIT {
+            check_place_rate(&uid).unwrap();
+        }
+        let req: OpenLinkRequest = serde_json::from_value(serde_json::json!({ "link": "agentmux://settings/recording" })).unwrap();
+        assert_eq!(guard(&req, &who, |_| None).map(|_| ()).map_err(|r| r.code), Err("rate_limited"));
     }
 
     #[test]
@@ -506,15 +526,6 @@ mod tests {
         std::os::unix::fs::symlink(&target, &alias).unwrap();
         let real = canonical_path(&alias.to_string_lossy(), false).unwrap();
         assert!(real.ends_with("/real.md"), "{real}");
-    }
-
-    #[test]
-    fn a_deep_link_shares_the_ten_a_minute_with_the_agents_placements() {
-        let mut who = agent("its-slug");
-        who.uid = format!("uid-{}", uuid::Uuid::new_v4());
-        while check_place_rate(&who.uid).is_ok() {}
-        let open = OpenLinkRequest { link: "agentmux://help".into(), target: None };
-        assert_eq!(guard(&open, &who, |_| None).unwrap_err().code, "rate_limited");
     }
 
     #[test]

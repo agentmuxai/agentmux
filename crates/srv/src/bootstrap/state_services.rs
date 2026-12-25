@@ -235,9 +235,31 @@ fn spawn_background_task_sweep(state: &AppState) {
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
 }
 
-/// What is finished on a timer: ended background tasks, and a board's delete when its countdown ends.
+/// What ended drone runs read is dropped 30 days after they end (`storage::drone_retention`): shortly after start, then
+/// daily.
+fn spawn_drone_retention_sweep(state: &AppState) {
+    let mstore = Arc::clone(&state.mstore);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
+        loop {
+            every.tick().await;
+            let (store, now) = (Arc::clone(&mstore), agentmux_common::time::now_ms());
+            match tokio::task::spawn_blocking(move || store.drone_run_bodies_sweep(now)).await {
+                Ok(Ok(Some(0))) => {}
+                Ok(Ok(Some(runs))) => tracing::info!(runs, "drone: removed what runs that ended over 30 days ago had read"),
+                Ok(Ok(None)) => tracing::warn!("drone: the clock reads over 30 days past what was last seen: old runs are kept until it has read so for a day"),
+                Ok(Err(e)) => tracing::warn!(error = %e, "drone: old runs' bodies were not removed"),
+                Err(e) => tracing::warn!(error = %e, "drone: the sweep of old runs' bodies did not finish"),
+            }
+        }
+    });
+}
+
+/// What is finished on a timer: ended background tasks, old drone runs' bodies, and a board's delete when its countdown ends.
 fn spawn_sweeps(state: &AppState) {
     spawn_background_task_sweep(state);
+    spawn_drone_retention_sweep(state);
     crate::server::work_boards::start_delete_timer(state.clone());
 }
 
@@ -411,7 +433,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.config_watcher),
     );
     // The version folders and unpacked portables an upgrade leaves behind are listed daily, and cleared on a host that turns it on.
-    backend::old_versions_service::install(Arc::clone(&state.config_watcher), crate::server::external_host::host().is_some());
+    backend::old_versions_service::install(Arc::clone(&state.config_watcher), Arc::clone(&state.mstore), crate::server::external_host::host().is_some());
     install_turn_outcome_notes(state);
 }
 

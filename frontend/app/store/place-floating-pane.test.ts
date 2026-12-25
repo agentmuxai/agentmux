@@ -44,14 +44,6 @@ describe("a pane put back in the background", () => {
     });
 });
 
-describe("a move of a floater the person made small", () => {
-    it("keeps its size", async () => {
-        const d = deps({ x: 300, y: 200, width: 260, height: 160 });
-        await placeFloatingPane(event({ keep: "size", place: place({ spot: "right" }) }), win(), d);
-        expect(d.setRect.mock.calls[0][0]).toMatchObject({ width: 260, height: 160 });
-    });
-});
-
 describe("where a floating window is, with nothing to change", () => {
     it("answers its rect from the work area's top-left and sets nothing", async () => {
         const d = deps();
@@ -156,5 +148,14 @@ describe("a host that refuses", () => {
         d.setRect.mockRejectedValue(new Error("no such window"));
         await expect(placeFloatingPane(event({ keep: "size", place: place({ spot: "left" }) }), win(), d)).rejects.toThrow("no such window");
         expect(d.answer).toHaveBeenCalledWith({ request_id: "req-1", error: "Error: no such window" });
+    });
+});
+
+describe("moving a floating window the person made small", () => {
+    it("keeps its size, under the least a new floating pane is given", async () => {
+        const d = deps({ x: 300, y: 200, width: 260, height: 150 });
+        await placeFloatingPane(event({ keep: "size", place: place({ spot: "right" }) }), win(), d);
+        expect(d.setRect).toHaveBeenCalledWith(expect.objectContaining({ width: 260, height: 150 }));
+        expect(d.answer.mock.calls[0][0].placed).toMatchObject({ width: 260, height: 150, clamped: false });
     });
 });
