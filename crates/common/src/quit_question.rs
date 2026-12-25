@@ -12,12 +12,15 @@
 //! macOS app menu's Quit and Cmd+Q (`crates/cef/src/macos_menu.rs`). They share this: the question,
 //! the text, and the macOS dialog.
 //!
-//! Quitting must always work. No answer from srv within [`ANSWER_WITHIN`] (srv is gone, hung or from
-//! a version without the question), or no way to show a dialog, quits as before. Only an explicit
-//! "keep running" stops the quit.
+//! No answer from srv within [`ANSWER_WITHIN`] (srv is gone, hung or from a version without the
+//! question) quits as before: there is no question. With a question, "keep running" stops the quit,
+//! and so does having no way to show it while files are unsaved: a quit that stops can be tried
+//! again, and lost text can't be got back.
 
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// srv's route (`crates/srv/src/server/quit_question.rs`).
@@ -33,7 +36,7 @@ pub const QUIT: &str = "Quit";
 pub const KEEP_RUNNING: &str = "Keep running";
 
 /// What srv said when it said to ask.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     /// The agents in the middle of a turn, by name.
     pub working: Vec<String>,
@@ -115,19 +118,95 @@ pub fn text(q: &Question) -> String {
     )
 }
 
-/// Whether the quit goes ahead: always, unless there is a question and the person answers it with
-/// "keep running". `confirm` is `None` when no dialog could be shown.
-pub fn goes_ahead(question: Option<&Question>, confirm: impl FnOnce(&str) -> Option<bool>) -> bool {
-    match question {
-        None => true,
-        Some(q) => confirm(&text(q)).unwrap_or(true),
+/// Whether the quit goes ahead. With nothing to ask, it does; otherwise the person's answer decides.
+/// `confirm` fails, saying why, when no dialog could be shown: then [`goes_unasked`] decides. Why a
+/// quit stopped, or went ahead unasked, goes to `log`.
+pub fn goes_ahead(
+    question: Option<&Question>,
+    confirm: impl FnOnce(&str) -> Result<bool, String>,
+    log: impl Fn(&str),
+) -> bool {
+    let Some(q) = question else { return true };
+    match confirm(&text(q)) {
+        Ok(go) => {
+            if !go {
+                log("quit: the person chose to keep running");
+            }
+            go
+        }
+        Err(why) => goes_unasked(q, &why, log),
     }
+}
+
+/// Whether the quit `q` is about goes ahead when the person can't be asked, `why` saying what failed:
+/// only when nothing is unsaved.
+pub fn goes_unasked(q: &Question, why: &str, log: impl Fn(&str)) -> bool {
+    let go = q.unsaved == 0;
+    let outcome = if go { "quitting, nothing is unsaved" } else { "staying open: files are unsaved and nobody was asked" };
+    log(&format!("quit: {why}; {outcome}"));
+    go
+}
+
+/// The answer to `q` for a quit the system asked of this process. macOS can ask both the launcher and the host of
+/// one AgentMux (log out, restart), so the first to ask puts the question and the other takes its answer.
+pub fn goes_ahead_once(
+    web_endpoint: &str,
+    q: &Question,
+    confirm: impl FnOnce(&str) -> Result<bool, String>,
+    log: impl Fn(&str),
+) -> bool {
+    one_asking(
+        &asking_lock(web_endpoint),
+        || log("quit: already being asked about; waiting for that answer"),
+        || goes_ahead(Some(q), confirm, &log),
+    )
+}
+
+/// Where the two meet: a file in the user's temp folder, named for the port of the srv they share.
+fn asking_lock(web_endpoint: &str) -> PathBuf {
+    let port: String = web_endpoint.rsplit(':').next().unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
+    std::env::temp_dir().join(format!("agentmux-quit-{port}.lock"))
+}
+
+const GO: &str = "go";
+const STAY: &str = "stay";
+
+/// Runs `ask` unless another holder of `lock` is asking; then waits for it and returns what it answered. An answer
+/// is only shared while it is being given: the next quit asks again. `waiting` runs before the wait.
+fn one_asking(lock: &Path, waiting: impl FnOnce(), ask: impl FnOnce() -> bool) -> bool {
+    #[allow(clippy::suspicious_open_options)]
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock);
+    let Ok(mut file) = file else { return ask() };
+    if file.try_lock().is_ok() {
+        return ask_and_note(&mut file, ask);
+    }
+    waiting();
+    if file.lock().is_err() {
+        return ask();
+    }
+    let mut said = String::new();
+    let _ = file.read_to_string(&mut said);
+    match said.as_str() {
+        GO => true,
+        STAY => false,
+        // The one asking ended without an answer.
+        _ => ask_and_note(&mut file, ask),
+    }
+}
+
+/// `ask`, leaving its answer in the locked `file` for whoever waits on it.
+fn ask_and_note(file: &mut File, ask: impl FnOnce() -> bool) -> bool {
+    let _ = file.set_len(0);
+    let go = ask();
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = file.write_all(if go { GO } else { STAY }.as_bytes());
+    go
 }
 
 /// What `osascript` said. The alert ([`MACOS_ALERT`]) exits 0 and prints `button returned:` and the
 /// title of the button clicked: Quit, or Keep running. The "User canceled" error, -128, is what a
 /// `display dialog` with a cancel button gives for Keep running; it is read as Keep running too.
-/// Any other failure is an alert that was never answered: `None`, and the quit goes ahead.
+/// Any other failure is an alert that was never answered: `None` ([`goes_unasked`] then decides).
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub fn macos_answer(success: bool, stdout: &str, stderr: &str) -> Option<bool> {
     if success && stdout.contains(&format!("button returned:{QUIT}")) {
@@ -191,7 +270,7 @@ fn app_icon(exe: &std::path::Path, exists: impl Fn(&std::path::Path) -> bool) ->
 /// macOS: ask in a native alert whose default is to keep running, through `osascript` (as the
 /// upgrade question does). The text goes to it as arguments, never into the script, so nothing in
 /// it is parsed. `Ok(true)`: quit. `Ok(false)`: keep running. `Err`: no dialog was answered, and
-/// why, for the caller's log; the quit then goes ahead.
+/// why, for [`goes_ahead`]'s log.
 #[cfg(target_os = "macos")]
 pub fn confirm_macos(body: &str) -> Result<bool, String> {
     let icon = std::env::current_exe()
@@ -271,12 +350,25 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_keep_running_stops_the_quit() {
+    fn the_persons_answer_decides_and_nothing_to_ask_quits() {
+        let q = Question { working: names(&["Korp"]), agents: 2, unsaved: 1 };
+        assert!(goes_ahead(None, |_| panic!("nothing to ask: no dialog"), |_| {}), "srv gave no question");
+        assert!(goes_ahead(Some(&q), |_| Ok(true), |_| {}));
+        assert!(!goes_ahead(Some(&q), |_| Ok(false), |_| {}));
+    }
+
+    #[test]
+    fn with_no_dialog_unsaved_files_keep_agentmux_open_and_the_log_says_why() {
+        let q = Question { working: vec![], agents: 1, unsaved: 1 };
+        let said = std::cell::RefCell::new(Vec::new());
+        assert!(!goes_ahead(Some(&q), |_| Err("no display".into()), |line: &str| said.borrow_mut().push(line.to_string())));
+        assert_eq!(said.into_inner(), ["quit: no display; staying open: files are unsaved and nobody was asked"]);
+    }
+
+    #[test]
+    fn with_no_dialog_and_nothing_unsaved_the_quit_goes_ahead() {
         let q = Question { working: names(&["Korp"]), agents: 2, unsaved: 0 };
-        assert!(goes_ahead(None, |_| panic!("nothing to ask: no dialog")), "srv gave no question");
-        assert!(goes_ahead(Some(&q), |_| Some(true)));
-        assert!(!goes_ahead(Some(&q), |_| Some(false)));
-        assert!(goes_ahead(Some(&q), |_| None), "no dialog could be shown: quitting still works");
+        assert!(goes_ahead(Some(&q), |_| Err("no display".into()), |_| {}));
     }
 
     #[test]
@@ -339,5 +431,41 @@ mod tests {
         assert!(request.contains("X-AuthKey: the-key\r\n"), "{request}");
         // Nothing listens there any more: no question, so the quit goes ahead.
         assert_eq!(ask_srv(&endpoint, "the-key"), None);
+    }
+
+    #[test]
+    fn a_second_asker_waits_and_takes_the_first_ones_answer() {
+        use std::sync::mpsc::channel;
+        let dir = tempfile::tempdir().unwrap();
+        for answer in [false, true] {
+            let lock = dir.path().join(format!("ask-{answer}.lock"));
+            let (asking, asked) = channel();
+            let (waiting, waits) = channel();
+            let (release, released) = channel::<()>();
+            let first_lock = lock.clone();
+            let first = std::thread::spawn(move || {
+                one_asking(&first_lock, || {}, || {
+                    asking.send(()).unwrap();
+                    released.recv().unwrap();
+                    answer
+                })
+            });
+            asked.recv().unwrap();
+            let second = std::thread::spawn(move || {
+                one_asking(&lock, || waiting.send(()).unwrap(), || panic!("the person was asked twice"))
+            });
+            waits.recv().unwrap();
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), answer);
+            assert_eq!(second.join().unwrap(), answer);
+        }
+    }
+
+    #[test]
+    fn a_later_quit_asks_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("ask.lock");
+        assert!(!one_asking(&lock, || {}, || false), "keep running");
+        assert!(one_asking(&lock, || {}, || true), "asked again, not the old answer");
     }
 }

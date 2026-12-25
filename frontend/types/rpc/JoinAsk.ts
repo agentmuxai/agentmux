@@ -3,4 +3,4 @@
 /**
  * A machine that asked to join a shared Vault and waits for a person on a machine that holds it.
  */
-export type JoinAsk = { machine: string, name: string, };
+export type JoinAsk = { machine: string, name: string, left_out: boolean, };

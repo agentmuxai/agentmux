@@ -1098,6 +1098,7 @@ function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
     void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
+    void import("@/app/view/editor/editor-quit-held").then(({ watchQuitHeld }) => watchQuitHeld(label));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {
