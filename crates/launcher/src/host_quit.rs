@@ -268,6 +268,18 @@ fn drive(
     }
 }
 
+/// Tells the host a Quit was held with nobody asked, so its windows can say why. Only over this launcher's own pipe.
+/// Blocking, like [`quit_host`].
+pub fn say_quit_held() {
+    let Some(ctx) = INSTALLED.get() else { return };
+    if let Err(e) = ctx
+        .runtime
+        .block_on(ctx.pipe.try_send_command_no_buffer(&Command::QuitHeld))
+    {
+        crate::log(&format!("quit: couldn't tell the host it was held: {e:?}"));
+    }
+}
+
 /// Quits the app. Blocking: runs on the tray's thread or a blocking task, never on the async
 /// runtime. A quit the host does not carry out is carried out by the launcher.
 pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {

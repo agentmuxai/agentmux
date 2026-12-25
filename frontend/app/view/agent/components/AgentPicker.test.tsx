@@ -401,9 +401,10 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
             "A worker takes one task at a time.",
             "A specialist looks after one area, such as releases or design.",
             "A tester tries the work before it ships.",
+            "A steward looks after one computer: its disk space, its updates and its agents.",
         ]);
         expect(roles.textContent).toContain("You can still talk to any agent directly.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester"]);
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester", "steward"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
@@ -1028,6 +1029,14 @@ describe("AgentPicker — filter bar", () => {
         render(() => <AgentPicker model={model as any} />);
         const input = await screen.findByTestId("agent-picker-filter-input");
         expect(document.activeElement).not.toBe(input);
+    });
+
+    it("keeps the filter's accessible name when the short placeholder is shown", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const input = await screen.findByTestId("agent-picker-filter-input");
+        expect(input.getAttribute("placeholder")).toBe("Filter");
+        expect(input.getAttribute("aria-label")).toBe("Filter agents");
     });
 });
 

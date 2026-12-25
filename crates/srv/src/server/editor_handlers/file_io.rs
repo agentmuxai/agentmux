@@ -3,7 +3,7 @@
 
 //! The editor's file RPCs (read, write, list, reveal, create, delete; a rename is `fs.rename`), moved out of
 //! `register_editor_handlers` unchanged as named functions. Each mutation takes the user's home folder as a
-//! parameter, so a test can point it at a temp dir; the registration passes `dirs::home_dir()`.
+//! parameter, so a test can point it at a temp dir; the registration passes `agentmux_common::home::dir()`.
 
 use std::path::Path;
 

@@ -119,7 +119,11 @@ pub struct HistoryMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolUseSummary {
     pub name: String,
+    /// The first argument, cut: what a list of messages shows.
     pub argument_summary: String,
+    /// Every argument, whole, as text: what a search reads. It can hold a file's content, so it is not sent with a session.
+    #[serde(skip)]
+    pub arguments: String,
 }
 
 /// One implementation per CLI provider.

@@ -5,10 +5,10 @@
 // Details button, or the button takes keyboard focus, and is pinned by a click or Enter
 // (docs/specs/SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05.md §4.2).
 // WCAG 1.4.13: it stays while the pointer is over the trigger or the panel, goes about 100 ms after the pointer has left both, and
-// Esc always closes it. It holds buttons, so it is a non-modal dialog, not a tooltip (APG). Only one is open at a time, and never with
-// a tooltip (tooltip-timing.ts). It never shows a value.
+// Esc always closes it. It holds buttons, so it is a non-modal dialog, not a tooltip (APG). Only one is open at a time; a tooltip
+// (tooltip-timing.ts) doesn't close one that is pinned or has the focus or the pointer in it. It never shows a value.
 
-import { createEffect, createSignal, createUniqueId, onCleanup, Show, type JSX } from "solid-js";
+import { createContext, createEffect, createSignal, createUniqueId, onCleanup, Show, useContext, type JSX } from "solid-js";
 
 import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
@@ -35,13 +35,32 @@ export function resetScrollGuard(): void {
     lastScrollAt = Number.NEGATIVE_INFINITY;
 }
 
-// The entry whose panel is pinned. Held here, not in the row: a refresh of the list makes new rows, and a pinned panel stays with its entry.
-const [pinnedId, setPinnedId] = createSignal<string | null>(null);
-
-/** For tests: nothing pinned. */
-export function resetPinnedCard(): void {
-    setPinnedId(null);
+/** The entry whose panel is pinned in one pane. Held above the rows: a refresh of the list makes new rows, and a pinned panel stays with its entry. */
+function createPin() {
+    const [id, set] = createSignal<string | null>(null);
+    return { id, set };
 }
+
+// Rows drawn outside a pane share this one.
+const loosePin = createPin();
+const PanePin = createContext(loosePin);
+
+/** A pane's own pinned panel: two panes list the same entries, and a pin in one opens nothing in the other. */
+export function OwnDetailsPin(props: { children: JSX.Element }): JSX.Element {
+    const pin = createPin();
+    return <PanePin.Provider value={pin}>{props.children}</PanePin.Provider>;
+}
+
+/** For tests: nothing pinned outside a pane. */
+export function resetPinnedCard(): void {
+    loosePin.set(null);
+}
+
+/** The row's card whose panel is showing: another row's takes its place, focus in it or not, and so does the same entry's in another pane. A tooltip does not. */
+let showing: ShownCard | null = null;
+
+/** A row is its entry in its pane (`pin` is the pane's): a refresh remakes the row, which is still the same one. */
+type ShownCard = { entryId: string; pin: ReturnType<typeof createPin>; close: () => void };
 
 /** Focus goes through the link focus claim (focusOnOpen), as any field a person's own action opens. */
 const focusFirst = (el: HTMLElement): void => {
@@ -80,13 +99,36 @@ function createPanelFocus() {
     };
 }
 
+/** While the panel is open it takes the place of another row's, and holds the one open slot tooltips share. */
+function holdPlaceWhileOpen(open: () => boolean, card: ShownCard, handle: OpenTip, shut: () => void): void {
+    const leave = () => {
+        if (showing === card) showing = null;
+    };
+    createEffect(() => {
+        if (open()) {
+            if (showing && (showing.entryId !== card.entryId || showing.pin !== card.pin)) showing.close();
+            showing = card;
+            claimOpen(handle);
+        } else {
+            leave();
+            releaseOpen(handle);
+            shut();
+        }
+    });
+    onCleanup(() => {
+        leave();
+        forgetOpen(handle);
+    });
+}
+
 /** What one row's card is doing: open from the pointer, from keyboard focus, or pinned. */
 export function createDetailsCard(entryId: string) {
     watchScroll();
     const [hover, setHover] = createSignal(false);
     const [focused, setFocused] = createSignal(false);
-    const pinned = () => pinnedId() === entryId;
-    const setPinned = (on: boolean) => setPinnedId((was) => (on ? entryId : was === entryId ? null : was));
+    const pin = useContext(PanePin);
+    const pinned = () => pin.id() === entryId;
+    const setPinned = (on: boolean) => pin.set((was) => (on ? entryId : was === entryId ? null : was));
     // Esc closed it while the pointer or focus was still there: it stays shut until both have left.
     const [dismissed, setDismissed] = createSignal(false);
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,28 +136,27 @@ export function createDetailsCard(entryId: string) {
     const focus = createPanelFocus();
 
     const open = () => pinned() || ((hover() || focused()) && !dismissed());
+    const shut = () => {
+        setPinned(false);
+        setHover(false);
+        setFocused(false);
+    };
+    const card = { entryId, pin, close: shut };
     const handle: OpenTip = {
         close: () => {
-            // A tooltip on a control inside the panel (a Stop button, a Check button) claims the one open slot: that must not
-            // close the panel under the pointer or the focus that is using it.
-            if (pointerInPanel || focus.inside()) return;
-            setPinned(false);
-            setHover(false);
-            setFocused(false);
+            // A tooltip claims the one open slot, on a control inside the panel (a Stop button, a Check button) or anywhere
+            // else. That never closes a pinned panel, nor one under the pointer or the focus that is using it.
+            if (pinned() || pointerInPanel || focus.inside()) return;
+            shut();
         },
     };
-    createEffect(() => {
-        if (open()) claimOpen(handle);
-        else {
-            releaseOpen(handle);
-            // A pin that was asked for but never mounted a panel must not move focus into a later one.
-            focus.forgetPin();
-        }
+    holdPlaceWhileOpen(open, card, handle, () => {
+        // A pin that was asked for but never mounted a panel must not move focus into a later one.
+        focus.forgetPin();
+        // However the panel went, the pointer is not on it: no leave event says so once it is gone.
+        pointerInPanel = false;
     });
-    onCleanup(() => {
-        clearTimeout(hideTimer);
-        forgetOpen(handle);
-    });
+    onCleanup(() => clearTimeout(hideTimer));
 
     const enter = () => {
         clearTimeout(hideTimer);
@@ -170,7 +211,7 @@ export function createDetailsCard(entryId: string) {
             setHover(false);
             setFocused(false);
             pointerInPanel = false;
-            if (reason === "escape" && stillThere) setDismissed(true);
+            if (reason === "escape" && (stillThere || hadFocus)) setDismissed(true);
             if (hadFocus) focus.giveBack();
         },
         setTrigger: focus.setTrigger,
