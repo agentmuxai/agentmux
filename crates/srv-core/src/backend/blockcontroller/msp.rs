@@ -470,7 +470,8 @@ impl MspController {
     /// other controllers acknowledge theirs. `record` says where it came from,
     /// for Muse's own record of it.
     pub fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<(), String> {
-        self.submit(message, record)?;
+        let record = record.map(|r| r.delivered(message_id.is_some()));
+        self.submit(message, record.as_ref())?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }

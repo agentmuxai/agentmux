@@ -557,6 +557,7 @@ async fn a_paid_route_the_offer_names_is_shown_to_the_person_and_kept_only_when_
     let named = RouteRef { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string() };
     let RouteCall::Drop(why) = route_call(&state, Some(&named)) else { panic!("a route without its key is dropped") };
     assert!(why.contains(first.key_label), "the key to add is named: {why}");
+    assert!(why.contains("takes the route by itself") && why.contains("costs money for every turn until it is stopped"), "{why}");
     // Only a route the catalog has, short of its key, has a key to ask the person for.
     use crate::server::app_api::agent_spawn::import::moved::missing_key;
     assert_eq!(missing_key(&state, Some(&named)), Some(first.key_label));

@@ -947,6 +947,21 @@ fn a_large_exchange_waits_until_no_conversation_is_being_written() {
 }
 
 #[test]
+fn one_pass_exchanges_every_large_history_of_an_idle_store() {
+    let other = "agent:def-n:current";
+    let fs = store(&old_transcript(3));
+    fs.make_file(other, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(other, "output", join(&old_transcript(3)).as_bytes()).unwrap();
+    // Both were last written long ago.
+    fs.conn().lock().unwrap().execute("UPDATE db_wave_file SET modts = 1000, lines_modts = 1000", []).unwrap();
+    fs.drop_cache_for_test();
+    let opts = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let reports = migrate_all(&fs, "agent:", &opts, &never());
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert!(reports.iter().all(|r| matches!(r.outcome, Outcome::Swapped { .. })), "the first exchange is no one else being busy: {reports:?}");
+}
+
+#[test]
 fn a_pass_stands_back_while_another_caller_waits_for_the_writer() {
     let dir = tempfile::tempdir().unwrap();
     let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());

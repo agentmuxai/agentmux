@@ -101,7 +101,7 @@ fn reading_a_log_again_counts_nothing_twice() {
 }
 
 #[test]
-fn one_read_unpacks_no_more_than_its_total_newest_logs_first() {
+fn one_read_starts_no_more_logs_past_its_total_newest_first() {
     let home = tempfile::tempdir().unwrap();
     let now = agentmux_common::time::now_ms();
     let rows = |input| [session_row("/w/mine"), call_row(now, "deepseek-v4-flash", input, 10, 0)];
@@ -112,12 +112,34 @@ fn one_read_unpacks_no_more_than_its_total_newest_logs_first() {
         let at = SystemTime::now() - std::time::Duration::from_secs(age_secs);
         std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
     }
-    // Room for two logs and part of a third.
-    let one = rows(100).join("\n").len() as u64;
-    let first = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
-    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the one cut short is not half counted");
-    let next = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
+    // Room for exactly the two newest.
+    let room = (rows(1).join("\n").len() + rows(10).join("\n").len()) as u64;
+    let first = today_within(home.path(), "/w/mine", now, room);
+    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the third is not started");
+    let next = today_within(home.path(), "/w/mine", now, room);
     assert_eq!((next.requests, next.tokens.input), (3, 111), "the two read are kept, so the total goes to the third");
+}
+
+#[test]
+fn a_log_once_started_is_read_to_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 5, 1, 0), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    let day = today_within(home.path(), "/w/mine", now, 1);
+    assert_eq!((day.requests, day.tokens.input), (2, 12), "the newest calls are not what the total costs");
+}
+
+#[test]
+fn a_line_too_long_is_passed_over_and_a_log_is_read_no_further_than_its_bound() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "long", &[session_row("/w/mine"), "x".repeat(MAX_LINE + 1), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    assert_eq!(today(home.path(), "/w/mine", now).tokens.input, 7, "the call after the long line counts");
+    let mut rows = vec![session_row("/w/other"), call_row(now, "deepseek-v4-flash", 3, 1, 0)];
+    rows.extend((0..40).map(|_| "y".repeat(1 << 20)));
+    rows.push(call_row(now, "deepseek-v4-flash", 100, 1, 0));
+    write_log(home.path(), "--b--", "vast", &rows);
+    assert_eq!(today(home.path(), "/w/other", now).tokens.input, 3, "what was read up to the bound counts");
 }
 
 #[test]

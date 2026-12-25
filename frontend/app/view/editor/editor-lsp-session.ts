@@ -4,6 +4,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { Compartment } from "@codemirror/state";
 import { settingsAtom } from "@/store/global";
+import { onReconnectRefresh } from "@/store/domain-store";
 import type { CmHandle } from "./editor-cm-handle";
 import { decodeFileUri, workspaceCovers } from "./editor-lsp-paths";
 import type { EditorViewModel } from "./editor-model";
@@ -21,7 +22,11 @@ export class LspSession {
     private client: LspClient | null = null;
     private diagUnsub: (() => void) | null = null;
     private stateUnsub: (() => void) | null = null;
+    private stopReconnect: (() => void) | null = null;
     private changeDebounce: ReturnType<typeof setTimeout> | null = null;
+    private lastFilePath = "";
+    private lastLanguage = "";
+    private turn = 0;
     private readonly state = createSignal<LspState | null>(null);
     readonly lspState: Accessor<LspState | null> = this.state[0];
 
@@ -32,6 +37,11 @@ export class LspSession {
     ) {}
 
     async teardown(): Promise<void> {
+        this.turn++;
+        if (this.stopReconnect) {
+            this.stopReconnect();
+            this.stopReconnect = null;
+        }
         if (this.changeDebounce) {
             clearTimeout(this.changeDebounce);
             this.changeDebounce = null;
@@ -87,11 +97,17 @@ export class LspSession {
             return;
         }
 
-        await this.teardown();
+        const gone = this.teardown();
+        const turn = this.turn;
+        await gone;
+        if (this.turn !== turn) return;
+        this.lastFilePath = filePath;
+        this.lastLanguage = language;
 
         const client = new LspClient(language, filePath);
         this.client = client;
         this.stateUnsub = client.onStateChange(this.state[1]);
+        this.ensureReconnectRefresh();
 
         const ok = await client.start();
         if (!ok) {
@@ -104,6 +120,28 @@ export class LspSession {
             this.diagUnsub = unsub;
             this.cm.view.dispatch({ effects: this.lintCompartment.reconfigure(ext) });
         }
+    }
+
+    /** A WebSocket reconnect closes the old connection, which lets srv end its language servers. */
+    private ensureReconnectRefresh(): void {
+        if (this.stopReconnect) return;
+        this.stopReconnect = onReconnectRefresh(() => {
+            void this.restartAfterReconnect();
+        });
+    }
+
+    private async restartAfterReconnect(): Promise<void> {
+        const state = this.client?.getState().kind;
+        if (state !== "ready" && state !== "initializing" && state !== "crashed") return;
+        const gone = this.teardown();
+        const turn = this.turn;
+        await gone;
+        if (this.turn !== turn) return;
+        const filePath = this.model.filePathAtom() || this.lastFilePath;
+        const language = this.model.languageAtom() || this.lastLanguage;
+        if (!filePath || !language) return;
+        const content = this.cm.view?.state.doc.toString() ?? this.model.contentAtom();
+        await this.startIfSupported(filePath, language, content);
     }
 
     /** The same client takes the new file; its diagnostics are re-wired because setupEditor rebuilt the view. */

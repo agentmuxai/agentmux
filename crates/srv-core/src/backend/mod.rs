@@ -291,6 +291,7 @@ pub mod wcore;
 pub mod mps;
 pub mod mem_census;
 pub mod mps_events;
+mod mps_failure;
 pub mod osc_extractor;
 pub mod tool_store;
 pub mod packaged_tools;
@@ -329,6 +330,8 @@ pub mod always_available;
 pub mod sensitive_ops;
 /// The requests for those operations and what became of them.
 pub mod sensitive_requests;
+/// What a restart does to those left open, and the note to the agents that asked.
+pub mod sensitive_restart;
 pub mod shutdown_events;
 pub mod sweep_stats;
 pub mod teardown_hooks;

@@ -229,7 +229,7 @@ const RESERVED_TAGS: [&str; 7] =
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {
-    RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim()))
+    RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim())) || signins::is_refusal(&tag.trim().to_lowercase())
 }
 
 /// The tags after `asked` replaces `now`: the reserved ones the entry has stay, and asking for one it lacks is refused.

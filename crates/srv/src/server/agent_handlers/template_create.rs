@@ -15,7 +15,7 @@ use crate::backend::rpc_types::{AgentDefCreateFromTemplateResult, CommandAgentDe
 use crate::backend::storage::store::{IdentityAccount, Store};
 use crate::backend::storage::AgentDefinition;
 
-use super::template::{former_name_of_another, name_taken};
+use super::template::{former_name_of_another, name_taken, refuse_too_close};
 
 /// Link a new agent to the account it is created with, for its own provider: `chosen` (the account the caller
 /// picked) when it is one of this channel's accounts for that provider, else the provider's only account.
@@ -106,6 +106,7 @@ pub(crate) fn create_from_template_linked(
             name
         ));
     }
+    refuse_too_close(&all, &name).map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
     if former_name_of_another(&mstore, &name, "") {
         return Err(format!("agentdefcreatefromtemplate: {name:?} still addresses another agent"));
     }
