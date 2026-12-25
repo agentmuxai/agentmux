@@ -426,5 +426,61 @@ got=$(jobs_run "$MEM/big" '' BUILD_SLOT_CGROUP_MEMORY_FILE="$MEM/cgroup" -- carg
 got=$(jobs_run "$MEM/big" 49152 BUILD_SLOT_CGROUP_MEMORY_FILE="$MEM/cgroup" -- cargo build); expect "jobs=1 args=build" "the lower of the two limits counts"
 got=$(jobs_run "$MEM/big" 24576 BUILD_SLOT_JOB_MEMORY_GB=4 -- cargo build); expect "jobs=6 args=build" "BUILD_SLOT_JOB_MEMORY_GB says what a job needs"
 
+# Stopped, withdrawn and hung runs. A holder runs until its marker file appears.
+hold() { # <name> <env assignments...>  -> starts a holder; sets HPID and HMARK
+  local name="$1"; shift
+  HMARK="$TMP/hold-$name"; rm -f "$HMARK"
+  env BUSY="$TMP/busy-$name" OVERLAPS="$TMP/overlaps-$name" DONE="$TMP/done-$name" HOLD_UNTIL="$HMARK" "$@" \
+    bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 &
+  HPID=$!
+}
+gone_within() { for _ in $(seq 1 $(($2 * 10))); do [ -e "$1" ] || return 0; sleep 0.1; done; return 1; }
+queued() { local out; for _ in $(seq 1 100); do out=$(bash "$SUT" status 2>/dev/null); case "$out" in *"queued #$1:"*) return 0 ;; esac; sleep 0.1; done; return 1; }
+
+# A stat that answers nothing (the ticket just gone, or no memory to start it) must not end a waiter.
+newroot nostat; hold nostat; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" || bad "no holder"
+NOSTAT="$TMP/nostat"; mkdir -p "$NOSTAT"; printf '#!/bin/sh\nexit 0\n' >"$NOSTAT/stat"; chmod +x "$NOSTAT/stat"
+PATH="$NOSTAT:$PATH" bash "$SUT" -- bash -c 'echo waiter-ran' >"$TMP/nostat.out" 2>&1 & W=$!
+queued 1 || bad "the waiter did not queue: $(cat "$TMP/nostat.out")"
+sleep 2; : >"$HMARK"; wait "$W"; st=$?; wait "$HPID" 2>/dev/null
+[ "$st" = 0 ] && grep -q '^waiter-ran' "$TMP/nostat.out" && ok || bad "a waiter with an unreadable ticket time exited $st: $(cat "$TMP/nostat.out")"
+
+# An owner takes its own queued run out of the line; nobody else's.
+newroot withdraw; hold withdraw; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" || bad "no holder"
+bash "$SUT" -- bash -c 'echo mine-ran' >"$TMP/w1.out" 2>&1 & W1=$!
+queued 1 || bad "the run did not queue"
+out=$(bash "$SUT" status); [[ "$out" =~ "queued #1: test: "[^$'\n']*" (pid "[0-9]+")" ]] && ok || bad "status does not give the waiter's pid: $out"
+got=$(AGENTMUX_AGENT_ID=other bash "$SUT" withdraw); st=$?
+[ "$st" = 1 ] && ok || bad "another agent withdrew something (exit $st): $got"
+got=$(bash "$SUT" withdraw a newer head is queued); st=$?
+[ "$st" = 0 ] && ok || bad "withdraw exited $st: $got"
+wait "$W1"; st=$?
+[ "$st" = 75 ] && ok || bad "a withdrawn run exited $st"
+grep -q 'withdrawn from the queue, nothing ran: a newer head is queued' "$TMP/w1.out" && ! grep -q '^mine-ran' "$TMP/w1.out" && ok || bad "a withdrawn run: $(cat "$TMP/w1.out")"
+[ -z "$(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue")" ] && ok || bad "a withdrawn run left files: $(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue")"
+: >"$HMARK"; wait "$HPID" 2>/dev/null
+
+# A run killed outright releases nothing itself; the slot is freed at once, long before it would look stale.
+newroot killed; hold killed BUILD_SLOT_BEAT=1
+# Once the command runs, the heartbeat is up.
+wait_owner "$TMP/busy-killed" || bad "no holder"
+kill -9 "$(sed -n 's/^pid=//p' "$AGENTMUX_BUILD_SLOT_DIR/slot/owner")" 2>/dev/null
+gone_within "$AGENTMUX_BUILD_SLOT_DIR/slot" 20 && ok || bad "a killed run still holds the slot after 20 s"
+: >"$HMARK"; wait "$HPID" 2>/dev/null
+
+# A light run held past the cap gives the lane up and goes on; a heavy one keeps its slot.
+newroot cap
+hold cap BUILD_SLOT_LANE=light BUILD_SLOT_LIGHT_MAX_HOLD=2 BUILD_SLOT_BEAT=1
+wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner" || bad "no light holder"
+got=$(BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=30 bash "$SUT" -- bash -c 'echo next-ran' 2>/dev/null)
+[ "$got" = next-ran ] && ok || bad "the light lane stayed held past the cap: [$got]"
+kill -0 "$HPID" 2>/dev/null && ok || bad "the run over the cap was stopped"
+: >"$HMARK"; wait "$HPID"; st=$?
+[ "$st" = 0 ] && ok || bad "the run over the cap ended with $st"
+newroot cap-heavy; hold capheavy BUILD_SLOT_LIGHT_MAX_HOLD=1 BUILD_SLOT_BEAT=1
+wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" || bad "no holder"
+sleep 4; [ -d "$AGENTMUX_BUILD_SLOT_DIR/slot" ] && ok || bad "a heavy run lost its slot to the light cap"
+: >"$HMARK"; wait "$HPID" 2>/dev/null
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

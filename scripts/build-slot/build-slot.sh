@@ -7,6 +7,7 @@
 #
 #   build-slot [--reason "text"] -- <command> [args...]   run <command> when the slot is free
 #   build-slot status                                     show the holders and the queues of both lanes
+#   build-slot withdraw [pid] [reason]                    take your own queued runs out of the line
 #   build-slot history                                    waits and holds of past runs, by reason and lane
 #
 # Two lanes, one script. BUILD_SLOT_LANE=light puts a short frontend run (npx vitest, npm test,
@@ -139,8 +140,9 @@ wait_note() {
 mtime() { # file -> epoch seconds of last change, 0 if missing
   local f="$1" t
   [ -e "$f" ] || { echo 0; return; }
-  t=$(stat -c %Y "$f" 2>/dev/null) || t=$(stat -f %m "$f" 2>/dev/null) || t=0
-  echo "$t"
+  t=$(stat -c %Y "$f" 2>/dev/null) || t=$(stat -f %m "$f" 2>/dev/null) || t=""
+  case "$t" in *[!0-9]*) t="" ;; esac
+  echo "$t"   # empty: the file is there and its time could not be read
 }
 # How many runs may hold a slot at once on this lane: the lane's environment variable, else the first
 # number in its limit file, else 1. At most 16 (light allows 0 only through light_limit, which is off).
@@ -171,13 +173,15 @@ dfield() { sed -n "s/^$2=//p" "$1/owner" 2>/dev/null | head -1; } # slot dir, ke
 field() { dfield "$SLOT" "$1"; }
 # A field as a number: an owner file still being written, or a slot released a
 # moment ago, reads as empty, which must not break the arithmetic around it.
-num_field() { local v; v=$(dfield "$SLOT" "$1"); case "$v" in ''|*[!0-9]*) v=$(now);; esac; echo "$v"; }
+num_field() { local v; v=$(dfield "$SLOT" "$1"); case "$v" in ''|*[!0-9]*) now_set; v="$NOW";; esac; echo "$v"; }
 
 slot_is_stale() { # the slot (the dir in $SLOT) exists but nobody is keeping it alive
   local hb age
   hb=$(mtime "$SLOT/heartbeat")
-  [ "$hb" -eq 0 ] && hb=$(mtime "$SLOT")   # owner not written yet: use the dir's age
-  age=$(( $(now) - hb ))
+  [ "$hb" = 0 ] && hb=$(mtime "$SLOT")   # owner not written yet: use the dir's age
+  [ -n "$hb" ] || return 1   # its age can't be read: never take a slot over on that
+  now_set
+  age=$(( NOW - hb ))
   [ "$age" -gt "$STALE_SECS" ]
 }
 
@@ -188,10 +192,14 @@ slot_is_stale() { # the slot (the dir in $SLOT) exists but nobody is keeping it 
 # process is not there (killed), when its pid can't be seen (a waiter in another pid space), and
 # past TICKET_MAX_SECS, in case the pid went to some other program.
 ticket_live() {
-  local t="$1" age pid
-  age=$(( $(now) - $(mtime "$t") ))
-  [ "$age" -le "$TICKET_STALE_SECS" ] && return 0
-  [ "$age" -gt "$TICKET_MAX_SECS" ] && return 1
+  local t="$1" at age pid
+  at=$(mtime "$t")
+  if [ -n "$at" ]; then
+    now_set
+    age=$(( NOW - at ))
+    [ "$age" -le "$TICKET_STALE_SECS" ] && return 0
+    [ "$age" -gt "$TICKET_MAX_SECS" ] && return 1
+  fi
   pid="${t##*-}"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null
@@ -206,7 +214,8 @@ idle_note() {
   since=$(sed -n 's/^idle_since=//p' "$SLOT/idle" 2>/dev/null | head -1)
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   [ -n "$itok" ] && [ "$itok" = "$(field token)" ] || return 0   # left by an earlier holder
-  echo "      idle for $(( ($(now) - since) / 60 )) min, no CPU: its processes have used none since then (may be stuck; it was not stopped)"
+  now_set
+  echo "      idle for $(( (NOW - since) / 60 )) min, no CPU: its processes have used none since then (may be stuck; it was not stopped)"
   measured=$(sed -n 's/^measured=//p' "$SLOT/idle" 2>/dev/null | head -1)
   [ -z "$measured" ] || echo "      counted: $measured (a build process not listed here was not counted)"
 }
@@ -249,7 +258,8 @@ status_lane() {
     if [ -d "$d" ]; then
       if slot_is_stale; then free=$((free+1)); [ "$lim" -eq 1 ] && echo "$label: STALE (previous holder died), free to take over"
       else
-        echo "$label: HELD by $(field agent) since $(( ($(now) - $(num_field start)) / 60 )) min: $(field cmd)"
+        now_set
+        echo "$label: HELD by $(field agent) since $(( (NOW - $(num_field start)) / 60 )) min: $(field cmd)"
         echo "      in $(field cwd)${BUILD_SLOT_VERBOSE:+ (pid $(field pid))}"
         idle_note
       fi
@@ -263,7 +273,7 @@ status_lane() {
     case "${t##*/}" in .*) continue ;; esac
     ticket_live "$t" || continue
     who=$(cat "$t" 2>/dev/null)
-    [ -n "$who" ] || who="(waiter pid ${t##*-})"   # a ticket being written
+    if [ -n "$who" ]; then who="$who (pid ${t##*-})"; else who="(waiter pid ${t##*-})"; fi   # empty: being written
     n=$((n+1)); echo "  queued #$n: $who"
   done
   [ "$n" -eq 0 ] && echo "  queue: empty"
@@ -448,8 +458,29 @@ limit_jobs() {
   echo "build-slot: cargo jobs set to $room (the $whose memory limit is $((mb / 1024)) GB, about $gb GB a job)" >&2
 }
 
+# Take this agent's queued runs out of the line (all of them, or the one whose waiter has pid $1). A
+# waiter writes its ticket again when it is only removed, so it is told by a file beside the ticket.
+withdraw() {
+  local only="" reason q t who n=0
+  case "${1:-}" in ''|*[!0-9]*) ;; *) only="$1"; shift ;; esac
+  reason="${*:-withdrawn by $ME}"
+  for q in "$ROOT/queue" "$ROOT/queue-light"; do
+    for t in "$q"/*; do
+      [ -e "$t" ] || continue
+      who=$(cat "$t" 2>/dev/null)
+      case "$who" in "$ME: "*) ;; *) continue ;; esac
+      [ -z "$only" ] || [ "${t##*-}" = "$only" ] || continue
+      printf '%s\n' "$reason" >"$q/.withdrawn-${t##*/}" 2>/dev/null || continue
+      rm -f "$t"
+      n=$((n + 1)); echo "withdrawn (pid ${t##*-}): ${who#"$ME: "}"
+    done
+  done
+  [ "$n" -gt 0 ] || { echo "no queued run of $ME${only:+ with pid $only} to withdraw"; return 1; }
+}
+
 if [ "${1:-}" = "status" ]; then status; exit 0; fi
 if [ "${1:-}" = "history" ]; then history; exit 0; fi
+if [ "${1:-}" = "withdraw" ]; then shift; withdraw "$@"; exit $?; fi
 
 REASON=""
 if [ "${1:-}" = "--reason" ]; then REASON="${2:-}"; shift 2; fi
@@ -472,6 +503,7 @@ fi
 START_SECONDS=$SECONDS
 now_set; QUEUED_AT=$NOW
 TICKET="$QUEUE/$QUEUED_AT-$$"
+WITHDRAWN="$QUEUE/.withdrawn-$QUEUED_AT-$$"
 CMDLINE="$*"
 now_set; TOKEN="$$-$NOW-${RANDOM:-0}"   # tells our slot from one a later holder created
 # The ticket is written whole and moved into place, so nobody reads it half written (the glob
@@ -490,7 +522,7 @@ ACQUIRED_SECONDS=0
 ACQ_WAIT=0
 HB_PID=""
 release() {
-  rm -f "$TICKET" "$QUEUE/.$QUEUED_AT-$$.tmp"
+  rm -f "$TICKET" "$QUEUE/.$QUEUED_AT-$$.tmp" "$WITHDRAWN"
   [ -n "$HB_PID" ] && kill "$HB_PID" 2>/dev/null
   # Remove the slot only if it is still ours: if our heartbeat died and a waiter
   # took the slot over, deleting it now would free it under the new holder.
@@ -601,7 +633,8 @@ waiting_line() { # waited-seconds
     if [ -z "$best_dir" ] || [ "$start" -lt "$best_start" ]; then best_dir="$d"; best_start="$start"; fi
   done
   if [ -n "$best_dir" ]; then
-    age=$(( ($(now) - best_start) / 60 )); [ "$age" -ge 0 ] 2>/dev/null || age=0
+    now_set
+    age=$(( (NOW - best_start) / 60 )); [ "$age" -ge 0 ] 2>/dev/null || age=0
     who=$(dfield "$best_dir" agent); [ -n "$who" ] || who="unknown"
     cmd=$(dfield "$best_dir" cmd)
     holder="; ${best_dir##*/} held ${age}m by ${who} (${cmd})"
@@ -609,8 +642,15 @@ waiting_line() { # waited-seconds
   echo "build-slot: queued (${LANE} lane), place ${place} of ${total}, waited ${waited}s, gives up after ${MAX_WAIT}s${holder}"
 }
 
+leave_if_withdrawn() {
+  [ -e "$WITHDRAWN" ] || return 0
+  echo "build-slot: withdrawn from the queue, nothing ran: $(cat "$WITHDRAWN" 2>/dev/null)" >&2
+  exit 75   # the EXIT trap removes the ticket, and the slot if it was just taken
+}
+
 waited=0; next_note=0; unusable=0
 while :; do
+  leave_if_withdrawn
   refresh_ticket
   now_set
   waited=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$NOW" "$SECONDS")
@@ -647,6 +687,7 @@ while :; do
   sleep "$POLL" & wait $! 2>/dev/null
 done
 
+leave_if_withdrawn
 # winpid: this process's Windows pid, which Git Bash does not report as $$. srv needs it to find
 # the holder's process tree (empty on Linux and macOS, where pid is the real one).
 WINPID=$(cat "/proc/$$/winpid" 2>/dev/null | tr -dc '0-9')
@@ -655,12 +696,27 @@ now_set
   [ -n "$REASON" ] && echo "reason=$REASON"; } > "$SLOT/owner"
 touch "$SLOT/heartbeat"
 rm -f "$TICKET"
+# A light run is short. One that holds the slot longer than this gives it up and goes on running, so
+# a hung one can't keep the lane's line waiting. 0: never.
+LIGHT_MAX_HOLD="${BUILD_SLOT_LIGHT_MAX_HOLD:-900}"
+case "$LIGHT_MAX_HOLD" in ''|*[!0-9]*) LIGHT_MAX_HOLD=900 ;; esac
+BEAT="${BUILD_SLOT_BEAT:-5}"   # seconds between the heartbeat's looks at us (tests set it lower)
 # The heartbeat keeps no descriptor of ours open (a caller that captures our
-# output, `$(build-slot ...)` or `| tee`, would otherwise wait for its last sleep),
-# and it stops when we are gone or the slot is no longer ours.
-( while kill -0 $$ 2>/dev/null && [ "$(field token)" = "$TOKEN" ]; do
-    touch "$SLOT/heartbeat" 2>/dev/null; sleep 20
-  done ) >/dev/null 2>&1 </dev/null &
+# output, `$(build-slot ...)` or `| tee`, would otherwise wait for its last sleep).
+# It touches the slot every 20 s. Once we are gone without releasing it (stopped or
+# killed), it frees it at once instead of leaving it to look stale.
+( touched=-20
+  while kill -0 $$ 2>/dev/null; do
+    if [ $((SECONDS - touched)) -ge 20 ]; then
+      [ "$(field token)" = "$TOKEN" ] || exit 0
+      touch "$SLOT/heartbeat" 2>/dev/null; touched=$SECONDS
+    fi
+    if [ "$LANE" = light ] && [ "$LIGHT_MAX_HOLD" -gt 0 ] && [ $((SECONDS - ACQUIRED_SECONDS)) -ge "$LIGHT_MAX_HOLD" ]; then
+      break
+    fi
+    sleep "$BEAT"
+  done
+  [ "$(field token)" = "$TOKEN" ] && rm -rf "$SLOT" ) >/dev/null 2>&1 </dev/null &
 HB_PID=$!
 echo "build-slot: acquired by $ME after ${ACQ_WAIT}s (${LANE} lane): $CMDLINE" >&2
 

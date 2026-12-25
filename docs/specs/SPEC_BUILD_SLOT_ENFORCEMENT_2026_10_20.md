@@ -51,6 +51,14 @@ An agent's processes share a memory limit, and two large compiles at once can pa
 
 A `build.jobs` in a cargo configuration file is not read; the environment variable takes its place.
 
+### Runs that are stopped, unwanted or hung
+
+- **Stopped:** when the script is gone without releasing its slot, its heartbeat subshell frees the slot within a few seconds instead of leaving it to look stale.
+- **A queued run that is no longer wanted:** `build-slot withdraw [pid] [reason]` takes the caller's own queued runs out of the line; each ends with exit 75 and nothing run. `status` shows each waiter's pid.
+- **A light run held longer than 15 minutes** (`BUILD_SLOT_LIGHT_MAX_HOLD`, 0 for never) gives the lane up and goes on running.
+- **A line that has waited long:** when a slot has been held for 10 minutes and the oldest waiter has waited 10, srv tells the holder's agent once, then at most hourly. Nothing is stopped.
+- A waiter's loop takes no arithmetic on the output of a command that can fail (a ticket's time that cannot be read ends nothing).
+
 ## 4. The enforcement: a shim in the way
 
 Agent shells already put `~/.agentmux/tools/bin` ahead of the system PATH (`tool_store::tools_path`, `UserToolsPrecedence::BeforeExisting`, used for every agent turn in `server/agent_handlers/input.rs`). At startup srv installs a shim there for each heavy tool (`agentmux_common::build_slot`, called from `bootstrap/background.rs`): `cargo`, `task`, `npm`, `npx` and `docker`. Each is the same two files under the tool's name:

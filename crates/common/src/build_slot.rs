@@ -87,7 +87,7 @@ pub fn lock_dir() -> Option<PathBuf> {
 }
 
 /// The longest a waiter's ticket counts without being touched: the script's own `TICKET_MAX_SECS`.
-const TICKET_MAX_SECS: u64 = 300;
+pub const TICKET_MAX_SECS: u64 = 300;
 
 /// Whether `agent` has a run waiting in either of the lock's queues under `root`. A waiter's ticket holds
 /// `<agent>: <command>`, is touched as the waiter polls, and is removed when its turn comes.
@@ -118,7 +118,11 @@ pub fn holder() -> Option<SlotHolder> {
 /// The holder recorded under `root` at `now_secs`: none when the slot is free, when its owner
 /// file is not written yet, or when nobody has kept it alive for `STALE_SECS` (a dead holder).
 pub fn read_holder(root: &Path, now_secs: u64) -> Option<SlotHolder> {
-    let slot = root.join("slot");
+    read_holder_at(&root.join("slot"), now_secs)
+}
+
+/// [`read_holder`] for one slot folder (`slot`, `slot-2`, `slot-light`).
+pub fn read_holder_at(slot: &Path, now_secs: u64) -> Option<SlotHolder> {
     let text = std::fs::read_to_string(slot.join("owner")).ok()?;
     let alive_at = [slot.join("heartbeat"), slot.clone()]
         .iter()

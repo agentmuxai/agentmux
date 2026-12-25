@@ -16,6 +16,8 @@
 //! - writes `<slot>/idle` (`build-slot status` prints "idle for N min, no CPU"), and
 //! - tells the holder's agent once, then at most once an hour while it stays idle.
 //!
+//! The same look tells a holder whose line has waited long (`build_slot_waiting.rs`), idle or not.
+//!
 //! The decisions are pure ([`Watch::observe`], [`run_processes`]) and the process list is a
 //! parameter of [`check`], so they are tested without a clock or a running build.
 
@@ -28,16 +30,19 @@ use agentmux_common::build_slot::{self as slot, SlotHolder};
 
 use crate::backend::reactive::ReactiveHandler;
 
+#[path = "build_slot_waiting.rs"]
+mod waiting;
+
 /// A holder whose tree used no CPU for this long is idle.
 pub const IDLE_AFTER_SECS: u64 = 10 * 60;
 /// While it stays idle, its agent hears of it at most this often.
 pub const RENOTIFY_SECS: u64 = 60 * 60;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
-/// The script's own heartbeat (a subshell that touches a file every 20 s) is in the tree, and a
+/// The script's own heartbeat (a subshell that wakes every few seconds) is in the tree, and a
 /// fork under Git Bash costs it a little CPU each time. That much, plus [`NOISE_MS_PER_SEC`] for
 /// every second since the CPU last moved, is not work.
 const NOISE_FLOOR_MS: u64 = 500;
-const NOISE_MS_PER_SEC: u64 = 5;
+const NOISE_MS_PER_SEC: u64 = 10;
 
 /// The variable the script gives the command it runs: the run's token.
 const RUN_VAR: &str = "BUILD_SLOT_RUN=";
@@ -241,12 +246,16 @@ fn snapshot() -> Vec<Proc> {
 /// the handler lock is held (#2577: on 2026-11-15 that stopped all agent messaging on a machine for two hours). So the
 /// delivery runs inside `runtime`, and a panic in it is logged and costs this note, not the watch.
 fn tell_holder(runtime: &tokio::runtime::Handle, handler: &ReactiveHandler, idle: &Idle, now: u64) {
+    tell(runtime, handler, &idle.holder.agent, &note_text(idle, now), "it is idle");
+}
+
+/// Delivers `text` to `agent` as [`tell_holder`] describes.
+fn tell(runtime: &tokio::runtime::Handle, handler: &ReactiveHandler, agent: &str, text: &str, about: &str) {
     let _in_runtime = runtime.enter();
-    let text = note_text(idle, now);
-    match std::panic::catch_unwind(AssertUnwindSafe(|| handler.deliver_system_note(&idle.holder.agent, &text))) {
-        Ok(Ok(())) => tracing::info!(agent = %idle.holder.agent, idle_min = (now - idle.since) / 60, "build slot: told the holder it is idle"),
-        Ok(Err(e)) => tracing::debug!(agent = %idle.holder.agent, error = %e, "build slot: the idle holder was not told"),
-        Err(_) => tracing::error!(agent = %idle.holder.agent, "build slot: telling the idle holder panicked; the watch goes on"),
+    match std::panic::catch_unwind(AssertUnwindSafe(|| handler.deliver_system_note(agent, text))) {
+        Ok(Ok(())) => tracing::info!(agent = %agent, about, "build slot: told the holder"),
+        Ok(Err(e)) => tracing::debug!(agent = %agent, about, error = %e, "build slot: the holder was not told"),
+        Err(_) => tracing::error!(agent = %agent, about, "build slot: telling the holder panicked; the watch goes on"),
     }
 }
 
@@ -262,13 +271,20 @@ pub fn install() {
         return;
     };
     let spawned = std::thread::Builder::new().name("build-slot-idle".into()).spawn(move || {
-        let mut watch = Watch::default();
+        let (mut watch, mut told) = (Watch::default(), waiting::Told::default());
         loop {
             std::thread::sleep(CHECK_EVERY);
             let Some(root) = slot::lock_dir() else { return };
             let now = agentmux_common::time::now_secs_u64();
-            let Some(idle) = check(&root, &mut watch, now, snapshot).filter(|i| i.notify) else { continue };
-            tell_holder(&runtime, crate::backend::reactive::get_global_handler(), &idle, now);
+            let handler = crate::backend::reactive::get_global_handler();
+            if let Some(idle) = check(&root, &mut watch, now, snapshot).filter(|i| i.notify) {
+                tell_holder(&runtime, handler, &idle, now);
+            }
+            for crowded in waiting::crowded(&root, now) {
+                if told.due(&crowded.holder.token, now, RENOTIFY_SECS) {
+                    tell(&runtime, handler, &crowded.holder.agent, &waiting::note_text(&crowded), "others are waiting");
+                }
+            }
         }
     });
     if let Err(e) = spawned {
