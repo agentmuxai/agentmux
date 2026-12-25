@@ -16,7 +16,7 @@
  * REPORT_LOGIN_PERSIST_FAILURE_AND_STUCK_WORKING_2026_07_27.md.
  */
 
-import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
@@ -264,6 +264,22 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             vi.useRealTimers();
             forgetRefusedSend(BLOCK_ID);
             setComposerDraft(BLOCK_ID, "");
+        });
+
+        // Else the pane, which gives an unoffered message back to the composer, would give back one that is being sent.
+        it("that is sent again is not kept while it is on its way, and is kept anew if refused", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "see this", attachments: [file] });
+            let onTheWay: unknown = "not sent";
+            await refuse(() => (onTheWay = refusedSendOf(BLOCK_ID)));
+            expect(onTheWay).toBeUndefined();
+            expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "see this", attachments: [file] });
+        });
+
+        it("kept before is left kept while another message is sent", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "an earlier one", attachments: [] });
+            let onTheWay: unknown = "not sent";
+            await refuse(() => (onTheWay = refusedSendOf(BLOCK_ID)));
+            expect(onTheWay).toEqual({ text: "an earlier one", attachments: [] });
         });
 
         it("with no failure row puts its text and files back in the composer, and keeps no copy", async () => {
