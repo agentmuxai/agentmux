@@ -18,6 +18,7 @@ pub mod git;
 pub mod jobs;
 pub mod platform;
 pub mod runs;
+mod side_data;
 pub mod trash_worker;
 
 use std::collections::HashMap;
@@ -381,7 +382,7 @@ fn entry_error_message(err: &io::Error) -> String {
 /// known folder: on macOS that alone can raise a privacy prompt the user
 /// didn't ask for (spec §9.1.5). A folder `dirs` can't name is left out.
 pub fn home_and_known_places() -> (String, Vec<FsPlace>) {
-    let home = dirs::home_dir().map(|h| display_path(&h)).unwrap_or_default();
+    let home = agentmux_common::home::dir().map(|h| display_path(&h)).unwrap_or_default();
     let mut places = Vec::new();
     if !home.is_empty() {
         places.push(FsPlace { id: "home".to_string(), label: "Home".to_string(), path: home.clone(), kind: FsPlaceKind::Home });
@@ -489,7 +490,7 @@ impl ProtectedPaths {
     /// right before a mutation reflects the filesystem as it is then.
     pub fn current() -> Self {
         let canon = |p: PathBuf| -> PathBuf { path_key(&p.canonicalize().unwrap_or(p)) };
-        let home = dirs::home_dir().map(canon);
+        let home = agentmux_common::home::dir().map(canon);
         let data_root = Some(canon(crate::backend::base::get_mux_data_dir()));
 
         // A binary sitting directly in home (or anywhere above it) must not

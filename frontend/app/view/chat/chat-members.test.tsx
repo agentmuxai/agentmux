@@ -114,7 +114,10 @@ describe("the members of a conversation", () => {
         // Not offered against yourself: the one Block is Jory's.
         expect(screen.getAllByRole("button", { name: "Block" }).length).toBe(1);
         fireEvent.click(screen.getByRole("button", { name: "Block" }));
-        screen.getByRole("group", { name: "Block Jory?" });
+        // A direct message from someone blocked still arrives, collapsed: the question must not say it can't.
+        const asked = screen.getByRole("group", { name: "Block Jory?" }).textContent ?? "";
+        expect(asked).toContain("their direct messages are collapsed");
+        expect(asked).not.toContain("can't message you");
         expect(fake.blockedKeys.size).toBe(0);
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(screen.queryByRole("group")).toBeNull();

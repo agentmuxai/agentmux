@@ -16,12 +16,12 @@ import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { SEAT_ROLES, type SeatRole } from "../../../agent-model/seat-format";
 import { sortByLastUsed } from "../agent-recency";
 import { useAgentList } from "../use-agent-list";
+import { seatErrorText } from "../seat-roster";
 
 /** Shown when srv refuses a channel-local agent (§2): it has no shared definition to hold a seat. */
 export const noSharedDefinitionNote = (): string =>
     t("agentSeatPanel.noSharedDefinition");
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
  * What the seat form holds. A panel that gets its own from the list keeps its edits when the list rebuilds it
@@ -34,6 +34,7 @@ export const createSeatForm = () => {
     // The further leads, one picker each ("" is a row not yet chosen).
     const [alsoLeads, setAlsoLeads] = createSignal<string[]>([]);
     const [area, setArea] = createSignal("");
+    const [steward, setSteward] = createSignal(false);
     const [busy, setBusy] = createSignal<"save" | "clear" | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [saved, setSaved] = createSignal<string | null>(null);
@@ -50,6 +51,8 @@ export const createSeatForm = () => {
         setAlsoLeads,
         area,
         setArea,
+        steward,
+        setSteward,
         busy,
         setBusy,
         error,
@@ -107,7 +110,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
 
     const form = props.form ?? createSeatForm();
     const { role, setRole, qualifier, setQualifier, lead, setLead, alsoLeads, setAlsoLeads, area, setArea } = form;
-    const { setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
+    const { steward, setSteward, setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
     const [importing, setImporting] = createSignal(false);
 
     // Fill the form from the seat as listed, and again whenever that seat
@@ -115,7 +118,8 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     createEffect(() => {
         if (agents() === undefined) return;
         const s = seat();
-        const key = JSON.stringify(s ?? null);
+        const held = self()?.steward === true;
+        const key = JSON.stringify([s ?? null, held]);
         if (key === filledFrom()) return;
         setFilledFrom(key);
         setRole(s?.role ?? "");
@@ -123,6 +127,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setLead(s?.lead ?? "");
         setAlsoLeads(s?.also_leads ?? []);
         setArea(s?.area ?? "");
+        setSteward(held);
     });
 
     const roleOptions = (): SelectOption[] => [
@@ -152,14 +157,23 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
             // The list goes only when it changed: absent leaves it as it is, so an edit of another field never touches it.
             const also = alsoLeads().filter((id) => id !== "" && id !== lead());
             const alsoChanged = JSON.stringify(also) !== JSON.stringify(seat()?.also_leads ?? []);
+            // The duty too: an edit of another field must not give it or take it.
+            const stewardChanged = steward() !== (self()?.steward === true);
             const input =
                 kind === "clear" || r === ""
                     ? null
-                    : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim(), ...(alsoChanged ? { also_leads: also } : {}) };
+                    : {
+                          role: r,
+                          qualifier: qualifier().trim(),
+                          lead: lead(),
+                          area: area().trim(),
+                          ...(alsoChanged ? { also_leads: also } : {}),
+                          ...(stewardChanged ? { steward: steward() } : {}),
+                      };
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
-            const text = errorText(e);
+            const text = seatErrorText(e);
             setError(/no shared definition/.test(text) ? noSharedDefinitionNote() : text);
         } finally {
             setBusy(null);

@@ -47,6 +47,8 @@ mod memory;
 mod memory_tool;
 mod message_tool;
 mod move_in_tool;
+/// How long the `MoveIn` tool waits for srv; the loop's own deadline has to be longer.
+pub(crate) const MOVE_IN_WAIT: std::time::Duration = move_in_tool::WAIT;
 mod notify_tool;
 mod supervisor_tool;
 mod clone_behind;

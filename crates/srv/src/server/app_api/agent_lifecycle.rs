@@ -42,6 +42,7 @@ impl LifecycleRequest {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) status: StatusCode,
     pub(super) message: String,
@@ -108,7 +109,7 @@ pub(super) fn actor_of(state: &AppState, caller: Option<&Caller>, action: &str) 
     let Some(uid) = caller.and_then(Caller::uid) else {
         return Err(refuse(
             StatusCode::UNAUTHORIZED,
-            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Swarm or My Agents"),
+            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Fleet pane or My Agents"),
         ));
     };
     let def = state
@@ -278,6 +279,9 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
             return Err(refuse(StatusCode::CONFLICT, format!("Agents stop {}: {}", target.name, failed.error)));
         }
     } else {
+        if !actor.person {
+            crate::backend::user_stop::note_agent_stop(&block_id, &actor.slug);
+        }
         crate::sagas::agent_teardown::stop(state, &block_id, true, None)
             .await
             .map_err(|e| refuse(StatusCode::CONFLICT, format!("Agents stop {}: {e}", target.name)))?;

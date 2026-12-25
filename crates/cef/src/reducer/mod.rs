@@ -270,6 +270,12 @@ impl HostState {
         }
     }
 
+    /// Whether AgentMux goes on after a window closing now: background service is on and no quit is under way.
+    /// `CloseWindow` carries it, so srv keeps the last window's agents going.
+    pub fn stays_running_after_close(&self) -> bool {
+        self.background_service_enabled && self.quit_state == QuitState::Running
+    }
+
     /// Allocate the next event version. Called inside reducer arms
     /// when emitting an event. Saturating, like srv's and the launcher's:
     /// a wrap to 0 would break the monotonic-version contract.

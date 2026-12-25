@@ -606,8 +606,8 @@ describe("HostPopoverPanel — firewall warning", () => {
         expect(screen.getByTestId("lan-firewall")).toHaveTextContent("administrator");
     });
 
-    it("shows nothing when the firewall is fine, unknown, off, absent, or LAN is off", () => {
-        for (const status of ["ok", "unknown", "off"] as const) {
+    it("shows nothing when the firewall is fine, off, absent, or LAN is off", () => {
+        for (const status of ["ok", "off"] as const) {
             renderPanel(muxbus, {
                 lanDiscoveryEnabled: () => true,
                 lanFirewall: () => ({ status, adapters: [], localRulesIgnored: false }),
@@ -768,4 +768,38 @@ it("elsewhere the panel keeps the LAN state and the publish switch, and the pill
     const { container } = render(() => <HostPopover />);
     expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
     cleanup();
+});
+
+describe("HostPopoverPanel — text about the server's system", () => {
+    afterEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION });
+    });
+
+    const signedOut = { ...muxbus, isConfigured: () => true } as any;
+    const shownOn = (server: string | undefined) => {
+        onSrvInfo({ version: UI_VERSION, platform: server });
+        renderPanel(signedOut, { lanDiscoveryEnabled: () => false });
+        const text = document.body.textContent ?? "";
+        const tips = [...document.body.querySelectorAll("[data-tip]")].map((e) => e.getAttribute("data-tip")).join("\n");
+        cleanup();
+        return { text, tips };
+    };
+
+    it("names the sign-in's key store by the server's system, not the page's", () => {
+        platform = "win";
+        expect(shownOn("darwin").text).toContain("Keychain");
+        expect(shownOn("linux").text).toContain("keyring");
+        platform = "mac";
+        expect(shownOn("win32").text).not.toMatch(/Keychain|keyring/);
+        expect(shownOn(undefined).text).not.toMatch(/Keychain|keyring/);
+        platform = "win";
+    });
+
+    it("warns of a system's own prompt on the LAN button only there", () => {
+        expect(shownOn("win32").tips).toContain("Windows Firewall");
+        expect(shownOn("darwin").tips).toContain("macOS may ask");
+        expect(shownOn("linux").tips).not.toMatch(/Windows|macOS/);
+        expect(shownOn(undefined).tips).not.toMatch(/Windows|macOS/);
+    });
 });

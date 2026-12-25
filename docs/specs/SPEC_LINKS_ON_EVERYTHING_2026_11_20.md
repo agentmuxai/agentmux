@@ -42,6 +42,7 @@ One row per kind of thing the recogniser knows. The kind is a file in a registry
 | Pull request or issue | `PR 123`, `PR #123`, `pull 123`, `owner/repo#123`, a `github.com/.../pull/N` or `/issues/N` address | The repository the surface knows (§3.1), never one written in the text | A browser page (D1) | Plain text |
 | File | A name with a known extension (`findings.md`), a relative path (`src/notes/plan.md`), an absolute path, with an optional `:line` | The author's workspace (§6) | The Editor at the file (and line) | A muted word with a reason on hover (§5) |
 | Address | `http://` or `https://`, and the bare domains `linkify-it` finds today | Scheme allowlist: http and https only (§6) | A browser page, or the person's browser by the framework's rules | Plain text |
+| Place | A view's own label and one of its places', both (`Connectors > Assistants`, `Settings › Recording`), in an agent's replies only: never in the app's own text, code or a quoted block (deep links G4) | The deep-links registry's labels, in the person's language | That place | Plain text |
 | Tab | "tab 2", "the other tab", only when the surface can say which window it is in | The window's tabs | That tab | Plain text. Later build (D8) |
 | Commit | 7 to 40 hex characters next to the word `commit`, or `owner/repo@sha` | The surface's repository | A browser page | Plain text. Later build (D8) |
 

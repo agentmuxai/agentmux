@@ -7,7 +7,7 @@ members = ["crates/srv", "crates/srv-core", "crates/cef", "crates/launcher", "cr
 # RFC #857 Phase 1.
 [workspace.package]
 
-version = "0.60.93"
+version = "0.60.97"
 
 # Dev and test builds keep file and line tables, not full debug info: panic backtraces name the
 # same frames and the same file:line, and a build is about 14% faster with a ~7% lower peak (a
@@ -87,6 +87,7 @@ strip = true
 # CARGO_PROFILE_RELEASE_DEBUG for it, so its PDBs name every function). Set here it applies to every
 # platform, and under full LTO with one codegen unit macOS and Linux carry the debug info through the
 # whole link only to strip it: the macOS release build went from about 90 minutes to 5 hours.
+# The macOS and Windows desktop packages build the server and the host with thin LTO instead (scripts/release-lto.sh).
 lto = true
 codegen-units = 1
 opt-level = "s"

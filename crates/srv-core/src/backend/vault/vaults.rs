@@ -289,13 +289,18 @@ pub fn create(store: &Store, name: &str, agents: VaultAgents) -> Result<VaultInf
     Ok(VaultInfo { id, label: name.clone(), name, agents, entries: 0, sharing: None })
 }
 
-/// Renames a Vault and sets who may use it.
-pub fn update(store: &Store, id: &str, name: &str, agents: VaultAgents) -> Result<(), String> {
+/// Renames a Vault and sets who may use it; with no `agents`, that stays as stored.
+pub fn update(store: &Store, id: &str, name: &str, agents: impl Into<Option<VaultAgents>>) -> Result<(), String> {
     store.vault_info(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {id}"))?;
     let name = clean_name(store, name, Some(id))?;
-    let agents = clean_agents(agents)?;
-    let (mode, ids) = columns(&agents);
-    store.vault_set(id, &name, mode, &ids).map_err(|e| e.to_string())?;
+    match agents.into() {
+        Some(agents) => {
+            let (mode, ids) = columns(&clean_agents(agents)?);
+            store.vault_set(id, &name, mode, &ids)
+        }
+        None => store.vault_rename(id, &name),
+    }
+    .map_err(|e| e.to_string())?;
     record(store, "", &name, PERSON, "changed a Vault", &name, "done");
     Ok(())
 }

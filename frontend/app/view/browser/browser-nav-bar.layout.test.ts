@@ -100,8 +100,7 @@ type Row = {
 let rows: Record<"narrow" | "wide" | "mid" | "zoomed", Row>;
 let typing: { blurred: string; focused: string; value: string; start: number; end: number; active: string };
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const html =
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>` +
         bar("narrow", 360, 1) +
@@ -194,9 +193,8 @@ beforeAll(async () => {
     }
 }, 90_000);
 
-describe("the browser toolbar when it wraps", () => {
+describe.skipIf(!BROWSER)("the browser toolbar when it wraps", () => {
     it("puts the address bar above the buttons in a thin pane, and Tab starts there", () => {
-        if (!BROWSER) return;
         expect(rows.narrow.width).toBeLessThan(TOOLBAR_STACK_BELOW_PX);
         expect(rows.narrow.order).toEqual(["browser-address-wrap", "browser-nav-group--bookmarks", "browser-nav-break", "browser-nav-group--nav", "browser-nav-group--profile"]);
         expect(rows.narrow.addressAbove).toBe(true);
@@ -210,7 +208,6 @@ describe("the browser toolbar when it wraps", () => {
     });
 
     it("keeps a wide pane on one row, with the DOM's tab order", () => {
-        if (!BROWSER) return;
         for (const name of ["wide", "mid"] as const) {
             expect(rows[name].width).toBeGreaterThanOrEqual(TOOLBAR_STACK_BELOW_PX);
             expect(rows[name].order[0]).toBe("browser-nav-group--nav");
@@ -223,7 +220,6 @@ describe("the browser toolbar when it wraps", () => {
     });
 
     it("wraps a 500px pane at 200% zoom, where the bar's own width is under the breakpoint", () => {
-        if (!BROWSER) return;
         expect(rows.zoomed.width).toBeLessThan(TOOLBAR_STACK_BELOW_PX);
         expect(rows.zoomed.order[0]).toBe("browser-address-wrap");
         expect(rows.zoomed.addressAbove).toBe(true);

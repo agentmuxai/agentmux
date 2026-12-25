@@ -13,15 +13,38 @@ use super::{SupervisorState, SupervisorStatus, Verdict};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
-/// Continuations sent in the last hour, across every pane. In memory: a restart starts a fresh hour.
+/// Judge calls and continuations of the last hour, across every pane. `caps` keeps a copy in the store, so a restart does
+/// not start a fresh hour.
 #[derive(Debug, Default)]
 pub struct Budget {
     /// (reservation number, when) in the order they were taken.
     sent: VecDeque<(u64, u64)>,
     next: u64,
+    /// The stored hour has been read back.
+    restored: bool,
 }
 
 impl Budget {
+    /// Read the stored hour back, once: `load` gives what [`Budget::entries`] gave, and is not asked again after it answers.
+    pub fn restore_with<E: std::fmt::Display>(&mut self, load: impl FnOnce() -> Result<Vec<(u64, u64)>, E>) {
+        if self.restored {
+            return;
+        }
+        match load() {
+            Ok(stored) => {
+                self.next = stored.iter().map(|(n, _)| *n).max().unwrap_or(0).max(self.next);
+                self.sent.extend(stored);
+                self.restored = true;
+            }
+            Err(e) => tracing::warn!(error = %e, "supervisor: could not read its hourly count"),
+        }
+    }
+
+    /// (reservation number, when) of what is counted now.
+    pub fn entries(&self) -> Vec<(u64, u64)> {
+        self.sent.iter().copied().collect()
+    }
+
     /// Count a continuation sent at `now_ms` if fewer than `cap` went in the last
     /// hour (`cap` 0 is no cap) and return its reservation number for [`Budget::refund`];
     /// else `Err` with the milliseconds until one is free.
@@ -91,6 +114,12 @@ pub fn backed_off(cooldown_secs: u32, sent: u32) -> u32 {
     cooldown_secs.saturating_mul(1 << sent.min(10)).min(BACKOFF_MAX_SECS.max(cooldown_secs))
 }
 
+/// How long after a turn's end its judgement waits: the quiet the person asked for, and no less than the backed-off
+/// cooldown. 0 judges at once.
+pub fn look_delay_ms(quiet_minutes: u32, cooldown_secs: u32, sent: u32) -> u64 {
+    (u64::from(quiet_minutes) * 60_000).max(u64::from(backed_off(cooldown_secs, sent)) * 1_000)
+}
+
 /// The start of a pane's reason while its continuation waits ("Continuing after a 30 s wait: ...").
 /// It names the wait, not the time left, so it is true for as long as the pane shows it.
 pub const WAIT_PREFIX: &str = "Continuing after a ";
@@ -110,39 +139,6 @@ pub fn drop_restarted_wait(state: &mut SupervisorState) -> bool {
     true
 }
 
-/// What a waiting continuation checks when its wait is over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WaitOver {
-    /// A newer turn end or a mode change has taken the pane over.
-    pub superseded: bool,
-    pub switched_off: bool,
-    pub mode_changed: bool,
-    /// A turn is running now: the user's message, a jekt, a job, a Schedule injection.
-    pub turn_running: bool,
-    /// The user's Stop ended the turn.
-    pub stopped: bool,
-}
-
-impl WaitOver {
-    /// Why the continuation is dropped instead of sent, or `None` to send it.
-    /// A continuation never lands after a different turn than the one the judge saw.
-    pub fn drop_reason(&self) -> Option<&'static str> {
-        if self.superseded {
-            Some("superseded")
-        } else if self.switched_off {
-            Some("switched off")
-        } else if self.mode_changed {
-            Some("mode changed")
-        } else if self.turn_running {
-            Some("another turn started")
-        } else if self.stopped {
-            Some("stopped")
-        } else {
-            None
-        }
-    }
-}
-
 /// The notice group of a stop: a question or "blocked" needs the user; a
 /// Continue verdict that a limit turned into a pause hit a limit; an agent
 /// that can't run, or a continuation that couldn't be delivered, failed.
@@ -153,6 +149,34 @@ pub fn pause_group(action: &Action, verdict: Option<Verdict>, undeliverable: boo
         (Action::Pause(_), _) => NoticeGroup::Limit,
         _ => NoticeGroup::Done,
     }
+}
+
+/// Keeps the ask a pane has alerted the person to, and says whether `action` is that same ask again: then the pane is
+/// updated and nobody is alerted a second time. The person writing to the agent starts afresh (`reset_run`).
+pub fn repeats_ask(state: &mut SupervisorState, action: &Action, verdict: Option<Verdict>) -> bool {
+    match (action, verdict) {
+        (Action::Pause(why), Some(Verdict::NeedsUser | Verdict::Blocked)) => {
+            let repeat = same_ask(&state.asked, why);
+            state.asked = why.clone();
+            repeat
+        }
+        (Action::Done(_), _) => {
+            state.asked.clear();
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Whether two of the judge's sentences are about the same ask: it words one ask differently each time, so half of the
+/// shorter one's longer words are enough.
+fn same_ask(before: &str, now: &str) -> bool {
+    let words = |text: &str| {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3).map(str::to_string).collect::<std::collections::HashSet<_>>()
+    };
+    let (a, b) = (words(before), words(now));
+    let fewer = a.len().min(b.len());
+    fewer > 0 && a.intersection(&b).count() * 2 >= fewer
 }
 
 /// Why a continuation went nowhere: the pane's agent had stopped, so there was nothing to send it to.
@@ -272,6 +296,14 @@ mod tests {
     }
 
     #[test]
+    fn a_judgement_waits_for_quiet_and_no_less_than_the_cooldown() {
+        assert_eq!(look_delay_ms(10, 30, 0), 600_000);
+        assert_eq!(look_delay_ms(1, 30, 3), 240_000, "backed off past the quiet");
+        assert_eq!(look_delay_ms(0, 30, 0), 30_000);
+        assert_eq!(look_delay_ms(0, 0, 5), 0);
+    }
+
+    #[test]
     fn a_wait_left_by_a_previous_run_is_cleared_and_nothing_else_is() {
         let waiting = |reason: &str, status| SupervisorState {
             status,
@@ -292,18 +324,18 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_continuation_is_sent_only_when_nothing_has_changed() {
-        assert_eq!(WaitOver::default().drop_reason(), None);
-        let drops = [
-            WaitOver { superseded: true, ..Default::default() },
-            WaitOver { switched_off: true, ..Default::default() },
-            WaitOver { mode_changed: true, ..Default::default() },
-            WaitOver { turn_running: true, ..Default::default() },
-            WaitOver { stopped: true, ..Default::default() },
-        ];
-        for d in drops {
-            assert!(d.drop_reason().is_some(), "{d:?}");
-        }
+    fn the_same_ask_alerts_once_and_again_once_the_person_has_written_or_it_is_done() {
+        let mut state = SupervisorState::default();
+        let ask = |text: &str| Action::Pause(text.to_string());
+        let needs = Some(Verdict::NeedsUser);
+        assert!(!repeats_ask(&mut state, &ask("The agent asks which database to migrate first."), needs));
+        assert!(repeats_ask(&mut state, &ask("It is asking which database should be migrated first."), needs));
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "another ask");
+        assert!(!repeats_ask(&mut state, &Action::Done("merged".into()), Some(Verdict::Done)));
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "after done");
+        state.reset_run();
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "after the person");
+        assert!(!repeats_ask(&mut state, &ask("5 continuations in a row; over to you."), Some(Verdict::Continue)), "a limit is no ask");
     }
 
     #[test]

@@ -124,6 +124,16 @@ describe("Browse the catalog", () => {
         expect(within(wavelab).queryByRole("button")).toBeNull();
     });
 
+    it("says an update would replace a skill that is not as the catalog listed it", async () => {
+        rpc.AppSkillsCatalogCommand.mockResolvedValue({
+            items: [item({ state: "update_edited", installed_version: "0.9.0", skill_id: "k2" }, { version: "1.1.0" })],
+        });
+        const word = within(await openBrowse()).getByRole("listitem", { name: "Word" });
+        expect(within(word).getByRole("button", { name: "Replace with the catalog's" })).toBeTruthy();
+        expect(within(word).queryByRole("button", { name: "Update to 1.1.0" })).toBeNull();
+        expect(word.textContent).toContain("0.9.0 is installed here, but not as the catalog listed it. Replacing overwrites your text.");
+    });
+
     it("says whether the app is on this computer, and which version, against the version it was tested on", async () => {
         const tested = (appVersion: string) => [{ skillVersion: "1.0.0", appVersion, platform: "windows", date: "2026-11-06", result: "pass" }];
         rpc.AppSkillsCatalogCommand.mockResolvedValue({

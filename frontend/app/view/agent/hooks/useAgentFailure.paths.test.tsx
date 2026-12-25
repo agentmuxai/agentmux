@@ -261,7 +261,7 @@ describe("the stored failure seeded at mount", () => {
             mk({ blockId: "blk-7" });
             await flush();
             // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
-            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"], ["blk-7", "agent:last_failure"]]);
+            expect(hub.atomCalls).toEqual(Array(3).fill(["blk-7", "agent:last_failure"]));
         });
     });
 
@@ -1167,6 +1167,24 @@ describe("Take over and Move here", () => {
                 await flush();
                 fire(held());
                 expect(ui.row()!.meta).toContain('not sent: "please do the thing"');
+            });
+        });
+
+        it("says it on a sign-in failure too, but never of AgentMux's own document", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "please do the thing", attachments: [] });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "please do the thing"');
+            });
+            forgetRefusedSend(BLOCK_ID);
+            rememberRefusedSend(BLOCK_ID, { text: "# Session Context", attachments: [], system: true });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).not.toContain("not sent");
             });
         });
 

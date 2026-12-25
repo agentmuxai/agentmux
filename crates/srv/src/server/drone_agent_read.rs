@@ -430,6 +430,9 @@ pub(super) fn run(state: &AppState, agent: &str, body: &Value) -> Result<Value, 
 /// Where the run stands: its step, loop iterations, what it waits for, and the names (never the values) of its variables.
 fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
     let Ok(rows) = state.mstore.drone_checkpoints_for(run_id) else { return Value::Null };
+    if rows.iter().any(|r| r.kind == crate::backend::storage::drone_retention::DROPPED_KIND) {
+        return json!({ "removed": "what the run read was removed 30 days after it ended" });
+    }
     let Ok(Some(cp)) = load(&rows) else { return Value::Null };
     // What each waiting block is, from the graph the run runs on: a key is shown only for a Wait.
     let graph = crate::server::drone_resume::graph_of(state, &cp.drone_id, &cp.graph).ok();
@@ -448,7 +451,8 @@ fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
                 (Some("approval"), _) => {
                     w.insert("answered_by".to_string(), json!("the person, in their AgentMux window"));
                 }
-                (Some("wait"), Some(key)) => {
+                // With the graph not kept there is no kind to read: a key that `resume` would take is one to show.
+                (kind, Some(key)) if kind == Some("wait") || (kind.is_none() && !crate::backend::drone_wait::is_for_person(key)) => {
                     w.insert("resume_key".to_string(), json!(key));
                 }
                 _ => {}
