@@ -27,6 +27,7 @@
  */
 
 import { refusedSendOf } from "../failure/refused-send";
+import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
 import { loginBackend } from "../flows/login-backend";
@@ -92,7 +93,7 @@ export interface UseAgentControllerStatusOptions {
      * succeeds silently and the 401 failure row lingers (the "Login Again does
      * nothing" symptom).
      */
-    onRecovered?: () => void;
+    onRecovered?: (srvRunsIt?: boolean) => void;
     /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
     onSignedInUnsent?: () => void;
     /**
@@ -578,6 +579,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
     opts.onLoginSuccess?.(email, unconfirmed);
@@ -585,7 +587,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     // useAgentCommands' fast-fail guard checks it on every send.
     c.dispatch({ type: "LoginRecoveryReleased", id });
     if (retryAfterLogin) {
-        opts.onRecovered?.();
+        opts.onRecovered?.(srvRunsIt());
     } else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) {
         // Typed while signed out, and this sign-in was made here: it is sent, not left in the box.
         opts.onSignedInUnsent();

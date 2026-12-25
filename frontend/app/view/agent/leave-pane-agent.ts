@@ -16,6 +16,7 @@
  */
 
 import { forgetRefusedSend } from "./failure/refused-send";
+import { forgetSrvHold } from "./offline/own-send";
 
 /** Meta keys that describe the agent in the pane, or its launch. A null deletes the key (srv `merge_meta`). */
 export const LEFT_AGENT_META: Record<string, null> = {
@@ -92,4 +93,5 @@ export async function leavePaneAgent(
     await deps.setMeta({ ...LEFT_AGENT_META });
     // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
     forgetRefusedSend(blockId);
+    forgetSrvHold(blockId);
 }

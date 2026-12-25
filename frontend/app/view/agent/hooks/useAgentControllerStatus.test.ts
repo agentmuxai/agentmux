@@ -66,6 +66,7 @@ vi.mock("../flows/run-provider-login", () => ({
 }));
 
 import { forgetRefusedSend, rememberRefusedSend } from "../failure/refused-send";
+import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { useAgentControllerStatus } from "./useAgentControllerStatus";
 import { RpcApi } from "@/app/store/rpc-api";
 import { prestartContainerAgent } from "../flows/launch-flow";
@@ -630,6 +631,22 @@ describe("useAgentControllerStatus — loginViaTerminal routes by retryAfterLogi
             await status.loginViaTerminal({ retryAfterLogin: true });
 
             expect(onRecovered).toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("says srv runs what it held, though the restarted agent accepts it before the restart is answered", async () => {
+        rememberOwnSend("block-held", { id: "m1", text: "deploy X" });
+        noteSrvHolds("block-held", "m1");
+        vi.mocked(RpcApi.ControllerResyncCommand).mockImplementationOnce(async () => noteSrvRuns("block-held", "m1"));
+        const onRecovered = vi.fn();
+        await createRoot(async (dispose) => {
+            const status = useAgentControllerStatus({ blockId: "block-held", provider: () => claude, log: () => {}, onRecovered });
+            terminalSuccess();
+            await status.loginViaTerminal({ retryAfterLogin: true });
+
+            expect(RpcApi.ControllerResyncCommand).toHaveBeenCalled();
+            expect(onRecovered).toHaveBeenCalledWith(true);
             dispose();
         });
     });
