@@ -58,12 +58,18 @@ pub fn headless_running_words(pid: i32, stable_exe: Option<&Path>) -> (&'static 
     )
 }
 
+/// [`headless_running_words`] for this launch. What started it was noted, and its name taken out of the environment,
+/// before anything else ran (`autostart::take_stable_exe_env`), so it is asked for there.
+fn headless_running_words_here(pid: i32) -> (&'static str, String) {
+    headless_running_words(pid, crate::autostart::stable_target().ok().as_deref())
+}
+
 /// [`reclaim_stale_srv_lock`], and when a server started headless runs this folder: say what is running and how to use it
 /// or replace it, and stop. A second srv would fail on the folder's lock, and the splash would end on a bare "interrupted".
 /// The single-instance socket goes before the box, so a launch made while it is up is not handed to this one.
 pub fn reclaim_or_say_headless_running(data_dir: &Path, socket_path: &str) {
     if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
-        let (title, body) = headless_running_words(pid, std::env::var_os("AGENTMUX_STABLE_EXE").as_deref().map(Path::new));
+        let (title, body) = headless_running_words_here(pid);
         crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
         let _ = std::fs::remove_file(socket_path);
         tell_the_person(title, &body);
@@ -382,5 +388,30 @@ mod tests {
         assert!(!body.contains("agentmux stop") && !body.contains("agentmux open"), "{body}");
         let (_, other) = headless_running_words(4242, Some(Path::new("/home/person/AgentMux.AppImage")));
         assert!(other.contains("`agentmux stop`"), "{other}");
+    }
+
+    /// The same, as a launch learns it: from the environment at startup, which is then emptied. Runs again in a process of
+    /// its own, since what startup notes is the whole launcher's.
+    #[test]
+    fn a_tarball_start_is_still_known_after_startup_took_its_name_from_the_environment() {
+        const ALONE: &str = "AGENTMUX_TEST_TARBALL_BOX";
+        if std::env::var_os(ALONE).is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("agentmux.sh");
+            std::fs::write(&script, "#!/bin/sh\n").unwrap();
+            let test = concat!(module_path!(), "::a_tarball_start_is_still_known_after_startup_took_its_name_from_the_environment");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.split_once("::").unwrap().1, "--exact"])
+                .env(ALONE, "1")
+                .env("AGENTMUX_STABLE_EXE", &script)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        crate::autostart::take_stable_exe_env();
+        let (_, body) = headless_running_words_here(4242);
+        assert!(body.contains("`kill 4242`"), "{body}");
     }
 }

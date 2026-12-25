@@ -92,6 +92,7 @@
     ["crates/launcher/src/srv_spawner.rs", "std::env::current_exe(", 1, "test: migration_failed_tests::a_failed_start_is_shown_by_a_native_box, compiled on Linux only, runs the test binary again with a stand-in zenity", null],
     ["crates/launcher/src/stale_srv.rs", "\"/bin/ps\"", 1, "not-windows: macOS/Linux/unix-only code path", null],
     ["crates/launcher/src/stale_srv.rs", "\"/usr/sbin/lsof\"", 1, "not-windows: macOS/Linux/unix-only code path", null],
+    ["crates/launcher/src/stale_srv.rs", "std::env::current_exe(", 1, "test: a unix-only unit test runs the test binary again, so that what startup notes stays in that process", null],
     ["crates/launcher/src/supervisor/unix.rs", "\"sleep\"", 3, "test: sleeps killed with SIGKILL, for how srv's exit by signal is logged and for ending the CLIs a reaped srv left", null],
     ["crates/launcher/src/updating_window.rs", "&copy", 2, "mixed: the Windows copy calls no_window(); the other is the macOS clone's launcher (a unix-only code path, no console)", null],
     ["crates/launcher/src/upgrade.rs", "\"cmd\"", 1, "test: unit-test or fixture code, never on a user machine", null],
