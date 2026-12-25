@@ -327,6 +327,127 @@ history() {
     }' "${files[@]}"
 }
 
+# The memory this build may use, as "<MB> agent" (AgentMux sets AGENTMUX_AGENT_MEMORY_LIMIT_MB for
+# an agent's processes) or "<MB> container" (the cgroup this runs in), whichever is lower. Nothing when
+# neither is known.
+memory_limit() {
+  local a="${AGENTMUX_AGENT_MEMORY_LIMIT_MB:-}" c
+  c=$(cat "${BUILD_SLOT_CGROUP_MEMORY_FILE:-/sys/fs/cgroup/memory.max}" 2>/dev/null)
+  case "$a" in ''|*[!0-9]*) a=0 ;; esac
+  case "$c" in ''|*[!0-9]*) c=0 ;; esac   # "max": no limit
+  a=$((10#$a)); c=$(( 10#$c / 1048576 ))
+  if [ "$a" -gt 0 ] && { [ "$c" -eq 0 ] || [ "$a" -le "$c" ]; }; then echo "$a agent"
+  elif [ "$c" -gt 0 ]; then echo "$c container"; fi
+}
+
+# The memory in GB one compile job of the project in folder $1 needs, for a command of kind $2 (build
+# or check): BUILD_SLOT_JOB_MEMORY_GB, else what the nearest .build-slot file at or above the folder
+# says (job_memory_gb=N, check_job_memory_gb=N), else 2.
+job_memory_gb() {
+  local d key=job_memory_gb v="${BUILD_SLOT_JOB_MEMORY_GB:-}"
+  [ "$2" = check ] && key=check_job_memory_gb
+  if [ -z "$v" ]; then
+    d=$(cd "$1" 2>/dev/null && pwd) || d=""
+    while [ -n "$d" ]; do
+      if [ -f "$d/.build-slot" ]; then v=$(sed -n "s/^$key=\([0-9][0-9]*\).*/\1/p" "$d/.build-slot" | head -1); break; fi
+      [ "$d" = "$(dirname "$d")" ] && break
+      d=$(dirname "$d")
+    done
+  fi
+  case "$v" in ''|*[!0-9]*) v=2 ;; esac
+  v=$((10#$v)); [ "$v" -ge 1 ] || v=2
+  echo "$v"
+}
+
+cpu_count() {
+  local n="${BUILD_SLOT_CPUS:-}"
+  [ -n "$n" ] || n=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) n="${NUMBER_OF_PROCESSORS:-999}" ;; esac
+  echo "$n"
+}
+
+# The number of jobs cargo would run for the value $1 of -j or CARGO_BUILD_JOBS on $2 processors.
+job_count() {
+  local n="${1#-}"
+  case "$n" in ''|*[!0-9]*) echo "$2"; return ;; esac   # unset, or "default"
+  n=$((10#$n))
+  if [ "$n" != 0 ] && [ "${1#-}" != "$1" ]; then n=$(( $2 - n )); [ "$n" -ge 1 ] || n=1; fi
+  echo "$n"
+}
+
+# Keep a build's job count inside its memory limit: two large compiles at once can pass it, and the
+# build then fails however long it waited for the slot. Takes the command and leaves it in CMD, with
+# a job count on the command line that is too high lowered; exports CARGO_BUILD_JOBS when the count
+# cargo would use is more than the limit has room for. A count that is already low enough stays. A
+# cargo or task command with no room for one job is refused (exit 78), before it queues.
+limit_jobs() {
+  CMD=("$@")
+  local tool="${1##*[/\\]}" lim mb whose
+  tool="${tool%.exe}"; tool="${tool%.cmd}"
+  case "$tool" in cargo|task|npm|npx) ;; *) return 0 ;; esac
+  [ "$LANE" = light ] && return 0
+  lim=$(memory_limit); [ -n "$lim" ] || return 0
+  mb="${lim%% *}"; whose="${lim##* }"
+
+  local i arg prev="" sub="" word2="" dir="$PWD" kind=build what="$tool"
+  local long=--jobs short=-j asked="" at=-1 form=""
+  if [ "$tool" = cargo ]; then
+    for ((i = 1; i < ${#CMD[@]}; i++)); do
+      arg="${CMD[i]}"
+      [ "$arg" = -- ] && break
+      case "$prev" in
+        -C) dir="$arg"; prev=""; continue ;;
+        --manifest-path) dir=$(dirname "$arg"); prev=""; continue ;;
+        -Z|--config|--color|-j|--jobs|-p|--package|--features|--target|--target-dir|--profile) prev=""; continue ;;
+      esac
+      case "$arg" in
+        -C|-Z|--config|--color|--manifest-path|-j|--jobs|-p|--package|--features|--target|--target-dir|--profile) prev="$arg" ;;
+        --manifest-path=*) dir=$(dirname "${arg#*=}") ;;
+        +*|-*) ;;
+        *) if [ -z "$sub" ]; then sub="$arg"; elif [ -z "$word2" ]; then word2="$arg"; fi ;;
+      esac
+    done
+    case "$sub" in
+      check|c|clippy|doc|d|fix) kind=check ;;
+      build|b|test|t|bench|rustc|rustdoc|install|package|nextest|llvm-cov|tarpaulin|udeps|miri) ;;
+      *) return 0 ;;
+    esac
+    what="cargo $sub"
+    # To nextest, -j is the number of tests run at once: its compile jobs are --build-jobs.
+    if [ "$sub" = nextest ] || { [ "$sub" = llvm-cov ] && [ "$word2" = nextest ]; }; then long=--build-jobs; short=""; fi
+    prev=""
+    for ((i = 1; i < ${#CMD[@]}; i++)); do
+      arg="${CMD[i]}"
+      [ "$arg" = -- ] && break
+      if [ -n "$prev" ]; then asked="$arg"; at=$i; form=""; prev=""; continue; fi
+      if [ "$arg" = "$long" ] || { [ -n "$short" ] && [ "$arg" = "$short" ]; }; then prev="$arg"
+      elif [[ "$arg" == "$long="* ]]; then asked="${arg#*=}"; at=$i; form="$long="
+      elif [ -n "$short" ] && [[ "$arg" == -j?* ]]; then asked="${arg#-j}"; at=$i; form=-j
+      fi
+    done
+  fi
+
+  local gb room cpus want
+  gb=$(job_memory_gb "$dir" "$kind")
+  room=$(( mb / (gb * 1024) ))
+  if [ "$room" -lt 1 ]; then
+    case "$tool" in cargo|task) ;; *) return 0 ;; esac
+    echo "build-slot: not started: the $whose memory limit is $((mb / 1024)) GB, and one compile job of this $what needs about $gb GB." >&2
+    if [ "$whose" = agent ]; then
+      echo "build-slot: set agent:jobmemorylimitgb to at least $gb in AgentMux's settings, then restart this agent." >&2
+    else
+      echo "build-slot: give the container at least $gb GB of memory." >&2
+    fi
+    exit 78
+  fi
+  cpus=$(cpu_count)
+  if [ "$at" -ge 0 ]; then want=$(job_count "$asked" "$cpus"); else want=$(job_count "${CARGO_BUILD_JOBS:-}" "$cpus"); fi
+  [ "$want" -gt "$room" ] || return 0
+  export CARGO_BUILD_JOBS="$room"
+  [ "$at" -lt 0 ] || CMD[at]="$form$room"
+  echo "build-slot: cargo jobs set to $room (the $whose memory limit is $((mb / 1024)) GB, about $gb GB a job)" >&2
+}
+
 if [ "${1:-}" = "status" ]; then status; exit 0; fi
 if [ "${1:-}" = "history" ]; then history; exit 0; fi
 
@@ -334,6 +455,10 @@ REASON=""
 if [ "${1:-}" = "--reason" ]; then REASON="${2:-}"; shift 2; fi
 [ "${1:-}" = "--" ] && shift
 [ $# -ge 1 ] || { echo "usage: build-slot [--reason text] -- <command> [args...]" >&2; exit 64; }
+
+# Before anything waits or runs, also inside a held slot.
+limit_jobs "$@"
+set -- "${CMD[@]}"
 
 # A command started inside a held slot (task -> cargo) must not wait for itself, on either lane.
 if [ "${BUILD_SLOT_HELD:-}" = "1" ]; then exec "$@"; fi
