@@ -142,6 +142,25 @@ fn a_changed_part_is_refused_at_the_chunk_that_changed_and_nothing_after_it_is_w
 }
 
 #[test]
+fn one_changed_byte_anywhere_is_refused_or_changes_nothing_that_is_read() {
+    let summary = "history/continuity.state.jsonl";
+    let parts = [("agent.json", pattern(300)), ("history/current.jsonl", pattern(200)), (summary, b"{\"version\":2}\n".to_vec())];
+    let (bytes, manifest) = write(&parts, true);
+    for at in 0..bytes.len() {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0xFF;
+        let Ok(mut r) = open(changed) else { continue };
+        if r.verify_all().is_err() {
+            continue;
+        }
+        assert_eq!(r.manifest(), &manifest, "byte {at}");
+        for (path, body) in &parts {
+            assert_eq!(&r.read_part_bytes(path, u64::MAX).unwrap(), body, "byte {at}: {path}");
+        }
+    }
+}
+
+#[test]
 fn a_part_longer_or_shorter_than_its_manifest_says_is_refused() {
     let (bytes, _) = write(&[("x", pattern(1000))], false);
     let mut longer = entries(&bytes);

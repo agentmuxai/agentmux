@@ -224,12 +224,23 @@ async fn a_name_that_is_taken_and_a_file_that_was_changed_are_refused_and_nothin
     assert!(body["error"].as_str().unwrap().contains("already goes by"), "{body}");
 
     let path = w.dir.path().join(&w.file);
-    let mut bytes = std::fs::read(&path).unwrap();
-    let middle = bytes.len() / 3;
-    bytes[middle] ^= 0xFF;
-    std::fs::write(w.dir.path().join("changed.abf"), &bytes).unwrap();
-    let (status, body) = import(&w.state, &w.importer, "changed.abf", Some("copy"), Some("Other"), false).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let bytes = std::fs::read(&path).unwrap();
+    // One byte in the content of each part. A byte of a zip header can be one that nothing reads.
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let parts: Vec<(String, u64)> = (0..zip.len())
+        .map(|i| {
+            let part = zip.by_index(i).unwrap();
+            (part.name().unwrap().into_owned(), part.data_start().unwrap() + part.compressed_size() / 2)
+        })
+        .collect();
+    assert!(parts.iter().any(|(name, _)| name == place::SUMMARY_PART), "{parts:?}");
+    for (name, at) in parts {
+        let mut changed = bytes.clone();
+        changed[at as usize] ^= 0xFF;
+        std::fs::write(w.dir.path().join("changed.abf"), &changed).unwrap();
+        let (status, body) = import(&w.state, &w.importer, "changed.abf", Some("copy"), Some("Other"), false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+    }
     assert_eq!(definitions(&w.state), before);
     let gfs = w.state.global_transcript_store.clone().unwrap();
     assert!(gfs.zone_ids_with_prefix("agent:").unwrap().iter().all(|z| z.contains(&w.exporter.id)), "no zone was made for a refused import");
