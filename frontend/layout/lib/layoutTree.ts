@@ -19,6 +19,7 @@ import {
     DropDirection,
     FlexDirection,
     LayoutTreeActionType,
+    ResizeNodeOperation,
     LayoutTreeComputeMoveNodeAction,
     LayoutTreeDeleteNodeAction,
     LayoutTreeFocusNodeAction,
@@ -545,6 +546,10 @@ export function swapNode(layoutState: LayoutTreeState, action: LayoutTreeSwapNod
 
     const parentNode1 = findParent(layoutState.rootNode, action.node1Id);
     const parentNode2 = findParent(layoutState.rootNode, action.node2Id);
+    if (!parentNode1 || !parentNode2) {
+        console.warn("swapNode rejected: a swap endpoint is gone");
+        return;
+    }
     const parentNode1Index = parentNode1.children!.findIndex((child) => child.id === action.node1Id);
     const parentNode2Index = parentNode2.children!.findIndex((child) => child.id === action.node2Id);
 
@@ -622,28 +627,36 @@ function restoreNearestIfAllMinimized(root: LayoutNode | undefined, before: stri
     }
 }
 
-export function resizeNode(layoutState: LayoutTreeState, action: LayoutTreeResizeNodeAction) {
+/**
+ * Whether a resize must be refused whole: a target is gone, minimize-locked or given a size out of range. Resize ops
+ * come in before/after pairs whose unit sum is conserved, so applying only some of them would leak flex units.
+ */
+export function resizeRefused(state: LayoutTreeState, action: { type: string; resizeOperations?: ResizeNodeOperation[] }): boolean {
+    if (action.type !== LayoutTreeActionType.ResizeNode) return false;
     if (!action.resizeOperations) {
         console.error("invalid resizeNode operation. nodeSizes array must be defined.");
-    }
-    // Minimized is a locked state: reject the whole action if any target is locked.
-    // Resize ops come in before/after pairs whose unit sum is conserved — applying
-    // only the unlocked half would leak flex units, so it's all-or-nothing.
-    for (const resize of action.resizeOperations) {
-        if (isEffectivelyMinimized(findNode(layoutState.rootNode, resize.nodeId))) {
-            console.warn(`resizeNode rejected: node ${resize.nodeId} is minimize-locked`);
-            return;
-        }
+        return true;
     }
     for (const resize of action.resizeOperations) {
         if (!resize.nodeId || resize.size < 0 || resize.size > 100) {
             console.error("invalid resizeNode operation. nodeId must be defined and size must be between 0 and 100");
-            return;
+            return true;
         }
-        const node = findNode(layoutState.rootNode, resize.nodeId);
-        node.size = resize.size;
+        const node = findNode(state.rootNode, resize.nodeId);
+        // Gone: a pane that closed while its border was dragged. Minimized is a locked state.
+        if (!node || isEffectivelyMinimized(node)) {
+            console.warn(`resizeNode rejected: node ${resize.nodeId} is ${node ? "minimize-locked" : "gone"}`);
+            return true;
+        }
     }
+    return false;
+}
 
+export function resizeNode(layoutState: LayoutTreeState, action: LayoutTreeResizeNodeAction) {
+    if (resizeRefused(layoutState, action)) return;
+    for (const resize of action.resizeOperations) {
+        findNode(layoutState.rootNode, resize.nodeId)!.size = resize.size;
+    }
 }
 
 export function focusNode(layoutState: LayoutTreeState, action: LayoutTreeFocusNodeAction) {

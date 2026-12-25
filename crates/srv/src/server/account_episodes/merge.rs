@@ -82,6 +82,10 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
         let linked = agents_on(state, &dup.id);
         let mut moved = Vec::new();
         for agent in &linked {
+            // A container agent's sign-in is its own (`container::own_login`): it stays where it is, and the login it is linked to stays too.
+            if super::switch::runs_in_container(state, agent) {
+                continue;
+            }
             match standing(state, agent, &keep.id) {
                 // Someone asked for a move to another account and it hasn't landed: it stays theirs,
                 // and the next pass tries again.
@@ -131,7 +135,7 @@ enum Standing {
 }
 
 /// A pane the person (or an agent) stopped on purpose stays stopped.
-fn stopped(block: &crate::backend::obj::Block) -> bool {
+pub(super) fn stopped(block: &crate::backend::obj::Block) -> bool {
     crate::server::app_api::agent_attach::desired_of(block).as_deref() == Some(crate::server::app_api::agent_attach::DESIRED_STOPPED)
         || crate::server::app_api::agent_attach::stopped_this_run(&block.oid)
 }

@@ -23,6 +23,8 @@ import {
 } from "@/app/view/browser/browser-profiles";
 import { ProfileBadge } from "@/app/view/browser/browser-profile-menu";
 import { RememberedSignins } from "./remembered-signins";
+import { keyForSystem } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { settingsAtom } from "@/app/store/global";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
@@ -33,7 +35,10 @@ export const BROWSER_SETTINGS = {
     profiles: settingEntry({
         id: "browser.profiles",
         labelKey: "settings.browser.profiles.label",
-        descriptionKey: "settings.browser.profiles.description",
+        descriptionKey: () =>
+            keyForSystem(getPlatform(), "settings.browser.profiles.description", {
+                win32: "settings.browser.profiles.description.win32",
+            }),
         section: "browser",
         keywords: ["profile", "profiles", "account", "accounts", "sign in", "cookies", "incognito", "identity", "work", "agent", "agents"],
     }),

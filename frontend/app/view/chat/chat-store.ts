@@ -5,6 +5,7 @@
 // conversation, and one subscription to the store's pushed event. A pane holds the store while it is open (`retainChat`)
 // and the subscription lives as long as one does. Nothing polls (spec §4.6).
 
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { batch, createSignal } from "solid-js";
 import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
 import { mentionsIn } from "./chat-mentions";
@@ -44,10 +45,17 @@ export function conversationById(id: string | null | undefined): ChatConversatio
 let holders = 0;
 /** Conversations cached when the last pane closed: nothing was heard of them since, so they are read again. */
 const stale = new Set<string>();
+/** Conversations a reconnect marked stale: they are read again as far back as they had been read. */
+const rejoin = new Set<string>();
 /** How often the last pane has closed: a read that was under way through one is stale too. */
 let closes = 0;
+/** Moves at a reconnect and when the last pane closes: a read started before is not the one to wait for. */
+let epoch = 0;
+/** The read of each conversation that is under way. */
+const reading = new Map<string, { epoch: number; done: Promise<void> }>();
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
+let stopReconnect: (() => void) | null = null;
 let generation = 0;
 
 function client(): ChatClient | null {
@@ -149,6 +157,41 @@ async function rereadFolded(conversation: string): Promise<void> {
     );
 }
 
+/** Reads in flight per conversation, each collecting message updates pushed while its cached page is read. */
+const refreshing = new Map<string, Set<Map<string, ChatMessage>>>();
+
+function trackRefresh(conversation: string): Map<string, ChatMessage> {
+    const updates = new Map<string, ChatMessage>();
+    const active = refreshing.get(conversation);
+    if (active) active.add(updates);
+    else refreshing.set(conversation, new Set([updates]));
+    return updates;
+}
+
+function untrackRefresh(conversation: string, updates: Map<string, ChatMessage>): void {
+    const active = refreshing.get(conversation);
+    if (!active) return;
+    active.delete(updates);
+    if (!active.size) refreshing.delete(conversation);
+}
+
+function noteRefreshUpdate(conversation: string, message: ChatMessage): void {
+    const active = refreshing.get(conversation);
+    if (active) for (const updates of active) updates.set(message.id, message);
+}
+
+/**
+ * A pushed message belongs in the shown page when it updates one already there, or when the page is the whole
+ * conversation. On a full page with older pages still to load, a message older than the first shown is left out so
+ * the window stays contiguous and loadOlder does not skip what lies between.
+ */
+function shownCanTake(list: ChatMessage[], incoming: ChatMessage, hasOlderPages: boolean): boolean {
+    if (list.some((m) => m.id === incoming.id || (incoming.client_id && m.client_id === incoming.client_id))) return true;
+    if (!hasOlderPages || isLocalOnly(incoming)) return true;
+    const first = list.find((m) => !isLocalOnly(m));
+    return !first || incoming.id >= first.id;
+}
+
 function onChanged(event: ChatChanged): void {
     const feed = conversations().find((c) => c.id === event.conversation)?.system_ref === FEED_REF;
     if (event.conversation_changed && messages()[event.conversation]) {
@@ -169,10 +212,29 @@ function onChanged(event: ChatChanged): void {
             );
         }
         const message = event.message;
-        if (message && messages()[event.conversation]) {
-            setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+        if (message) {
+            noteRefreshUpdate(event.conversation, message);
+            if (messages()[event.conversation]) {
+                setMessages((all) => {
+                    const list = all[event.conversation];
+                    if (!shownCanTake(list, message, hasOlder(event.conversation))) return all;
+                    return { ...all, [event.conversation]: merge(list, message) };
+                });
+            }
         }
     });
+}
+
+/** The websocket came back: what was pushed while it was down is lost, so the list and the cached messages are read again. */
+function catchUp(): void {
+    void refresh();
+    epoch += 1;
+    for (const conversation of Object.keys(messages())) {
+        stale.add(conversation);
+        rejoin.add(conversation);
+        // A read that fails leaves it stale: it is read again when it is next opened.
+        void loadMessages(conversation).catch(() => {});
+    }
 }
 
 function connect(): void {
@@ -186,9 +248,11 @@ export function retainChat(): () => void {
     holders += 1;
     if (holders === 1) {
         connect();
+        stopReconnect = onReconnectRefresh(catchUp);
         stopWatch = onChatClientChange(() => {
             // A different client: what was read from the old one is not this one's.
             stale.clear();
+            reading.clear();
             batch(() => {
                 setMessages({});
                 setMore({});
@@ -206,8 +270,12 @@ export function retainChat(): () => void {
             stop = null;
             stopWatch?.();
             stopWatch = null;
+            stopReconnect?.();
+            stopReconnect = null;
             for (const conversation of Object.keys(messages())) stale.add(conversation);
+            rejoin.clear();
             closes += 1;
+            epoch += 1;
             // The list's counts go out of date too. A pane opened later waits for the list as it is then: a timeline
             // reads its unread count as it opens, and an old count of none would open it at the end and mark all read.
             generation += 1;
@@ -226,19 +294,62 @@ function freshened(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
     return kept.reduce((list, m) => merge(list, m), page);
 }
 
+/**
+ * The newest page of a conversation, and the pages before it as far as the message `until` when one is named. `older`
+ * says whether there may be more before them.
+ */
+async function readNewest(c: ChatClient, conversation: string, until: string | undefined): Promise<{ page: ChatMessage[]; older: boolean }> {
+    let page = await c.read({ conversation, limit: CHAT_PAGE });
+    let older = page.length >= CHAT_PAGE;
+    for (let pages = 1; until && older && page[0].id > until && pages < MAX_JUMP_PAGES; pages++) {
+        const before = await c.read({ conversation, before: page[0].id, limit: CHAT_PAGE });
+        older = before.length >= CHAT_PAGE;
+        page = [...before, ...page];
+    }
+    return { page, older };
+}
+
 /** Reads the newest page of a conversation if none has been read, or none since the last pane closed. */
-export async function loadMessages(conversation: string): Promise<void> {
+export function loadMessages(conversation: string): Promise<void> {
+    const under = reading.get(conversation);
+    // One read at a time: a second, shallower one would end first and drop the older messages this one is bringing.
+    if (under?.epoch === epoch) return under.done;
+    const mine = { epoch, done: Promise.resolve() };
+    reading.set(conversation, mine);
+    mine.done = readConversation(conversation, mine).finally(() => {
+        if (reading.get(conversation) === mine) reading.delete(conversation);
+    });
+    return mine.done;
+}
+
+async function readConversation(conversation: string, mine: { done: Promise<void> }): Promise<void> {
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
-    const page = await c.read({ conversation, limit: CHAT_PAGE });
+    const until = rejoin.has(conversation) ? messages()[conversation]?.find((m) => !isLocalOnly(m))?.id : undefined;
+    // Changes pushed while the pages are read, which a page read before them does not hold.
+    const updates = trackRefresh(conversation);
+    let read: { page: ChatMessage[]; older: boolean };
+    try {
+        read = await readNewest(c, conversation, until);
+    } finally {
+        untrackRefresh(conversation, updates);
+    }
+    const { page, older } = read;
+    const latest = reading.get(conversation);
+    // A later read replaced this one: what that one brings is what there is.
+    if (latest !== mine) return latest?.done;
+    // Only now: a read that failed must leave the next one to go as far back.
+    rejoin.delete(conversation);
     const again = stale.delete(conversation);
     batch(() => {
         setMessages((all) => {
             const cached = all[conversation];
-            return { ...all, [conversation]: !cached ? page : again ? freshened(cached, page) : cached };
+            const fresh = !cached ? page : again ? freshened(cached, page) : cached;
+            const merged = [...updates.values()].reduce((list, m) => (shownCanTake(list, m, older) ? merge(list, m) : list), fresh);
+            return { ...all, [conversation]: merged };
         });
-        setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
+        setMore((m) => ({ ...m, [conversation]: older }));
     });
     if (closed !== closes) stale.add(conversation);
 }
@@ -453,8 +564,12 @@ export function resetChatStore(): void {
     stop = null;
     stopWatch?.();
     stopWatch = null;
+    stopReconnect?.();
+    stopReconnect = null;
     generation += 1;
     stale.clear();
+    rejoin.clear();
+    reading.clear();
     clearTimeout(jumpTimer);
     batch(() => {
         setJump(null);

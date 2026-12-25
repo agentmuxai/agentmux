@@ -35,6 +35,8 @@ export interface LaunchPhaseStore {
     authUrl: Accessor<string | null>;
     authNotice: Accessor<string | null>;
     loginWaiting: Accessor<boolean>;
+    /** The pane's own login is under way and nothing has signed the agent in yet. */
+    signInPending: Accessor<boolean>;
 }
 
 /** Must run under a Solid owner (the pane's component scope). */
@@ -61,5 +63,9 @@ export function createLaunchPhaseStore(key: string, nowMs: () => number = Date.n
         authUrl: createMemo(() => state().authUrl),
         authNotice: createMemo(() => state().authNotice),
         loginWaiting: createMemo(() => state().recoveryFlows > 0),
+        signInPending: createMemo(() => {
+            const login = state().login;
+            return login !== null && !login.succeeded && !login.signedInElsewhere;
+        }),
     };
 }

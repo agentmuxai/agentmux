@@ -18,6 +18,13 @@ vi.mock("@/app/store/mps", () => {
     return { ...mock, onMuxEvent };
 });
 
+const recordTurn = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/token-usage", () => ({ recordTurn }));
+vi.mock("@/app/store/mos", () => ({
+    makeORef: (type: string, id: string) => `${type}:${id}`,
+    getObjectValue: () => undefined,
+}));
+
 import { cachedTurnLedger, useTurnLedger } from "./useTurnLedger";
 
 const payload = (turnId: number, passes: number) => ({
@@ -46,6 +53,18 @@ describe("useTurnLedger", () => {
         await Promise.resolve();
         expect(second.dispatched[0]?.ledger).toMatchObject({ turnId: 500, passes: 2 });
         second.dispose();
+    });
+
+    it("adds what each report spends to the status bar's breakdown, once", async () => {
+        recordTurn.mockClear();
+        const m = mount("blk-cost");
+        await Promise.resolve();
+        const at = (seq: number, cost_usd: number) => ({ data: { turn_id: 700, started_at_ms: 700, active: true, seq, cost_usd } });
+        handlers.at(-1)!(at(1, 0));
+        handlers.at(-1)!(at(2, 0.25));
+        handlers.at(-1)!(at(3, 0.25));
+        expect(recordTurn.mock.calls).toEqual([["claude", null, { blockId: "blk-cost", agentName: "blk-cos", costUsd: 0.25, numTurns: 0 }]]);
+        m.dispose();
     });
 
     it("keeps the newest turn when an older one arrives late", async () => {
