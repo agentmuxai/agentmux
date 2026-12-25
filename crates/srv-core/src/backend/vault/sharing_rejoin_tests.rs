@@ -93,3 +93,53 @@ fn an_answer_that_comes_after_a_members_round_ends_the_ask_and_is_not_called_sho
     assert!(!removed && !rejoining);
     assert_ne!(state.as_deref(), Some("rejoin_short"));
 }
+
+/// The answers `m` has signed itself: who each puts out.
+fn own_answers(m: &Machine, collection: &str) -> Vec<Vec<String>> {
+    m.step(false, |ctx| {
+        let mine = ctx.chains[collection].entries.iter().filter(|e| e.signer == ctx.me.id);
+        mine.filter_map(|e| match &e.change {
+            Change::Settle { out, .. } => Some(out.clone()),
+            _ => None,
+        })
+        .collect()
+    })
+}
+
+#[test]
+fn a_computer_joining_for_the_first_time_takes_the_answers_of_the_one_it_joins_through() {
+    let (a, b, c, collection, _, on_c) = two_removed_each_other();
+    say(&c, &on_c, &[&b], NOW + 4).unwrap();
+    let d = machine(4);
+    let on_d = b_joins(&c, &d, "cedar-laptop").vault_id;
+    assert_eq!(own_answers(&d, &collection), [vec![b.id.clone()]]);
+    assert!(shown(&d, &on_d).answered.is_none(), "its person was asked nothing");
+
+    // d hears what b had done to a, which c's person answered: it is not asked again.
+    let removal = b.step(false, |ctx| {
+        let mine = ctx.chains[&collection].entries.iter().find(|e| e.signer == ctx.me.id && matches!(&e.change, Change::Remove { id, .. } if *id == a.id));
+        mine.cloned()
+    });
+    let removal = removal.expect("b's removal of a");
+    let asked = d.step(false, |ctx| {
+        let me = ctx.me.id;
+        let chain = ctx.chains.get_mut(&collection).unwrap();
+        chain.take(&collection, me, removal);
+        chain.verdict(&collection, me).asks()
+    });
+    assert!(!asked);
+}
+
+#[test]
+fn an_answer_about_a_computer_let_in_again_is_not_taken_on_joining() {
+    let (_a, b, c, collection, _, on_c) = two_removed_each_other();
+    say(&c, &on_c, &[&b], NOW + 4).unwrap();
+    let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let join = JoinReq { collection: collection.clone(), subject };
+    assert_eq!(c.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap(), Joined::Pending);
+    c.step(true, |ctx| ops::approve(ctx, &collection, &b.id)).unwrap();
+
+    let d = machine(4);
+    b_joins(&c, &d, "cedar-laptop");
+    assert!(own_answers(&d, &collection).is_empty());
+}
