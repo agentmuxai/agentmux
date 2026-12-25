@@ -531,8 +531,11 @@ declare global {
 
     /** A window opened at a user's click, to be pointed at a URL later (`AppApi.reserveExternalWindow`). */
     type ExternalWindow = {
-        /** Shows `url` (http or https) in the window, cut off from this page first. */
-        navigate(url: string): void;
+        /**
+         * Shows `url` (http or https) in the window, cut off from this page first. A promise when the host can't tell
+         * yet whether the window opened: it rejects if it did not.
+         */
+        navigate(url: string): void | Promise<void>;
         /** Closes it, when the URL never came. */
         close(): void;
     };

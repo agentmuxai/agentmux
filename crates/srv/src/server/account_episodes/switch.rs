@@ -225,8 +225,9 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
     let previous = account_before(state, def_id, provider);
     let left = conversations::account_in_effect(state, def_id, provider);
     set_pending(state, blocks, None);
-    // Before the relink clears it: the panes whose turn died on the login that expired.
-    let interrupted = if actor == super::failover::ACTOR_EXPIRED { super::login_expiry::interrupted(blocks) } else { Vec::new() };
+    // Before the relink clears it: the panes whose turn died on what AgentMux is moving the agent for.
+    let expired = actor == super::failover::ACTOR_EXPIRED;
+    let interrupted = if super::failover::is_actor(actor) { super::login_expiry::interrupted(blocks, expired) } else { Vec::new() };
     let label = account_label_in(to, all);
     let mut result = AgentAccountSwitchResult { status: AccountSwitchStatus::Switched, account_id: to.id.clone(), account_label: label.clone(), restarted: 0, failed: Vec::new() };
     let linked = relink(state, def_id, to, provider);
@@ -306,12 +307,20 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         }
     }
     if super::failover::is_actor(actor) && result.restarted > 0 {
-        super::failover::notify(state, def_id, &label, blocks, actor == super::failover::ACTOR_EXPIRED, &interrupted);
-        super::login_expiry::resume(&interrupted, &label);
+        let (moved, cut_off) = restarted_only(blocks, interrupted, &restarted_ok);
+        super::failover::notify(state, def_id, &label, &moved, expired, &cut_off);
+        super::login_expiry::resume(&cut_off, &label, expired);
     }
     tracing::info!(agent = %actor, def_id = %def_id, restarted = result.restarted, failed = result.failed.len(), "agent.account.switch: switched an agent's account");
     super::refresh_soon();
     result
+}
+
+/// Of `blocks` and the `interrupted` ones among them, those in `restarted`. A pane that didn't restart still runs the
+/// old process on the account that is out: it is neither told it moved nor given a turn there.
+pub(super) fn restarted_only(blocks: &[Block], interrupted: Vec<String>, restarted: &[&str]) -> (Vec<Block>, Vec<String>) {
+    let did = |id: &str| restarted.contains(&id);
+    (blocks.iter().filter(|b| did(&b.oid)).cloned().collect(), interrupted.into_iter().filter(|id| did(id)).collect())
 }
 
 /// Tell the panes of `signed_out` (whose last turn failed on the login the move left) that they are signed in, now
@@ -622,8 +631,28 @@ pub(super) fn apply_pending(state: &AppState) {
             set_pending(state, &blocks, None);
             continue;
         };
+        if let Some(why) = super::failover::is_actor(&by).then(|| dropped_failover(state, &def_id, &to, &provider, &accounts)).flatten() {
+            tracing::info!(def_id = %def_id, "agent.account.switch: a queued failover was dropped, {why}");
+            set_pending(state, &blocks, None);
+            continue;
+        }
         apply(state, &by, &def_id, &to, &provider, &blocks, &accounts, false);
     }
+}
+
+/// Why a failover queued under a turn is not to be made after all, looked at again before it is: the account the agent is
+/// on can run it again (and other agents may then move to that account once more), or the one it would go to no longer can.
+fn dropped_failover(state: &AppState, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount]) -> Option<&'static str> {
+    let blocked = crate::server::app_api::agent_spawn::account_blocks(state, accounts);
+    let def = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id));
+    let links = def.map(|def| crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default());
+    let on: Vec<&IdentityAccount> =
+        links.unwrap_or_default().iter().filter(|l| is_link_of(provider, &l.provider)).filter_map(|l| accounts.iter().find(|a| a.id == l.account_id)).collect();
+    if !on.is_empty() && on.iter().all(|a| !blocked.contains_key(&a.id) && can_receive(&a.status)) {
+        on.iter().for_each(|a| super::failover::forget_left(&a.id));
+        return Some("the account it is on can run it again");
+    }
+    (super::failover::is_never(to) || blocked.contains_key(&to.id)).then_some("the account it would go to can't take it now")
 }
 
 #[cfg(test)]

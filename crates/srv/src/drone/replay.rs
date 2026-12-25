@@ -142,6 +142,7 @@ pub fn fork_checkpoint(at: &Checkpoint, run_id: &str, fork: Fork) -> Checkpoint 
     c.cost_usd = 0.0;
     c.elapsed_ms = 0;
     c.position.spent_by.clear();
+    c.position.unpriced.clear();
     c.position.loop_elapsed_ms.clear();
     c
 }

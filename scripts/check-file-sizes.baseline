@@ -4,9 +4,9 @@
 # file or raising a number is a hand edit that the PR has to justify.
 3173 crates/bashwrap/src/bash_wrap.rs
 1859 crates/cef/src/client/lifecycle.rs
-2213 crates/cef/src/commands/window_pool.rs
+2209 crates/cef/src/commands/window_pool.rs
 1605 crates/cef/src/state/mod.rs
-2020 crates/cef/src/ui_tasks/window.rs
+2019 crates/cef/src/ui_tasks/window.rs
 1867 crates/launcher/src/saga/mod.rs
 3037 crates/srv-core/src/backend/agent_config.rs
 2644 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs
@@ -17,7 +17,7 @@
 3076 crates/srv-core/src/backend/lan/discovery.rs
 2437 crates/srv-core/src/identity/resolver/inject.rs
 2073 crates/srv-core/src/muxbus/cloud_subscriber.rs
-1984 crates/srv-core/src/persist_subscriber.rs
+1955 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
 1800 crates/srv/src/server/muxspect_handlers.rs
 1799 frontend/app/view/swarm/swarm-model.ts

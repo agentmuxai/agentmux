@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
     /** What runs when the app has reconnected, and the files asked to be watched. */
     reconnect: [] as (() => void)[],
     watched: [] as string[],
+    notifyReadStarted: null as (() => void) | null,
+    notifyWriteStarted: null as (() => void) | null,
 }));
 vi.mock("@/app/store/domain-store", async (orig) => ({
     ...(await orig<typeof import("@/app/store/domain-store")>()),
@@ -34,12 +36,16 @@ vi.mock("@/app/store/rpc-api", () => {
             h.reads++;
             // What srv read, taken before a test lets the answer come back.
             const content = h.files.get(req.path);
+            h.notifyReadStarted?.();
+            h.notifyReadStarted = null;
             await h.readGate;
             if (content === undefined) throw new Error("readeditorfile: No such file or directory (os error 2)");
             return { content };
         },
         WriteEditorFileCommand: async (_c, req) => {
             h.writes.push({ path: req.path, content: req.content });
+            h.notifyWriteStarted?.();
+            h.notifyWriteStarted = null;
             await h.writeGate;
             h.files.set(req.path, req.content);
             return {};
@@ -90,6 +96,13 @@ function hold(gate: "readGate" | "writeGate"): () => Promise<void> {
         await flush();
     };
 }
+/** Resolves when the next read or write has reached the mock and is waiting on its gate. */
+function started(kind: "read" | "write"): Promise<void> {
+    return new Promise((resolve) => {
+        if (kind === "read") h.notifyReadStarted = resolve;
+        else h.notifyWriteStarted = resolve;
+    });
+}
 const tabOf = (model: EditorViewModel) => snapshot(model.blockId)!.tabs.find((t) => t.id === model.activeIdAtom())!;
 const textOf = (model: EditorViewModel) => model.contentAtom();
 const buffer = (model: EditorViewModel): string => (model as any)._contentByTab.get(model.activeIdAtom()!);
@@ -102,10 +115,14 @@ beforeEach(() => {
     h.writes.length = 0;
     h.readGate = null;
     h.writeGate = null;
+    h.notifyReadStarted = null;
+    h.notifyWriteStarted = null;
 });
 afterEach(async () => {
     h.readGate = null;
     h.writeGate = null;
+    h.notifyReadStarted = null;
+    h.notifyWriteStarted = null;
     for (const model of models.splice(0)) model.dispose();
     await flush();
 });
@@ -115,9 +132,10 @@ describe("a reload that was in flight while the person typed", () => {
         const model = modelOf();
         await model.openFile("/home/u/a.txt");
         h.files.set("/home/u/a.txt", "the agent's text");
+        const reading = started("read");
         const release = hold("readGate");
         const reloading = changedOnDisk(model, "/home/u/a.txt");
-        await flush();
+        await reading;
         model.onContentChange("one and typed");
         await release();
         await reloading;
@@ -247,9 +265,10 @@ describe("a save that was in flight while the person typed", () => {
         const model = modelOf();
         await model.openFile("/home/u/a.txt");
         model.onContentChange("saved text");
+        const writing = started("write");
         const release = hold("writeGate");
         const saving = model.saveFile();
-        await flush();
+        await writing;
         model.onContentChange("saved text and newer");
         await release();
         await saving;
@@ -289,9 +308,10 @@ describe("a save that was in flight while the person typed", () => {
         h.files.set("/tmp/scratch-1.md", "");
         await model.openScratch(false);
         model.onContentChange("saved text");
+        const writing = started("write");
         const release = hold("writeGate");
         const saving = model.saveFileAs("/home/u/kept.txt");
-        await flush();
+        await writing;
         model.onContentChange("saved text and newer");
         await release();
         expect(await saving).toBeNull();
@@ -305,9 +325,10 @@ describe("a save that was in flight while the person typed", () => {
 describe("a save of a tab whose file was not read", () => {
     it("writes nothing while the read is still running", async () => {
         const model = modelOf();
+        const reading = started("read");
         const release = hold("readGate");
         const opening = model.openFile("/home/u/a.txt");
-        await flush();
+        await reading;
         await model.saveFile();
         expect(h.writes).toEqual([]);
         await release();

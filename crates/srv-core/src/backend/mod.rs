@@ -291,6 +291,7 @@ pub mod wcore;
 pub mod mps;
 pub mod mem_census;
 pub mod mps_events;
+mod mps_failure;
 pub mod osc_extractor;
 pub mod tool_store;
 pub mod packaged_tools;
