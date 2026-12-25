@@ -129,17 +129,25 @@ async fn an_agent_on_its_way_counts_as_gone() {
     assert_eq!(rig.by_lan("m-leaving").await, (Some(true), None));
 }
 
+/// The agent is deleted and this database still holds a key for its name, as another channel of this computer does: it
+/// shares the agent's definitions and keeps keys of its own. A delete run here takes the key with it, and with no key
+/// there is no local verdict to drop.
+fn deleted_elsewhere(rig: &Rig) {
+    assert!(rig.state.mstore.agent_def_delete(&rig.uid).unwrap());
+    rig.state.mstore.agent_jekt_key_ensure(rig.name).unwrap();
+}
+
 #[tokio::test]
 async fn a_moved_agent_whose_old_copy_was_deleted_is_still_recognised() {
     let rig = moved("mvd-deleted");
-    assert!(rig.state.mstore.agent_def_delete(&rig.uid).unwrap());
+    deleted_elsewhere(&rig);
     assert_eq!(rig.by_lan("m-deleted").await, (Some(true), None));
 }
 
 #[tokio::test]
 async fn deleting_an_agent_that_never_moved_changes_nothing() {
     let rig = lived_here("mvd-removed");
-    assert!(rig.state.mstore.agent_def_delete(&rig.uid).unwrap());
+    deleted_elsewhere(&rig);
     assert_eq!(rig.by_lan("m-removed").await, (Some(true), Some(false)));
 }
 
