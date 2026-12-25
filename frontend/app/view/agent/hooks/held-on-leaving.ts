@@ -113,13 +113,27 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
     }
     return () => {
         panes.delete(pane);
-        if (s.heldQueue.length === 0) return;
         // A newer pane on the block: this one only moved to another tab, and its agent stays with it.
-        const newer = getPaneModel(opts.blockId);
-        const moved = !!newer && newer !== opts.model;
+        const current = getPaneModel(opts.blockId);
+        const newer = current && current !== opts.model ? current : undefined;
+        if (newer) showOn(newer, opts.model, s.heldQueue);
+        if (s.heldQueue.length === 0) return;
         const settings = settingsAtom() as Record<string, unknown> | null | undefined;
-        void settle(pane, moved || keepsRunningSetting(settings?.["agents:always_available"]), true, moved);
+        void settle(pane, !!newer || keepsRunningSetting(settings?.["agents:always_available"]), true, newer);
     };
+}
+
+/**
+ * A pane draws a sent message only from its own queue, so a moved pane's messages still to be accepted are put on the
+ * newer one: those it holds, and those srv holds behind the agent.
+ */
+function showOn(newer: AgentPaneModel, older: AgentPaneModel, held: HeldMessage[]): void {
+    for (const m of older.state.pending) {
+        if (!m.waiting && !held.some((item) => item.id === m.id)) continue;
+        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, waiting } = m;
+        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend }, "system");
+        if (waiting) newer.dispatchPane({ type: "PendingMessageWaiting", id, ahead: waiting.ahead }, "system");
+    }
 }
 
 /**
@@ -142,9 +156,10 @@ export async function settleHeldForClose(keepsRunning: boolean): Promise<() => P
 }
 
 /** Send or keep everything `pane` holds. The answer is what went to a message box. `rebuilt`: the pane is going but its
- *  window stays, so the same block may show again. `moved`: a newer pane already shows it. */
-async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, moved = false): Promise<UnsentMessage[]> {
+ *  window stays, so the same block may show again. `newer`: the pane that already shows the block, after a move. */
+async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer?: AgentPaneModel): Promise<UnsentMessage[]> {
     const { opts, s } = pane;
+    const rows = newer ?? opts.model; // where the messages are listed as still to be accepted
     if (s.heldQueue.length === 0) return [];
     // Read and taken before any wait: the pane may be gone after one, and a message taken here is nobody else's.
     const agentNow = opts.block()?.meta?.["agentId"];
@@ -176,14 +191,14 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, moved
         const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
         const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
         if (open && sameAgent && !bad && !stale) {
-            if (await send(opts, held, turn)) continue;
+            if (await send(opts, held, turn, rows)) continue;
             open = false; // nothing overtakes the one that failed
         }
         if (item.initiatedTurnOptimistically) opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
-        opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+        rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
         unsent.push(held);
     }
-    return box(opts.blockId, unsent, agentNow, rebuilt, moved);
+    return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
 
 /**
@@ -195,7 +210,8 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, moved
 async function send(
     opts: PaneOptions,
     { item, attachments, system, resend }: Taken,
-    turn: Pick<AgentPaneState, "turnPhase" | "turnLedger">
+    turn: Pick<AgentPaneState, "turnPhase" | "turnLedger">,
+    rows: AgentPaneModel
 ): Promise<boolean> {
     const joinsTurn = joinsTurnOf(opts.blockId, item, turn);
     try {
@@ -212,7 +228,7 @@ async function send(
         console.warn("[held-on-leaving] couldn't send a held message", e);
         return false;
     }
-    opts.model.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
+    rows.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
     return true;
 }
 

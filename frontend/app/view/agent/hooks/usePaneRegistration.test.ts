@@ -9,7 +9,15 @@
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const hub = vi.hoisted(() => ({ agentIds: vi.fn(), agentInput: vi.fn(), draft: vi.fn(), settings: {} as Record<string, unknown> }));
+const hub = vi.hoisted(() => ({ agentIds: vi.fn(), agentInput: vi.fn(), draft: vi.fn(), settings: {} as Record<string, unknown>, events: new Set<[string, (data: any) => void]>() }));
+vi.mock("@/app/store/mps", async (original) => ({
+    ...(await original<typeof import("@/app/store/mps")>()),
+    onMuxEvent: (type: string, handler: (data: any) => void) => {
+        const sub: [string, (data: any) => void] = [type, handler];
+        hub.events.add(sub);
+        return () => hub.events.delete(sub);
+    },
+}));
 vi.mock("@/store/config-signals", async (original) => ({
     ...(await original<typeof import("@/store/config-signals")>()),
     settingsAtom: () => hub.settings,
@@ -27,10 +35,12 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 import { snapshot as layoutSnapshot } from "@/app/store/agent-pane-layout-store";
 import { getPaneModel } from "@/app/store/agent-pane-registration";
 import { getBlockTurnPhase } from "@/app/store/agentActivity";
+import { WpsEvent } from "@/app/store/mps-events";
 import { useAgentCommands } from "./useAgentCommands";
 import { usePaneRegistration } from "./usePaneRegistration";
 import { registerComposerRestore } from "../composer-restore";
 import { useHeldMessageDelivery } from "./useTurnReconciliation";
+import { usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
 
 const BLOCK_ID = "block-moved";
 
@@ -135,7 +145,7 @@ describe("a message typed on a moved pane, still loading, while its agent works"
     });
 });
 
-/** A pane as its component mounts it: registered, then its commands, both disposed together. */
+/** A pane as its component mounts it: registered, its commands and what draws a sent message, disposed together. */
 function component() {
     return createRoot((gone) => {
         mounted.push(gone);
@@ -150,7 +160,16 @@ function component() {
             canRetry: () => false,
             loginWaiting: () => false,
         } as any);
-        return { gone, commands, paneModel: pane.paneModel };
+        const drawn: string[] = [];
+        usePendingMessageAcceptance({
+            blockId: BLOCK_ID,
+            model: pane.paneModel,
+            pendingMessages: () => pane.paneModel.state.pending,
+            queue: { pushNewNode: (node: any) => drawn.push(node.message), scheduleFlush: () => {} } as any,
+            hasNodeId: () => false,
+            addNodeId: () => {},
+        });
+        return { gone, commands, paneModel: pane.paneModel, drawn };
     });
 }
 
@@ -166,7 +185,36 @@ async function moveWithOneHeld(beforeGone: () => void = () => {}) {
     return { newer, sent: hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message) };
 }
 
+/** srv says the agent has the message. */
+const accepted = (messageId: string) => {
+    for (const [type, handler] of [...hub.events]) if (type === WpsEvent.AgentMessageAccepted) handler({ message_id: messageId });
+};
+
 describe("a message queued on a pane before it moves to another tab", () => {
+    it("is drawn in the new pane once the agent has it", async () => {
+        hub.agentInput.mockResolvedValue(undefined);
+        const { newer } = await moveWithOneHeld();
+
+        accepted((hub.agentInput.mock.calls[0][0] as { message_id: string }).message_id);
+
+        expect(newer.drawn).toEqual(["held"]);
+        expect(newer.paneModel.state.pending).toEqual([]);
+    });
+
+    it("is drawn there too when srv already held it behind the agent", () => {
+        const older = component();
+        older.paneModel.dispatchPane({ type: "PendingMessageQueued", id: "m1", text: "behind the agent", at: Date.now(), enqueuedWhileBusy: true }, "user");
+        older.paneModel.dispatchPane({ type: "PendingMessageWaiting", id: "m1", ahead: 0 }, "system");
+        const newer = component();
+        older.gone();
+
+        expect(newer.paneModel.state.pending.map((m) => [m.text, m.waiting?.ahead])).toEqual([["behind the agent", 0]]);
+        accepted("m1");
+
+        expect(newer.drawn).toEqual(["behind the agent"]);
+        expect(hub.agentInput).not.toHaveBeenCalled();
+    });
+
     it("reaches the agent, once", async () => {
         hub.agentInput.mockResolvedValue(undefined);
 
@@ -190,8 +238,10 @@ describe("a message queued on a pane before it moves to another tab", () => {
         const box = vi.fn();
         let unregister = () => {};
 
-        await moveWithOneHeld(() => (unregister = registerComposerRestore(BLOCK_ID, box)));
+        const { newer } = await moveWithOneHeld(() => (unregister = registerComposerRestore(BLOCK_ID, box)));
         unregister();
+
+        expect(newer.paneModel.state.pending).toEqual([]); // no row left saying it is still on its way
 
         expect(box.mock.calls).toEqual([["held"]]);
         expect(hub.draft).not.toHaveBeenCalled();
