@@ -110,8 +110,9 @@ to **Bo**"), since they assign its work too. Who answers to an agent is read fro
 
 ### 3.10 Steward: added to whatever else an agent is
 
-The one agent that looks after a computer. It often holds another seat too, so this part is added after that role's
-part. *This text is proposed and not yet approved.*
+The one agent that looks after a computer: the one holding the steward duty, or, while nobody holds it, one whose
+seat's qualifier or area has the word "steward". It holds a role too, so this part is added after that role's part.
+*This text is proposed and not yet approved.*
 
 > You look after one computer.
 > - Keep it healthy: disk space, updates, and its agents running.

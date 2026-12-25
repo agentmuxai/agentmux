@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, primary_lead};
+use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, primary_lead, steward_holder};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
@@ -35,13 +35,22 @@ struct Rules {
     roles: BTreeMap<String, String>,
     /// For an agent with no seat that no one answers to.
     no_seat: String,
-    /// Added after the role's part for the agent that looks after this computer ([`named_steward`]).
+    /// Added after the role's part for the agent that looks after this computer ([`is_the_steward`]).
     steward: String,
 }
 
 fn rules() -> Option<&'static Rules> {
     static RULES: OnceLock<Option<Rules>> = OnceLock::new();
     RULES.get_or_init(|| serde_json::from_str(SHIPPED).ok()).as_ref()
+}
+
+/// Whether the agent is told it is this computer's steward: it holds the duty (`holder`, from [`steward_holder`]), or,
+/// while nobody does, its seat says so in so many words ([`named_steward`]).
+fn is_the_steward(holder: Option<&str>, id: &str, seat: &AgentSeat) -> bool {
+    match holder {
+        Some(holder) => holder == id,
+        None => named_steward(seat),
+    }
 }
 
 /// Whether a seat says in so many words that its agent is the steward: the word itself in its qualifier or area. A
@@ -64,7 +73,8 @@ pub fn block_for(mstore: &Store, agent_id: &str, with_area: bool) -> String {
 /// so a caller watching for changes does not take that for the rules having gone.
 pub fn blocks_for(mstore: &Store, agents: &[(&str, bool)]) -> Option<BTreeMap<String, String>> {
     let (defs, started) = defs_with_seats(mstore)?;
-    let block = |id: &str, with_area| if started { block_from(&defs, id, with_area) } else { String::new() };
+    let holder = steward_holder(mstore, &defs);
+    let block = |id: &str, with_area| if started { block_from(&defs, holder.as_deref(), id, with_area) } else { String::new() };
     Some(agents.iter().map(|&(id, with_area)| (id.to_string(), block(id, with_area))).collect())
 }
 
@@ -85,7 +95,7 @@ pub(crate) fn seated_defs(mstore: &Store) -> Option<Vec<AgentDefinition>> {
 }
 
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.
-fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> String {
+fn block_from(defs: &[AgentDefinition], holder: Option<&str>, agent_id: &str, with_area: bool) -> String {
     let (Some(rules), Some(def)) = (rules(), defs.iter().find(|d| d.id == agent_id)) else { return String::new() };
     let seat = def.seat.as_ref();
     let reports: Vec<String> = defs
@@ -111,7 +121,7 @@ fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> Stri
     match seat {
         Some(seat) => {
             parts.extend(rules.roles.get(&seat.role).map(String::as_str));
-            if named_steward(seat) {
+            if is_the_steward(holder, &def.id, seat) {
                 parts.push(rules.steward.as_str());
             }
         }
