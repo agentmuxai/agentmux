@@ -146,13 +146,18 @@ function onVisibilityChange(): void {
     arm();
 }
 
+/** How long ago the user last gave input, in ms; Infinity when none has been seen. */
+export function msSinceInput(): number {
+    listenForInput();
+    return now() - lastInputAt;
+}
+
 /**
  * Whether the user gave input within INPUT_WINDOW_MS — for housekeeping that
  * should step aside for typing (the live feed's roll-off pass, spec §6.9).
  */
 export function userIsInteracting(): boolean {
-    listenForInput();
-    return now() - lastInputAt < INPUT_WINDOW_MS;
+    return msSinceInput() < INPUT_WINDOW_MS;
 }
 
 /**
