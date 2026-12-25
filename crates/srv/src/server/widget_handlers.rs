@@ -260,7 +260,7 @@ pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> 
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     let mut asks_changed = !keep_approved && s.supersede_waiting(&id);
     if let Some(ask) = catalog_ask(s.waiting(&id), keep_approved) {
-        drop(requests::requests().ask(ask));
+        drop(requests::requests().ask(ask.updating(s.approved_version(&id))));
         asks_changed = true;
     }
     if asks_changed {

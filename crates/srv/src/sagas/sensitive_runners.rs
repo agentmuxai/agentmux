@@ -175,7 +175,7 @@ mod tests {
     /// A request to install `pkg` as it was when its content's hash was `hash`.
     fn filed_for(pkg: &crate::backend::widget::packages::WidgetPackageInfo, hash: &str) -> Request {
         let reg = crate::backend::sensitive_requests::registry();
-        let mut facts = crate::server::widget_agent_handlers::install_facts(pkg);
+        let mut facts = crate::server::widget_agent_handlers::install_facts(pkg, None);
         facts.insert("widget".into(), format!("{} {}", facts["widget"], uuid::Uuid::new_v4().simple()));
         let target = InstallTarget { hash: hash.into(), ..InstallTarget::for_package(pkg) }.to_map();
         let id = reg.request_for(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "widget_install", &facts, &target, "", agentmux_common::time::now_ms()).unwrap().id;
@@ -291,15 +291,15 @@ mod tests {
     async fn what_the_person_is_shown_names_every_permission_and_says_when_it_is_trusted() {
         let state = crate::server::tests::test_state();
         let plain = installed(&state, "acme.facts-plain", "sandboxed", json!(["storage", "net:https://a.example"])).await;
-        let facts = crate::server::widget_agent_handlers::install_facts(&plain);
+        let facts = crate::server::widget_agent_handlers::install_facts(&plain, None);
         assert_eq!(facts["permissions"], "storage, net:https://a.example");
         assert!(facts["widget"].contains("acme.facts-plain 1.0.0, content ") && facts["publisher"].contains("unsigned"), "{facts:?}");
         assert!(facts["widget"].contains(&plain.hash[..12]), "different files are a different request: {facts:?}");
         assert!(crate::backend::sensitive_ops::spec("widget_install").unwrap().check_facts(&facts).is_ok(), "the table takes them as they are");
         let none = installed(&state, "acme.facts-none", "sandboxed", json!([])).await;
-        assert_eq!(crate::server::widget_agent_handlers::install_facts(&none)["permissions"], "none");
+        assert_eq!(crate::server::widget_agent_handlers::install_facts(&none, None)["permissions"], "none");
         let trusted = installed(&state, "acme.facts-trusted", "trusted", json!([])).await;
-        assert_eq!(crate::server::widget_agent_handlers::install_facts(&trusted)["permissions"], "TRUSTED: full access to AgentMux");
+        assert_eq!(crate::server::widget_agent_handlers::install_facts(&trusted, None)["permissions"], "TRUSTED: full access to AgentMux");
     }
 
     #[test]
