@@ -900,6 +900,14 @@ fn a_copy_left_by_a_failed_update_does_not_take_the_way_backs_place() {
     assert_eq!(removable(&p), ["0.60.89"]);
 }
 
+/// What the settings file tells a person the default is has to be what an upgrade does.
+#[test]
+fn the_schema_states_the_default_the_clean_up_really_has() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!("../../../../schema/settings.json")).unwrap();
+    let stated = schema.pointer("/$defs/SettingsType/properties").and_then(|p| p[KEY_CLEAN].get("default"));
+    assert_eq!(stated.and_then(serde_json::Value::as_bool), Some(Policy::default().clean), "{stated:?}");
+}
+
 /// Four versions in one chain: without anything else the two oldest are removable.
 fn a_chain_of_four(root: &Path) -> Layout {
     let l = layout(root, "0.59.91");
