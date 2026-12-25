@@ -39,10 +39,10 @@ body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
 .view,.view button{font-family:Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;letter-spacing:.055em}
 .case{margin:0 0 8px;overflow:hidden}`;
 
-/** Pane sizes in px. `tall` is the narrow pane of the Linux look; `short` leaves the card about 130 px. */
+/** Pane sizes in px: a tall narrow pane, the short one of the Linux look (40% of it is a 130 px card), and a wide one. */
 const CASES = [
     { id: "narrow-tall", width: 237, height: 741 },
-    { id: "narrow-short", width: 237, height: 330 },
+    { id: "narrow-short", width: 237, height: 325 },
     { id: "wide", width: 600, height: 741 },
 ];
 
@@ -54,13 +54,13 @@ function pane(id: string, width: number, height: number): string {
 <div class="agent-request-stack"><div class="pane-request-dock">
 <section class="agent-notice-card" data-prompt-class="permit">
 <div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
-<h3 class="agent-notice-title">Korp wants to start Camper</h3>
-<p class="agent-notice-deadline">Starts in 0:22 unless you stop it</p>
+<h3 class="agent-notice-title">opener is starting a new agent, made-up-helper</h3>
+<p class="agent-notice-deadline">Starts in 0:22 unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
 <div class="agent-notice-actions">${button("Stop it")}${button("Always allow starts by Korp")}${button("Start now")}</div>
 </section></div></div>
-<div style="flex:none;height:60px"></div></div></div>`;
+<div class="composer" style="flex:none;height:60px"></div></div></div>`;
 }
 
 const MEASURE = `
@@ -94,6 +94,7 @@ for (const view of document.querySelectorAll('.view')) {
     buttons: buttons.map(shown),
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
+    composerBelowPane: q('.composer').getBoundingClientRect().bottom - view.getBoundingClientRect().bottom,
   };
 }
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
@@ -106,6 +107,7 @@ interface Measured {
     buttons: number[];
     covered: number;
     pastRight: number;
+    composerBelowPane: number;
 }
 
 let measured: Record<string, Measured> = {};
@@ -127,11 +129,10 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
             const seen = JSON.stringify(m);
             expect(m.title, seen).toBeGreaterThan(0.99);
             expect(m.deadline, seen).toBeGreaterThan(0.99);
-            // Enough of Stop to read and click: on the shortest card a few of its pixels can be under the edge,
-            // and how many depends on the platform's font.
-            expect(m.buttons[0], seen).toBeGreaterThan(0.75);
+            expect(m.buttons[0], seen).toBeGreaterThan(0.99);
             expect(m.covered, seen).toBeLessThanOrEqual(1);
             expect(m.pastRight, seen).toBeLessThanOrEqual(1);
+            expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
         });
     }
 
