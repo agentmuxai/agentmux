@@ -218,11 +218,16 @@ function ConversationView(props: {
                 <ChatSearch conversation={conversationId()} onClose={() => setSearching(false)} />
             </Show>
             <ChatTimeline conversation={props.conversation} active={props.active} />
-            <Show when={props.conversation.kind !== "system"}>
+            <Show when={takesWords(props.conversation)}>
                 <ChatComposer conversation={props.conversation} draft={props.draft} onDraft={props.onDraft} />
             </Show>
         </>
     );
+}
+
+/** Can the person write here? Of the System conversations only a repository's channel takes a post; the feed is read-only. */
+function takesWords(c: ChatConversation): boolean {
+    return c.kind !== "system" || c.system_ref?.startsWith("repo:") === true;
 }
 
 /** The screen that starts a conversation, under the pane's usual head. */

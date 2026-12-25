@@ -9,6 +9,8 @@
 
 import { sectionKeyOf, type PaneSections } from "@/app/store/pane-sections";
 import { t } from "@/app/i18n/i18n";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { openDestination } from "@/app/deeplinks/open";
 
 export const CONNECTORS_VIEW = "connectors";
@@ -38,7 +40,7 @@ export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
     items: [
         { id: "accounts", get label() { return t("deeplinks.places.connectors.accounts"); }, icon: "key", get tooltip() { return t("sections.connectors.accountsTip"); } },
         { id: "mcp", get label() { return t("deeplinks.places.connectors.mcp"); }, icon: "plug" },
-        { id: "remotes", get label() { return t("deeplinks.places.connectors.remotes"); }, icon: "server", get tooltip() { return t("sections.connectors.remotesTip"); } },
+        { id: "remotes", get label() { return t("deeplinks.places.connectors.remotes"); }, icon: "server", get tooltip() { return t(keyForSystem(knownSrvPlatform(), "sections.connectors.remotesTip", { win32: "sections.connectors.remotesTip.win32" })); } },
         { id: "assistants", get label() { return t("deeplinks.places.connectors.assistants"); }, icon: "robot", get tooltip() { return t("sections.connectors.assistantsTip"); } },
     ],
 };

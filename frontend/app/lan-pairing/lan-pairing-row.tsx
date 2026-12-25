@@ -160,6 +160,11 @@ export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of
                     onCancel={close}
                 >
                     {t("lanPairing.unpairBody")}
+                    <Show when={props.actor.error()}>
+                        <Notice tone="danger" onDismiss={props.actor.clearError}>
+                            {props.actor.error()}
+                        </Notice>
+                    </Show>
                 </ConfirmPanel>
             </Show>
         </div>
