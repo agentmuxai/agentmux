@@ -273,20 +273,38 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     Ok(AwayOfferResult { code: made.code, expires_at: made.expires_at })
 }
 
-/// Tells the cloud of the pairings a new offer ended. They are ended here already, so nothing waits for it; one it does not take
-/// stays listed as not yet disconnected, with its Disconnect.
+/// Tells the cloud of the pairings a new offer ended, those it still lists as paired. They are ended here already, so nothing waits
+/// for it; one it does not take stays listed as not yet disconnected, with its Disconnect.
 fn tell_ended(state: &AppState, ids: Vec<String>) {
     if ids.is_empty() {
         return;
     }
     let state = state.clone();
     tokio::spawn(async move {
-        for id in ids {
-            if let Err(e) = send_revoke(&state, &id).await {
-                tracing::debug!("away: a pairing ended by a newer one was not sent on: {e}");
+        let (mine, listed) = match (computer_id(), fetch_pairings(&state).await) {
+            (Ok(mine), Ok(listed)) => (mine, listed),
+            (Err(e), _) | (_, Err(e)) => return tracing::warn!("away: the pairings ended by a newer one were not sent on: {e}"),
+        };
+        for id in still_paired(&listed, &mine, ids) {
+            if let Some(why) = not_taken(&send_revoke(&state, &id).await) {
+                tracing::warn!("away: a pairing ended by a newer one was not ended at AgentMux Cloud: {why}");
             }
         }
     });
+}
+
+/// Those of `ids` that the cloud lists as this computer's and not ended.
+fn still_paired(listed: &[RelayPairing], mine: &str, ids: Vec<String>) -> Vec<String> {
+    ids.into_iter().filter(|id| listed.iter().any(|p| p.pairing_id == *id && p.computer_id == mine && !p.revoked)).collect()
+}
+
+/// Why the cloud did not end a pairing, from its answer; `None` when it did, or no longer has it.
+fn not_taken(answer: &Result<u16, String>) -> Option<String> {
+    match answer {
+        Ok(200..=299 | 404) => None,
+        Ok(status) => Some(format!("it answered {status}")),
+        Err(e) => Some(e.clone()),
+    }
 }
 
 /// The account's pairings as the cloud lists them.
@@ -1062,6 +1080,25 @@ mod tests {
         assert!(revoke(&state, &other, false).await.unwrap_err().starts_with("NOT_FOUND"));
         assert!(!view.token().is_cancelled());
         assert!(!state.mstore.away_offer_ended(&other).unwrap());
+    }
+
+    #[test]
+    fn a_new_offer_tells_the_cloud_only_of_the_earlier_ones_it_still_lists_as_paired() {
+        let ids = ["paired", "revoked", "elsewhere", "never-claimed"].map(String::from).to_vec();
+        let listed = [p("paired", "me", 1, false), p("revoked", "me", 2, true), p("elsewhere", "you", 3, false), p("newest", "me", 4, false)];
+        assert_eq!(still_paired(&listed, "me", ids.clone()), vec!["paired".to_string()]);
+        assert!(still_paired(&[], "me", ids).is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_is_no_success_is_not_taken_for_one() {
+        for ended in [200, 204, 404] {
+            assert_eq!(not_taken(&Ok(ended)), None, "{ended}");
+        }
+        for status in [401, 403, 429, 500, 503] {
+            assert!(not_taken(&Ok(status)).is_some_and(|why| why.contains(&status.to_string())), "{status}");
+        }
+        assert_eq!(not_taken(&Err("UNAVAILABLE: no answer".to_string())).as_deref(), Some("UNAVAILABLE: no answer"));
     }
 
     #[test]
