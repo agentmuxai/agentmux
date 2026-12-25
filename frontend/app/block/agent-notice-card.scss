@@ -207,5 +207,16 @@
         > .prompt-frame__head {
             display: none;
         }
+
+        // Two lines of the headline at most: a longer one (a long name, a wider font) pushed the countdown's line
+        // under Stop's row.
+        > .agent-notice-title {
+            flex-shrink: 0;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow: hidden;
+        }
     }
 }

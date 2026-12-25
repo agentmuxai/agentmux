@@ -5,10 +5,12 @@
  * The card for a request that goes ahead on its own, measured in a real browser. It says "Starts in 0:22 unless you
  * stop it", so Stop has to be on screen before any scrolling, and no button may cover the headline or the countdown.
  *
- * Compiles the real stylesheets and lays the card out as the pane's request stack does. Skips where there is no usable
- * browser (layout-browser.ts findBrowser).
+ * Compiles the real stylesheets and lays the card out as the pane's request stack does, in each of the two monospace
+ * fonts the app bundles for the pane, so what is measured is what people see and not the machine's own font. Skips
+ * where there is no usable browser (layout-browser.ts findBrowser).
  */
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -35,10 +37,26 @@ const TOKENS = `:root{
   --ui-font-size:12px;--ui-font-weight:500;--ui-pad-y:4px;--ui-pad-x:12px;--ui-gap:6px;--ui-height:26px;--ui-icon-size:12px;
 }
 body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
-/* The agent pane's own font: monospace, 15px, which wraps far more than Arial. */
+/* The agent pane's size and line height; its font is one of FONTS. */
 .view{font-size:15px;line-height:1.35}
-.view,.view button{font-family:Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;letter-spacing:.055em}
 .case{margin:0 0 8px;overflow:hidden}`;
+
+/** The pane's monospace family by default, and under the Omarchy skin (tailwindsetup.css, themes/omarchy/_skin.scss). */
+const FONTS = [
+    { key: "hack", family: "Hack", file: "hacknerdmono" },
+    { key: "jetbrains", family: "JetBrains Mono NL", file: "jetbrainsmononl" },
+];
+
+const face = (family: string, file: string, weight: number) => {
+    const bytes = readFileSync(join(APP, "../../public/fonts", `${file}.woff2`)).toString("base64");
+    return `@font-face{font-family:"${family}";font-weight:${weight};src:url(data:font/woff2;base64,${bytes}) format("woff2")}`;
+};
+const FACES = FONTS.map(
+    (f) =>
+        face(f.family, `${f.file}-regular`, 400) +
+        face(f.family, `${f.file}-bold`, 700) +
+        `.view.${f.key},.view.${f.key} button{font-family:"${f.family}"}`
+).join("\n");
 
 /** Pane sizes in px: a tall narrow pane, the short one of the Linux look (40% of it is a 130 px card), and a wide one. */
 const CASES = [
@@ -49,16 +67,16 @@ const CASES = [
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
 
-function pane(id: string, width: number, height: number, question = false): string {
+function pane(font: string, id: string, width: number, height: number, question = false): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
     const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
-    return `<div class="case" style="width:${width}px;height:${height}px"><div id="${id}" class="view" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
+    return `<div class="case" style="width:${width}px;height:${height}px"><div id="${font}-${id}" class="view ${font}" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
 <div style="flex:1 1 auto;min-height:0;background:#181818"></div>
 <div class="agent-request-stack">${asking}<div class="pane-request-dock">
 <section class="agent-notice-card" data-prompt-class="permit">
 <div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
-<h3 class="agent-notice-title">opener is starting a new agent, made-up-helper</h3>
-<p class="agent-notice-deadline">Starts in 0:22 unless you stop it.</p>
+<h3 class="agent-notice-title">opener is starting a new agent, made-up-helper${question ? "-for-the-preview-docs" : ""}</h3>
+<p class="agent-notice-deadline"><b>Starts in 0:22</b> unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
 <div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow starts by Korp")}${button("Start now")}</div>
@@ -97,6 +115,7 @@ for (const view of document.querySelectorAll('.view')) {
   const title = q('.agent-notice-title');
   const deadline = q('.agent-notice-deadline');
   result[view.id] = {
+    fontLoaded: document.fonts.check('15px ' + getComputedStyle(view).fontFamily),
     cardHeight: card.getBoundingClientRect().height,
     title: shown(title),
     deadline: shown(deadline),
@@ -117,6 +136,7 @@ for (const view of document.querySelectorAll('.view')) {
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
+    fontLoaded: boolean;
     cardHeight: number;
     title: number;
     deadline: number;
@@ -135,18 +155,30 @@ interface Measured {
 let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
-    const html = CASES.map((c) => pane(c.id, c.width, c.height)).join("") + pane("with-question", 237, 361, true);
+    const html = FONTS.map(
+        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height)).join("") + pane(f.key, "with-question", 237, 361, true)
+    ).join("");
+    // Measured once the fonts are in, and each says whether it is: a fallback would measure the machine's font.
+    const load = JSON.stringify(FONTS.flatMap((f) => [`15px "${f.family}"`, `bold 15px "${f.family}"`]));
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
-        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
-        { width: 800, height: 2000 }
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${FACES}\n${css}</style>${html}<script>window.addEventListener("load",async()=>{
+  await Promise.all(${load}.map((f) => document.fonts.load(f))); await document.fonts.ready;
+${MEASURE}})</script>`,
+        { width: 800, height: 4000 }
     );
 }, 90_000);
 
-describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
+describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $family", ({ key }) => {
+    const of = (id: string) => measured[`${key}-${id}`];
+
+    it("is measured in that font", () => {
+        expect(of("wide").fontLoaded, JSON.stringify(of("wide"))).toBe(true);
+    });
+
     for (const c of CASES) {
         it(`${c.id}: the headline, the countdown and Stop are on screen before any scrolling, uncovered`, () => {
-            const m = measured[c.id];
+            const m = of(c.id);
             const seen = JSON.stringify(m);
             expect(m.title, seen).toBeGreaterThan(0.99);
             expect(m.deadline, seen).toBeGreaterThan(0.99);
@@ -159,7 +191,7 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
     }
 
     it("with a question open beside it, Stop is still on screen and the headline uncovered", () => {
-        const m = measured["with-question"];
+        const m = of("with-question");
         const seen = JSON.stringify(m);
         expect(m.title, seen).toBeGreaterThan(0.99);
         expect(m.buttons[0], seen).toBeGreaterThan(0.99);
@@ -171,7 +203,7 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
     });
 
     it("a tall narrow card shows what is being started as well as Stop", () => {
-        const m = measured["narrow-tall"];
+        const m = of("narrow-tall");
         expect(m.body, JSON.stringify(m)).toBeGreaterThan(0.3);
     });
 });
