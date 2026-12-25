@@ -427,6 +427,15 @@ pub fn vet_line<'a>(owner: &str, line: &'a [u8]) -> Cow<'a, [u8]> {
     Cow::Owned(out)
 }
 
+/// `lines` of `owner`'s transcript as its open panes are told of them: each as [`vet_line`] gives it to a reader. A pane
+/// can't check a signature, so a message says who it is from only once it is marked `verified` here.
+pub(crate) fn shown_live<'a>(owner: &str, lines: &'a [u8]) -> Cow<'a, [u8]> {
+    if !may_carry_amx(lines) {
+        return Cow::Borrowed(lines);
+    }
+    Cow::Owned(lines.split_inclusive(|b| *b == b'\n').map(|line| vet_line(owner, line)).collect::<Vec<_>>().concat())
+}
+
 /// `data`, lines about to be written to a transcript and announced to its open panes, with every `amx` srv did not
 /// sign taken out, as a read takes it out ([`vet_line`]): a pane reads an announced line as it is, and an `amx` of
 /// the writing process's own is neither stored nor announced. `zone` is the transcript's (or the block's id). A line

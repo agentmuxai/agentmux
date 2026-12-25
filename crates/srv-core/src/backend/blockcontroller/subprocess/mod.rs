@@ -80,6 +80,16 @@ pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";
 
 pub const BLOCK_CONTROLLER_SUBPROCESS: &str = "subprocess";
 
+/// Set on a turn that runs as its own process.
+const PER_TURN_VAR: &str = "AGENTMUX_PER_TURN";
+
+/// The turn's environment, saying its process tree lasts for this turn only: the agent's tools run in a process that
+/// ends with it, so they refuse what they could not keep running (a timer).
+fn one_turn(mut config: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
+    config.env_vars.insert(PER_TURN_VAR.to_string(), "1".to_string());
+    config
+}
+
 /// Configuration for spawning a subprocess turn.
 #[derive(Debug, Clone, Default)]
 pub struct SubprocessSpawnConfig {
