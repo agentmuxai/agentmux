@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Closing or switching one Editor pane no longer clears the language server's errors in another pane on the same file
+A file open in two Editor panes keeps the language server's errors in both, also after one is closed or switched

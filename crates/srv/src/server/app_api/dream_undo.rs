@@ -16,14 +16,14 @@
 
 use serde_json::json;
 
-use super::dream_exec::{decision_lock, guard, load, move_to, note_for, read_heads, run_steps, standing, Ran};
+use super::dream_exec::{decision_lock, guard, load, move_to, note_for, ran_before, read_heads, run_steps, standing, Ran};
 use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Change, Plan};
 use crate::backend::rpc_types::DreamRestoreFile;
 use crate::backend::storage::agent_native_memory_versions::UNDONE_OP;
-use crate::backend::storage::dreams::{state as dstate, trigger, DreamOp};
+use crate::backend::storage::dreams::{state as dstate, trigger, DreamOp, APPLYING};
 
 fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
     ops.iter().find(|o| o.id == op_id).cloned().ok_or_else(|| format!("{label}: the dream has no operation {op_id}"))
@@ -35,8 +35,9 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
     let ran = undo_op_locked(state, dream_id, op_id, restore, by, now_ms)?;
-    // A person undoing one operation of a pass tells the same of its proposer as reverting the whole pass (a restore does not).
-    if !restore && by == trigger::PERSON && matches!(ran, Ran::Done { .. }) {
+    // A person undoing one operation of a pass tells the same of its proposer as reverting the whole pass (a restore does
+    // not). So does an undo stopped because the file changed since: the person wanted the change gone either way.
+    if !restore && by == trigger::PERSON {
         super::dream_trust_wire::record_revert(state, dream_id, now_ms);
     }
     Ok(ran)
@@ -148,7 +149,8 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     let target = target_of(state, &dream, L)?;
     let one = [op];
     let heads = read_heads(&*target, &one).map_err(|e| format!("{L}: {e}"))?;
-    let steps = match plan_apply(&one, &|f| heads.get(f).cloned().flatten()) {
+    let ran = ran_before(&*target, &dream.id, &one, dream.hold_reason == APPLYING);
+    let steps = match plan_apply(&one, &|f| heads.get(f).cloned().flatten(), &ran) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),

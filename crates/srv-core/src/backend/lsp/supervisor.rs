@@ -8,8 +8,9 @@
 //   * One server per (workspace_root, language). Same workspace open in
 //     two panes shares one server (refcounted).
 //   * Backend is a dumb proxy: it frames messages on the wire and
-//     forwards bodies. LSP semantics (initialize, didOpen, …) are
-//     enforced on the frontend in LspClient.
+//     forwards bodies. LSP semantics (didOpen, …) are enforced on the
+//     frontend in LspClient. The one exception is `initialize`, which a
+//     shared server is sent once (handshake.rs).
 //   * Server stdout is read on a tokio task; each framed message is
 //     broadcast as a `lsp:message` event on the EventBus.
 //   * Process is killed on supervisor drop (kill_on_drop=true).
@@ -28,6 +29,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
+use super::handshake::{FromClient, Handshake};
 use crate::backend::eventbus::EventBus;
 
 pub type ServerId = String;
@@ -88,6 +90,16 @@ struct ServerHandle {
     stdin: Mutex<ChildStdin>,
     refcount: std::sync::atomic::AtomicUsize,
     child: Mutex<Child>, // hold ownership; kill_on_drop fires when the last holder lets go
+    handshake: SharedHandshake,
+}
+
+/// One server's `initialize`, seen by `send` and by the task reading the server.
+type SharedHandshake = Arc<std::sync::Mutex<Handshake>>;
+
+/// A message of the server `server_id`, to every client; each takes what is its own.
+fn broadcast_message(event_bus: &EventBus, server_id: &str, message: serde_json::Value) {
+    let event = crate::backend::mps_events::LspMessageEvent { server_id: server_id.to_string(), message };
+    event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
 }
 
 impl ServerHandle {
@@ -268,19 +280,28 @@ impl LspSupervisor {
             stdin: Mutex::new(stdin),
             refcount: std::sync::atomic::AtomicUsize::new(1),
             child: Mutex::new(child),
+            handshake: SharedHandshake::default(),
         });
 
+        self.watch(stdout, stderr, &handle, key, server_id);
+
+        Ok(handle)
+    }
+
+    /// The tasks that read a new server: what it says goes to its clients, and its end is noticed.
+    fn watch(&self, stdout: ChildStdout, stderr: ChildStderr, handle: &Arc<ServerHandle>, key: &(String, String), server_id: &str) {
+        let handshake = handle.handshake.clone();
         // Spawn the stdout reader. Each framed message becomes an
         // `lsp:message` WSEvent broadcast for the frontend to dispatch.
         let event_bus = self.event_bus.clone();
         let server_id_for_stdout = server_id.to_string();
         let key_for_stdout = key.clone();
-        let weak_handle = Arc::downgrade(&handle);
+        let weak_handle = Arc::downgrade(handle);
         let servers_for_stdout = self.servers.clone();
         let holds_for_stdout = self.holds.clone();
         let bus_for_exit = self.event_bus.clone();
         tokio::spawn(async move {
-            read_lsp_messages(stdout, server_id_for_stdout.clone(), event_bus).await;
+            read_lsp_messages(stdout, server_id_for_stdout.clone(), event_bus, handshake).await;
             server_output_ended(
                 weak_handle,
                 key_for_stdout,
@@ -299,8 +320,6 @@ impl LspSupervisor {
         tokio::spawn(async move {
             drain_lsp_stderr(stderr, server_id_for_stderr).await;
         });
-
-        Ok(handle)
     }
 
     async fn start_owned(&self, connection: Option<&str>, args: StartArgs) -> Result<StartResult, LspError> {
@@ -377,6 +396,20 @@ impl LspSupervisor {
                 .cloned()
                 .ok_or_else(|| LspError::ServerNotFound(server_id.to_string()))?
         };
+        // Only these two are looked at; a document that merely says the word is forwarded as any other.
+        if message_json.contains("initialize") {
+            if let Ok(message) = serde_json::from_str::<serde_json::Value>(message_json) {
+                let step = handle.handshake.lock().unwrap_or_else(|e| e.into_inner()).from_client(&message);
+                match step {
+                    FromClient::Forward => {}
+                    FromClient::Answer(answer) => {
+                        broadcast_message(&self.event_bus, server_id, answer);
+                        return Ok(());
+                    }
+                    FromClient::Drop => return Ok(()),
+                }
+            }
+        }
         let mut stdin = handle.stdin.lock().await;
         let body = message_json.as_bytes();
         // LSP header: Content-Length: <bytes>\r\n\r\n
@@ -594,33 +627,32 @@ async fn server_output_ended(
     event_bus: Arc<EventBus>,
 ) {
     let Some(handle) = weak_handle.upgrade() else { return };
-    let removed = {
+    let handle = {
         let mut running = servers.lock().await;
         if !running.get(&key).is_some_and(|current| Arc::ptr_eq(current, &handle)) {
             return;
         }
-        let removed = running.remove(&key);
-        if removed.is_some() {
-            let mut connections = holds.lock().await;
-            for by_key in connections.values_mut() {
-                by_key.remove(&key);
-            }
-            connections.retain(|_, by_key| !by_key.is_empty());
+        let Some(removed) = running.remove(&key) else { return };
+        // Tell clients while the entry is still removed under the lock: a start that runs after the lock is
+        // dropped makes a new server with the same id, and a later notice would mark that new one as crashed.
+        let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
+        let event = crate::backend::mps_events::LspMessageEvent { server_id: server_id.clone(), message: notice };
+        event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
+        let mut connections = holds.lock().await;
+        for by_key in connections.values_mut() {
+            by_key.remove(&key);
         }
+        connections.retain(|_, by_key| !by_key.is_empty());
         removed
     };
-    let Some(handle) = removed else { return };
     handle.end().await;
     tracing::warn!(server_id = %server_id, "LSP: server exited by itself");
-    let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
-    let event = crate::backend::mps_events::LspMessageEvent { server_id, message: notice };
-    event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
 }
 
 /// Read framed LSP messages from the server's stdout. Each message is
 /// broadcast as an `lsp:message` event with `{ server_id, message }`.
 /// Loop exits on EOF (server died); the caller then removes the entry and tells its clients.
-async fn read_lsp_messages(stdout: ChildStdout, server_id: ServerId, event_bus: Arc<EventBus>) {
+async fn read_lsp_messages(stdout: ChildStdout, server_id: ServerId, event_bus: Arc<EventBus>, handshake: SharedHandshake) {
     let mut reader = BufReader::new(stdout);
     loop {
         let mut content_length: usize = 0;
@@ -672,8 +704,11 @@ async fn read_lsp_messages(stdout: ChildStdout, server_id: ServerId, event_bus: 
                 continue;
             }
         };
-        let event = crate::backend::mps_events::LspMessageEvent { server_id: server_id.to_string(), message };
-        event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
+        let copies = handshake.lock().unwrap_or_else(|e| e.into_inner()).from_server(&message);
+        broadcast_message(&event_bus, &server_id, message);
+        for copy in copies {
+            broadcast_message(&event_bus, &server_id, copy);
+        }
     }
 }
 
@@ -798,6 +833,7 @@ mod tests {
             stdin: Mutex::new(stdin),
             refcount: std::sync::atomic::AtomicUsize::new(users),
             child: Mutex::new(child),
+            handshake: SharedHandshake::default(),
         });
         let root = root.to_string_lossy().into_owned();
         supervisor.servers.lock().await.insert((root.clone(), language.to_string()), handle.clone());

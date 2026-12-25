@@ -76,6 +76,9 @@ pub enum Command {
     },
     /// Launcher → host: quit gracefully, as the host's `quit_app` command does (tray Quit, agreed upgrade restart).
     QuitApp,
+    /// Host → launcher: the host is quitting because its last window was closed. Its exit is a normal end, whatever
+    /// the launcher still lists.
+    ReportLastWindowClosed,
     /// Launcher → host: a Quit was held, with files unsaved and no dialog to ask with. The host tells its windows.
     QuitHeld,
     /// Graceful disconnect. Server logs and closes the connection.

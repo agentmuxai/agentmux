@@ -181,7 +181,7 @@
         },
         {
           "choices": [],
-          "description": "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused.",
+          "description": "A task number (12 or #12) or work_id of a task this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused.",
           "fixed": false,
           "name": "note_task",
           "required": false,
@@ -729,7 +729,7 @@
             "container",
             "host"
           ],
-          "description": "container (the default). host needs a named allowance this build does not give yet.",
+          "description": "container (the default). host runs on this computer: the command by its full path, a cwd, nothing filled in, and the person lets it run first.",
           "fixed": false,
           "name": "where",
           "required": false,

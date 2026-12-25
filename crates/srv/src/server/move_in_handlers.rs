@@ -17,6 +17,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::backend::agent_folders;
 use crate::backend::base::get_mux_data_dir;
 use crate::backend::move_in::{
     create, domains, dream, environment, ingest, inventory, manifest, never_read, plan, stores, team, vault_store,
@@ -166,7 +167,7 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
-static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
 pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
@@ -424,11 +425,15 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
         }
         let domains = plan::read_domains(&data_dir, &plan_id)?.ok_or("group your work into domains first")?;
         let previous = plan::read_team(&data_dir, &plan_id)?;
+        let agents_root = agent_folders::agents_root(&data_dir);
+        let moved_in = agents_root.join(team::MOVED_IN);
         if let Some(existing) = &previous {
             // A proposal built before the map changed describes the old grouping: rebuild it below, and only
             // the person's choices are carried over.
             if existing.domains_ms == domains.updated_ms {
-                return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
+                let mut shown = existing.clone();
+                team::place_new_folders(&mut shown, &moved_in);
+                return Ok(json!({ "ok": true, "planId": plan_id, "team": shown }));
             }
         }
         let lines = team::instruction_lines_for(&domains);
@@ -438,14 +443,12 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
             .into_iter()
             .map(|agent| agent.name)
             .collect();
-        let root = agentmux_common::data_paths::agentmux_root()
-            .ok()
-            .map(|path| path.join("agents").to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let root = agents_root.to_string_lossy().into_owned();
         let mut proposal = team::build(&domains, &root, &taken, &lines, agentmux_common::time::now_ms());
         if let Some(previously) = &previous {
             team::carry_choices(&mut proposal, previously);
         }
+        team::place_new_folders(&mut proposal, &moved_in);
         plan::write_team(&data_dir, &proposal).map_err(|e| format!("the proposal could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "team": proposal }))
     })
@@ -477,6 +480,7 @@ pub(crate) async fn handle_team_edit(_state: State<AppState>, Json(body): Json<T
         }
         let mut state = plan::read_team(&data_dir, &plan_id)?.ok_or("propose the team first")?;
         team::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
+        team::place_new_folders(&mut state, &agent_folders::agents_root(&data_dir).join(team::MOVED_IN));
         state.updated_ms = agentmux_common::time::now_ms();
         plan::write_team(&data_dir, &state).map_err(|e| format!("the proposal could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "team": state }))
@@ -525,10 +529,7 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         // undone record will not remove.
         return fail(StatusCode::BAD_REQUEST, "this move-in was undone; run a new dry run to move in again");
     }
-    let Some(root) = agentmux_common::data_paths::agentmux_root().ok() else {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "the AgentMux data folder is not known");
-    };
-    let moved_in = root.join("agents").join(team::MOVED_IN);
+    let moved_in = agent_folders::agents_root(&data_dir).join(team::MOVED_IN);
     let pending = create::pending(&team, &ready);
     let mut failed: Vec<create::CreateFailure> = create::duplicate_names(&pending).into_iter().map(create::CreateFailure::from).collect();
     let mut created = Vec::new();
@@ -590,9 +591,13 @@ async fn record_agent(
 async fn make_agent(state: &AppState, proposed: &team::ProposedAgent, moved_in: &Path) -> Result<create::CreatedAgent, String> {
     let agent = proposed.clone();
     let root = moved_in.to_path_buf();
-    let prepared = tokio::task::spawn_blocking(move || create::prepare(&agent, &root))
-        .await
-        .map_err(|e| format!("the workspace could not be prepared: {e}"))??;
+    let store = state.mstore.clone();
+    let prepared = tokio::task::spawn_blocking(move || -> Result<create::Prepared, String> {
+        let taken = agent_folders::all(&store).ok_or("the agents' folders could not be read")?;
+        create::prepare(&agent, &root, &taken)
+    })
+    .await
+    .map_err(|e| format!("the workspace could not be prepared: {e}"))??;
     let made = crate::server::app_api::agent_define_core(state.mstore.clone(), state.broker.clone(), create::definition(&prepared)).await;
     match made {
         Ok(result) => Ok(create::created(proposed, &prepared, result, agentmux_common::time::now_ms())),
@@ -645,6 +650,9 @@ fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
 
 /// Why a job may not start a pass now, as the panel shows it.
 fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<String> {
+    if job.agent_removed {
+        return Some("Undo removed this agent: its memory pass can only be undone".to_string());
+    }
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
@@ -719,7 +727,7 @@ fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bo
         "checks": checks,
         "reason": reason,
         "canRun": consent_model && block.is_none(),
-        "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
+        "canApply": !job.agent_removed && dream.as_ref().is_some_and(|d| d.state == dstate::READY),
         "canRevert": dream.as_ref().is_some_and(|d| {
             dstate::is_applied(&d.state) || super::app_api::dream_exec::stopped_part_way(d, &state.id_store.dream_ops(&d.id).unwrap_or_default())
         }),
@@ -979,6 +987,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
     // naming the changed files, instead of answering ok for a decision that did not happen.
     let stale = match body.action.trim() {
+        "apply" if job.agent_removed => return fail(StatusCode::BAD_REQUEST, "Undo removed this agent, so its pass is not applied"),
         "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
             Ok(ran) => ran_stale(ran),
             Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
@@ -1034,6 +1043,9 @@ type PlanStatus = (
     Option<Value>,
 );
 
+/// What status read: a plan's progress, or, with no current plan, only the earlier ones with agents.
+type StatusRead = Result<PlanStatus, Vec<plan::EarlierPlan>>;
+
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
 /// MuxAPI `status` action (§15).
 pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<StatusBody>) -> Response {
@@ -1042,11 +1054,11 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
     if !asked.is_empty() && !plan::valid_plan_id(&asked) {
         return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
     }
-    let joined = tokio::task::spawn_blocking(move || -> Result<Option<PlanStatus>, String> {
+    let joined = tokio::task::spawn_blocking(move || -> Result<StatusRead, String> {
         let inventory = if asked.is_empty() {
             match plan::read_last(&data_dir) {
                 Some(inventory) => inventory,
-                None => return Ok(None),
+                None => return Ok(Err(plan::plans_with_agents(&data_dir, ""))),
             }
         } else {
             plan::read(&data_dir, &asked).ok_or_else(|| "that plan could not be read".to_string())?
@@ -1075,11 +1087,11 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         // An undone plan says how many imported sessions it still holds (kept with their agents).
         let undone = manifest::read(&data_dir, &inventory.plan_id).ok().flatten().and_then(|m| m.undone_ms);
         let import_undone = undone.map(|_| json!({ "kept": ingest::written(&data_dir, &inventory.plan_id).len() }));
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
+        Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
+        Ok(Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1102,7 +1114,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
             }))
             .into_response()
         }
-        Ok(Ok(None)) => {
+        Ok(Ok(Err(earlier))) => {
             Json(json!({
                 "ok": true,
                 "inventory": null,
@@ -1115,6 +1127,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "environment": null,
                 "vaultRequests": [],
                 "ongoing": null,
+                "earlier": earlier,
             }))
             .into_response()
         }
@@ -1354,6 +1367,7 @@ mod tests {
                 }],
                 created_ms: 1,
             }],
+            removed: Vec::new(),
         };
         plan::write_ready(&data_dir, &ready).unwrap();
 
@@ -1397,6 +1411,37 @@ mod tests {
             let response = handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{plan_id}");
         }
+    }
+
+    /// An Undo that keeps no record leaves no current plan, while earlier plans still have their agents.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_no_current_plan_the_earlier_ones_are_still_listed() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+        let mut ready = create::new_ready("p-earlier", 7);
+        ready.agents.push(create::CreatedAgent {
+            proposed_id: "a-1".into(),
+            domain_id: "d-1".into(),
+            domain_name: "Site".into(),
+            definition_id: "def-1".into(),
+            slug: "webby".into(),
+            name: "Webby".into(),
+            provider: "claude_code".into(),
+            workspace: "/w/site".into(),
+            workspace_created: false,
+            instance_stub_id: None,
+            sessions: Vec::new(),
+            created_ms: 7,
+        });
+        plan::write_ready(&data_dir, &ready).unwrap();
+
+        let response = handle_status(State(state), Json(StatusBody { plan_id: String::new() })).await;
+        let answer = ok_json(response, "status").await;
+
+        assert_eq!(answer["inventory"], Value::Null);
+        assert_eq!(answer["earlier"], json!([{ "planId": "p-earlier", "createdMs": 7, "agents": 1 }]));
     }
 
     #[test]

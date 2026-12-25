@@ -50,13 +50,15 @@ type DiagnosticsHandler = (params: LspPublishDiagnosticsParams) => void;
 
 /** The documents open on each server, shared by the panes that use it: the server knows one document per address, so it
  *  is opened by the first pane, closed by the last, and its version only rises. */
-const openDocuments = new Map<string, { panes: number; version: number }>();
+const openDocuments = new Map<string, { panes: number; version: number; reported?: LspPublishDiagnosticsParams }>();
 
 /** Test hook: forget the open documents, as a new page does. */
 export const resetOpenDocumentsForTests = (): void => openDocuments.clear();
 
 export class LspClient {
-    private nextRequestId = 1;
+    // Every client of a shared server hears every answer, so their request ids must not meet: each counts from a
+    // place of its own, below 2^31 as the protocol's integer is 32-bit.
+    private nextRequestId = 1 + Math.floor(Math.random() * 0x7fff0000);
     private serverId: string | null = null;
     private workspaceRoot: string | null = null;
     private state: LspState = { kind: "starting" };
@@ -69,6 +71,7 @@ export class LspClient {
     private unheldVersion = 1;
     private openedFileUri: string | null = null;
     private disposed = false;
+    private serverEnded = false;
 
     constructor(
         readonly language: string,
@@ -127,12 +130,20 @@ export class LspClient {
                 },
             })) as LspInitializeResult;
 
+            if (this.disposed) return false;
             // Notify `initialized` (no response expected)
             this.notify("initialized", {});
 
             this.setState({ kind: "ready", capabilities: initResult.capabilities });
             return true;
         } catch (e: any) {
+            if (this.disposed) return false;
+            if (e?.code === -32601) {
+                // A server reused by another pane or a reconnect is already initialized: rust-analyzer answers a
+                // second initialize with MethodNotFound. It is ready, and its first handshake already sent `initialized`.
+                this.setState({ kind: "ready", capabilities: {} });
+                return true;
+            }
             this.setState({ kind: "crashed", error: e?.message ?? String(e) });
             return false;
         }
@@ -195,6 +206,9 @@ export class LspClient {
     /** Wire a callback for publishDiagnostics. */
     onDiagnostics(handler: DiagnosticsHandler): () => void {
         this.diagnosticsHandler = handler;
+        // What the server already reported for the file, for another pane: shown now, not at its next report.
+        const reported = this.held ? openDocuments.get(this.held)?.reported : undefined;
+        if (reported) handler(reported);
         return () => {
             if (this.diagnosticsHandler === handler) this.diagnosticsHandler = null;
         };
@@ -242,7 +256,7 @@ export class LspClient {
                 textDocument: { uri: this.openedFileUri },
             });
         }
-        if (this.serverId) {
+        if (this.serverId && !this.serverEnded) {
             try {
                 await RpcApi.LspStopCommand(TabRpcClient, { server_id: this.serverId });
             } catch {
@@ -272,8 +286,11 @@ export class LspClient {
         const message = { jsonrpc: "2.0", id, method, params };
         return new Promise((resolve, reject) => {
             this.pending.set(id, (response) => {
-                if (response.error) reject(new Error(response.error.message));
-                else resolve(response.result);
+                if (response.error) {
+                    const error = new Error(response.error.message) as Error & { code?: number };
+                    error.code = response.error.code;
+                    reject(error);
+                } else resolve(response.result);
             });
             void RpcApi.LspSendCommand(TabRpcClient, {
                 server_id: this.serverId as string,
@@ -311,6 +328,11 @@ export class LspClient {
             if (envelope.server_id !== this.serverId) return;
             // srv forwards the server's JSON-RPC message as it came.
             const msg = envelope.message as LspMessageEnvelope["message"];
+            // A message with a method is the server's own (a notification, or a request of it), never an answer.
+            if ("method" in msg) {
+                this.handleNotification(msg.method, msg.params);
+                return;
+            }
             if ("id" in msg && typeof msg.id === "number") {
                 // Response to one of our requests
                 const resolver = this.pending.get(msg.id);
@@ -318,11 +340,6 @@ export class LspClient {
                     this.pending.delete(msg.id);
                     resolver(msg as LspResponse);
                 }
-                return;
-            }
-            if ("method" in msg) {
-                // Server-pushed notification
-                this.handleNotification(msg.method, msg.params);
             }
         });
     }
@@ -330,12 +347,15 @@ export class LspClient {
     private handleNotification(method: string, params: unknown): void {
         if (method === NOT_ON_HOST_NOTICE) {
             // srv stopped the server: no more is sent to it, and the Editor shows the folder as a container agent's.
+            this.serverEnded = true;
             if (this.state.kind === "ready" || this.state.kind === "initializing") {
                 this.setState({ kind: "notOnHost" });
             }
             return;
         }
         if (method === SERVER_EXITED_NOTICE) {
+            // srv already removed this server and cleared its holds; a stale stop must not hit a replacement on the same key.
+            this.serverEnded = true;
             if (this.state.kind === "ready" || this.state.kind === "initializing") {
                 this.setState({ kind: "crashed", error: "the language server exited" });
             }
@@ -343,8 +363,10 @@ export class LspClient {
         }
         if (method === "textDocument/publishDiagnostics") {
             const p = params as LspPublishDiagnosticsParams;
-            if (this.diagnosticsHandler && sameFileUri(p?.uri, this.openedFileUri)) {
-                this.diagnosticsHandler(p);
+            if (sameFileUri(p?.uri, this.openedFileUri)) {
+                const doc = this.held ? openDocuments.get(this.held) : undefined;
+                if (doc) doc.reported = p;
+                this.diagnosticsHandler?.(p);
             }
             return;
         }

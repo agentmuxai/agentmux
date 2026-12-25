@@ -184,7 +184,8 @@ async fn resolve_cli(
     let provider = crate::server::install_handlers::installable_provider(&cmd.provider_id)
         .map_err(|e| format!("resolvecli: {e}"))?;
     if crate::backend::cli_download::is_managed_install(provider.id) {
-        return resolve_by_download(&notices, &broker, &paths, &cmd, provider.id, &pinned_version).await;
+        let download = resolve_by_download(notices, broker, paths, cmd.block_id, provider.id, pinned_version);
+        return outliving_the_caller(download).await;
     }
     tracing::info!(
         provider = %provider.id,
@@ -455,6 +456,10 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
     if crate::backend::agy_signin::is_agy_cli(&cmd.cli_path) {
         return Ok(agy_auth_result(&cmd).await);
     }
+    // Gemini CLI has no sign-in command: words given to it are a prompt for the model. What is there is looked at instead.
+    if crate::backend::gemini_signin::is_gemini_cli(&cmd.cli_path) {
+        return gemini_auth_result(&cmd);
+    }
 
     let (authenticated, email, auth_method, raw_output) =
         run_auth_check(&cmd.cli_path, &cmd.auth_check_args, &cmd.auth_env).await?;
@@ -504,6 +509,19 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
     CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
+}
+
+/// Gemini CLI's check (`gemini_signin`). An error is "can't tell": the pane then starts the agent as it would otherwise.
+fn gemini_auth_result(cmd: &CommandCheckCliAuthData) -> Result<CheckCliAuthResult, String> {
+    use agentmux_common::sign_in::SignIn;
+    match crate::backend::gemini_signin::check(&cmd.auth_env) {
+        (SignIn::Unknown, _) => Err("can't tell whether Gemini CLI has a way to sign in".to_string()),
+        (found, how) => Ok(CheckCliAuthResult {
+            authenticated: found == SignIn::SignedIn,
+            auth_method: how.map(str::to_string),
+            ..CheckCliAuthResult::signed_out("")
+        }),
+    }
 }
 
 /// Phase 1 of the Claude auth check: `Some(result)` answers "signed out" without
@@ -988,19 +1006,18 @@ pub(crate) struct LocatedCli {
 /// package: the pinned file, its hash checked, unpacked under the install lock
 /// and marked complete (`backend::cli_download`).
 async fn resolve_by_download(
-    notices: &CliNotices,
-    broker: &Arc<crate::backend::mps::Broker>,
-    paths: &agentmux_common::DataPaths,
-    cmd: &CommandResolveCliData,
-    provider_id: &str,
-    pinned_version: &str,
+    notices: CliNotices,
+    broker: Arc<crate::backend::mps::Broker>,
+    paths: agentmux_common::DataPaths,
+    block_id: String,
+    provider_id: &'static str,
+    pinned_version: String,
 ) -> Result<ResolveCliResult, String> {
     use crate::backend::cli_install::InstallOutcome;
     use crate::backend::cli_notice::InstallState;
     let install_id = format!("{provider_id}-{pinned_version}-{}", agentmux_common::time::now_ms());
     let started = std::time::Instant::now();
-    notices.install(&install_id, pinned_version, InstallState::Installing, None, None);
-    let (block_id, broker) = (cmd.block_id.clone(), broker.clone());
+    notices.install(&install_id, &pinned_version, InstallState::Installing, None, None);
     let on_line = move |_: &'static str, line: &str| {
         tracing::info!(line = %line, "download output");
         if !block_id.is_empty() {
@@ -1008,10 +1025,10 @@ async fn resolve_by_download(
         }
     };
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let outcome = crate::backend::cli_download::install_managed_cli(paths, provider_id, &on_line, &stop).await;
+    let outcome = crate::backend::cli_download::install_managed_cli(&paths, provider_id, &on_line, &stop).await;
     match &outcome {
-        Ok(_) => notices.install(&install_id, pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
-        Err(e) => notices.install(&install_id, pinned_version, InstallState::Failed, None, Some(&e.to_string())),
+        Ok(_) => notices.install(&install_id, &pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
+        Err(e) => notices.install(&install_id, &pinned_version, InstallState::Failed, None, Some(&e.to_string())),
     }
     let (bin, source) = match outcome.map_err(|e| e.to_string())? {
         InstallOutcome::Installed(bin) => (bin, "installed"),
@@ -1022,6 +1039,14 @@ async fn resolve_by_download(
     tracing::info!(path = %bin, version = %version, source, "CLI installed (download)");
     notices.observe_version(&version);
     Ok(ResolveCliResult { cli_path: bin, version, source: source.to_string() })
+}
+
+/// Run `work` in a task of its own and wait for it. `resolvecli` has a time limit, and running out of it drops this
+/// wait, not the work: a long download still finishes and says how it went, and the next open finds it.
+async fn outliving_the_caller<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work).await.map_err(|e| format!("resolvecli: {e}"))?
 }
 
 /// The CLI a launch of `provider_id` would run, without installing anything:

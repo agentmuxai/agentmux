@@ -86,6 +86,24 @@ impl<'a> Scheduler<'a> {
         Ok(json!({ "results": results, "errors": errors, "count": results.len() + errors.len(), "capped": stopped.is_some(), "capped_reason": stopped }))
     }
 
+    /// The block the for-each `node` runs, as the graph names it.
+    pub(super) fn body_of(&self, node: &FlowNode) -> Option<&'a str> {
+        let body = foreach_config(node).ok()?.body;
+        self.node_of.get_key_value(body.as_str()).map(|(id, _)| *id)
+    }
+
+    /// Count what the body of the for-each `node` left on the scope: it was cut off with the for-each, so no end of
+    /// its own took it.
+    pub(super) fn take_cut_body_spend(&mut self, node: &FlowNode) {
+        let Some(body) = self.body_of(node) else { return };
+        let Some(lost) = self.scope.failed_spend.remove(body) else { return };
+        self.spent += lost.usd;
+        *self.spent_by.entry(body).or_default() += lost.usd;
+        if lost.unsaid {
+            self.unpriced.insert(body);
+        }
+    }
+
     /// Why the next item must not run, in plain words, or `None`.
     fn item_limit(&self, cfg: &ForEachConfig, id: &str, (index, total): (usize, usize), (started, spent_before): (Instant, f64)) -> Option<String> {
         if index >= cfg.max_items {

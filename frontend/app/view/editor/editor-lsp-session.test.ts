@@ -153,6 +153,20 @@ describe("LspSession reconnect", () => {
         expect(h.clients[1].opened[0].content).toBe("initial text");
     });
 
+    it("restarts a crashed session on reconnect and opens the live text", async () => {
+        await session.startIfSupported("/work/a.ts", "typescript", "initial text");
+        h.clients[0].state = { kind: "crashed", error: "the pipe is closed" };
+        currentText = "typed while the connection was down";
+
+        await reconnect();
+        expect(h.clients).toHaveLength(2);
+        expect(h.clients[0].disposed).toBe(1);
+        expect(h.clients[1].starts).toBe(1);
+        expect(h.clients[1].opened).toEqual([
+            { path: "/work/a.ts", content: "typed while the connection was down", language: "typescript" },
+        ]);
+    });
+
     it("starts nothing after the session is disposed", async () => {
         await session.startIfSupported("/work/a.ts", "typescript", "initial text");
         await session.teardown();

@@ -67,6 +67,30 @@ fn rect() -> Placed {
 }
 
 #[tokio::test]
+async fn a_floating_open_the_window_refuses_says_so_and_leaves_nothing() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        let data = ev.data.clone().unwrap_or_default();
+        if let Some(id) = data["place"]["request_id"].as_str().filter(|_| ev.event == "openfloatingpane") {
+            crate::server::app_api::floater_place::answered(id, Err("a pane is closing".to_string()));
+        }
+    }));
+    let agent = an_agent();
+    let (blocks, workspaces) = {
+        let s = state.srv_state.lock().await;
+        (s.blocks.len(), s.workspaces.len())
+    };
+
+    let err = open_pane(&state, floating(&tab, Some(&agent))).await.expect_err("the window refused");
+
+    assert!(err.contains("a pane is closing"), "{err}");
+    let s = state.srv_state.lock().await;
+    assert_eq!((s.blocks.len(), s.workspaces.len()), (blocks, workspaces));
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty());
+}
+
+#[tokio::test]
 async fn an_agents_floating_open_carries_what_it_asked_for_and_answers_where_it_went() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;
@@ -99,6 +123,28 @@ async fn the_persons_own_floating_open_is_as_it_was() {
     assert!(!res.queued);
     assert!(seen.lock().unwrap()[0].get("place").is_none(), "no placement rides on the person's open");
     assert_eq!(crate::server::pane_openers::opener_of(&res.block_id), None, "nobody is recorded as having opened it");
+}
+
+#[tokio::test]
+async fn floating_opens_still_being_made_count_toward_the_cap() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    let seen = watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    let mut held = Vec::new();
+    for n in 0..3 {
+        let (ahead, slot) = crate::server::app_api::floater_place::reserve(&state, &agent).await.expect("under the cap");
+        assert_eq!(ahead, n);
+        held.push(slot);
+    }
+
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("the fourth");
+    assert_eq!(seen.lock().unwrap()[0]["place"]["cascade"], json!(3), "stepped past the ones still being made");
+    let refused = open_pane(&state, floating(&tab, Some(&agent))).await.unwrap_err();
+    assert!(refused.starts_with("FLOATER_LIMIT"), "{refused}");
+
+    drop(held);
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("their places are free again");
 }
 
 #[tokio::test]

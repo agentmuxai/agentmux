@@ -132,7 +132,7 @@ export class LspSession {
 
     private async restartAfterReconnect(): Promise<void> {
         const state = this.client?.getState().kind;
-        if (state !== "ready" && state !== "initializing") return;
+        if (state !== "ready" && state !== "initializing" && state !== "crashed") return;
         const gone = this.teardown();
         const turn = this.turn;
         await gone;

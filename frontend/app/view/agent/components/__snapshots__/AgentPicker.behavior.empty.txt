@@ -78,10 +78,20 @@ createPickerLaunch blk-1
             ": you decide what gets done."
           <ul>
             <li>
+              "Your"
+              <strong>
+                "foreman"
+              "is the agent you work with: it takes what you ask for and hands it to the leaders."
+            <li>
               "A"
               <strong>
                 "leader"
               "runs a group of agents and gives out the work."
+            <li>
+              "A"
+              <strong>
+                "worker"
+              "takes one task at a time."
             <li>
               "A"
               <strong>
@@ -90,10 +100,10 @@ createPickerLaunch blk-1
             <li>
               "A"
               <strong>
-                "worker"
-              "takes one task at a time."
+                "tester"
+              "tries the work before it ships."
           <p>
-            "You don't have to set these up: the leader assigns specialists and workers."
+            "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
           <p>
             <strong>
@@ -114,11 +124,7 @@ createPickerLaunch blk-1
             <strong>
               "AgentMux keeps its files in its own folders."
             "What it does outside them is what you choose or what the installer sets up:"
-          <ul>
-            <li>
-              "its folder on your"
-              <strong>
-                "PATH"
+          <ul data-testid="agent-templates-outside">
             <li>
               "a"
               <strong>
@@ -128,11 +134,7 @@ createPickerLaunch blk-1
               "optional"
               <strong>
                 "pairing"
-              "with your other computers (your system may ask about it)"
-            <li>
-              "on Windows, a small"
-              <strong>
-                "service that guards the Vault key"
+              "with your other computers"
           <p>
             <strong>
               "What an agent can touch depends on its kind:"

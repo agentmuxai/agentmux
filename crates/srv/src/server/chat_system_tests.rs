@@ -104,6 +104,19 @@ async fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_
 }
 
 #[tokio::test]
+async fn a_post_from_chat_that_the_channel_would_cut_is_refused_whole() {
+    let state = crate::server::tests::test_state();
+    let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
+    let me = local_person();
+    let lines = (1..=20).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    for body in [lines, "x".repeat(1001)] {
+        assert!(matches!(post(&state, &me, "C", &repo, &body, Some("long")), Err(ChatError::Invalid(why)) if why.contains("12 lines and 1000 characters")));
+    }
+    // Nothing was kept under that id, so the shorter retry is a post of its own.
+    assert_eq!(post(&state, &me, "C", &repo, "shorter now", Some("long")).unwrap().body, "shorter now");
+}
+
+#[tokio::test]
 async fn the_system_feed_shows_the_bulletins_for_the_whole_fleet_and_never_one_for_named_agents() {
     let state = crate::server::tests::test_state();
     let now = now_ms();

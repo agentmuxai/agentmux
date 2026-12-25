@@ -335,7 +335,7 @@ impl WsConn {
         if let Some(ref agent_id) = self.bus_agent_id {
             self.state.messagebus.unregister(agent_id);
         }
-        // Last: it waits for the language servers to end, and nothing above may wait on a slow one.
+        // Last, so killing a language server (and waiting for it to end) does not hold up the other releases.
         self.state.lsp_supervisor.release_connection(&self.conn_id).await;
     }
 }

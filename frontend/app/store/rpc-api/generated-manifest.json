@@ -26,7 +26,7 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string }"
         },
         {
             "command": "away.confirm",
@@ -189,6 +189,10 @@
         {
             "command": "sensitive.decide",
             "method": "SensitiveDecideCommand"
+        },
+        {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
         },
         {
             "command": "agent.notice.decide",
@@ -2048,6 +2052,10 @@
         {
             "command": "history.agent_sessions",
             "method": "HistoryAgentSessionsCommand"
+        },
+        {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
         },
         {
             "command": "audit.query",

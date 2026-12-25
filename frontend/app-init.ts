@@ -42,6 +42,7 @@ import {
 } from "@/app/store/global";
 import { APP_LOCALE_KEY, bindAppLocaleSetting, t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
+import { listenForRefusedLinks } from "@/app/deeplinks/refusal-notice";
 import { registerTaskFollower } from "@/app/store/held-tasks";
 import { followTasks } from "@/app/view/kanban/kanban-task-feed";
 import { devModeOn } from "@/app/store/dev-mode";
@@ -91,7 +92,7 @@ import { installFocusFollowsSelection } from "@/app/store/focusManager";
 import { installPaneHistory } from "@/app/store/pane-history";
 import { installSideButtons } from "@/app/store/side-buttons";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
-import { restoresLastWindow } from "@/app/init/last-window";
+import { otherMainWindows, restoresLastWindow } from "@/app/init/last-window";
 import { installWorkspaceFlushOnBlur, surfaceWorkspaceRestoreNotice } from "@/app/store/user-workspace";
 
 // How a window reads the Kanban's boards, for the surfaces below the views that ask for it (store/held-tasks.ts).
@@ -420,7 +421,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         // yet, as a second tray click makes) doesn't count: srv lets exactly
         // one opener restore (#5363).
         const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
-            .then((ws) => ws.filter((w) => w.label !== currentWindowLabel()))
+            .then((ws) => otherMainWindows(ws, currentWindowLabel()))
             .catch(() => null);
         const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
         // Another window still opening beside this one (a double click on the
@@ -555,6 +556,14 @@ function forgetThisWindow(): void {
     dropUnsavedText();
 }
 
+/** What a window must be listening for before it tells srv who it is. */
+function installEarlyListeners(): void {
+    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
+    installAmbientSpendListener();
+    // The host waits for the window's id to hand a link over, and may refuse it at once (deeplinks/refusal-notice.ts).
+    listenForRefusedLinks();
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -592,8 +601,7 @@ async function initAppInner() {
     // events as soon as the srv pipe is connected; install before
     // any host-touching call so early events aren't dropped.
     installSrvEventBridge();
-    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
-    installAmbientSpendListener();
+    installEarlyListeners();
     bindAppLocaleSetting(getSettingsKeyAtom(APP_LOCALE_KEY), devModeOn);
 
     // Register context menu click handler now that window.api exists.
@@ -1078,10 +1086,11 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
-/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+/** Tell the host which srv window this page is, start saying how many unsaved files it holds, and answer a closing window that asks about them. */
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
     void import("@/app/view/editor/editor-quit-held").then(({ watchQuitHeld }) => watchQuitHeld(label));
 }
 

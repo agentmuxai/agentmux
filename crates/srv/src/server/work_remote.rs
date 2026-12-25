@@ -73,6 +73,9 @@ struct EnqueueParams {
     /// The board to file on, by name or slug; the default board when absent.
     #[serde(default)]
     board: Option<String>,
+    /// The "done means" points; this machine echoes them, so the filer knows they were taken.
+    #[serde(default)]
+    done_when: Option<Vec<Value>>,
 }
 
 /// The uid of the agent here that `typed` names, or why none can be named.
@@ -116,6 +119,7 @@ pub(crate) async fn tasks_enqueue(state: &AppState, actor: &str, params: Value) 
         first: p.first,
         ui_change: p.ui_change,
         board: p.board,
+        done_when: p.done_when,
     };
     let (status, axum::response::Json(body)) = enqueue_core(state, req, Filer::Remote(actor)).await;
     if status.is_success() {
