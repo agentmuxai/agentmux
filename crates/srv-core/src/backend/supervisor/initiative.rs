@@ -417,6 +417,15 @@ fn active_count(all: &[Initiative], now_ms: u64) -> usize {
     all.iter().filter(|i| i.live(now_ms)).count()
 }
 
+/// An end time that has passed would hide the initiative the moment it is saved, with a success for an answer: it is most
+/// often one given in seconds. Zero is no end.
+fn ends_later(until_ms: u64, now_ms: u64) -> Result<u64, String> {
+    if until_ms != 0 && until_ms <= now_ms {
+        return Err("INVALID_ARG: until_ms is in the past; it is a time in unix milliseconds, or 0 for no end".to_string());
+    }
+    Ok(until_ms)
+}
+
 /// Add an initiative to `agent_id`, set by `actor`.
 pub fn add(store: &Store, agent_id: &str, actor: SetBy, change: Change) -> Result<Initiative, String> {
     let now_ms = actor.at_ms;
@@ -426,7 +435,7 @@ pub fn add(store: &Store, agent_id: &str, actor: SetBy, change: Change) -> Resul
         name: field(change.name.as_deref().unwrap_or(""), "name", NAME_MAX, true)?,
         aim: field(change.aim.as_deref().unwrap_or(""), "aim", AIM_MAX, true)?,
         signs: field(change.signs.as_deref().unwrap_or(""), "signs", SIGNS_MAX, false)?,
-        until_ms: change.until_ms.unwrap_or(0),
+        until_ms: ends_later(change.until_ms.unwrap_or(0), now_ms)?,
         state: InitiativeState::Active,
         held: actor.rank,
         changed_by: None,
@@ -466,8 +475,9 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     if let Some(signs) = &change.signs {
         initiative.signs = field(signs, "signs", SIGNS_MAX, false)?;
     }
-    if let Some(until_ms) = change.until_ms {
-        initiative.until_ms = until_ms;
+    // A save that carries the stored end time unchanged says nothing new about it.
+    if let Some(until_ms) = change.until_ms.filter(|until| *until != initiative.until_ms) {
+        initiative.until_ms = ends_later(until_ms, now_ms)?;
     }
     if let Some(state) = change.state {
         initiative.state = state;

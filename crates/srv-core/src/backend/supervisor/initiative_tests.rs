@@ -201,3 +201,20 @@ fn a_day_has_room_for_twenty_four_looks() {
     assert!(!clock.has_room(7));
     assert!(clock.has_room(8));
 }
+
+#[test]
+fn an_end_time_in_the_past_is_refused_and_an_unchanged_one_is_not() {
+    let s = Store::open_in_memory().unwrap();
+    let person = |at_ms| by(Rank::Person, at_ms);
+    let late = add(&s, "late", person(1_000), Change { until_ms: Some(999), ..named("a") });
+    assert!(late.unwrap_err().starts_with("INVALID_ARG: until_ms"));
+    assert!(list(&s, "late").is_empty(), "nothing was saved");
+    let kept = add(&s, "late", person(1_000), Change { until_ms: Some(2_000), ..named("a") }).unwrap();
+    let past = change(&s, "late", &kept.id, &person(1_500), Change { until_ms: Some(1_200), ..Change::default() });
+    assert!(past.unwrap_err().starts_with("INVALID_ARG: until_ms"));
+    // Ended by its time since: a save that leaves the time as it is still goes through.
+    let same = change(&s, "late", &kept.id, &person(3_000), Change { until_ms: Some(2_000), ..Change::default() });
+    assert_eq!(same.unwrap().until_ms, 2_000);
+    let open = change(&s, "late", &kept.id, &person(3_000), Change { until_ms: Some(0), ..Change::default() });
+    assert_eq!(open.unwrap().until_ms, 0);
+}
