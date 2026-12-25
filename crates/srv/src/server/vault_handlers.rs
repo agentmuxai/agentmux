@@ -570,7 +570,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
-            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false))
+            let accounts = super::browser_change::asked_accounts();
+            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list(), "accounts": accounts }), false))
         }
         // The withheld value behind a Move in request, for the person's Vault form only (host route).
         "move_in_secret" => {
@@ -657,6 +658,7 @@ fn op_list(state: &AppState, store: &Store) -> OpResult {
             "problem": problem,
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
+            "accounts": super::browser_change::asked_accounts(),
             "archived": vault::tidy::list(store)?,
             "backend": crate::identity::secret_store::backend_name(),
         }),

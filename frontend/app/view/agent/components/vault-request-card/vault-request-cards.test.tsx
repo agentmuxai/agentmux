@@ -23,8 +23,9 @@ vi.mock("@/app/view/vault/open-vault", () => ({ openVault: vi.fn(async () => {})
 
 let uses: UseRequest[] = [];
 let requests: VaultRequest[] = [];
+let accounts: Record<string, string> = {};
 const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise<unknown> => {
-    if (op === "list") return { entries: [], problem: null, requests, uses, backend: "keychain" };
+    if (op === "list") return { entries: [], problem: null, requests, uses, accounts, backend: "keychain" };
     return {};
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
@@ -94,6 +95,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
         cleanup();
         uses = [];
         requests = [];
+        accounts = {};
         await refreshVault();
         __resetPaneRequests();
     });
@@ -272,6 +274,19 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(warnings).toHaveLength(1);
         const title = document.querySelector(".vault-request-card-title")!;
         expect(warnings[0].compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("names the account of a typed password only where agents can't read or picture it", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        accounts = { "use-1": "ann@example.com" };
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const name = screen.getByText("ann@example.com");
+        expect(name.matches("[data-operator-only][data-agent-hidden]")).toBe(true);
+        // Nowhere else: not in other text, a label or a tooltip.
+        name.remove();
+        expect(document.body.innerHTML).not.toContain("ann@example.com");
     });
 
     it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {

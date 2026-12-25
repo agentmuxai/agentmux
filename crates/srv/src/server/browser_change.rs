@@ -88,6 +88,9 @@ static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::
 static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
 /// The Vault question up about a password an agent typed, by profile and origin: its request's id.
 static ASKING: LazyLock<Mutex<HashMap<(String, String), String>>> = LazyLock::new(Default::default);
+/// The account each of those questions is about, by the request's id. Kept apart from the request, which goes out on the
+/// `vault` event an agent may read: only the app window's own list carries it.
+static ACCOUNTS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 /// The Activity action when nobody is asked to keep a password an agent typed.
 const UNTOLD: &str = "couldn't tell whether the site took a new password";
 /// What the Activity line is called when the person was asked, and when the password was typed.
@@ -478,6 +481,11 @@ fn untold(state: &AppState, block_id: &str, origin: &str, username: &str, agent:
     }
 }
 
+/// For the app window only: the account each waiting question about a typed password is about, by its request's id.
+pub(crate) fn asked_accounts() -> HashMap<String, String> {
+    ACCOUNTS.lock().clone()
+}
+
 /// A password `agent` typed into a change form itself: the person is asked, as before one is made for an agent, and only
 /// a yes keeps it, in the agent's name. A sign-in the agent may not use is left alone.
 fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, agent: String) {
@@ -503,7 +511,10 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
             return;
         }
         let headline = format!("{agent} changed your password on {origin}, save the new one");
+        // There before the question is, so the list read for it has it.
+        ACCOUNTS.lock().insert(id.clone(), signins::fields_of(&row).get(signins::USERNAME).cloned().unwrap_or_default());
         let (ended, _) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
+        ACCOUNTS.lock().remove(&id);
         // Taken down for a newer change or a form that came back: this one has no answer to record.
         if !settle(&site, &id) {
             return;

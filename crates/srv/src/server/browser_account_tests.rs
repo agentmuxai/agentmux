@@ -835,6 +835,27 @@ async fn a_change_an_agent_typed_is_kept_only_on_the_persons_yes_and_in_the_agen
     }
 }
 
+#[tokio::test]
+async fn the_account_of_a_typed_change_is_told_to_the_window_and_not_put_in_the_question() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    agent_types(&s, "", "typed by the agent");
+    let mut waiting = None;
+    for _ in 0..200 {
+        waiting = uses::uses().list().into_iter().find(|u| u.agent == s.auth.agent_id);
+        if waiting.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let asked = waiting.expect("the person is asked");
+    let accounts = super::super::browser_change::asked_accounts();
+    assert_eq!(accounts.get(&asked.id).map(String::as_str), Some("alex@example.com"));
+    // The request is what the `vault` event carries, and what an agent may read.
+    assert!(!serde_json::to_string(&asked).unwrap().contains("alex@example.com"));
+    uses::uses().answer(&asked.id, UseAnswer::of(Decision::Deny));
+}
+
 /// The person sends a change form that the page's own script sends, and takes it down.
 fn script_takes(s: &Setup, username: &str, password: &str) {
     person_sends(s, username, password);

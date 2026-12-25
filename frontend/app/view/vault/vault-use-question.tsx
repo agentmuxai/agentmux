@@ -17,7 +17,7 @@ import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
-import { answerUse, holdUse, vaultUses, type UseDecision } from "./vault-store";
+import { answerUse, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
 // The question's styles, loaded with it: a card in an agent's pane is drawn
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -133,6 +133,16 @@ function UseTarget(props: { use: UseRequest }): JSX.Element {
                 </p>
             }
         >
+            {/* Two accounts on one site look alike without it. The person's only: agents' page queries and screenshots
+                leave the box out, and it has no tooltip, which would be drawn outside it. */}
+            <Show when={u.agent_typed && vaultUseAccounts()[u.id]}>
+                <p class="vault-use-account">
+                    {t("vault.use.typed.account")}{" "}
+                    <strong data-operator-only="" data-agent-hidden="vault-account">
+                        {vaultUseAccounts()[u.id]}
+                    </strong>
+                </p>
+            </Show>
             <p>
                 <Show when={u.account} fallback={<>{t("vault.use.target.signin")}</>}>
                     <Show when={u.change} fallback={<>{t("vault.use.target.signup")}</>}>
