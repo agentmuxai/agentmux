@@ -21,16 +21,21 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::on("claude")
+    }
+
+    /// The agent runs on `provider`; its lead on Claude.
+    fn on(provider: &str) -> Self {
         let state = test_state();
         let dir = tempfile::tempdir().unwrap();
         state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
-        let add = |name: &str| {
+        let add = |name: &str, provider: &str| {
             let id = uuid::Uuid::new_v4().to_string();
-            let mut def = test_agent_def(&id, name, "claude", "host", 1, "");
+            let mut def = test_agent_def(&id, name, provider, "host", 1, "");
             state.mstore.agent_def_insert(&mut def).unwrap();
             id
         };
-        let (lead, agent) = (add("Fay"), add("Vic"));
+        let (lead, agent) = (add("Fay", "claude"), add("Vic", provider));
         state.mstore.agent_seat_set(&lead, Some(&AgentSeat { role: "foreman".into(), ..Default::default() })).unwrap();
         let block = format!("factory-note-{}", uuid::Uuid::new_v4());
         let mut pane = Block {
@@ -148,6 +153,19 @@ async fn a_restarted_agent_is_told_only_when_its_new_process_read_older_rules() 
     let got = b.message(3, true);
     assert_eq!(notes_in(&got), 1, "{got}");
     assert_eq!(b.message(3, true), "next");
+}
+
+/// No file to read back: the rules go with the first message, and that is the only way they go.
+#[tokio::test]
+async fn an_agent_with_no_startup_file_gets_its_rules_with_its_first_message_once() {
+    let b = Bench::on("a-harness-with-no-startup-file");
+    b.seat("worker");
+    let first = b.message(1, true);
+    assert_eq!(notes_in(&first), 1, "{first}");
+    assert_eq!(first.matches("answer to **Fay**").count(), 1, "{first}");
+    assert_eq!(b.message(1, true), "next");
+    // A harness that starts a process for each turn has been told already.
+    assert_eq!(b.message(2, true), "next");
 }
 
 #[test]

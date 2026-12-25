@@ -631,7 +631,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
     let launch = SendLaunch { cli_command, cli_args, working_dir, env_vars, session_id_field };
 
     // The notes waiting for the agent go with this message as with any other, a change of its factory rules among them.
-    let (message, notes) = crate::backend::reactive::held_notes::attach(&cmd.block_id, &cmd.message);
+    let (message, notes) = crate::backend::reactive::held_notes::attach_unless_command(&cmd.block_id, &cmd.message);
     let record = crate::backend::message_origin::RecordOrigin { notes: notes.note_texts(), ..record };
     // Dispatch to persistent or subprocess controller
     let mut session_id = None;

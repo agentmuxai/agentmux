@@ -340,6 +340,15 @@ pub fn attach_for_turn(block_id: &str, message: &str, origin: crate::backend::bl
     attach(block_id, message)
 }
 
+/// [`attach`], except that a slash command goes as written: a note after it would become part of it, and Codex compacts
+/// only on exactly `/compact`. The notes wait for the next message.
+pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached) {
+    if message.trim_start().starts_with('/') {
+        return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
+    }
+    attach(block_id, message)
+}
+
 /// `message` with the notes held for `block_id` after it, and the guard that
 /// holds them again if the message doesn't go.
 pub fn attach(block_id: &str, message: &str) -> (String, Attached) {

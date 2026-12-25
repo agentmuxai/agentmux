@@ -140,7 +140,9 @@ role's part and the steward's together stay under 900. A test fails the build wh
 what its conversation has: the rules in the startup file its process started on, or the last note since. So a seat set
 before, during or just after a start reaches the agent before it acts on its next message, and once; several changes in
 between are one note, with the rules as they are. The same holds after a restart, in a container and for an agent moved
-from another computer, which all take messages the same way.
+from another computer, which all take messages the same way. A slash command sent through `agent.send` goes as written,
+and the note goes with the message after it. What each agent has is kept while AgentMux runs, so after AgentMux restarts,
+an agent whose startup file is not written again (a provider other than Claude) may be told once more.
 
 Not verified: whether each harness reads its startup file again by itself after compacting. The re-send does not depend
 on it, but a harness that reports no compaction relies on it.
