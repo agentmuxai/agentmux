@@ -8,18 +8,32 @@
 use super::*;
 use crate::client::cmd_client;
 
+/// What setup starts from: the kept settings, else a first run's choices (`settings::read_for_setup`). Refused when a damaged
+/// file leaves where secrets were kept unknown and there is nobody to ask (`settings::store_unknown`).
+fn starting_settings(paths: &DataPaths, args: &setup::SetupArgs) -> Result<(settings::Settings, Option<String>), String> {
+    let secrets = paths.state_dir.join("secrets");
+    let ran = !settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &secrets, KEY_FILE_NAME);
+    // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its
+    // store (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own
+    // (`--home`) keeps its secrets in files there, whatever the machine has: the keychain is the person's, one for every server
+    // on the machine.
+    let never_ran = settings::first_run_applies(data_home_override().is_some(), !ran);
+    let damaged = settings::is_damaged(&paths.instance_dir);
+    let files_hold = std::fs::read_dir(&secrets).is_ok_and(|mut entries| entries.next().is_some());
+    let start = settings::read_for_setup(&paths.instance_dir, never_ran, args.secret_store, || {
+        settings::store_to_start_from(files_hold, data_home_override().is_some(), || settings::first_run_store(args.srv_bin.as_deref()))
+    })?;
+    match settings::store_unknown(damaged, ran, files_hold, args.secret_store, setup::asks(args), start.0.secret_store) {
+        Some(why) => Err(why),
+        None => Ok(start),
+    }
+}
+
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if args.check {
         return super::first_run::command(paths, args.json, &args.goal);
     }
-    // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
-    // (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own (`--home`) keeps
-    // its secrets in files there, whatever the machine has: the keychain is the person's, one for every server on the machine.
-    let never_ran = settings::first_run_applies(
-        data_home_override().is_some(),
-        settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.state_dir.join("secrets"), KEY_FILE_NAME),
-    );
-    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
+    let (current, files_because) = match starting_settings(paths, args) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
