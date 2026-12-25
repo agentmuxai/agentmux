@@ -15,6 +15,8 @@ export const WARM_MS = 400;
 export interface OpenTip {
     /** Close now, without the lingering grace. */
     close: () => void;
+    /** Close because something opened over the page: it stays away while the pointer rests. `close` where not given. */
+    dismiss?: () => void;
 }
 
 let lastClosedAt = Number.NEGATIVE_INFINITY;
@@ -37,6 +39,11 @@ export function claimOpen(tip: OpenTip, register = true): void {
     if (openImmediateTip && openImmediateTip !== tip) openImmediateTip.close();
     if (register) openTip = tip;
     else openImmediateTip = tip;
+}
+
+/** Something opened over the page (a pane's menu): whatever is open goes now. */
+export function closeOpenTips(): void {
+    for (const tip of [openTip, openImmediateTip]) (tip?.dismiss ?? tip?.close)?.();
 }
 
 /** `tip` has closed (or is going away). */

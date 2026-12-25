@@ -8,11 +8,9 @@
 //! `--home`. Nothing here needs root: both live under the person's home.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-use agentmux_common::win32::NoWindow;
 
 use crate::launchd_app;
+use crate::manager_program;
 use crate::DEFAULT_CHANNEL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -526,12 +524,11 @@ fn run_quiet(program: &str, args: &[&str]) -> Result<(), String> {
 }
 
 fn run_output(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program).args(args).stdin(Stdio::null()).no_window().output().map_err(|e| format!("cannot run {program}: {e}"))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    let said = manager_program::run(program, args)?;
+    if said.ok {
+        return Ok(said.out);
     }
-    let said = String::from_utf8_lossy(&out.stderr);
-    Err(format!("`{program} {}` failed: {}", args.join(" "), said.trim()))
+    Err(format!("`{program} {}` failed: {}", args.join(" "), said.err.trim()))
 }
 
 #[cfg(unix)]
@@ -1002,7 +999,28 @@ mod tests {
     #[test]
     fn removing_a_service_that_is_not_there_says_so_by_removing_nothing() {
         let home = tempfile::tempdir().unwrap();
+        manager_program::stand_in::answers(|_| false);
         assert_eq!(remove(home.path(), "headless").unwrap(), None);
+        assert!(manager_program::stand_in::asked().iter().all(|a| a.starts_with("schtasks /Query ")), "the manager is asked at most whether there is one: {:?}", manager_program::stand_in::asked());
+    }
+
+    /// The manager's name for a service is the machine's, whatever home is given, so what it is told is read here from a stand-in.
+    #[test]
+    fn removing_a_service_takes_out_the_one_of_its_channel_and_its_file() {
+        let home = tempfile::tempdir().unwrap();
+        let Some(manager) = manager() else { return };
+        let file = file_path(manager, home.path(), "work");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        manager_program::stand_in::answers(|_| true);
+        assert_eq!(remove(home.path(), "work").unwrap(), Some(file.clone()));
+        assert!(!file.exists());
+        let told = match manager {
+            Manager::Systemd => vec!["systemctl --user disable --now agentmux-work.service".to_string(), "systemctl --user daemon-reload".to_string()],
+            Manager::Launchd => vec![format!("launchctl bootout gui/{}/ai.agentmux.server.work", uid())],
+            Manager::Task => vec!["schtasks /Query /TN AgentMux Headless (work)".to_string(), "schtasks /Delete /TN AgentMux Headless (work) /F".to_string()],
+        };
+        assert_eq!(manager_program::stand_in::asked(), told);
     }
 
     #[test]

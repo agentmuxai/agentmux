@@ -38,16 +38,20 @@
     .agent-picker-filter-bar {
         flex-shrink: 0;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--space-1);
         width: 100%;
         padding: var(--space-1) var(--space-2);
         background: color-mix(in srgb, var(--accent-color) 6%, var(--main-bg-color));
         border: 1px solid var(--border-color);
+        container-type: inline-size;
     }
 
     // The kit's FilterInput box, on the bar's tint.
     .agent-picker-filter {
+        // A basis of its own text width would wrap the sort control in a pane with room for both.
+        flex-basis: 0;
         background: var(--main-bg-color);
     }
 
@@ -63,6 +67,16 @@
         gap: var(--space-1);
         padding-left: var(--space-2);
         border-left: 1px solid var(--border-color);
+
+        // Too narrow for both: the sort control takes a row of its own, so the search box is never squeezed away.
+        @container (max-width: 320px) {
+            flex-basis: 100%;
+            flex-wrap: wrap;
+            min-width: 0;
+            margin-left: 0;
+            padding-left: 0;
+            border-left: none;
+        }
     }
 
     .agent-picker-sort-label {
@@ -88,6 +102,11 @@
 
         &:focus {
             border-color: var(--accent-color);
+        }
+
+        @container (max-width: 320px) {
+            flex: 1 1 auto;
+            min-width: 0;
         }
     }
 
@@ -120,7 +139,8 @@
         width: 100%;
         min-width: 0;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is: faded text was under 4.5:1 in a light theme (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
 
         // The first list and the paragraph after it sit in different elements,
@@ -422,6 +442,11 @@
                 overflow-wrap: normal;
                 hyphens: none;
                 text-align: right;
+
+                // Block layout drops the tag's flex gap, which left the icon against the words.
+                > i {
+                    margin-right: var(--space-1);
+                }
             }
 
             // A card with no chips has nothing under the caption to hold the ribbon down.

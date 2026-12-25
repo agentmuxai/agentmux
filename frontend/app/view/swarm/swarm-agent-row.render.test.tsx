@@ -21,6 +21,10 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 const focusBlockMock = vi.fn();
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: (...args: unknown[]) => focusBlockMock(...args) }));
 
+import { deriveBuiltin } from "@/app/backdrop/builtins";
+import type { ResolvedBackdrop } from "@/app/backdrop/meta";
+import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
+import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { __resetAllSlots, dispatch, registerPane } from "@/app/store/agent-document-store";
 import { AgentRow, AgentRowHost } from "./swarm-view";
 import { createSignal } from "solid-js";
@@ -379,6 +383,22 @@ describe("AgentRow — last active", () => {
             obj: { otype: "block", oid: blockId, version: ++version, meta } as unknown as Block,
         } as MuxObjUpdate);
     }
+
+    it("moves its hover and selected borders to read on the pane's backdrop", () => {
+        registerPane(BLOCK);
+        seedBlockMeta(BLOCK, { "frame:activebordercolor": "#fde047" });
+        const derived = deriveBuiltin("yellow", "light")!;
+        const { container } = render(() => (
+            <PaneBackdropContext.Provider value={() => ({ id: "yellow", derived }) as unknown as ResolvedBackdrop}>
+                <AgentRow node={() => treeNode()} focusedBlockId={() => null} model={modelStub(false)} />
+            </PaneBackdropContext.Provider>
+        ));
+        const card = container.querySelector<HTMLElement>(".swarm-agent-card")!;
+        for (const name of ["--swarm-agent-active-border", "--swarm-agent-hover-border"]) {
+            const colour = card.style.getPropertyValue(name);
+            for (const layer of Object.values(derived.surfaces)) expect(contrastRatio(colour, layer), name).toBeGreaterThanOrEqual(4.5);
+        }
+    });
 
     it("shows how long ago the agent last produced output, with the exact time on hover", () => {
         registerPane(BLOCK);

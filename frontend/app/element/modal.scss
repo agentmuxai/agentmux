@@ -47,6 +47,12 @@
         flex-direction: column;
         height: auto;
     }
+
+    // Over part of a pane, the rest of it live: the dialog's layer is ordered inside this box, so what the live part
+    // opens over the box (the address bar's suggestions) stays over the dialog too.
+    &--part {
+        isolation: isolate;
+    }
 }
 
 .modal-root {

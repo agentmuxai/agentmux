@@ -248,7 +248,9 @@ mod tests {
                 name: "import/s1/hash/transcript.jsonl".into(),
                 bytes: 10,
                 source_session_id: "s1".into(),
+                source_hash: String::new(),
             }],
+            replaced: Vec::new(),
         };
         std::fs::create_dir_all(plan::plan_dir(data, "p1")).unwrap();
         std::fs::write(plan::plan_dir(data, "p1").join(ingest::CHECKPOINT), serde_json::to_vec(&book).unwrap()).unwrap();

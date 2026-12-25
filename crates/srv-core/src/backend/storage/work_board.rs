@@ -587,6 +587,7 @@ impl Store {
               WHERE q.state = '{open}' AND q.attempts < q.max_attempts
                 AND (q.not_before IS NULL OR q.not_before <= ?4)
                 AND NOT {WAITS_ON_UNFINISHED}
+                AND {hold}
                 AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?2)
                      OR (q.target_agent_uid = '' AND q.target_agent <> '' AND q.target_agent = ?1))
                 AND {visible}
@@ -594,6 +595,7 @@ impl Store {
               LIMIT ?3",
             q = q_cols(),
             open = work_state::OPEN,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             visible = super::work_boards::card_visible_to_agent("?1", "?2"),
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -827,7 +829,7 @@ impl Store {
         }
         let set = if set.is_empty() { String::new() } else { format!(", {set}") };
         let sql = format!(
-            "UPDATE db_work_queue SET state = ?1, updated_at = ?2, expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
+            "UPDATE db_work_queue SET state = ?1, updated_at = MAX(updated_at, ?2), expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
         );
         let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&to, &now_ms, &work_id, &before];
         binds.extend_from_slice(extra);

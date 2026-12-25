@@ -334,6 +334,12 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     .map(Some)
 }
 
+/// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
+fn kept(may_wait: bool) -> Result<(), String> {
+    let refusal = "the agent can't take a message right now, and one from another person is not kept waiting: send it again later";
+    may_wait.then_some(()).ok_or_else(|| refusal.to_string())
+}
+
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
 /// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
 pub const TURN_RUNNING: &str = "a turn is running";
@@ -661,7 +667,10 @@ impl AcpController {
     /// (`prompt_record`) once the agent has them; with no `record` nothing is stored.
     pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         let words = record.map(|_| message.clone());
-        let outcome = self.submit_input(BlockInputUnion::data(message.into_bytes()))?;
+        // What waits here is joined into one prompt, so another person's message is not kept waiting for a turn or a
+        // session: it could not be taken out again if they were removed.
+        let may_wait = !record.is_some_and(RecordOrigin::from_other_person);
+        let outcome = self.submit(BlockInputUnion::data(message.into_bytes()), may_wait)?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }
@@ -675,6 +684,11 @@ impl AcpController {
     /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
     /// start (`Deferred`: no session yet) or for the turn in flight to end.
     fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
+        self.submit(input, true)
+    }
+
+    /// [`Self::submit_input`]; with `may_wait` false a message that would have to wait is refused instead.
+    fn submit(&self, input: BlockInputUnion, may_wait: bool) -> Result<SendOutcome, String> {
         let mut outcome = SendOutcome::Sent;
         if let Some(data) = input.input_data {
             // Raw input from the frontend — treat as a user message.
@@ -686,6 +700,7 @@ impl AcpController {
 
             if !self.is_running() {
                 // Process not running — stash as pending so start() picks it up.
+                kept(may_wait)?;
                 let mut inner = self.inner.lock().unwrap();
                 inner.queue(message);
                 return Err("ACP process not running — message queued for next start()".to_string());
@@ -698,6 +713,9 @@ impl AcpController {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
+                        if inner.pending_model_choice.is_some() {
+                            kept(may_wait)?;
+                        }
                         if inner.hold_for_model_choice(&message) {
                             return Ok(SendOutcome::Deferred);
                         }
@@ -709,6 +727,7 @@ impl AcpController {
                                 if is_compact_command(&message) {
                                     return Err(TURN_RUNNING.to_string());
                                 }
+                                kept(may_wait)?;
                                 inner.queue(message);
                                 return Ok(SendOutcome::Deferred);
                             }
@@ -747,6 +766,7 @@ impl AcpController {
                         if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
                             return Err(error);
                         }
+                        kept(may_wait)?;
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);
                     }
