@@ -171,3 +171,89 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
+
+/// A controller of the agent's own kind that counts what is asked of it. `status` is its process's.
+struct Counting {
+    block: String,
+    status: &'static str,
+    started: std::sync::atomic::AtomicUsize,
+    stopped: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    /// Registered for `block`, as a window's resync leaves one.
+    fn there(block: &str, status: &'static str) -> std::sync::Arc<Self> {
+        let ctrl = std::sync::Arc::new(Self { block: block.to_string(), status, started: Default::default(), stopped: Default::default() });
+        blockcontroller::register_controller(block, ctrl.clone());
+        ctrl
+    }
+
+    /// How often it was started and stopped.
+    fn asked(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering::SeqCst;
+        (self.started.load(SeqCst), self.stopped.load(SeqCst))
+    }
+}
+
+impl blockcontroller::Controller for Counting {
+    fn start(&self, _: obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+        self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        self.stopped.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus {
+            blockid: self.block.clone(),
+            shellprocstatus: self.status.to_string(),
+            shellprocconnname: "local".to_string(),
+            ..Default::default()
+        }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "persistent"
+    }
+    fn block_id(&self) -> &str {
+        &self.block
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A start found no controller, and a window made one before the start got its turn: its process is kept, not killed and
+/// started again. One whose process has ended by then is started, and one the start itself found ended is replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_keeps_the_process_a_window_started_meanwhile_and_replaces_one_that_had_ended() {
+    let state = crate::server::tests::test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let provider = providers::get_provider("claude").unwrap();
+    assert_eq!(provider.controller_type_str(), "persistent", "the kind `Counting` says it is");
+    let is_there = |block: &str| blockcontroller::get_controller(block).is_some_and(|c| c.as_any().is::<Counting>());
+
+    let block = seed_agent_block(&state, &tabs[0], "ag-meanwhile").await;
+    let agent = state.mstore.agent_def_get("ag-meanwhile").unwrap().unwrap();
+    let start = |found_ended: bool| agent_attach::start_controller(&state, &agent, provider, &block, "", found_ended).unwrap();
+
+    let running = Counting::there(&block, blockcontroller::STATUS_RUNNING);
+    start(false);
+    assert_eq!(running.asked(), (0, 0), "the window's process is neither killed nor started again");
+    assert!(is_there(&block));
+    blockcontroller::delete_controller(&block);
+
+    let ended_since = Counting::there(&block, blockcontroller::STATUS_DONE);
+    start(false);
+    assert_eq!(ended_since.asked(), (1, 0), "one that ended meanwhile is started");
+    blockcontroller::delete_controller(&block);
+
+    let ended = Counting::there(&block, blockcontroller::STATUS_DONE);
+    start(true);
+    assert_eq!(ended.asked(), (0, 1), "one that had ended is replaced");
+    assert!(!is_there(&block));
+    blockcontroller::delete_controller(&block);
+}
