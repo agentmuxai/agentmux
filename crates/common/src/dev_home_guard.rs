@@ -74,17 +74,19 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// Whether `exe_dir` lies in a folder a build writes to: a dev build's ([`crate::is_dev_build_exe`]), `dist/bin` (where
+/// Whether `exe_dir` is a folder a build writes to: a dev build's ([`crate::is_dev_build_exe`]), `dist/bin` (where
 /// `task build:backend` leaves srv), or a cargo profile folder of one target (`target/<triple>/release`). An installed or unpacked
-/// AgentMux is in none of them.
+/// AgentMux is in none of them. `dist/bin` counts only as the program's own folder, since a person may unpack AgentMux
+/// somewhere below a folder of that name; the cargo folders also count above it (`deps`).
 fn is_build_output(exe_dir: &Path) -> bool {
     let name = |p: Option<&Path>| p.and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("").to_string();
     crate::is_dev_build_exe(exe_dir)
+        || (name(Some(exe_dir)) == "bin" && name(exe_dir.parent()) == "dist")
         || exe_dir.ancestors().any(|dir| {
             let (own, parent) = (name(Some(dir)), name(dir.parent()));
             let above = name(dir.parent().and_then(Path::parent));
             let profile = matches!(own.as_str(), "debug" | "release" | "fast-release");
-            (own == "bin" && parent == "dist") || (profile && (parent == "target" || above == "target"))
+            profile && (parent == "target" || above == "target")
         })
 }
 
@@ -201,6 +203,8 @@ mod tests {
             "/tmp/pkg-0.60.98/agentmux-headless/bin",
             "/home/me/release",
             "/home/me/bin",
+            "/home/me/dist/bin/AgentMux/runtime",
+            "/home/me/dist/bin/agentmux-headless/bin",
         ] {
             assert!(!is_build_output(Path::new(dir)), "{dir}");
         }
