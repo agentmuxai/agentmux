@@ -174,6 +174,23 @@ pub(crate) fn forget(block_id: &str) {
     }
 }
 
+/// The floating window of `block_id` closed: the pane is kept, and is not a floating one any more. A background
+/// session ends its own way.
+pub(crate) fn window_closed(block_id: &str) {
+    if let Some(e) = lock().get_mut(block_id).filter(|e| !e.background) {
+        e.floating = false;
+        crate::server::browser_owner::changed().notify_one();
+    }
+}
+
+/// A record that says floating for a pane no window shows (closed before a close cleared it, or forgotten at a cold
+/// start) is of no floating pane.
+fn unfloat_unshown(records: &mut Records, shown: &std::collections::HashSet<String>) {
+    for (_, e) in records.panes.iter_mut().filter(|(pane, e)| !e.background && !shown.contains(*pane)) {
+        e.floating = false;
+    }
+}
+
 /// The agent that opened `block_id`, if one did.
 pub(crate) fn opener_of(block_id: &str) -> Option<String> {
     lock().get(block_id).map(|e| e.agent.clone())
@@ -236,7 +253,8 @@ pub(crate) fn restore(state: &AppState) {
         }),
         Err(_) => Records::default(),
     };
-    let kept = still_true(saved, |pane| state.mstore.get::<Block>(pane).ok().flatten());
+    let mut kept = still_true(saved, |pane| state.mstore.get::<Block>(pane).ok().flatten());
+    unfloat_unshown(&mut kept, &crate::server::service::session_windows::shown_block_ids(&state.mstore));
     let n = kept.panes.len();
     lock().extend(kept.panes);
     tracing::info!(panes = n, "[pane-openers] restored");
@@ -280,6 +298,17 @@ mod tests {
         assert!(!opened_by("po-never", "lark"), "a pane nobody recorded has no opener");
         forget("po-a");
         assert_eq!(opener_of("po-a"), None);
+    }
+
+    #[test]
+    fn a_record_of_a_floater_no_window_shows_is_of_no_floater() {
+        let panes = [("shown", entry("Lark", true)), ("unshown", entry("Lark", true))];
+        let mut records = Records { panes: panes.into_iter().map(|(id, e)| (id.to_string(), e)).collect() };
+        records.panes.insert("session".to_string(), Entry { background: true, ..entry("Lark", true) });
+        unfloat_unshown(&mut records, &["shown".to_string()].into_iter().collect());
+        assert!(records.panes["shown"].floating);
+        assert!(!records.panes["unshown"].floating, "it no longer counts");
+        assert!(records.panes["session"].floating, "a background session is shown by no window anyway");
     }
 
     #[test]

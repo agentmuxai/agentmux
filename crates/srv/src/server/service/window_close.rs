@@ -187,6 +187,12 @@ struct ClosingWindow {
 async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: String, closing: ClosingWindow) {
     let store = &state.mstore;
     let discard = super::session_closed::take_discard(window_id);
+    // A floating pane's window that closed leaves its pane kept, and no floating pane: its opener's cap is for those open.
+    if closing.floating {
+        for block in store_block_ids(store, &ws_id) {
+            crate::server::pane_openers::window_closed(&block);
+        }
+    }
     let will_empty_windowids = store
         .get_all::<Client>()
         .ok()

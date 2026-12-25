@@ -291,3 +291,23 @@ async fn a_floating_pane_beside_a_main_window_is_saved_as_before() {
     let record = snapshot_session(&state.mstore, false).expect("a main window is a session");
     assert_eq!(record["windows"].as_array().unwrap().len(), 2);
 }
+
+/// Closing keeps the pane; it must not go on counting against the floating panes of the agent that opened it.
+#[tokio::test]
+async fn a_closed_floating_pane_no_longer_counts_as_a_floater() {
+    let state = test_state();
+    window(&state, "real").await;
+    let pane = floating(&state, "floated").await;
+    set_view(&state, &pane.workspaceid, "editor");
+    let block = super::window_close::store_block_ids(&state.mstore, &pane.workspaceid).remove(0);
+    let agent = format!("uid-{}", uuid::Uuid::new_v4());
+    crate::server::pane_openers::record_floating(&block, &agent, false, None);
+    assert_eq!(crate::server::pane_openers::floaters_of(&agent), vec![block.clone()], "precondition");
+
+    close(&state, &pane.oid).await;
+
+    assert!(state.mstore.get::<Block>(&block).unwrap().is_some(), "precondition: the pane is kept");
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty());
+    assert!(crate::server::pane_openers::opened_by(&block, &agent), "still the agent's pane");
+    crate::server::pane_openers::forget(&block);
+}
