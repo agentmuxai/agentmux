@@ -192,6 +192,7 @@ POST /api/v1/host/jobs	Plumbing
 POST /api/v1/host/lan_pairing	Plumbing
 POST /api/v1/host/notice	Plumbing
 POST /api/v1/host/operator_attest	Plumbing
+POST /api/v1/host/pack_approval	Plumbing
 POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing
