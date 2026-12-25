@@ -74,7 +74,7 @@ pub struct Client {
 
 /// The HTTP client for the service: no redirect is followed, and `https_only` holds it to HTTPS.
 fn http_client(https_only: bool) -> Option<reqwest::Client> {
-    let builder = reqwest::Client::builder().https_only(https_only).redirect(reqwest::redirect::Policy::none());
+    let builder = crate::http_client::builder().https_only(https_only).redirect(reqwest::redirect::Policy::none());
     builder.timeout(TIMEOUT).build().ok()
 }
 
