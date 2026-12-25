@@ -140,10 +140,12 @@ fn is_new_window(had: Option<&str>, registers: &str) -> bool {
 
 /// For a close of `label` that came from the OS, on the UI thread. On `Ask` the caller holds the
 /// close back: the page has been told, and closes the window itself or is given up on.
-pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
+pub(crate) fn os_close(state: &Arc<AppState>, made_with: &str) -> OsClose {
     if cfg!(target_os = "macos") {
         return OsClose::Proceed;
     }
+    // A window's own callbacks know the label it was made with; a warm pool floater's page is known by its new one.
+    let label = &crate::commands::pane_pool::current_label(made_with);
     let approved = ASKS.lock().is_approved(label, Instant::now());
     let page_ready = state.backend_window_id(label).is_some();
     if decide(label, page_ready, state.is_quitting(), approved) == OsClose::Proceed {
@@ -216,8 +218,7 @@ mod tests {
     #[test]
     fn a_floating_pane_is_asked_once_its_page_is_up() {
         assert_eq!(decide("floating-9f8e7d", true, false, false), OsClose::Ask);
-        // One served from the warm pool keeps the pool's label.
-        assert_eq!(decide("floating-pool-abc123", true, false, false), OsClose::Ask);
+        // Still warm in the pool: no page of the user's is up.
         assert_eq!(decide("floating-pool-abc123", false, false, false), OsClose::Proceed);
         assert_eq!(decide("floating-9f8e7d", true, false, true), OsClose::Proceed);
     }
