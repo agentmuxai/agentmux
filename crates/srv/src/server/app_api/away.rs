@@ -191,7 +191,7 @@ fn nonce_to_show(store: &Store, mine: &str, p: &RelayPairing, now_ms: i64) -> Op
     match store.away_reveal(&p.pairing_id, jkt, nonce, now_ms) {
         Ok(Reveal::Shown(n)) => Some(n),
         Ok(Reveal::Refused) => {
-            tracing::warn!("away: the cloud reports another browser key for a pairing this computer already showed its key to; nothing more is shown for it");
+            tracing::warn!("away: the cloud reports another browser key or nonce for a pairing this computer already showed its key to; nothing more is shown for it");
             None
         }
         Ok(Reveal::NoOffer) | Err(_) => None,
@@ -423,10 +423,14 @@ fn revealed_state(p: &RelayPairing, key: &[u8], nonce: &[u8]) -> Revealed {
 }
 
 /// Whether another key turned up for a pairing, against what is kept here of it: the cloud holds another key or nonce as this
-/// computer's than the ones kept here.
+/// computer's than the ones kept here, or reports another browser key than the one this computer showed its own to.
 fn another_key(store: &Store, key: &ComputerKey, p: &RelayPairing) -> bool {
     let kept = store.away_commit_nonce(&p.pairing_id).ok().flatten();
-    kept.is_some_and(|nonce| revealed_state(p, key.public(), &nonce) == Revealed::Foreign)
+    if kept.is_some_and(|nonce| revealed_state(p, key.public(), &nonce) == Revealed::Foreign) {
+        return true;
+    }
+    let shown_to = store.away_revealed_to(&p.pairing_id).ok().flatten();
+    shown_to.is_some_and(|(jkt, _)| p.jkt.as_deref().is_some_and(|now| now != jkt))
 }
 
 /// Shows this computer's key and nonce to the cloud, for the browsers that sent theirs (once each, see `nonce_to_show`). A failure is
@@ -510,6 +514,10 @@ async fn confirm_listed(state: &AppState, key: &ComputerKey, mine: &str, listed:
         .into_iter()
         .find(|p| p.pairing_id == pairing_id && p.computer_id == mine && !p.revoked)
         .ok_or("NOT_FOUND: AgentMux Cloud has no such paired browser")?;
+    if another_key(&state.mstore, key, &pairing) {
+        let _ = end_pairing(state, pairing_id, Ended::OtherKey).await;
+        return Err("FORBIDDEN: another key turned up for that browser, so its pairing was stopped for safety; pair again".to_string());
+    }
     let jkt = pairing.jkt.clone().ok_or("UNAVAILABLE: AgentMux Cloud has no key for that browser yet")?;
     // No code at all is not a match: the cloud reports a pair this computer did not show its key to.
     let Some(code) = code_for(&state.mstore, key, &pairing) else {
@@ -542,7 +550,7 @@ enum Ended {
     Disconnected,
     /// The person compared the check codes and they did not match.
     NoMatch,
-    /// The cloud holds another key or nonce for this pairing than this computer showed.
+    /// Another key turned up for this pairing (see `another_key`).
     OtherKey,
 }
 
@@ -568,7 +576,7 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
     }
     match why {
         Ended::NoMatch => tracing::warn!("away: the person says the check codes of a paired browser do not match: a possible interception; the pairing is ended"),
-        Ended::OtherKey => tracing::warn!("away: AgentMux Cloud holds another key for a paired browser than the one this computer showed: a possible interception; the pairing is ended"),
+        Ended::OtherKey => tracing::warn!("away: another key turned up for a pairing than the ones this computer showed and saw: a possible interception; the pairing is ended"),
         Ended::Disconnected => {}
     }
     let ended = state.viewer.away_end(pairing_id);
