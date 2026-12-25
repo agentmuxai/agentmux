@@ -104,6 +104,11 @@ describe("a run's details", () => {
         expect(delivered).toContain(JSON.stringify(sent));
     });
 
+    it("count a run that waited from when it first started", () => {
+        const text = detailOf({ result: "done", started_at_ms: 51_000, ended_at_ms: 52_000, links: { waited_since_ms: 1_000 } });
+        expect(text).toContain("51s");
+    });
+
     it("offer the person the answers on a run that stopped mid-step", () => {
         const text = detailOf({ drone_run_id: "dr1", links: { needs_answer: { since: 1, asked: 1 } } });
         expect(text).toContain("Run the step again");
