@@ -186,13 +186,14 @@ pub struct LocalAgent {
     pub name: String,
     /// Its workspace.
     pub workspace: PathBuf,
-    /// Whether its seat says it is this computer's steward, who gets the summary for the host.
+    /// Whether it is this computer's steward (`agent_seat::is_steward`), who gets the summary for the host.
     pub steward: bool,
 }
 
 
 fn local_agents(mstore: &Store) -> Vec<LocalAgent> {
     let defs = mstore.agent_def_list().unwrap_or_default();
+    let holder = crate::backend::agent_seat::steward_holder(mstore, &defs);
     let mut out: Vec<LocalAgent> = Vec::new();
     for rec in crate::backend::reactive::get_global_handler().list_agents() {
         let Some(block) = mstore.get::<Block>(&rec.block_id).ok().flatten() else { continue };
@@ -206,7 +207,9 @@ fn local_agents(mstore: &Store) -> Vec<LocalAgent> {
         if out.iter().any(|a| same_path(&a.workspace, &workspace) && a.target == rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone())) {
             continue;
         }
-        let steward = def.and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d)).is_some_and(|seat| crate::backend::agent_seat::is_steward(&seat));
+        let steward = def.is_some_and(|d| {
+            crate::backend::agent_seat::effective_seat(mstore, d).is_some_and(|seat| crate::backend::agent_seat::is_steward(holder.as_deref(), &d.id, &seat))
+        });
         out.push(LocalAgent {
             target: rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone()),
             agent_id: rec.agent_id.clone(),
@@ -583,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_seat_that_names_a_steward_makes_a_steward() {
-        use crate::backend::agent_seat::is_steward as seat_is_steward;
+        use crate::backend::agent_seat::seat_says_steward as seat_is_steward;
         use crate::registry::AgentSeat;
         let seat =|q: Option<&str>, area: Option<&str>| AgentSeat { role: "worker".into(), qualifier: q.map(str::to_string), area: area.map(str::to_string), ..Default::default() };
         assert!(seat_is_steward(&seat(Some("Steward"), None)));
