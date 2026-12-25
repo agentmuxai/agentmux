@@ -846,9 +846,9 @@ impl Handler {
 
         let request_id = self.prepare_request(&mut req);
 
-        // Rate limit check
-        if !self.rate_limiter.check() {
-            return deliver_steps::early_refusal(request_id, None, "rate limit exceeded".to_string(), now);
+        // Too many at once, or something no agent is ever given.
+        if let Some(why) = deliver_steps::refused_outright(&mut self.rate_limiter, &req.message) {
+            return deliver_steps::early_refusal(request_id, None, why, now);
         }
 
         // Validate agent ID; a display name as the target means its route name.

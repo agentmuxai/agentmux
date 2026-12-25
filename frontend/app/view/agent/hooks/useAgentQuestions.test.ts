@@ -422,6 +422,34 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         dispose();
     });
 
+    const stoppedSince = new Error("agent.answer: UNSUPPORTED_CONTROLLER: answering AskUserQuestion STOPPED_SINCE_ITS_LAST_TURN");
+
+    it("sends a one-shot agent no default once it was stopped while the pane was away: the question waits", async () => {
+        hub.agentAnswer.mockRejectedValue(stoppedSince);
+        setup(vi.fn(), () => {}, ended, { live: true }).dispose();
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote, () => {}, ended);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).not.toHaveBeenCalled();
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+        dispose();
+    });
+
+    it("still sends a stopped one-shot agent what the person picked by hand", async () => {
+        hub.agentAnswer.mockRejectedValue(stoppedSince);
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, dispose } = setup(sendNote, () => {}, ended, { live: true });
+
+        handleAnswer({ ...timedOut, autoFilledCount: 0 });
+        await settle();
+
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        dispose();
+    });
+
     it("keeps timing a question it saw asked, after the pane mounts again and reads it from history", () => {
         setup(vi.fn(), () => {}, ended, { live: true }).dispose();
         const again = setup(vi.fn(), () => {}, ended);
