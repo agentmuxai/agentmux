@@ -361,7 +361,7 @@ async fn loopback_code(listener: tokio::net::TcpListener, state: &str) -> Result
 fn exchange_refusal(body: &str) -> String {
     let reason = serde_json::from_str::<serde_json::Value>(body).ok();
     if reason.as_ref().and_then(|v| v["error"].as_str()) == Some("invalid_grant") {
-        return "the sign-in code was not accepted: it may be mistyped, already used or expired. Please start sign-in again.".to_string();
+        return "The sign-in code was not accepted: it may be mistyped, already used or expired. Please start sign-in again.".to_string();
     }
     format!("token exchange failed: {body}")
 }
