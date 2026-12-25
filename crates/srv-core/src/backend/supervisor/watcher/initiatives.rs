@@ -450,6 +450,8 @@ impl Supervisor {
         if all.is_empty() {
             return;
         }
+        // The sweep may not have seen it yet: it has been here since this turn at the latest.
+        self.note_present(block_id, &agent_id, now_ms);
         let stopped = super::super::stopped_by_user(block_id);
         let mut clock: LookClock = initiative::clock(&self.mstore, &agent_id);
         (clock.backoff, clock.stopped) = (0, stopped);

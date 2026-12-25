@@ -224,6 +224,8 @@ async fn a_busy_agent_is_looked_at_when_a_turn_that_needs_no_verdict_ends() {
         // Running since long before: three hours without a look.
         Arc::get_mut(&mut sup).unwrap().started_ms = 1;
         aim(&store, &agent, "Nightly build");
+        // As the sweep saw it: there since long before.
+        sup.note_present(&pane, &agent, 1);
         assert!(sup.aims_overdue(&pane), "which is also what keeps a verdict from being put off");
         if supervised {
             set_meta(&store, &pane, META_MODE, json!("steady"));
@@ -254,6 +256,16 @@ fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
     crate::backend::reactive::get_global_handler().register_agent("agent-arrives", &pane, None).unwrap();
     assert!(sup.sweep_initiatives(now + 5 * HOUR).is_empty(), "arrived again");
     assert!(!due(now + 5 * HOUR));
+}
+
+#[test]
+fn a_turn_that_ends_before_the_first_sweep_starts_no_look_at_once() {
+    let (store, mut sup, pane) = idle("agent-early");
+    Arc::get_mut(&mut sup).unwrap().started_ms = 1;
+    aim(&store, "agent-early", "Nightly build");
+    assert!(sup.aims_overdue(&pane), "never looked at, and no arrival on record");
+    sup.aims_turn_ended(&pane);
+    assert!(!sup.aims_overdue(&pane), "it arrived with this turn at the latest");
 }
 
 #[tokio::test]
