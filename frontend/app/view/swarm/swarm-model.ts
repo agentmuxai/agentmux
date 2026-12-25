@@ -899,8 +899,7 @@ export class SwarmViewModel {
         // in MOS updates reactively and the view's memo already reacts.
     }
 
-    // An event sent while the socket was down is gone: read the lists and each block's state again.
-    // Not loadAll: its loading state would take the list off the screen meanwhile.
+    // Events sent while the socket was down are gone: read all again, without loadAll's "Loading" in place of the list.
     private reloadAfterReconnect(): void {
         this.unsubs.push(
             onReconnectRefresh(() => {
