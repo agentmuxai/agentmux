@@ -62,14 +62,10 @@ pub fn is_remote_lead(lead: &str) -> bool {
     lead.contains('@')
 }
 
-/// Whether a seat names its agent this computer's steward in words: the word itself in its qualifier or the line about
-/// what it owns. A longer word ("stewards", for who leads them) is not it, since a wrong match tells an agent what it
-/// is. It counts only while no agent holds the duty ([`is_steward`]).
+/// Whether a seat names its agent this computer's steward in words: in its qualifier or the line about what it owns. It
+/// counts only while no agent holds the duty ([`is_steward`]).
 pub fn seat_says_steward(seat: &AgentSeat) -> bool {
-    [seat.qualifier.as_deref(), seat.area.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(|text| text.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("steward")))
+    [seat.qualifier.as_deref(), seat.area.as_deref()].into_iter().flatten().any(|t| t.to_ascii_lowercase().contains("steward"))
 }
 
 /// Whether `role` is one a seat may name.

@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, is_steward, primary_lead, steward_holder};
+use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, primary_lead};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
@@ -35,8 +35,6 @@ struct Rules {
     roles: BTreeMap<String, String>,
     /// For an agent with no seat that no one answers to.
     no_seat: String,
-    /// Added after the role's part for the agent that looks after this computer ([`is_steward`]).
-    steward: String,
 }
 
 fn rules() -> Option<&'static Rules> {
@@ -55,8 +53,7 @@ pub fn block_for(mstore: &Store, agent_id: &str, with_area: bool) -> String {
 /// so a caller watching for changes does not take that for the rules having gone.
 pub fn blocks_for(mstore: &Store, agents: &[(&str, bool)]) -> Option<BTreeMap<String, String>> {
     let (defs, started) = defs_with_seats(mstore)?;
-    let holder = steward_holder(mstore, &defs);
-    let block = |id: &str, with_area| if started { block_from(&defs, holder.as_deref(), id, with_area) } else { String::new() };
+    let block = |id: &str, with_area| if started { block_from(&defs, id, with_area) } else { String::new() };
     Some(agents.iter().map(|&(id, with_area)| (id.to_string(), block(id, with_area))).collect())
 }
 
@@ -85,7 +82,7 @@ pub fn section_of(file: &str) -> Option<&str> {
 }
 
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.
-fn block_from(defs: &[AgentDefinition], holder: Option<&str>, agent_id: &str, with_area: bool) -> String {
+fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> String {
     let (Some(rules), Some(def)) = (rules(), defs.iter().find(|d| d.id == agent_id)) else { return String::new() };
     let seat = def.seat.as_ref();
     let reports: Vec<String> = defs
@@ -109,12 +106,7 @@ fn block_from(defs: &[AgentDefinition], holder: Option<&str>, agent_id: &str, wi
     let line = seat_line(&quote_in_system_note(&def.name), role, lead.as_deref(), &further, &reports, area.as_deref());
     let mut parts = vec![HEADING, rules.common.as_str()];
     match seat {
-        Some(seat) => {
-            parts.extend(rules.roles.get(&seat.role).map(String::as_str));
-            if is_steward(holder, &def.id, seat) {
-                parts.push(rules.steward.as_str());
-            }
-        }
+        Some(seat) => parts.extend(rules.roles.get(&seat.role).map(String::as_str)),
         // Someone who is answered to is not told to lead no one.
         None if reports.is_empty() => parts.push(rules.no_seat.as_str()),
         None => {}
