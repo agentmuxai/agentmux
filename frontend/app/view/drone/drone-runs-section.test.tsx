@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RunRow } from "@/types/rpc/RunRow";
 
-const shown = vi.hoisted(() => ({ row: null as unknown }));
+const shown = vi.hoisted(() => ({ row: null as unknown, next: [] as unknown[] }));
 
 vi.mock("./drone-runs-model", () => ({
     DroneRunsModel: class {
-        nextRuns = () => [];
+        nextRuns = () => shown.next;
         runs = () => [];
         hasMore = () => false;
         pausedAll = () => null;
@@ -27,6 +27,7 @@ vi.mock("./drone-runs-model", () => ({
     },
 }));
 
+import { noteSrvConnectionOpened, onSrvInfo } from "@/app/store/srv-info";
 import { DroneRunsSection } from "./drone-runs-section";
 import type { DroneViewModel } from "./drone-model";
 
@@ -65,14 +66,50 @@ describe("a run's details", () => {
     it("say that a run waits for an answer, and what to do", () => {
         const text = detailOf({ links: { needs_answer: { since: 1, asked: 1 } } });
         expect(text).toContain("Waiting for an answer");
-        expect(text).toContain("Ask an agent to run that step again, skip it or cancel the run.");
+        expect(text).toContain("Run it again, skip it or cancel the run, or ask an agent to.");
         expect(text).not.toContain("Still running");
         expect(text).not.toContain("unknown");
+    });
+
+    it("offer the person the answers on a run that stopped mid-step", () => {
+        const text = detailOf({ drone_run_id: "dr1", links: { needs_answer: { since: 1, asked: 1 } } });
+        expect(text).toContain("Run the step again");
+        expect(text).toContain("Skip the step");
+        expect(text).toContain("Cancel the run");
+    });
+
+    it("offer no answer on a run that waits for an event, or that has ended", () => {
+        expect(detailOf({ result: "waiting", drone_run_id: "dr1" })).not.toContain("Skip the step");
+        cleanup();
+        expect(detailOf({ drone_run_id: "dr1", ended_at_ms: 2_000 })).not.toContain("Skip the step");
     });
 
     it("say a run is still running once its question is answered", () => {
         const text = detailOf({ result: "running", links: { needs_answer: null } });
         expect(text).toContain("Still running");
         expect(text).not.toContain("Waiting for an answer");
+    });
+});
+
+describe("the next runs", () => {
+    const next = { drone_id: "d1", drone_name: "Shed", trigger_id: "t1", trigger_kind: "schedule", next_run_ms: 200_000, paused: false, paused_reason: "", running: false };
+    const stripOn = (who: string): string => {
+        onSrvInfo({ version: "1.0.0", serverKind: "headless", caps: { "update.who": who } });
+        shown.row = null;
+        shown.next = [next];
+        const { container } = render(() => <DroneRunsSection model={model} />);
+        return container.querySelector(".drone-runs-next")!.textContent!;
+    };
+    afterEach(() => {
+        shown.next = [];
+        noteSrvConnectionOpened();
+    });
+
+    it("say in a cloud workspace that runs happen only while it is on", () => {
+        expect(stripOn("cloud")).toContain("Scheduled runs happen only while this workspace is on.");
+    });
+
+    it("say nothing about a workspace anywhere else", () => {
+        expect(stripOn("person")).not.toContain("workspace");
     });
 });
