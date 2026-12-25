@@ -105,6 +105,7 @@ pub fn load(rows: &[CheckpointRow]) -> Result<Option<Checkpoint>, CheckpointErro
                 let d: CheckpointDiff = serde_json::from_slice(&row.body).map_err(|e| CheckpointError::Unreadable(e.to_string()))?;
                 checkpoint::apply(prev, &d)?
             }
+            (_, crate::backend::storage::drone_retention::DROPPED_KIND) => return Err(CheckpointError::BodiesRemoved),
             (None, other) => return Err(CheckpointError::Unreadable(format!("the first checkpoint is {other:?}, not whole"))),
             (Some(_), other) => return Err(CheckpointError::Unreadable(format!("step {} is {other:?}, not a diff", row.step))),
         });
