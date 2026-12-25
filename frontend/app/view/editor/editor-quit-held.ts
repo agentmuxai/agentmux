@@ -8,6 +8,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { getApi, pushNotification } from "@/store/global";
+import { isLinux } from "@/util/platformutil";
 import { unsavedBlocks } from "./editor-unsaved";
 
 export function watchQuitHeld(windowLabel: string): void {
@@ -20,7 +21,7 @@ export function watchQuitHeld(windowLabel: string): void {
             persistent: true,
             icon: "triangle-exclamation",
             title: t("editor.quitHeld.title"),
-            message: t("editor.quitHeld.message"),
+            message: t(isLinux() ? "editor.quitHeld.messageLinux" : "editor.quitHeld.message"),
             timestamp: new Date().toISOString(),
             type: "warning",
         });
