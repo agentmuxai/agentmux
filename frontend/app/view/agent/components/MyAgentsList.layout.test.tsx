@@ -339,7 +339,8 @@ describe.skipIf(!BROWSER)("My Agents in a narrow agent pane at 200% zoom", () =>
             sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "pill.scss")).css,
             sass.compile(join(__dirname, "RuntimeBadge.scss")).css,
         ].join("\n");
-        const widths = [240, 300];
+        // 360: wide enough here for a name's shortest form and its chip on one line, narrow enough to cut the name.
+        const widths = [240, 300, 360];
         const panes = widths
             .map(
                 (w) =>
