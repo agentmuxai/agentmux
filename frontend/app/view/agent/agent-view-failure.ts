@@ -18,6 +18,7 @@ import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
 import { refusedSendOf } from "./failure/refused-send";
+import { useKeptSendReturn } from "./failure/useKeptSendReturn";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
@@ -63,6 +64,9 @@ export function useFailureHandling(p: {
     });
     // Pre-launch auth failure -> the "Not signed in" failure row (failure/useAuthHealth.ts).
     useSyntheticAuthRow({ canRetry: status.canRetry, paneModel });
+
+    // A refused message whose sign-in row went away with no Retry or Dismiss (failure/useKeptSendReturn.ts).
+    useKeptSendReturn({ blockId: model.blockId, loginWaiting: status.loginWaiting, paneModel });
 
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
