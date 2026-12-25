@@ -366,8 +366,36 @@ describe("AgentMux Away in the host popover", () => {
         expect(dismiss).toHaveTextContent("Dismiss");
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
         fireEvent.click(dismiss);
-        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id, dismiss: true }));
         await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+    });
+
+    it("keeps a pairing that was stopped for safety while its Disconnect was on the way", async () => {
+        const id = "4".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_000, false, { confirmed: true })] }));
+        let answer: (v: unknown) => void = () => {};
+        rpc.AwayRevokeCommand.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            fireEvent.click(screen.getByTestId("away-disconnect"));
+            expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id });
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...pairing(id, 1_000, true), stopped_for_safety: true }] }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            expect(screen.getByTestId("away-paired")).toHaveTextContent("Stopped for safety");
+            // The Disconnect is answered, and the list can't be read again: the row is still there to be read.
+            rpc.AwayPairingsCommand.mockImplementation(async () => {
+                throw new Error("UNAVAILABLE: AgentMux Cloud did not answer");
+            });
+            answer(undefined);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-list-error")).toBeInTheDocument();
+            expect(screen.getByTestId("away-paired")).toHaveTextContent("Stopped for safety");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("shows a pairing stopped for safety next to the reason the list could not be read, and keeps the other rows", async () => {
