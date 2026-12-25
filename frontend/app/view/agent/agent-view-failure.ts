@@ -18,6 +18,7 @@ import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
 import { refusedSendOf } from "./failure/refused-send";
+import { useSignInFollowUps } from "./failure/useSignInFollowUps";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
@@ -82,6 +83,9 @@ export function useFailureHandling(p: {
         refreshLinkedAccountId: account.refreshLinkedAccountId,
     });
     late.declareAuthHealthy = declareAuthHealthy;
+
+    // A refused message given back, and a sign-in made from outside (failure/useSignInFollowUps.ts).
+    useSignInFollowUps({ blockId: model.blockId, paneModel, loginStatus, status, declareAuthHealthy });
 
     // The failure row and its actions: per-class buttons and a bounded auto-retry ladder for transient
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).

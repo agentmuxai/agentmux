@@ -100,6 +100,35 @@ async fn setmeta_never_lets_an_agent_take_over_a_browser_pane_and_lets_the_windo
 }
 
 #[tokio::test]
+async fn setmeta_never_lets_an_agent_write_supervisor_settings_and_lets_the_window() {
+    let Fleet { state, owner, panes: [mine, ..], .. } = fleet();
+    let write = |key: &str| serde_json::json!({ "oref": format!("block:{mine}"), "meta": { key: "off" } });
+    for key in ["supervisor:mode", "supervisor:setby", "supervisor:*"] {
+        assert_refused(&call(&state, agent(&owner), "setmeta", write(key)).await, "Supervisor tool");
+    }
+    let meta = state.mstore.must_get::<Block>(&mine).unwrap().meta;
+    assert!(meta.keys().all(|k| !k.starts_with("supervisor:")), "{meta:?}");
+    assert_reached(&call(&state, RpcContext::operator_for_tests(), "setmeta", write("supervisor:mode")).await);
+}
+
+#[tokio::test]
+async fn the_window_keeps_supervisor_settings_for_their_agent_and_drops_them_for_another() {
+    let Fleet { state, panes: [mine, ..], .. } = fleet();
+    let write = |meta: serde_json::Value| serde_json::json!({ "oref": format!("block:{mine}"), "meta": meta });
+    let mode = || state.mstore.must_get::<Block>(&mine).unwrap().meta.get("supervisor:mode").cloned();
+    let was = state.mstore.must_get::<Block>(&mine).unwrap().meta.get("agentId").cloned().unwrap();
+    let window = || RpcContext::operator_for_tests();
+
+    assert_reached(&call(&state, window(), "setmeta", write(serde_json::json!({ "supervisor:mode": "off" }))).await);
+    assert_reached(&call(&state, window(), "setmeta", write(serde_json::json!({ "agentId": null }))).await);
+    assert_reached(&call(&state, window(), "setmeta", write(serde_json::json!({ "agentId": was }))).await);
+    assert_eq!(mode(), Some(serde_json::json!("off")), "the same agent again");
+    assert_reached(&call(&state, window(), "setmeta", write(serde_json::json!({ "agentId": null }))).await);
+    assert_reached(&call(&state, window(), "setmeta", write(serde_json::json!({ "agentId": "another-agent" }))).await);
+    assert_eq!(mode(), None, "a different agent starts without them");
+}
+
+#[tokio::test]
 async fn controllerresync_restarts_only_the_pane_of_the_agent_that_asks() {
     let Fleet { state, owner, panes: [mine, theirs, persons], .. } = fleet();
     let resync = |block: &str| serde_json::json!({ "blockid": block, "tabid": "t" });

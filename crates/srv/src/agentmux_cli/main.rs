@@ -213,7 +213,8 @@ enum Cmd {
     /// Remove AgentMux Headless that the install command put here: its login service and its program folder.
     Uninstall {
         /// Also delete this channel's own folder: its settings, key and log, and the workspaces, windows, tabs and
-        /// files it keeps. Your agents, accounts and history are in the shared folder and are never removed.
+        /// files it keeps, and any agents' folders inside it. Your agents, accounts and history are in the shared folder
+        /// and are never removed.
         #[arg(long)]
         remove_data: bool,
         /// Do not ask before deleting with --remove-data.
@@ -1020,9 +1021,9 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
     if let (Some(dir), false) = (&data, yes) {
         let mut terminal = setup::Terminal;
         if !setup::Ask::interactive(&terminal) {
-            return fail("--remove-data deletes this channel's settings, key and log, and there is no terminal to ask on: add --yes");
+            return fail("--remove-data deletes this channel's folder (settings, key, log and any agents' folders inside it), and there is no terminal to ask on: add --yes");
         }
-        if !setup::Ask::yes_no(&mut terminal, &format!("Also delete {}: its settings, key and log, and the workspaces, windows, tabs and files this channel keeps?", dir.display()), false) {
+        if !setup::Ask::yes_no(&mut terminal, &uninstall::remove_data_question(dir), false) {
             tell!("Nothing was removed.");
             return 1;
         }
@@ -1069,7 +1070,7 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
             Ok(()) => tell!("Removed {}.", dir.display()),
             Err(e) => return fail(&format!("cannot remove {}: {e}", dir.display())),
         },
-        None => tell!("This channel's settings, key and log stay in {} (`--remove-data` deletes them, with the workspaces and files it keeps). Your agents, accounts and history are in the shared folder and were not touched.", paths.instance_dir.display()),
+        None => tell!("This channel's settings, key and log stay in {} (`--remove-data` deletes them, with the workspaces and files it keeps and any agents' folders inside it). Your agents, accounts and history are in the shared folder and were not touched.", paths.instance_dir.display()),
     }
     0
 }
