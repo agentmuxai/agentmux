@@ -717,37 +717,3 @@ describe("AgentRuntimeDropup — a pick doesn't resize the panel (SPEC_REMOTES_I
         }
     });
 });
-
-describe("AgentRuntimeDropup — a CLI AgentMux gives no model", () => {
-    const gemini = (meta: Record<string, unknown>, lastReplyModel?: string) =>
-        render(() => (
-            <AgentRuntimeDropup
-                blockId="block-1"
-                blockAtom={() => ({ meta }) as unknown as Block}
-                providerId="gemini"
-                lastReplyModel={lastReplyModel}
-            />
-        ));
-    const trigger = () => screen.getByRole("button", { name: /Runtime settings/i });
-    const placeholder = { "agent:runtime": { model: "sonnet" } };
-
-    it("names no Claude model, from the pane's placeholder or a list", async () => {
-        gemini(placeholder);
-        expect(trigger().textContent).toContain("CLI default");
-        expect(trigger().textContent).not.toContain("Sonnet");
-        await openPanel();
-        expect(screen.queryByRole("option", { name: /Sonnet|Opus|Haiku/ })).toBeNull();
-        expect(screen.getByText("Gemini CLI chooses its own model")).toBeTruthy();
-    });
-
-    it("names the model its last reply came from, once there is one", () => {
-        gemini(placeholder, "gemini-2.5-pro");
-        expect(trigger().textContent).toContain("gemini-2.5-pro");
-        expect(trigger().textContent).not.toContain("asked");
-    });
-
-    it("names the model its definition asks for", () => {
-        gemini({ ...placeholder, "agent:provider_flags": "--model gemini-2.5-flash" });
-        expect(trigger().textContent).toContain("gemini-2.5-flash");
-    });
-});

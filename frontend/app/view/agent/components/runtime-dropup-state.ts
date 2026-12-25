@@ -9,7 +9,7 @@
 import { createMemo, createSignal } from "solid-js";
 import { labelFromId } from "../../../agent-model/model-tag";
 import { createReplyFacts } from "./runtime-dropup-reply";
-import { getRuntimeConfig, providerSupportsModelFlag } from "../buildRuntimeArgs";
+import { getRuntimeConfig } from "../buildRuntimeArgs";
 import { getProvider, type ProviderModel } from "../providers";
 import type { RuntimeAgreement } from "../process-runtime";
 import { patchRuntime } from "../runtime-apply";
@@ -70,12 +70,8 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // only gets on its first turn: fetch it again (throttled) as a Codex
     // process starts, and when this menu opens.
     const isCodex = () => getProvider(props.providerId)?.id === "codex";
-    // A CLI never given `--model` runs its own (only its definition's reaches it): the stored one is a placeholder.
-    const takesModel = () => providerSupportsModelFlag(getProvider(props.providerId)?.id ?? props.providerId);
-    const modelOptions = (): ProviderModel[] => {
-        if (isHarness()) return harness.models();
-        return takesModel() ? (getProvider(props.providerId)?.models ?? FALLBACK_MODEL_OPTIONS) : [];
-    };
+    const modelOptions = (): ProviderModel[] =>
+        isHarness() ? harness.models() : (getProvider(props.providerId)?.models ?? FALLBACK_MODEL_OPTIONS);
 
     // "" is no model named: the CLI picks (Codex before its account's list is known).
     const modelLabel = (value: string): string =>
@@ -92,10 +88,9 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // the menu shows THAT — it must never claim a selection the definition
     // overrides. Picking something here removes the overriding flag from this
     // pane (`patchRuntime`), so the pick then holds.
-    const named = () => (takesModel() || isHarness() ? runtime() : { ...runtime(), model: "" });
     const containerModes = (): boolean => hasContainerModes(props.providerId, props.blockAtom()?.meta?.["agentMode"]);
     const shown = (): AgentRuntimeConfig =>
-        effectiveRuntime(named(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY], containerModes());
+        effectiveRuntime(runtime(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY], containerModes());
     const runningModel = (): string => (isHarness() ? harness.runningModel() : shown().model);
     // The effort the agent runs at. Codex: the selection when its model takes
     // it, otherwise that model's default (codexEffort).
@@ -120,9 +115,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says
         // what the agent runs, and "Haiku · high" would claim an effort it never gets.
-        // With no model named to the CLI, its last reply says which it used.
-        const own = !takesModel() && !r.model && props.lastReplyModel;
-        const asked = routeModel()?.label ?? (own ? labelFromId(own) : modelLabel(r.model));
+        const asked = routeModel()?.label ?? modelLabel(r.model);
         const answered = replyMismatchId();
         const parts = [modeLabel(r.permissionMode), answered ? `${labelFromId(answered)} (asked ${asked})` : asked];
         if (effortApplies(props.providerId, runningModel())) parts.push(effortLabel(runningEffort()));
@@ -140,7 +133,6 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         harnessLevels: harness.levels,
         pickHarness,
         modelOptions,
-        takesModel,
         routeModel,
         routes,
         modelLabel,
