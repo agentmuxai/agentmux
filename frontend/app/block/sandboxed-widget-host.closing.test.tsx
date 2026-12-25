@@ -36,6 +36,10 @@ vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForStaticTab: ()
 vi.mock("@/util/clipboard", () => ({ writeText: async () => {} }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://localhost:1" }));
 vi.mock("./widget-panes", () => ({ setStatusLook: () => {} }));
+vi.mock("./widget-waiting-live", () => ({
+    followWaiting: () => ({ summary: () => ({ rows: [] }), go: async () => {}, dispose: () => srv.log.push("end waiting") }),
+}));
+vi.mock("./widget-waiting", async (orig) => ({ ...(await orig<object>()), waitingRows: () => [] }));
 
 import { makeSandboxedPaneManifest } from "./sandboxed-widget-host";
 
@@ -68,8 +72,8 @@ afterEach(() => {
 });
 
 /** A connected pane, and the widget's end of its port. */
-async function connected() {
-    const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+async function connected(of = pkg) {
+    const inst = makeSandboxedPaneManifest(of, pane).create(ctx);
     const view = render(() => <>{inst.component({ ctx })}</>);
     const el = view.container.querySelector("iframe") as HTMLIFrameElement;
     let port: MessagePort | undefined;
@@ -103,6 +107,19 @@ describe("closing a sandboxed widget's pane", () => {
         await wait(1100);
         expect(el.isConnected).toBe(false);
         expect(srv.log).toEqual(["storage.set", "end session"]);
+    });
+
+    it("still answers what waits for you while the widget saves, then stops following it", async () => {
+        const { inst, view, port, received } = await connected({ ...pkg, granted: ["waiting:read"] } as WidgetPackageInfo);
+        view.unmount();
+        inst.dispose?.();
+        port.postMessage({ jsonrpc: "2.0", id: 2, method: "waiting.list", params: {} });
+        await wait();
+        expect(received.find((m) => m.id === 2)).toMatchObject({ result: { waiting: [] } });
+        expect(srv.log).toEqual([]);
+
+        await wait(1100);
+        expect(srv.log).toEqual(["end waiting"]);
     });
 
     it("does not keep the frame of a widget it stopped", async () => {

@@ -251,10 +251,18 @@ export async function connect(options = {}) {
         },
         agents: {
             list: async () => (await call("agents.list")).agents,
+            details: async () => (await call("agents.details")).agents,
             send: async (agent, text) => (await call("agents.send", { agent, text })).id,
         },
         tasks: {
             list: async () => (await call("tasks.list")).tasks,
+        },
+        waiting: {
+            list: async () => (await call("waiting.list")).waiting,
+            open: async (id) => void (await call("waiting.open", { id })),
+        },
+        drones: {
+            list: () => call("drones.list"),
         },
     };
 }
