@@ -71,6 +71,7 @@ import { cursorAtLine, META_OPEN_AT_LINE, readOpenAtLine } from "./open-at-line"
 import { POSITION_META_CLEARED, readPositionMeta, setOpenPosition } from "./open-position";
 import { openRemoteFile } from "./open-from-remote";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
+import { letNextWindowComeForward } from "@/app/util/let-window-come-forward";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
 import { recheckWatchedFiles, type ReconnectHost } from "./editor-reconnect";
@@ -1228,6 +1229,7 @@ export class EditorViewModel {
     async revealInExplorer(path: string): Promise<void> {
         if (this.connection()) return this.reportFileOpError(revealInFileManagerLabel(), new Error(t("editorModel.fileOnHost", { host: this.connection() })));
         try {
+            await letNextWindowComeForward();
             await RpcApi.FsRevealCommand(TabRpcClient, { path, block_id: this.blockId });
         } catch (e: unknown) {
             this.reportFileOpError(revealInFileManagerLabel(), e);
