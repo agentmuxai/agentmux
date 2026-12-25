@@ -11,7 +11,8 @@
  * - `agent:context_warning`: the context stayed far over its compaction budget after srv sent `/compact` twice; the same
  *   line, until the context is back under (`crates/srv/src/server/compact_backstop.rs`).
  * - `agent:spend_stopped`: the cap is used and the gateway refuses the agent's requests; the card offers Raise, Reset
- *   today and Dismiss.
+ *   today and Dismiss. A DeepSeek Harness agent's requests don't pass the gateway ([`refusesNothing`]): nothing refuses
+ *   them, and its day, read from the harness's logs, can't be reset.
  */
 
 import { t } from "@/app/i18n/i18n";
@@ -29,6 +30,13 @@ export const SPEND_DISMISSED_META_KEY = "agent:spend_stopped_dismissed";
 const DAY_MS = 86_400_000;
 
 export type SpendScope = "agent" | "route";
+
+/**
+ * Whether nothing can refuse the requests, by the card's route or the pane's provider: the DeepSeek Harness calls its
+ * vendor itself, and srv files its day under its own name (`dsh_spend::ROUTE`). Every other agent with a cap goes
+ * through the gateway.
+ */
+export const refusesNothing = (routeOrProvider: unknown): boolean => routeOrProvider === "dsh";
 
 export interface SpendCard {
     /** When srv wrote it, in ms. */
@@ -152,15 +160,20 @@ export function spendChipTone(today: SpendToday): "neutral" | "warn" | "error" {
  * What the chip's tooltip says. `outOfCredits`: the route's balance stopped the agent, not its cap (#47477).
  * `editable`: a click on the chip opens the Spend cap panel.
  */
-export function spendChipTitle(today: SpendToday, outOfCredits = false, editable = false): string {
+export function spendChipTitle(today: SpendToday, outOfCredits = false, editable = false, unrefused = false): string {
     if (outOfCredits) {
         return `What this agent has used through its model route today (UTC). It is stopped because the route has no credits left, not by a cap: add credits to the route's key in the provider's account.`;
     }
-    const used = "What this agent has used today (UTC) through AgentMux's model gateway, on a model route or an API key.";
+    const used = unrefused
+        ? "What this agent has used today (UTC), counted from the DeepSeek Harness's session logs."
+        : "What this agent has used today (UTC) through AgentMux's model gateway, on a model route or an API key.";
     const change = editable ? " Click to change its cap." : "";
     if (today.partial) return `${t("agentSpend.chip.partialTitle")}${change}`;
     if (today.cap == null) return `${used} It has no daily cap.${change}`;
-    return `${used} Its daily cap is ${usd(today.cap)}: the gateway stops its requests at the cap, and its leader or you can raise it.${change}`;
+    const atCap = unrefused
+        ? "at the cap a running turn is interrupted, but AgentMux can't refuse the harness's requests."
+        : "the gateway stops its requests at the cap, and its leader or you can raise it.";
+    return `${used} Its daily cap is ${usd(today.cap)}: ${atCap}${change}`;
 }
 
 /** The card's title: "Stopped: this agent used $20 of its $20 today." */
@@ -173,7 +186,8 @@ export function spendStoppedText(card: SpendCard): string {
 /** The 80% line. */
 export function spendWarningText(card: SpendCard): string {
     if (card.context != null) return `Context is ${Math.round(card.context / 1000)}K; compaction did not run.`;
-    return `${usd(card.spent)} of ${usd(card.cap)} used today: the agent stops at its cap.`;
+    const atCap = refusesNothing(card.route) ? "at the cap a running turn is interrupted, but new ones still run" : "the agent stops at its cap";
+    return `${usd(card.spent)} of ${usd(card.cap)} used today: ${atCap}.`;
 }
 
 /** What Raise offers: double the cap, at least $5 more. */

@@ -13,7 +13,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { isRouteCredits } from "@/app/store/agent-unavailable";
 import { Tag } from "../../../element/ui/Tag";
-import { readSpendToday, spendChipText, spendChipTitle, spendChipTone } from "../spend-stopped";
+import { readSpendToday, refusesNothing, spendChipText, spendChipTitle, spendChipTone } from "../spend-stopped";
 import { AgentSpendPanel } from "./AgentSpendPanel";
 
 export interface SpendChipProps {
@@ -44,7 +44,10 @@ type Today = NonNullable<ReturnType<typeof readSpendToday>>;
 
 function Chip(props: { t: Today; meta: SpendChipProps["meta"]; editable: boolean }): JSX.Element {
     return (
-        <Tag tone={spendChipTone(props.t)} title={spendChipTitle(props.t, isRouteCredits(props.meta), props.editable)}>
+        <Tag
+            tone={spendChipTone(props.t)}
+            title={spendChipTitle(props.t, isRouteCredits(props.meta), props.editable, refusesNothing(props.meta?.["agentProvider"]))}
+        >
             <span data-testid="spend-chip">{spendChipText(props.t)}</span>
         </Tag>
     );

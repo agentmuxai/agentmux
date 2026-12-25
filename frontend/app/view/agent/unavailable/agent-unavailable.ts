@@ -23,6 +23,7 @@ import { t } from "@/app/i18n/i18n";
 import { ROUTE_CREDITS_TITLE, formatResetTime } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
+import { refusesNothing } from "../spend-stopped";
 
 /** The block meta key a dismissal is written under: `{kind, at}`, so it holds in every window. */
 export const UNAVAILABLE_DISMISSED_META_KEY = "agent:unavailable_dismissed";
@@ -116,7 +117,7 @@ export interface UnavailableFacts {
     /** The in-app sign-in can add an account for this provider. */
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
-    spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string } | null;
+    spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string; routeId?: string } | null;
     /** The model API: down, degraded, or the CLI is retrying. */
     api: { offline: boolean; degraded: boolean; retrying: boolean };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
@@ -354,9 +355,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             if (spend.scope === "route") {
                 return { sentence: t("unavailable.sentence.spendCapRoute", { route: spend.route ?? t("unavailable.sentence.thisRoute") }) };
             }
-            return {
-                sentence: t("unavailable.sentence.spendCap", { spent: money(spend.spent), cap: money(spend.cap) }),
-            };
+            const key = refusesNothing(spend.routeId) ? "unavailable.sentence.spendCapUnrefused" : "unavailable.sentence.spendCap";
+            return { sentence: t(key, { spent: money(spend.spent), cap: money(spend.cap) }) };
         }
         case "api_offline":
             return {
@@ -544,7 +544,8 @@ function describeSpend(f: UnavailableFacts): DescribedState {
         sigil: "💳",
         title: t(agentScope ? "unavailable.title.spendCap" : "unavailable.title.spendCapRoute"),
         primary: agentScope ? "raise_cap" : "open_settings",
-        secondaries: [...(agentScope ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
+        // A day read from a harness's logs can't be zeroed (srv turns a reset down), so it is not offered.
+        secondaries: [...(agentScope && !refusesNothing(spend.routeId) ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
         dismissible: true,
         dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
     };

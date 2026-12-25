@@ -618,6 +618,7 @@
     "unavailable.sentence.outOfQuota": "The {{window}} limit is used up until {{time}} ({{in}}), so this agent can't take a turn. Messages sent to it are kept and go out then.",
     "unavailable.sentence.outOfQuotaNoReset": "The {{window}} limit is used up, so this agent can't take a turn; it can again when the limit lifts or on another account.",
     "unavailable.sentence.spendCap": "This agent has used {{spent}} of its {{cap}} daily cap, so its requests are refused until the cap is raised or the day ends (UTC).",
+    "unavailable.sentence.spendCapUnrefused": "This agent has used {{spent}} of its {{cap}} daily cap, and AgentMux can't refuse the DeepSeek Harness's requests. A turn that was running was interrupted, but anything you send it now still runs and spends: raise the cap, or send it nothing until the day ends (UTC).",
     "unavailable.sentence.spendCapRoute": "Every agent on {{route}} waits until the route's daily cap is raised in Settings or the day ends (UTC).",
     "unavailable.sentence.apiOffline": "The {{provider}} API isn't answering, so this agent's messages wait. AgentMux keeps trying and sends them when it is back.",
     "unavailable.sentence.apiDegraded": "The {{provider}} API is having trouble, so messages may wait. AgentMux keeps trying.",

@@ -158,3 +158,21 @@ describe("raisedCap", () => {
         expect(raisedCap(2.5)).toBe(8);
     });
 });
+
+describe("a harness whose requests nothing can refuse", () => {
+    const card = (route: string) => ({ at: 1, scope: "agent" as const, cap: 20, spent: 16.5, route, place: "" });
+
+    it("is not said to stop at its cap", () => {
+        expect(spendWarningText(card("dsh"))).toBe("$16.50 of $20 used today: at the cap a running turn is interrupted, but new ones still run.");
+        expect(spendWarningText(card("openrouter"))).toBe("$16.50 of $20 used today: the agent stops at its cap.");
+    });
+
+    it("has a chip that says where the figure is from and that the cap refuses nothing", () => {
+        const title = spendChipTitle({ spent: 1, cap: 20 }, false, true, true);
+        expect(title).toContain("DeepSeek Harness's session logs");
+        expect(title).toContain("can't refuse the harness's requests");
+        expect(title).toContain("Click to change its cap.");
+        expect(title).not.toContain("gateway");
+        expect(spendChipTitle({ spent: 1, cap: null }, false, false, true)).toContain("It has no daily cap.");
+    });
+});
