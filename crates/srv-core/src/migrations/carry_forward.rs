@@ -436,11 +436,17 @@ pub(super) const DATA_ROOT_COPIED_DIRS: [&str; 4] = ["move-in", "retired-agents"
 /// archive holds an agent's whole history, and a copy of each on every update would cost the start that time and the disk that room.
 pub(super) const WRITE_ONCE_DIRS: [&str; 2] = ["retired-agents", "audit/signin-shots"];
 
+/// The files of [`DATA_ROOT_FILES`] that count as not arrived when they cannot be copied ([`CARRY_MISSED_FILE`]): what a removed
+/// pack left saved and what still follows an install are written nowhere else.
+const RECORDED_WHEN_MISSED: [&str; 2] = ["pack-kept.json", "pack-unsettled.json"];
+
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
-/// left (the version starts without it, as it did before).
+/// left (the version starts without it). Returns what did not arrive and is to be recorded: the folders, and the files of
+/// [`RECORDED_WHEN_MISSED`].
 fn carry_data_root_files(source: &Path, db_dir: &Path) -> Vec<String> {
     let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return Vec::new() };
+    let mut missed = Vec::new();
     for name in DATA_ROOT_FILES {
         let (src, dst) = (from.join(name), to.join(name));
         if !src.is_file() || dst.exists() {
@@ -448,10 +454,14 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) -> Vec<String> {
         }
         if let Err(e) = copy_private(&src, &dst) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't carry the file forward; this version starts without it");
+            if RECORDED_WHEN_MISSED.contains(&name) {
+                missed.push(name.to_string());
+            }
         }
     }
     carry_viewer_certificate(from, to);
-    carry_data_root_copies(from, to)
+    missed.extend(carry_data_root_copies(from, to));
+    missed
 }
 
 /// Copies [`DATA_ROOT_COPIED_DIRS`] from one data root into another, entry by entry ([`carry_missed::take_folder`]). Returns

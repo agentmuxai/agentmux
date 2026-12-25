@@ -147,3 +147,31 @@ fn the_record_finds_the_older_version_beside_this_one_after_both_are_moved() {
     assert_eq!(read(&new, "move-in/undo.json").unwrap(), "the only copy");
     assert!(waiting(&new).is_empty());
 }
+
+#[test]
+fn a_pack_record_that_cannot_be_copied_is_waited_on_and_tried_again() {
+    use super::super::carry_forward::{from_previous_version, mark_prepared};
+    let root = tempfile::tempdir().unwrap();
+    let (old, new) = (data(root.path(), OLD), data(root.path(), NEW));
+    std::fs::create_dir_all(old.join("db")).unwrap();
+    let db = rusqlite::Connection::open(old.join("db/objects.db")).unwrap();
+    db.execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    let files = ["pack-kept.json", "pack-unsettled.json", "widget-approvals.json"];
+    for name in files {
+        put(&old, name, name);
+        block(&new, name);
+    }
+
+    assert!(from_previous_version(&new.join("db"), NEW).is_some());
+    assert_eq!(waiting(&new), ["pack-kept.json", "pack-unsettled.json"], "an approval is asked again instead");
+
+    mark_prepared(&new);
+    for name in files {
+        unblock(&new, name);
+    }
+    assert!(from_previous_version(&new.join("db"), NEW).is_none());
+    for name in ["pack-kept.json", "pack-unsettled.json"] {
+        assert_eq!(read(&new, name).unwrap(), name);
+    }
+    assert!(!new.join(CARRY_MISSED_FILE).exists());
+}
