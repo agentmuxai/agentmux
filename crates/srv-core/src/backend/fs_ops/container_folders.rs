@@ -147,7 +147,8 @@ fn memory_of(store: &Store, meta: &obj::MetaMapType, written: &dyn Fn(&Path) -> 
     if agent.is_empty() || cwd.trim().is_empty() {
         return None;
     }
-    let config = crate::backend::memory::native_files::agent_claude_config_dir(store, &agent);
+    // A folder bound writable must be the agent's own: with its environment unreadable the config folder is unknown, so none is bound.
+    let config = crate::backend::memory::native_files::agent_claude_config_dir_checked(store, &agent).ok()?;
     Some(crate::backend::memory::native_files::memory_dir_for_cwd_with(&config, cwd.trim(), written))
 }
 

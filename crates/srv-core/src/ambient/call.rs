@@ -34,8 +34,12 @@ pub struct CliTarget {
 }
 
 impl CliTarget {
-    /// From a block's meta; `None` when it names no CLI (`cmd`).
+    /// From a block's meta; `None` when it names no CLI (`cmd`), or its agent runs another harness than Claude Code:
+    /// the call is made with Claude Code's own options (`cli::invoke_haiku`), which no other takes.
     pub fn from_meta(meta: &MetaMapType) -> Option<Self> {
+        if !matches!(obj::meta_get_string(meta, "agentProvider", "").as_str(), "" | "claude") {
+            return None;
+        }
         let cli_path = obj::meta_get_string(meta, "cmd", "");
         if cli_path.is_empty() {
             return None;
@@ -380,5 +384,12 @@ mod tests {
         assert!(CliTarget::from_meta(&meta).is_none());
         meta.insert("cmd".into(), serde_json::json!("/usr/bin/claude"));
         assert_eq!(CliTarget::from_meta(&meta).unwrap().cli_path, "/usr/bin/claude");
+
+        meta.insert("agentProvider".into(), serde_json::json!("claude"));
+        assert!(CliTarget::from_meta(&meta).is_some());
+        for other in ["gemini", "muse"] {
+            meta.insert("agentProvider".into(), serde_json::json!(other));
+            assert!(CliTarget::from_meta(&meta).is_none(), "{other} takes none of Claude Code's options");
+        }
     }
 }

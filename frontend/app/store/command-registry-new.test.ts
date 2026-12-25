@@ -20,6 +20,7 @@ vi.mock("@/util/host-caps", () => ({ hostHas: (cap: string) => (cap === "multiWi
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 import { keyCommands } from "./keymodel-dispatch";
+import { onSrvInfo } from "./srv-info";
 
 describe("New Tab and New Window", () => {
     registerDefaultCommands();
@@ -50,5 +51,21 @@ describe("New Tab and New Window", () => {
         registerGlobalKeys();
         expect(keyCommands.has("tab:new")).toBe(false);
         expect(keyCommands.has("window:new")).toBe(false);
+    });
+});
+
+describe("the Tower commands", () => {
+    registerDefaultCommands();
+    const labels = () => ["open:tower", "new:tower"].map((id) => commandRegistry.get(id)?.label);
+
+    it("are named after the server system's own process viewer, and after none before it has said", () => {
+        const on = (platform?: string) => {
+            onSrvInfo({ version: "1", platform });
+            return labels();
+        };
+        expect(on()).toEqual(["Open Tower (processes)", "New Tower (processes)"]);
+        expect(on("win32")).toEqual(["Open Tower (Task Manager)", "New Tower (Task Manager)"]);
+        expect(on("darwin")).toEqual(["Open Tower (Activity Monitor)", "New Tower (Activity Monitor)"]);
+        expect(on("linux")).toEqual(["Open Tower (processes)", "New Tower (processes)"]);
     });
 });

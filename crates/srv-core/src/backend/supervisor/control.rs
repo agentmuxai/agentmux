@@ -19,6 +19,8 @@ pub const META_SET_BY: &str = "supervisor:setby";
 pub const META_MUTE: &str = "supervisor:mute";
 /// Limits a lead set for this agent: [`AgentLimits`].
 pub const META_LIMITS: &str = "supervisor:limits";
+/// Whose mode, mute and limits a pane still holds after its agent left it (the agent's id).
+pub const META_FOR: &str = "supervisor:for";
 
 /// How long an agent may be muted at most, in minutes.
 pub const MUTE_MAX_MINUTES: u64 = 240;
@@ -106,18 +108,54 @@ impl Mute {
     }
 }
 
-/// The rank that set the mode in force. A mode with no record (set from the Swarm before ranks were kept) is the person's.
-pub fn mode_rank(meta: &MetaMapType) -> Option<Rank> {
-    let mode = SupervisorMode::from_meta(meta);
-    if mode == SupervisorMode::Off {
-        return None;
+/// What else a write of `write` to a pane holding `pane` changes. The mode (the person's Off included), a mute and limits
+/// are the agent's, not the pane's: an agent leaving (`agentId` cleared) keeps them on the pane, marked as its own, and a
+/// different agent arriving removes them with the run. A write that does not touch `agentId` changes nothing else.
+pub fn carried_settings(pane: &MetaMapType, write: &MetaMapType) -> MetaMapType {
+    let mut also = MetaMapType::new();
+    let Some(arriving) = write.get("agentId") else { return also };
+    let named = |meta: &MetaMapType, key: &str| meta.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+    let on_pane = named(pane, "agentId");
+    let Some(arriving) = arriving.as_str().filter(|v| !v.is_empty()) else {
+        if let Some(leaving) = on_pane {
+            also.insert(META_FOR.to_string(), Value::String(leaving));
+        }
+        return also;
+    };
+    let Some(owner) = on_pane.or_else(|| named(pane, META_FOR)) else {
+        // Left there by a version that kept no mark: whose they are is unknown, so they are not this one's.
+        for key in [super::META_MODE, super::META_STATE, META_SET_BY, META_MUTE, META_LIMITS] {
+            if pane.contains_key(key) && !write.contains_key(key) {
+                also.insert(key.to_string(), Value::Null);
+            }
+        }
+        return also;
+    };
+    if owner != arriving {
+        for key in [super::META_MODE, super::META_STATE, META_SET_BY, META_MUTE, META_LIMITS] {
+            also.insert(key.to_string(), Value::Null);
+        }
     }
-    Some(SetBy::from_meta(meta).map_or(Rank::Person, |s| s.rank))
+    if pane.contains_key(META_FOR) {
+        also.insert(META_FOR.to_string(), Value::Null);
+    }
+    also
+}
+
+/// The rank that set the mode in force. A mode on with no record (set from the Swarm before ranks were kept) is the
+/// person's. Off is held only when the person set it: it stands until they change it, and anyone else's holds nothing.
+pub fn mode_rank(meta: &MetaMapType) -> Option<Rank> {
+    let set_by = SetBy::from_meta(meta);
+    if SupervisorMode::from_meta(meta) == SupervisorMode::Off {
+        return set_by.map(|s| s.rank).filter(|rank| *rank == Rank::Person);
+    }
+    Some(set_by.map_or(Rank::Person, |s| s.rank))
 }
 
 /// Whether `actor` may change the mode of a pane whose meta is `meta`. A mode that is on was set by someone; only that rank
 /// or a higher one changes it, in either direction: an agent cannot switch off what its lead or the person turned on, and a
-/// lead cannot override the person. An agent that is not supervised may be put in any mode by anyone who may ask.
+/// lead cannot override the person. The person's Off is theirs the same way: neither a lead nor the agent lifts it. Any
+/// other agent that is not supervised may be put in any mode by anyone who may ask.
 pub fn may_set_mode(meta: &MetaMapType, actor: Rank) -> Result<(), String> {
     match mode_rank(meta) {
         Some(held) if held > actor => Err(format!("SET_BY_HIGHER: {} set this mode, so only that rank or a higher one can change it", held.word())),
@@ -132,7 +170,8 @@ pub fn may_mute(meta: &MetaMapType, actor: Rank, now_ms: u64, lifting: bool) -> 
     if let Some(held) = Mute::active_in(meta, now_ms).filter(|held| held.rank > actor) {
         return Err(format!("MUTED_BY_HIGHER: {} muted it, so only that rank or a higher one can change that", held.rank.word()));
     }
-    match mode_rank(meta) {
+    // A mute switches nothing off where the mode is already Off.
+    match mode_rank(meta).filter(|_| SupervisorMode::from_meta(meta) != SupervisorMode::Off) {
         Some(held) if !lifting && held > actor => Err(format!("SET_BY_HIGHER: {} set its mode, and a mute would switch that off for a while, so only that rank or a higher one can mute it", held.word())),
         _ => Ok(()),
     }
@@ -289,13 +328,37 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_that_is_off_may_be_set_by_anyone_who_may_ask() {
-        let off = meta_of(None, None);
-        for rank in [Rank::Own, Rank::Lead, Rank::Person] {
-            assert!(may_set_mode(&off, rank).is_ok());
+    fn a_mode_that_is_off_may_be_set_by_anyone_who_may_ask_unless_the_person_set_it_off() {
+        for off in [meta_of(None, None), meta_of(Some("off"), Some(Rank::Lead)), meta_of(Some("off"), Some(Rank::Own))] {
+            for rank in [Rank::Own, Rank::Lead, Rank::Person] {
+                assert!(may_set_mode(&off, rank).is_ok());
+            }
         }
-        // Off with a stale record of who set it: nothing is on, so nothing is protected.
-        assert!(may_set_mode(&meta_of(None, Some(Rank::Person)), Rank::Own).is_ok());
+        let by_person = meta_of(Some("off"), Some(Rank::Person));
+        for rank in [Rank::Own, Rank::Lead] {
+            assert!(may_set_mode(&by_person, rank).unwrap_err().contains("SET_BY_HIGHER"));
+        }
+        assert!(may_set_mode(&by_person, Rank::Person).is_ok());
+        assert!(may_mute(&by_person, Rank::Lead, 1_000, false).is_ok(), "a mute switches nothing off there");
+    }
+
+    #[test]
+    fn a_panes_settings_stay_with_their_agent_and_go_when_another_arrives() {
+        let of = |entries: &[(&str, Value)]| entries.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<MetaMapType>();
+        let pane = of(&[("agentId", json!("a")), (super::super::META_MODE, json!("off"))]);
+        assert_eq!(carried_settings(&pane, &of(&[("agentId", Value::Null)])), of(&[(META_FOR, json!("a"))]));
+        let left = of(&[(META_FOR, json!("a")), (super::super::META_MODE, json!("off"))]);
+        assert_eq!(carried_settings(&left, &of(&[("agentId", json!("a"))])), of(&[(META_FOR, Value::Null)]), "its own stay");
+        let gone = carried_settings(&left, &of(&[("agentId", json!("b"))]));
+        for key in [super::super::META_MODE, super::super::META_STATE, META_SET_BY, META_MUTE, META_LIMITS, META_FOR] {
+            assert_eq!(gone.get(key), Some(&Value::Null), "{key}");
+        }
+        assert_eq!(carried_settings(&pane, &of(&[("agentId", json!("b"))])).get(super::super::META_MODE), Some(&Value::Null), "replaced in place");
+        assert!(carried_settings(&pane, &of(&[("term:zoom", json!(1.2))])).is_empty());
+        assert!(carried_settings(&MetaMapType::new(), &of(&[("agentId", json!("b"))])).is_empty(), "an unused pane");
+        assert!(carried_settings(&left, &of(&[("agentId", Value::Null)])).is_empty(), "leaving the picker keeps the mark");
+        let unmarked = of(&[(super::super::META_MODE, json!("off"))]);
+        assert_eq!(carried_settings(&unmarked, &of(&[("agentId", json!("b"))])).get(super::super::META_MODE), Some(&Value::Null), "nobody's");
     }
 
     #[test]

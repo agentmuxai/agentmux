@@ -11,7 +11,7 @@
 //! request; filling an entry records the answer, and dismissing or undoing removes the request, never an entry
 //! the person saved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -318,6 +318,25 @@ pub(super) fn remove_stored_secrets(data_dir: &Path, plan_id: &str, gone: impl F
     }
 }
 
+/// Settle each request of the plan that is still open for a value in `settled` (by secret id), with the status it was given
+/// there: it is not offered, and an import that finds the value again does not store it. Takes no lock: the caller may
+/// hold the request lock.
+pub(super) fn settle_requests(data_dir: &Path, plan_id: &str, settled: &HashMap<String, VaultRequestRecord>) -> Result<(), String> {
+    let mut file = read_requests(data_dir, plan_id)?;
+    let mut changed = false;
+    for record in file.requests.iter_mut().filter(|r| matches!(r.status.as_str(), PENDING | DEFERRED)) {
+        if let Some(by) = settled.get(&record.secret_id) {
+            record.status = by.status.clone();
+            record.answered_ms = by.answered_ms;
+            changed = true;
+        }
+    }
+    if changed {
+        write_requests(data_dir, &file)?;
+    }
+    Ok(())
+}
+
 fn delete_secrets_file(data_dir: &Path, plan_id: &str) -> Result<(), String> {
     let path = json_path(data_dir, plan_id, SECRETS_JSON);
     match std::fs::remove_file(path) {
@@ -438,6 +457,12 @@ pub fn sync_all(data_dir: &Path) {
         }
         let _ = sync_plan(data_dir, &plan_id);
     }
+}
+
+/// At start: settles here the requests another version of this install has settled for the same plan since.
+pub fn take_settled_elsewhere(data_dir: &Path) {
+    let _req = lock_requests();
+    older_copies::take_settled(data_dir);
 }
 
 /// The request records that can still be acted on, for the panel and the MCP status.

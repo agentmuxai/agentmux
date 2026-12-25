@@ -38,7 +38,7 @@ export async function openOAuthBrowserPane(url: string, agentId?: string): Promi
     }
     // A browser host's window, opened at the click that started this login
     // (login-window.ts): the only kind a browser doesn't block by now.
-    if (navigateLoginWindow(url)) return "external";
+    if (await navigateLoginWindow(url)) return "external";
     try {
         // Awaited (unlike getApi().openExternal's fire-and-forget form) so a
         // real failure — no default browser handler, disallowed scheme, spawn

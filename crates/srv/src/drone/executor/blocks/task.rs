@@ -26,9 +26,10 @@
 //! the note mode below finds it by.
 //!
 //! Note mode: with `note_task` in the config the block adds a line to a task instead of filing one.
-//!   * `note_task`  the task's number (`12` or `#12`), which may be a `{{reference}}`: it only finds a
+//!   * `note_task`  the task's number (`12` or `#12`, on the default board) or its `work_id`, which may be a
+//!                  `{{reference}}` (a `{{step.task}}` is read through that step's `work_id`): it only finds a
 //!                  task, and the block adds to a task **this drone filed** and to no other (a task
-//!                  filed by another drone, an agent or a person is refused, whatever number is given).
+//!                  filed by another drone, an agent or a person is refused, whatever is given).
 //!   * `note`       required, the line's text; each `{{...}}` value is quoted data (§6.2).
 //!
 //! Output: `{ "updated": true, "task": <number>, "work_id": "<id>" }`; any refusal fails the block.
@@ -102,6 +103,8 @@ fn owner_tag(drone_id: &str) -> String {
 #[derive(Debug, PartialEq)]
 pub(crate) struct NoteSpec {
     pub num: i64,
+    /// The task by its id, when the node gives one or names the step that filed it; then `num` is not used.
+    pub work_id: Option<String>,
     pub text: String,
 }
 
@@ -113,16 +116,30 @@ pub(crate) fn compose_note(node: &FlowNode, scope: &ExecutionScope) -> Result<No
         _ => String::new(),
     };
     let digits = raw.trim().trim_start_matches('#');
-    let num: i64 = digits
-        .parse()
-        .ok()
-        .filter(|n| *n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| "task block: `note_task` is a task number (12 or #12)".to_string())?;
+    let is_id = |id: &str| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok();
+    // A task number is per board, so the filing step's `task` names another task, or none, when it filed on a named one.
+    // Its `work_id` is the task itself: a `{{step.task}}` is read through the `{{step.work_id}}` beside it.
+    let filed_by_step = match node.data.get("note_task") {
+        Some(Value::String(t)) => t.trim().trim_start_matches('#').strip_prefix("{{").and_then(|t| t.strip_suffix("}}")).and_then(|t| t.trim().strip_suffix(".task")),
+        _ => None,
+    };
+    let work_id = filed_by_step
+        .map(|step| scope.resolve(&format!("{{{{{step}.work_id}}}}")))
+        .filter(|id| is_id(id))
+        .or_else(|| is_id(raw.trim()).then(|| raw.trim().to_string()));
+    let num: i64 = match work_id {
+        Some(_) => 0,
+        None => digits
+            .parse()
+            .ok()
+            .filter(|n| *n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| "task block: `note_task` is a task number (12 or #12) or a filed task's work_id".to_string())?,
+    };
     let note_t = node.data.get("note").and_then(|v| v.as_str()).unwrap_or("");
     if note_t.trim().is_empty() {
         return Err("task block missing `note`".to_string());
     }
-    Ok(NoteSpec { num, text: quoted_text(note_t, scope) })
+    Ok(NoteSpec { num, work_id, text: quoted_text(note_t, scope) })
 }
 
 /// Add the note to the task, which must be one this drone filed. Every refusal is an error, so a graph that tries to
@@ -132,12 +149,13 @@ fn add_note(store: &crate::backend::storage::store::Store, drone_id: &str, spec:
     if tag.is_empty() {
         return Err("task block: a note is added only by a run of a saved drone".to_string());
     }
-    let found = store.work_board_get(&format!("#{}", spec.num)).map_err(|e| format!("task block: {e}"))?;
+    let asked = spec.work_id.clone().unwrap_or_else(|| format!("#{}", spec.num));
+    let found = store.work_board_get(&asked).map_err(|e| format!("task block: {e}"))?;
     let Some(task) = found else {
-        return Err(format!("task block: there is no task #{}", spec.num));
+        return Err(format!("task block: there is no task {asked}"));
     };
     if task.item.created_by_uid != tag {
-        return Err(format!("task block: task #{} was not filed by this drone, so it takes no note from it", spec.num));
+        return Err(format!("task block: task {asked} was not filed by this drone, so it takes no note from it"));
     }
     let line = WorkEvent {
         work_id: task.item.id.clone(),
@@ -149,7 +167,7 @@ fn add_note(store: &crate::backend::storage::store::Store, drone_id: &str, spec:
         ..Default::default()
     };
     store.work_event_add(&line).map_err(|e| format!("task block: {e}"))?;
-    Ok(json!({ "updated": true, "task": spec.num, "work_id": task.item.id }))
+    Ok(json!({ "updated": true, "task": task.card.num, "work_id": task.item.id }))
 }
 
 /// File the task, or add a line to the open one with the same key. Synchronous end to end, so the
@@ -521,7 +539,7 @@ mod tests {
         let (_, other_drones) = file(&owner_tag("d2"), "research");
         let (_, untagged) = file("", "research");
         let (_, another_agent) = file("uid-person", "research");
-        let note = |drone: &str, num: i64| add_note(&store, drone, &NoteSpec { num, text: "the run saw it again".to_string() });
+        let note = |drone: &str, num: i64| add_note(&store, drone, &NoteSpec { num, work_id: None, text: "the run saw it again".to_string() });
 
         let done = note("d1", mine).unwrap();
         assert_eq!(done, json!({ "updated": true, "task": mine, "work_id": mine_id }));
@@ -536,6 +554,27 @@ mod tests {
         }
         assert!(note("d1", 9999).unwrap_err().contains("there is no task #9999"));
         assert!(note("", mine).unwrap_err().contains("only by a run of a saved drone"), "a scope with no drone adds no note, even to a tagged task's number");
+    }
+
+    #[test]
+    fn a_note_goes_to_the_task_the_filing_step_filed_whatever_its_number_is_on_the_default_board() {
+        use crate::backend::storage::store::Store;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let file = || {
+            crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag("d1"), "research", "t", "body", (String::new(), String::new()), "test", "").unwrap()
+        };
+        // Task numbers are per board: a step that filed on a named board answers a number that names
+        // another task on the default one. Its `work_id` names the task it filed.
+        let (other_id, other_num) = file();
+        let (filed_id, _) = file();
+        let scope = scope_with("file", json!({ "task": other_num, "work_id": filed_id }));
+        for note_task in ["{{file.task}}", "#{{file.task}}", "{{file.work_id}}"] {
+            let spec = compose_note(&node(json!({ "note_task": note_task, "note": note_task })), &scope).unwrap();
+            let done = add_note(&store, "d1", &spec).unwrap();
+            assert_eq!(done["work_id"], json!(filed_id), "{note_task}");
+        }
+        assert_eq!(store.work_events(&other_id, 10).unwrap().iter().filter(|e| e.kind == "updated").count(), 0);
     }
 
     #[test]
@@ -582,9 +621,9 @@ mod tests {
         assert_ne!(other["task"], first["task"]);
 
         let num = first["task"].as_i64().unwrap();
-        let note = add_note(&state.work_store, "d-kind", &NoteSpec { num, text: "the run saw it again".to_string() }).unwrap();
+        let note = add_note(&state.work_store, "d-kind", &NoteSpec { num, work_id: None, text: "the run saw it again".to_string() }).unwrap();
         assert_eq!(note["updated"], true);
-        let refused = add_note(&state.work_store, "d-other", &NoteSpec { num, text: "not mine".to_string() }).unwrap_err();
+        let refused = add_note(&state.work_store, "d-other", &NoteSpec { num, work_id: None, text: "not mine".to_string() }).unwrap_err();
         assert!(refused.contains("was not filed by this drone"), "{refused}");
     }
 }

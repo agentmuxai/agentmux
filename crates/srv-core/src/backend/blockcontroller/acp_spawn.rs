@@ -6,6 +6,7 @@
 //! process waiter, then send `initialize`. Moved out of `spawn_process` without a change in
 //! behaviour.
 
+use crate::backend::local_models::model_is_local;
 use super::*;
 use crate::backend::harness_options;
 
@@ -341,6 +342,7 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
+                    inner.option_switches.clear();
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
@@ -371,6 +373,7 @@ impl AcpController {
                     }
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
+                    inner.option_switches.clear();
                     // The Vertex token endpoint serves only while the harness lives.
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
@@ -1096,6 +1099,7 @@ impl AcpStdoutReader {
     fn append_line(&self, line: &str, state: &LineState) {
         if state.recovered_error {
             tracing::info!(block_id = %self.block_id_stdout, "[acp] session/load refused; opening a new session");
+            super::super::tell_conversation_gone(&self.block_id_stdout);
         } else if state.replaying {
             // Earlier turns the agent replays while loading: the pane
             // already has them, and their tool-call ids would collide.
@@ -1162,18 +1166,6 @@ fn vertex_turn_usage(json: &serde_json::Value) -> Option<crate::backend::agy_ver
 /// The pane's block meta key carrying a first prompt held for the person's local→hosted model choice
 /// (`{"asked": ..., "hosted": ...}`), or null when none is held (#49491).
 pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
-
-/// Whether a model value names a model served locally (Ollama, LM Studio, llama.cpp, a local endpoint), from its provider
-/// prefix or an endpoint in it. A harness leaves a local provider out of its model list when its own configuration is
-/// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
-pub(super) fn model_is_local(value: &str) -> bool {
-    let value = value.trim().to_ascii_lowercase();
-    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
-    LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
-        || value.contains("localhost")
-        || value.contains("127.0.0.1")
-        || value.contains("[::1]")
-}
 
 /// The choice to hold when the model the pane asked for is local and the harness would run a hosted model instead: the
 /// two names for the person's panel. `None` when the asked model is one the harness lists (it is switched to), is not

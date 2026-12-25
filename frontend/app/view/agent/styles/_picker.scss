@@ -129,7 +129,8 @@
     .agent-picker-templates-hint {
         width: 100%;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is, like the intro's (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
     }
 
@@ -139,7 +140,8 @@
         width: 100%;
         min-width: 0;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is: faded text was under 4.5:1 in a light theme (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
 
         // The first list and the paragraph after it sit in different elements,
@@ -441,6 +443,11 @@
                 overflow-wrap: normal;
                 hyphens: none;
                 text-align: right;
+
+                // Block layout drops the tag's flex gap, which left the icon against the words.
+                > i {
+                    margin-right: var(--space-1);
+                }
             }
 
             // A card with no chips has nothing under the caption to hold the ribbon down.

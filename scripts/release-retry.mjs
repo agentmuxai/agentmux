@@ -8,8 +8,11 @@
 //   node scripts/release-retry.mjs [--repo agentmuxai/agentmux] [--hours 12] [--dry-run]
 //
 // It looks at the newest run of release.yml. It tries again only when that run is finished, failed, is its first attempt, is not
-// older than --hours, and EVERY job that a re-run would run again (failed, timed out, cancelled) has a failure that matches a rule: a run with one failure the list does not know is a
-// real failure, and re-running it would only hide that. The summary names jobs and rule ids, never log text. Exit 0 always.
+// older than --hours, its release is not yet public, and EVERY job that a re-run would run again (failed, timed out, cancelled) has a
+// failure that matches a rule: a run with one failure the list does not know is a real failure, and re-running it would only hide that.
+// A run whose release is public is never tried again: a re-run of its failed jobs can sign the manifest again, and `Publish release`
+// then fails on a release that cannot be changed, which skips the jobs after it. The summary names jobs and rule ids, never log text.
+// Exit 0 always.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -21,6 +24,8 @@ const WINDOW_LINES = 60;
 const NO_ERROR_LINES = 100;
 /** The conclusions a re-run of the failed jobs would run again: every one of them must be a known failure. */
 export const RERUN_CONCLUSIONS = ["failure", "timed_out", "cancelled"];
+/** release-core.yml's job that makes the release public, by the name GitHub gives it inside the reusable workflow ("Release / Publish release"). */
+export const PUBLISH_JOB = /(^| \/ )Publish release$/;
 
 export const loadRules = (file = join(HERE, "release-retry-rules.json")) => JSON.parse(readFileSync(file, "utf8")).rules.map((r) => ({ ...r, re: new RegExp(r.pattern, "i") }));
 
@@ -48,12 +53,16 @@ export function matchRule(log, rules) {
     return rules.find((r) => r.re.test(window))?.id ?? null;
 }
 
-/** What to do with a finished run: `{ action: "retry" | "leave", reason, jobs: [{ name, rule }] }`. `failed` is [{ name, log }]. */
-export function decide({ run, failed, rules, now = Date.now(), hours = 12 }) {
+/** What to do with a finished run: `{ action: "retry" | "leave", reason, jobs: [{ name, rule }] }`. `all` is every job of the run
+ *  ([{ name, conclusion }]), `failed` the ones a re-run would run again ([{ name, log }]). */
+export function decide({ run, all, failed, rules, now = Date.now(), hours = 12 }) {
     if (run.status !== "completed" || run.conclusion !== "failure") return { action: "leave", reason: "the run did not fail", jobs: [] };
     if (run.run_attempt !== 1) return { action: "leave", reason: "this is already a second attempt: one retry only", jobs: [] };
     if (now - Date.parse(run.created_at) > hours * 3600_000) return { action: "leave", reason: `the run is older than ${hours} hours`, jobs: [] };
     if (failed.length === 0) return { action: "leave", reason: "no failed job was found", jobs: [] };
+    const publish = all.filter((j) => PUBLISH_JOB.test(j.name));
+    if (publish.length === 0) return { action: "leave", reason: "the run's publish job was not found, so the release may be public", jobs: [] };
+    if (publish.some((j) => j.conclusion === "success")) return { action: "leave", reason: "the release is already public", jobs: [] };
     const jobs = failed.map((j) => ({ name: j.name, rule: matchRule(j.log, rules) }));
     const unknown = jobs.filter((j) => !j.rule);
     if (unknown.length) return { action: "leave", reason: `no rule matches the failure of: ${unknown.map((j) => j.name).join(", ")}`, jobs };
@@ -89,7 +98,7 @@ async function main(argv) {
         const bytes = res.status === 200 ? res.bytes.slice(-TAIL_BYTES) : new Uint8Array();
         failed.push({ name: j.name, log: Buffer.from(bytes).toString("utf8") });
     }
-    const d = decide({ run, failed, rules: loadRules(), hours: Number(arg("--hours", 12)) });
+    const d = decide({ run, all: jobs, failed, rules: loadRules(), hours: Number(arg("--hours", 12)) });
     if (d.action === "retry" && !argv.includes("--dry-run")) await json(get, `${api}/actions/runs/${run.id}/rerun-failed-jobs`, { method: "POST" });
     process.stdout.write(summary(d, run.html_url));
 }
