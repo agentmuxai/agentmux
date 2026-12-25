@@ -336,6 +336,25 @@ impl DefinitionStore {
             Ok(true)
         })
     }
+
+    /// Set or remove record `id`'s steward flag, the one writer of `steward`, as [`Self::set_seat`] is of the seat.
+    pub fn set_steward(&self, id: &str, steward: bool) -> Result<bool, DefStoreError> {
+        self.with_record_locked(id, |locked| {
+            let Some(raw) = locked.raw()? else { return Ok(false) };
+            let mut value: Value = serde_json::from_slice(&raw)?;
+            let data = value
+                .get_mut("data")
+                .and_then(Value::as_object_mut)
+                .ok_or(DefValidationError::MissingField("data"))?;
+            if steward {
+                data.insert("steward".to_string(), Value::Bool(true));
+            } else {
+                data.remove("steward");
+            }
+            locked.replace_raw(&record_bytes(&value)?)?;
+            Ok(true)
+        })
+    }
 }
 
 impl DefinitionStore {
@@ -695,6 +714,7 @@ mod tests {
                 former_slugs: Vec::new(),
                 seat: None,
                 handover: None,
+                steward: None,
                 content: Vec::new(),
                 skills: Vec::new(),
             },
@@ -829,6 +849,30 @@ mod tests {
 
         assert!(!s.set_seat("missing", Some(&seat("leader"))).unwrap(), "no record, nothing written");
         assert!(!s.root().join("missing.json").exists());
+    }
+
+    /// The duty is beside the seat on the record, so a build that does not know it keeps it when it writes the seat.
+    #[test]
+    fn set_steward_sets_and_clears_only_the_flag() {
+        let (_t, s) = store();
+        let path = s.root().join("aaa.json");
+        let raw = serde_json::json!({
+            "schema_version": 1,
+            "data": { "id": "aaa", "name": "Demo", "provider": "claude", "slug": "demo", "future_field": "kept" }
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+
+        assert!(s.set_steward("aaa", true).unwrap());
+        assert!(s.set_seat("aaa", Some(&seat("leader"))).unwrap());
+        assert_eq!(s.get("aaa").unwrap().unwrap().data.steward, Some(true));
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.pointer("/data/future_field"), Some(&serde_json::json!("kept")));
+
+        assert!(s.set_steward("aaa", false).unwrap());
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(on_disk.pointer("/data/steward").is_none(), "clearing removes the key");
+        assert!(on_disk.pointer("/data/seat").is_some());
+        assert!(!s.set_steward("missing", true).unwrap(), "no record, nothing written");
     }
 
     /// `handover_of` fails closed: a mark is found in a record this build cannot otherwise read (a newer schema), and a

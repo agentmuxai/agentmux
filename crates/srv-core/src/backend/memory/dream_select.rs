@@ -202,8 +202,9 @@ pub fn plan(runners: &[Runner], role: Role, need: &Need<'_>, order: Order) -> Pl
     for i in at {
         let refused = refusal(&runners[i], role, need);
         if refused.is_none() {
+            // Past the attempts a pass makes: left out, and the scan goes on so a later refusal is still recorded.
             if callable == MAX_ATTEMPTS {
-                break;
+                continue;
             }
             callable += 1;
         }

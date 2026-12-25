@@ -941,7 +941,7 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
                 "[reproject] slow path: garbage-collecting never-registered window rows"
             );
             for window_id in garbage {
-                crate::client::backend_close_window(&web_endpoint, &auth_key, window_id);
+                crate::client::backend_close_window(&web_endpoint, window_id, false);
             }
         }
 
