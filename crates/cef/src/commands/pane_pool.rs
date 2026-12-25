@@ -622,10 +622,7 @@ pub fn promote_pane_pool_window(
             IsWindow, SetWindowPos, HWND_TOP, SWP_NOACTIVATE,
         };
 
-        let dispatch = state.host_dispatch(
-            crate::reducer::HostCommand::PopAndPromoteFrontPanePoolWindow,
-        );
-        let label = dispatch.promoted_pane_pool_label?;
+        let label = super::promote_report::pop_pane_pool_window(state)?;
 
         tracing::info!(
             target: "pool:pane",
@@ -688,6 +685,8 @@ pub fn promote_pane_pool_window(
         }
 
         let new_label = relabel_promoted(state, &label)?;
+        super::promote_report::report_floater_opened(state, &new_label);
+        super::promote_report::report_floater_window(&new_label, outer_hwnd as u64);
 
         // Bind this floater to the source window's cascade hook. Deferred from
         // spawn time because the parent HWND is only known at tear-off.
@@ -732,10 +731,7 @@ pub fn promote_pane_pool_window(
     {
         let _ = parent_hwnd; // unused on non-Windows; `activate: false` hands the foreground back on Linux (`ui_tasks::floater_focus`)
         let _ = snapshot; // Windows only for now (phase 3.1)
-        let dispatch = state.host_dispatch(
-            crate::reducer::HostCommand::PopAndPromoteFrontPanePoolWindow,
-        );
-        let label = dispatch.promoted_pane_pool_label?;
+        let label = super::promote_report::pop_pane_pool_window(state)?;
 
         tracing::info!(
             target: "pool:pane",
@@ -759,6 +755,7 @@ pub fn promote_pane_pool_window(
         // The same relabel as on Windows, before the window is told: the floater is a `floating-*` window from here
         // on, and the renderer is handed the new label (`pool:pane-promote`'s `windowLabel`).
         let label = relabel_promoted(state, &label)?;
+        super::promote_report::report_floater_opened(state, &label);
         crate::ui_tasks::post_promote_pane_pool_window(
             state, &label, pane_id, workspace_id, x, y, width, height, activate,
         );
