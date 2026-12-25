@@ -4,7 +4,7 @@
 /**
  * Unsaved Editor text is never lost without a question. Every Editor registers what it holds unsaved, and the closes that
  * would lose it (a pane, a tab of a pane, a window tab, the window) ask those Editors first, each with a panel inside its
- * own pane (editor-unsaved-panel.tsx), never a window modal. The close goes ahead only when each one says "discard".
+ * own pane (editor-unsaved-panel.tsx), never a window modal. The close goes ahead only when each one says save or discard.
  * A pane not shown since a reload has no Editor yet, only its kept text (editor-unsaved-text.ts): showing it builds one.
  */
 
@@ -16,22 +16,47 @@ import { blocksWithUnsavedText, dropUnsavedText } from "./editor-unsaved-text";
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
     private readonly shown = createSignal<string[] | null>(null);
+    private readonly busy = createSignal(false);
+    private readonly why = createSignal<string | null>(null);
     private waiting: ((discard: boolean) => void)[] = [];
 
     /** The files the question is about, or null while there is none. */
     readonly names: Accessor<string[] | null> = this.shown[0];
+    /** True while "Save and continue" writes. */
+    readonly saving: Accessor<boolean> = this.busy[0];
+    /** Why the last "Save and continue" left the question up. */
+    readonly problem: Accessor<string | null> = this.why[0];
 
-    /** Put the question up (or join the one that is up) and resolve with the answer: true discards. */
+    /** Put the question up (or join the one that is up) and resolve with the answer: true lets the close go on. */
     ask(names: string[]): Promise<boolean> {
+        this.why[1](null);
         this.shown[1](names);
         return new Promise((resolve) => this.waiting.push(resolve));
     }
 
-    answer(discard: boolean): void {
+    answer(goOn: boolean): void {
         this.shown[1](null);
+        this.why[1](null);
         const waiting = this.waiting;
         this.waiting = [];
-        for (const resolve of waiting) resolve(discard);
+        for (const resolve of waiting) resolve(goOn);
+    }
+
+    /** Save, then let the close go on only if nothing is left unsaved and nobody answered meanwhile. */
+    async saveThenGo(save: () => Promise<string | null>): Promise<void> {
+        if (this.busy[0]()) return;
+        const asked = this.waiting;
+        this.why[1](null);
+        this.busy[1](true);
+        try {
+            const problem = await save();
+            if (this.waiting !== asked) return;
+            if (problem === null) this.answer(true);
+            else this.why[1](problem);
+        } finally {
+            // After the answer: while saving, the panel does not take "nothing unsaved" for a keyboard save.
+            this.busy[1](false);
+        }
     }
 }
 
@@ -63,8 +88,12 @@ export function registerPaneSlot(blockId: string, question: UnsavedQuestion): ()
 
 /** The names of the files this pane holds unsaved. */
 export function unsavedNames(blockId: string): string[] {
-    const dirty = snapshot(blockId)?.tabs.filter((tab) => tab.dirty) ?? [];
-    return dirty.map((tab) => tab.displayName || (tab.filePath.split(/[/\\]/).pop() ?? tab.filePath));
+    return (snapshot(blockId)?.tabs.filter((tab) => tab.dirty) ?? []).map(tabName);
+}
+
+/** What the question calls a tab. */
+export function tabName(tab: { displayName?: string; filePath: string }): string {
+    return tab.displayName || (tab.filePath.split(/[/\\]/).pop() ?? tab.filePath);
 }
 
 /** The blocks with unsaved text among `blockIds`, or among all the Editors in this window. */

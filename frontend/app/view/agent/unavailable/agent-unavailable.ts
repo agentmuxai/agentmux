@@ -563,8 +563,9 @@ function describeSpend(f: UnavailableFacts): DescribedState {
         sigil: "💳",
         title: t(agentScope ? "unavailable.title.spendCap" : "unavailable.title.spendCapRoute"),
         primary: agentScope ? "raise_cap" : "open_settings",
-        // A day read from a harness's logs can't be zeroed (srv turns a reset down), so it is not offered.
-        secondaries: [...(agentScope && !refusesNothing(spend.routeId) ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
+        // A day read from a harness's logs can't be zeroed (srv turns a reset down), so it is not offered. Nor are Details: the
+        // figures are in the sentence, and a spend card has nothing else to show.
+        secondaries: [...(agentScope && !refusesNothing(spend.routeId) ? (["reset_spend"] as UnavailableActionId[]) : []), "dismiss"],
         dismissible: true,
         dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
     };
