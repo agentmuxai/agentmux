@@ -189,7 +189,7 @@ pub fn words(point: &Point) -> &str {
 /// a checked one. Ids are not given here.
 pub fn parse_points(given: &[serde_json::Value]) -> Result<Vec<(PointKind, String)>, String> {
     if given.len() > MAX_POINTS {
-        return Err(format!("done_when takes at most {MAX_POINTS} points"));
+        return Err(format!("a task takes at most {MAX_POINTS} points"));
     }
     given
         .iter()

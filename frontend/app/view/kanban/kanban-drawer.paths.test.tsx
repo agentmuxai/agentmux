@@ -525,12 +525,16 @@ describe("KanbanDrawer: the result", () => {
 
     it("names a linked and an unlinked pull request by its number, as a link to it", async () => {
         const url = "https://github.com/agentmuxai/agentmux/pull/11344";
-        const ev = (id: number, kind: string) => ({ id, work_id: "w1", at: id, actor: "", actor_kind: "operator", kind, from_state: "", to_state: "", body: url });
-        mount(task(), { detail: { events: [ev(1, "pr_linked"), ev(2, "pr_unlinked")] } });
-        await waitFor(() => expect(document.querySelectorAll(".kanban-history__line")).toHaveLength(2));
+        const ev = (id: number, kind: string, from_state: string, body: string) => ({ id, work_id: "w1", at: id, actor: "", actor_kind: "operator", kind, from_state, to_state: "", body });
+        // A person's link and unlink keep the address in `from_state` (kanban_act.rs); an agent's unlink keeps it in the body.
+        const events = [ev(1, "pr_linked", url, ""), ev(2, "pr_unlinked", url, "wrong one"), ev(3, "pr_unlinked", "claimed", url)];
+        mount(task(), { detail: { events } });
+        await waitFor(() => expect(document.querySelectorAll(".kanban-history__line")).toHaveLength(3));
         const lines = [...document.querySelectorAll(".kanban-history__line")].map((l) => l.textContent);
         expect(lines[0]).toContain("You linked #11344");
-        expect(lines[1]).toContain("You unlinked #11344");
+        expect(lines[1]).toContain("You unlinked #11344: wrong one");
+        expect(lines[2]).toContain("You unlinked #11344");
+        expect(lines[2]).not.toContain(url);
         fireEvent.click(screen.getAllByText("#11344")[0]);
         expect(h.openLink).toHaveBeenCalledWith(url);
     });

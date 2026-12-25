@@ -73,9 +73,19 @@ const EVENT_KEYS: Record<string, string> = {
     pr_unlinked: "kanban.drawer.event.prUnlinked",
 };
 
-/** The number of the pull request a person or agent linked or unlinked; its history body is the address. */
-function prNumberOf(ev: KanbanEvent): string | undefined {
-    return ev.kind === "pr_linked" || ev.kind === "pr_unlinked" ? /\/pull\/(\d+)$/.exec(ev.body)?.[1] : undefined;
+const PR_ADDRESS = /\/pull\/(\d+)$/;
+
+/**
+ * The pull request a link or unlink line is about. A person's move keeps the address in `from_state` and any note in the
+ * body; an agent's unlink keeps the address in the body.
+ */
+function prOf(ev: KanbanEvent): { url: string; number: string; note: string } | undefined {
+    if (ev.kind !== "pr_linked" && ev.kind !== "pr_unlinked") return undefined;
+    for (const url of [ev.from_state, ev.body]) {
+        const number = PR_ADDRESS.exec(url)?.[1];
+        if (number) return { url, number, note: url === ev.body ? "" : ev.body };
+    }
+    return undefined;
 }
 
 /** The "Give it to…" choice for anyone: no agent in particular. */
@@ -87,29 +97,31 @@ function EventLine(props: { ev: KanbanEvent; now: number }): JSX.Element {
         const key = EVENT_KEYS[props.ev.kind];
         return key ? tr(key, { who: who() }) : tr("kanban.drawer.event.unknown", { who: who(), kind: props.ev.kind });
     };
+    const pr = () => prOf(props.ev);
+    const said = () => pr()?.note ?? props.ev.body;
     return (
         <li class="kanban-history__line">
             <span class="kanban-history__age">{formatAge(Math.max(0, props.now - props.ev.at))}</span>
             <span>
                 <Linkified text={line()} />
-                <Show when={prNumberOf(props.ev)}>
-                    {(n) => (
+                <Show when={pr()}>
+                    {(linked) => (
                         <>
                             {" "}
                             <a
-                                href={props.ev.body}
-                                {...tip(props.ev.body)}
+                                href={linked().url}
+                                {...tip(linked().url)}
                                 onClick={(e) => {
                                     e.preventDefault();
-                                    void openLink(props.ev.body);
+                                    void openLink(linked().url);
                                 }}
                             >
-                                #{n()}
+                                #{linked().number}
                             </a>
                         </>
                     )}
                 </Show>
-                <Show when={!prNumberOf(props.ev) && props.ev.body}>
+                <Show when={said()}>
                     {(b) => (
                         <span class="kanban-history__body">
                             : <Linkified text={b()} />
