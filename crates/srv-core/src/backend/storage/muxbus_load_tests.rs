@@ -343,3 +343,20 @@ fn a_row_with_tokens_nowhere_reads_as_signed_out() {
     assert!(c.access_token.is_empty() && c.refresh_token.is_empty() && c.id_token.is_empty());
     assert_eq!(c.user_sub, "user-1", "the row's metadata is still returned");
 }
+
+/// A read of a locked keyring opens an unlock dialog and waits on it, holding the sign-in lock: a read nobody asked
+/// for is not made, says why, and finds the sign-in again once the keyring is unlocked.
+#[test]
+fn a_locked_keyring_is_not_read_and_the_sign_in_is_back_once_it_is_unlocked() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("kept", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert!(!rig.store.muxbus_is_fresh());
+
+    fake::set_locked(false);
+    assert!(same(&got(&rig.load()), &tokens("kept", "user-1")));
+}

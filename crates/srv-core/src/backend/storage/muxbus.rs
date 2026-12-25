@@ -893,6 +893,10 @@ impl Store {
         };
         let (cognito_domain, client_id, legacy_access, legacy_refresh, legacy_id, expires_at, user_email, user_sub) = row;
 
+        // A row from before keychain storage has its tokens in SQL, which a locked keyring doesn't keep from us.
+        if [&legacy_access, &legacy_refresh, &legacy_id].iter().all(|t| t.is_empty()) {
+            crate::identity::linux_keyring::refuse_while_locked().map_err(|e| StoreError::Other(e.into()))?;
+        }
         let tokens = self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub)?;
         crate::backend::transcript::withhold_sources::cloud_sign_in(&tokens.access_token, &tokens.refresh_token, &tokens.id_token, expires_at);
 

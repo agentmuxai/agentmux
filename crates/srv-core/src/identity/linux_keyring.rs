@@ -86,6 +86,48 @@ pub fn locked_keyring_error(backend: &str, locked: Option<bool>) -> Option<&'sta
     )
 }
 
+/// What a read nobody asked for is refused with while the keyring is locked.
+const LOCKED_READ: &str = "keychain read failed: the keyring is locked — unlock your keyring and try again";
+
+/// Refuses a background read while the keyring is locked. Reading a locked item opens an unlock dialog and waits on it
+/// for as long as nobody answers, so it isn't made; the first one after an unlock succeeds by itself.
+pub fn refuse_while_locked() -> Result<(), &'static str> {
+    if locked_now() {
+        Err(LOCKED_READ)
+    } else {
+        Ok(())
+    }
+}
+
+fn locked_now() -> bool {
+    #[cfg(test)]
+    if fake::is_locked() {
+        return true;
+    }
+    // A test program keeps its entries in memory: this machine's keyring says nothing about them.
+    #[cfg(any(test, feature = "test-support"))]
+    if !super::secret_store::stand_in::real_is_asked_for() {
+        return false;
+    }
+    super::secret_store::backend_name() == "keychain" && secret_service_locked() == Some(true)
+}
+
+/// A keyring a test locks and unlocks, for the test's own thread.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::Cell;
+
+    thread_local!(static LOCKED: Cell<bool> = const { Cell::new(false) });
+
+    pub(crate) fn set_locked(locked: bool) {
+        LOCKED.with(|l| l.set(locked));
+    }
+
+    pub(super) fn is_locked() -> bool {
+        LOCKED.with(Cell::get)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
