@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
+import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
@@ -80,9 +80,9 @@ function alwaysLabel(u: UseRequest): string {
     const agent = clip(u.agent, CLIP.name);
     // The agent's own standing grant (one agent, this entry, this site for a fill): the card names both.
     if (u.agent_grant) {
-        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     }
-    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     // A field in another site's frame is granted as that frame on that page.
     if (u.page) return t("vault.use.always.frame", { page: siteOf(u.page), origin: siteOf(u.origin) });
     return u.command ? t("vault.use.always.agent", { agent }) : t("vault.use.always.site", { site: siteOf(u.origin) });
@@ -92,7 +92,7 @@ function alwaysLabel(u: UseRequest): string {
 function alwaysNote(u: UseRequest): string | undefined {
     if (!u.agent_grant || !u.offer_always || u.signin || u.account || u.share) return undefined;
     const agent = clip(u.agent, CLIP.name);
-    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: hostShown(siteOf(u.origin)) });
 }
 
 /** Where a fill or a sign-in goes, for a use that runs no command. */

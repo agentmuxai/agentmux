@@ -24,7 +24,7 @@ import { readSwarmSummary } from "@/app/store/activitySummary";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { resolveSwarmLine, type SwarmLine } from "@/app/store/swarm-line";
 import type { SupervisorMode } from "@/types/rpc/SupervisorMode";
-import { remoteSections, type SwarmOtherInstances } from "./swarm-remote";
+import { remoteSections, sameAnswer, type SwarmOtherInstances } from "./swarm-remote";
 import { actionableKeys } from "./swarm-filter-state";
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { sameList, traced } from "@/app/util/select-trace";
@@ -798,7 +798,7 @@ export class SwarmViewModel {
     // Other instances' agents, for the sections below this instance's tree
     // (swarm-remote.ts). Null until the first answer; refreshed with the tracked
     // blocks' poll, since the source (the host-global registry) has no event.
-    private _otherInstances = createSignal<SwarmOtherInstances | null>(null);
+    private _otherInstances = createSignal<SwarmOtherInstances | null>(null, { equals: sameAnswer });
     otherInstancesAtom: Accessor<SwarmOtherInstances | null> = this._otherInstances[0];
     private _expandedAgentIds = createSignal<Set<string>>(new Set());
     expandedAgentIdsAtom: Accessor<Set<string>> = this._expandedAgentIds[0];
