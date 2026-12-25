@@ -424,7 +424,7 @@ async fn an_update_of_where_the_machine_copy_is_asks_nobody_and_the_thirty_first
     let (s, out) = call(&app, Some(&token), "/api/v1/vault/update", super::identity_tests::update(&id, "vid-noask-a", place)).await;
     assert_eq!(s, StatusCode::OK, "{out}");
     assert!(out["changed"].as_array().unwrap().iter().any(|c| c == "field source_location"), "{out}");
-    assert!(uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
+    assert!(uses::uses().list().iter().all(|u| u.agent != "vid-noask-a"), "nobody was asked");
     let line = lines_of(&state, &id).into_iter().find(|l| l.action == "changed details" && l.actor == "agent:vid-noask-a").expect("the history line is the record");
     assert_eq!(line.reason, "tag the sign-in for the dashboard task");
     // The pace: 30 changes an hour, then a refusal that says when there is room, and a line for it.

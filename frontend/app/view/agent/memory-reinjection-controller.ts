@@ -223,6 +223,9 @@ export interface MemoryReinjectionController {
      * calling this for a normal turn's session_end is always safe.
      */
     onSessionEnd: () => MemoryReinjectionNode | ContextDeliveryNode | null;
+    /** The turn settled with no session_end (the person's Stop ends the process; a stall; a dropped turn): forget the
+     *  hidden or catch-up turn, or every later row would be dropped. */
+    turnAbandoned: () => void;
     /**
      * Call AFTER `finalizeTurn()` has run for ANY session_end (real or
      * hidden) — i.e. once `turnPhase` has genuinely settled to `Done` for
@@ -585,6 +588,11 @@ export function createMemoryReinjectionController(opts: MemoryReinjectionControl
         trigger: (frameTimestamp, reason, boundaryUuid) => trigger(s, frameTimestamp, reason, boundaryUuid),
         catchUp: (frameTimestamp, reason, catchUpOpts) => catchUp(s, frameTimestamp, reason, catchUpOpts),
         onSessionEnd: () => onSessionEnd(s),
+        turnAbandoned: () => {
+            s.hiding = false;
+            s.catchingUp = false;
+            s.pendingNode = null;
+        },
         maybeFireDeferred: () => maybeFireDeferred(s),
     };
 }

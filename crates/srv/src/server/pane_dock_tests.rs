@@ -226,6 +226,23 @@ async fn a_docked_pane_floats_into_a_window_of_its_own_and_docks_back_beside_the
 }
 
 #[tokio::test]
+async fn a_pane_with_no_window_to_open_it_from_stays_where_it_is() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    dispatch_apply(&state, Command::CloseWindowInternal { window_id: format!("win-{ws}") }).await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("NO_WINDOW"), "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "nothing moved");
+    assert!(!pane_openers::is_floating(&pane));
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
 async fn a_floating_browser_with_no_size_is_the_browsers_default() {
     let state = test_state();
     let (_, _, own, pane) = a_tab_with_two_panes(&state, "browser").await;
@@ -415,5 +432,54 @@ async fn a_float_is_announced_through_the_callers_window_and_a_dock_answers_wher
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(home_of(&state, &pane).await.unwrap().0, other_tab);
     assert_eq!(body["tab_id"], json!(other_tab), "{body}");
+    pane_openers::forget(&pane);
+}
+
+/// What the window `win-{ws}` records of its Editor panes holding unsaved text.
+fn says_unsaved(state: &AppState, ws: &str, panes: &[&str]) {
+    let mut row = state.mstore.get::<crate::backend::obj::Window>(&format!("win-{ws}")).unwrap().expect("the window's row");
+    row.meta.insert("window:unsavedpanes".to_string(), json!(panes));
+    state.mstore.update(&mut row).unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_does_not_move_an_editor_that_holds_unsaved_text() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "editor").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    let float_it = || request("float", &pane, Some(&own));
+    let refused_with = |body: &serde_json::Value, code: &str| assert!(body["error"].as_str().unwrap().starts_with(code), "{body}");
+
+    // The window has not said what it holds, then says this pane holds unsaved text: it stays where it is.
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED_UNKNOWN:");
+    says_unsaved(&state, &ws, &[pane.as_str()]);
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED:");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "nothing moved");
+
+    // Another pane's unsaved text is not this one's: it floats.
+    says_unsaved(&state, &ws, &[own.as_str()]);
+    watch(&state, rect());
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Floating, in a window of its own: neither a dock nor the agent's stop brings it back while it holds text.
+    let (floated_tab, floated_ws) = home_of(&state, &pane).await.unwrap();
+    dispatch_apply(&state, Command::CreateWindow { window_id: format!("win-{floated_ws}"), workspace_id: floated_ws.clone() }).await;
+    says_unsaved(&state, &floated_ws, &[pane.as_str()]);
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED:");
+    assert_eq!(dock_all(&state, &agent, &own).await, 0);
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, floated_tab, "still floating");
+
+    // Saved: it docks.
+    says_unsaved(&state, &floated_ws, &[]);
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     pane_openers::forget(&pane);
 }

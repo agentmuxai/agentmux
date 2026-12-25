@@ -15,7 +15,7 @@ export const OS_CLOSE_REQUEST = "window-close-requested";
  *  button does. If that can't run, close anyway: the user asked to. */
 export async function onOsCloseRequest(seq: number): Promise<void> {
     const api = getApi();
-    // Said first: the host closes a window whose page doesn't answer.
+    // Said first: a page that never says it lets a second close through.
     api.closeRequestSeen(seq).catch(() => {});
     try {
         const { requestCloseWindow } = await import("./window-close");

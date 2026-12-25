@@ -8,15 +8,32 @@
  * memory-reinjection-controller.ts; this is only the pane-specific callbacks.
  */
 
+import { createEffect } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { workingFromPhase } from "@/app/store/agent-pane-state/types";
+import { workingFromPhase, type TurnPhase } from "@/app/store/agent-pane-state/types";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { createMemoryReinjectionController, type MemoryReinjectionController } from "./memory-reinjection-controller";
 import { fetchMemoryReinjectionEntries } from "./memory-reinjection-fetch";
 import { isRemotePane } from "@/app/store/remote-pane-guard";
 import { buildMemoryInjectedNode } from "./memory-injected";
+
+/**
+ * A deferred re-injection or catch-up fires when the pane goes quiet, by whatever route: a turn the controller
+ * dropped (an account switch) ends with no session_end, and nothing else would drain it. A turn that stopped working
+ * without one (Stop's fallback, a stall) also has to stop the hiding.
+ */
+export function watchReinjectionTurns(turnPhase: () => TurnPhase, controller: MemoryReinjectionController): void {
+    createEffect<boolean>((wasWorking) => {
+        const working = workingFromPhase(turnPhase());
+        if (!working) {
+            if (wasWorking) controller.turnAbandoned();
+            controller.maybeFireDeferred();
+        }
+        return working;
+    }, false);
+}
 
 export function createStreamMemoryReinjection(opts: {
     blockId: string;

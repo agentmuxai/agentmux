@@ -1042,6 +1042,14 @@ describe("AgentPicker — filter bar", () => {
         const input = await screen.findByTestId("agent-picker-filter-input");
         expect(document.activeElement).not.toBe(input);
     });
+
+    it("keeps the filter's accessible name when the short placeholder is shown", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const input = await screen.findByTestId("agent-picker-filter-input");
+        expect(input.getAttribute("placeholder")).toBe("Filter");
+        expect(input.getAttribute("aria-label")).toBe("Filter agents");
+    });
 });
 
 describe("AgentPicker — agents:changed refetch", () => {

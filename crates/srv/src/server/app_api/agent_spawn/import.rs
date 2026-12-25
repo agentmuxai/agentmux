@@ -126,9 +126,11 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let at = Where::decide(state, container).await;
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
+    let by_uid = leader.def.id.clone();
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
         let (mut plan, how) = plan_import(&st, &loaded, asked, name.as_deref(), &at)?;
         plan.warnings.extend(how);
+        drop_rank_not_theirs_to_give(&st, &mut plan, &by_uid);
         Ok((loaded, plan))
     })
     .await
@@ -528,6 +530,18 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
     keep_instructions(state, &plan, &mut extra.warnings);
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// An archive's seat that ranks arrives only when the importing agent `by_uid` may give that role
+/// ([`crate::backend::agent_seat::may_give_rank`]); otherwise the agent arrives with no seat, and the answer says so.
+fn drop_rank_not_theirs_to_give(state: &AppState, plan: &mut Plan, by_uid: &str) {
+    let Some(role) = plan.definition.seat.as_ref().map(|s| s.role.clone()) else { return };
+    let defs = state.mstore.agent_def_list().unwrap_or_default();
+    let current = state.mstore.agent_seat_get(&plan.uid).map(|s| s.role);
+    if let Err(why) = crate::backend::agent_seat::may_give_rank(&state.mstore, &defs, Some(by_uid), current.as_deref(), &role) {
+        plan.definition.seat = None;
+        plan.warnings.push(format!("it arrives with no seat: {why}"));
+    }
 }
 
 /// Keeps the instructions the archive carried. One that could not be kept says why in `warnings`.

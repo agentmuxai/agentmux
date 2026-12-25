@@ -90,10 +90,10 @@ fn renaming_a_board_bumps_its_tasks_for_the_incremental_list() {
         conn.execute("UPDATE db_work_queue SET updated_at = 1000 WHERE id = 'w1'", []).unwrap();
         conn.execute("UPDATE db_work_cards SET updated_at = 1000 WHERE work_id = 'w1'", []).unwrap();
     }
-    let (before, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 1500).unwrap();
+    let (before, _, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 1500).unwrap();
     assert!(before.is_empty(), "unchanged task is not in the delta");
     s.work_board_edit("work", &BoardEdit { slug: Some("job".into()), ..Default::default() }, 2000).unwrap();
-    let (after, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 2000).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].card.board, "job");
 }
@@ -112,7 +112,7 @@ fn making_another_board_the_default_puts_both_boards_tasks_in_the_incremental_li
         conn.execute("UPDATE db_work_cards SET updated_at = 1000", []).unwrap();
     }
     s.work_board_set_default("work", 2000).unwrap();
-    let (after, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
     let mut refs: Vec<(&str, &str)> = after.iter().map(|t| (t.item.id.as_str(), t.card.task_ref.as_str())).collect();
     refs.sort_unstable();
     assert_eq!(refs, [("m1", "main#1"), ("w1", "#1")], "both boards' numbers are written differently now; no other card changed");
