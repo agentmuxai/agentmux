@@ -13,6 +13,7 @@
 //
 // On Windows a floater from the warm pool is shown without activating it (`commands/pane_pool.rs`). A cold one is also
 // shown that way, but creating the browser inside it can still take the foreground, so the same watch hands it back.
+// Windows says when a click activated a window, so a click on the new floater ends its watch at once.
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Arc;
@@ -84,6 +85,12 @@ fn watched() -> std::sync::MutexGuard<'static, Vec<(u32, u32)>> {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn is_watched(window: u32) -> bool {
     watched().iter().any(|(f, _)| *f == window)
+}
+
+/// A click activated `floater` (Windows): it is the person's now, so nothing more is handed back from it.
+#[cfg(target_os = "windows")]
+pub(crate) fn person_chose(floater: u32) {
+    watched().retain(|(f, _)| *f != floater);
 }
 
 /// The active window before a floater is shown, to give back to (`None` where this is not done).
@@ -194,6 +201,10 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
+            // Its watch was ended by a click (`person_chose`).
+            if !is_watched(self.floater) {
+                return;
+            }
             let active = desktop::active_window();
             let (back, other) = {
                 let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
@@ -297,6 +308,16 @@ mod tests {
         assert!(!super::take_cold_inactive("floating-unsaid"));
         assert!(super::take_cold_inactive("floating-agent"));
         assert!(!super::take_cold_inactive("floating-agent"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_click_ends_the_watch_of_that_floater_only() {
+        super::watched().extend([(901, 10), (902, 10)]);
+        super::person_chose(901);
+        assert!(!super::is_watched(901));
+        assert!(super::is_watched(902));
+        super::person_chose(902);
     }
 
     const APP: u32 = 10;
