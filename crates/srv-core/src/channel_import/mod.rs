@@ -33,6 +33,9 @@ use std::path::PathBuf;
 
 use rusqlite::Connection;
 
+pub use rows::agent_was_imported;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use rows::record_agent_import;
 pub use secrets::{ProcessSecrets, Secrets};
 
 /// Which Vault entries to copy.
