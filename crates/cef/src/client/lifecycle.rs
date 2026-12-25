@@ -740,6 +740,7 @@ impl AgentMuxHandler {
         target_url: Option<&CefString>,
         target_disposition: WindowOpenDisposition,
         user_gesture: bool,
+        window: super::popup_size::NewWindow<'_>,
     ) -> bool {
         let url = target_url.map(|s| s.to_string()).unwrap_or_default();
         if url.is_empty() {
@@ -824,11 +825,7 @@ impl AgentMuxHandler {
                 match decided {
                     Route::NativeWindow => {
                         if sign_in {
-                            tracing::info!(
-                                target: "oauth-popup",
-                                url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
-                                "[oauth-popup] step 1/4: on_before_popup — trusted-IdP OAuth URL, allowing native CEF child popup (returning false)",
-                            );
+                            window.place_sign_in(browser.as_deref(), opener.as_deref().unwrap_or(""), &url);
                         }
                         // Count the popup about to be created and remember who
                         // opened it; the matching on_after_created on this
@@ -1062,6 +1059,7 @@ impl AgentMuxHandler {
             .as_ref()
             .map(|r| CefString::from(&r.url()).to_string())
             .unwrap_or_default();
+        let method = request.as_ref().map(|r| CefString::from(&r.method()).to_string()).unwrap_or_default();
         if crate::commands::platform::is_disallowed_pane_nav_scheme(&url) {
             tracing::warn!(
                 url = %address_for_log(&self.log_pane_of(browser.as_deref()), &url),
@@ -1129,17 +1127,14 @@ impl AgentMuxHandler {
                         true,
                     );
                     if is_redirect != 0 {
-                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(
-                            &self.state,
-                            &block_id,
-                            url,
-                        );
+                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(&self.state, &block_id, url);
                     } else {
                         crate::browser_pane::callbacks::arm_pane_load_watchdog(
                             &self.state,
                             &block_id,
                             b.clone(),
                             url,
+                            &method,
                         );
                     }
                 }
@@ -1629,14 +1624,14 @@ impl AgentMuxHandler {
         // alive), so Task Manager keeps them grouped until they exit.
         if let Some(window_id) = backend_window_id {
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
+            let stays = self.state.stays_running_after_close();
             // Safe to report here (reagent P1 on PR #1965): we already
             // resolved the window_id, so there's no pending retry left
             // to race against.
             let unregister_lbl = label.clone();
             dlog(&format!("spawning backend_close_window thread for window_id={}", window_id));
             std::thread::spawn(move || {
-                backend_close_window(&web_endpoint, &auth_key, &window_id);
+                backend_close_window(&web_endpoint, &window_id, stays);
                 if let Some(lbl) = unregister_lbl {
                     crate::launcher_ipc::report_backend_window_id_unregistered(lbl);
                 }
@@ -1659,7 +1654,6 @@ impl AgentMuxHandler {
             // docs/specs/SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY_2026_07_04.md.
             let state = self.state.clone();
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
             std::thread::spawn(move || {
                 let sleep_fn = |d: std::time::Duration| std::thread::sleep(d);
                 match retry_backend_window_id_lookup(
@@ -1673,7 +1667,7 @@ impl AgentMuxHandler {
                             "backend_window_id({:?}) resolved on retry — spawning backend_close_window",
                             lbl
                         ));
-                        backend_close_window(&web_endpoint, &auth_key, &window_id);
+                        backend_close_window(&web_endpoint, &window_id, state.stays_running_after_close());
                         // Report the unregister only now (reagent P1 on
                         // PR #1965) — the retry just succeeded using
                         // this mapping, so it's safe to tell the

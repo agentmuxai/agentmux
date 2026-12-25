@@ -219,6 +219,9 @@ function fileApi() {
         showOpenBundleDialog: () => {
             return invokeCommand<string | null>("show_open_bundle_dialog");
         },
+        showSaveFileDialog: (defaultName: string) => {
+            return invokeCommand<string | null>("show_save_file_dialog", { defaultName });
+        },
         showExportWorkspaceDialog: (defaultName: string) => {
             return invokeCommand<string | null>("show_save_layout_dialog", { defaultName, kind: "workspace" });
         },
@@ -590,6 +593,9 @@ function crossWindowDragApi() {
         },
         hideFloater: async (label: string) => {
             await invokeCommand("hide_floater", { label });
+        },
+        showFloater: async (label: string) => {
+            await invokeCommand("hide_floater", { label, show: true });
         },
         closeWindowByLabel: async (label: string) => {
             await invokeCommand("close_window_by_label", { label });

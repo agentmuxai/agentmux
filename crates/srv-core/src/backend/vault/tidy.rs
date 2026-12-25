@@ -282,7 +282,7 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
 /// test-account tag (it lets a lease go ahead without the person), the site's refusal, a sign-up never sent, and a
 /// remembered yes.
 fn own_to_its_login(tag: &str) -> bool {
-    tag.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) || [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE].contains(&tag)
+    tag.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) || [signups::UNCONFIRMED, signins::APPROVED_USE].contains(&tag) || signins::is_refusal(tag)
 }
 
 /// The tags and the shares of every row, the kept row's first. A tag of another login's own sign-in stays behind.
@@ -325,6 +325,7 @@ fn carry(store: &Store, kept: &VaultRow, tags: &[String], shared: &[String], age
     }
     let what = [(new_tags != kept.tags).then_some("tags"), (new_fields != kept.fields).then_some("field shared")].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let details = DetailsKept {
+        id: 0,
         entry_id: kept.id.clone(),
         entry_created_at: kept.created_at,
         label: kept.label.clone(),

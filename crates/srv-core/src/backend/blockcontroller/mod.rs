@@ -42,6 +42,9 @@ pub mod persistent;
 pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
+mod queued_from;
+pub(crate) mod waiting_typed;
+pub use queued_from::drop_queued_from;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;
@@ -353,6 +356,12 @@ pub trait Controller: Send + Sync {
     /// overrides this today.
     fn stop_for_replace(&self, new_status: &str) -> Result<(), String> {
         self.stop(true, new_status)
+    }
+
+    /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
+    /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Stop gracefully because the block is being CLOSED: end any turn in
@@ -892,7 +901,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<persistent::PersistentSubprocessController>()
     {
-        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false };
+        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
         held.delivered();
         return Ok(match outcome {
@@ -902,7 +911,7 @@ pub fn deliver_agent_message_from(
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
-        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
@@ -914,7 +923,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<app_server_controller::AppServerController>()
     {
-        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(AgentDelivery::Structured);
     }
@@ -938,6 +947,12 @@ pub fn system_note_into_turn_or_hold(block_id: &str, key: &str, text: &str) -> b
     }
     crate::backend::reactive::held_notes::hold(block_id, key, text);
     false
+}
+
+/// The one line a pane gets when the conversation it was to resume turned out not to be there.
+pub(crate) fn tell_conversation_gone(block_id: &str) {
+    let text = "[AgentMux] The conversation this pane was in could not be loaded, so this is a new session. The pane still shows it. Read your history and your Personal Memory before you go on.";
+    system_note_into_turn_or_hold(block_id, "account:conversation", text);
 }
 
 /// Is this forced replace merely a runtime-config change (model / effort /

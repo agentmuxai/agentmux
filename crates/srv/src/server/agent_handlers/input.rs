@@ -174,6 +174,19 @@ fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed:
     marked
 }
 
+/// What a turn refused at its gate answers, shown in the pane too. A delivery that may not wait for another spawn's
+/// sign-in renewal is not shown there: its caller holds the message.
+fn refused_turn(deps: &AgentTurnDeps, block_id: &str, gate: &TurnGate) -> String {
+    if let TurnGate::Identity(e @ crate::identity::resolver::SpawnGateError::SignInRenewing) = gate {
+        return e.to_string();
+    }
+    steps::surface_refusal(deps, block_id, &gate.to_string());
+    match gate {
+        TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
+        TurnGate::Identity(e) => e.turn_error(),
+    }
+}
+
 /// [`run_agent_turn`] for a message the pane held while turn `joins_turn`
 /// ran: if that turn is still settling (or only just ended), the message
 /// joins it rather than starting a new one (turn-model spec §4.3, J3).
@@ -203,16 +216,7 @@ pub async fn run_agent_turn_joining(
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
-    let env_vars = match env_result {
-        Ok(env) => env,
-        Err(gate) => {
-            steps::surface_refusal(deps, &block_id, &gate.to_string());
-            return Err(match &gate {
-                TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
-                TurnGate::Identity(e) => format!("identity spawn gate: {e}"),
-            });
-        }
-    };
+    let env_vars = env_result.map_err(|gate| refused_turn(deps, &block_id, &gate))?;
     // Identity M2: the UID this turn's spawn env carries (M1a), kept for the
     // Register-tail below so registration is keyed by identity without a
     // second store read (spec §4.4.1 row 2). `None` when the block has no
@@ -238,7 +242,7 @@ pub async fn run_agent_turn_joining(
     let commands = crate::backend::message_origin::HarnessCommands::for_controller(ctrl.as_ref(), &harness);
     let message = marked_and_noted(&from, message, commands, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach(&block_id, &message);
-    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
+    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend, unshown: false };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
 
     if let Some(app_server_ctrl) =

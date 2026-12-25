@@ -12,6 +12,13 @@ import { describe, expect, it } from "vitest";
 describe("the Factory pane's stylesheets", () => {
     const sheets = readdirSync(__dirname).filter((name) => name.endsWith(".scss"));
 
+    it("shows a chart step that is selected as a fill, not as the ring that marks where the factory stops for you", () => {
+        const css = sass.compile(join(__dirname, "factory-flow.scss")).css;
+        const selected = css.match(/\.ui-button\[aria-pressed=true\] \{([^}]*)\}/)?.[1] ?? "";
+        expect(selected).toContain("box-shadow: none");
+        expect(selected).toContain("border-color: transparent");
+    });
+
     it.each(sheets)("%s compiles", (name) => {
         expect(() => sass.compile(join(__dirname, name))).not.toThrow();
     });

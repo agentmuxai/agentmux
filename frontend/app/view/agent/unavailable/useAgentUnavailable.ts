@@ -216,7 +216,7 @@ function readFacts(args: {
         candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
-        spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
+        spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
         api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
         accountRemoved: revoked,
         moved: moveFact(meta),
@@ -225,7 +225,8 @@ function readFacts(args: {
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
-        containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
+        // Not for a harness that signs in from its Shell drawer: there the person opens the link themselves.
+        containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !opts.provider()?.containerShellSignIn,
         // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address
         // says it otherwise. An agent on a key or a Google Cloud project is on that route's quota, whatever account is linked.
         workspaceAccount:

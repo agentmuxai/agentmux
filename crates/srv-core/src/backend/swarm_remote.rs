@@ -1175,6 +1175,7 @@ mod tests {
             lead: Some(crate::backend::rpc_types::SeatLead { id: "uid-agentx".into(), name: Some("AgentX".into()) }),
             also_leads: None,
             area: Some("agent pane lifecycle".into()),
+            steward: None,
         };
         p.agent_seats.insert("manoz".into(), seat.clone());
         let hosts = lan_hosts(&[p], &HashSet::new(), &[], NOW);

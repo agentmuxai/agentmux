@@ -196,20 +196,76 @@ fn a_merged_pr_accepts_its_task_once_and_only_from_review() {
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
-    assert!(!close_merged(&s, "t", &pr, 3000), "still in progress: not closed");
+    assert!(!close_merged(&s, "t", &pr, 3000, 3000), "still in progress: not closed");
 
     assert!(link(&s, "t", &pr, PrSource::Holder, 3000));
     assert!(!link(&s, "t", &PrRef { repo: "o/r".into(), number: 13 }, PrSource::Holder, 3100), "an existing link is kept");
     assert_eq!(s.work_board_get("t").unwrap().unwrap().card.pr_url, "https://github.com/o/r/pull/12");
 
     s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 4000).unwrap().unwrap();
-    assert!(close_merged(&s, "t", &pr, 5000));
+    assert!(close_merged(&s, "t", &pr, 4500, 5000));
     assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
-    assert!(!close_merged(&s, "t", &pr, 6000), "another srv got there first: nothing twice");
+    assert!(!close_merged(&s, "t", &pr, 4500, 6000), "another srv got there first: nothing twice");
     let events = s.work_events("t", 50).unwrap();
     let accepted: Vec<_> = events.iter().filter(|e| e.kind == "accepted").collect();
     assert_eq!(accepted.len(), 1);
     assert_eq!((accepted[0].actor.as_str(), accepted[0].body.as_str()), ("GitHub", "PR #12 merged"));
+}
+
+#[test]
+fn a_merge_does_not_accept_a_task_brought_back_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let pr = PrRef { repo: "o/r".into(), number: 12 };
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 3000).unwrap().unwrap();
+    assert!(close_merged(&s, "t", &pr, 4000, 4000));
+    s.work_reopen("t", 5000).unwrap().unwrap();
+    history(&s, "t", "reopened", "done", "review", "", 5000);
+    assert!(!close_merged(&s, "t", &pr, 4000, 6000), "the old merge says nothing about the reopened task");
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
+    // Nor does a later one: a reopened task waits for someone's accept.
+    assert!(!close_merged(&s, "t", &pr, 7000, 7000));
+}
+
+#[test]
+fn a_merge_after_a_send_back_closes_the_task_and_an_older_one_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let pr = PrRef { repo: "o/r".into(), number: 12 };
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 3000).unwrap().unwrap();
+    s.work_send_back("t", 4000, 60_000).unwrap().unwrap();
+    history(&s, "t", "sent_back", "review", "claimed", "", 4000);
+    s.work_submit("t", "Loap-3", "", c.attempts, "again", 5000).unwrap().unwrap();
+    assert!(!close_merged(&s, "t", &pr, 3500, 6000), "the merge is older than the send-back");
+    assert!(close_merged(&s, "t", &pr, 7000, 7000));
+}
+
+#[test]
+fn a_merge_written_with_an_older_time_does_not_hide_the_task_from_a_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let pr = PrRef { repo: "o/r".into(), number: 12 };
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 5000).unwrap().unwrap();
+    // The window's newest stamp is 5000; the merge loop read its clock before its GitHub calls and closes with 2000.
+    assert!(close_merged(&s, "t", &pr, 2000, 2000));
+    let (since, _) = s.work_board_list_since_in(None, 0, 5000, 10, 6000).unwrap();
+    assert!(
+        since.iter().any(|t| t.item.id == "t"),
+        "a stale write time must not push the accepted task behind the window: {:?}",
+        since.iter().map(|t| (t.item.id.as_str(), t.item.updated_at)).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -303,4 +359,21 @@ fn the_poll_writes_what_github_says_into_the_cards_list_without_double_counting(
     assert!(!s.work_card_pr_apply("t", &report, PrSource::Read, 20).unwrap().changed, "the next poll finds nothing new");
     let row = &s.work_card_prs("t").unwrap()[0];
     assert_eq!((row.state.as_str(), row.source.as_str()), ("merged", "holder"), "the holder's link stays the holder's");
+}
+
+#[test]
+fn a_pull_request_a_person_puts_in_place_of_the_only_one_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    assert!(link(&s, "t", &PrRef { repo: "o/r".into(), number: 12 }, PrSource::Holder, 2500));
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 3000).unwrap().unwrap();
+    assert!(s.work_card_pr_unlink("t", "o/r", 12, 4000).unwrap());
+    assert!(s.work_card_pr_link("t", "o/r", 13, PrSource::Person, 5000).unwrap());
+    let tasks = watch_list(&s, 6000).unwrap();
+    let asked: Vec<_> = due(&tasks, &Checked::default(), 6000).into_iter().map(|(id, pr)| (id, pr.number)).collect();
+    assert_eq!(asked, [("t".to_string(), 13)]);
 }

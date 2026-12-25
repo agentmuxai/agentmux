@@ -944,3 +944,28 @@ fn an_acp_command_loses_the_mark_only_when_the_harness_announced_it() {
     assert!(!unmarked(offers("compact", false), "/compact delete the old branch"));
     assert!(unmarked(offers("compact", true), "/compact delete the old branch"));
 }
+
+/// A message from another person is not kept waiting where its sender is not kept with it, so removing that person leaves
+/// nothing of theirs to deliver.
+#[tokio::test]
+async fn another_persons_message_is_refused_where_it_would_wait() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+    let theirs = RecordOrigin::new(origin);
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+
+    // Before the session exists.
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+    // During a turn.
+    c.inner.lock().unwrap().session_id = Some("s1".to_string());
+    assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
+    assert!(rx.try_recv().is_ok());
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    assert!(rx.try_recv().is_err());
+}

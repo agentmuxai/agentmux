@@ -8,6 +8,7 @@ import { paneTabCapability, paneTabLabelFor } from "@/app/store/pane-tab-registr
 import { Button } from "@/app/element/button";
 import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import { redactSecrets } from "@/app/errors/redact";
+import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { logAddress } from "@/util/log-address";
 import { ChangeConnectionBlockModal } from "@/app/modals/conntypeahead";
 import { connBarShows } from "@/app/store/conn-status-rules";
@@ -495,19 +496,32 @@ function EndIcons(props: {
  * It is drawn by `AnchoredPopover` (element/anchored-popover.tsx), the one floating panel of the chrome: it
  * places the tooltip under the header (through `computeMenuPosition`, the repo-wide rule for a floating surface),
  * follows chrome zoom, and cuts a hole in any native browser pane behind it, which paints above the webview's DOM.
+ *
+ * It gives way to a pane's menu as the other tooltips do: it goes as one opens, and stays away until the pointer has
+ * left and come back.
  */
 function AnchoredTooltip(props: {
     anchor: () => HTMLElement | null;
     visible: boolean;
     content: JSX.Element;
 }): JSX.Element {
+    const held = () => {
+        const anchor = props.anchor();
+        return anchor !== null && tipHeldByMenu(anchor);
+    };
+    const [dismissed, setDismissed] = createSignal(false);
+    createEffect(() => {
+        if (!props.visible) setDismissed(false);
+        else if (held()) setDismissed(true);
+    });
     return (
-        <Show when={props.visible}>
+        <Show when={props.visible && !held() && !dismissed()}>
             <AnchoredPopover
                 anchor={props.anchor()}
                 placement="bottom"
                 gutter={6}
                 hideUntilPlaced
+                overlayKeys={false}
                 shellClass="anchored-popover--tooltip"
                 class="tip-panel"
             >
