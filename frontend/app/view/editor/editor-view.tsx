@@ -33,6 +33,7 @@ import { keyLabel } from "@/app/keybindings";
 import { OpenFromRemoteModal } from "./open-from-remote-modal";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { EditorDiskConflictPanel } from "./editor-disk-conflict-panel";
+import { EditorCloseRefused } from "./editor-close-refused";
 import { EditorUnsavedPanel } from "./editor-unsaved-panel";
 import { gatedPlaceOf } from "./editor-protected-gate";
 import { EditorErrorPanel, EditorLspBanner, EditorProtectedNotice, EditorLspStatusChip, EditorMarkdownPreview, EditorModeToolbar } from "./EditorPanels";
@@ -313,6 +314,7 @@ function EditorMainColumn(props: {
                 </Show>
 
                 <EditorUnsavedPanel question={model.unsavedQuestion} />
+                <EditorCloseRefused blockId={model.blockId} />
                 <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined) || model.diskConflicts.isGone(model.activeIdAtom() ?? undefined)}>
                     <EditorDiskConflictPanel model={model} />
                 </Show>
