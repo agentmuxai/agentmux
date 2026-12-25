@@ -524,7 +524,7 @@ mod tests {
         assert!(write_file(r, "/etc/x", b"x".to_vec())
             .await
             .unwrap_err()
-            .contains("outside your home"));
+            .contains("saves only inside your home folder on "));
         assert!(read_file(r, "~").await.unwrap_err().contains("folder"));
     }
 
