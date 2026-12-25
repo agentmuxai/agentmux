@@ -80,6 +80,10 @@ struct RelayPairing {
     computer_key: Option<String>,
     #[serde(rename = "computerNonce", default)]
     computer_nonce: Option<String>,
+    /// The cloud already knows this computer's person confirmed the browser. Never read as a confirmation: this computer's own
+    /// record is what lets a browser in.
+    #[serde(rename = "confirmed", default)]
+    cloud_knows_confirmed: bool,
 }
 
 #[derive(Deserialize)]
@@ -168,8 +172,8 @@ fn nonce_to_show(store: &Store, mine: &str, p: &RelayPairing, now_ms: i64) -> Op
 }
 
 /// The check code for a pairing, worked out only from what this computer showed and what the cloud still reports: the browser key and
-/// nonce it showed its own to. A cloud that reports another pair now gets no code, so nothing can be confirmed for it. Nor is there one
-/// until the cloud holds this computer's key and nonce.
+/// nonce it showed its own to, and only once the cloud lists this computer's own key and nonce: until then the browser has nothing to
+/// make its code from, and the panel goes on reading. A cloud that reports another pair now gets no code, so nothing can be confirmed.
 fn code_for(store: &Store, key: &ComputerKey, p: &RelayPairing) -> Option<String> {
     let (jkt, nonce) = (p.jkt.as_deref()?, p.browser_nonce.as_deref()?);
     let (shown_jkt, shown_nonce) = store.away_revealed_to(&p.pairing_id).ok().flatten()?;
@@ -279,6 +283,9 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let key = super::away_session::computer_key();
     if let Some(key) = key.as_ref().filter(|_| allowed) {
         show_to_browsers(state, &computer, key, &mut listed).await;
+    }
+    if allowed {
+        tell_confirmed(state, &computer, &listed).await;
     }
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
@@ -395,10 +402,9 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
         )
         .await;
         match sent {
+            // Taken: the list in hand says so too, so this read shows the check code.
             Ok(r) if r.status().is_success() => {
-                p.revealed = true;
-                p.computer_key = Some(shown_key);
-                p.computer_nonce = Some(shown_nonce);
+                (p.revealed, p.computer_key, p.computer_nonce) = (true, Some(shown_key), Some(shown_nonce));
             }
             // The cloud already holds other values for this pairing than the ones this computer showed: something else wrote them
             // first. Treated as a possible interception: the offer is ended.
@@ -408,6 +414,30 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
             // No sign-in: nothing more can be shown for any pairing now.
             Err(PostError::NoSignIn(_)) => return,
             _ => tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again"),
+        }
+    }
+}
+
+/// The browser key to tell the cloud about, when this computer's person confirmed it and the cloud does not know yet: only a live
+/// pairing of this computer's, and only the very key this computer's own record names.
+fn confirmation_to_send(store: &Store, mine: &str, p: &RelayPairing) -> Option<String> {
+    if p.computer_id != mine || p.revoked || p.cloud_knows_confirmed || store.away_offer_ended(&p.pairing_id).unwrap_or(true) {
+        return None;
+    }
+    let confirmed = store.away_confirmed_jkt(&p.pairing_id).ok().flatten()?;
+    (p.jkt.as_deref() == Some(confirmed.as_str())).then_some(confirmed)
+}
+
+/// Tells the cloud which browsers the person confirmed, so their pages can say so. A failure is sent again at the next read of the
+/// list.
+async fn tell_confirmed(state: &AppState, mine: &str, listed: &[RelayPairing]) {
+    for p in listed {
+        let Some(jkt) = confirmation_to_send(&state.mstore, mine, p) else { continue };
+        let body = serde_json::json!({ "pairingId": p.pairing_id, "jkt": jkt });
+        match signed_post(state, away_install::CONFIRM_PATH, &[&p.pairing_id, &jkt], &body).await {
+            Err(PostError::NoSignIn(_)) => return,
+            Ok(r) if r.status().is_success() => {}
+            _ => tracing::debug!("away: AgentMux Cloud did not take a confirmation; it is sent again at the next read"),
         }
     }
 }
@@ -632,7 +662,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
-        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None }
+        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None, cloud_knows_confirmed: false }
     }
 
     #[test]
@@ -970,6 +1000,7 @@ mod tests {
             revealed: p.revealed,
             computer_key: p.computer_key.clone(),
             computer_nonce: p.computer_nonce.clone(),
+            cloud_knows_confirmed: p.cloud_knows_confirmed,
         }
     }
 
@@ -1044,7 +1075,8 @@ mod tests {
         assert_eq!(code_for(&store, &key, &pairing), None, "nothing is shown yet, so no code");
         let shown = nonce_to_show(&store, "me", &pairing, 2).unwrap();
         let expected = check_code(&id, key.public(), &shown, &jkt, &URL_SAFE_NO_PAD.decode(&nonce).unwrap());
-        assert_eq!(code_for(&store, &key, &pairing), None, "the cloud does not hold this computer's key yet: no code to confirm");
+        // Recorded here, but the send did not arrive: the cloud lists nothing of this computer's, so there is no code to confirm yet.
+        assert_eq!(code_for(&store, &key, &pairing), None);
         let held = |p: RelayPairing| holding(p, key.public(), &shown);
         assert_eq!(code_for(&store, &key, &held(listed(&id, &jkt, &nonce))).as_deref(), Some(expected.as_str()));
         // Another key held as this computer's: no code.
@@ -1130,6 +1162,28 @@ mod tests {
         let plain = "l".repeat(32);
         made_here(&store, &plain);
         assert!(ended_answer(&store, &plain, Ended::Disconnected, 404).unwrap_err().starts_with("NOT_FOUND"));
+    }
+
+    #[test]
+    fn the_cloud_is_told_of_a_confirmation_only_for_the_confirmed_key_of_a_live_pairing_of_this_computer() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "e".repeat(32);
+        made_here(&store, &id);
+        let (jkt, nonce) = ("t".repeat(43), URL_SAFE_NO_PAD.encode(new_nonce().unwrap()));
+        let pairing = listed(&id, &jkt, &nonce);
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), None, "not confirmed here");
+        assert!(store.away_confirm(&id, &jkt, 2).unwrap());
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), Some(jkt.clone()));
+        let mut knows = clone_of(&pairing);
+        knows.cloud_knows_confirmed = true;
+        assert_eq!(confirmation_to_send(&store, "me", &knows), None);
+        assert_eq!(confirmation_to_send(&store, "me", &listed(&id, &"u".repeat(43), &nonce)), None, "another key");
+        assert_eq!(confirmation_to_send(&store, "you", &pairing), None, "another computer's");
+        let mut revoked = clone_of(&pairing);
+        revoked.revoked = true;
+        assert_eq!(confirmation_to_send(&store, "me", &revoked), None);
+        store.away_offer_end(&id, 3).unwrap();
+        assert_eq!(confirmation_to_send(&store, "me", &pairing), None, "disconnected here");
     }
 
     #[test]

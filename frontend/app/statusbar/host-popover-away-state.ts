@@ -17,7 +17,8 @@ export const AWAY_SETTING = "away:allow";
 
 /** How often the list is read while a code is showing, so a browser that just paired appears without a click. */
 export const WATCH_MS = 4000;
-/** How often it is read with no code showing, while a pairing waits for the browser's key. */
+
+/** How often the list is read while the panel shows a live pairing and no code is showing: slower than for a code. */
 export const WAITING_MS = 10_000;
 
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
@@ -45,8 +46,11 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
     }
 }
 
-/** Whether a pairing still waits for its check code and can get one: only then is the list read again for it. */
-const awaitsCode = (p: AwayPairingInfo): boolean => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code && !p.pair_again && !p.stopped_for_safety;
+/**
+ * Whether a pairing can still change without the person doing anything here, so the list is read again for it: its check code
+ * comes, or the browser ends it (a confirmed one too). One that can't finish, or was stopped for safety, only waits for the person.
+ */
+const isLive = (p: AwayPairingInfo): boolean => !p.revoked && !p.ended_here && !p.pair_again && !p.stopped_for_safety;
 
 /** One read of the list after `WAITING_MS`. Starting it again, or stopping it, drops the one not yet made. */
 function createLaterRead(read: () => void) {
@@ -105,12 +109,11 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
     let shown = 0;
 
     /**
-     * A pairing with no check code yet gets one when the browser sends its key, which nothing here is told of: the list is
-     * read again while one waits for it and can still get it. With a code on screen the watch is already reading it, and with
-     * AgentMux Away off nothing is read again.
+     * Nothing here is told when a browser sends its key or ends its pairing: the list is read again while one is live. With a
+     * code on screen the watch is already reading it, and with AgentMux Away off nothing is read again.
      */
-    const readWhileWaiting = () => {
-        if (allowed() && !codeShows() && pairings().some(awaitsCode)) later.start();
+    const readWhileLive = () => {
+        if (allowed() && !codeShows() && pairings().some(isLive)) later.start();
         else later.stop();
     };
 
@@ -131,7 +134,7 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
             if (stale()) return;
             setListError(refusalText(e));
         }
-        readWhileWaiting();
+        readWhileLive();
     };
 
     return { pairings, listError, setListError, refresh, stopReading: later.stop };

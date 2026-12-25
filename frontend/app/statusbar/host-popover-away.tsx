@@ -84,8 +84,8 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
         return props.pairing.ended_here ? "statusBar.hostPanel.awayEnding" : "statusBar.hostPanel.awayPairedAt";
     };
     return (
-        <>
-            <div class="status-bar-popover-row" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
+        <div class="status-bar-away-browser">
+            <div class="status-bar-popover-row status-bar-away-wraps" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
                 <span>{t(label(), { when: when(props.pairing.created_ms) })}</span>
                 <Button
                     variant="link"
@@ -98,12 +98,12 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
             </div>
             <Show when={open() && props.pairing.stopped_device}>
                 {(device) => (
-                    <div class="status-bar-popover-row" data-testid="away-stopped" style={{ "padding-left": "12px", "flex-wrap": "wrap" }}>
+                    <div class="status-bar-popover-row status-bar-away-wraps" data-testid="away-stopped" style={{ "padding-left": "12px", "flex-wrap": "wrap" }}>
                         <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayStopped")}</span>
                         <Button
                             variant="link"
                             data-testid="away-allow-viewing"
-                            style={{ ...HIT, "margin-left": "auto" }}
+                            style={{ ...HIT, "margin-left": "auto", "padding-right": "0" }}
                             onClick={() => props.away.allowViewing(device())}
                         >
                             {t("statusBar.hostPanel.awayAllowViewing")}
@@ -123,7 +123,7 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
                     <CheckPanel pairing={props.pairing} away={props.away} />
                 </Show>
             </Show>
-        </>
+        </div>
     );
 }
 
@@ -145,8 +145,9 @@ export function AwayRows(): JSX.Element {
         setSwitchError(await setAwayAllowed(next));
     };
 
+    // Every control here is the person's consent (allow, pair, compare the code, watch again), so an agent's UI tool is refused.
     return (
-        <>
+        <div data-operator-only style={{ display: "contents" }}>
             <div class="status-bar-popover-row" data-testid="away-allow">
                 <span class="status-bar-popover-label">{t("statusBar.hostPanel.away")}</span>
                 <span class="status-bar-toggle" data-tip={t("statusBar.hostPanel.awayTip")} style={{ "margin-left": "auto" }}>
@@ -213,6 +214,6 @@ export function AwayRows(): JSX.Element {
                 </div>
                 <For each={away.pairings()}>{(pairing) => <PairedRow pairing={pairing} away={away} />}</For>
             </Show>
-        </>
+        </div>
     );
 }

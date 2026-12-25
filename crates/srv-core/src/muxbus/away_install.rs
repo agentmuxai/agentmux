@@ -19,6 +19,7 @@ use super::github_broker::sign;
 pub const DOMAIN: &str = "amx-away-install-v1";
 pub const OFFER_PATH: &str = "/api/remote/pairings/offer";
 pub const REVEAL_PATH: &str = "/api/remote/pairings/reveal";
+pub const CONFIRM_PATH: &str = "/api/remote/pairings/confirm";
 const SEP: char = '\u{1}';
 
 /// What the install signs for one request; `None` when a field holds the separator (which a field of the right form never does).
