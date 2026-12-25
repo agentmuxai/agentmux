@@ -20,7 +20,7 @@ import {
 const NOW = 1_791_000_000_000;
 
 function at(state: MuxBusDeliveryStatus["state"], extra: Partial<MuxBusDeliveryStatus> = {}): MuxBusDeliveryStatus {
-    return { state, since_ms: NOW - 60_000, sign_in_unreachable: false, ...extra };
+    return { state, since_ms: NOW - 60_000, sign_in_unreachable: false, keyring_locked: false, ...extra };
 }
 
 describe("muxbusIndicator", () => {
@@ -71,6 +71,14 @@ describe("muxbusDeliveryLine", () => {
         expect(muxbusOffersSignIn(at("needs_sign_in"))).toBe(true);
         expect(muxbusOffersSignIn(at("connected"))).toBe(false);
         expect(muxbusOffersSignIn(at("reconnecting"))).toBe(false);
+    });
+});
+
+describe("a locked keyring", () => {
+    it("is said in Settings, paused or still connected, and offers no new sign-in", () => {
+        expect(muxbusDeliveryLine(at("keyring_locked", { keyring_locked: true }))).toContain("the keyring on this computer is locked");
+        expect(muxbusDeliveryLine(at("connected", { keyring_locked: true }))).toContain("can't be renewed");
+        expect(muxbusOffersSignIn(at("keyring_locked", { keyring_locked: true }))).toBe(false);
     });
 });
 

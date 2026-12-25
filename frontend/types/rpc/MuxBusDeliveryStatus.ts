@@ -26,4 +26,9 @@ account_email?: string,
  * The last sign-in refresh couldn't reach the sign-in server, though the
  * relay may still be connected: a sign-out now couldn't be undone.
  */
-sign_in_unreachable: boolean, };
+sign_in_unreachable: boolean, 
+/**
+ * The keyring that holds the sign-in is locked. Said while still connected too: the sign-in can't be renewed
+ * until it is unlocked.
+ */
+keyring_locked: boolean, };

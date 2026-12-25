@@ -1410,6 +1410,11 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
+            "send": "{}"
+        },
+        {
             "command": "waveinfo",
             "method": "MuxInfoCommand",
             "send": "null"

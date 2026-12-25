@@ -410,6 +410,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "muxbus.login.begin",
     "muxbus.login.cancel",
     "muxbus.status",
+    "muxbus.unlock_keyring",
     "notifications.clear",
     "notifications.list",
     "notifications.mark_read",

@@ -38,7 +38,8 @@ export function acceptMuxbusDelivery(next: unknown): void {
         s?.state !== "signed_out" &&
         s?.state !== "connected" &&
         s?.state !== "reconnecting" &&
-        s?.state !== "needs_sign_in"
+        s?.state !== "needs_sign_in" &&
+        s?.state !== "keyring_locked"
     ) {
         return;
     }
@@ -78,6 +79,8 @@ interface MuxBusIndicator {
     tip: string;
     /** Clicking it starts the sign-in. */
     signIn: boolean;
+    /** Clicking it asks the system to unlock the keyring. */
+    unlock?: boolean;
 }
 
 /**
@@ -108,6 +111,23 @@ export function muxbusIndicator(
                 tip: t("muxbusDelivery.reconnectingTip", { time: clockTime(s.since_ms), error: errorNote(s.last_error) }),
                 signIn: false,
             };
+        case "keyring_locked":
+            return {
+                tone: "error",
+                label: t("muxbusDelivery.keyringLabel"),
+                tip: t("muxbusDelivery.keyringTip", { time: clockTime(s.since_ms) }),
+                signIn: false,
+                unlock: true,
+            };
+        case "connected":
+            if (!s.keyring_locked) return null;
+            return {
+                tone: "warn",
+                label: t("muxbusDelivery.keyringLabel"),
+                tip: t("muxbusDelivery.keyringSoonTip"),
+                signIn: false,
+                unlock: true,
+            };
         default:
             return null;
     }
@@ -122,6 +142,7 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
     const email = s.account_email;
     switch (s.state) {
         case "connected":
+            if (s.keyring_locked) return t("muxbusDelivery.keyringLockedSoon");
             return email ? t("muxbusDelivery.connectedAs", { email }) : t("muxbusDelivery.connected");
         case "reconnecting":
             return t("muxbusDelivery.reconnecting", { time: clockTime(s.since_ms), error: errorNote(s.last_error) });
@@ -129,6 +150,8 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
             const time = clockTime(s.since_ms);
             return email ? t("muxbusDelivery.needsSignInAs", { time, email }) : t("muxbusDelivery.needsSignIn", { time });
         }
+        case "keyring_locked":
+            return t("muxbusDelivery.keyringLocked", { time: clockTime(s.since_ms) });
         case "signed_out":
             return t("muxbusDelivery.signedOut");
     }

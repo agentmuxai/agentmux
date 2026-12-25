@@ -610,6 +610,7 @@ import type { MuxBusLoginCancelResp } from "@/types/rpc/MuxBusLoginCancelResp";
 import type { MuxBusLoginReq } from "@/types/rpc/MuxBusLoginReq";
 import type { MuxBusLoginResp } from "@/types/rpc/MuxBusLoginResp";
 import type { MuxBusStatusResp } from "@/types/rpc/MuxBusStatusResp";
+import type { MuxBusUnlockKeyringResp } from "@/types/rpc/MuxBusUnlockKeyringResp";
 import type { MuxEvent } from "@/types/rpc/MuxEvent";
 import type { NamedAgentRow } from "@/types/rpc/NamedAgentRow";
 import type { NativeMemoryAdoptReport } from "@/types/rpc/NativeMemoryAdoptReport";
@@ -2759,6 +2760,10 @@ export const GeneratedApi = {
   // command "muxbus.status"
   MuxBusStatusCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusStatusResp> {
     return client.rpcCall("muxbus.status", {}, opts);
+  },
+  // command "muxbus.unlock_keyring"
+  MuxBusUnlockKeyringCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusUnlockKeyringResp> {
+    return client.rpcCall("muxbus.unlock_keyring", {}, opts);
   },
   // command "waveinfo"
   MuxInfoCommand(client: RpcClient, opts?: RpcOpts): Promise<AppInfoResult> {

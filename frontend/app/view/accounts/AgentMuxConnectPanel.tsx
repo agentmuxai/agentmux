@@ -35,6 +35,7 @@ import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
+import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
@@ -373,6 +374,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                 <Show when={muxbus.error()}>
                     <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
                 </Show>
+                <MuxBusKeyringUnlock withLine />
 
             <Show
                 when={muxbus.isConfigured()}

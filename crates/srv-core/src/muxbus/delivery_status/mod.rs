@@ -37,7 +37,7 @@ use notes::{ExpiredItem, Note, NoteBook, NoteKind, RetryQueue, OUTAGE_KEY, PAUSE
 
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
-use crate::backend::rpc_types::MuxBusDeliveryStatus;
+use crate::backend::rpc_types::{MuxBusDeliveryState, MuxBusDeliveryStatus};
 use crate::broker::CredentialState;
 
 /// The WebSocket event carrying a changed [`MuxBusDeliveryStatus`].
@@ -99,7 +99,35 @@ pub fn install(event_bus: Arc<EventBus>, broker: Arc<Broker>) {
     });
 }
 
+/// Takes note of what the last read of the sign-in said about the keyring. While it is locked the lock is looked at
+/// again here, without unlocking anything, so that an unlock made anywhere is picked up.
+fn look_at_keyring() {
+    if crate::identity::linux_keyring::seen_locked() && crate::identity::linux_keyring::refuse_while_locked().is_ok() {
+        keyring_unlocked();
+        return;
+    }
+    set_keyring_locked(crate::identity::linux_keyring::seen_locked());
+}
+
+fn set_keyring_locked(locked: bool) {
+    let broker = broker_state();
+    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_keyring_locked(locked, broker.as_ref(), now_ms());
+    apply(effects);
+}
+
+/// The keyring is unlocked again: the status says so, and a subscriber that is not connected reads the sign-in now.
+pub fn keyring_unlocked() {
+    set_keyring_locked(false);
+    if status().state == MuxBusDeliveryState::Connected {
+        return;
+    }
+    if let Some(subscriber) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
+        subscriber.reload_token();
+    }
+}
+
 fn run_tick() {
+    look_at_keyring();
     let broker = broker_state();
     let now = now_ms();
     let agents = subscribed_agents();

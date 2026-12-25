@@ -3,12 +3,13 @@
 
 //! MuxBus cloud connectivity RPC handlers.
 //!
-//! Five commands:
+//! Six commands:
 //!   * `muxbus.login`        — PKCE browser flow (blocks until complete or timeout)
 //!   * `muxbus.login.cancel` — abort an in-flight `muxbus.login` (e.g. user closed the browser)
 //!   * `muxbus.status`       — current credential status
 //!   * `muxbus.disconnect`   — sign out: clear stored credentials and end them at the sign-in service
 //!   * `muxbus.cloudconfig`  — the cloud settings srv resolved, and where they came from
+//!   * `muxbus.unlock_keyring` — ask the system to unlock the keyring that holds the sign-in (Linux)
 
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub const COMMAND_MUXBUS_LOGIN_CANCEL: &str = "muxbus.login.cancel";
 pub const COMMAND_MUXBUS_LOGIN_BEGIN: &str = "muxbus.login.begin";
 pub const COMMAND_MUXBUS_STATUS: &str = "muxbus.status";
 pub const COMMAND_MUXBUS_DISCONNECT: &str = "muxbus.disconnect";
+pub const COMMAND_MUXBUS_UNLOCK_KEYRING: &str = "muxbus.unlock_keyring";
 pub const COMMAND_MUXBUS_CLOUDCONFIG: &str = "muxbus.cloudconfig";
 
 #[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
@@ -184,6 +186,18 @@ pub struct MuxBusDisconnectResp {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub not_revoked: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MuxBusUnlockKeyringReq {}
+
+/// Result of `muxbus.unlock_keyring`. The system's dialog is answered in its own time: `muxbus:status` says how it went.
+#[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MuxBusUnlockKeyringResp {
+    /// False while a dialog asked for earlier is still open: no second one is opened.
+    pub asked: bool,
 }
 
 /// Empty request for `muxbus.cloudconfig`: a struct rather than `()` so the
@@ -758,6 +772,15 @@ pub fn register_muxbus_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_MUXBUS_DISCONNECT, move |_req: MuxBusDisconnectReq, _ctx| {
         let s = s.clone();
         async move { muxbus_disconnect(&s).await }
+    });
+
+    engine.register_typed(COMMAND_MUXBUS_UNLOCK_KEYRING, move |_req: MuxBusUnlockKeyringReq, _ctx| async move {
+        let asked = crate::identity::linux_keyring::ask_unlock(|unlocked| {
+            if unlocked {
+                crate::muxbus::delivery_status::keyring_unlocked();
+            }
+        });
+        Ok::<_, String>(MuxBusUnlockKeyringResp { asked })
     });
 
     let s = state.clone();

@@ -79,6 +79,7 @@ pub fn derive(
 pub fn pause_reason(state: MuxBusDeliveryState) -> &'static str {
     match state {
         MuxBusDeliveryState::NeedsSignIn => "MuxBus needs a sign-in",
+        MuxBusDeliveryState::KeyringLocked => "the keyring on this computer is locked",
         _ => "AgentMux can't reach MuxBus",
     }
 }
@@ -95,6 +96,8 @@ pub struct Machine {
     /// not connected either. An agent's entry clears when its own pull
     /// answers, not another agent's.
     pull_errors: BTreeMap<String, String>,
+    /// The keyring that holds the sign-in was found locked.
+    keyring_locked: bool,
     status: MuxBusDeliveryStatus,
     /// When the current pause began; open until delivery is connected again.
     /// A sign-out ends one only if the agents weren't told about it.
@@ -112,6 +115,7 @@ impl Machine {
             email: None,
             link: Link::NoSignIn,
             pull_errors: BTreeMap::new(),
+            keyring_locked: false,
             status: MuxBusDeliveryStatus { since_ms: now_ms, ..Default::default() },
             paused_since_ms: None,
             pause_noted: false,
@@ -160,7 +164,14 @@ impl Machine {
         self.email = None;
         self.link = Link::NoSignIn;
         self.pull_errors.clear();
+        self.keyring_locked = false;
         self.update(None, now_ms)
+    }
+
+    /// The keyring was found locked, or unlocked again.
+    pub fn set_keyring_locked(&mut self, locked: bool, broker: Option<&CredentialState>, now_ms: i64) -> Vec<Effect> {
+        self.keyring_locked = locked;
+        self.update(broker, now_ms)
     }
 
     pub fn set_link(&mut self, link: Link, broker: Option<&CredentialState>, now_ms: i64) -> Vec<Effect> {
@@ -205,7 +216,15 @@ impl Machine {
             (Link::Connected, Some(e)) => Link::Unreachable(e.clone()),
             (link, _) => link.clone(),
         };
-        let (state, error) = derive(self.session_known, &link, broker);
+        let (mut state, mut error) = derive(self.session_known, &link, broker);
+        // A locked keyring is why delivery stopped, unless the sign-in itself was refused: unlocking brings messages
+        // back, signing in again is not asked for.
+        let refused = matches!(broker, Some(CredentialState::NeedsReauth { rejected: true, .. })) || matches!(link, Link::SignInStale(_));
+        if self.keyring_locked && state.is_paused() && !refused {
+            state = MuxBusDeliveryState::KeyringLocked;
+            error = Some("the keyring is locked".to_string());
+        }
+        let keyring_locked = self.keyring_locked && self.session_known;
         let sign_in_unreachable = matches!(
             broker,
             Some(CredentialState::Failed { offline: true, .. } | CredentialState::Refreshing { offline: true, .. })
@@ -215,7 +234,8 @@ impl Machine {
         let changed = state != prev
             || error != self.status.last_error
             || self.email != self.status.account_email
-            || sign_in_unreachable != self.status.sign_in_unreachable;
+            || sign_in_unreachable != self.status.sign_in_unreachable
+            || keyring_locked != self.status.keyring_locked;
         if state == MuxBusDeliveryState::Connected || prev == MuxBusDeliveryState::Connected {
             self.status.last_ok_ms = Some(now_ms);
         }
@@ -250,6 +270,7 @@ impl Machine {
         self.status.last_error = error;
         self.status.account_email = self.email.clone();
         self.status.sign_in_unreachable = sign_in_unreachable;
+        self.status.keyring_locked = keyring_locked;
         if changed {
             out.insert(0, Effect::Changed(self.status.clone()));
         }
@@ -290,6 +311,30 @@ mod tests {
                 Effect::Resumed { .. } => "resumed",
             })
             .collect()
+    }
+
+    #[test]
+    fn a_locked_keyring_is_its_own_state_and_an_unlock_brings_the_connection_back() {
+        let mut m = connected_machine();
+        // Still connected: the state stays, and the lock is said.
+        m.set_keyring_locked(true, None, T0 + 1);
+        assert_eq!((m.status().state, m.status().keyring_locked), (Connected, true));
+        m.set_link(Link::Unreachable("couldn't refresh the sign-in".into()), Some(&piled_up()), T0 + 2);
+        assert_eq!(m.status().state, KeyringLocked, "not reconnecting, and no new sign-in asked for");
+        let noted = m.tick(Some(&piled_up()), T0 + 2 + PAUSE_NOTICE_MS);
+        assert!(noted.contains(&Effect::PauseNote { since_ms: T0 + 2, reason: "the keyring on this computer is locked" }), "{noted:?}");
+        m.set_keyring_locked(false, None, T0 + 3 + PAUSE_NOTICE_MS);
+        assert_eq!(m.status().state, Reconnecting);
+        m.set_link(Link::Connected, None, T0 + 4 + PAUSE_NOTICE_MS);
+        assert_eq!((m.status().state, m.status().keyring_locked), (Connected, false));
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_said_even_with_the_keyring_locked() {
+        let mut m = connected_machine();
+        m.set_keyring_locked(true, None, T0 + 1);
+        m.set_link(Link::SignInStale("refused".into()), None, T0 + 2);
+        assert_eq!(m.status().state, NeedsSignIn);
     }
 
     #[test]

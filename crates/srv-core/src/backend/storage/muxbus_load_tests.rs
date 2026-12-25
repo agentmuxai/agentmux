@@ -356,7 +356,12 @@ fn a_locked_keyring_is_not_read_and_the_sign_in_is_back_once_it_is_unlocked() {
     let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
     assert!(refused.contains("unlock your keyring"), "{refused}");
     assert!(!rig.store.muxbus_is_fresh());
+    assert_eq!(fake::dialogs(), 0, "a background read opens no dialog");
 
-    fake::set_locked(false);
+    // The person asks to unlock and answers the dialog.
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(crate::identity::linux_keyring::ask_unlock(move |unlocked| tx.send(unlocked).unwrap()));
+    assert!(rx.try_recv().unwrap());
+    assert_eq!(fake::dialogs(), 1);
     assert!(same(&got(&rig.load()), &tokens("kept", "user-1")));
 }

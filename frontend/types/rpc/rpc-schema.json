@@ -7784,6 +7784,25 @@
     }
   },
   {
+    "command": "muxbus.unlock_keyring",
+    "request": "agentmux_srv::server::muxbus_handlers::MuxBusUnlockKeyringReq",
+    "requestName": "MuxBusUnlockKeyringReq",
+    "requestTs": {
+      "imports": [
+        "MuxBusUnlockKeyringReq"
+      ],
+      "name": "MuxBusUnlockKeyringReq"
+    },
+    "response": "agentmux_srv::server::muxbus_handlers::MuxBusUnlockKeyringResp",
+    "responseName": "MuxBusUnlockKeyringResp",
+    "responseTs": {
+      "imports": [
+        "MuxBusUnlockKeyringResp"
+      ],
+      "name": "MuxBusUnlockKeyringResp"
+    }
+  },
+  {
     "command": "notifications.clear",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",

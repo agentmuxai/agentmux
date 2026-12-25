@@ -3,4 +3,4 @@
 /**
  * Where cloud delivery stands.
  */
-export type MuxBusDeliveryState = "signed_out" | "connected" | "reconnecting" | "needs_sign_in";
+export type MuxBusDeliveryState = "signed_out" | "connected" | "reconnecting" | "needs_sign_in" | "keyring_locked";
