@@ -637,6 +637,29 @@ fn cpd1_report_pool_window_added_passes_saga_id_through() {
 }
 
 #[test]
+fn a_pool_respawn_reply_without_a_label_is_not_a_pool_window() {
+    let mut state = State::default();
+    let host_ctx = register_host_and_get_ctx(&mut state, 1234);
+    let mut add = |label: &str, saga_id| {
+        let command = Command::ReportPoolWindowAdded {
+            label: label.into(),
+            saga_id,
+        };
+        update(&mut state, command, &host_ctx)
+    };
+    add("window-pool-a", None);
+    let reply = add("", Some(7));
+    // The saga still gets its answer.
+    assert!(matches!(
+        reply.as_slice(),
+        [Event::PoolWindowAdded { saga_id: Some(7), .. }]
+    ));
+    // The host's count of one pool window still matches.
+    let count = Command::ReportHostPoolCount { count: 1 };
+    assert!(update(&mut state, count, &host_ctx).is_empty());
+}
+
+#[test]
 fn cpd1_report_saga_action_failed_emits_saga_action_failed_event() {
     let mut state = State::default();
     let host_ctx = register_host_and_get_ctx(&mut state, 1234);
@@ -4466,4 +4489,50 @@ fn a_quit_in_background_mode_arms_the_backstop_and_a_plain_close_does_not() {
             .any(|e| crate::teardown_backstop::arm_reason(e, state.background_service_enabled).is_some());
         assert_eq!(arms, quitting, "quitting={quitting}: {events:?}");
     }
+}
+
+/// Opens `main` and one floating pane, as the host reports them.
+fn main_and_a_floating_pane(state: &mut State) -> Ctx {
+    let host = register_host_and_get_ctx(state, 4242);
+    for (label, kind) in [("main", WindowKind::FullInstance), ("floating-1", WindowKind::FloatingPane)] {
+        let _ = update(state, Command::ReportWindowOpened { label: label.into(), kind, parent_label: None }, &host);
+    }
+    host
+}
+
+/// Closing the last main window with a floating pane open is closing the app: the pane does not keep it open, so the
+/// host's exit is not taken for a vanish. The pane was counted as a window, and the app was started again.
+#[test]
+fn a_floating_pane_does_not_keep_the_app_open() {
+    let mut state = State::default();
+    let host = main_and_a_floating_pane(&mut state);
+    let events = update(&mut state, Command::ReportWindowClosed { label: "main".into() }, &host);
+    assert!(events.iter().any(|e| matches!(e, Event::HostShouldQuit { .. })), "{events:?}");
+    assert_eq!(state.app_windows().count(), 0);
+    assert!(state.windows.contains_key("floating-1"), "still listed: a real crash brings it back");
+}
+
+/// A floating pane takes no window number: the next window's is the one it would have had without the pane.
+#[test]
+fn a_floating_pane_takes_no_instance_number() {
+    let mut state = State::default();
+    let host = main_and_a_floating_pane(&mut state);
+    assert!(!state.instance_registry.contains_key("floating-1"));
+    let _ = update(
+        &mut state,
+        Command::ReportWindowOpened { label: "window-2".into(), kind: WindowKind::FullInstance, parent_label: None },
+        &host,
+    );
+    assert_eq!(state.instance_registry.get("window-2"), Some(&2));
+}
+
+/// What the host says of its quit holds until another host registers.
+#[test]
+fn a_last_window_report_is_forgotten_with_the_host_that_made_it() {
+    let mut state = State::default();
+    let host = register_host_and_get_ctx(&mut state, 4242);
+    let _ = update(&mut state, Command::ReportLastWindowClosed, &host);
+    assert!(state.host_closed_last_window);
+    let _ = register_host_and_get_ctx(&mut state, 4243);
+    assert!(!state.host_closed_last_window);
 }

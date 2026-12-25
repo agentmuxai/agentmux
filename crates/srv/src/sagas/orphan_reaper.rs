@@ -501,7 +501,7 @@ mod tests {
         let placed = seed_block(&state, &tab, "agent").await;
         let opening = seed_block(&state, &tab, "agent").await;
         place(&state, &tab, &[&placed]).await;
-        crate::server::service::layout_helpers::queue_target_layout_insert(&state, &tab, &opening)
+        crate::server::service::layout_helpers::queue_target_layout_insert(&state, &tab, &opening, true)
             .await
             .unwrap();
 

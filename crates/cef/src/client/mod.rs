@@ -61,7 +61,7 @@ mod stopped_page;
 mod pane_frontend_guard;
 mod ipc_credentials;
 pub(crate) mod downloads;
-mod save_answer;
+pub(crate) mod save_answer;
 pub(crate) mod agent_notice;
 pub(crate) mod agent_downloads;
 pub(crate) mod download_place;
@@ -81,6 +81,7 @@ pub(crate) mod helpers;
 pub(crate) mod srv_failure;
 mod lifecycle;
 mod popup_created;
+pub(crate) mod popup_size;
 mod popup_system_browser;
 pub(crate) mod popup_route;
 // The one raw-TCP `/agentmux/service` transport `helpers.rs`'s backend_*

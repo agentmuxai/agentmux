@@ -39,6 +39,7 @@ vi.mock("@/app/store/global", () => ({ settingsAtom: () => (settingsVersion(), {
 
 import { makeTestHostApi } from "@/app/host/test-host";
 import { NotificationsSection } from "./notifications-section";
+import { setPlatform } from "@/util/platformutil";
 
 /** The desktop host: has a tray and login entries. */
 function useHost(caps: Partial<HostCaps> = { tray: true, autostart: true }) {
@@ -52,7 +53,10 @@ function toggleFor(label: string): HTMLElement {
 }
 
 describe("Notifications & Tray — tray icon and run in background", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
     beforeEach(() => {
+        setPlatform("linux");
         setConfig.mockReset();
         getAutostartStatus.mockReset();
         useHost();
@@ -198,8 +202,69 @@ describe("Notifications & Tray — desktop notifications", () => {
     });
 });
 
-describe("Notifications & Tray — a host without a tray or login entries", () => {
+describe("Notifications & Tray — quiet hours", () => {
     beforeEach(() => {
+        setConfig.mockReset();
+        getAutostartStatus.mockReset().mockResolvedValue({ available: true, enabled: false });
+        useHost();
+        settings = {};
+    });
+    afterEach(() => cleanup());
+
+    const quietInput = () =>
+        document.getElementById("setting-notifications.quiet_hours")?.querySelector("input") as HTMLInputElement | null;
+
+    it("rejects text srv would ignore, shows the example inline, and does not save it", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput();
+        expect(input).not.toBeNull();
+        input!.value = "10pm-7am";
+        fireEvent.blur(input!);
+        expect(setConfig).not.toHaveBeenCalled();
+        expect(screen.getByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(input!.getAttribute("aria-invalid")).toBe("true");
+    });
+
+    it("shows the stored-value error from the start when the saved text is not a valid window", () => {
+        settings = { "notify:quiethours": "10pm-7am" };
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        expect(screen.getByText("These hours don't work. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(setConfig).not.toHaveBeenCalled();
+
+        fireEvent.blur(input);
+        expect(screen.getByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(setConfig).not.toHaveBeenCalled();
+    });
+
+    it("saves a valid 24-hour window as typed and clears an earlier error", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "10pm-7am";
+        fireEvent.blur(input);
+        input.value = "22:00-08:00";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": "22:00-08:00" });
+        expect(screen.queryByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeNull();
+        expect(input.getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it("still clears quiet hours when the field is left empty", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "   ";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": null });
+        expect(screen.queryByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeNull();
+    });
+});
+
+describe("Notifications & Tray — a host without a tray or login entries", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
+    beforeEach(() => {
+        setPlatform("linux");
         getAutostartStatus.mockReset().mockResolvedValue({ available: false, enabled: false });
         settings = {};
     });
@@ -275,6 +340,8 @@ describe("Notifications in AgentMux Web", () => {
     });
 
     it("has no taskbar badge row: a tab has no taskbar button", () => {
+        // On Windows, where the app has the row: the browser is what leaves it out.
+        setPlatform("win32");
         useBrowser("granted");
         render(() => <NotificationsSection />);
         expect(labels()).toContain("Desktop notifications");

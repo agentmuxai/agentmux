@@ -11,17 +11,23 @@
 //!
 //! - it is older than the version this srv runs (a newer one is another build's, or a rollback
 //!   already taken: not ours to judge);
-//! - it is not one of the newest `keep_previous` older versions (the way back, one by default);
+//! - it is not one of the newest `keep_previous` older versions (the way back, one by default), and not the version
+//!   the running one copied its data from (after a rollback that is not the newest);
 //! - no running process names it: not in its command line, its working folder, its program path or
 //!   its environment (every agent's shell carries `AGENTMUX_DATA_DIR`), and the pid its `srv.lock`
 //!   records is not a live AgentMux process;
+//! - its databases, if it has any, are shown to be in the running version: copied forward to it, and not written since
+//!   ([`carried_chain`]);
+//! - its data holds no copy that was undone (`data/db.undone`, `db.undone.2`, ...): that is work no other version has, so
+//!   such a folder is never removed, and neither is one whose data folder cannot be read;
 //! - nothing in it was written for `idle` (a day by default);
 //! - the machine's processes could be read at all. A scan that fails keeps everything: a guard that
 //!   cannot see must not approve.
 //!
 //! Before a version folder goes, its `data/attachments` (the images and files old conversations
 //! show) are copied into the running version's attachments store, so no old image vanishes; a
-//! copy that cannot finish keeps the folder.
+//! copy that cannot finish keeps the folder. So is a folder that holds something an update could not copy into the
+//! running version yet (`data/carry-missed.json`).
 //!
 //! A removal renames the folder first, which Windows refuses while any file in it is open, and only
 //! then deletes it, so a crash leaves a `*.removing-<pid>` folder the next pass finishes. Portable
@@ -32,7 +38,8 @@
 //! [`run`] with `dry_run` only reads. `old_versions_service` calls it daily and the
 //! `/agentmux/old-versions` route lets an agent look at the plan, or carry out what it shows.
 
-use std::collections::HashMap;
+use crate::backend::agent_folders;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -143,7 +150,7 @@ pub enum Keep {
     Running,
     /// Newer than the running version.
     NotOlder,
-    /// One of the newest older versions, kept as the way back.
+    /// A way back: one of the newest older versions, or the one the running version copied its data from.
     Rollback,
     /// A running process names it.
     InUse,
@@ -151,6 +158,12 @@ pub enum Keep {
     ScanFailed,
     /// Written to within the idle time.
     RecentlyActive,
+    /// It has databases, or something an update could not copy, that are not shown to be in the running version.
+    NotCarried,
+    /// Its data holds a copy that was undone, or its data folder cannot be read to tell.
+    HoldsUndoneWork,
+    /// An agent's working folder is in it, or whether one is cannot be read.
+    HoldsAgentFolder,
     /// A folder that is not an AgentMux version or not one the updater unpacked for this channel,
     /// or a symlink.
     NotOurs,
@@ -192,6 +205,8 @@ pub struct ProcView {
 pub struct InUse {
     /// `None` when the processes could not be read.
     pub procs: Option<Vec<ProcView>>,
+    /// The folders the agents work in; `None` when they could not be read.
+    pub agent_folders: Option<Vec<PathBuf>>,
 }
 
 fn normal(s: &str) -> String {
@@ -201,8 +216,8 @@ fn normal(s: &str) -> String {
 }
 
 impl InUse {
-    /// Everything about the processes this machine runs.
-    pub fn scan() -> Self {
+    /// Everything about the processes this machine runs, with the agents' folders as the caller read them.
+    pub fn scan(agent_folders: Option<Vec<PathBuf>>) -> Self {
         let mut sys = sysinfo::System::new();
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
@@ -226,7 +241,7 @@ impl InUse {
             })
             .collect();
         // Even a nearly idle machine runs dozens: an empty list means the scan did not work.
-        Self { procs: (!procs.is_empty()).then_some(procs) }
+        Self { procs: (!procs.is_empty()).then_some(procs), agent_folders }
     }
 
     /// Whether any process names `dir` or something inside it. A name that continues the last
@@ -283,7 +298,7 @@ fn stem_is_ours(kind: Kind, stem: &str) -> bool {
 }
 
 /// Total size of the files under `dir`, never following a symlink.
-fn dir_size(dir: &Path) -> u64 {
+pub(crate) fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -332,6 +347,9 @@ fn recorded_srv_pid(dir: &Path) -> Option<u32> {
 fn in_use_reason(dir: &Path, policy: &Policy, now: SystemTime, in_use: &InUse) -> Option<Keep> {
     if in_use.procs.is_none() {
         return Some(Keep::ScanFailed);
+    }
+    if agent_folders::holds_agent_folder(dir, in_use.agent_folders.as_deref()) {
+        return Some(Keep::HoldsAgentFolder);
     }
     if in_use.mentions(dir) || recorded_srv_pid(dir).is_some_and(|p| in_use.agentmux_alive(p)) {
         return Some(Keep::InUse);
@@ -394,25 +412,123 @@ fn scan_dir(parent: &Path, kind: Kind, layout: &Layout, kept: &mut Vec<(PathBuf,
     out
 }
 
-fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, running: (u64, u64, u64), policy: &Policy, now: SystemTime, in_use: &InUse) {
+type Version = (u64, u64, u64);
+
+/// The newest write to the databases in `db_dir`: its `.db` files, and `-wal` files that hold anything (a read-only open can
+/// leave an empty one). `Ok(None)` when it has none; an error when that cannot be told.
+fn databases_written(db_dir: &Path) -> std::io::Result<Option<SystemTime>> {
+    let entries = match std::fs::read_dir(db_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let wal = name.ends_with(".db-wal");
+        if !wal && !name.ends_with(".db") {
+            continue;
+        }
+        // Asked of the file, not the folder listing, which Windows can leave behind for a file still open.
+        let meta = std::fs::metadata(&path)?;
+        if wal && meta.len() == 0 {
+            continue;
+        }
+        newest = newest.max(Some(meta.modified()?));
+    }
+    Ok(newest)
+}
+
+/// Whether the databases in `source` still hold only what the copy in `copy` took: none was written after the copy was
+/// recorded. No when either time cannot be read.
+fn unwritten_since_copied(source: &Path, copy: &Path) -> bool {
+    let record = copy.join(crate::migrations::carry_forward::CARRIED_FROM_FILE);
+    let Ok(copied) = std::fs::metadata(record).and_then(|m| m.modified()) else { return false };
+    databases_written(source).is_ok_and(|written| written.is_none_or(|at| at <= copied))
+}
+
+/// The versions whose data the running one holds: the `carried-from` records followed back from it, without those written
+/// to after they were copied. `None` when the running version has no record of where its data came from. The chain ends
+/// where the data began, or at a folder that is gone or has no record; what is older than that and not in the chain is not
+/// shown to be in the running version.
+pub fn carried_chain(layout: &Layout) -> Option<HashSet<Version>> {
+    use crate::migrations::carry_forward::carried_from;
+    let db_of = |name: &str| layout.versions_root.join(name).join("data").join("db");
+    let mut at = parse_version(&layout.running)?;
+    let mut newer = layout.running.clone();
+    let mut older = carried_from(&db_of(&newer))?;
+    let mut chain = HashSet::new();
+    // Each link goes to a strictly older version, so the walk ends.
+    while let Some(key) = parse_version(&older).filter(|v| *v < at) {
+        if unwritten_since_copied(&db_of(&older), &db_of(&newer)) {
+            chain.insert(key);
+        }
+        at = key;
+        let Some(next) = carried_from(&db_of(&older)) else { break };
+        newer = std::mem::replace(&mut older, next);
+    }
+    Some(chain)
+}
+
+/// Whether no data would be lost with the version folder `dir`: it has no databases, they are in the running version, or
+/// they are a copy it never ran on (`unused`) of ones that are.
+fn data_is_carried(dir: &Path, key: Version, unused: bool, chain: &HashSet<Version>) -> bool {
+    let db = dir.join("data").join("db");
+    let copied_from_carried = || {
+        let Some(from) = crate::migrations::carry_forward::carried_from(&db) else { return false };
+        let source = dir.with_file_name(&from).join("data").join("db");
+        parse_version(&from).is_some_and(|key| chain.contains(&key)) && unwritten_since_copied(&source, &db)
+    };
+    matches!(databases_written(&db), Ok(None)) || chain.contains(&key) || (unused && copied_from_carried())
+}
+
+/// The running version, and what its data says about where it came from.
+#[derive(Debug, Clone)]
+struct Origin {
+    running: (u64, u64, u64),
+    /// The version its data was copied from: after a rollback, not the newest older one.
+    came_from: Option<Version>,
+    /// Everything its data is shown to have come through ([`carried_chain`]).
+    chain: HashSet<Version>,
+}
+
+impl Origin {
+    fn of(layout: &Layout, running: (u64, u64, u64)) -> Self {
+        let db = layout.versions_root.join(&layout.running).join("data").join("db");
+        let came_from = crate::migrations::carry_forward::carried_from(&db).and_then(|from| parse_version(&from));
+        Self { running, came_from, chain: carried_chain(layout).unwrap_or_default() }
+    }
+}
+
+/// Whether the version folder `dir` holds work from an undone update, or cannot be read to show that it does not.
+fn may_hold_undone_work(dir: &Path) -> bool {
+    crate::migrations::carry_forward::holds_undone_work(&dir.join("data")).unwrap_or(true)
+}
+
+fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: &Origin, policy: &Policy, now: SystemTime, in_use: &InUse) {
     entries.sort_by(|a, b| b.key.cmp(&a.key));
     let mut older = 0;
     for e in entries {
-        let keep = if e.key == running {
+        let keep = if e.key == origin.running {
             Some(Keep::Running)
-        } else if e.key > running {
+        } else if e.key > origin.running {
             Some(Keep::NotOlder)
         } else {
             // A copy left by an update that failed is not a way back: it is kept while one is still being looked
             // for, and does not count as it.
             let unused = kind == Kind::VersionData
                 && crate::migrations::carry_forward::never_ran(&e.dir.join("data").join("db"), e.key);
-            let wanted = older < policy.keep_previous;
+            let wanted = older < policy.keep_previous || origin.came_from == Some(e.key);
             if !unused {
                 older += 1;
             }
             if wanted {
                 Some(Keep::Rollback)
+            } else if kind == Kind::VersionData && may_hold_undone_work(&e.dir) {
+                Some(Keep::HoldsUndoneWork)
+            } else if kind == Kind::VersionData && !data_is_carried(&e.dir, e.key, unused, &origin.chain) {
+                Some(Keep::NotCarried)
             } else {
                 in_use_reason(&e.dir, policy, now, in_use)
             }
@@ -431,21 +547,36 @@ pub fn plan(layout: &Layout, policy: &Policy, now: SystemTime, in_use: &InUse) -
         // A running version that is not a plain release (a local build): no basis to judge by.
         return plan;
     };
+    let origin = Origin::of(layout, running);
     let mut leftovers = Vec::new();
     let entries = scan_dir(&layout.versions_root, Kind::VersionData, layout, &mut plan.kept, &mut leftovers);
-    judge(&mut plan, Kind::VersionData, entries, running, policy, now, in_use);
+    judge(&mut plan, Kind::VersionData, entries, &origin, policy, now, in_use);
     let mut portables = Vec::new();
     for parent in &layout.portable_parents {
         portables.extend(scan_dir(parent, Kind::Portable, layout, &mut plan.kept, &mut leftovers));
     }
-    judge(&mut plan, Kind::Portable, portables, running, policy, now, in_use);
+    judge(&mut plan, Kind::Portable, portables, &origin, policy, now, in_use);
     for (dir, kind) in leftovers {
-        match in_use_reason(&dir, policy, now, in_use) {
+        let undone = (kind == Kind::VersionData && may_hold_undone_work(&dir)).then_some(Keep::HoldsUndoneWork);
+        match undone.or_else(|| in_use_reason(&dir, policy, now, in_use)) {
             Some(k) => plan.kept.push((dir, k)),
             None => plan.removable.push(Candidate { bytes: dir_size(&dir), version: String::new(), dir, kind }),
         }
     }
+    keep_what_has_not_arrived(&mut plan, layout);
     plan
+}
+
+/// A version folder that holds something the running version could not copy yet is not cleared away, and while the
+/// record of that cannot be read, none is.
+fn keep_what_has_not_arrived(plan: &mut Plan, layout: &Layout) {
+    let missed = crate::migrations::carry_missed::missed_from(&layout.versions_root.join(&layout.running).join("data"));
+    let holds = |c: &Candidate| {
+        c.kind == Kind::VersionData && missed.as_ref().is_none_or(|names| c.dir.file_name().is_some_and(|n| names.iter().any(|m| n == m.as_str())))
+    };
+    let (kept, removable): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.removable).into_iter().partition(holds);
+    plan.removable = removable;
+    plan.kept.extend(kept.into_iter().map(|c| (c.dir, Keep::NotCarried)));
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -697,14 +828,22 @@ pub struct Run {
 
 /// Plans, and unless `dry_run`, removes. `only` limits a removal to folders an earlier dry run
 /// listed: what became removable since is left alone, so a removal is what the caller was shown.
-pub fn run(layout: &Layout, policy: &Policy, dry_run: bool, only: Option<&[String]>, now: SystemTime) -> Run {
-    let in_use = InUse::scan();
+pub fn run(
+    layout: &Layout,
+    policy: &Policy,
+    dry_run: bool,
+    only: Option<&[String]>,
+    now: SystemTime,
+    agent_folders: &dyn Fn() -> Option<Vec<PathBuf>>,
+) -> Run {
+    let scan = || InUse::scan(agent_folders());
+    let in_use = scan();
     let scan_ok = in_use.procs.is_some();
     let mut plan = plan(layout, policy, now, &in_use);
     if let Some(only) = only {
         plan.removable.retain(|c| only.iter().any(|d| Path::new(d) == c.dir));
     }
-    let report = (!dry_run).then(|| remove(&plan, layout, policy, now, &InUse::scan));
+    let report = (!dry_run).then(|| remove(&plan, layout, policy, now, &scan));
     Run { plan, report, scan_ok }
 }
 
