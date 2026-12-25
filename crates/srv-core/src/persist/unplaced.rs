@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use crate::backend::obj::Block;
+use crate::backend::obj::{Block, LayoutState, Tab};
 use crate::backend::storage::store::Store;
 use crate::state::State;
 
@@ -14,7 +14,7 @@ use crate::state::State;
 /// shell), or is listed by another tab too (which tab it belongs to isn't known). None at all when the tab's layout
 /// row could not be read: it is then not to be written over.
 pub(super) fn may_place(state: &State, mstore: &Store, blocks: &[Block], tab_id: &str) -> HashSet<String> {
-    let Some(queued) = crate::persist_subscriber::queued_layout_blocks(mstore, tab_id) else { return HashSet::new() };
+    let Some(queued) = queued_blocks(mstore, tab_id) else { return HashSet::new() };
     let Some(tab) = state.tabs.get(tab_id) else { return HashSet::new() };
     tab.block_ids
         .iter()
@@ -27,6 +27,15 @@ pub(super) fn may_place(state: &State, mstore: &Store, blocks: &[Block], tab_id:
         .collect()
 }
 
+/// The blocks a queued layout action of `tab_id` names that is recent enough to still be applied: a change to them is
+/// on its way to a window. `None` when the tab's layout row could not be read.
+fn queued_blocks(mstore: &Store, tab_id: &str) -> Option<HashSet<String>> {
+    let tab = mstore.get::<Tab>(tab_id).ok()??;
+    let layout = mstore.get::<LayoutState>(&tab.layoutstate).ok()??;
+    let queue = crate::persist_subscriber::layout_queue::without_stale(layout.pendingbackendactions);
+    Some(queue.unwrap_or_default().into_iter().map(|action| action.blockid).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -36,7 +45,7 @@ mod tests {
 
     use super::*;
     use crate::backend::layout::find_leaf_containing_block;
-    use crate::backend::obj::{LayoutActionData, LayoutState, Tab, Workspace};
+    use crate::backend::obj::{LayoutActionData, Workspace};
     use crate::persist::bootstrap_state_from_mstore;
 
     #[tokio::test]
