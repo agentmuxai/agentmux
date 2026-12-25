@@ -48,6 +48,7 @@ import { latestCompaction } from "./components/compaction-hover";
 import { countImages } from "./components/runtime-dropup-routes";
 import { AgentTopBand } from "./top-band/AgentTopBand";
 import { BeingViewedStrip } from "./BeingViewedStrip";
+import { ForemanStripFor } from "./components/ForemanStrip";
 import { RemotePaneBanner, type RemoteConnectionState } from "./RemotePaneBanner";
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
@@ -138,6 +139,10 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
                 {/* Who on another computer or a phone is watching or driving this agent: a row of its own, above
                     the band, which nothing can hide (BeingViewedStrip.tsx). */}
                 <BeingViewedStrip blockId={model.blockId} isContainer={found.meta.isContainer} />
+                {/* The foreman's pane lists what needs you on this computer (components/ForemanStrip.tsx). */}
+                <Show when={!feed.remote}>
+                    <ForemanStripFor blockId={model.blockId} block={found.block} />
+                </Show>
                 {/* The top band: what the pane puts across its top (the find bar). Above the row, so the Messages
                     panel, which lies over the conversation, never covers it. */}
                 <AgentTopBand blockId={model.blockId} />

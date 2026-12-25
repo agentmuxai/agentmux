@@ -1,0 +1,112 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// What needs the person, across the top of the foreman's pane (ForemanStrip.tsx): a row of its own under the pane's
+// header. It takes less than half the pane, and its list scrolls inside that.
+.agent-view {
+    .agent-foreman-strip {
+        // In `.agent-view`, like the rows above it: the chrome's zoom applies as it is.
+        zoom: var(--zoomfactor);
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        max-height: 45%;
+        min-height: 0;
+        // Its own width decides the layout, not the window's, so a narrow pane and a high zoom read the same.
+        container-type: inline-size;
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--text-sm);
+        background: var(--main-bg-color);
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .agent-foreman-strip-none {
+        margin: 0;
+        color: var(--secondary-text-color);
+    }
+
+    .agent-foreman-strip-head,
+    .agent-foreman-strip-board {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-1) var(--space-2);
+    }
+
+    .agent-foreman-strip-title {
+        margin: 0;
+        font-size: inherit;
+        font-weight: 600;
+    }
+
+    .agent-foreman-strip-body {
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .agent-foreman-strip-rows {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .agent-foreman-strip-row {
+        display: grid;
+        grid-template-columns: minmax(8ch, 14ch) minmax(0, 1fr) auto auto;
+        grid-template-areas: "name what age go";
+        align-items: center;
+        column-gap: var(--space-2);
+        padding: var(--space-0-5) 0;
+    }
+
+    .agent-foreman-strip-name {
+        grid-area: name;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .agent-foreman-strip-what {
+        grid-area: what;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .agent-foreman-strip-age {
+        grid-area: age;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+    }
+
+    .agent-foreman-strip-go,
+    .agent-foreman-strip-elsewhere {
+        grid-area: go;
+        justify-self: end;
+    }
+
+    .agent-foreman-strip-elsewhere {
+        color: var(--secondary-text-color);
+    }
+
+    .agent-foreman-strip-board {
+        margin-top: var(--space-0-5);
+        padding-top: var(--space-1);
+        border-top: 1px solid var(--border-color);
+    }
+
+    // Narrow: the name, what it wants under it, and the button beside both.
+    @container (max-width: 460px) {
+        .agent-foreman-strip-row {
+            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-areas:
+                "name go"
+                "what go";
+        }
+
+        .agent-foreman-strip-age {
+            display: none;
+        }
+    }
+}
