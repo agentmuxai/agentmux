@@ -272,6 +272,7 @@ describe("useNextPromptSuggestion — no call when there's nothing to suggest", 
         expect(hub.nextPromptSuggestion.mock.calls[0][1]).toMatchObject({
             block_id: BLOCK_ID,
             activity: ["[user] fix it", "[assistant] Fixed."],
+            answer: "Fixed.",
         });
         dispose();
     });
@@ -286,6 +287,8 @@ describe("useNextPromptSuggestion — no call when there's nothing to suggest", 
         await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
         const sent = hub.nextPromptSuggestion.mock.calls[0][1];
         expect(sent.requests).toEqual(["fix it"]);
+        // The reply came after another agent's message, so it may answer that: none is sent, and srv makes no call.
+        expect(sent.answer).toBeUndefined();
         expect(sent.previous).toBeUndefined();
         dispose();
     });

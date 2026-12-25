@@ -554,11 +554,9 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());
     };
-    // The turn ended waiting for the user (a question, a tool that asks
-    // them) or before the assistant answered: there is no next
-    // instruction to predict, so no call. Asked to judge this itself,
-    // the model wrote prose about declining, and it reached the composer.
-    if activity.ending != ambient::digest::TurnEnding::Statement {
+    // A tool is asking the person in a dialog, or the assistant has not answered yet: there is nothing to
+    // type next, so no call. A question in the reply's own text is one to suggest an answer to.
+    if matches!(activity.ending, ambient::digest::TurnEnding::AskedUser | ambient::digest::TurnEnding::UserLast) {
         slot.abandon(ambient::outcome::Outcome::Gated);
         return Ok(empty_suggestion_result());
     }
@@ -575,6 +573,8 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         Some(messages) => ambient::suggestion::Requests::from_texts(messages),
         None => ambient::suggestion::Requests::from_digest(&activity.text),
     };
+    // A suggestion follows from the answer to the person's last request; without one there is none to make.
+    let requests = requests.and_then(|requests| requests.answered(cmd.answer.as_deref().unwrap_or_default()));
     let Some(requests) = requests else {
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());

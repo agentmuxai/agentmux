@@ -104,6 +104,10 @@ pub struct CommandNextPromptSuggestionData {
     /// without it the server derives the person's requests from `activity`, or the output file.
     #[ts(optional)]
     pub requests: Option<Vec<String>>,
+    /// The agent's answer to the last of those requests, clipped: its own text only, never tool output
+    /// or another sender's message. Without it no suggestion is made.
+    #[ts(optional)]
+    pub answer: Option<String>,
     /// How the suggestion before this one ended, counted beside the call outcomes: `tab` (taken
     /// with Tab or Right Arrow) or `dismissed` (a new request was sent without it).
     #[ts(optional)]

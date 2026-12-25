@@ -28,6 +28,11 @@ activity?: Array<string>,
  */
 requests?: Array<string>, 
 /**
+ * The agent's answer to the last of those requests, clipped: its own text only, never tool output
+ * or another sender's message. Without it no suggestion is made.
+ */
+answer?: string, 
+/**
  * How the suggestion before this one ended, counted beside the call outcomes: `tab` (taken
  * with Tab or Right Arrow) or `dismissed` (a new request was sent without it).
  */

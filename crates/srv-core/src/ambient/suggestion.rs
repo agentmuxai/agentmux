@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the composer's next-prompt ghost text is built from: the person's own requests, and nothing else.
+//! What the composer's next-prompt ghost text is built from: the person's own requests and the agent's answer
+//! to the last of them.
 //!
 //! The suggestion used to be predicted from the pane's whole recent conversation. In it, a jekt from another
 //! agent, a schedule or CLI note and the assistant's own messages all read as "what is being worked on", so
@@ -13,8 +14,10 @@
 //!   moves on when the person moves to a new request);
 //! - up to [`EARLIER_KEPT`] earlier requests, one clipped line each, as background.
 //!
-//! Never the assistant's messages, tool results, jekts, broadcasts from other senders or system notes. When
-//! the person has no request in the pane, there is nothing to build on and nothing is shown: an empty
+//! - the agent's answer to the last request, clipped, so the suggestion follows from what was answered.
+//!
+//! Never tool results, jekts, broadcasts from other senders or system notes, nor what the agent said to any of
+//! those. When the person has no request in the pane, or the agent no answer to it, there is nothing to build on and nothing is shown: an empty
 //! composer is better than a wrong suggestion.
 
 use super::prompt::clip_material;
@@ -39,6 +42,9 @@ pub const EARLIER_KEPT: usize = 3;
 /// The last request is shown whole up to this many characters; a longer one keeps its start and its end.
 const LAST_HEAD_CHARS: usize = 400;
 const LAST_TAIL_CHARS: usize = 200;
+/// The answer is shown whole up to this; a longer one keeps its start and, mostly, its end.
+const ANSWER_HEAD_CHARS: usize = 400;
+const ANSWER_TAIL_CHARS: usize = 1_600;
 /// An earlier request is shown as one line of at most this many characters.
 const EARLIER_LINE_CHARS: usize = 110;
 
@@ -99,6 +105,8 @@ pub struct Requests {
     pub last: String,
     /// Up to [`EARLIER_KEPT`] requests before it, oldest first, one clipped line each.
     pub earlier: Vec<String>,
+    /// The agent's answer to the last request ([`Requests::answered`]); empty until then.
+    pub answer: String,
     /// Every word the person wrote in these requests, whole, for [`is_grounded`].
     all: String,
 }
@@ -114,7 +122,20 @@ impl Requests {
         let mut all = mine.join("\n");
         all.push('\n');
         all.push_str(&last);
-        Some(Requests { last: clip_material(&last, LAST_HEAD_CHARS, LAST_TAIL_CHARS), earlier, all })
+        Some(Requests { last: clip_material(&last, LAST_HEAD_CHARS, LAST_TAIL_CHARS), earlier, answer: String::new(), all })
+    }
+
+    /// With the agent's answer to the last request: what a suggestion follows from. `None` when there is none,
+    /// as there is then nothing to say what comes next.
+    pub fn answered(mut self, answer: &str) -> Option<Requests> {
+        let answer = answer.trim();
+        if answer.is_empty() {
+            return None;
+        }
+        self.all.push('\n');
+        self.all.push_str(answer);
+        self.answer = clip_material(answer, ANSWER_HEAD_CHARS, ANSWER_TAIL_CHARS);
+        Some(self)
     }
 
     /// From a digest (`[user] …`, `[assistant] …`, `[tool] …`, `[error] …` entries, a message's own lines

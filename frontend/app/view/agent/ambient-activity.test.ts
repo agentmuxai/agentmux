@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { personRequests, recentActivityEntries } from "./ambient-activity";
+import { answerToLastRequest, personRequests, recentActivityEntries } from "./ambient-activity";
 import type { DocumentNode } from "../../agent-model/types";
 
 const user = (message: string, isStartup = false) =>
@@ -102,5 +102,45 @@ describe("personRequests", () => {
 
     it("is empty when the person has said nothing in the pane", () => {
         expect(personRequests([jekt("from an agent", "incoming"), said("Hello.")])).toEqual([]);
+    });
+});
+
+describe("answerToLastRequest", () => {
+    const cliNote = { type: "system_note", id: "n-cli", source: "cli", text: "task done" } as unknown as DocumentNode;
+    const scheduled = { type: "system_note", id: "n-s", source: "schedule", origin: { kind: "schedule" }, text: "check mail" } as unknown as DocumentNode;
+
+    it("is what the agent said to the person's last request", () => {
+        const nodes = [user("are the hosts upgraded?"), said("Yes, all seven are upgraded.")];
+        expect(answerToLastRequest(nodes)).toBe("Yes, all seven are upgraded.");
+    });
+
+    it("is the last text of the reply, without the narration before its tools or any thinking", () => {
+        const nodes = [user("fix it"), said("Let me look."), tool("Read"), said("hmm", true), said("Fixed. Ship it?"), tool("status")];
+        expect(answerToLastRequest(nodes)).toBe("Fixed. Ship it?");
+    });
+
+    it("keeps the person's answer when the CLI's own note follows", () => {
+        expect(answerToLastRequest([user("run it"), said("Started."), cliNote, said("It passed.")])).toBe("Started.\n\nIt passed.");
+    });
+
+    it("is nothing once another sender's message came after the request", () => {
+        const nodes = [user("are the hosts upgraded?"), said("Yes."), jekt("review PR 12", "incoming"), said("Reviewed it.")];
+        expect(answerToLastRequest(nodes)).toBeUndefined();
+        expect(answerToLastRequest([user("a"), said("b"), scheduled])).toBeUndefined();
+    });
+
+    it("is nothing without a request, a reply, or after an error", () => {
+        expect(answerToLastRequest([said("Hello.")])).toBeUndefined();
+        expect(answerToLastRequest([user("go")])).toBeUndefined();
+        const failed = { type: "agent_error", id: "e", message: "overloaded" } as unknown as DocumentNode;
+        expect(answerToLastRequest([user("go"), said("Working."), failed])).toBeUndefined();
+    });
+
+    it("keeps both ends of a long answer, more of its end", () => {
+        const long = `START ${"x".repeat(5000)} Shall I replace the drive?`;
+        const answer = answerToLastRequest([user("status?"), said(long)])!;
+        expect(answer.length).toBeLessThanOrEqual(2001);
+        expect(answer.startsWith("START ")).toBe(true);
+        expect(answer.endsWith("Shall I replace the drive?")).toBe(true);
     });
 });

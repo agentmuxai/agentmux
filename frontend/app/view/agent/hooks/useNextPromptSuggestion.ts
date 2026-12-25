@@ -55,11 +55,12 @@
  * hook... one ControllerStatus subscription per pane") for a benefit that
  * doesn't exist today — reagentx P2 on #2515 (second re-review).
  *
- * What it is built from: the person's own requests only (`personRequests`: their last message and a
- * few earlier ones) and the pane's running goal line, which srv reads from the block. Never the
- * assistant's words, a jekt or a note: built from those it offered things nobody had asked about.
- * `activity` still goes with the request, for the one check that needs the whole conversation
- * (did the turn end on a question). `previous` reports how the last suggestion ended
+ * What it is built from: the person's own requests (`personRequests`: their last message and a few
+ * earlier ones), the agent's answer to the last one (`answerToLastRequest`), so a suggestion follows
+ * from what was answered, and the pane's running goal line, which srv reads from the block. Never a
+ * jekt, a note or tool output: built from those it offered things nobody had asked about. With no
+ * answer of the request's own, srv makes no call. `activity` still goes with the request, for the one
+ * check that needs the whole conversation (is a question of the agent's open in a dialog). `previous` reports how the last suggestion ended
  * (`next-prompt-feedback.ts`), for the counts beside the call outcomes.
  *
  * Unlike the read-only activity summary (which persists across turns), a
@@ -108,7 +109,7 @@ import { ObjectService } from "@/app/store/services";
 import { fireAndForget } from "@/util/util";
 import { AMBIENT_PULL_TIMEOUT_MS } from "./ambient-rpc";
 import { hasPendingStreamFlushForBlock } from "../stream-scheduler";
-import { personRequests, recentActivityEntries } from "../ambient-activity";
+import { answerToLastRequest, personRequests, recentActivityEntries } from "../ambient-activity";
 import { noteSuggestionEnded, noteSuggestionShown, takeUnreportedEnding } from "./next-prompt-feedback";
 import { CATCH_UP_TURN_PLACEHOLDER_CONTENT } from "../memory-reinjection-controller";
 import type { DocumentNode } from "../../../agent-model/types";
@@ -254,6 +255,7 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
                 // suggestion is built from is only what the person typed (`requests`).
                 activity: opts.document && recentActivityEntries(opts.document()),
                 requests: opts.document && personRequests(opts.document()),
+                answer: opts.document && answerToLastRequest(opts.document()),
                 previous: takeUnreportedEnding(blockId),
             },
             { timeout: AMBIENT_PULL_TIMEOUT_MS },

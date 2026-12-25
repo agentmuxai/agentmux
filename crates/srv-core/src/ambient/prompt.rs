@@ -127,16 +127,20 @@ pub fn build_session_title_prompt(
 /// from those, the suggestion offered things the person had never asked about.
 pub fn build_next_prompt_prompt(goal: Option<&str>, requests: &Requests) -> String {
     let instruction = [
-        "Predict the ONE short instruction the person will most likely type next, using only the requests below. They are the person's own words; the assistant's replies are not shown.",
-        "The current request is what is being worked on now. The goal line and the earlier requests are background only. Suggest a natural follow-up to the current request: its next step, a check of it, or a refinement. Never suggest anything about a topic the requests do not mention.",
-        "Write it the way someone types a task into a prompt box: a direct imperative that begins with the action itself (\"Debug the blank preview bug\", not \"Yeah, let's debug the blank preview bug\"). Under 20 words.",
-        "Reply SKIP if the current request doesn't show what the work is (a greeting, a nudge such as \"continue\", a question about status), or if you are not sure.",
+        "Predict the ONE short message the person will most likely type next. You are given their current request and the assistant's reply to it.",
+        "Suggest what follows from that reply: something it left open, offered to do, or asked the person to decide. Never ask for anything the reply says is already done, checked or answered.",
+        "The goal line and the earlier requests are background only. Never suggest anything about a topic that neither the requests nor the reply mention.",
+        "Write it the way the person types into a prompt box: a direct instruction or decision that begins with the action itself (\"Debug the blank preview bug\", not \"Yeah, let's debug the blank preview bug\"), never a question. Under 12 words.",
+        "Reply SKIP if the reply leaves no clear next step, or if you are not sure the person would type it.",
         "Never suggest deleting data, force-pushing, or touching credentials.",
         PLAIN_TEXT_RULES,
         FORMAT_RULES,
     ]
     .join(" ");
     let mut material = format!("<current_request>\n{}\n</current_request>", requests.last);
+    if !requests.answer.is_empty() {
+        material.push_str(&format!("\n\n<reply>\n{}\n</reply>", requests.answer));
+    }
     if let Some(goal) = goal.map(str::trim).filter(|g| !g.is_empty()) {
         material.push_str(&format!("\n\n<goal>\n{goal}\n</goal>"));
     }
@@ -448,9 +452,19 @@ mod build_next_prompt_prompt_tests {
         assert!(p.find("<goal>").unwrap() < p.find("<earlier_requests>\n- add dark mode\n</earlier_requests>").unwrap(), "{p}");
     }
 
-    /// The assistant's words never reach the model: a digest's assistant entries are not requests.
     #[test]
-    fn the_assistants_messages_are_never_in_the_prompt() {
+    fn the_answer_to_the_request_follows_it() {
+        let asked = requests(&["are the hosts upgraded?"]).answered("Yes, all 7 are on 0.60.96. Replace the old disk now?").unwrap();
+        let p = build_next_prompt_prompt(None, &asked);
+        assert!(p.contains("<reply>\nYes, all 7 are on 0.60.96. Replace the old disk now?\n</reply>"), "{p}");
+        assert!(p.find("<current_request>").unwrap() < p.find("<reply>").unwrap(), "{p}");
+        assert!(p.contains("Never ask for anything the reply says is already done"), "{p}");
+        assert!(requests(&["x"]).answered("  ").is_none(), "no answer, nothing to follow from");
+    }
+
+    /// Only the answer passed in is the assistant's: a digest's own assistant entries are not requests.
+    #[test]
+    fn the_assistants_messages_are_never_taken_from_a_digest() {
         let r = Requests::from_digest("[user] refine the ghost text\n[assistant] Verify that release 0.60.68 is published.\n[tool] Read").unwrap();
         let p = build_next_prompt_prompt(None, &r);
         assert!(!p.contains("0.60.68") && !p.contains("[assistant]") && !p.contains("recent_activity"), "{p}");
@@ -472,7 +486,7 @@ mod build_next_prompt_prompt_tests {
     #[test]
     fn it_keeps_to_the_requests_and_forbids_risky_suggestions_and_filler() {
         let p = build_next_prompt_prompt(None, &requests(&["x"]));
-        assert!(p.contains("Never suggest anything about a topic the requests do not mention"));
+        assert!(p.contains("Never suggest anything about a topic that neither the requests nor the reply mention"));
         assert!(p.contains("force-pushing"));
         assert!(p.contains("not \"Yeah, let's debug the blank preview bug\""));
     }

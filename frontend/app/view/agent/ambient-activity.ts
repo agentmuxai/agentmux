@@ -63,6 +63,41 @@ export function recentActivityEntries(nodes: readonly DocumentNode[]): string[] 
     return newestFirst.slice(0, MAX_ENTRIES).reverse();
 }
 
+/** The answer past this keeps both ends, more of the end: what is left open or asked sits there. */
+const ANSWER_HEAD_CHARS = 400;
+const ANSWER_TAIL_CHARS = 1_600;
+
+/** Whether `node` is an input from someone or something other than the person at this pane. */
+function isOtherInput(node: DocumentNode): boolean {
+    if (node.type === "agent_message" || node.type === "jekt_message") return node.direction === "incoming";
+    if (node.type === "user_message") return !isPersonMessage(node);
+    return node.type === "system_note" && node.source !== "cli" && isTurnNote(node);
+}
+
+/**
+ * What the agent answered to the person's last request: the last run of its own text after it (the narration
+ * before its tools left out). Nothing when another sender's message, a schedule or a Supervisor turn came
+ * after the request, as the latest answer may then be to that; nothing after an error. Never tool output.
+ */
+export function answerToLastRequest(nodes: readonly DocumentNode[]): string | undefined {
+    let from = nodes.length - 1;
+    while (from >= 0 && !isPersonMessage(nodes[from])) from--;
+    if (from < 0) return undefined;
+    let parts: string[] = [];
+    let toolSince = false;
+    for (const node of nodes.slice(from + 1)) {
+        if (isOtherInput(node) || node.type === "agent_error") return undefined;
+        if (node.type === "tool") toolSince = true;
+        if (node.type !== "markdown" || node.metadata?.thinking || node.metadata?.canceled || !node.content.trim()) continue;
+        if (toolSince) parts = [];
+        toolSince = false;
+        parts.push(node.content.trim());
+    }
+    const answer = parts.join("\n\n");
+    if (answer.length <= ANSWER_HEAD_CHARS + ANSWER_TAIL_CHARS) return answer || undefined;
+    return `${answer.slice(0, ANSWER_HEAD_CHARS)}…${answer.slice(-ANSWER_TAIL_CHARS)}`;
+}
+
 /** The messages of the person's own the next-prompt suggestion is built from (the server keeps the last few). */
 const MAX_REQUESTS = 6;
 const MAX_REQUEST_CHARS = 4_000;
