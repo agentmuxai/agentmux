@@ -5,4 +5,4 @@ import type { InitiativeState } from "./InitiativeState";
 /**
  * One initiative as the app and the Supervisor tool show it.
  */
-export type SupervisorInitiative = { id: string, name: string, aim: string, signs: string, until_ms: number, state: InitiativeState, set_by: string, set_by_name: string, set_at_ms: number, finding?: InitiativeFinding, finding_why: string, finding_at_ms: number, reminded_at_ms: number, reminders_paused: boolean, };
+export type SupervisorInitiative = { id: string, name: string, aim: string, signs: string, until_ms: number, state: InitiativeState, set_by: string, set_by_name: string, set_at_ms: number, changed_by?: string, finding?: InitiativeFinding, finding_why: string, finding_at_ms: number, reminded_at_ms: number, reminders_paused: boolean, };

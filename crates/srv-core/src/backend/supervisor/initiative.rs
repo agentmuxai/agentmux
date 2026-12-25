@@ -86,6 +86,9 @@ pub struct Initiative {
     /// Who last rewrote its words, when that was not who set it.
     #[serde(default)]
     pub changed_by: Option<SetBy>,
+    /// The rank whose Pause it is under, while it is paused: a lower one may not resume it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_by: Option<Rank>,
     #[serde(default)]
     pub finding: Option<Finding>,
     /// The judge's sentence about a slipped aim.
@@ -212,6 +215,10 @@ pub struct SupervisorInitiative {
     pub set_by_name: String,
     #[ts(type = "number")]
     pub set_at_ms: u64,
+    // The rank of another than the setter that last reworded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub finding: Option<Finding>,
@@ -244,6 +251,7 @@ impl From<Initiative> for SupervisorInitiative {
             set_by: i.set_by.rank.name().to_string(),
             set_by_name: i.set_by.by,
             set_at_ms: i.set_by.at_ms,
+            changed_by: i.changed_by.map(|by| by.rank.name().to_string()),
             finding: i.finding,
             finding_why: i.finding_why,
             finding_at_ms: i.finding_at_ms,
@@ -439,6 +447,7 @@ pub fn add(store: &Store, agent_id: &str, actor: SetBy, change: Change) -> Resul
         state: InitiativeState::Active,
         held: actor.rank,
         changed_by: None,
+        paused_by: None,
         set_by: actor,
         finding: None,
         finding_why: String::new(),
@@ -466,6 +475,7 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     let was_live = initiative.live(now_ms);
     let words = |i: &Initiative| (i.name.clone(), i.aim.clone(), i.signs.clone());
     let was = words(&initiative);
+    let until_was = initiative.until_ms;
     if let Some(name) = &change.name {
         initiative.name = field(name, "name", NAME_MAX, true)?;
     }
@@ -480,19 +490,28 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
         initiative.until_ms = ends_later(until_ms, now_ms)?;
     }
     if let Some(state) = change.state {
+        let paused = initiative.state == InitiativeState::Paused;
+        if let Some(by) = initiative.paused_by.filter(|by| paused && state == InitiativeState::Active && *by > actor.rank) {
+            return Err(format!("SET_BY_HIGHER: {} paused this initiative, so only that rank or a higher one can resume it", by.word()));
+        }
+        initiative.paused_by = (state == InitiativeState::Paused).then(|| initiative.paused_by.filter(|_| paused).map_or(actor.rank, |by| by.max(actor.rank)));
         initiative.state = state;
     }
     if !was_live && initiative.live(now_ms) && active_count(&all, now_ms) >= ACTIVE_MAX {
         return Err(format!("LIMIT: an agent has at most {ACTIVE_MAX} active initiatives; pause or end one first"));
     }
-    if words(&initiative) != was {
+    // New words or a new end make it the actor's to hold, and so does ending it. Pausing or resuming does not.
+    let rewritten = words(&initiative) != was || initiative.until_ms != until_was;
+    if rewritten {
         let another = actor.rank != initiative.set_by.rank || actor.by != initiative.set_by.by;
         initiative.changed_by = another.then(|| actor.clone());
     }
     // A change is a fresh start: what was found about the old words, and the reminders they got, no longer count.
     (initiative.finding, initiative.finding_at_ms, initiative.unproductive) = (None, 0, 0);
     initiative.finding_why.clear();
-    initiative.held = initiative.held.max(actor.rank);
+    if rewritten || change.state == Some(InitiativeState::Ended) {
+        initiative.held = initiative.held.max(actor.rank);
+    }
     save(store, &initiative)?;
     Ok(initiative)
 }

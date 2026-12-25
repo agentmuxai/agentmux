@@ -218,3 +218,28 @@ fn an_end_time_in_the_past_is_refused_and_an_unchanged_one_is_not() {
     let open = change(&s, "late", &kept.id, &person(3_000), Change { until_ms: Some(0), ..Change::default() });
     assert_eq!(open.unwrap().until_ms, 0);
 }
+
+#[test]
+fn a_persons_pause_stands_and_leaves_the_words_the_agents_own() {
+    let s = Store::open_in_memory().unwrap();
+    let id = add(&s, "x", by(Rank::Own, 1), named("a")).unwrap().id;
+    let person = |at_ms| by(Rank::Person, at_ms);
+    change(&s, "x", &id, &person(2), state(InitiativeState::Paused)).unwrap();
+    let refused = change(&s, "x", &id, &by(Rank::Own, 3), state(InitiativeState::Active)).unwrap_err();
+    assert!(refused.starts_with("SET_BY_HIGHER: the person paused"), "{refused}");
+    // Its own words stay the agent's, paused or not.
+    let aim = |words: &str| Change { aim: Some(words.to_string()), ..Change::default() };
+    assert_eq!(change(&s, "x", &id, &by(Rank::Own, 4), aim("Sharper.")).unwrap().state, InitiativeState::Paused);
+    change(&s, "x", &id, &person(5), state(InitiativeState::Active)).unwrap();
+    let kept = change(&s, "x", &id, &by(Rank::Own, 6), aim("Sharper still.")).unwrap();
+    assert_eq!((kept.held, kept.paused_by), (Rank::Own, None));
+    // The agent's own pause is the agent's to lift.
+    change(&s, "x", &id, &by(Rank::Own, 7), state(InitiativeState::Paused)).unwrap();
+    change(&s, "x", &id, &by(Rank::Own, 8), state(InitiativeState::Active)).unwrap();
+    // A save that changes no word takes nothing over; a new word does, and says who.
+    let same = change(&s, "x", &id, &person(9), aim("Sharper still.")).unwrap();
+    assert_eq!((same.held, same.changed_by), (Rank::Own, None));
+    let mine = change(&s, "x", &id, &person(10), aim("Mine.")).unwrap();
+    assert_eq!(mine.held, Rank::Person);
+    assert_eq!(SupervisorInitiative::from(mine).changed_by.as_deref(), Some("person"));
+}
