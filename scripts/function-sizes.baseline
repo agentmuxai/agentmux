@@ -60,7 +60,7 @@
 134 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
-142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
+121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
 893 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor

@@ -86,7 +86,7 @@ fn a_failure_opens_one_incident_and_later_failures_only_add_to_its_task() {
     assert_eq!(notify_body, format!("Missed: its agent wasn't running. Kanban #{num}."));
 
     let task = rig.store.work_board_get(&incident.work_id).unwrap().unwrap();
-    assert_eq!(task.item.title, "Job failed: Nightly build (missed: its agent wasn't running)");
+    assert_eq!(task.item.title, "Drone failed: Nightly build (missed: its agent wasn't running)");
     assert_eq!((task.item.kind.as_str(), task.item.target_agent_uid.as_str(), task.item.target_agent.as_str()), (TASK_KIND, "uid-owner", "Owner"));
     assert!(!task.card.review_required, "its owner finishes it");
     assert_eq!((task.card.requested_by_kind.as_str(), task.card.filed_by.as_str()), ("other", FILED_BY));
@@ -429,7 +429,7 @@ fn the_words_are_agentmuxs_and_the_summary_stays_out_of_the_alerts() {
 fn a_job_failed_notification_names_the_job_and_retracts_on_recovery() {
     let k = NotifyKind::JobFailed;
     assert_eq!(k.setting_suffix(), Some("jobfailed"));
-    assert_eq!(title_for(k, "Nightly build"), "Job failed: Nightly build");
+    assert_eq!(title_for(k, "Nightly build"), "Drone failed: Nightly build");
     let s = Settings::default();
     let mut p = PolicyState::new();
     p.step(Input::Focus { conn_id: "c".into(), report: Default::default() }, 0, &s);
