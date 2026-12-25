@@ -43,6 +43,7 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 mod queued_from;
+pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
 pub mod resync_lock;
 pub mod resync_steps;
@@ -353,6 +354,12 @@ pub trait Controller: Send + Sync {
     /// with no subprocess tree of its own to be careful about (nothing to
     /// preserve, so the two calls are equivalent). Only `ShellController`
     /// overrides this today.
+    /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
+    /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn stop_for_replace(&self, new_status: &str) -> Result<(), String> {
         self.stop(true, new_status)
     }

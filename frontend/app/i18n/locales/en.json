@@ -1295,6 +1295,7 @@
     "slashCmd.login.failed": "/login failed: {{error}}",
     "slashCmd.shutdown.description": "Shut this agent down and close its tab (it stops; the conversation is kept)",
     "quitNotice.kept": "Conversation kept — reopen the agent to resume it.",
+    "quitNotice.typedKept": "What you typed and hadn't been sent is in this agent's message box.",
     "quitNotice.released.one": "Released {{count}} work claim.",
     "quitNotice.released.other": "Released {{count}} work claims.",
     "quitNotice.stopped.one": "Stopped {{count}} shell.",

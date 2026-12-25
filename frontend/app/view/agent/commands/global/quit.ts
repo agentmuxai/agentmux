@@ -35,6 +35,8 @@ export type QuitSummary = {
     survivors?: string[];
     /** Docker Compose containers from the agent's folder, left running; absent from older servers. */
     containers_left?: string[];
+    /** Messages the person typed that nothing had run: they are in the agent's message box; absent from older servers. */
+    returned_typed?: number;
 };
 
 /** The notice shown after the tab is gone (spec §5.3). */
@@ -45,6 +47,7 @@ export function quitNoticeMessage(s: QuitSummary): string {
 /** What the quit left behind or did, as sentences: the part of the notice that differs per agent. */
 export function quitNoticeDetails(s: QuitSummary): string[] {
     const parts: string[] = [];
+    if (s.returned_typed) parts.push(t("quitNotice.typedKept"));
     if (s.released_claims > 0) parts.push(t("quitNotice.released", { count: s.released_claims }));
     if (s.stopped_shells > 0) parts.push(t("quitNotice.stopped", { count: s.stopped_shells }));
     if (s.survivors?.length) {

@@ -655,6 +655,21 @@ impl Controller for SubprocessController {
         self.get_status_snapshot()
     }
 
+    fn take_waiting_typed(&self) -> Vec<String> {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut words = Vec::new();
+        let typed = |c: &SubprocessSpawnConfig| {
+            super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+        };
+        // In the order sent: what a stop held came before what was queued since.
+        for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {
+            super::waiting_typed::take_from(queue, &mut words, typed);
+        }
+        inner.unsent_first &= !inner.pending_messages.is_empty();
+        words
+    }
+
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         // SubprocessController doesn't accept raw PTY input — user messages
         // go through spawn_turn() (via AgentInputCommand RPC).

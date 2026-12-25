@@ -33,6 +33,7 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
+import { registerUnsentTaker } from "../shutdown/return-unsent";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -437,6 +438,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     // sends (#1484). Holds the promise, not a flag, so a caller can await an
     // in-progress drain: sendMessage's idle path must let the drain that
     // flushPendingControllerRefresh starts finish before its own send (#2338).
+    onCleanup(registerUnsentTaker(opts.blockId, () => takeAllHeld(opts, s)));
     onCleanup(() => {
         s.heldQueue.length = 0;
         s.inFlightHeldFlush = null;
@@ -1353,6 +1355,13 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     return attachments?.length ? { text: item.text, attachments } : { text: item.text };
+}
+
+/** Every held message of the person's, oldest first, each taken back as ArrowUp takes one. For Shut down. */
+function takeAllHeld(opts: UseAgentCommandsOptions, s: CommandsState): string[] {
+    const texts: string[] = [];
+    for (let held = recallLatestHeld(opts, s); held; held = recallLatestHeld(opts, s)) texts.unshift(held.text);
+    return texts;
 }
 
 /** What taking back a message srv holds needs from this pane. */

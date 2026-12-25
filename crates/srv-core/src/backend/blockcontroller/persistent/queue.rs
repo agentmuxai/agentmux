@@ -159,6 +159,20 @@ impl PersistentSubprocessController {
     }
 
     /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
+    /// [`crate::backend::blockcontroller::Controller::take_waiting_typed`] for this controller's two queues.
+    pub(super) fn take_typed(&self) -> Vec<String> {
+        use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words_of_line};
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut words = Vec::new();
+        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes));
+        take_from(&mut inner.pending_send_messages, &mut words, |m| {
+            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+        });
+        words
+    }
+
+    /// Drop the messages waiting for a turn that another person under one of `person_ids` sent.
     pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;

@@ -55,6 +55,12 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
     held.get("messages")?.as_array().filter(|m| !m.is_empty())
 }
 
+/// The texts held for this block's agent, oldest first: Shut down puts them back in the message box, as the block goes.
+pub(crate) fn held_texts(meta: &HashMap<String, Value>) -> Vec<String> {
+    let messages = held_messages(meta).into_iter().flatten();
+    messages.filter_map(|m| m.get("text").and_then(Value::as_str)).filter(|t| !t.is_empty()).map(str::to_string).collect()
+}
+
 fn is_parked(meta: &HashMap<String, Value>) -> bool {
     meta.get(PARKED_META_KEY).and_then(Value::as_bool).unwrap_or(false)
 }
