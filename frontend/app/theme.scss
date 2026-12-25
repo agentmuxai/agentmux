@@ -397,6 +397,7 @@
     // carrying the meaning (docs/specs/SPEC_SWARM_MODEL_AND_SEAT_TAGS_2026_11_20.md §4.2 and §5). Aliases of tokens
     // every theme already tunes, so a theme overrides one only where two meet or an edge is under 3:1, as
     // element/ui/tag-hues.test.ts measures (the colours 9 apart in each set, the outline 3:1 against the surfaces).
+    --seat-foreman: var(--conn-icon-color-3);
     --seat-leader: var(--accent-color);
     --seat-super: var(--attention-color);
     --seat-specialist: var(--conn-icon-color-4);
@@ -412,6 +413,7 @@
     --model-other: var(--secondary-text-color);
     // The outline: the colour taken toward the text colour, which keeps it 3:1 on a dark surface; the light
     // polarity takes it further (below).
+    --seat-foreman-edge: color-mix(in srgb, var(--seat-foreman) 60%, var(--main-text-color));
     --seat-leader-edge: color-mix(in srgb, var(--seat-leader) 60%, var(--main-text-color));
     --seat-super-edge: color-mix(in srgb, var(--seat-super) 60%, var(--main-text-color));
     --seat-specialist-edge: color-mix(in srgb, var(--seat-specialist) 60%, var(--main-text-color));
@@ -929,6 +931,7 @@ select optgroup {
 // window-controls.win32.scss already uses for dark/light chrome decisions.
 [data-theme-polarity="light"] {
     // The Swarm's tag outlines, deeper toward the text colour on a light surface (element/ui/tag-hues.test.ts).
+    --seat-foreman-edge: color-mix(in srgb, var(--seat-foreman) 40%, var(--main-text-color));
     --seat-leader-edge: color-mix(in srgb, var(--seat-leader) 40%, var(--main-text-color));
     --seat-super-edge: color-mix(in srgb, var(--seat-super) 40%, var(--main-text-color));
     --seat-specialist-edge: color-mix(in srgb, var(--seat-specialist) 40%, var(--main-text-color));
