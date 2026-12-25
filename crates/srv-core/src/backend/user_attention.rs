@@ -40,6 +40,10 @@ pub struct UserAttentionEvent {
     pub since_ms: u64,
     /// True while it's open; false once, when it ends.
     pub active: bool,
+    /// What the call is about, where `kind` alone would say it wrongly: `changed-password`. Empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub about: String,
 }
 
 /// The announcements open now, for a window that starts while one is.
@@ -65,6 +69,11 @@ impl Asking {
     /// Announces a call to action in pane `block_id` (empty: no pane) of
     /// kind `kind` (`browser`, `consent`, `widget`, `confirm`), described by `text`.
     pub fn start(broker: &Arc<Broker>, store: &Store, block_id: &str, kind: &str, text: &str) -> Self {
+        Self::start_about(broker, store, block_id, kind, "", text)
+    }
+
+    /// [`Asking::start`], saying what the call is `about` (see [`UserAttentionEvent::about`]).
+    pub fn start_about(broker: &Arc<Broker>, store: &Store, block_id: &str, kind: &str, about: &str, text: &str) -> Self {
         debug_assert!(KINDS.contains(&kind), "user attention kind {kind:?} is not in KINDS: give it a part in the status bar summary");
         let window_ids = if block_id.is_empty() {
             Vec::new()
@@ -79,6 +88,7 @@ impl Asking {
             window_ids,
             since_ms: agentmux_common::time::now_ms_u64(),
             active: true,
+            about: about.to_string(),
         };
         open().lock().unwrap_or_else(|p| p.into_inner()).insert(payload.key.clone(), payload.clone());
         publish(broker, &payload, true);

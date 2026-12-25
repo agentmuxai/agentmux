@@ -250,7 +250,7 @@ async fn sent_change(s: &Setup) -> (String, String) {
     let saved = change_form(s, "alex@example.com", "the one that works");
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     let (status, body) = generate(s).await;
-    ask.await.unwrap();
+    assert!(!ask.await.unwrap().agent_typed);
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["change"], true, "{body}");
     let new = asked_of(s, "signup_fill")[0]["password"].as_str().unwrap().to_string();
@@ -818,6 +818,8 @@ async fn a_change_an_agent_typed_is_kept_only_on_the_persons_yes_and_in_the_agen
         assert_eq!(password_of(&s, &saved), "the one that works", "nothing is written before the answer");
         let asked = ask.await.unwrap();
         assert!(asked.account && asked.change && !asked.offer_always);
+        // The card says the agent typed it, and quotes no words as the agent's.
+        assert!(asked.agent_typed && asked.agent_reason.is_empty(), "{asked:?}");
         let wanted = if matches!(answer, Decision::Once) { "changed password" } else { "asked to change the password" };
         let mut activity = String::new();
         for _ in 0..200 {

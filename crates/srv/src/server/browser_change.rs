@@ -484,7 +484,9 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let (state, block_id, origin) = (state.clone(), block_id.to_string(), origin.to_string());
     let agent_pane = state.reactive_handler.get_agent(&agent).map(|a| a.block_id).unwrap_or_default();
-    let request = use_request(&agent, agent_pane, &origin, "it typed the new password into the site's form");
+    // No words of the agent's: it asked for nothing. It typed the password itself and the site has it.
+    let mut request = use_request(&agent, agent_pane, &origin, "");
+    request.agent_typed = true;
     let (site, id) = ((profile.clone(), origin.clone()), request.id.clone());
     ASKING.lock().insert(site.clone(), id.clone());
     tokio::spawn(async move {
@@ -500,7 +502,7 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
         if ASKING.lock().get(&site) != Some(&id) {
             return;
         }
-        let headline = format!("{agent} changed your password on {origin}: save the new one?");
+        let headline = format!("{agent} changed your password on {origin}, save the new one");
         let (ended, _) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
         // Taken down for a newer change or a form that came back: this one has no answer to record.
         if !settle(&site, &id) {
