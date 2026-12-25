@@ -44,6 +44,18 @@ export function openUrlEntity(url: string, options: OpenOptions): Promise<OpenRe
     });
 }
 
+/** A place in the app, opened by the person's click as every place link is. */
+export function openPlaceEntity(dest: Extract<Destination, { kind: "place" }>): Promise<OpenResult> {
+    return attempt(async () => {
+        const { placeLinkOf } = await import("@/app/deeplinks/place-markup");
+        const { openDestination } = await import("@/app/deeplinks/open");
+        const link = placeLinkOf(dest.href);
+        if (!link) throw new Error("That place isn't in this version of AgentMux");
+        const out = await openDestination(link, { source: { kind: "person", via: "click" } });
+        if (out.outcome === "refused") throw new Error(out.reason.text);
+    });
+}
+
 /** An agent of this computer: its pane is shown, or opened, as the palette and the Swarm do. An agent of another
  *  computer waits for the deep-links framework's remote pane. */
 export function openAgentEntity(dest: Extract<Destination, { kind: "agent" }>): Promise<OpenResult> {

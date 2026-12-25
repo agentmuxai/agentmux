@@ -38,8 +38,10 @@ interface PlaceLinkProps {
     class?: string;
 }
 
+/** The same words for a place, written with `>` or with `›`. */
 function sameWords(a: string, b: string): boolean {
-    return a.trim().toLowerCase() === b.trim().toLowerCase();
+    const plain = (s: string) => s.trim().toLowerCase().replace(/\s*[>›]\s*/g, "›");
+    return plain(a) === plain(b);
 }
 
 // Bidirectional overrides, zero-width and other control characters: never shown in a link's words (G8).
