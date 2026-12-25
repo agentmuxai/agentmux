@@ -128,14 +128,18 @@ fn a_computer_that_no_longer_shares_is_said_so_until_a_later_round() {
     let c = "status-left-out";
     note(c, "a", NOW, &Ended::Synced, 0);
     note(c, "a", NOW + 1, &Ended::NotAMemberThere, 0);
+    assert_eq!(line(c, NOW + 1), None, "not said after one such answer, and the line before it is taken down");
+    note(c, "a", NOW + 1, &Ended::NotAMemberThere, 0);
     let said = Some(Line::NotListed { peer: "a".to_string(), at_ms: NOW + 1 });
     assert_eq!(line(c, NOW + 2), said);
-    assert_eq!(line(c, NOW + 6 * 60 * 60 * 1000), said, "it is asked again only hours later");
+    assert_eq!(line(c, NOW + STALE_MS + 60_000), said, "it may be asked again only that much later");
     assert!(reached(c, NOW + 2).is_empty(), "it is not one that was reached");
     note(c, "b", NOW + 3, &Ended::Synced, 0);
     assert!(matches!(line(c, NOW + 4), Some(Line::NotListed { .. })), "another in sync does not hide it");
     note(c, "a", NOW + 5, &Ended::Synced, 0);
     assert_eq!(line(c, NOW + 6), Some(Line::InSync { at_ms: NOW + 5 }));
+    note(c, "a", NOW + 7, &Ended::NotAMemberThere, 0);
+    assert!(!matches!(line(c, NOW + 8), Some(Line::NotListed { .. })), "the answers have to be in a row");
     forget(c);
 }
 
@@ -143,14 +147,43 @@ fn a_computer_that_no_longer_shares_is_said_so_until_a_later_round() {
 fn what_the_pane_is_told_changes_when_a_computer_stops_answering_and_not_with_the_time() {
     let c = "status-told";
     note(c, "a", NOW, &Ended::Synced, 0);
-    assert!(changed_since_told(c, NOW + 1), "the first word");
+    let all = |_: &str| true;
+    assert!(changed_since_told(c, NOW + 1, all), "the first word");
     note(c, "a", NOW + 10, &Ended::Synced, 0);
-    assert!(!changed_since_told(c, NOW + 11), "only later");
+    assert!(!changed_since_told(c, NOW + 11, all), "only later");
     note(c, "a", NOW + 20, &Ended::Unreachable("no route".into()), 0);
-    assert!(changed_since_told(c, NOW + 21));
-    assert!(!changed_since_told(c, NOW + 22));
+    assert!(changed_since_told(c, NOW + 21, all));
+    assert!(!changed_since_told(c, NOW + 22, all));
     note(c, "a", NOW + 30, &Ended::Synced, 0);
-    assert!(changed_since_told(c, NOW + 31), "it answers again");
-    assert!(changed_since_told(c, NOW + 31 + STALE_MS), "an old line is taken down");
+    assert!(changed_since_told(c, NOW + 31, all), "it answers again");
+    assert!(changed_since_told(c, NOW + 31 + STALE_MS, all), "an old line is taken down");
+    forget(c);
+}
+
+#[test]
+fn the_pane_is_told_again_when_the_time_it_counts_from_is_minutes_old() {
+    let c = "status-told-time";
+    let all = |_: &str| true;
+    note(c, "a", NOW, &Ended::Synced, 0);
+    assert!(changed_since_told(c, NOW, all));
+    note(c, "a", NOW + TELL_AGAIN_MS, &Ended::Synced, 0);
+    assert!(!changed_since_told(c, NOW + TELL_AGAIN_MS, all));
+    note(c, "a", NOW + TELL_AGAIN_MS + 1, &Ended::Synced, 0);
+    assert!(changed_since_told(c, NOW + TELL_AGAIN_MS + 1, all), "counted from the time it was told, not from the last look");
+    forget(c);
+}
+
+#[test]
+fn a_computer_that_is_no_longer_listed_does_not_hide_a_later_change_from_the_pane() {
+    let c = "status-told-removed";
+    for _ in 0..2 {
+        note(c, "gone", NOW, &Ended::NotAMemberThere, 0);
+    }
+    note(c, "a", NOW, &Ended::Synced, 0);
+    let listed = |peer: &str| peer == "a";
+    assert!(changed_since_told(c, NOW + 1, listed));
+    note(c, "a", NOW + 2, &Ended::Synced, 0);
+    unsent(c, "a", 1);
+    assert!(changed_since_told(c, NOW + 3, listed), "a change made here is not on the other computer yet");
     forget(c);
 }

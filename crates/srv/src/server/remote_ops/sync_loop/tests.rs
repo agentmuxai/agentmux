@@ -81,9 +81,16 @@ fn a_peer_that_keeps_failing_is_asked_less_often_up_to_five_minutes_and_a_finish
 
 #[test]
 fn a_machine_that_is_in_no_such_vault_is_told_less_and_less_often_up_to_hours() {
-    let waits = |stopped: bool| [1, 2, 6, 40].map(|n| again_after(n, stopped).as_secs());
+    let waits = |stopped: bool| [1, 2, 6, 40].map(|n| tell_again_after(n, stopped).as_secs());
     assert_eq!(waits(false), [30, 60, 300, 300]);
     assert_eq!(waits(true), [30, 60, 960, 6 * 60 * 60]);
+}
+
+#[test]
+fn a_member_that_says_it_shares_nothing_is_asked_again_within_a_quarter_of_an_hour() {
+    let waits = |left_out: bool| [1, 2, 6, 40].map(|n| member_again_after(n, left_out).as_secs());
+    assert_eq!(waits(false), [30, 60, 300, 300]);
+    assert_eq!(waits(true), [30, 60, 900, 900]);
 }
 
 #[test]
@@ -120,13 +127,14 @@ fn a_restore_is_noted_when_the_round_took_records_back_and_the_hold_is_gone_what
 }
 
 #[test]
-fn a_computer_that_says_it_shares_nothing_is_left_alone_for_hours_until_it_calls() {
+fn a_computer_that_says_it_shares_nothing_is_left_alone_until_it_calls_or_a_quarter_of_an_hour_passes() {
     let now = Instant::now();
     let mut l = remember(&round(Ended::NotAMemberThere, 0), "f", now, 0);
     for _ in 0..20 {
         l = remember(&round(Ended::NotAMemberThere, 0), "f", now, l.failures);
     }
-    assert!(!due(Some(&l), "g", now + Duration::from_secs(5 * 60 * 60)), "not every five minutes");
+    assert!(!due(Some(&l), "g", now + RETRY_LEFT_OUT - Duration::from_secs(1)), "not every five minutes");
+    assert!(due(Some(&l), "g", now + RETRY_LEFT_OUT), "and not hours later: it may not be able to call");
     let key = ("vsync-1".to_string(), "m-a".to_string());
     let mut last = HashMap::from([(key.clone(), l)]);
 
@@ -152,7 +160,7 @@ fn a_knock_brings_forward_every_vault_of_that_computer_and_a_call_leaves_other_f
 }
 
 #[test]
-fn a_failed_ask_for_offered_vaults_is_made_again_soon_and_a_knock_is_not_used_up_by_it() {
+fn a_failed_ask_for_offered_vaults_is_made_again_soon_and_less_often_until_a_new_knock() {
     let now = Instant::now();
     let secs = Duration::from_secs;
     assert!(offers_due(None, false, now), "a machine just seen");
@@ -166,4 +174,13 @@ fn a_failed_ask_for_offered_vaults_is_made_again_soon_and_a_knock_is_not_used_up
     assert!(!offers_due(Some(&often), false, now + RETRY - secs(1)));
     assert!(offers_due(Some(&often), true, now + RETRY_FIRST), "a knock shortens the wait");
     assert!(!offers_due(Some(&often), true, now + secs(1)));
+
+    let mut failing = failed_ask(Some(&answered), true, now);
+    assert_eq!(failing.failures, 1);
+    for _ in 0..8 {
+        failing = failed_ask(Some(&failing), false, now);
+    }
+    assert!(!offers_due(Some(&failing), false, now + RETRY - secs(1)), "the knock that started it does not keep it at 30 s");
+    assert!(offers_due(Some(&failing), false, now + RETRY));
+    assert_eq!(failed_ask(Some(&failing), true, now).failures, 1, "a new knock starts the waits again");
 }

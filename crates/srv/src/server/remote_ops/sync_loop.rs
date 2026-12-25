@@ -51,22 +51,33 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 /// came back after a restart or a cable is asked again within the minute, and one that stays away is not asked every few seconds.
 const RETRY_FIRST: Duration = Duration::from_secs(30);
 
-/// How long a peer is left alone after it failed `failures` times in a row (this one included).
-pub(super) fn retry_after(failures: u32) -> Duration {
-    RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(8)).min(RETRY)
-}
-/// The longest wait before a computer that answers it is in no such Vault is tried again: it has stopped sharing it.
+/// The longest wait before a removed computer that answers it is in no such Vault is tried again: it has stopped sharing it.
 const RETRY_STOPPED: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest wait before a round is run again with a member that answers it is in no such Vault. It may share it again
+/// without being able to call this computer, so this is not hours.
+const RETRY_LEFT_OUT: Duration = Duration::from_secs(15 * 60);
 
-/// How long until a computer that failed is tried again. One that answers that it is in no such Vault (`stopped`) is still
-/// tried, in case it shares it again or hears of its removal later, with waits that grow to hours; a call or a knock from it
-/// brings the next try forward ([`heard`]).
-pub(super) fn again_after(failures: u32, stopped: bool) -> Duration {
-    if stopped {
-        RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(10)).min(RETRY_STOPPED)
-    } else {
-        retry_after(failures)
-    }
+/// The wait after `failures` failures in a row (this one included): twice as long each time, up to `longest`.
+fn growing(failures: u32, longest: Duration) -> Duration {
+    RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(10)).min(longest)
+}
+
+/// How long a peer is left alone after it failed `failures` times in a row.
+pub(super) fn retry_after(failures: u32) -> Duration {
+    growing(failures, RETRY)
+}
+
+/// How long until a round is run again with a member that did not finish one. One that answers that it is in no such Vault
+/// (`left_out`) waits longer; a call or a knock from it brings the next try forward ([`heard`]).
+pub(super) fn member_again_after(failures: u32, left_out: bool) -> Duration {
+    growing(failures, if left_out { RETRY_LEFT_OUT } else { RETRY })
+}
+
+/// How long until a removed computer that was not told is tried again. One that answers that it is in no such Vault
+/// (`stopped`) is still tried, in case it hears of its removal later, with waits that grow to hours; a call or a knock from
+/// it brings the next try forward.
+pub(super) fn tell_again_after(failures: u32, stopped: bool) -> Duration {
+    growing(failures, if stopped { RETRY_STOPPED } else { RETRY })
 }
 pub(super) const REASON: &str = "sync layer";
 
@@ -119,7 +130,7 @@ pub(super) fn called_back(calls: &[(String, Option<String>)], machine: &str, col
     calls.iter().any(|(m, c)| m == machine && c.as_deref().is_none_or(|c| c == collection)).then(|| tried + CALL_BACK_AFTER)
 }
 
-/// Brings forward the waits for computers that called: one left alone for hours is asked again, and its waits start afresh.
+/// Brings forward the waits for computers that called: one left alone for long is asked again, and its waits start afresh.
 pub(super) fn call_back(last: &mut HashMap<(String, String), Last>, calls: &[(String, Option<String>)]) {
     for ((collection, machine), l) in last.iter_mut().filter(|(_, l)| l.left_out) {
         if let Some(at) = called_back(calls, machine, collection, l.at) {
@@ -318,7 +329,7 @@ pub(super) fn remember(round: &Round, fingerprint: &str, now: Instant, failed_be
     } else {
         let failures = failed_before.saturating_add(1);
         let left_out = matches!(round.ended, Ended::NotAMemberThere);
-        Last { fingerprint: String::new(), at: now, retry_at: Some(now + again_after(failures, left_out)), failures, left_out }
+        Last { fingerprint: String::new(), at: now, retry_at: Some(now + member_again_after(failures, left_out)), failures, left_out }
     }
 }
 
@@ -449,7 +460,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
     let now_ms = agentmux_common::time::now_ms();
     let mut tell = false;
     for plan in planned.iter().filter(|p| p.kind == sync_capture::KIND) {
-        tell |= status::changed_since_told(&plan.collection, now_ms);
+        tell |= status::changed_since_told(&plan.collection, now_ms, |peer| plan.members.iter().any(|m| m == peer));
     }
     if tell {
         crate::server::vault_handlers::publish_event(&state.broker);
@@ -524,6 +535,13 @@ pub(super) struct Asked {
     pub(super) failures: u32,
 }
 
+/// What is remembered of an ask that did not work: how many in a row, counted afresh from a knock, so its waits start short
+/// again.
+pub(super) fn failed_ask(before: Option<&Asked>, knocked: bool, now: Instant) -> Asked {
+    let failures = if knocked { 1 } else { before.map_or(0, |a| a.failures).saturating_add(1) };
+    Asked { at: now, failures }
+}
+
 /// Whether a machine is to be asked now. One that knocked is asked at once; after a failed ask it waits as any failed call
 /// does, and a knock shortens that to the first wait.
 pub(super) fn offers_due(asked: Option<&Asked>, knocked: bool, now: Instant) -> bool {
@@ -548,7 +566,7 @@ async fn take_offers(state: &AppState, asked: &mut HashMap<String, Asked>) {
         if peer.install_id.is_empty() {
             continue;
         }
-        // The knock is taken now and put back unless the ask works, so a failed one does not use it up.
+        // A knock is used up by the ask it brings: one that does not work is made again by itself, with waits that grow.
         let knock = knocked(&peer.install_id);
         let before = asked.get(&peer.install_id).copied();
         if !offers_due(before.as_ref(), knock, now) {
@@ -559,20 +577,21 @@ async fn take_offers(state: &AppState, asked: &mut HashMap<String, Asked>) {
         }
         asked.insert(peer.install_id.clone(), Asked { at: now, failures: 0 });
         if !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            // One that knocked was proven when it did, so it is asked again as after a failed ask.
+            if knock || before.is_some_and(|a| a.failures > 0) {
+                asked.insert(peer.install_id.clone(), failed_ask(before.as_ref(), knock, now));
+            }
             continue;
         }
         let offers = match answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) {
             Ok(OffersAns { offers }) => offers,
             Err(e) => {
-                let failures = before.map_or(0, |a| a.failures).saturating_add(1);
-                asked.insert(peer.install_id.clone(), Asked { at: now, failures });
-                if knock {
-                    keep_knock(&peer.install_id);
-                }
-                if failures == 1 {
+                let next = failed_ask(before.as_ref(), knock, now);
+                asked.insert(peer.install_id.clone(), next);
+                if before.is_none_or(|a| a.failures == 0) {
                     tracing::info!(peer = %peer.host, error = ?e, "sync: a machine could not be asked what Vaults it offers; it is asked again");
                 } else {
-                    tracing::debug!(peer = %peer.host, error = ?e, failures, "sync: still no answer about offered Vaults");
+                    tracing::debug!(peer = %peer.host, error = ?e, failures = next.failures, "sync: still no answer about offered Vaults");
                 }
                 continue;
             }

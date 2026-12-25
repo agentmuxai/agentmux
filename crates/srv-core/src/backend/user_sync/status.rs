@@ -5,7 +5,7 @@
 //! here not with another machine yet, or the other machines not reached. Nothing here is kept across a start: a machine that has not had a round yet says nothing, and a line
 //! older than [`STALE_MS`] is not shown (the loop looks again every few minutes, so a silent loop is itself worth not claiming "in sync").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -46,7 +46,7 @@ struct Seen {
     asks: bool,
     /// Changes made here that the peer did not hold (`Round::unsent`).
     unsent: u64,
-    /// The peer answered that it does not list this machine. Kept past [`STALE_MS`]: it is asked again only hours later.
+    /// The peer answered that it does not list this machine. Kept past [`STALE_MS`]: it may be asked again only that much later.
     left_out: bool,
 }
 
@@ -78,6 +78,13 @@ pub fn same_lately(collection: &str, peer: &str, now_ms: i64) -> bool {
     same().get(&(collection.to_string(), peer.to_string())).is_some_and(|at| now_ms - at <= STALE_MS)
 }
 
+/// The machines that answered once that they do not list this one, and have not been heard otherwise since.
+static SAID_ONCE: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+fn said_once() -> MutexGuard<'static, BTreeSet<(String, String)>> {
+    SAID_ONCE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Notes how a round of `collection` with the machine `peer` ended and how many changes it left behind. A round that says nothing of the
 /// machines' reach (this install does not hold the lock, the collection is not here, the machine was removed, a store error) is not noted.
 pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64) {
@@ -88,8 +95,17 @@ pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64
         _ => return,
     };
     let left_out = matches!(ended, Ended::NotAMemberThere);
+    let key = (collection.to_string(), peer.to_string());
+    // One such answer can come from a computer that has not heard of this one yet, so it is said from the second in a row.
+    // Until then nothing is said of that computer.
+    if !left_out {
+        said_once().remove(&key);
+    } else if said_once().insert(key.clone()) {
+        seen().remove(&key);
+        return;
+    }
     let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, paused: matches!(ended, Ended::Paused), behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0, left_out });
+    seen().insert(key, Seen { at_ms, reached, paused: matches!(ended, Ended::Paused), behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0, left_out });
 }
 
 /// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
@@ -199,33 +215,43 @@ pub fn forget(collection: &str) {
     seen().retain(|(c, _), _| c != collection);
     same().retain(|(c, _), _| c != collection);
     told().remove(collection);
+    said_once().retain(|(c, _)| c != collection);
     LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
 }
 
-/// What the pane was last told of each collection: its line, without the time, and the machines reached.
-type Shown = (Option<Line>, std::collections::BTreeSet<String>);
+/// How much later than what the pane was told the line's time may get before it is told again: it counts up from that time.
+pub const TELL_AGAIN_MS: i64 = 5 * 60 * 1000;
+
+/// What the pane was last told of a collection: its line, without the time; that time; and the machines reached.
+struct Shown {
+    line: Option<Line>,
+    at_ms: i64,
+    reached: BTreeSet<String>,
+}
 static TOLD: Mutex<BTreeMap<String, Shown>> = Mutex::new(BTreeMap::new());
 
 fn told() -> MutexGuard<'static, BTreeMap<String, Shown>> {
     TOLD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether what the rounds say of `collection` differs from what it was at the last call: the pane reads it again only when told to, so
-/// a computer that stops answering has to be told of. A later time alone is no difference.
-pub fn changed_since_told(collection: &str, now_ms: i64) -> bool {
-    let mut line = line(collection, now_ms);
-    if let Some(line) = line.as_mut() {
-        line.forget_time();
-    }
-    let shown = (line, reached(collection, now_ms));
+/// Whether the pane is to read what the rounds say of `collection` again, asked with the peers it `listed` now: what they say
+/// differs from what it was told, so a computer that stops answering is told of; or its time is more than [`TELL_AGAIN_MS`]
+/// later. The pane reads it again only when told to.
+pub fn changed_since_told(collection: &str, now_ms: i64, listed: impl Fn(&str) -> bool) -> bool {
+    let mut line = line_among(collection, now_ms, &listed);
+    let at_ms = line.as_mut().map_or(0, Line::take_time);
+    let reached: BTreeSet<String> = reached(collection, now_ms).into_iter().filter(|peer| listed(peer)).collect();
     let mut told = told();
-    let changed = told.get(collection) != Some(&shown);
-    told.insert(collection.to_string(), shown);
-    changed
+    let same = told.get(collection).is_some_and(|t| t.line == line && t.reached == reached && at_ms - t.at_ms <= TELL_AGAIN_MS);
+    if !same {
+        told.insert(collection.to_string(), Shown { line, at_ms, reached });
+    }
+    !same
 }
 
 impl Line {
-    fn forget_time(&mut self) {
+    /// The line's time, leaving none in it, so that two lines can be compared without it.
+    fn take_time(&mut self) -> i64 {
         match self {
             Line::InSync { at_ms }
             | Line::Behind { at_ms, .. }
@@ -233,13 +259,13 @@ impl Line {
             | Line::PeerAsks { at_ms, .. }
             | Line::Unreachable { at_ms }
             | Line::NotListed { at_ms, .. }
-            | Line::Refused { at_ms, .. } => *at_ms = 0,
+            | Line::Refused { at_ms, .. } => std::mem::take(at_ms),
         }
     }
 }
 
 /// The machines a round of `collection` has reached within [`STALE_MS`].
-pub fn reached(collection: &str, now_ms: i64) -> std::collections::BTreeSet<String> {
+pub fn reached(collection: &str, now_ms: i64) -> BTreeSet<String> {
     seen().iter().filter(|((c, _), s)| c == collection && s.reached && !s.paused && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), _)| peer.clone()).collect()
 }
 
