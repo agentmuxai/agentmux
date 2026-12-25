@@ -222,6 +222,8 @@ export interface ToolNode {
      * SPEC_AGENT_PANE_TOOL_RESULT_UNLOADING_2026_10_01.md §3.2.
      */
     resultSource?: ToolResultSource;
+    /** Set on a row named from a call above what is loaded: when the page with that call loads, the row moves to its place. */
+    callAbove?: boolean;
     /**
      * Set while `result` is unloaded from memory: what the collapsed row
      * still needs. Opening the row reads the result back (§3.3–§3.4).

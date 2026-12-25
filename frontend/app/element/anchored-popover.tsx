@@ -184,6 +184,9 @@ function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement 
         if (e.key !== "Escape") return;
         // Esc in a field inside the panel belongs to the field (e.g. cancel a rename).
         if (isEditable(e.target) && shell()?.contains(e.target as Node)) return;
+        // Or to a question open inside it (ConfirmPanel): the innermost open thing, whose Escape cancels it alone.
+        const asking = e.target instanceof Element ? e.target.closest("[data-takes-escape]") : null;
+        if (asking && shell()?.contains(asking)) return;
         e.stopPropagation();
         props.onDismiss?.("escape");
     };

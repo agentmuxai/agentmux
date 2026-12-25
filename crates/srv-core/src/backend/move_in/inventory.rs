@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::parsers;
 use super::plan::{self, Consent};
 use super::session::Session;
-use super::stores::{self, Home, Tool};
+use super::never_read;
+use super::stores::{self, Home, Os, Tool};
 
 /// The most a source file may be for a dry run to read it (the import's own cap, §13). A file over it is
 /// listed, not sampled: a sample could not be proven lossless.
@@ -177,6 +178,14 @@ pub fn scan(request: &Request) -> Inventory {
     inventory
 }
 
+/// Whether the never-read list covers `source`, or the file that is read in its place: a Copilot session is a folder,
+/// and its chat is the `events.jsonl` inside it, which a file's own path or a name pattern means just as well.
+fn never_read_source(tool: Tool, source: &Path, request: &Request) -> bool {
+    let fold = request.home.os != Os::Linux;
+    let covered = |path: &Path| never_read::excluded(path, &request.exclusions, fold);
+    covered(source) || (tool == Tool::Copilot && covered(&source.join("events.jsonl")))
+}
+
 /// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
 /// ongoing watcher skips a scan when the stamp is unchanged. A SQLite store in WAL mode (Cursor, OpenCode)
 /// can change only its `-wal` sidecar while the database file's size and time stand still, so a present
@@ -192,10 +201,14 @@ pub fn source_stamp(request: &Request) -> String {
             _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
         };
         for source in sources {
-            if excluded(&source, &request.exclusions) {
+            if never_read_source(tool, &source, request) {
                 continue;
             }
             parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
+            // A session kept as a folder (Copilot) grows inside it: the folder's own size and time don't move.
+            if let Some(stamp) = file_stamp(&source.join("events.jsonl")) {
+                parts.push(stamp);
+            }
             let wal = PathBuf::from(format!("{}-wal", source.to_string_lossy()));
             if let Some(stamp) = file_stamp(&wal) {
                 parts.push(stamp);
@@ -238,7 +251,7 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
     };
     for source in sources {
-        if excluded(&source, &request.exclusions) {
+        if never_read_source(tool, &source, request) {
             continue;
         }
         let bytes = size_of(&source);
@@ -484,16 +497,6 @@ fn walk_size(dir: &Path, depth: usize) -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether a source is inside a folder the person excluded. Compared as path prefixes, with `\` and `/`
-/// read alike so a path works whichever system wrote it.
-fn excluded(path: &Path, exclusions: &[String]) -> bool {
-    let p = path.to_string_lossy().replace('\\', "/");
-    exclusions.iter().any(|e| {
-        let e = e.trim_end_matches(['/', '\\']).replace('\\', "/");
-        !e.is_empty() && (p == e || p.starts_with(&format!("{e}/")))
-    })
-}
-
 /// A parsed session as the canonical form, exposed for the importer and the tests.
 pub fn canonical(session: &Session) -> Session {
     session.clone()
@@ -628,6 +631,45 @@ mod tests {
         req.exclusions = vec![home.join(".claude").to_string_lossy().into_owned()];
         let inv = scan(&req);
         assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+    }
+
+    #[test]
+    fn a_never_read_file_leaves_a_copilot_chat_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join(".copilot").join("session-state").join("s1");
+        std::fs::create_dir_all(&session).unwrap();
+        let events = session.join("events.jsonl");
+        let chat = concat!(
+            r#"{"type":"session.start","data":{"sessionId":"s1","version":1}}"#,
+            "\n",
+            r#"{"type":"user.message","data":{"content":"why 500s"}}"#,
+            "\n",
+        );
+        std::fs::write(&events, chat).unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Copilot];
+        assert_eq!(scan(&req).summary.parsed, 1, "read when nothing leaves it out");
+        assert_ne!(source_stamp(&req), "");
+        let file = events.to_string_lossy().into_owned();
+        for entry in ["*.jsonl", "**/events.jsonl", file.as_str()] {
+            req.exclusions = vec![entry.to_string()];
+            assert!(scan(&req).sessions.is_empty(), "{entry}");
+            assert_eq!(source_stamp(&req), "", "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_copilot_chat_that_grows_changes_the_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join(".copilot").join("session-state").join("s1");
+        std::fs::create_dir_all(&session).unwrap();
+        let events = session.join("events.jsonl");
+        std::fs::write(&events, "{\"type\":\"session.start\"}\n").unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Copilot];
+        let before = source_stamp(&req);
+        std::fs::write(&events, "{\"type\":\"session.start\"}\n{\"type\":\"user.message\"}\n").unwrap();
+        assert_ne!(source_stamp(&req), before);
     }
 
     #[test]
