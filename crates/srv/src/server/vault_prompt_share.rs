@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use crate::backend::browser_profiles_store::agent_profile_id;
 use crate::backend::vault::{no_card, shares};
 use crate::backend::vault::prompt_match;
-use crate::backend::vault::signins::{self, ListedAs, ProfileOwner, Space};
+use crate::backend::vault::signins::{self, ProfileOwner, Space};
 
 use super::AppState;
 
@@ -89,11 +89,9 @@ pub(crate) fn lookup(state: &AppState, space: &Space) -> Result<Option<Found>, S
         return Ok(None);
     }
     let name = owner.names.first().map(String::as_str).unwrap_or_default();
-    // The yes was given for the login's site; at an origin it only lists it counts for an entry that asks nobody.
-    let covered = signins::listed_as(&signins::fields_of(&row), &space.origin) == Some(ListedAs::Site) || no_card::yes_covers_extra_origins(&row);
     // A person-only or master login is never answered on a standing yes; the one the person just gave on the card still counts.
     let standing = !no_card::holds_back_row(&row) && shares::prompt_always(store, &row, (name, &owner.uid), &space.profile);
-    let granted = covered && (standing || yes_waits(&row.id, &owner.uid));
+    let granted = standing || yes_waits(&row.id, &owner.uid);
     Ok(Some(Found { username: signins::mask(&username), agent, granted }))
 }
 
@@ -130,6 +128,8 @@ pub(crate) struct First {
     pub username: String,
     /// The agent it is shared with, as the person reads it, when it reaches the pane by a share.
     pub agent: Option<String>,
+    /// The login's own site, when the prompt's site is one of its other sites.
+    pub saved_site: Option<String>,
 }
 
 /// The fallback login for `space`, if the first-use rules (see [`prompt_match`]) leave exactly one.
@@ -140,7 +140,7 @@ pub(crate) fn lookup_first(state: &AppState, space: &Space) -> Result<Option<Fir
         Ok(m) if m.first && !turned_off(state, space, &m.row.id) => {
             // The question is asked: the `Fill` that follows may take this login, once, and nothing else.
             super::prompt_realm::offer(space, &m.row.id);
-            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() })
+            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten(), saved_site: m.saved_site() })
         }
         _ => None,
     })

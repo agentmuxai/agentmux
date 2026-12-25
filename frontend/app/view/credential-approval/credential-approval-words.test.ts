@@ -29,6 +29,34 @@ describe("the credential approval window's words", () => {
         expect(JSON.stringify(w)).not.toMatch(/always/i);
     });
 
+    it("says when the site is one of the login's other sites, and promises to remember nothing", () => {
+        const w = approvalWords({ ...asked, firstUse: true, extraSite: true });
+        expect(w.body).toContain("browser's own sign-in box");
+        expect(w.body).toContain("lists this site");
+        expect(w.body).toContain("al***");
+        expect(w.note).toContain("asked each time");
+        expect(w.note).not.toContain("remembers");
+        expect([w.allow, w.deny]).toEqual(["Allow once", "Deny"]);
+    });
+
+    it("names the site the sign-in is saved for, cleaned and cut like the other words", () => {
+        const at = { ...asked, firstUse: true, extraSite: true };
+        const body = approvalWords({ ...at, savedSite: "https://sso.example.com" }).body;
+        expect(body).toContain("the sign-in you saved for https://sso.example.com: al***");
+        expect(body).toContain("lists this site as one of its other sites");
+        const long = `https://${"a".repeat(60)}.${"b".repeat(60)}.example.co.uk:8443`;
+        const cut = approvalWords({ ...at, savedSite: long }).body;
+        expect(cut).toContain(".example.co.uk:8443");
+        expect(cut).not.toContain(long);
+        expect(approvalWords({ ...at, savedSite: "https://sso\u202E.example.com" }).body).toContain("https://sso.example.com:");
+        // Nothing to name: the text that only says the site is listed.
+        for (const savedSite of ["", "\u200B"]) {
+            const without = approvalWords({ ...at, savedSite }).body;
+            expect(without).toContain("A saved sign-in lists this site among its other sites");
+            expect(without).not.toContain("saved for");
+        }
+    });
+
     it("keeps a proxy's prompt as it was, even if a first use were claimed for it", () => {
         const w = approvalWords({ ...asked, isProxy: true, firstUse: true });
         expect(w.title).toBe("Use saved proxy credential?");
