@@ -124,7 +124,7 @@ impl AcpStdoutReader {
                 return;
             }
             crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
-            self.watch.lock().unwrap().busy_attempts = 0;
+            self.watch.lock().unwrap().end_busy_turn();
             if let Some(mstore) = &self.mstore_clone {
                 crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
             }

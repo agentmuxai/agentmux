@@ -27,7 +27,7 @@ use super::sync_rewind;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
-use crate::backend::user_sync::members::Kind;
+use crate::backend::user_sync::members::{Kind, RULES};
 use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
@@ -51,9 +51,33 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 /// came back after a restart or a cable is asked again within the minute, and one that stays away is not asked every few seconds.
 const RETRY_FIRST: Duration = Duration::from_secs(30);
 
-/// How long a peer is left alone after it failed `failures` times in a row (this one included).
+/// The longest wait before a removed computer that answers it is in no such Vault is tried again: it has stopped sharing it.
+const RETRY_STOPPED: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest wait before a round is run again with a member that answers it is in no such Vault. It may share it again
+/// without being able to call this computer, so this is not hours.
+const RETRY_LEFT_OUT: Duration = Duration::from_secs(15 * 60);
+
+/// The wait after `failures` failures in a row (this one included): twice as long each time, up to `longest`.
+fn growing(failures: u32, longest: Duration) -> Duration {
+    RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(10)).min(longest)
+}
+
+/// How long a peer is left alone after it failed `failures` times in a row.
 pub(super) fn retry_after(failures: u32) -> Duration {
-    RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(8)).min(RETRY)
+    growing(failures, RETRY)
+}
+
+/// How long until a round is run again with a member that did not finish one. One that answers that it is in no such Vault
+/// (`left_out`) waits longer; a call or a knock from it brings the next try forward ([`heard`]).
+pub(super) fn member_again_after(failures: u32, left_out: bool) -> Duration {
+    growing(failures, if left_out { RETRY_LEFT_OUT } else { RETRY })
+}
+
+/// How long until a removed computer that was not told is tried again. One that answers that it is in no such Vault
+/// (`stopped`) is still tried, in case it hears of its removal later, with waits that grow to hours; a call or a knock from
+/// it brings the next try forward.
+pub(super) fn tell_again_after(failures: u32, stopped: bool) -> Duration {
+    growing(failures, if stopped { RETRY_STOPPED } else { RETRY })
 }
 pub(super) const REASON: &str = "sync layer";
 
@@ -63,16 +87,57 @@ static KNOCKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 
 /// A machine proven to be the person's own says it offers a Vault: it is asked now, not at the next five-minute look.
 pub(super) fn knock(install_id: &str) {
+    keep_knock(install_id);
+    heard(install_id, None);
+    WAKE.notify_one();
+}
+
+fn keep_knock(install_id: &str) {
     if let Ok(mut knocks) = KNOCKS.lock() {
         if !knocks.iter().any(|k| k == install_id) && knocks.len() < 64 {
             knocks.push(install_id.to_string());
         }
     }
-    WAKE.notify_one();
 }
 
 fn knocked(install_id: &str) -> bool {
     KNOCKS.lock().map(|mut knocks| knocks.iter().position(|k| k == install_id).map(|at| knocks.remove(at)).is_some()).unwrap_or(false)
+}
+
+/// The computers that called since the last look, proven the person's own, each with the collection it was answered about
+/// (none for a knock).
+static HEARD: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+/// A computer that calls is tried again no sooner than this after the last try, so two that call each other do not go
+/// round without end.
+const CALL_BACK_AFTER: Duration = Duration::from_secs(30);
+
+/// The computer `install_id` was answered about `collection`, or knocked.
+pub(super) fn heard(install_id: &str, collection: Option<&str>) {
+    let call = (install_id.to_string(), collection.map(str::to_string));
+    if let Ok(mut heard) = HEARD.lock() {
+        if !heard.contains(&call) && heard.len() < 256 {
+            heard.push(call);
+        }
+    }
+}
+
+fn take_heard() -> Vec<(String, Option<String>)> {
+    HEARD.lock().map(|mut heard| std::mem::take(&mut *heard)).unwrap_or_default()
+}
+
+/// When the next try of `machine` for `collection` comes forward to, if `calls` holds one of its: `tried` is the last try.
+pub(super) fn called_back(calls: &[(String, Option<String>)], machine: &str, collection: &str, tried: Instant) -> Option<Instant> {
+    calls.iter().any(|(m, c)| m == machine && c.as_deref().is_none_or(|c| c == collection)).then(|| tried + CALL_BACK_AFTER)
+}
+
+/// Brings forward the waits for computers that called: one left alone for long is asked again, and its waits start afresh.
+pub(super) fn call_back(last: &mut HashMap<(String, String), Last>, calls: &[(String, Option<String>)]) {
+    for ((collection, machine), l) in last.iter_mut().filter(|(_, l)| l.left_out) {
+        if let Some(at) = called_back(calls, machine, collection, l.at) {
+            l.retry_at = l.retry_at.map(|retry| retry.min(at));
+            l.failures = 0;
+        }
+    }
 }
 
 /// Wakes the loop now: something here changed a collection, so its peers should hear of it within a second instead of
@@ -117,6 +182,8 @@ pub(super) struct Last {
     retry_at: Option<Instant>,
     /// How many rounds in a row did not finish.
     failures: u32,
+    /// The peer answered that it does not list this machine.
+    left_out: bool,
 }
 
 /// Start the loop. Does nothing while remote operations are off.
@@ -125,8 +192,8 @@ pub(crate) fn install(state: AppState) {
         // What the last round with each peer left behind, one map for each store a collection can live in.
         let stores = sync_ops::stores(&state);
         let mut last: Vec<HashMap<(String, String), Last>> = stores.iter().map(|_| HashMap::new()).collect();
-        // When each machine on the LAN was last asked what Vaults it offers.
-        let mut asked: HashMap<String, Instant> = HashMap::new();
+        // When each machine on the LAN was last asked what Vaults it offers, and how that went.
+        let mut asked: HashMap<String, Asked> = HashMap::new();
         // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
@@ -144,26 +211,31 @@ pub(crate) fn install(state: AppState) {
                 _ = WAKE.notified() => {}
             }
             if enabled(&state) {
+                let calls = take_heard();
+                last.iter_mut().for_each(|last| call_back(last, &calls));
+                removals.call_back(&calls);
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
                 let heard: BTreeSet<String> = contacted.iter().map(|(collection, _)| collection.clone()).collect();
                 let clean = sync_rewind::clean(&state, &stores, &verified, &heard, &mut marks).await;
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if vaults && super::vault_share::pass(&state, false, &verified.union(&clean).cloned().collect()).await {
-                    WAKE.notify_one();
-                    crate::server::vault_handlers::publish_event(&state.broker);
+                // A record that is put off (a delete, in case its entry moved to another Vault) is taken only after a round has
+                // finished since, with every round run again for it.
+                if vaults && vault_pass(&state, false, &verified.union(&clean).cloned().collect()).await {
+                    last.iter_mut().for_each(HashMap::clear);
                 }
+                let mut finished = 0;
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
-                        sync_once(&state, store, last, &mut contacted, &mut verified).await;
+                        finished += sync_once(&state, store, last, &mut contacted, &mut verified).await;
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if vaults && super::vault_share::pass(&state, true, &verified.union(&clean).cloned().collect()).await {
+                if vaults && vault_pass(&state, finished > 0, &verified.union(&clean).cloned().collect()).await {
+                    last.iter_mut().for_each(HashMap::clear);
                     WAKE.notify_one();
-                    crate::server::vault_handlers::publish_event(&state.broker);
                 }
                 if vaults {
                     take_offers(&state, &mut asked).await;
@@ -173,6 +245,16 @@ pub(crate) fn install(state: AppState) {
             }
         }
     });
+}
+
+/// A pass of the Vault's side of sync, told to the pane and the loop when it changed something. Whether it put a record off.
+async fn vault_pass(state: &AppState, after_round: bool, verified: &BTreeSet<String>) -> bool {
+    let (changed, put_off) = super::vault_share::pass(state, after_round, verified).await;
+    if changed {
+        WAKE.notify_one();
+        crate::server::vault_handlers::publish_event(&state.broker);
+    }
+    put_off
 }
 
 /// The collections to sync, read from this machine's state under the lock: none unless this install holds it.
@@ -241,12 +323,13 @@ pub(super) fn due(last: Option<&Last>, fingerprint: &str, now: Instant) -> bool 
 pub(super) fn remember(round: &Round, fingerprint: &str, now: Instant, failed_before: u32) -> Last {
     let finished = matches!(round.ended, Ended::Synced);
     if finished && !round.changed() {
-        Last { fingerprint: fingerprint.to_string(), at: now, retry_at: None, failures: 0 }
+        Last { fingerprint: fingerprint.to_string(), at: now, retry_at: None, failures: 0, left_out: false }
     } else if finished {
-        Last { fingerprint: String::new(), at: now, retry_at: None, failures: 0 }
+        Last { fingerprint: String::new(), at: now, retry_at: None, failures: 0, left_out: false }
     } else {
         let failures = failed_before.saturating_add(1);
-        Last { fingerprint: String::new(), at: now, retry_at: Some(now + retry_after(failures)), failures }
+        let left_out = matches!(round.ended, Ended::NotAMemberThere);
+        Last { fingerprint: String::new(), at: now, retry_at: Some(now + member_again_after(failures, left_out)), failures, left_out }
     }
 }
 
@@ -263,12 +346,32 @@ pub(super) fn seen_on_lan(state: &AppState) -> Vec<Seen> {
         .collect()
 }
 
+/// How long the maker of a Vault has to answer when a stop here asks it.
+const NAMES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Whether `machine`, on the network now and proven the person's own, names `collection` to this one, asked now. Anything
+/// but a yes within [`NAMES_WITHIN`] is a no. The call runs on a thread of its own, so it can be given up on.
+pub(super) fn still_names(state: &AppState, machine: &str, collection: &str) -> bool {
+    let (Some(slug), Ok(handle)) = (fleet_sync::signer(state), Handle::try_current()) else { return false };
+    let Some(seen) = seen_on_lan(state).into_iter().find(|p| p.install_id == machine) else { return false };
+    let mut peer = Peer { state: state.clone(), slug, host: seen.host, handle };
+    let (say, heard) = std::sync::mpsc::channel();
+    let (machine, collection) = (machine.to_string(), collection.to_string());
+    std::thread::spawn(move || {
+        let trust = peer.handle.block_on(instance_trust(&peer.state, &machine));
+        let _ = say.send(sync_ops::proves_the_person(&trust) && round::still_names(&mut peer, &collection));
+    });
+    heard.recv_timeout(NAMES_WITHIN).unwrap_or(false)
+}
+
 /// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
 /// while a round has finished for every member of it that is on the LAN now, so a restored machine does not write before it has heard
 /// from each peer that may hold more of its own records than it does. A member that appears later takes it out again until it has been heard.
-async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) {
-    let Some(slug) = signer_or_say(state) else { return };
-    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
+/// Answers how many rounds finished.
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) -> usize {
+    let Some(slug) = signer_or_say(state) else { return 0 };
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return 0 };
+    let mut finished = 0;
     let store = store.clone();
     let planned = {
         let (store, wan) = (store.clone(), wan.clone());
@@ -276,9 +379,9 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Ok(Ok(planned)) => planned,
             Ok(Err(e)) => {
                 tracing::debug!(error = %e, "sync: could not read what this machine holds");
-                return;
+                return 0;
             }
-            Err(_) => return,
+            Err(_) => return 0,
         }
     };
     // A Vault's collection is not synced while Vault sync is off, nor before this run has read the Vault key: a machine that holds a shared
@@ -286,17 +389,22 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
     let wanted = sync_ops::vault_sync_on(state);
     if wanted && seal::cached().is_none() && planned.iter().any(|p| p.kind == sync_capture::KIND) {
         read_vault_key(state);
-    } else if seal::cached().is_some() {
-        status::set_blocked(status::Block::NoKey, false);
+    } else if seal::cached().is_some() && status::set_blocked(status::Block::NoKey, false) {
+        crate::server::vault_handlers::publish_event(&state.broker);
     }
     let vaults = wanted && seal::cached().is_some();
     let planned: Vec<Plan> = planned.into_iter().filter(|p| vaults || p.kind != sync_capture::KIND).collect();
     last.retain(|(collection, _), _| planned.iter().any(|p| &p.collection == collection));
     let now = Instant::now();
     let all_targets = targets(&planned, &seen_on_lan(state));
-    // A collection with other machines in it and none of them on the network now: the pane says they could not be reached.
+    // A member that is not on the network now could not be reached: the pane says so, and it is asked as soon as it is seen.
+    for plan in &planned {
+        for member in plan.members.iter().filter(|m| !all_targets.iter().any(|t| t.collection == plan.collection && &t.machine == *m)) {
+            status::note(&plan.collection, member, agentmux_common::time::now_ms(), &Ended::Unreachable(String::new()), 0);
+            last.remove(&(plan.collection.clone(), member.clone()));
+        }
+    }
     for plan in planned.iter().filter(|p| !p.members.is_empty() && !all_targets.iter().any(|t| t.collection == p.collection)) {
-        status::note(&plan.collection, "-", agentmux_common::time::now_ms(), &Ended::Unreachable(String::new()), 0);
         if status::ended_changed(&plan.collection, "-", "none seen") {
             tracing::info!(collection = %plan.collection, "sync: no machine on the network says it is one of the machines of this collection");
         }
@@ -311,15 +419,25 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Some(r) => {
                 report(target, &r);
                 status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
+                // A round that had something refused is not in sync, whatever it took.
+                status::refused(&target.collection, &target.machine, &r.refused);
+                status::unsent(&target.collection, &target.machine, r.unsent);
+                if r.peer_asks {
+                    status::asking(&target.collection, &target.machine);
+                }
+                if target.kind == sync_capture::KIND {
+                    note_clocks(&store, target, &r);
+                }
                 if r.rewound {
                     name_the_machine_that_holds_more(&store, target);
                     note_restore(&store, target, &r);
                 }
                 if matches!(r.ended, Ended::Synced) {
                     contacted.insert((target.collection.clone(), target.machine.clone()));
+                    finished += 1;
                 }
                 // What a round brought into a Vault's membership shows in its form now.
-                if target.kind == sync_capture::KIND && (r.changed() || r.rewound || matches!(r.ended, Ended::Removed { .. })) {
+                if target.kind == sync_capture::KIND && (r.changed() || r.rewound || !r.refused.is_empty() || matches!(r.ended, Ended::Removed { .. })) {
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
                 let failed_before = last.get(&key).map_or(0, |l| l.failures);
@@ -327,7 +445,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             }
             None => {
                 let failures = last.get(&key).map_or(0, |l| l.failures).saturating_add(1);
-                last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + retry_after(failures)), failures });
+                last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + retry_after(failures)), failures, left_out: false });
             }
         }
     }
@@ -339,12 +457,22 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             verified.remove(&plan.collection);
         }
     }
+    let now_ms = agentmux_common::time::now_ms();
+    let mut tell = false;
+    for plan in planned.iter().filter(|p| p.kind == sync_capture::KIND) {
+        tell |= status::changed_since_told(&plan.collection, now_ms, |peer| plan.members.iter().any(|m| m == peer));
+    }
+    if tell {
+        crate::server::vault_handlers::publish_event(&state.broker);
+    }
+    finished
 }
 
 /// An agent of this machine to sign with. Without one nothing is offered, asked for or synced: said once, and shown in a shared Vault's form.
 fn signer_or_say(state: &AppState) -> Option<String> {
     let slug = fleet_sync::signer(state);
     if status::set_blocked(status::Block::NoAgent, slug.is_none()) {
+        crate::server::vault_handlers::publish_event(&state.broker);
         if slug.is_none() {
             tracing::info!("sync: this machine has no agent to sign its requests with, so nothing is offered, asked for or synced until it has one");
         } else {
@@ -369,15 +497,18 @@ fn read_vault_key(state: &AppState) {
         *tried = Some(Instant::now());
     }
     let store = state.identity_store.clone();
+    let broker = state.broker.clone();
     tokio::task::spawn_blocking(move || match seal::prime_for_sync(store.vault_count().unwrap_or(1)) {
         Ok(()) => {
             if status::set_blocked(status::Block::NoKey, false) {
+                crate::server::vault_handlers::publish_event(&broker);
                 tracing::info!("sync: the Vault key was read for a shared Vault");
             }
             WAKE.notify_one();
         }
         Err(e) => {
             if status::set_blocked(status::Block::NoKey, true) {
+                crate::server::vault_handlers::publish_event(&broker);
                 tracing::warn!(error = %e, "sync: the Vault key could not be read, so a shared Vault is not synced");
             }
         }
@@ -397,9 +528,36 @@ pub(crate) async fn knock_peers(state: &AppState) {
     }
 }
 
+/// When a machine was last asked what Vaults it offers, and how many asks in a row have failed.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Asked {
+    pub(super) at: Instant,
+    pub(super) failures: u32,
+}
+
+/// What is remembered of an ask that did not work: how many in a row, counted afresh from a knock, so its waits start short
+/// again.
+pub(super) fn failed_ask(before: Option<&Asked>, knocked: bool, now: Instant) -> Asked {
+    let failures = if knocked { 1 } else { before.map_or(0, |a| a.failures).saturating_add(1) };
+    Asked { at: now, failures }
+}
+
+/// Whether a machine is to be asked now. One that knocked is asked at once; after a failed ask it waits as any failed call
+/// does, and a knock shortens that to the first wait.
+pub(super) fn offers_due(asked: Option<&Asked>, knocked: bool, now: Instant) -> bool {
+    let Some(asked) = asked else { return true };
+    let wait = match (asked.failures, knocked) {
+        (0, true) => Duration::ZERO,
+        (0, false) => OFFER_EVERY,
+        (_, true) => RETRY_FIRST,
+        (failures, false) => retry_after(failures),
+    };
+    now.duration_since(asked.at) >= wait
+}
+
 /// Asks each machine on the LAN that is proven to be the person's own which Vaults it offers (`sync.offers`), and joins the
 /// ones this machine takes. A machine that is only on the same network is never asked: it proves nothing.
-async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
+async fn take_offers(state: &AppState, asked: &mut HashMap<String, Asked>) {
     let Some(slug) = signer_or_say(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
     let store = state.identity_store.clone();
@@ -408,16 +566,36 @@ async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
         if peer.install_id.is_empty() {
             continue;
         }
-        // A machine that knocked is asked whenever it was last asked; reading the knock takes it.
-        let due = knocked(&peer.install_id) || asked.get(&peer.install_id).is_none_or(|at| now.duration_since(*at) >= OFFER_EVERY);
-        if !due {
+        // A knock is used up by the ask it brings: one that does not work is made again by itself, with waits that grow.
+        let knock = knocked(&peer.install_id);
+        let before = asked.get(&peer.install_id).copied();
+        if !offers_due(before.as_ref(), knock, now) {
+            if knock {
+                keep_knock(&peer.install_id);
+            }
             continue;
         }
-        asked.insert(peer.install_id.clone(), now);
+        asked.insert(peer.install_id.clone(), Asked { at: now, failures: 0 });
         if !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            // One that knocked was proven when it did, so it is asked again as after a failed ask.
+            if knock || before.is_some_and(|a| a.failures > 0) {
+                asked.insert(peer.install_id.clone(), failed_ask(before.as_ref(), knock, now));
+            }
             continue;
         }
-        let Ok(OffersAns { offers }) = answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) else { continue };
+        let offers = match answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) {
+            Ok(OffersAns { offers }) => offers,
+            Err(e) => {
+                let next = failed_ask(before.as_ref(), knock, now);
+                asked.insert(peer.install_id.clone(), next);
+                if before.is_none_or(|a| a.failures == 0) {
+                    tracing::info!(peer = %peer.host, error = ?e, "sync: a machine could not be asked what Vaults it offers; it is asked again");
+                } else {
+                    tracing::debug!(peer = %peer.host, error = ?e, failures = next.failures, "sync: still no answer about offered Vaults");
+                }
+                continue;
+            }
+        };
         for offer in offers {
             join_offered(state, &store, &wan, &slug, &peer, offer).await;
         }
@@ -472,6 +650,20 @@ fn note_restore(store: &Store, target: &Target, r: &Round) {
     }
 }
 
+/// Notes in a Vault's history whose changes a round found dated ahead of the clock that was to take them.
+fn note_clocks(store: &Store, target: &Target, r: &Round) {
+    if r.skewed.is_empty() {
+        return;
+    }
+    let Ok(conn) = store.conn().lock() else { return };
+    for machine in &r.skewed {
+        tracing::warn!(collection = %target.collection, peer = %target.host, "sync: changes were refused for a date ahead; check the clocks of both computers");
+        if let Err(e) = sharing::note_clock(&conn, &target.collection, machine, agentmux_common::time::now_ms()) {
+            tracing::debug!(error = %e, "sync: the history could not note it");
+        }
+    }
+}
+
 /// Whether a round's restore is noted: it took its own records back and its writes are free again. The round's
 /// ending does not matter: `taken_back` is counted after the pull and the hold's release, while reissue, push
 /// and sweep still run after it — a failure there ends the round short of `Synced`, but the restore already
@@ -507,6 +699,7 @@ fn ended_label(ended: &Ended) -> &'static str {
         Ended::NotHere => "this machine does not hold the collection",
         Ended::NotAMemberThere => "the peer does not list this machine",
         Ended::Removed { .. } => "this machine was removed",
+        Ended::Paused => "paused until a person answers a question about the members",
         Ended::Distrusted(_) => "the peer sent something this machine will not take",
         Ended::Failed(_) => "a store error stopped the round",
     }
@@ -559,7 +752,7 @@ impl Peer {
 
 impl PeerCalls for Peer {
     fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
-        Ok(self.call::<HelloAns>("sync.hello", json!({ "collections": collections }))?.held)
+        Ok(self.call::<HelloAns>("sync.hello", json!({ "collections": collections, "rules": RULES }))?.held)
     }
     fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
         self.call("sync.members", Self::params(req)?)
