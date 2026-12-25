@@ -25,6 +25,9 @@ mod channel;
 mod vault_key;
 mod keyring_probe;
 mod launchd_app;
+mod manager_program;
+#[cfg(test)]
+mod own_folder_test_init;
 mod prepare_child;
 mod process;
 mod reach;
@@ -210,7 +213,8 @@ enum Cmd {
     /// Remove AgentMux Headless that the install command put here: its login service and its program folder.
     Uninstall {
         /// Also delete this channel's own folder: its settings, key and log, and the workspaces, windows, tabs and
-        /// files it keeps. Your agents, accounts and history are in the shared folder and are never removed.
+        /// files it keeps, and any agents' folders inside it. Your agents, accounts and history are in the shared folder
+        /// and are never removed.
         #[arg(long)]
         remove_data: bool,
         /// Do not ask before deleting with --remove-data.
@@ -1017,9 +1021,9 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
     if let (Some(dir), false) = (&data, yes) {
         let mut terminal = setup::Terminal;
         if !setup::Ask::interactive(&terminal) {
-            return fail("--remove-data deletes this channel's settings, key and log, and there is no terminal to ask on: add --yes");
+            return fail("--remove-data deletes this channel's folder (settings, key, log and any agents' folders inside it), and there is no terminal to ask on: add --yes");
         }
-        if !setup::Ask::yes_no(&mut terminal, &format!("Also delete {}: its settings, key and log, and the workspaces, windows, tabs and files this channel keeps?", dir.display()), false) {
+        if !setup::Ask::yes_no(&mut terminal, &uninstall::remove_data_question(dir), false) {
             tell!("Nothing was removed.");
             return 1;
         }
@@ -1066,7 +1070,7 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
             Ok(()) => tell!("Removed {}.", dir.display()),
             Err(e) => return fail(&format!("cannot remove {}: {e}", dir.display())),
         },
-        None => tell!("This channel's settings, key and log stay in {} (`--remove-data` deletes them, with the workspaces and files it keeps). Your agents, accounts and history are in the shared folder and were not touched.", paths.instance_dir.display()),
+        None => tell!("This channel's settings, key and log stay in {} (`--remove-data` deletes them, with the workspaces and files it keeps and any agents' folders inside it). Your agents, accounts and history are in the shared folder and were not touched.", paths.instance_dir.display()),
     }
     0
 }
@@ -1077,6 +1081,23 @@ mod tests {
     use std::sync::Mutex;
 
     static ENV: Mutex<()> = Mutex::new(());
+
+    /// The process's variables, for one test at a time. `context` drops the shell's, and with them the folder of its own that this
+    /// test program was given: it is put back for the tests after it.
+    struct Env(Option<std::ffi::OsString>, #[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for Env {
+        fn drop(&mut self) {
+            if let Some(folder) = &self.0 {
+                std::env::set_var("AGENTMUX_DATA_HOME", folder);
+            }
+        }
+    }
+
+    fn env() -> Env {
+        let lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        Env(std::env::var_os("AGENTMUX_DATA_HOME"), lock)
+    }
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from([&["agentmux"], args].concat())
@@ -1165,7 +1186,7 @@ mod tests {
     /// desktop AgentMux has that instance's channel and folders in its environment.
     #[test]
     fn the_channel_folders_ignore_the_environment_of_the_shell() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         std::env::set_var("AGENTMUX_CHANNEL", "stable");
@@ -1184,7 +1205,7 @@ mod tests {
 
     #[test]
     fn a_channel_name_that_would_leave_its_folder_is_refused() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         for bad in ["..", "a/b", "shared", "channels"] {
@@ -1199,7 +1220,7 @@ mod tests {
     /// inherit the variable, so the one flag is enough.
     #[test]
     fn a_home_flag_moves_the_channel_and_the_shared_folder_and_reaches_the_server() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let (desktop, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", desktop.path());
         let paths = context("headless", Some(own.path())).unwrap();
@@ -1260,7 +1281,7 @@ mod tests {
 
     #[test]
     fn a_relative_program_or_web_folder_is_made_absolute() {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let root = tempfile::tempdir().unwrap();
         let srv_name = if cfg!(windows) { "agentmux-srv.exe" } else { "agentmux-srv" };
         std::fs::write(root.path().join(srv_name), b"").unwrap();
@@ -1287,7 +1308,7 @@ mod tests {
     }
 
     fn with_channel<T>(f: impl FnOnce(&DataPaths) -> T) -> T {
-        let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = env();
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
         let paths = context("headless", None).unwrap();

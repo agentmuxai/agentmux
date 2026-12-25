@@ -42,6 +42,7 @@ import {
     resolveProviderCli,
     type LoginConfirmation,
 } from "../flows/login-and-confirm";
+import { geminiCheckEnv } from "../flows/gemini-sign-in";
 import { registerController } from "../flows/register-controller";
 import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
@@ -123,6 +124,10 @@ export interface UseAgentControllerStatus {
     agentReady: Accessor<boolean>;
     isLoading: Accessor<boolean>;
     loginWaiting: Accessor<boolean>;
+    /** The pane's own sign-in is under way and nothing has signed the agent in yet. */
+    signInPending: Accessor<boolean>;
+    /** End that sign-in: the agent turned out to be signed in from outside it. */
+    endSignInDoneElsewhere: () => void;
     /** What the flow is doing right now, for a specific footer label instead
      *  of a generic "Working…" — see launch-phase.ts. */
     launchPhase: Accessor<LaunchPhase | null>;
@@ -514,7 +519,8 @@ async function loginCliPath(
         c.dispatch({ type: "LoginFailed", id, failure: { kind: "error", message: resolved.error } });
         return null;
     }
-    return resolved.cliPath;
+    // Finding (or installing) the CLI takes seconds: a sign-in cancelled meanwhile goes no further.
+    return isCancelled(c) ? null : resolved.cliPath;
 }
 
 /** Run the provider's login and confirm it signed in. `choice`: the sign-in picked from a harness's menu, run in place of the catalog's. */
@@ -668,6 +674,14 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 
+/** The agent turned out to be signed in while this pane's own sign-in was still pending: end that sign-in. */
+function endSignInDoneElsewhere(c: ControllerCtx) {
+    if (!c.store.signInPending()) return;
+    c.opts.log("auth", "Signed in elsewhere; ending the sign-in this pane started");
+    cancelLogin(c);
+    c.dispatch({ type: "SignedInElsewhere" });
+}
+
 /** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. Keyed by the pane, not by the
  *  hook's own context: the panel's Cancel can belong to another use of the hook in the same pane than the click that began
  *  the login. The shared cancelled flag is no signal, as the next start resets it before a poll could see it. */
@@ -743,15 +757,18 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     }
     const cliPath = getBlockMetaKeyAtom(opts.blockId, "cmd")() as string | undefined;
     if (!cliPath) return false;
+    const env = blockAuthEnv(opts.blockId);
     try {
-        const result = await checkCliAuth(cliPath, prov.authCheckCommand, blockAuthEnv(opts.blockId), 10000);
+        const result = await checkCliAuth(cliPath, prov.authCheckCommand, prov.id === "gemini" ? geminiCheckEnv(opts.blockId, env) : env, 10000);
         if (!result.authenticated) return false;
         notifyControllerHealthy(c);
         return true;
     } catch {
-        // Transient RPC error: still blocked. The next bind event or a
-        // manual retry gets another chance.
-        return false;
+        // A harness with no sign-in command answers "can't tell" this way, which is not a reason to stay blocked.
+        // Otherwise a transient RPC error: still blocked, and the next bind event or a manual retry gets another chance.
+        if (!prov.signInHelp) return false;
+        notifyControllerHealthy(c);
+        return true;
     }
 }
 
@@ -845,6 +862,8 @@ export function useAgentControllerStatus(
         agentReady: store.agentReady,
         isLoading,
         loginWaiting: store.loginWaiting,
+        signInPending: store.signInPending,
+        endSignInDoneElsewhere: () => endSignInDoneElsewhere(c),
         launchPhase: store.phase,
         authStatus: store.authStatus,
         startLaunchFlow: () => startLaunchFlow(c),

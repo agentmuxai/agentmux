@@ -196,11 +196,12 @@ grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-l
 
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
-# systemctl. SUDO_FAIL=1 makes it refuse.
+# systemctl. SUDO_FAIL=1 makes it refuse. Like the real one, it gives TERM=unknown to a caller that has none.
 cat > "$STUB_BIN/sudo" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "sudo $*" >> "$SUDO_LOG"
 [ -n "${SUDO_FAIL:-}" ] && { echo "sudo: a password is required" >&2; exit 1; }
+printenv TERM > /dev/null || export TERM=unknown
 args=("$@")
 for i in "${!args[@]}"; do
     if [ "${args[$i]}" = "--" ]; then
@@ -239,6 +240,14 @@ ceiling dropenv SUDO_DROP_ENV=1
     && ok "a sudo that drops the environment is detected, and the build runs without the ceiling" || bad "a sudo that drops the environment is detected" "$out"
 ceiling off CI_CEILING=0
 { grep -q "memory ceiling: off" <<< "$out" && [ ! -s "$SUDO_LOG" ]; } && ok "CI_CEILING=0 starts no sudo" || bad "CI_CEILING=0 starts no sudo" "$out / $(cat "$SUDO_LOG")"
+term_cmd='printenv TERM > "$STUB/term" || echo none > "$STUB/term"'
+saved_term=${TERM-}
+unset TERM
+ceiling noterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-noterm/term")" = none ] && ok "a caller with no TERM has none in the scope" || bad "a caller with no TERM has none in the scope" "$(cat "$TMP/c-noterm/term") / $out"
+ceiling term TERM=xterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-term/term")" = xterm ] && ok "a caller's TERM reaches the scope" || bad "a caller's TERM reaches the scope" "$(cat "$TMP/c-term/term") / $out"
+[ -n "$saved_term" ] && export TERM="$saved_term"
 
 echo "the attempt's cgroup in the trace"
 CGROOT="$TMP/cgroot"

@@ -64,7 +64,7 @@
 
     // ── Hues: a seat's role and a model's family (tag-tokens.ts TAG_HUES; theme.scss) ──────
     // The same fill share as the coloured tones, the colour's own token and its edge token.
-    @each $hue in seat-leader, seat-super, seat-specialist, seat-platform-tester, seat-analyst, seat-worker, model-fable,
+    @each $hue in seat-foreman, seat-leader, seat-super, seat-specialist, seat-platform-tester, seat-analyst, seat-worker, model-fable,
         model-opus, model-sonnet, model-haiku, model-gpt, model-gemini, model-other
     {
         &--#{$hue} {

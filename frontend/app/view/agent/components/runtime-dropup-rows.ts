@@ -3,13 +3,16 @@
 
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
+import { t } from "@/app/i18n/i18n";
 import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
+import { dropUnusableRouteFailure } from "../failure/unusable-route-row";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
 import {
+    CONTAINER_MODES,
     codexModeFor,
     codexModes,
     effortApplies,
@@ -44,7 +47,7 @@ import {
 } from "./runtime-dropup-options";
 import type { DropupState } from "./runtime-dropup-state";
 
-/** The mode section's options: Codex's own three sandbox modes, or Claude's five with what each does for this controller. */
+/** The mode section's options: Codex's own three sandbox modes, or Claude's (those this pane can run) with what each does for this controller. */
 function modeOptions(s: DropupState) {
     // What each mode does depends on the controller: a persistent agent's
     // permission prompts are answered for the user (see permissionModeText).
@@ -54,9 +57,9 @@ function modeOptions(s: DropupState) {
     // Codex: its own three sandbox modes; a Claude-only mode it holds shows as the one it runs.
     return s.isCodex()
         ? codexModes().map((m) => ({ value: m.value, label: m.label, menuLabel: m.menuLabel, description: m.note }))
-        : MODE_OPTIONS.map((o) => {
-              const t = permissionModeText(o.value, autoAnswers, s.props.providerId);
-              return { ...o, menuLabel: t.label, description: t.note, detail: t.detail };
+        : MODE_OPTIONS.filter((o) => !s.containerModes() || CONTAINER_MODES.includes(o.value)).map((o) => {
+              const text = permissionModeText(o.value, autoAnswers, s.props.providerId);
+              return { ...o, menuLabel: text.label, description: text.note, detail: text.detail };
           });
 }
 
@@ -183,6 +186,7 @@ function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: 
     };
 
     addSection("mode", modeOptions(s), s.isCodex() ? codexModeFor(r.permissionMode).value : r.permissionMode, true);
+    if (s.containerModes()) rows.push({ kind: "note", section: "mode", text: t("runtimeModes.containerOnly") });
     addModelSection(s, rows, options, r.model);
     rows.push(runningModelRow(s, a));
     // Claude: the five rows whether or not effort applies (Haiku), so picking
@@ -268,6 +272,8 @@ function createModelPick(s: DropupState) {
         if (moved && (target || compactTarget || (value === BACK_VALUE && panel?.previous?.route))) s.props.onMovedToRoute?.();
         // The agent was moved on by hand: a card about the change srv undid no longer says where it is.
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
+        // A saved route that could not be used is put right by the pick: its failure goes now.
+        if (moved && s.props.blockId) await dropUnusableRouteFailure(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
         if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
     };

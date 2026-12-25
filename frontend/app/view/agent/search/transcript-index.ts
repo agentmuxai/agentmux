@@ -82,7 +82,7 @@ export interface PassClock {
 }
 
 /** `scheduler.yield` where the engine has it, else a zero timeout. */
-const pageClock: PassClock = {
+export const pageClock: PassClock = {
     now: () => performance.now(),
     yieldNow: () => {
         const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;

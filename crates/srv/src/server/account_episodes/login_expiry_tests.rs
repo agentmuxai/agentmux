@@ -273,3 +273,18 @@ fn a_signed_out_codex_login_goes_to_the_same_persons_login_first() {
     let all = [from.clone(), other, same];
     assert_eq!(login_expiry::choose(&all, &HashMap::new(), &|_| false, &from).map(|a| a.id.as_str()), Some("cx-same"));
 }
+
+/// The same for a login that expired: an agent the person moved after the check is not moved again.
+#[tokio::test]
+async fn an_expired_login_does_not_overwrite_the_account_the_person_chose_after_the_check() {
+    let _serial = serial();
+    let state = test_state();
+    let block = on_an_expired_login(&state, vec![mail("b", "valid", "b@x.com"), mail("c", "valid", "c@x.com")], false).await;
+    let checked = scan(&state, now());
+
+    state.identity_store.agent_identity_link("ag", "c", "claude").unwrap();
+    login_expiry::run(&state, &checked);
+
+    assert_eq!(linked_account(&state, "ag"), ["c"], "still the account the person chose");
+    cleanup(&[&block]);
+}

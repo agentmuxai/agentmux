@@ -62,7 +62,7 @@ describe("searchSettings", () => {
     });
 
     it("finds the Supervisor's settings by their words, each in the Supervisor section", () => {
-        for (const q of ["supervisor", "steady", "wait before continuing", "fleet budget", "cooldown", "supervisor:hourly"]) {
+        for (const q of ["supervisor", "steady", "least wait after a continuation", "fleet budget", "cooldown", "supervisor:hourly"]) {
             expect(searchSettings(SETTINGS_INDEX, q).some((e) => e.section === "supervisor"), q).toBe(true);
         }
         expect(searchSettings(SETTINGS_INDEX, "fleet budget")[0].id).toBe("supervisor.hourly");

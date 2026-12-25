@@ -79,6 +79,20 @@ pub(super) fn candidates(state: &AppState, from: &str, provider: &str) -> Vec<Ac
     out
 }
 
+/// An agent with no link of its own uses its template's; one link of its own ends that, so the links of the other providers
+/// (GitHub, Google, AWS) it used through the template are written as its own before the account of `provider` is.
+fn keep_the_templates_other_links(state: &AppState, agent_id: &str, own: &[crate::backend::storage::store::AgentIdentityLink], provider: &str) -> Result<(), String> {
+    if !own.is_empty() {
+        return Ok(());
+    }
+    let Some(def) = state.mstore.agent_def_list().map_err(|e| e.to_string())?.into_iter().find(|d| d.id == agent_id) else { return Ok(()) };
+    let inherited = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).map_err(|e| e.to_string())?;
+    for l in inherited.iter().filter(|l| !super::key_account::is_link_of(provider, &l.provider)) {
+        state.identity_store.agent_identity_link(agent_id, &l.account_id, &l.provider).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Link `agent_id` to `to` for `provider`: unlink its rows stored under an
 /// alias of the provider first (one would otherwise silently win at the next
 /// spawn), then link, then clear the failures its old account caused. Returns the panes among them whose turn
@@ -87,6 +101,7 @@ pub(super) fn candidates(state: &AppState, from: &str, provider: &str) -> Vec<Ac
 pub(super) fn relink(state: &AppState, agent_id: &str, to: &IdentityAccount, provider: &str) -> Result<Vec<Failed>, String> {
     let before = super::failed_panes(&state.mstore, &state.identity_store, agent_id, provider);
     let links = state.identity_store.agent_identity_list_for_agent(agent_id).map_err(|e| e.to_string())?;
+    keep_the_templates_other_links(state, agent_id, &links, provider)?;
     // One payer: a Claude agent moved onto a key loses its plan link, and one moved onto a plan loses its key link.
     let stored_under = super::key_account::link_provider(to, provider);
     for l in links.iter().filter(|l| l.provider != stored_under && super::key_account::is_link_of(provider, &l.provider)) {

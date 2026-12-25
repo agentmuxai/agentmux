@@ -255,3 +255,18 @@ fn a_released_codex_sign_in_still_says_which_workspace_it_is_for() {
     let workspace = crate::identity::account_identity_files::codex_workspace(dir.path().to_str().unwrap());
     assert_eq!(workspace.as_deref(), Some("ws-one"));
 }
+
+#[test]
+fn a_sign_in_made_just_before_a_run_is_not_written_over() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{\"v\":1}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release(&store, "codex", "acct-1", dir.path()).unwrap();
+    // Signed in again: the CLI wrote its file, and nothing has sealed it yet.
+    std::fs::write(dir.path().join("auth.json"), "{\"tokens\":{\"v\":2}}").unwrap();
+    assert!(materialize(&store, "codex", "acct-1", dir.path()).unwrap());
+    assert_eq!(std::fs::read_to_string(dir.path().join("auth.json")).unwrap(), "{\"tokens\":{\"v\":2}}");
+    let sealed = store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().unwrap();
+    assert_eq!(open_text("codex", "acct-1", "codex-auth", &sealed).unwrap(), "{\"tokens\":{\"v\":2}}");
+    assert!(!has_sealed_marker(dir.path()));
+}

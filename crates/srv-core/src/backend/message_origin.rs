@@ -331,11 +331,30 @@ pub struct RecordOrigin {
     /// The pane is sending this message again (its Retry, or a usage limit's resend after the reset): the agent gets
     /// it, but the transcript already holds it from the first send and keeps one copy.
     pub resend: bool,
+    /// Set for a provider that echoes the prompt, when no pane showed the message ([`RecordOrigin::delivered`]): its
+    /// echo says so (`amx.via`), and a live pane adds the row.
+    pub unshown: bool,
 }
 
 impl RecordOrigin {
     pub fn new(origin: MessageOrigin) -> Self {
-        RecordOrigin { origin, notes: Vec::new(), resend: false }
+        RecordOrigin { origin, notes: Vec::new(), resend: false, unshown: false }
+    }
+
+    /// The record to wait for an echo with. `shown_by_pane`: the pane sent this message and already shows it; a
+    /// resend is the pane's too, shown from its first send.
+    pub fn delivered(&self, shown_by_pane: bool) -> RecordOrigin {
+        RecordOrigin { unshown: !shown_by_pane && !self.resend, ..self.clone() }
+    }
+
+    /// Whether another person sent it.
+    pub fn from_other_person(&self) -> bool {
+        self.origin.person.as_ref().is_some_and(|p| p.relation == OriginRelation::Other)
+    }
+
+    /// Whether another person, under one of `ids`, sent it.
+    pub fn from_other_person_in(&self, ids: &[String]) -> bool {
+        self.from_other_person() && self.origin.person.as_ref().is_some_and(|p| ids.contains(&p.id))
     }
 
     /// Adds `origin` and `notes` to `record["amx"]`, keeping what is already
@@ -350,6 +369,10 @@ impl RecordOrigin {
         if !self.notes.is_empty() {
             amx["notes"] = serde_json::json!(self.notes);
         }
+        // As a CLI that doesn't echo gets (`injected_user_record`). A paired device's message keeps its own mark.
+        if self.unshown && amx.get("via").is_none() {
+            amx["via"] = serde_json::json!("inject");
+        }
         // The person's words are stored as typed: the mark is for the model, not the transcript.
         if self.origin.kind == TriggerKind::User {
             strip_user_mark_in_record(record);
@@ -360,7 +383,18 @@ impl RecordOrigin {
 /// `record`'s message without a leading user mark, in a text content or in its first text block.
 fn strip_user_mark_in_record(record: &mut serde_json::Value) {
     use crate::backend::reactive::sanitize::strip_user_mark;
-    let content = &mut record["message"]["content"];
+    // Muse Code's `userMessage` item holds the words as sent and, sometimes, as it shows them.
+    if let Some(item) = record.pointer_mut("/params/item") {
+        for key in ["text", "displayText"] {
+            if let Some(serde_json::Value::String(s)) = item.get_mut(key) {
+                *s = strip_user_mark(s).to_string();
+            }
+        }
+        return;
+    }
+    // Gemini's echo of the prompt holds its words at the top, srv's own record under `message`.
+    let top = record.get("type").and_then(serde_json::Value::as_str) == Some("message");
+    let Some(content) = record.pointer_mut(if top { "/content" } else { "/message/content" }) else { return };
     let text = match content {
         serde_json::Value::String(s) => Some(s),
         serde_json::Value::Array(blocks) => blocks
@@ -405,6 +439,21 @@ pub fn stamp_bytes(line: &[u8], record: &RecordOrigin) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_echo_of_a_message_no_pane_showed_says_so() {
+        let jekt = RecordOrigin::new(MessageOrigin::from_sender("agent1"));
+        let stamped = |record: RecordOrigin, amx: serde_json::Value| {
+            let mut line = serde_json::json!({ "type": "message", "role": "user", "content": "hi", "amx": amx });
+            record.stamp(&mut line);
+            line["amx"]["via"].clone()
+        };
+        let none = serde_json::json!({});
+        assert_eq!(stamped(jekt.delivered(false), none.clone()), "inject");
+        assert!(stamped(jekt.delivered(true), none.clone()).is_null(), "typed in the pane, which shows it");
+        assert!(stamped(RecordOrigin { resend: true, ..jekt.clone() }.delivered(false), none).is_null(), "a resend");
+        assert_eq!(stamped(jekt.delivered(false), serde_json::json!({ "via": "viewer" })), "viewer", "a device's mark stays");
+    }
 
     #[test]
     fn only_the_human_and_their_broadcast_start_a_user_turn() {
@@ -459,6 +508,7 @@ mod tests {
             origin: MessageOrigin::from_sender("agent1"),
             notes: vec!["[AgentMux] one".into(), "[AgentMux] two".into()],
             resend: false,
+            unshown: false,
         };
         ro.stamp(&mut record);
         assert_eq!(record["amx"]["notes"], serde_json::json!(["[AgentMux] one", "[AgentMux] two"]));

@@ -62,6 +62,7 @@ mod reducer;
 mod saga;
 mod second_instance;
 mod launch_link;
+mod last_words;
 mod supervisor;
 mod teardown_backstop;
 mod tray;
@@ -77,6 +78,9 @@ mod version_flag;
 // Windows's "Upgrade & restart": the AgentMux window the dialog sits over (upgrade_restart.rs).
 #[cfg(target_os = "windows")]
 mod upgrade_window;
+// The portable Linux tarball's command follows a new version once it is up.
+#[cfg(unix)]
+mod portable_command;
 // Linux's "Upgrade & restart": its targets, its dialog (upgrade_restart.rs).
 mod upgrade_linux;
 // Linux's .deb/.rpm upgrade: the password prompt and the install helper (upgrade_restart.rs).
@@ -445,24 +449,14 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         std::fs::canonicalize(&exe_path),
     ) {
         if a == b {
-            log(&format!(
-                "FATAL: host resolved to the launcher's own binary ({}) — refusing to self-spawn",
+            install_gate::end_the_start(1, &format!(
+                "AgentMux's install is not right: its window program is the launcher itself ({}). Install AgentMux again.",
                 a.display()
             ));
-            eprintln!("AgentMux runtime is misconfigured (host == launcher). Aborting.");
-            std::process::exit(1);
         }
     }
     if !real_exe.exists() {
-        log(&format!(
-            "FATAL: CEF binary not found at {}",
-            real_exe.display()
-        ));
-        eprintln!(
-            "AgentMux runtime not found in: {}\nMake sure the runtime/ folder is intact.",
-            runtime_dir.display()
-        );
-        std::process::exit(1);
+        install_gate::refuse_missing_program(&real_exe, exe_dir, &runtime_dir, env!("CARGO_PKG_VERSION"));
     }
 
     log(&format!("forwarding {} CLI args to host", args.len()));

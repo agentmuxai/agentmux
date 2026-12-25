@@ -84,19 +84,21 @@ export function FactoryRunPanel(props: {
     const opened = Date.now();
     const free = createMemo(freeAgents);
     const [chosen, setChosen] = createSignal<string | null>(null);
-    const [leads, setLeads] = createSignal<ReadonlySet<string>>(new Set<string>());
+    // The foreman first, then the leaders.
+    const [leads, setLeads] = createSignal<readonly string[]>([]);
     const [error, setError] = createSignal<string | null>(null);
     onMount(() => {
         void Promise.resolve()
             .then(() => RpcApi.ListAgentDefinitionsCommand(TabRpcClient))
-            .then((defs) => setLeads(new Set((defs ?? []).filter((d) => d.seat?.role === "leader").map((d) => d.id))))
+            .then((defs) => setLeads(["foreman", "leader"].flatMap((role) => (defs ?? []).filter((d) => d.seat?.role === role).map((d) => d.id))))
             // No seats: nobody is preselected, and the person picks.
             .catch(() => undefined);
     });
-    // The person's pick, else their lead when it is free. Never merely the first agent found.
+    // The person's pick, else the foreman or a leader that is free. Never merely the first agent found.
     const target = () => {
         const picked = free().find((row) => row.agent_id === chosen());
-        return picked ?? (chosen() === null ? free().find((row) => leads().has(row.agent_id)) : undefined);
+        const lead = leads().map((id) => free().find((row) => row.agent_id === id)).find(Boolean);
+        return picked ?? (chosen() === null ? lead : undefined);
     };
     const seats = () => (props.template.staffing ?? []).map((s) => s.seat).join(", ");
 

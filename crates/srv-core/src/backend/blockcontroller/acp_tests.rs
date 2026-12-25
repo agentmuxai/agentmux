@@ -868,3 +868,28 @@ async fn a_message_after_a_fresh_start_waits_for_the_next_launch() {
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"));
 }
+
+/// A message from another person is not kept waiting where its sender is not kept with it, so removing that person leaves
+/// nothing of theirs to deliver.
+#[tokio::test]
+async fn another_persons_message_is_refused_where_it_would_wait() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+    let theirs = RecordOrigin::new(origin);
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+
+    // Before the session exists.
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+    // During a turn.
+    c.inner.lock().unwrap().session_id = Some("s1".to_string());
+    assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
+    assert!(rx.try_recv().is_ok());
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    assert!(rx.try_recv().is_err());
+}

@@ -267,3 +267,18 @@ async fn a_queued_failover_is_dropped_once_the_old_account_can_run_again() {
     assert_eq!(pending_of(&state, &limited), None);
     cleanup(&[&limited, &working]);
 }
+
+/// A check finds an agent out of quota; before the failover reaches it, the person moves it to another account. The move
+/// the person chose is not overwritten by the one the old check would have made.
+#[tokio::test]
+async fn a_failover_does_not_overwrite_the_account_the_person_chose_after_the_check() {
+    let state = test_state();
+    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com"), mail("c", "valid", "c@x.com")]).await;
+    let checked = scan(&state, now());
+
+    state.identity_store.agent_identity_link("ag", "c", "claude").unwrap();
+    failover::run(&state, &checked);
+
+    assert_eq!(linked_account(&state, "ag"), ["c"], "still the account the person chose");
+    cleanup(&[&block]);
+}

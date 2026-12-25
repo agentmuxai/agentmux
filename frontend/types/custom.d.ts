@@ -848,6 +848,8 @@ declare global {
         closeWindowByLabel: (label: string) => Promise<void>;
         /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
         hideFloater: (label: string) => Promise<void>;
+        /** Show a floating window hidden by `hideFloater` again: the close it was hidden for did not happen. */
+        showFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -963,6 +965,23 @@ declare global {
         keepOpen?: boolean;
         /** The row's `checked` and `enabled` as they are now, read each time the row draws, so an open menu follows a change a pick made. Kit menu only. */
         live?: () => { checked?: boolean; enabled?: boolean };
+        /** Buttons side by side in one row (the pane menu's four splits), in place of the row's own pick; `label` names the
+         *  group. The kit menu draws them as one row; the other menu lists them as plain rows. */
+        actions?: ContextMenuAction[];
+    };
+
+    /** One button of a row of actions (`ContextMenuItem.actions`). */
+    type ContextMenuAction = {
+        /** Its name: the tooltip, what a screen reader says, and the row's label where it is listed on its own. */
+        label: string;
+        /** Draws the button's picture. Kit menu only. */
+        art?: () => import("solid-js").JSX.Element;
+        /** A Font Awesome name, for where it is listed on its own. */
+        icon?: string;
+        /** Its shortcut, already formatted. */
+        shortcut?: string;
+        click?: () => void;
+        enabled?: boolean;
     };
 
     type KeyPressDecl = {
@@ -1303,6 +1322,8 @@ declare global {
         paneBackend?: "views" | "hwnd";
         /** Windows and Linux: a Views pane under a menu is cut around it and stays live, where it used to hide whole. */
         paneClip?: boolean;
+        /** AgentMux stays up after its last window closes: the host's answer, not the setting's. */
+        keepsRunning?: boolean;
         arch?: string;
     }
 

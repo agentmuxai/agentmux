@@ -13,7 +13,7 @@
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const APP = join(__dirname, "..");
@@ -110,8 +110,9 @@ export function cursorRules(file: string, text: string): CursorRule[] {
     return rules;
 }
 
+const relPath = (file: string) => relative(FRONTEND, file).split(sep).join("/");
 const STYLES = walk(FRONTEND, /\.s?css$/).map((file) => ({ file, text: readFileSync(file, "utf8") }));
-const CURSORS = STYLES.flatMap(({ file, text }) => cursorRules(relative(FRONTEND, file), text));
+const CURSORS = STYLES.flatMap(({ file, text }) => cursorRules(relPath(file), text));
 
 /** What a selector ends in: its last compound, `.a .b:hover` gives `.b:hover`. */
 function subject(selector: string): string {
@@ -160,7 +161,7 @@ export function tagsOf(file: string, source: string): Tag[] {
     return tags;
 }
 
-const TSX = walk(FRONTEND, /\.tsx$/).map((file) => ({ file: relative(FRONTEND, file), source: readFileSync(file, "utf8") }));
+const TSX = walk(FRONTEND, /\.tsx$/).map((file) => ({ file: relPath(file), source: readFileSync(file, "utf8") }));
 const TAGS = TSX.flatMap(({ file, source }) => tagsOf(file, source));
 
 const isLinkTag = (t: Tag) => t.name === "a" || /\brole="link"/.test(t.text);

@@ -15,6 +15,7 @@
  */
 
 import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
+import { hasSignInCheck } from "../providers/sign-in-check";
 import { trail } from "@/log/render-trail";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -32,7 +33,8 @@ import { isBangCommand, parseBangCommand } from "../bang-command";
 import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
+import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -437,6 +439,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     // sends (#1484). Holds the promise, not a flag, so a caller can await an
     // in-progress drain: sendMessage's idle path must let the drain that
     // flushPendingControllerRefresh starts finish before its own send (#2338).
+    onCleanup(registerUnsentTaker(opts.blockId, () => takeAllHeld(opts, s)));
     onCleanup(() => {
         s.heldQueue.length = 0;
         s.inFlightHeldFlush = null;
@@ -590,7 +593,7 @@ function flushPendingControllerRefresh(opts: UseAgentCommandsOptions, s: Command
         }
         if (refreshed) {
             // A refreshed controller proves a login only for a provider that can check one (Muse cannot).
-            opts.notifyControllerHealthy((opts.provider()?.authCheckCommand?.length ?? 0) > 0);
+            opts.notifyControllerHealthy(hasSignInCheck(opts.provider()));
             // Clear only an "auth" failure: FailureCleared clears any
             // code, and an unrelated one (rate_limited, ...) is still
             // real. See failure/useAuthHealth.ts's declareAuthHealthy.
@@ -630,6 +633,7 @@ function buildCommandContext(opts: UseAgentCommandsOptions, s: CommandsState, wa
         block: opts.block,
         documentNodes: opts.documentNodes,
         log: opts.log,
+        showLog: () => opts.model.dispatchPane({ type: "DetailsExpand" }, "user"),
         setAuthUrl: opts.setAuthUrl,
         notifyControllerHealthy: opts.notifyControllerHealthy,
         // Auth failures only — see flushPendingControllerRefresh above.
@@ -727,6 +731,7 @@ async function sendMessage(
     if (attachments.length > 0) s.attachmentsByMessage.set(messageId, attachments);
     if (system) s.systemMessages.add(messageId);
     if (resend) s.resendMessages.add(messageId);
+    takeKeptIfSending(opts.blockId, message, attachments);
 
     queuePendingMessage(opts, call, messageId);
 
@@ -1036,8 +1041,8 @@ function checkAuthGuard(
     if (!authFailureToPreserve && !liveAuthFailure) {
         opts.setAuthNotice(
             loginStillWaiting
-                ? "Not logged in yet — wait for the login attempt to finish, then try again."
-                : "Not logged in — run /login to sign in, then send again.",
+                ? "Not logged in yet — your message is kept. Wait for the login attempt to finish."
+                : "Not logged in — your message is kept. Run /login to sign in.",
         );
     }
     keepUnsent(opts, s, messageId, message, s.resendMessages.has(messageId));
@@ -1120,8 +1125,8 @@ async function postToBackend(
         });
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
-        // This pane is the agent's live one: a message kept from an earlier refusal is stale.
-        forgetRefusedSend(opts.blockId);
+        // This message got through, so one still kept from an earlier refusal is another: it goes back to the composer.
+        void restoreRefusedSend(opts.blockId);
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
@@ -1352,6 +1357,13 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     return attachments?.length ? { text: item.text, attachments } : { text: item.text };
+}
+
+/** Every held message of the person's, oldest first, each taken back as ArrowUp takes one. For Shut down. */
+function takeAllHeld(opts: UseAgentCommandsOptions, s: CommandsState): UnsentMessage[] {
+    const messages: UnsentMessage[] = [];
+    for (let held = recallLatestHeld(opts, s); held; held = recallLatestHeld(opts, s)) messages.unshift(held);
+    return messages;
 }
 
 /** What taking back a message srv holds needs from this pane. */
