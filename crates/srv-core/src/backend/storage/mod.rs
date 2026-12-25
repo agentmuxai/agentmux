@@ -25,6 +25,9 @@ pub mod stored_keys_withheld;
 pub mod signing_key_seal;
 pub mod sealed_signins;
 pub mod db_copy;
+pub mod drone_retention;
+#[cfg(test)]
+mod drone_retention_tests;
 pub mod drone_store;
 pub mod drone_types;
 pub mod wan_identity;

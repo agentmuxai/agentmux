@@ -793,7 +793,7 @@ impl UserRecordSink {
         if !persists_user_record(&format) {
             // The CLI echoes the prompt itself: the echo is stored with this origin when it comes.
             if let (true, Some(record)) = (echoes_prompt(&format), self.record.as_ref()) {
-                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.clone());
+                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.delivered(self.shown_by_pane));
             }
             return;
         }

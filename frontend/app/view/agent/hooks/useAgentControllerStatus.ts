@@ -42,6 +42,7 @@ import {
     resolveProviderCli,
     type LoginConfirmation,
 } from "../flows/login-and-confirm";
+import { geminiCheckEnv } from "../flows/gemini-sign-in";
 import { registerController } from "../flows/register-controller";
 import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
@@ -756,15 +757,18 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     }
     const cliPath = getBlockMetaKeyAtom(opts.blockId, "cmd")() as string | undefined;
     if (!cliPath) return false;
+    const env = blockAuthEnv(opts.blockId);
     try {
-        const result = await checkCliAuth(cliPath, prov.authCheckCommand, blockAuthEnv(opts.blockId), 10000);
+        const result = await checkCliAuth(cliPath, prov.authCheckCommand, prov.id === "gemini" ? geminiCheckEnv(opts.blockId, env) : env, 10000);
         if (!result.authenticated) return false;
         notifyControllerHealthy(c);
         return true;
     } catch {
-        // Transient RPC error: still blocked. The next bind event or a
-        // manual retry gets another chance.
-        return false;
+        // A harness with no sign-in command answers "can't tell" this way, which is not a reason to stay blocked.
+        // Otherwise a transient RPC error: still blocked, and the next bind event or a manual retry gets another chance.
+        if (!prov.signInHelp) return false;
+        notifyControllerHealthy(c);
+        return true;
     }
 }
 

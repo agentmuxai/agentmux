@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use agentmux_common::ipc::Rect;
 use serde_json::json;
 
 use crate::state::AppState;
@@ -27,6 +28,26 @@ fn on_a_monitor(x: i32, y: i32) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
     let pt = windows_sys::Win32::Foundation::POINT { x, y };
     !unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONULL) }.is_null()
+}
+
+/// A rect a window is to be recreated at, as a new window is placed with it. On Windows it is `GetWindowRect`'s, in
+/// physical pixels, and placing is in DIP; elsewhere it already is what placing takes (macOS rows hold points).
+pub(super) fn as_placed(rect: Option<Rect>) -> Option<Rect> {
+    #[cfg(target_os = "windows")]
+    return rect.and_then(|r| in_dip(r, |x, y| on_a_monitor(x, y).then(|| crate::app::dpi_scale_at(x, y))));
+    #[cfg(not(target_os = "windows"))]
+    rect
+}
+
+/// `rect`, in physical pixels, as DIP on the monitor that holds its centre. `None` when none does (`scale_at` answers
+/// `None` off every monitor: one unplugged since, or a minimized window's rect), so the window takes the default place.
+#[cfg(any(target_os = "windows", test))]
+fn in_dip(rect: Rect, scale_at: impl Fn(i32, i32) -> Option<f32>) -> Option<Rect> {
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let scale = scale_at(rect.left + width / 2, rect.top + height / 2)?;
+    let dip = |v: i32| (v as f32 / scale).round() as i32;
+    let (left, top) = (dip(rect.left), dip(rect.top));
+    Some(Rect { left, top, right: left + dip(width), bottom: top + dip(height) })
 }
 
 /// `open_restored_window`: open a window onto `workspace_id`, a workspace a
@@ -97,8 +118,24 @@ pub(crate) fn keep_on_a_display(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_on_a_display, saved_rect};
+    use super::{in_dip, keep_on_a_display, saved_rect, Rect};
     use serde_json::json;
+
+    #[test]
+    fn a_recreated_window_is_placed_in_dip() {
+        let rect = Rect { left: 600, top: 100, right: 1800, bottom: 900 };
+        let at_125 = in_dip(rect, |x, y| ((x, y) == (1200, 500)).then_some(1.25)).unwrap();
+        assert_eq!((at_125.left, at_125.top, at_125.right, at_125.bottom), (480, 80, 1440, 720), "960x640 at (480,80)");
+        let at_100 = in_dip(rect, |_, _| Some(1.0)).unwrap();
+        assert_eq!((at_100.left, at_100.top, at_100.right, at_100.bottom), (600, 100, 1800, 900));
+    }
+
+    #[test]
+    fn a_rect_on_no_monitor_takes_the_default_place() {
+        // Where Windows puts a minimized window.
+        let parked = Rect { left: -32000, top: -32000, right: -31840, bottom: -31972 };
+        assert!(in_dip(parked, |x, y| (x >= 0 && y >= 0).then_some(1.5)).is_none());
+    }
 
     #[test]
     fn only_a_whole_rect_with_a_size_is_used() {

@@ -2138,3 +2138,39 @@ async fn a_sign_in_that_arrives_during_an_update_does_not_lose_the_kept_message(
     assert_eq!(uploaded(&fake), ["hello"]);
     assert_eq!(ctrl.queued_len(), 0);
 }
+
+/// On a model route the dollars are what the gateway was charged for the turn, not the CLI's own figure.
+#[tokio::test]
+async fn a_routed_models_turn_costs_what_the_gateway_was_charged() {
+    use crate::backend::model_gateway::{catalog, spend};
+    use crate::backend::obj::{Block, MetaMapType};
+    let fake = FakeDocker::start().await;
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let agent = unique("routed-agent");
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    meta.insert("agentId".to_string(), serde_json::json!(agent));
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let name = unique("c");
+    let model = &catalog::ROUTES[0].models[0];
+    let init = r#"{"type":"system","subtype":"init","session_id":"sid-one"}"#;
+    // The CLI's running total grows with the session; the charges do not follow it.
+    for (total, charge) in [(5.0, 0.006), (12.0, 0.004), (14.0, 0.009)] {
+        let result = format!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"pong","session_id":"sid-one","num_turns":1,"total_cost_usd":{total}}}"#);
+        fake.script(vec![Turn::says(&[init, &result], 0)]);
+        ctrl.spawn_container_turn(fake.manager(), name.clone(), cli(), config("go")).expect("the turn is accepted");
+        // The turn's process has started; its requests reach the gateway before it says what it cost.
+        while !ctrl.health_monitor.is_active_turn() {
+            tokio::task::yield_now().await;
+        }
+        spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
+        wait_done(&ctrl).await;
+        let cost = ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd;
+        assert!((cost - charge).abs() < 1e-9, "charged {charge}, counted {cost}");
+    }
+}

@@ -228,3 +228,29 @@ describe("who a Muse user message is from", () => {
         expect(read({ ...echo("say hello", { v: 1, verified: true, origin }), type: "user" })).toEqual(untyped);
     });
 });
+
+describe("a Muse user message, live", () => {
+    // As srv announces an echo it matched to a delivery: signed, and not yet marked `verified`, which a read adds.
+    const echo = (amx?: Record<string, unknown>) => ({
+        ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text: "say hello" }),
+        ...(amx ? { amx: { v: 1, sig: "00", ...amx } } : {}),
+    });
+    const live = (frame: unknown) => run(new MspTranslator(), [frame]);
+    const agent = { kind: "agent", from: "agent1" };
+
+    it("draws the message no pane showed, from the recorded sender", () => {
+        expect(live(echo({ via: "inject", origin: agent }))).toEqual([{ type: "user_message", message: "say hello", origin: agent, timestamp: expect.any(Number) }]);
+    });
+
+    it("adds no second row for one the pane showed, or one srv has no record of", () => {
+        expect(live(echo({ origin: { kind: "user" } }))).toEqual([]);
+        expect(live(echo())).toEqual([]);
+    });
+
+    it("shows a message from a paired device", () => {
+        const origin = { kind: "user" };
+        expect(live(echo({ via: "viewer", device: "phone", origin }))).toEqual([
+            { type: "user_message", message: "say hello", origin, fromDevice: "phone", timestamp: expect.any(Number) },
+        ]);
+    });
+});

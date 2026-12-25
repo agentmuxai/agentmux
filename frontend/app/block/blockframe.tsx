@@ -521,6 +521,7 @@ function AnchoredTooltip(props: {
                 placement="bottom"
                 gutter={6}
                 hideUntilPlaced
+                overlayKeys={false}
                 shellClass="anchored-popover--tooltip"
                 class="tip-panel"
             >

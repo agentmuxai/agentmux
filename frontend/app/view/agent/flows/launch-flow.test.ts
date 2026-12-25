@@ -79,6 +79,7 @@ vi.mock("@/app/store/global", () => ({
     staticTabId: () => "tab-1",
 }));
 
+import { PROVIDERS } from "../providers";
 import { beginAgentOpen, finishAgentOpen, openTraceEnv, resetAgentOpenTracesForTests } from "../open-trace";
 import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, runLaunchFlow } from "./launch-flow";
 
@@ -905,5 +906,31 @@ describe("runLaunchFlow, the lookups that don't depend on each other", () => {
             Object.assign(openTraceEnv, saved);
             resetAgentOpenTracesForTests();
         }
+    });
+});
+
+describe("runLaunchFlow, Gemini CLI, which has no sign-in command", () => {
+    const meta = (env: Record<string, string>) => ({ meta: { agentMode: "host", agentId: "agent-1", "cmd:cwd": "/work", "cmd:env": env } });
+
+    it("says to add a key or move to Antigravity CLI when nothing is there", async () => {
+        hub.getMuxObjectAtom.mockReturnValue(() => meta({}));
+        hub.getObjectValue.mockReturnValue(meta({}));
+        const notices: string[] = [];
+        const result = await runLaunchFlow({ blockId: "block-1", provider: PROVIDERS.gemini, log: vi.fn(), onNotify: (text) => notices.push(text) });
+        expect(result).toBe("auth_failed");
+        expect(notices).toEqual([PROVIDERS.gemini.signInHelp]);
+    });
+
+    it("tells the check which ways in the agent's environment sets, never a key's value, and where it runs", async () => {
+        const env = { GEMINI_API_KEY: "secret-value", GOOGLE_GENAI_USE_VERTEXAI: "true", UNRELATED: "x" };
+        hub.getMuxObjectAtom.mockReturnValue(() => meta(env));
+        hub.getObjectValue.mockReturnValue(meta(env));
+        hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: true });
+        await runLaunchFlow({ blockId: "block-1", provider: PROVIDERS.gemini, log: vi.fn() });
+        expect(hub.checkCliAuth.mock.calls[0][1].auth_env).toEqual({
+            GEMINI_API_KEY: "set",
+            GOOGLE_GENAI_USE_VERTEXAI: "true",
+            AGENTMUX_CHECK_CWD: "/work",
+        });
     });
 });
