@@ -57,6 +57,9 @@ const RESULT_TONES: Record<string, PillTone> = {
     pending: "neutral",
 };
 
+/** A step's status as a run result, for its pill's tone; any other status reads as running. */
+const STEP_RESULTS: Record<string, string> = { done: "done", error: "failed", skipped: "skipped", waiting: "waiting" };
+
 function fmtDateTime(ms: number): string {
     return new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(ms);
 }
@@ -193,6 +196,17 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
+/** Its message isn't sent yet: the agent isn't running, and the run tries again (srv keeps it `pending`). */
+function waitsForAgent(row: RunRow): boolean {
+    return row.result === "pending" && row.ended_at_ms == null && row.reason === "target_stopped";
+}
+
+function tookText(row: RunRow): string {
+    if (row.ended_at_ms != null) return fmtTook(row, row.ended_at_ms);
+    if (waitsForAnswer(row)) return t("drone.runs.waitingForAnswer");
+    return t(waitsForAgent(row) ? "drone.runs.waitingForAgent" : "drone.runs.stillRunning");
+}
+
 /** The drone run the person can answer: one that stopped mid-step and has not ended; else null. */
 function answerable(row: RunRow): string | null {
     return row.result === "needs_attention" && row.ended_at_ms == null ? row.drone_run_id : null;
@@ -213,11 +227,11 @@ function RunFields(props: { row: RunRow }): JSX.Element {
                 {field(t("drone.runs.colStartedBy"), startedBy(row()))}
                 {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
                 {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
-                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : t(waitsForAnswer(row()) ? "drone.runs.waitingForAnswer" : "drone.runs.stillRunning"))}
+                {field(t("drone.runs.colTook"), tookText(row()))}
                 {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
                 {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
                 {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
-                {!waitsForAnswer(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
+                {!waitsForAnswer(row()) && !waitsForAgent(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
             </div>
             <Show when={waitsForAnswer(row())}>
                 <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
@@ -298,16 +312,21 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                 <div class="drone-runs-steps">
                     <span class="drone-runs-detail-label">{t("drone.runs.steps")}</span>
                     <For each={steps()}>
-                        {([blockId, st]) => (
-                            <div class="drone-runs-step">
-                                <span class="drone-runs-step-id">{blockId}</span>
-                                <Pill tone={RESULT_TONES[st.status === "done" ? "done" : st.status === "error" ? "failed" : st.status === "skipped" ? "skipped" : "running"] ?? "neutral"}>
-                                    <OutcomeGlyph result={st.status} animateKey={`step:${row().id}:${blockId}:${st.status}`} />
-                                    {st.status}
-                                </Pill>
-                                <span class="drone-runs-step-text">{st.error || stepText(st.output)}</span>
-                            </div>
-                        )}
+                        {([blockId, st]) => {
+                            // The try that found no agent isn't a failed step while the run still waits.
+                            const unsent = () => st.status === "error" && waitsForAgent(row());
+                            const status = () => (unsent() ? "waiting" : st.status);
+                            return (
+                                <div class="drone-runs-step">
+                                    <span class="drone-runs-step-id">{blockId}</span>
+                                    <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
+                                        <OutcomeGlyph result={status()} animateKey={`step:${row().id}:${blockId}:${status()}`} />
+                                        {status()}
+                                    </Pill>
+                                    <span class="drone-runs-step-text">{unsent() ? t("drone.runs.notSentYet") : st.error || stepText(st.output)}</span>
+                                </div>
+                            );
+                        }}
                     </For>
                 </div>
             </Show>

@@ -31,6 +31,7 @@ mod native_picture;
 pub mod drop_source_wrap;
 pub mod replace_page;
 pub mod pane_pool;
+mod promote_report;
 pub mod startup_pools;
 pub mod clipboard;
 pub mod clipboard_image;

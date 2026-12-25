@@ -782,7 +782,7 @@ fn write_change(store: &Store, mut change: EntryChange, actor: &str, reason: &st
     // A new password is a different secret. The pane edit sends the tags it loaded, so a remembered yes for the old
     // password is dropped here rather than carried into the new one, and so is "the site refused it".
     if replaced && kind.name == "login" {
-        change.tags.retain(|t| t != signins::APPROVED_USE && t != signins::REFUSED);
+        change.tags.retain(|t| t != signins::APPROVED_USE && !signins::is_refusal(t));
     }
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.

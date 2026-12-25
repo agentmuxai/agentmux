@@ -237,7 +237,7 @@ fn a_merge_keeps_the_login_that_is_offered_and_carries_no_mark_of_another() {
     let s = store();
     let site = "https://staging.example.com";
     let good = login_in(&s, "Good", site, "alexander", &[], &[(signins::PROFILE, "personal")], "personal");
-    let marks = [signins::REFUSED, super::signups::UNCONFIRMED, signins::APPROVED_USE];
+    let marks = [signins::REFUSED, "refused at https://sso.example.com", super::signups::UNCONFIRMED, signins::APPROVED_USE];
     let refused = login_in(&s, "Refused", site, "alexander", &marks, &[(signins::PROFILE, "personal")], "personal");
     s.vault_touch(&refused, agentmux_common::time::now_ms() + 5).unwrap();
     let err = merge(&s, &merge_req(&[&good, &refused], Some(&refused), false), "builder", &none()).unwrap_err();

@@ -42,7 +42,7 @@
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
 195 crates/cef/src/commands/orphan_reconcile.rs::ui_thread_reconcile
-165 crates/cef/src/commands/pane_pool.rs::promote_pane_pool_window
+162 crates/cef/src/commands/pane_pool.rs::promote_pane_pool_window
 160 crates/cef/src/commands/tear_off_hook/macos.rs::start_tab_drag_tracking
 135 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
 134 crates/cef/src/commands/tear_off_hook/windows.rs::start_hook_session
@@ -54,7 +54,7 @@
 130 crates/cef/src/commands/window_pool.rs::arm_promote_liveness
 123 crates/cef/src/commands/window_pool.rs::demote_promoted_pool_window
 477 crates/cef/src/commands/window_pool.rs::promote_pool_window
-111 crates/cef/src/commands/window_pool.rs::promote_pool_window_for_new_window
+109 crates/cef/src/commands/window_pool.rs::promote_pool_window_for_new_window
 169 crates/cef/src/commands/window_pool.rs::spawn_pool_window
 112 crates/cef/src/dev_authfile.rs::apply_owner_only_dacl
 134 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
@@ -79,7 +79,7 @@
 369 crates/cef/src/ui_tasks/window.rs::CloseWindowTask::Task::execute
 141 crates/cef/src/ui_tasks/window.rs::CreateWindowTask::Task::execute
 114 crates/cef/src/ui_tasks/window.rs::MainFocusReclaimTask::Task::execute
-107 crates/cef/src/ui_tasks/window.rs::begin_drain_and_cascade
+106 crates/cef/src/ui_tasks/window.rs::begin_drain_and_cascade
 142 crates/cef/src/wrr/win_event.rs::QuitWatchdogRecheckTask::Task::execute
 284 crates/cef/src/wrr/win_event.rs::win_event_callback
 101 crates/launcher/build.rs::main
@@ -96,7 +96,7 @@
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
 308 crates/launcher/src/reducer/mod.rs::update
-133 crates/launcher/src/reducer/window.rs::handle_report_window_opened
+124 crates/launcher/src/reducer/window.rs::handle_report_window_opened
 145 crates/launcher/src/saga/mod.rs::SagaCoordinator::apply_action
 126 crates/launcher/src/saga/mod.rs::SagaCoordinator::spawn_saga
 185 crates/launcher/src/saga/mod.rs::run_coordinator
@@ -157,7 +157,6 @@
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
 127 crates/srv-core/src/backend/layout_file.rs::view_from_block
-113 crates/srv-core/src/backend/lsp/supervisor.rs::LspSupervisor::start
 114 crates/srv-core/src/backend/memory/adopt.rs::adopt_under_lease
 159 crates/srv-core/src/backend/memory/reconcile.rs::reconcile_file
 126 crates/srv-core/src/backend/name_resolution.rs::resolve_name_to_uid
@@ -208,7 +207,6 @@
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
-104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 196 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
@@ -254,7 +252,7 @@
 104 frontend/app/util/submenu-hover.ts::createHoverCore
 104 frontend/app/view/accounts/GoogleServicesSection.tsx::GoogleServicesSection
 123 frontend/app/view/agent/buildRuntimeArgs.ts::buildRuntimeArgs
-140 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
+124 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
 107 frontend/app/view/agent/commands/global/login.ts::runLogin
 116 frontend/app/view/agent/components/AgentDocumentView.tsx::AgentDocumentView
 119 frontend/app/view/agent/components/AgentSessionNotices.tsx::AgentSessionNotices
@@ -270,7 +268,7 @@
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
 182 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
 147 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
-218 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
+208 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
 171 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
 134 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions

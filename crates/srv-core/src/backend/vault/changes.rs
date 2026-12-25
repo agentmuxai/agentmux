@@ -109,7 +109,7 @@ pub fn taken(store: &Store, sent: &Sent) -> Result<Option<String>, String> {
     versions::finish_rotation(store, &row.id, &sent.change, Ok(()), &sent.change.by)?;
     // The site took it: a sign-in it had turned down is worth offering again.
     let row = store.vault_get(&sent.entry).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", sent.entry))?;
-    let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| t != signins::REFUSED).collect();
+    let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| !signins::is_refusal(t)).collect();
     if tags != signins::tags_of(&row) {
         let change = EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() };
         super::update_as(store, change, AGENTMUX, "", None)?;
