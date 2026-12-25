@@ -17,6 +17,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use super::mps_failure::{marked_replayed, with_recorded_at};
+
 // ---- Event type constants (match Go) ----
 
 #[allow(dead_code)]
@@ -351,28 +353,6 @@ fn kept_event_bytes(e: &MuxEvent) -> usize {
         + e.sender.capacity()
         + e.scopes.iter().map(|s| s.capacity() + std::mem::size_of::<String>()).sum::<usize>()
         + e.data.as_ref().map_or(0, crate::backend::mem_census::json_bytes)
-}
-
-/// A failure event says when it was recorded (`atMs`, as the stored failure does), so a window that gets it
-/// from the kept events can tell how old it is.
-fn with_recorded_at(mut event: MuxEvent) -> MuxEvent {
-    if event.event == EVENT_AGENT_FAILURE {
-        if let Some(data) = event.data.as_mut().and_then(|d| d.as_object_mut()) {
-            data.entry(crate::backend::blockcontroller::core::META_FAILURE_AT_MS)
-                .or_insert_with(|| agentmux_common::time::now_ms_u64().into());
-        }
-    }
-    event
-}
-
-/// A failure sent from the kept events says so: a pane must not take it for a new one and send the turn again.
-fn marked_replayed(mut event: MuxEvent) -> MuxEvent {
-    if event.event == EVENT_AGENT_FAILURE {
-        if let Some(data) = event.data.as_mut().and_then(|d| d.as_object_mut()) {
-            data.insert("replayed".to_string(), true.into());
-        }
-    }
-    event
 }
 
 // ---- Broker ----
@@ -990,38 +970,6 @@ mod tests {
                 .unwrap()
                 .push((route_id.to_string(), event));
         }
-    }
-
-    #[test]
-    fn a_failure_says_when_it_was_recorded_and_a_replayed_one_says_it_is_replayed() {
-        let broker = Broker::new();
-        let client = Arc::new(TestClient::new());
-        broker.set_client(Box::new(Arc::clone(&client)));
-        let sub = || SubscriptionRequest {
-            event: EVENT_AGENT_FAILURE.to_string(),
-            scopes: vec!["block:a".to_string()],
-            allscopes: false,
-        };
-
-        broker.subscribe("live", sub());
-        broker.publish(MuxEvent {
-            event: EVENT_AGENT_FAILURE.to_string(),
-            scopes: vec!["block:a".to_string()],
-            sender: String::new(),
-            persist: 1,
-            data: Some(serde_json::json!({ "code": "rate_limited" })),
-        });
-        broker.subscribe("late", sub());
-
-        let events = client.received_events();
-        assert_eq!(events.len(), 2);
-        let data = |n: usize| events[n].1.data.clone().unwrap();
-        assert!(data(0)["atMs"].as_u64().unwrap() > 0, "{}", data(0));
-        assert!(data(0).get("replayed").is_none(), "{}", data(0));
-        assert_eq!(data(1)["replayed"], true, "{}", data(1));
-        assert_eq!(data(1)["atMs"], data(0)["atMs"], "the kept event keeps its own time");
-        let kept = broker.read_event_history(EVENT_AGENT_FAILURE, "block:a", 1);
-        assert!(kept[0].data.as_ref().unwrap().get("replayed").is_none(), "only the copy sent to the late route is marked");
     }
 
     #[test]
