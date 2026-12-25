@@ -11,7 +11,9 @@
 //! below it. Git Bash can break that chain (a native program it starts may not be its child), so
 //! the script also gives the command `BUILD_SLOT_RUN=<token>`, which everything it starts
 //! inherits: those processes are counted too, and so is an sccache server, which compiles for the
-//! run although an earlier one may have started it. When the sum has not moved, srv
+//! run although an earlier one may have started it. A program's environment is read only when it
+//! started no earlier than the slot's run, as a run's processes cannot be older. When the sum has
+//! not moved, srv
 //!
 //! - writes `<slot>/idle` (`build-slot status` prints "idle for N min, no CPU"), and
 //! - tells the holder's agent once, then at most once an hour while it stays idle.
@@ -172,10 +174,16 @@ pub struct Idle {
     pub measured: String,
 }
 
+/// Whether a process that started at `started` can belong to a run that took the slot at `since`
+/// (epoch seconds): it cannot be older, give or take clocks rounded to the second.
+fn may_be_of_run(started: u64, since: u64) -> bool {
+    started.saturating_add(2) >= since
+}
+
 /// One look at the slot under `root` at `now` (epoch seconds). `processes` lists the machine's
-/// processes and is only called when a slot is held. Keeps `<slot>/idle` in step with what it
+/// processes, for a run that took the slot at the time it is given, and is only called when a slot is held. Keeps `<slot>/idle` in step with what it
 /// finds, and returns the holder when it is idle.
-pub fn check(root: &Path, watch: &mut Watch, now: u64, processes: impl FnOnce() -> Vec<Proc>) -> Option<Idle> {
+pub fn check(root: &Path, watch: &mut Watch, now: u64, processes: impl FnOnce(u64) -> Vec<Proc>) -> Option<Idle> {
     let Some(holder) = slot::read_holder(root, now) else {
         watch.forget();
         return None;
@@ -186,7 +194,7 @@ pub fn check(root: &Path, watch: &mut Watch, now: u64, processes: impl FnOnce() 
         watch.forget();
         return None;
     };
-    let procs = processes();
+    let procs = processes(holder.since_ms / 1000);
     let counted = run_processes(&procs, pid, &holder.token);
     let cpu = (!counted.is_empty()).then(|| counted.iter().fold(0u64, |sum, p| sum.saturating_add(p.cpu_ms)));
     match watch.observe(&holder.token, cpu, now) {
@@ -222,12 +230,16 @@ pub fn note_text(idle: &Idle, now: u64) -> String {
     )
 }
 
-/// The machine's processes now. Nothing read is kept after the call: the environments it looks through hold other
-/// programs' secrets. Threads are left out, which Linux would otherwise list as processes.
-fn snapshot() -> Vec<Proc> {
+/// The machine's processes now. Environments hold other programs' secrets, so they are read only for the processes that
+/// can be of a run that took the slot at `since`, and nothing read is kept after the call. Threads are left out, which
+/// Linux would otherwise list as processes.
+fn snapshot(since: u64) -> Vec<Proc> {
     let mut sys = sysinfo::System::new();
-    let wanted = sysinfo::ProcessRefreshKind::nothing().with_cpu().with_environ(sysinfo::UpdateKind::Always).without_tasks();
-    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, wanted);
+    let listing = sysinfo::ProcessRefreshKind::nothing().with_cpu().without_tasks();
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, listing);
+    let recent: Vec<sysinfo::Pid> = sys.processes().iter().filter(|(_, p)| may_be_of_run(p.start_time(), since)).map(|(pid, _)| *pid).collect();
+    let environments = sysinfo::ProcessRefreshKind::nothing().with_environ(sysinfo::UpdateKind::Always).without_tasks();
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&recent), false, environments);
     sys.processes()
         .iter()
         .map(|(pid, p)| Proc {
@@ -427,16 +439,26 @@ mod tests {
         holder_slot(root, OWNER, t0 + 30 * 60);
         let idle_file = root.join("slot").join("idle");
         let mut w = Watch::default();
-        let quiet = || vec![p(700, None, 100), p(701, Some(700), 4000)];
+        let quiet = |since: u64| {
+            assert_eq!(since, 1, "the slot's own start");
+            vec![p(700, None, 100), p(701, Some(700), 4000)]
+        };
         assert_eq!(check(root, &mut w, t0, quiet), None, "the first look");
         assert!(!idle_file.exists());
         let idle = check(root, &mut w, t0 + 11 * 60, quiet).expect("11 minutes with no CPU");
         assert_eq!((idle.since, idle.notify, idle.holder.agent.as_str()), (t0, true, "lazo"));
         let text = std::fs::read_to_string(&idle_file).unwrap();
         assert_eq!(text, format!("token=tok\nidle_since={t0}\nmeasured=p700.exe, p701.exe\n"));
-        let busy = || vec![p(700, None, 100), p(701, Some(700), 90_000)];
+        let busy = |_: u64| vec![p(700, None, 100), p(701, Some(700), 90_000)];
         assert_eq!(check(root, &mut w, t0 + 12 * 60, busy), None);
         assert!(!idle_file.exists(), "work removes the note");
+    }
+
+    #[test]
+    fn only_a_process_no_older_than_the_run_has_its_environment_read() {
+        assert!(may_be_of_run(T0, T0) && may_be_of_run(T0 + 60, T0));
+        assert!(may_be_of_run(T0 - 2, T0), "clocks rounded to the second");
+        assert!(!may_be_of_run(T0 - 3, T0) && !may_be_of_run(0, T0));
     }
 
     #[test]
@@ -444,10 +466,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mut w = Watch::default();
-        let never = || -> Vec<Proc> { panic!("no slot is held: the machine's processes are not listed") };
+        let never = |_: u64| -> Vec<Proc> { panic!("no slot is held: the machine's processes are not listed") };
         assert_eq!(check(root, &mut w, agentmux_common::time::now_secs_u64(), never), None);
         holder_slot(root, "agent=lazo\npid=1\ntoken=tok\nstart=1\ncmd=x\n", agentmux_common::time::now_secs_u64());
-        let never = || -> Vec<Proc> { panic!("no usable process id: the processes are not listed") };
+        let never = |_: u64| -> Vec<Proc> { panic!("no usable process id: the processes are not listed") };
         assert_eq!(check(root, &mut w, agentmux_common::time::now_secs_u64(), never), None, "a script from before version 9 wrote no Windows id");
     }
 
