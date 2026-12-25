@@ -1298,9 +1298,9 @@ jobs:
       - name: No review-history narration in new comments
         run: node scripts/check-comment-hygiene.mjs
       # One stable key order in the locale files (wish#29): a new key goes where it sorts instead of at the end, so
-      # two PRs stop conflicting on the same tail. Report-only until the one-time re-sort lands; then `--check`.
-      - name: Locale keys are in one order (report only until the re-sort)
-        run: node scripts/check-locale-order.mjs
+      # two PRs stop conflicting on the same tail. Fix a failure with `node scripts/check-locale-order.mjs --fix`.
+      - name: Locale keys are in one order
+        run: node scripts/check-locale-order.mjs --check
       # The Swarm pane is called Fleet: no English string, widget label or settings heading says the old name.
       - name: No visible text says Swarm
         run: node scripts/check-no-swarm-strings.mjs

@@ -12,9 +12,8 @@
 //   node scripts/check-locale-order.mjs [file] --check    exit 1 while any key is out of order
 //   node scripts/check-locale-order.mjs [file] --fix      rewrite the file in key order
 //
-// The default file is frontend/app/i18n/locales/en.json. CI and the preflight gates run the report form until the
-// one-time re-sort lands: the re-sort makes every open PR that touches the file conflict once, so it is its own PR
-// and only then does the gate become `--check`.
+// The default file is frontend/app/i18n/locales/en.json. CI and the preflight gates run `--check`; a new key that
+// lands out of order is put in its place with `--fix`.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
