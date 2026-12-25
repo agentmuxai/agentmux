@@ -56,10 +56,11 @@ export function resetPinnedCard(): void {
     loosePin.set(null);
 }
 
-/** The row's card whose panel is showing: another row's takes its place, focus in it or not. A tooltip does not. */
+/** The row's card whose panel is showing: another row's takes its place, focus in it or not, and so does the same entry's in another pane. A tooltip does not. */
 let showing: ShownCard | null = null;
 
-type ShownCard = { entryId: string; close: () => void };
+/** A row is its entry in its pane (`pin` is the pane's): a refresh remakes the row, which is still the same one. */
+type ShownCard = { entryId: string; pin: ReturnType<typeof createPin>; close: () => void };
 
 /** Focus goes through the link focus claim (focusOnOpen), as any field a person's own action opens. */
 const focusFirst = (el: HTMLElement): void => {
@@ -105,7 +106,7 @@ function holdPlaceWhileOpen(open: () => boolean, card: ShownCard, handle: OpenTi
     };
     createEffect(() => {
         if (open()) {
-            if (showing && showing.entryId !== card.entryId) showing.close();
+            if (showing && (showing.entryId !== card.entryId || showing.pin !== card.pin)) showing.close();
             showing = card;
             claimOpen(handle);
         } else {
@@ -140,7 +141,7 @@ export function createDetailsCard(entryId: string) {
         setHover(false);
         setFocused(false);
     };
-    const card = { entryId, close: shut };
+    const card = { entryId, pin, close: shut };
     const handle: OpenTip = {
         close: () => {
             // A tooltip claims the one open slot, on a control inside the panel (a Stop button, a Check button) or anywhere
