@@ -2785,6 +2785,8 @@
     "swarm.initiatives.signs": "Signs it is on course (optional)",
     "swarm.initiatives.signsHelp": "What would show in the agent's work. The judge reads only the end of its conversation and the tasks it holds.",
     "swarm.initiatives.until": "Ends on (optional)",
+    "swarm.initiatives.takeOver": "Once you change its words or end date, only you can change or end it.",
+    "swarm.initiatives.pastDate": "Pick today or a later day.",
     "swarm.initiatives.save": "Save",
     "swarm.initiatives.cancel": "Cancel",
     "swarm.initiatives.edit": "Edit",

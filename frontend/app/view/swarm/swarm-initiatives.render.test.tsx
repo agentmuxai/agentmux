@@ -209,6 +209,39 @@ describe("InitiativesPanel rows", () => {
     });
 });
 
+describe("InitiativesPanel's form", () => {
+    const edited = async (over: Partial<SupervisorInitiative>) => {
+        rpc.list.mockResolvedValue(listed(initiative(over)));
+        const view = panel();
+        await waitFor(() => expect(view.container.textContent).toContain("Nightly build green"));
+        fireEvent.click(button(view.container, "Edit"));
+        return view.container;
+    };
+
+    it("keeps an end time it did not touch", async () => {
+        // Not at the end of its day, as an agent sets one.
+        const until = new Date(2027, 0, 15, 14, 30).getTime();
+        const container = await edited({ until_ms: until });
+        fireEvent.submit(container.querySelector("form")!);
+        await waitFor(() => expect(rpc.save).toHaveBeenCalled());
+        expect(rpc.save.mock.calls[0][1].until_ms).toBe(until);
+    });
+
+    it("refuses a day that has passed, in words", async () => {
+        const container = await edited({});
+        fireEvent.input(container.querySelector('input[type="date"]')!, { target: { value: "2020-01-01" } });
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain("today or a later day");
+        expect(button(container, "Save").disabled).toBe(true);
+    });
+
+    it("says beside Save why one was refused, without the code", async () => {
+        rpc.save.mockRejectedValue(new Error("SET_BY_HIGHER: the person set this initiative"));
+        const container = await edited({});
+        fireEvent.submit(container.querySelector("form")!);
+        await waitFor(() => expect(container.querySelector('form [role="alert"]')?.textContent).toBe("the person set this initiative"));
+    });
+});
+
 describe("the chip", () => {
     const meta = (summary: unknown) => ({ agentProvider: "claude", "supervisor:aims": summary });
     const chip = (summary: unknown, onInitiatives?: () => void) =>

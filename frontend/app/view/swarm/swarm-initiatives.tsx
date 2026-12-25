@@ -57,22 +57,29 @@ const dateValue = (ms: number) => {
 };
 const endOfDay = (value: string) => (value ? new Date(`${value}T23:59:59`).getTime() : 0);
 
-type Words = { name: string; aim: string; signs: string; until: string };
+type Words = { name: string; aim: string; signs: string; until_ms: number };
 type Sent = Omit<Parameters<typeof RpcApi.SupervisorSaveInitiativeCommand>[1], "block_id">;
 
-function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => Promise<void>; onCancel: () => void }): JSX.Element {
+function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => Promise<string | null>; onCancel: () => void }): JSX.Element {
     const [name, setName] = createSignal(props.from?.name ?? "");
     const [aim, setAim] = createSignal(props.from?.aim ?? "");
     const [signs, setSigns] = createSignal(props.from?.signs ?? "");
-    const [until, setUntil] = createSignal(dateValue(props.from?.until_ms ?? 0));
+    const was = { until_ms: props.from?.until_ms ?? 0 };
+    const [until, setUntil] = createSignal(dateValue(was.until_ms));
     const [busy, setBusy] = createSignal(false);
-    const ready = () => name().trim() !== "" && aim().trim() !== "";
+    const [refused, setRefused] = createSignal<string | null>(null);
+    // An end time an agent set is not at the end of its day: an untouched date keeps it as it is.
+    const untouched = () => until() === dateValue(was.until_ms);
+    const past = () => !untouched() && until() !== "" && until() < dateValue(Date.now());
+    const ready = () => name().trim() !== "" && aim().trim() !== "" && !past();
+    // Rewording another's makes it the person's to hold.
+    const takesOver = () => !!props.from && props.from.set_by !== "person" && props.from.changed_by !== "person";
     const save = async (e: Event) => {
         e.preventDefault();
         if (!ready() || busy()) return;
         setBusy(true);
         try {
-            await props.onSave({ name: name(), aim: aim(), signs: signs(), until: until() });
+            setRefused(await props.onSave({ name: name(), aim: aim(), signs: signs(), until_ms: untouched() ? was.until_ms : endOfDay(until()) }));
         } finally {
             setBusy(false);
         }
@@ -89,8 +96,18 @@ function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => 
                 <TextArea rows={2} maxLength={300} value={signs()} onInput={(e) => setSigns(e.currentTarget.value)} />
             </Field>
             <Field layout="stacked" label={t("swarm.initiatives.until")}>
-                <TextInput type="date" value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
+                <TextInput type="date" min={dateValue(Date.now())} value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
             </Field>
+            <Show when={takesOver()}>
+                <div class="swarm-initiatives-note">{t("swarm.initiatives.takeOver")}</div>
+            </Show>
+            <Show when={past() ? t("swarm.initiatives.pastDate") : refused()}>
+                {(why) => (
+                    <div class="swarm-initiatives-error" role="alert">
+                        {why()}
+                    </div>
+                )}
+            </Show>
             <div class="swarm-initiative-actions">
                 <Button density="compact" onClick={() => props.onCancel()}>
                     {t("swarm.initiatives.cancel")}
@@ -167,7 +184,8 @@ export function InitiativesPanel(props: {
     /** The initiative being edited, "new" for one being added, null for neither. */
     const [editing, setEditing] = createSignal<string | null>(null);
 
-    const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    // Without the code srv starts its reasons with.
+    const words = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^[A-Z][A-Z_]+: /, "");
     const load = async () => {
         try {
             setList(await RpcApi.SupervisorInitiativesCommand(TabRpcClient, { block_id: props.blockId }));
@@ -181,20 +199,27 @@ export function InitiativesPanel(props: {
     const moved = createMemo(() => `${props.blockId} ${JSON.stringify(props.meta?.["supervisor:aims"] ?? null)}`);
     createEffect(on(moved, () => void load()));
 
-    /** Send a change; whether it was taken. */
-    const send = async (change: Sent) => {
+    /** Send a change; why it was refused, or null when it was taken. */
+    const attempt = async (change: Sent) => {
         try {
             setList(await RpcApi.SupervisorSaveInitiativeCommand(TabRpcClient, { block_id: props.blockId, ...change }));
             setError(null);
-            return true;
+            return null;
         } catch (e) {
-            setError(words(e));
-            return false;
+            return words(e);
         }
     };
+    /** A change from a row, whose refusal is said at the top; whether it was taken. */
+    const send = async (change: Sent) => {
+        const why = await attempt(change);
+        if (why !== null) setError(why);
+        return why === null;
+    };
+    /** The form says its own refusal, beside Save. */
     const save = async (id: string | undefined, w: Words) => {
-        const taken = await send({ id, name: w.name, aim: w.aim, signs: w.signs, until_ms: endOfDay(w.until) });
-        if (taken) setEditing(null);
+        const why = await attempt({ id, ...w });
+        if (why === null) setEditing(null);
+        return why;
     };
 
     const items = () => list()?.initiatives ?? [];
