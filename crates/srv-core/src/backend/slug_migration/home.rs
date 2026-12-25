@@ -103,8 +103,7 @@ impl Home {
         for branch in list_dirs(&self.root.join("dev"))? {
             if has_objects_db(&branch.join("data")) {
                 let name = format!("dev/{}", file_name(&branch));
-                out.push(Install { name, versions: vec![VersionData { label: String::new(), data: branch.join("data") }], dir: branch });
-                continue;
+                out.push(Install { name, versions: vec![VersionData { label: String::new(), data: branch.join("data") }], dir: branch.clone() });
             }
             for clone in list_dirs(&branch)? {
                 if has_objects_db(&clone.join("data")) {
