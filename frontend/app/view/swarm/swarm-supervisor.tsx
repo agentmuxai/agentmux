@@ -114,6 +114,8 @@ export function SupervisorChip(props: {
         if (!a) return "";
         if (a.slipped) return t("swarm.initiatives.chipSlipped");
         if (a.stopped) return t("swarm.initiatives.chipStopped");
+        if (a.active === 0) return t("swarm.initiatives.chipPaused");
+        if (a.paused) return t("swarm.initiatives.chipNoLooks");
         return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
     };
     const aimsTitle = () => {
@@ -185,7 +187,9 @@ export function SupervisorChip(props: {
                 <Show when={aims() && on()}>
                     <span class="swarm-supervisor-aims">{aimsWords()}</span>
                     {/* In a narrow pane the number stands beside the icon instead; the tooltip has the words. */}
-                    <span class="swarm-supervisor-aims-count">{aims()?.active}</span>
+                    <Show when={aims()?.active}>
+                        <span class="swarm-supervisor-aims-count">{aims()?.active}</span>
+                    </Show>
                 </Show>
             </Button>
         </Show>

@@ -21,7 +21,10 @@ import type { SupervisorInitiatives } from "@/types/rpc/SupervisorInitiatives";
 const ACTIVE_MAX = 3;
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const day = (ms: number) => new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" });
+// Kept together, so a narrow pane does not break a date in two.
+const day = (ms: number) => new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" }).replace(/ /g, "\u00a0");
+/** A time of today by the clock; one of another day with its date. */
+const when = (ms: number) => (new Date(ms).toDateString() === new Date().toDateString() ? clock(ms) : `${day(ms)} ${clock(ms)}`);
 
 const addedBy = (i: SupervisorInitiative) => {
     const date = day(i.set_at_ms);
@@ -42,10 +45,10 @@ export function initiativeStanding(i: SupervisorInitiative): string {
     if (i.state === "paused") return t("swarm.initiatives.paused");
     if (i.reminders_paused) return t("swarm.initiatives.remindersStopped");
     if (!i.finding) return t("swarm.initiatives.notLooked");
-    if (i.finding === "on_course") return t("swarm.initiatives.onCourse", { time: clock(i.finding_at_ms) });
-    if (i.finding === "unknown") return t("swarm.initiatives.unknown", { time: clock(i.finding_at_ms) });
-    if (i.reminded_at_ms > 0 && i.reminded_at_ms >= i.finding_at_ms) return t("swarm.initiatives.reminded", { time: clock(i.reminded_at_ms) });
-    return t("swarm.initiatives.slipped", { time: clock(i.finding_at_ms) });
+    if (i.finding === "on_course") return t("swarm.initiatives.onCourse", { time: when(i.finding_at_ms) });
+    if (i.finding === "unknown") return t("swarm.initiatives.unknown", { time: when(i.finding_at_ms) });
+    if (i.reminded_at_ms > 0 && i.reminded_at_ms >= i.finding_at_ms) return t("swarm.initiatives.reminded", { time: when(i.reminded_at_ms) });
+    return t("swarm.initiatives.slipped", { time: when(i.finding_at_ms) });
 }
 
 /** A date field's value for a time, in the person's zone, and the end of that day for a value. */
