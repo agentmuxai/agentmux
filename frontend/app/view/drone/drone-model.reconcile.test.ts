@@ -82,3 +82,35 @@ describe("DroneViewModel terminal reconcile", () => {
         model.dispose();
     });
 });
+
+describe("DroneViewModel steps that started before the subscription", () => {
+    const going = (status: string) => ({
+        id: "run-old",
+        drone_id: "d1",
+        status,
+        block_states: { a: { status: "running" }, b: { status: "pending" }, c: { status: "done" } },
+    });
+    const run = async (row: unknown) => {
+        runsImpl = () => Promise.resolve([row]);
+        const model = new DroneViewModel({ blockId: `reconcile-block-${++blockSeq}`, meta: () => ({}) } as unknown as PaneTabHostContext);
+        await model.openDrone("d1");
+        await flush();
+        await model.run();
+        await flush();
+        return model;
+    };
+
+    it("shows the running and the waiting ones from the run's row, and lets a live event change them", async () => {
+        const model = await run(going("running"));
+        expect(model.blockStatusAtom()).toEqual({ a: "running", b: "waiting-for-slot" });
+        handlers.get("dronerun:run-old")!({ kind: "agent_slot", block_id: "b", waiting: false });
+        expect(model.blockStatusAtom()).toEqual({ a: "running", b: "running" });
+        model.dispose();
+    });
+
+    it("does not call a step running when the run as a whole is waiting", async () => {
+        const model = await run(going("waiting"));
+        expect(model.blockStatusAtom()).toEqual({ b: "waiting-for-slot" });
+        model.dispose();
+    });
+});

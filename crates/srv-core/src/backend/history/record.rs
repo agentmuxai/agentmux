@@ -43,9 +43,46 @@ pub(crate) struct RecordSession {
     /// `(zone, start, end)` byte ranges of the zone's `output`, in record
     /// order. Empty for a session only the segment log knows.
     pub ranges: Vec<(String, i64, i64)>,
+    /// Its lines in each zone that has any, in record order.
+    pub parts: Vec<ZonePart>,
     /// Receive times of its first and last lines (unix ms); 0 = unknown.
     pub first_ms: i64,
     pub last_ms: i64,
+}
+
+/// What one zone holds of a session: a session carries on after "New
+/// conversation" when the provider keeps its id, so it can have several.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ZonePart {
+    pub zone: String,
+    /// Where its last lines in the zone end.
+    pub end: i64,
+    /// Receive times of its first and last lines in the zone (unix ms); 0 = unknown.
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
+
+impl RecordSession {
+    /// Adds a run of its lines in `zone`, received from `first` to `last`.
+    fn add_run(&mut self, zone: &str, run: &Run, (first, last): (i64, i64)) {
+        self.ranges.push((zone.to_string(), run.start, run.end));
+        widen(&mut self.first_ms, &mut self.last_ms, first, last);
+        match self.parts.last_mut().filter(|p| p.zone == zone) {
+            Some(part) => {
+                part.end = run.end;
+                widen(&mut part.first_ms, &mut part.last_ms, first, last);
+            }
+            None => self.parts.push(ZonePart { zone: zone.to_string(), end: run.end, first_ms: first, last_ms: last }),
+        }
+    }
+}
+
+/// Widens `first_ms..=last_ms` to take in `first..=last`; 0 is unknown.
+fn widen(first_ms: &mut i64, last_ms: &mut i64, first: i64, last: i64) {
+    if first != 0 && (*first_ms == 0 || first < *first_ms) {
+        *first_ms = first;
+    }
+    *last_ms = (*last_ms).max(last);
 }
 
 /// Consecutive lines of one session.
@@ -173,22 +210,18 @@ impl AgentRecords {
             }
             let stamps = zone_stamps(store, zone, &runs);
             for (i, run) in runs.iter().enumerate() {
-                let (first, last) = stamps.get(i).copied().unwrap_or((0, 0));
                 let session = by_id.entry(run.session_id.clone()).or_insert_with(|| {
                     order.push(run.session_id.clone());
                     RecordSession {
                         session_id: run.session_id.clone(),
                         cwd: scan.cwd.get(&run.session_id).cloned(),
                         ranges: Vec::new(),
+                        parts: Vec::new(),
                         first_ms: 0,
                         last_ms: 0,
                     }
                 });
-                session.ranges.push((zone.clone(), run.start, run.end));
-                if first != 0 && (session.first_ms == 0 || first < session.first_ms) {
-                    session.first_ms = first;
-                }
-                session.last_ms = session.last_ms.max(last);
+                session.add_run(zone, run, stamps.get(i).copied().unwrap_or((0, 0)));
                 if session.cwd.is_none() {
                     session.cwd = scan.cwd.get(&run.session_id).cloned();
                 }
@@ -205,6 +238,7 @@ impl AgentRecords {
                     session_id: sid,
                     cwd: Some(segment.start.cwd).filter(|c| !c.is_empty()),
                     ranges: Vec::new(),
+                    parts: Vec::new(),
                     first_ms: segment.start.started_at_ms,
                     last_ms: segment.ended_at_ms.unwrap_or(segment.start.started_at_ms),
                 }
@@ -716,6 +750,41 @@ mod tests {
         let (messages, skipped) = records.read(&sessions[0]).unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(skipped, 1);
+    }
+
+    /// The scan reads whole conversations, slowly on a loaded machine: none of it may wait for the store's writer,
+    /// which every agent's appends share.
+    #[test]
+    fn the_record_is_read_while_the_writer_holds_its_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+        let first = init("s1", "/w");
+        append(&fs, &zone(), &[first.clone()]);
+        stamp(&fs, &zone(), 0, 1_000);
+        append(&fs, &zone(), &[assistant("s1", "answer")]);
+        stamp(&fs, &zone(), first.len() as u64 + 1, 5_000);
+
+        let held = fs.lock_conn();
+        let reader = {
+            let fs = fs.clone();
+            std::thread::spawn(move || {
+                let records = AgentRecords::new(Some(fs.clone()));
+                let (sessions, problems) = records.sessions_of(UID);
+                let (messages, _) = records.read(&sessions[0]).unwrap();
+                let zones = fs.zone_ids_with_prefix("agent:").unwrap();
+                (problems, sessions[0].last_ms, messages.len(), zones)
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !reader.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reader.is_finished(), "the history scan waited for the writer's connection");
+        drop(held);
+        let (problems, last_ms, messages, zones) = reader.join().unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((last_ms, messages), (5_000, 1));
+        assert_eq!(zones, vec![zone()]);
     }
 
     #[test]

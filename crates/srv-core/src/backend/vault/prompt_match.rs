@@ -21,8 +21,9 @@
 //!
 //! **Other sites.** A login may list further origins it is used on (`also_sites`). Where no login is saved for the
 //! prompt's own origin, one that lists it answers, under the same rules, and one that names a realm only for that
-//! realm. The person is asked each time, no realm is written, and a refusal there does not mark the login
-//! ([`signins::refused_by_id`]): it still works on its own site. What the person then types is saved for that origin.
+//! realm. The person is asked each time, with the login's own site named: a yes remembered for that site does not
+//! count there. No realm is written, and a refusal there marks that site only ([`signins::refused_by_id`]): the login
+//! still works on its own. What the person then types is saved for that origin.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -204,7 +205,7 @@ fn on_other_site(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Resu
     }
     let listed = |f: &BTreeMap<String, String>| f.contains_key(signins::SITE) && !f.contains_key(signins::PROXY) && signins::also_of(f).iter().any(|o| signins::same_site(o, &s.origin));
     let (all, unshared) = reach(store, s, owner, &listed)?;
-    let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row)).collect();
+    let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row) && !signins::refused_at(&r.row, &s.origin)).collect();
     if live.is_empty() {
         return Ok(Err(if !all.is_empty() {
             Why::Refused
@@ -299,7 +300,7 @@ pub fn record_realm(store: &Store, s: &Space, owner: Option<&ProfileOwner>, id: 
 pub fn words(why: &Why, origin: &str, realm: &str) -> String {
     let site = origin_words(origin);
     match why {
-        Why::NoLogin => format!("No saved sign-in for {site} is available to this pane's profile, so nothing could answer its sign-in prompt."),
+        Why::NoLogin => format!("No saved sign-in for {site} is available to this pane's profile, so nothing could answer its sign-in prompt. One counts when that exact origin is its site or one of its also_sites (Vault update adds one), and it is saved for this profile or shared with its agent (Vault share), in a Vault the agent may use."),
         Why::NotShared => format!("A saved sign-in for {site} exists, but it is not shared with this agent's profile: ask the person to share it with Vault `share`."),
         Why::Refused => format!("The saved sign-in for {site} was turned down by the site earlier, so it is not tried again: the person can check its password in the Vault."),
         Why::NoRealm => format!("{site} asked for a sign-in that names no realm (or a proxy's), and a saved sign-in is only answered for a site prompt that names its realm."),

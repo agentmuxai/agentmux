@@ -11,7 +11,7 @@
 
 import { preventUnhandled } from "@atlaskit/pragmatic-drag-and-drop/prevent-unhandled";
 import clsx from "clsx";
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { notifyPaneReflow } from "@/app/platform/pane-anim";
 import type { JSX } from "solid-js";
 import { debounce, throttle } from "throttle-debounce";
@@ -45,10 +45,17 @@ const ResizeHandle = (props: ResizeHandleComponentProps) => {
         document.body.style.cursor = cursorStyle();
     }
 
-    const onPointerRelease = debounce(30, (event: PointerEvent) => {
+    const onPointerRelease = debounce(30, () => {
         setTrackingPointer(undefined);
         document.body.style.cursor = "";
         props.layoutModel.onResizeEnd();
+    });
+
+    // A handle goes with its pane: one removed while it holds the pointer gets no lostpointercapture, so the
+    // drag is ended from here.
+    onCleanup(() => {
+        handlePointerMove.cancel();
+        if (trackingPointer() !== undefined) onPointerRelease();
     });
 
     return (

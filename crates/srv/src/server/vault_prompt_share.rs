@@ -17,8 +17,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::backend::browser_profiles_store::agent_profile_id;
-use crate::backend::vault::shares;
-use crate::backend::vault::no_card;
+use crate::backend::vault::{no_card, shares};
 use crate::backend::vault::prompt_match;
 use crate::backend::vault::signins::{self, ProfileOwner, Space};
 

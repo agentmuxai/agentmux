@@ -37,6 +37,7 @@ vi.mock("@/store/global", () => ({
     getApi: () => ({
         toggleDevtools: () => log("toggleDevtools"),
         openExternal: (url: string) => log(`openExternal ${url}`),
+        getAboutModalDetails: () => ({}),
     }),
     settingsAtom: () => ({}),
 }));

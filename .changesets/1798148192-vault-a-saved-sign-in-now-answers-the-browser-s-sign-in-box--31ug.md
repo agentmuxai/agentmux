@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Vault: a saved sign-in now answers the browser's sign-in box at its other sites too, asking you each time.
+Vault: AgentMux asks before using a saved login at another of its sites, and names the site it was saved for.

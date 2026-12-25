@@ -418,7 +418,7 @@ fn nothing_is_written_onto_a_login_used_at_one_of_its_other_sites() {
     let id = listed(&s, &[]);
     assert!(!record_realm(&s, &there(REALM), None, &id, "you").unwrap(), "the realm belongs to another site");
     assert!(!signins::fields_of(&s.vault_get(&id).unwrap().unwrap()).contains_key("realm"));
-    // Turned down there: it still works on its own site, so it is not marked.
+    // Turned down there: only that site is marked, and it still works on its own.
     signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
     assert!(signins::offered(&s.vault_get(&id).unwrap().unwrap()));
     signins::refused_by_id(&s, &id, SITE).unwrap();
@@ -434,4 +434,114 @@ fn a_shared_login_answers_at_its_other_sites_in_the_agents_own_profile() {
     shares::add(&s, &id, PULP).unwrap();
     let m = answer(&s, &sp, Some(&pulp())).unwrap();
     assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), true, true));
+}
+
+// ── a login that lists further origins (`also_sites`) ──────────────────────────────────────────────────────────
+
+const HOST_B: &str = "https://b.staging.example.com";
+
+fn at_b(profile: &str, realm: &str) -> Space {
+    space(profile, HOST_B, realm)
+}
+
+#[test]
+fn a_login_that_lists_the_origin_answers_its_prompt_by_realm_and_is_asked_each_time() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    let m = answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), false, true));
+    assert_eq!(m.saved_site().as_deref(), Some(SITE), "the question names the login's own site");
+    assert!(shares::add(&s, &id, PULP).unwrap());
+    let m = answer(&s, &at_b(&own(PULP), REALM), Some(&pulp())).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), true, true));
+    assert_eq!(m.saved_site().as_deref(), Some(SITE));
+    // Exact origins only: not a sibling, and not for another realm or a proxy.
+    assert_eq!(why(&s, &space(signins::PERSONAL, "https://c.staging.example.com", REALM), None), Why::NoLogin);
+    assert_eq!(why(&s, &at_b(signins::PERSONAL, "Another"), None), Why::RealmMismatch(vec![REALM.to_string()]));
+    assert_eq!(why(&s, &Space { proxy: true, ..at_b(signins::PERSONAL, REALM) }, None), Why::NoLogin);
+}
+
+#[test]
+fn a_login_saved_for_the_origin_comes_before_one_that_only_lists_it() {
+    let s = store();
+    let own_b = login_at(&s, "personal", HOST_B, "sam", &[("realm", REALM)]);
+    // Saved afterwards, so newer: it still does not take the other host's prompt.
+    login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    assert_eq!(answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap().row.id, own_b);
+    // The same for the first use: the host's own realm-less login is not one of "two".
+    let s = store();
+    let own_b = login_at(&s, "personal", HOST_B, "sam", &[]);
+    login_at(&s, "personal", SITE, "alex", &[("also_sites", HOST_B)]);
+    let m = answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap();
+    assert_eq!((m.row.id, m.first), (own_b, true));
+}
+
+#[test]
+fn a_first_use_at_a_listed_origin_never_writes_the_realm() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("also_sites", HOST_B)]);
+    let sp = at_b(signins::PERSONAL, REALM);
+    let m = answer(&s, &sp, None).unwrap();
+    assert_eq!((m.row.id.as_str(), m.first), (id.as_str(), true));
+    assert!(fill_first(&s, &sp, None, &id, "pulp").unwrap().is_some());
+    assert!(!record_realm(&s, &sp, None, &id, "you").unwrap());
+    assert!(!signins::fields_of(&s.vault_get(&id).unwrap().unwrap()).contains_key("realm"));
+    // The login's own site still does.
+    assert!(record_realm(&s, &here(REALM), None, &id, "you").unwrap());
+}
+
+#[test]
+fn a_remembered_yes_does_not_carry_to_a_listed_origin() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    signins::approve_use(&s, &at_b(signins::PERSONAL, REALM)).unwrap();
+    assert!(!signins::approved_use(&row()), "a yes at a listed origin is not remembered");
+    signins::approve_use(&s, &here(REALM)).unwrap();
+    assert!(signins::approved_for(&row(), &here(REALM)));
+    assert!(!signins::approved_for(&row(), &at_b(signins::PERSONAL, REALM)), "asked again there");
+}
+
+#[test]
+fn the_sites_own_login_comes_first_even_without_a_realm_and_two_that_list_it_are_not_chosen_between() {
+    let s = store();
+    let own_b = login_at(&s, "personal", HOST_B, "sam", &[]);
+    login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    let m = answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap();
+    assert_eq!((m.row.id, m.first), (own_b, true));
+
+    let s = store();
+    login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    login_at(&s, "personal", "https://other.example.com", "pat", &[("realm", REALM), ("also_sites", HOST_B)]);
+    assert_eq!(why(&s, &at_b(signins::PERSONAL, REALM), None), Why::Several(2));
+    assert!(signins::find(&s, &at_b(signins::PERSONAL, REALM)).unwrap().is_none(), "neither is picked");
+}
+
+#[test]
+fn a_site_that_turns_a_login_down_is_marked_alone_until_the_password_changes() {
+    let s = store();
+    let both = format!("{OTHER_SITE} {HOST_B}");
+    let id = login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", &both)]);
+    signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
+    assert_eq!(why(&s, &there(REALM), None), Why::Refused);
+    assert!(answer(&s, &at_b(signins::PERSONAL, REALM), None).is_ok(), "another listed site");
+    assert!(answer(&s, &here(REALM), None).is_ok(), "its own site");
+    signins::save(&s, &here(REALM), "alex", "pw-secret-value").unwrap();
+    assert_eq!(why(&s, &there(REALM), None), Why::Refused, "the same password again");
+    signins::save(&s, &here(REALM), "alex", "pw-newer-value").unwrap();
+    assert!(answer(&s, &there(REALM), None).is_ok(), "another password is worth trying there");
+}
+
+#[test]
+fn a_password_replaced_from_elsewhere_clears_the_mark_of_a_listed_site() {
+    let s = store();
+    let id = listed(&s, &[]);
+    signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
+    let was = s.vault_get(&id).unwrap().unwrap();
+    let parts = Parts([("password".to_string(), "pw-newer-value".to_string())].into());
+    let key = seal::key(false).unwrap();
+    let changed = VaultRow { sealed: seal::seal(&key, &id, &parts).unwrap(), ..was.clone() };
+    assert!(s.vault_update_kept(&changed, &was.sealed, &was.fields, None).unwrap());
+    signins::offer_again(&s, &id, &was.sealed);
+    assert!(answer(&s, &there(REALM), None).is_ok());
 }

@@ -171,11 +171,29 @@ pub struct HistorySession {
     pub bytes: u64,
     /// All of it is in archived conversations.
     pub archived: bool,
-    /// The zone holding its last lines, and the byte where they end: where
-    /// the Agent History view's "Jump to" loads up to (`history.locate`).
+    /// The zone holding its last lines, and the byte where they end.
     pub zone: String,
     #[ts(type = "number")]
     pub end_byte: u64,
+    /// Every conversation that holds lines of it: more than one when it
+    /// carried on after "New conversation" archived the record.
+    pub conversations: Vec<HistorySessionPart>,
+}
+
+/// What one conversation, current or archived, holds of a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistorySessionPart {
+    pub zone: String,
+    /// The byte where its last lines there end: where the Agent History
+    /// view's "Jump to" loads up to (`history.locate`).
+    #[ts(type = "number")]
+    pub end_byte: u64,
+    /// Receive times of its first and last lines there, in Unix milliseconds; 0 = unknown.
+    #[ts(type = "number")]
+    pub first_ms: u64,
+    #[ts(type = "number")]
+    pub last_ms: u64,
 }
 
 /// What `history.agent_sessions` answers.

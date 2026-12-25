@@ -254,14 +254,28 @@ export async function agentDraft(agentId: string): Promise<string | undefined> {
 
 const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const draftPending = new Map<string, string>();
+/** The latest draft write sent to srv, per agent. */
+const draftWrites = new Map<string, Promise<unknown>>();
 
-function flushDraft(agentId: string): void {
+function flushDraft(agentId: string): Promise<unknown> | undefined {
     clearTimeout(draftTimers.get(agentId));
     draftTimers.delete(agentId);
     const text = draftPending.get(agentId);
     draftPending.delete(agentId);
-    if (text === undefined) return;
-    void RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text }).catch(() => {});
+    if (text !== undefined) {
+        draftWrites.set(agentId, RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text }).catch(() => {}));
+    }
+    return draftWrites.get(agentId);
+}
+
+/**
+ * Make the draft write still waiting now, and resolve when srv has answered it. For what has srv write the draft next
+ * (Shut down): a write of ours landing later would replace what srv put there.
+ */
+export async function flushAgentDraft(agentId: string): Promise<void> {
+    // `/shutdown` runs from inside the send that then empties the box: let that write be queued first.
+    await Promise.resolve();
+    await flushDraft(agentId);
 }
 
 /** Keep the agent's draft in srv, a moment after the last change; an empty one removes it. */
@@ -285,4 +299,5 @@ export function resetAgentInputHistoryForTests(): void {
     for (const t of draftTimers.values()) clearTimeout(t);
     draftTimers.clear();
     draftPending.clear();
+    draftWrites.clear();
 }
