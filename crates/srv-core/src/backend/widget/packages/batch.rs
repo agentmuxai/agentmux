@@ -1,10 +1,20 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What an approval records, and approving the widgets of one pack in one write of the approvals file.
+//! What an approval records, approving the widgets of one pack in one write of the approvals file, and what a pack's
+//! widget may not do by itself.
 
 use super::{package_hash, read_package, sig, write_approvals, write_approvals_removing, Approval, Inner, WidgetKind, WidgetPackages};
+use crate::backend::pack::store::{owners, root_beside};
 use crate::backend::widget::signature::Pins;
+
+/// A widget that came with a pack changes with its pack, never by itself.
+pub(super) fn not_a_packs(widgets_dir: &std::path::Path, id: String) -> Result<String, String> {
+    match owners(&root_beside(widgets_dir)).get(&id) {
+        Some(owner) => Err(format!("{id} came with the pack {}; change the pack instead", owner.pack)),
+        None => Ok(id),
+    }
+}
 
 /// Everything an approval changes, short of writing it down: the publisher is pinned to the first key approved for it,
 /// and the record replaces the one before. True when a pin was added, so the caller writes the pins too.
@@ -20,6 +30,18 @@ pub(super) fn record_approval(inner: &mut Inner, id: &str, approval: Approval) -
 }
 
 impl WidgetPackages {
+    /// Before approving `id`: for a widget that came with a pack, nothing waiting takes its place and only the files the
+    /// pack put there are approved. Returns the fingerprint the list shows for one only the pack signs.
+    pub(super) fn held_by_pack(&self, id: &str, hash: &str) -> Result<Option<String>, String> {
+        let owned = owners(&root_beside(&self.widgets_dir));
+        let Some(owner) = owned.get(id) else { return Ok(None) };
+        self.drop_waiting(id);
+        if !owner.holds(hash) {
+            return Err(format!("{id} came with the pack {}; change the pack instead", owner.pack));
+        }
+        Ok(owner.shown_fingerprint(&self.pins()))
+    }
+
     /// The approval this instance holds for `id`.
     pub fn approval(&self, id: &str) -> Option<Approval> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner()).approvals.get(id).cloned()

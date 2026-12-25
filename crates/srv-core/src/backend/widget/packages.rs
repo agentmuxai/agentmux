@@ -916,18 +916,8 @@ impl WidgetPackages {
     /// changed since the prompt was shown: `widget.sig` isn't in the hash, so
     /// it is checked here (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
     pub fn approve(&self, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
-        // A widget that came with a pack changes with its pack: nothing waiting takes its place, and only the files the
-        // pack put there are approved.
-        let packs = crate::backend::pack::store::root_beside(&self.widgets_dir);
-        let mut by_pack = None;
-        if let Some(owner) = crate::backend::pack::store::owners(&packs).get(id) {
-            self.drop_waiting(id);
-            if !owner.holds(hash) {
-                return Err(format!("{id} came with the pack {}; change the pack instead", owner.pack));
-            }
-            // What the list showed for a widget only the pack signs.
-            by_pack = owner.shown_fingerprint(&self.pins());
-        }
+        // What the list showed for a widget only its pack signs.
+        let by_pack = self.held_by_pack(id, hash)?;
         self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let found = inner.found.iter().find(|f| f.id == id).ok_or("no such widget")?;
@@ -1211,15 +1201,7 @@ connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 /// `.zip`) into the widgets folder; returns its id. Validates first; refuses
 /// to replace an existing package unless `replace`.
 pub fn install(widgets_dir: &Path, source: &Path, replace: bool) -> Result<String, String> {
-    install_package(widgets_dir, source, replace, MANIFEST_FILE, |root| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id)))
-}
-
-/// A widget that came with a pack changes with its pack, never by itself.
-fn not_a_packs(widgets_dir: &Path, id: String) -> Result<String, String> {
-    match crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(widgets_dir)).get(&id) {
-        Some(owner) => Err(format!("{id} came with the pack {}; change the pack instead", owner.pack)),
-        None => Ok(id),
-    }
+    install_package(widgets_dir, source, replace, MANIFEST_FILE, |root| validate_manifest(root).and_then(|id| batch::not_a_packs(widgets_dir, id)))
 }
 
 /// [`install`] for a package a container agent built in its workspace, whose host folder is `root`:
@@ -1233,7 +1215,7 @@ pub fn install_within(widgets_dir: &Path, source: &Path, replace: bool, root: &P
         Ok(rel) => canonical.join(rel),
         Err(_) => source.to_path_buf(),
     };
-    let check = |root: &Path| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id));
+    let check = |root: &Path| validate_manifest(root).and_then(|id| batch::not_a_packs(widgets_dir, id));
     install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), check)
 }
 
