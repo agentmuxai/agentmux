@@ -90,33 +90,14 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
     return { disconnect, confirm, noMatch, allowViewing };
 }
 
-/** The block's state. Call it once inside the component: its timers end with the component. */
-export function createAwayPanel(allowed: () => boolean, now: () => number = Date.now) {
-    const [code, setCode] = createSignal<AwayCode | null>(null);
+/**
+ * The browsers paired from this computer, and when the list of them is read. `codeShows` says whether a pairing code is on
+ * screen; `generation` changes when AgentMux Away is turned off or the block goes away.
+ */
+function createPairedList(allowed: () => boolean, codeShows: () => boolean, generation: () => number) {
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
-    const [error, setError] = createSignal<string | null>(null);
     const [listError, setListError] = createSignal<string | null>(null);
-    const [busy, setBusy] = createSignal(false);
-    // Milliseconds left on the code on screen; ticks each second.
-    const [left, setLeft] = createSignal(0);
-    let tick: ReturnType<typeof setInterval> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let watch: ReturnType<typeof setInterval> | undefined;
     const later = createLaterRead(() => void refresh());
-
-    const stopTimers = () => {
-        if (expiry !== undefined) clearTimeout(expiry);
-        if (watch !== undefined) clearInterval(watch);
-        if (tick !== undefined) clearInterval(tick);
-        expiry = watch = tick = undefined;
-    };
-    // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
-    let generation = 0;
-    onCleanup(() => {
-        generation++;
-        stopTimers();
-        later.stop();
-    });
 
     // Reads of the list, numbered as they are asked: an answer older than the one on screen is dropped, so a slow read from
     // before a Disconnect cannot put the browser back.
@@ -129,16 +110,16 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
      * AgentMux Away off nothing is read again.
      */
     const readWhileWaiting = () => {
-        if (allowed() && code() === null && pairings().some(awaitsCode)) later.start();
+        if (allowed() && !codeShows() && pairings().some(awaitsCode)) later.start();
         else later.stop();
     };
 
     /** Reads the browsers paired from this computer. A failure is said, so the list is never silently empty; the list stays as it was. */
     const refresh = async (): Promise<void> => {
-        const started = generation;
+        const started = generation();
         const mine = ++asked;
         // Also dropped: an answer that comes after the setting was turned off or the block went away.
-        const stale = () => started !== generation || mine < shown;
+        const stale = () => started !== generation() || mine < shown;
         try {
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
             if (stale()) return;
@@ -152,6 +133,39 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         }
         readWhileWaiting();
     };
+
+    return { pairings, listError, setListError, refresh, stopReading: later.stop };
+}
+
+/** The block's state. Call it once inside the component: its timers end with the component. */
+export function createAwayPanel(allowed: () => boolean, now: () => number = Date.now) {
+    const [code, setCode] = createSignal<AwayCode | null>(null);
+    const [error, setError] = createSignal<string | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    // Milliseconds left on the code on screen; ticks each second.
+    const [left, setLeft] = createSignal(0);
+    let tick: ReturnType<typeof setInterval> | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    let watch: ReturnType<typeof setInterval> | undefined;
+
+    const stopTimers = () => {
+        if (expiry !== undefined) clearTimeout(expiry);
+        if (watch !== undefined) clearInterval(watch);
+        if (tick !== undefined) clearInterval(tick);
+        expiry = watch = tick = undefined;
+    };
+    // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
+    let generation = 0;
+    const { pairings, listError, setListError, refresh, stopReading } = createPairedList(
+        allowed,
+        () => code() !== null,
+        () => generation,
+    );
+    onCleanup(() => {
+        generation++;
+        stopTimers();
+        stopReading();
+    });
 
     /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
     const clearCode = () => {
@@ -194,7 +208,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     const turnedOff = () => {
         generation++;
         clearCode();
-        later.stop();
+        stopReading();
         setError(null);
         setListError(null);
     };
