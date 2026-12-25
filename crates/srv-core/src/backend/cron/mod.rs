@@ -335,7 +335,9 @@ impl CronScheduler {
         // A one-time job has no later slot to make up for a missed one: it runs late, if it was due within the last day.
         let once_late = job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE
             && agentmux_common::time::now_ms() - m.newest_ms <= ONCE_LATE_LIMIT_MS;
-        let latest = job.catch_up == jobs::CATCH_UP_LATEST || once_late;
+        // Past its age limit a job runs nothing: its newest missed slot is counted with the others.
+        let latest = (job.catch_up == jobs::CATCH_UP_LATEST || once_late)
+            && !is_expired_by_age(job.created_at, job.max_age_secs, Utc::now().timestamp());
         let skipped = match (latest, m.earlier) {
             (true, earlier) => earlier,
             (false, Some((first, n))) => Some((first, n + 1)),

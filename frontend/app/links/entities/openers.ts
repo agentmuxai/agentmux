@@ -27,7 +27,8 @@ export function openTaskEntity(dest: Extract<Destination, { kind: "task" }>, opt
     return attempt(async () => {
         // The resolver's typed wrapper (R11a): `board` names the board, else the number is the default board's.
         const { openKanbanTask } = await import("@/app/util/open-kanban-task");
-        await openKanbanTask({ number: dest.number, ...(dest.board ? { board: dest.board } : {}) }, options);
+        const refused = await openKanbanTask({ number: dest.number, ...(dest.board ? { board: dest.board } : {}) }, options);
+        if (refused) throw new Error(refused);
     });
 }
 
