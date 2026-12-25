@@ -304,8 +304,10 @@ fn set_up_worker(state: &AppState, leader: &Leader, worker: &mut AgentDefinition
             .map_err(|e| format!("link its account: {e}"))?;
     }
     // My Agents lists agents with a name row, not bare definitions. Without it the worker still works, and the list gives it one later.
-    if let Err(e) = state.mstore.instance_name_if_unnamed(&worker.id, &account.id) {
-        tracing::warn!(agent = %worker.id, error = %e, "agent.spawn: the worker is not listed in My Agents yet");
+    match state.mstore.instance_name_if_unnamed(&worker.id, &account.id) {
+        // A list that is already open looks again only when told, and what it was told at the copy came before this row.
+        Ok(_) => state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0),
+        Err(e) => tracing::warn!(agent = %worker.id, error = %e, "agent.spawn: the worker is not listed in My Agents yet"),
     }
     Ok(())
 }
