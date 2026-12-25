@@ -10,12 +10,13 @@
 //! way its button does, warning first when it would, and that close comes back as the
 //! `close_window` command.
 //!
-//! A page that does not say it got the request within [`ANSWER_WAIT_MS`] is taken for hung or not
-//! loaded, and the window closes as it did before.
+//! Nothing closes a window on a timer: a page that is only slow would lose what it holds unsaved. A
+//! page that is hung or not listening is closed by asking again: a close [`FORCE_AFTER`] or more
+//! after a request it never answered goes on as before.
 //!
 //! Every close the host itself decided on goes through `ui_tasks::post_close_window`, which marks
-//! the window ([`approve`]); a marked window is never asked. So the page's own close, a quit, a
-//! merge and the timeout's close all pass, and only a close nobody decided on is asked about.
+//! the window ([`approve`]); a marked window is never asked. So the page's own close, a quit and a
+//! merge all pass, and only a close nobody decided on is asked about.
 //!
 //! macOS is left as it was: its windows have no OS close of their own (the buttons are the page's),
 //! and what reaches the host there is the app quitting, which is not a window's question.
@@ -24,7 +25,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use cef::*;
 use parking_lot::Mutex;
 
 use crate::state::AppState;
@@ -32,8 +32,11 @@ use crate::state::AppState;
 /// The event the window's page gets, with `{ seq }`.
 pub(crate) const EVENT: &str = "window-close-requested";
 
-/// How long the page has to say it got the request (`close_request_seen`).
-const ANSWER_WAIT_MS: i64 = 1500;
+/// How long a request must have gone unanswered (`close_request_seen`) before another close goes on without asking.
+const FORCE_AFTER: Duration = Duration::from_secs(5);
+
+/// How long an unanswered request counts. After it, the next close is asked about as a first one.
+const UNANSWERED_FOR: Duration = Duration::from_secs(30);
 
 /// How long a close the host decided on stays decided. The close's own steps run within a few
 /// seconds. A host label can be used again (a pool window promoted again, `main` reopened from
@@ -66,7 +69,8 @@ pub(crate) fn decide(label: &str, page_ready: bool, quitting: bool, approved: bo
 #[derive(Default)]
 struct Asks {
     approved: HashMap<String, Instant>,
-    waiting: HashMap<String, u64>,
+    /// Label to the newest request not yet answered, and when the first of those was made.
+    waiting: HashMap<String, (u64, Instant)>,
     last_seq: u64,
 }
 
@@ -81,16 +85,23 @@ impl Asks {
         self.approved.get(label).is_some_and(|at| now.duration_since(*at) < APPROVAL)
     }
 
-    /// A new request for `label`; an earlier one still waiting is replaced.
-    fn ask(&mut self, label: &str) -> u64 {
+    /// A new request for `label`. None when the page has left one unanswered for [`FORCE_AFTER`] and the person has
+    /// asked again: that close goes on, and is decided (CEF asks `can_close` more than once for one close).
+    fn ask(&mut self, label: &str, now: Instant) -> Option<u64> {
+        let earlier = self.waiting.get(label).map(|(_, since)| *since);
+        let since = earlier.filter(|since| now.duration_since(*since) < UNANSWERED_FOR).unwrap_or(now);
+        if now.duration_since(since) >= FORCE_AFTER {
+            self.approve(label, now);
+            return None;
+        }
         self.last_seq += 1;
-        self.waiting.insert(label.to_string(), self.last_seq);
-        self.last_seq
+        self.waiting.insert(label.to_string(), (self.last_seq, since));
+        Some(self.last_seq)
     }
 
-    /// The page got request `seq`: true when it was the one waiting.
+    /// The page got request `seq`. Any answer shows it is alive, so an older one ends the wait too.
     fn seen(&mut self, label: &str, seq: u64) -> bool {
-        if self.waiting.get(label) == Some(&seq) {
+        if self.waiting.get(label).is_some_and(|(newest, _)| seq <= *newest) {
             self.waiting.remove(label);
             return true;
         }
@@ -132,7 +143,7 @@ fn is_new_window(had: Option<&str>, registers: &str) -> bool {
 }
 
 /// For a close of `label` that came from the OS, on the UI thread. On `Ask` the caller holds the
-/// close back: the page has been told, and closes the window itself or is given up on.
+/// close back: the page has been told, and closes the window itself.
 pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
     if cfg!(target_os = "macos") {
         return OsClose::Proceed;
@@ -142,14 +153,16 @@ pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
     if decide(label, page_ready, state.is_quitting(), approved) == OsClose::Proceed {
         return OsClose::Proceed;
     }
-    let seq = ASKS.lock().ask(label);
+    let asked = ASKS.lock().ask(label, Instant::now());
+    let Some(seq) = asked else {
+        tracing::warn!("[close-ask] the page of {label} has not answered and the close was asked for again: closing it");
+        return OsClose::Proceed;
+    };
     if !crate::events::emit_event_to_window(state, label, EVENT, &serde_json::json!({ "seq": seq })) {
         ASKS.lock().seen(label, seq);
         return OsClose::Proceed;
     }
     tracing::info!("[close-ask] an OS close of {label} is held back: its page is asked (#{seq})");
-    let mut task = UnansweredTask::new(state.clone(), label.to_string(), seq);
-    post_delayed_task(ThreadId::UI, Some(&mut task), ANSWER_WAIT_MS);
     OsClose::Ask
 }
 
@@ -158,27 +171,6 @@ pub(crate) fn seen(args: &serde_json::Value) -> serde_json::Value {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("main");
     let seq = args.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
     serde_json::json!(ASKS.lock().seen(label, seq))
-}
-
-wrap_task! {
-    struct UnansweredTask {
-        state: Arc<AppState>,
-        label: String,
-        seq: u64,
-    }
-
-    impl Task {
-        fn execute(&self) {
-            if !ASKS.lock().seen(&self.label, self.seq) {
-                return; // the page answered, or the window closed another way
-            }
-            tracing::warn!(
-                "[close-ask] the page of {} did not answer a close request in {ANSWER_WAIT_MS} ms: closing it without asking",
-                self.label
-            );
-            let _ = super::close_window(&self.state, &serde_json::json!({ "label": self.label }));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -229,17 +221,34 @@ mod tests {
     }
 
     #[test]
-    fn a_request_is_answered_once_and_only_the_newest_one_counts() {
+    fn an_unanswered_close_goes_on_only_when_asked_for_again_later() {
         let mut asks = Asks::default();
-        let first = asks.ask("main");
-        let second = asks.ask("main");
+        let t0 = Instant::now();
+        let first = asks.ask("main", t0).expect("asked");
+        // Pressed again at once, or while a busy page has not got to it: asked, never closed.
+        let second = asks.ask("main", t0 + Duration::from_secs(1)).expect("asked");
         assert_ne!(first, second);
-        assert!(!asks.seen("main", first), "an older request's timeout must not close the window");
-        assert!(asks.seen("main", second));
-        assert!(!asks.seen("main", second), "answered: its timeout finds nothing");
+        assert!(!asks.is_approved("main", t0 + Duration::from_secs(1)));
+        // Still unanswered, counted from the first request: this close goes on, and stays decided.
+        assert_eq!(asks.ask("main", t0 + FORCE_AFTER), None);
+        assert!(asks.is_approved("main", t0 + FORCE_AFTER));
+    }
+
+    #[test]
+    fn an_answered_or_forgotten_request_never_lets_a_later_close_through() {
+        let mut asks = Asks::default();
+        let t0 = Instant::now();
+        // A late answer to the older of two requests shows the page is alive.
+        let first = asks.ask("main", t0).expect("asked");
+        asks.ask("main", t0 + Duration::from_secs(2)).expect("asked");
+        assert!(asks.seen("main", first));
+        assert!(asks.ask("main", t0 + FORCE_AFTER * 2).is_some());
+        // A request lost long ago (a reload) is not held against the page.
+        assert!(asks.ask("window-a", t0).is_some());
+        assert!(asks.ask("window-a", t0 + UNANSWERED_FOR).is_some());
         // A decided close ends the wait too.
-        let third = asks.ask("main");
-        asks.approve("main", Instant::now());
-        assert!(!asks.seen("main", third));
+        let third = asks.ask("window-b", t0).expect("asked");
+        asks.approve("window-b", t0);
+        assert!(!asks.seen("window-b", third));
     }
 }
