@@ -87,16 +87,19 @@ export function DroneRunAnswer(props: { runId: string; reason: string | undefine
                     </ConfirmPanel>
                 </Match>
                 <Match when={asked() === "skip"}>
-                    <Field label={t("drone.answer.said")} description={t("drone.answer.saidHelp")} layout="stacked">
-                        <TextArea rows={2} value={said()} onInput={(e) => setSaid(e.currentTarget.value)} />
-                    </Field>
-                    <div class="drone-run-answer-choices">
-                        <Button density="compact" onClick={() => setAsked("")} disabled={busy()}>
-                            {t("drone.answer.keepWaiting")}
-                        </Button>
-                        <Button density="compact" busy={busy()} onClick={() => answer("skip", said())}>
-                            {t("drone.answer.skipConfirm")}
-                        </Button>
+                    {/* The person's own answer, like the two confirm panels beside it. */}
+                    <div class="drone-run-answer-skip" data-operator-only="">
+                        <Field label={t("drone.answer.said")} description={t("drone.answer.saidHelp")} layout="stacked">
+                            <TextArea rows={2} value={said()} onInput={(e) => setSaid(e.currentTarget.value)} />
+                        </Field>
+                        <div class="drone-run-answer-choices">
+                            <Button density="compact" onClick={() => setAsked("")} disabled={busy()}>
+                                {t("drone.answer.keepWaiting")}
+                            </Button>
+                            <Button density="compact" busy={busy()} onClick={() => answer("skip", said())}>
+                                {t("drone.answer.skipConfirm")}
+                            </Button>
+                        </div>
                     </div>
                 </Match>
                 <Match when={asked() === "cancel"}>

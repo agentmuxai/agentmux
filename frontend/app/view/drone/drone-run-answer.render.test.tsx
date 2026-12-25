@@ -54,6 +54,22 @@ describe("answering a run that waits", () => {
         await waitFor(() => expect(resolve).toHaveBeenCalledWith({ run_id: "r1", action: "skip", block_id: "send", output: "the file was already sent" }));
     });
 
+    // Over whatever choices the panel offers, so that another one cannot be left out.
+    it("makes every answer the person's to confirm", () => {
+        const a = mount();
+        const choices = () => [...a.container.querySelectorAll(".drone-run-answer-choices button")].map((b) => b.textContent!.trim());
+        const offered = choices();
+        expect(offered).toEqual(["Run the step again", "Skip the step", "Cancel the run"]);
+        for (const choice of offered) {
+            a.press(choice);
+            const controls = [...a.container.querySelectorAll("button, textarea, input, select")];
+            expect(controls.length).toBeGreaterThan(1);
+            const open = controls.filter((el) => !el.closest("[data-operator-only]")).map((el) => el.outerHTML);
+            expect(open, choice).toEqual([]);
+            a.press("Keep it waiting");
+        }
+    });
+
     it("cancels the run only once confirmed", async () => {
         const a = mount();
         a.press("Cancel the run");

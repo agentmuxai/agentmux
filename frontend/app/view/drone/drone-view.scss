@@ -1168,6 +1168,12 @@ div.drone-trigger-tile {
     font-size: var(--text-xs);
 }
 
+.drone-run-answer-skip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
 .drone-run-answer-choices {
     display: flex;
     flex-wrap: wrap;
