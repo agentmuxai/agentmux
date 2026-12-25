@@ -476,7 +476,7 @@ const STEPS: &[Step] = &[
     // The commits notices and reports named for a linked pull request: the other columns hold only the last one.
     Step {
         version: 18,
-        release: "0.60.96",
+        release: "0.60.97",
         actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN named_heads TEXT NOT NULL DEFAULT '[]'"])],
     },
 ];
