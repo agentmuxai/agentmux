@@ -42,6 +42,7 @@ import {
 } from "@/app/store/global";
 import { APP_LOCALE_KEY, bindAppLocaleSetting, t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
+import { listenForRefusedLinks } from "@/app/deeplinks/refusal-notice";
 import { registerTaskFollower } from "@/app/store/held-tasks";
 import { followTasks } from "@/app/view/kanban/kanban-task-feed";
 import { devModeOn } from "@/app/store/dev-mode";
@@ -555,6 +556,14 @@ function forgetThisWindow(): void {
     dropUnsavedText();
 }
 
+/** What a window must be listening for before it tells srv who it is. */
+function installEarlyListeners(): void {
+    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
+    installAmbientSpendListener();
+    // The host waits for the window's id to hand a link over, and may refuse it at once (deeplinks/refusal-notice.ts).
+    listenForRefusedLinks();
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -592,8 +601,7 @@ async function initAppInner() {
     // events as soon as the srv pipe is connected; install before
     // any host-touching call so early events aren't dropped.
     installSrvEventBridge();
-    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
-    installAmbientSpendListener();
+    installEarlyListeners();
     bindAppLocaleSetting(getSettingsKeyAtom(APP_LOCALE_KEY), devModeOn);
 
     // Register context menu click handler now that window.api exists.

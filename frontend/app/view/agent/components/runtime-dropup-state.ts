@@ -14,7 +14,7 @@ import { getProvider, type ProviderModel } from "../providers";
 import type { RuntimeAgreement } from "../process-runtime";
 import { patchRuntime } from "../runtime-apply";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
-import { codexEffort, codexModeFor, effectiveRuntime, effortApplies } from "../runtime-capabilities";
+import { codexEffort, codexModeFor, effectiveRuntime, effortApplies, hasContainerModes } from "../runtime-capabilities";
 import type { AgentRuntimeConfig, PermissionMode } from "../../../agent-model/types";
 import { createHarnessFacts } from "./runtime-dropup-harness";
 import { createRuntimeWriters } from "./runtime-dropup-writes";
@@ -70,8 +70,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // only gets on its first turn: fetch it again (throttled) as a Codex
     // process starts, and when this menu opens.
     const isCodex = () => getProvider(props.providerId)?.id === "codex";
-    // A CLI that is never given `--model` runs its own: the model its pane stores is a placeholder, and there is
-    // nothing to list. Only its definition's `--model` reaches it.
+    // A CLI never given `--model` runs its own (only its definition's reaches it): the stored one is a placeholder.
     const takesModel = () => providerSupportsModelFlag(getProvider(props.providerId)?.id ?? props.providerId);
     const modelOptions = (): ProviderModel[] => {
         if (isHarness()) return harness.models();
@@ -94,7 +93,9 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // overrides. Picking something here removes the overriding flag from this
     // pane (`patchRuntime`), so the pick then holds.
     const named = () => (takesModel() || isHarness() ? runtime() : { ...runtime(), model: "" });
-    const shown = (): AgentRuntimeConfig => effectiveRuntime(named(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY]);
+    const containerModes = (): boolean => hasContainerModes(props.providerId, props.blockAtom()?.meta?.["agentMode"]);
+    const shown = (): AgentRuntimeConfig =>
+        effectiveRuntime(named(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY], containerModes());
     const runningModel = (): string => (isHarness() ? harness.runningModel() : shown().model);
     // The effort the agent runs at. Codex: the selection when its model takes
     // it, otherwise that model's default (codexEffort).
@@ -145,6 +146,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         modelLabel,
         effortLabel,
         modeLabel,
+        containerModes,
         shown,
         runningModel,
         runningEffort,

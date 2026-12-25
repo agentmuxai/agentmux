@@ -157,7 +157,6 @@
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
 127 crates/srv-core/src/backend/layout_file.rs::view_from_block
-113 crates/srv-core/src/backend/lsp/supervisor.rs::LspSupervisor::start
 114 crates/srv-core/src/backend/memory/adopt.rs::adopt_under_lease
 159 crates/srv-core/src/backend/memory/reconcile.rs::reconcile_file
 126 crates/srv-core/src/backend/name_resolution.rs::resolve_name_to_uid
@@ -176,7 +175,6 @@
 143 crates/srv-core/src/backend/storage/filestore/offset_ops.rs::FileStore::write_at
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
-106 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
 168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses
@@ -209,9 +207,8 @@
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
-104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-197 frontend/app-init.ts::initAppInner
+196 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
@@ -255,7 +252,7 @@
 104 frontend/app/util/submenu-hover.ts::createHoverCore
 104 frontend/app/view/accounts/GoogleServicesSection.tsx::GoogleServicesSection
 123 frontend/app/view/agent/buildRuntimeArgs.ts::buildRuntimeArgs
-140 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
+124 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
 107 frontend/app/view/agent/commands/global/login.ts::runLogin
 116 frontend/app/view/agent/components/AgentDocumentView.tsx::AgentDocumentView
 119 frontend/app/view/agent/components/AgentSessionNotices.tsx::AgentSessionNotices
@@ -277,7 +274,7 @@
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
 134 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
 270 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
-266 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
+264 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth
 140 frontend/app/view/agent/hooks/useShellNodeStream.ts::useShellNodeStream

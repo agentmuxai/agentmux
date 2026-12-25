@@ -290,8 +290,8 @@ mod tests {
         assert_eq!(remembered.effort.as_deref(), Some("medium"));
     }
 
-    /// The DeepSeek Harness's agent, which showed "Sonnet" (its pane's placeholder, source requested) for the model the harness
-    /// itself names: the harness's name is what shows, and nothing says it differs from a model nobody asked for.
+    /// A pane stores a Claude alias until a model is picked. On another CLI it names no model, so the Fleet row shows none;
+    /// the CLI's own model names stand, and Claude keeps its aliases.
     #[test]
     fn claudes_placeholder_is_no_model_of_another_harness() {
         use super::super::asked_by_pane;
@@ -308,6 +308,8 @@ mod tests {
         assert_eq!((m.id, m.label, m.source), (None, None, ModelSource::Unknown));
     }
 
+    /// The DeepSeek Harness's agent, which showed "Sonnet" (its pane's placeholder, source requested) for the model the harness
+    /// itself names: the harness's name is what shows, and nothing says it differs from a model nobody asked for.
     #[test]
     fn the_deepseek_harness_shows_the_model_it_reports_not_its_panes_placeholder() {
         use super::super::asked_by_pane;

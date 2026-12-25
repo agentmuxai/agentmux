@@ -219,14 +219,23 @@ pub fn check_download(zip: &[u8], entry: &CatalogEntry) -> Result<(tempfile::Tem
     Ok((tmp, root))
 }
 
-/// Downloads `entry` from the catalog, checks it, and copies it into
-/// `widgets_dir` (replacing an installed version), waiting for approval.
-pub async fn install(widgets_dir: &Path, entry: &CatalogEntry) -> Result<String, String> {
+/// Copies a checked package in, waiting for approval. With `keep_approved` the installed version stays where it is
+/// and the new one waits beside it ([`wp::pending`]); without, it takes the installed one's place.
+pub fn place(widgets_dir: &Path, root: &Path, keep_approved: bool) -> Result<String, String> {
+    if keep_approved {
+        wp::pending::offer(widgets_dir, true, |into| wp::install(into, root, true))
+    } else {
+        wp::install(widgets_dir, root, true)
+    }
+}
+
+/// Downloads `entry` from the catalog, checks it, and copies it into `widgets_dir` ([`place`]).
+pub async fn install(widgets_dir: &Path, entry: &CatalogEntry, keep_approved: bool) -> Result<String, String> {
     let zip = get(&entry.zip, (wp::MAX_PACKAGE_BYTES + 1024 * 1024) as usize).await?;
     let (entry, dir) = (entry.clone(), widgets_dir.to_path_buf());
     tokio::task::spawn_blocking(move || {
         let (_tmp, root) = check_download(&zip, &entry)?;
-        wp::install(&dir, &root, true)
+        place(&dir, &root, keep_approved)
     })
     .await
     .map_err(|e| e.to_string())?
