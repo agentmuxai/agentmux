@@ -107,18 +107,30 @@ pub(crate) fn give_up_code(code: i32) -> i32 {
     }
 }
 
-/// Runs the launcher's work. A panic that ends it is in the log already (`logging::install_panic_hook`); it is said too,
-/// and the launcher ends.
+/// Runs the launcher's work. A panic that ends it is in the log already (`logging::install_panic_hook`). What the
+/// launcher started is ended (`fault_stop`), then the fault is said, and the launcher ends.
 pub(crate) fn run_or_say(work: impl FnOnce()) {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_ok() {
-        return;
+    let end = || {
+        #[cfg(unix)]
+        crate::fault_stop::STARTED.end();
+    };
+    if faulted(work, end, crate::install_gate::show_start_failure) {
+        std::process::exit(1);
     }
+}
+
+/// [`run_or_say`] without the exit: whether `work` panicked. If it did, `end` has run, and then `say`.
+pub(crate) fn faulted(work: impl FnOnce(), end: impl FnOnce(), say: impl FnOnce(&str, &str)) -> bool {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_ok() {
+        return false;
+    }
+    end();
     let body = format!(
         "AgentMux stopped because of a fault. Start it again; if this keeps happening, install it again.{}",
         crate::logging::log_note()
     );
-    crate::install_gate::show_start_failure("AgentMux stopped", &body);
-    std::process::exit(1);
+    say("AgentMux stopped", &body);
+    true
 }
 
 #[cfg(test)]
@@ -170,6 +182,23 @@ mod tests {
         assert_eq!(clean_code(true, false, false), 0, "a window had opened");
         assert_eq!(clean_code(false, true, false), 0, "a quit was asked for");
         assert_eq!(clean_code(false, false, true), 0, "a background start opens no window");
+    }
+
+    /// The ways a start opens no window on purpose, each as the launcher learns of it. None is a failed start.
+    #[test]
+    fn a_start_that_opens_no_window_on_purpose_is_not_a_failed_start() {
+        use crate::background_config::{resolve, Settings};
+        // Started with the computer: every login entry passes `--background`.
+        let login: Vec<String> = vec!["agentmux".into(), crate::autostart::BACKGROUND_FLAG.into()];
+        let login = resolve(false, false, crate::autostart::background_requested(&login), Settings::default());
+        // Set to keep running in the background, with or without the tray setting.
+        let set = resolve(false, false, false, Settings { run_in_background: true, show_tray: false });
+        for background in [login.background, set.background] {
+            assert!(background);
+            assert_eq!(clean_code(false, false, background), 0);
+        }
+        // Quit from the tray before the first window: `host_quit::quit_host` notes the request before anything else.
+        assert_eq!(clean_code(false, true, false), 0);
     }
 
     #[test]

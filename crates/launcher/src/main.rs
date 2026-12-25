@@ -116,6 +116,8 @@ mod srv_liveness;
 mod srv_spawner;
 #[cfg(unix)]
 mod stale_srv;
+#[cfg(unix)]
+mod fault_stop;
 mod state;
 mod verify_update;
 mod wrr;
