@@ -7,6 +7,7 @@
  * real stylesheet and measures; it skips, rather than fails, on a machine with no usable browser.
  */
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -15,7 +16,12 @@ import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "../view/agent/co
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const CSS = sass.compile(join(__dirname, "link-icon.scss")).css;
+// The icon font itself, inline: whether the icon takes no width of its own depends on its glyphs' real widths.
+const font = (family: string, weight: number, file: string) =>
+    `@font-face{font-family:"${family}";font-weight:${weight};src:url(data:font/woff2;base64,${readFileSync(join(__dirname, "../../../public/fontawesome/webfonts", file), "base64")})}`;
+const FONTS = font("Font Awesome 6 Free", 900, "fa-solid-900.woff2") + font("Font Awesome 6 Brands", 400, "fa-brands-400.woff2");
+const CSS = FONTS + sass.compile(join(__dirname, "link-icon.scss")).css;
+const KINDS = ["agent", "github", "task", "file", "place", "web", "mail", "outside"];
 const WORDS = "some words before <a class='link-icon link-icon--github' href='x'>a link of several words</a> after";
 const WIDTHS = Array.from({ length: 60 }, (_, i) => 90 + i * 4);
 
@@ -27,7 +33,9 @@ const HTML = `<!doctype html><meta charset="utf-8"><style>body{font:14px/20px mo
 <div id="cases">${cases} <a class="link-icon link-icon--web" data-case="picture" href="x"><img width="16" height="16" alt=""></a></div>
 <div id="bare">some words before <a href="x">a link of several words</a> after</div>
 <div id="with">${WORDS}</div>
+<div id="kinds">${KINDS.map((k) => `<div><a class="link-icon link-icon--${k}" href="x">name</a></div>`).join("")}</div>
 <script>
+document.fonts.load('14px "Font Awesome 6 Free"', "\\uf544").then(() => document.fonts.load('14px "Font Awesome 6 Brands"', "\\uf09b")).then(() => {
 const firstWord = (a) => { const r = document.createRange(); r.setStart(a.firstChild, 0); r.setEnd(a.firstChild, 1); return r.getBoundingClientRect(); };
 const split = [];
 for (const box of document.querySelectorAll(".box")) {
@@ -42,15 +50,21 @@ for (const a of document.querySelectorAll("#cases a")) hidden[a.dataset.case] = 
 const range = document.createRange(); range.selectNodeContents(document.getElementById("with"));
 const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
 const shown = document.querySelector("#with a");
+// How far past the link's padding its first letter starts: the icon's own width, which should be none.
+const widths = {};
+for (const a of document.querySelectorAll("#kinds a")) widths[a.classList[1]] = Math.round((firstWord(a).left - a.getBoundingClientRect().left - parseFloat(getComputedStyle(a).paddingLeft)) * 10) / 10;
 const result = {
   split,
   hidden,
   copied: selection.toString(),
   content: getComputedStyle(shown, "::before").content,
   position: getComputedStyle(shown, "::before").position,
+  align: getComputedStyle(shown, "::before").verticalAlign,
+  widths,
   heights: [document.getElementById("bare").getBoundingClientRect().height, document.getElementById("with").getBoundingClientRect().height],
 };
 const out = document.createElement("pre"); out.id = "result"; out.textContent = JSON.stringify(result); document.body.appendChild(out);
+});
 </script>`;
 
 interface Measured {
@@ -59,6 +73,8 @@ interface Measured {
     copied: string;
     content: string;
     position: string;
+    align: string;
+    widths: Record<string, number>;
     heights: [number, number];
 }
 
@@ -72,8 +88,16 @@ describe.skipIf(!BROWSER)("the icon before a link", () => {
         expect(measured.split).toEqual([]);
     });
 
-    it("is drawn out of the flow, so it changes no line's height", () => {
-        expect(measured.position).toBe("absolute");
+    it("takes no width of its own, so it is not underlined and each kind leaves the same gap", () => {
+        const off = Object.entries(measured.widths).filter(([, w]) => Math.abs(w) > 0.5);
+        expect(Object.keys(measured.widths)).toHaveLength(KINDS.length);
+        expect(off).toEqual([]);
+    });
+
+    it("sits on the text's baseline, whatever the font, and changes no line's height", () => {
+        // In the line, not placed from the top of the text box: a font's ascent does not move it.
+        expect(measured.position).toBe("relative");
+        expect(measured.align).toBe("baseline");
         expect(measured.content).not.toBe("none");
         expect(measured.heights[1]).toBe(measured.heights[0]);
     });

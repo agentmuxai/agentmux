@@ -1,26 +1,31 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The icon before a link's words (link-icon.ts gives the class). It sits in the link's own start padding, out of the
-// flow: no line can break between it and the first word, the underline does not run under it, and it changes no line's
-// height. It is generated content with an empty alternative, so it is neither copied nor read aloud.
+// The icon before a link's words (link-icon.ts gives the class). It is a character of the icon font set on the text's
+// own baseline, so it sits the same beside every font, then moved back into the link's start padding. It takes no width
+// itself (the letter spacing cancels its advance), so the underline does not run under it, no line can break between it
+// and the first word, and it changes no line's height. It is generated content with an empty alternative, so it is
+// neither copied nor read aloud.
 a.link-icon {
     // The glyph's own width in its ems (the icon font's advance), so the gap after every icon is the same. The one
     // before it is the sentence's own space: each glyph starts where the link does.
     --link-icon-em: 1;
-    position: relative;
     padding-inline-start: calc((var(--link-icon-em) * 0.9 + 0.3) * 1em);
 
     &::before {
-        content: var(--link-glyph) / "";
-        position: absolute;
-        inset-inline-start: 0;
-        top: 0.32em;
+        // The word joiner keeps the icon with a first word that a line could otherwise break before (an emoji, say).
+        content: var(--link-glyph) "\2060" / "";
+        position: relative;
+        // Back by the padding, which is 0.333 of its own ems more than the glyph.
+        inset-inline-start: calc((var(--link-icon-em) + 0.333) * -1em);
+        // Down from the baseline to centre it on the lower-case letters.
+        top: 0.09em;
+        letter-spacing: calc(var(--link-icon-em) * -1em);
         font-family: "Font Awesome 6 Free";
         font-style: normal;
         font-weight: 900;
         font-size: 0.9em;
-        line-height: 1.2;
+        line-height: 0;
     }
 
     &--agent {
