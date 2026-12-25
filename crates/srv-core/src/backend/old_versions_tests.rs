@@ -23,7 +23,7 @@ fn eager() -> Policy {
 }
 
 fn nothing_running() -> InUse {
-    InUse { procs: Some(Vec::new()) }
+    InUse { agent_folders: Some(Vec::new()), procs: Some(Vec::new()) }
 }
 
 fn proc(pid: u32, name: &str, strings: &[&str]) -> ProcView {
@@ -95,7 +95,7 @@ fn a_running_version_is_kept_whatever_its_age_when_a_live_srv_holds_its_lock() {
     std::fs::write(l.versions_root.join("0.60.2/data/srv.lock"), "4242").unwrap();
     // A stale lock: its pid is now some other program.
     std::fs::write(l.versions_root.join("0.60.3/data/srv.lock"), "4343").unwrap();
-    let live = InUse { procs: Some(vec![proc(4242, "agentmux-srv-0.60.2-windows.x64.exe", &[]), proc(4343, "notepad.exe", &[])]) };
+    let live = InUse { agent_folders: Some(Vec::new()), procs: Some(vec![proc(4242, "agentmux-srv-0.60.2-windows.x64.exe", &[]), proc(4343, "notepad.exe", &[])]) };
     let p = plan(&l, &eager(), SystemTime::now(), &live);
     assert_eq!(kept_as(&p, "0.60.2"), Some(Keep::InUse));
     assert_eq!(removable(&p), ["0.60.3"]);
@@ -111,6 +111,7 @@ fn a_process_naming_the_folder_keeps_it_by_command_working_folder_program_or_env
     let at = |v: &str, rest: &str| format!("{}/{rest}", l.versions_root.join(v).display());
     let backslashed = |v: &str, rest: &str| at(v, rest).replace('/', "\\").to_ascii_uppercase();
     let live = InUse {
+        agent_folders: Some(Vec::new()),
         procs: Some(vec![
             proc(1, "agentmux-mcp.exe", &[&format!("AGENTMUX_DATA_DIR={}", at("0.60.1", "data"))]),
             proc(2, "node.exe", &[&backslashed("0.60.2", "logs\\x.js")]),
@@ -133,11 +134,11 @@ fn when_the_processes_cannot_be_read_nothing_is_removable() {
     for v in ["0.60.1", "0.60.2", "0.60.6"] {
         version(&l, v);
     }
-    let blind = InUse { procs: None };
+    let blind = InUse { agent_folders: Some(Vec::new()), procs: None };
     let p = plan(&l, &eager(), SystemTime::now(), &blind);
     assert!(p.removable.is_empty());
     assert_eq!(kept_as(&p, "0.60.1"), Some(Keep::ScanFailed));
-    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { procs: None });
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { agent_folders: Some(Vec::new()), procs: None });
     assert!(report.removed.is_empty() && root.path().join("versions/0.60.1").is_dir());
 }
 
@@ -245,7 +246,7 @@ fn removal_asks_again_and_skips_what_has_started_being_used_since_the_plan() {
     }
     let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
     let started = format!("{}/data", l.versions_root.join("0.60.2").display());
-    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { procs: Some(vec![proc(9, "agentmux-srv.exe", &[&started])]) });
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { agent_folders: Some(Vec::new()), procs: Some(vec![proc(9, "agentmux-srv.exe", &[&started])]) });
     assert_eq!(report.removed.len(), 1);
     assert!(l.versions_root.join("0.60.2").is_dir(), "in use since the plan: kept");
     assert!(!l.versions_root.join("0.60.1").exists());
@@ -303,14 +304,14 @@ fn run_with_dry_run_reports_and_removes_nothing_and_only_limits_a_removal_to_wha
     for v in ["0.60.1", "0.60.2", "0.60.5", "0.60.6"] {
         version(&l, v);
     }
-    let dry = run(&l, &eager(), true, None, SystemTime::now());
+    let dry = run(&l, &eager(), true, None, SystemTime::now(), &|| Some(Vec::new()));
     assert!(dry.report.is_none());
     assert!(dry.scan_ok, "the real process scan works on this machine");
     assert_eq!(removable(&dry.plan), ["0.60.1", "0.60.2"]);
     assert!(l.versions_root.join("0.60.1").is_dir() && l.versions_root.join("0.60.2").is_dir());
 
     let shown = vec![l.versions_root.join("0.60.1").to_string_lossy().into_owned()];
-    let real = run(&l, &eager(), false, Some(&shown), SystemTime::now());
+    let real = run(&l, &eager(), false, Some(&shown), SystemTime::now(), &|| Some(Vec::new()));
     assert_eq!(real.report.unwrap().removed.len(), 1);
     assert!(!l.versions_root.join("0.60.1").exists());
     assert!(l.versions_root.join("0.60.2").is_dir(), "not in the list that was shown");
@@ -436,7 +437,7 @@ fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever
         version(&l, v);
     }
     let hosted = Policy { clean: true, ..eager() };
-    let run = run(&l, &hosted, false, None, SystemTime::now());
+    let run = run(&l, &hosted, false, None, SystemTime::now(), &|| Some(Vec::new()));
     assert_eq!(run.report.unwrap().removed.len(), 2);
     assert!(l.versions_root.join("0.60.35").is_dir(), "the running version");
     assert!(l.versions_root.join("0.60.34").is_dir(), "the way back, the version it carried from");
@@ -484,6 +485,44 @@ fn a_gap_in_the_middle_keeps_what_is_behind_it_and_does_not_stop_the_rest() {
     assert_eq!(removable(&p), ["0.59.60", "0.59.62"]);
     assert_eq!(kept_as(&p, "0.59.49"), Some(Keep::NotCarried));
     assert_eq!(kept_as(&p, "0.59.90"), Some(Keep::Rollback));
+}
+
+#[test]
+fn a_version_folder_with_an_agents_folder_in_it_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = layout(tmp.path(), "0.60.3");
+    let named = version(&l, "0.60.0");
+    let moved = version(&l, "0.60.1");
+    version(&l, "0.60.2");
+    version(&l, "0.60.3");
+    std::fs::create_dir_all(moved.join("data/agents/moved-in/site")).unwrap();
+    let agents = vec![named.join("data/work/notes")];
+    let knows = InUse { agent_folders: Some(agents), procs: Some(Vec::new()) };
+
+    let p = plan(&l, &eager(), SystemTime::now(), &knows);
+    assert_eq!(kept_as(&p, "0.60.0"), Some(Keep::HoldsAgentFolder));
+    assert_eq!(kept_as(&p, "0.60.1"), Some(Keep::HoldsAgentFolder));
+
+    let unread = InUse { agent_folders: None, procs: Some(Vec::new()) };
+    let p = plan(&l, &eager(), SystemTime::now(), &unread);
+    assert!(removable(&p).is_empty(), "with the agents unread nothing goes");
+}
+
+#[test]
+fn an_agents_folder_named_after_the_plan_still_keeps_its_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = layout(tmp.path(), "0.60.3");
+    let old = version(&l, "0.60.0");
+    version(&l, "0.60.2");
+    version(&l, "0.60.3");
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(removable(&p), ["0.60.0"]);
+
+    let folder = old.join("data/agents/moved-in/site");
+    std::fs::create_dir_all(&folder).unwrap();
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &nothing_running);
+    assert!(report.removed.is_empty());
+    assert!(folder.is_dir());
 }
 
 /// Work done on a version that was rolled back from is nowhere else, so its folder stays.
@@ -640,7 +679,7 @@ fn a_portable_whose_program_is_running_is_kept() {
     portable(&l, "0.60.5", Some("chan"));
     let in_use = portable(&l, "0.60.2", Some("chan"));
     let exe = in_use.join("runtime").join("agentmux-srv.exe").to_string_lossy().into_owned();
-    let live = InUse { procs: Some(vec![proc(5, "agentmux-srv.exe", &[&exe])]) };
+    let live = InUse { agent_folders: Some(Vec::new()), procs: Some(vec![proc(5, "agentmux-srv.exe", &[&exe])]) };
     let p = plan(&l, &eager(), SystemTime::now(), &live);
     assert!(p.removable.is_empty());
     assert_eq!(p.kept.iter().find(|(d, _)| *d == in_use).map(|k| k.1), Some(Keep::InUse));

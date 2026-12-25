@@ -24,3 +24,12 @@ export function hideThisFloater(): void {
         .hideFloater(label)
         .catch((e) => console.error("[floating-pane] could not hide the closing floating window", e));
 }
+
+/** Show this page's floating window again: the close it was hidden for did not happen. */
+export function showThisFloater(): void {
+    const label = floaterLabelOfThisPage();
+    if (!label) return;
+    getApi()
+        .showFloater(label)
+        .catch((e) => console.error("[floating-pane] could not show the floating window again", e));
+}

@@ -68,6 +68,26 @@ describe("PaneRow", () => {
         expect(container.querySelector(".pane-row--labeled-actions")).toBeInTheDocument();
     });
 
+    it("wraps a title that has to be read whole, and only then", () => {
+        const { container } = render(() => (
+            <>
+                <PaneRow sigil="⏻" title="a long one" wrap />
+                <PaneRow sigil="⟩" title="build" />
+            </>
+        ));
+        expect([...container.querySelectorAll(".pane-row")].map((r) => r.classList.contains("pane-row--wrap"))).toEqual([true, false]);
+    });
+
+    it("keeps the sigil in one item with the title, apart from the buttons, so a long title never leaves it alone on a line", () => {
+        const { container } = render(() => (
+            <PaneRow sigil="?" title={"a long title ".repeat(20)} actions={[{ label: "Got it", title: "Got it", onClick: () => {} }]} />
+        ));
+        const summary = container.querySelector(".pane-row-summary")!;
+        expect([...summary.children].map((c) => c.classList[0])).toEqual(["pane-row-lead", expect.any(String)]);
+        expect([...summary.children[0].children].map((c) => c.className)).toEqual(["pane-row-sigil", "pane-row-title"]);
+        expect(summary.children[1].tagName).toBe("BUTTON");
+    });
+
     it("does not mark icon-only pin rows as labelled-action rows", () => {
         const { container } = render(() => (
             <PaneRow sigil="⟩" title="dev" actions={[{ glyph: "■", title: "Stop", onClick: () => {} }]} />

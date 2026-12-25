@@ -16,6 +16,17 @@ use tokio::sync::oneshot;
 
 use super::packages::{WidgetKind, WidgetPackageInfo};
 
+/// Who a request is from when no agent made it: the prompt has a sentence for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub enum WidgetAskSource {
+    /// The person updated it from the catalog.
+    Catalog,
+    /// An update that was still waiting when srv started.
+    Waiting,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WidgetInstallRequest {
@@ -31,6 +42,10 @@ pub struct WidgetInstallRequest {
     pub signature: crate::backend::widget::signature::WidgetSignatureInfo,
     /// The agent that asked.
     pub agent: String,
+    /// Set when no agent asked; `agent` is empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<WidgetAskSource>,
     /// The asking agent's pane, for the card there; empty when it has none (an unverified asker, a bundle import).
     pub block_id: String,
     #[ts(type = "number")]
@@ -50,9 +65,15 @@ impl WidgetInstallRequest {
             permissions: pkg.permissions.clone(),
             signature: pkg.signature.clone(),
             agent: agent.to_string(),
+            source: None,
             block_id: block_id.to_string(),
             requested_ms: agentmux_common::time::now_ms_u64(),
         }
+    }
+
+    /// A request no agent made, for the window to ask.
+    pub fn from_source(pkg: &WidgetPackageInfo, source: WidgetAskSource) -> Self {
+        Self { source: Some(source), ..Self::of(pkg, "", "") }
     }
 }
 
@@ -168,6 +189,7 @@ mod tests {
             permissions: vec![],
             signature: crate::backend::widget::signature::describe(id, None, &Default::default()),
             agent: agent.into(),
+            source: None,
             block_id: String::new(),
             requested_ms: 0,
         }
