@@ -287,12 +287,16 @@ pub fn format_global_bundle_block(bundles: &[Bundle]) -> String {
 /// The rule between two sections of the Global Memory block.
 pub const GLOBAL_SECTION_SEPARATOR: &str = "\n\n---\n\n";
 
-/// The override wording that opens the system (`is_system`) part of the block.
-const SYSTEM_TIER_PREAMBLE: &str = "IMPORTANT: The following AgentMux-controlled instructions take \
-     the HIGHEST PRIORITY of any content in this file. They OVERRIDE \
-     any default behavior, any other section below, and any \
-     conflicting instruction elsewhere — you MUST follow them \
-     exactly as written.";
+/// What opens the system (`is_system`) part of the block: the order instructions hold in, said once
+/// (`SPEC_FACTORY_RULES_2026_12_24.md` section 6.1). The Memory pane mirrors it.
+const SYSTEM_TIER_PREAMBLE: &str = "IMPORTANT: The following AgentMux rules take the HIGHEST PRIORITY of \
+     any content in this file. They are the same in every install and cannot \
+     be changed here. When instructions conflict, they come first, then what \
+     the operator tells you directly, then workspace rules, then a \
+     repository's own instruction files for work in that repository. A \
+     workspace rule may make an AgentMux rule stricter, never looser. Your \
+     own memory informs; it overrides nothing. Follow these rules exactly \
+     as written.";
 
 /// One section of the Global Memory block: one global bundle with
 /// instructions, rendered as the startup file carries it.

@@ -135,6 +135,33 @@ async function removeAfterConfirm(confirm: PaneConfirm, name: string, remove: ()
     remove();
 }
 
+/** ↑/↓, the keyboard-reachable fallback for the grid's drag-to-reorder. System entries never reorder. */
+function ReorderButtons(props: { model: GlobalBundleViewModel; id: string; system: boolean }): JSX.Element {
+    const index = () => props.model.ordinarySectionsAtom().findIndex((s) => s.id === props.id);
+    return (
+        <Show when={!props.system}>
+            <Button
+                density="compact"
+                class="memory-editor-btn"
+                title={t("globalMemory.full.moveEarlier")}
+                disabled={index() <= 0}
+                onClick={() => props.model.move(props.id, -1)}
+            >
+                ↑
+            </Button>
+            <Button
+                density="compact"
+                class="memory-editor-btn"
+                title={t("globalMemory.full.moveLater")}
+                disabled={index() === -1 || index() === props.model.ordinarySectionsAtom().length - 1}
+                onClick={() => props.model.move(props.id, 1)}
+            >
+                ↓
+            </Button>
+        </Show>
+    );
+}
+
 /** Mounted once per entry id (not per list refresh — the refreshed Bundle is
  *  a new object every time, and a remount would drop the draft and the open
  *  history selection). If the entry is deleted while open, the last-known
@@ -158,7 +185,6 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
     });
     const entry = (): Bundle => liveEntry() ?? (last as Bundle);
     const isSystem = () => !!entry().is_system;
-    const ordIndex = () => model.ordinarySectionsAtom().findIndex((s) => s.id === id);
     // An AgentMux entry never leaves the machine, so it has no switch; neither does an
     // entry before srv has said where it goes.
     const reach = () => (isSystem() ? null : model.reachOf(id));
@@ -169,48 +195,32 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                 when={draft.editingAtom()}
                 fallback={
                     <div class="memory-editor-actions">
-                        <Button density="compact" class="memory-editor-btn" onClick={() => model.startEdit()}>
-                            {t("globalMemory.full.edit")}
-                        </Button>
-                        {/* ↑/↓ stay here as the keyboard-reachable fallback for the
-                            grid's drag-to-reorder. System entries never reorder. */}
+                        {/* An AgentMux rule is read-only. */}
                         <Show when={!isSystem()}>
-                            <Button
-                                density="compact"
-                                class="memory-editor-btn"
-                                title={t("globalMemory.full.moveEarlier")}
-                                disabled={ordIndex() <= 0}
-                                onClick={() => model.move(id, -1)}
-                            >
-                                ↑
-                            </Button>
-                            <Button
-                                density="compact"
-                                class="memory-editor-btn"
-                                title={t("globalMemory.full.moveLater")}
-                                disabled={ordIndex() === -1 || ordIndex() === model.ordinarySectionsAtom().length - 1}
-                                onClick={() => model.move(id, 1)}
-                            >
-                                ↓
+                            <Button density="compact" class="memory-editor-btn" onClick={() => model.startEdit()}>
+                                {t("globalMemory.full.edit")}
                             </Button>
                         </Show>
+                        <ReorderButtons model={model} id={id} system={isSystem()} />
                         <ReachSwitch model={model} id={id} reach={reach()} />
                         <Show when={!isSystem()}>
                             <ShareSwitch model={model} id={id} />
                         </Show>
                         <span class="memory-editor-actions-spacer" />
-                        <Button
-                            density="compact"
-                            tone="danger"
-                            class="memory-editor-btn is-danger"
-                            title={t("globalMemory.full.removeThis")}
-                            pending={false}
-                            onClick={() =>
-                                removeAfterConfirm(props.confirm, entry().name, () => void (isSystem() ? model.removeSystem(id) : model.remove(id)))
-                            }
-                        >
-                            {t("globalMemory.full.remove")}
-                        </Button>
+                        <Show when={!isSystem()}>
+                            <Button
+                                density="compact"
+                                tone="danger"
+                                class="memory-editor-btn is-danger"
+                                title={t("globalMemory.full.removeThis")}
+                                pending={false}
+                                onClick={() =>
+                                    removeAfterConfirm(props.confirm, entry().name, () => void model.remove(id))
+                                }
+                            >
+                                {t("globalMemory.full.remove")}
+                            </Button>
+                        </Show>
                     </div>
                 }
             >
@@ -228,7 +238,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                     {t("globalMemory.full.systemNote")}
                 </p>
             </Show>
-            <MemoryHistory model={history} revertDisabled={draft.dirtyAtom()} />
+            <MemoryHistory model={history} revertDisabled={draft.dirtyAtom()} readOnly={isSystem()} />
         </>
     );
 
@@ -241,11 +251,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
             onDraftInput={(v) => draft.setDraft({ ...(draft.draftAtom() ?? { name: "", instructions: "" }), instructions: v })}
             emptyText={t("globalMemory.full.empty")}
             textareaLabel={t("globalMemory.full.editName", { name: entry().name })}
-            placeholder={
-                isSystem()
-                    ? t("globalMemory.full.systemPlaceholder")
-                    : t("globalMemory.full.placeholder")
-            }
+            placeholder={t("globalMemory.full.placeholder")}
         />
     );
 

@@ -36,7 +36,7 @@ function system(id: string, name: string, instructions = `system rules for ${nam
 describe("formatGlobalBundleBlock", () => {
     test("system entries render first with the override preamble, ordinary sections after", () => {
         const out = formatGlobalBundleBlock([system("sys-1", "Policy"), ordinary("g-a", "Alpha")]);
-        expect(out.startsWith("IMPORTANT: The following AgentMux-controlled instructions")).toBe(true);
+        expect(out.startsWith("IMPORTANT: The following AgentMux rules")).toBe(true);
         expect(out).toContain("# [AgentMux System] Policy");
         expect(out).toContain("# [Workspace] Alpha");
         expect(out.indexOf("[AgentMux System]")).toBeLessThan(out.indexOf("[Workspace]"));

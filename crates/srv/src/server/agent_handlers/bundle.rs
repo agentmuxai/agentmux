@@ -153,67 +153,25 @@ pub(crate) fn reorder_global_bundles(
 // so the ordinary Global Bundle editor and every other generic
 // bundle-writing surface can never reach an is_system row.
 
-/// `upsertsystemmemory`.
-pub(crate) fn upsert_system_memory(state: &AppState, ctx: &RpcContext, req: CommandUpsertBundleData) -> Result<Bundle, String> {
-    let mstore = &state.id_store;
-    let CommandUpsertBundleData { bundle: mut memory, base_sha256 } = req;
-    if memory.id.is_empty() {
-        memory.id = uuid::Uuid::new_v4().to_string();
-    }
-    let now = agentmux_common::time::now_ms();
-    if memory.created_at == 0 {
-        memory.created_at = now;
-    }
-    memory.updated_at = local_stamp(stored_stamp(state, &memory.id, "upsertsystemmemory")?, now);
-    // bundle_upsert_system_if_changed atomically compares against
-    // the current row and skips recording a version
-    // for a byte-identical save (operator opens a seeded entry
-    // and hits Save without changing anything — the UI does not
-    // suppress this request) — recording one would permanently
-    // mark the row as human-owned even though nothing actually
-    // changed, so a future Operator Config manifest update would
-    // be skipped forever instead of just once. A REAL edit is
-    // stamped with its writer ("armory-ui" for the window, the
-    // agent's id for a registered agent), so the next startup's
-    // reseed correctly leaves it alone. The
-    // read-decide-write happens in one transaction, not as a
-    // separate bundle_get + conditional call here — an earlier
-    // revision raced a concurrent writer (e.g. another AgentMux
-    // instance's own reseed) between the read and the write.
-    // Codex P1/P2, ReAgent P2, PR #3244.
-    // Same optional base check as `upsertmemory` above.
-    // A registered agent's save is recorded as that agent, never as the person's.
-    let (written_by, source) = writer_of(ctx, "human");
-    mstore
-        .bundle_upsert_system_if_changed_based(&memory, written_by, source, "{}", base_sha256.as_deref())
-        .map_err(|e| format!("upsertsystemmemory: {e}"))?;
-    state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
-    // Return the row actually persisted, not the client-supplied
-    // struct — bundle_upsert_system hardcodes
-    // is_blank/is_global/is_system server-side regardless of
-    // what `memory` carried (e.g. the frontend's saveSystemEdit
-    // sends only id/name/instructions, so `memory.is_global`/
-    // `is_system` deserialize to false via #[serde(default)]).
-    // Echoing `memory` back would misreport both to any caller
-    // that trusts the response instead of refetching. reagent
-    // P2, PR #2782.
-    let saved = mstore
-        .bundle_get(&memory.id)
-        .map_err(|e| format!("upsertsystemmemory: {e}"))?
-        .ok_or_else(|| format!("upsertsystemmemory: row {} vanished after upsert", memory.id))?;
-    Ok(saved)
+/// Why nothing writes an AgentMux rule (`SPEC_FACTORY_RULES_2026_12_24.md` section 6.2).
+const RULES_ARE_FIXED: &str = "this is an AgentMux rule: it is the same in every install and changes only with a \
+     release. A workspace rule (a Global Memory entry) can make it stricter or add to it";
+
+/// `upsertsystemmemory`: refused. Agents are given the built-in entries from the app, never from the store.
+pub(crate) fn upsert_system_memory(
+    _state: &AppState,
+    _ctx: &RpcContext,
+    _req: CommandUpsertBundleData,
+) -> Result<Bundle, String> {
+    Err(format!("upsertsystemmemory: {RULES_ARE_FIXED}"))
 }
 
-/// `deletesystemmemory`.
-pub(crate) fn delete_system_memory(state: &AppState, cmd: CommandDeleteBundleData) -> Result<DeleteBundleResult, String> {
-    let deleted = state
-        .id_store
-        .bundle_delete_system(&cmd.id)
-        .map_err(|e| format!("deletesystemmemory: {e}"))?;
-    if deleted {
-        state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
-    }
-    Ok(DeleteBundleResult { deleted })
+/// `deletesystemmemory`: refused, as `upsertsystemmemory` is.
+pub(crate) fn delete_system_memory(
+    _state: &AppState,
+    _cmd: CommandDeleteBundleData,
+) -> Result<DeleteBundleResult, String> {
+    Err(format!("deletesystemmemory: {RULES_ARE_FIXED}"))
 }
 
 /// `globalmemory:revert`.
@@ -591,6 +549,9 @@ fn writer_of<'a>(ctx: &'a RpcContext, window_source: &'a str) -> (&'a str, &'a s
 /// each tier's ordinary save uses.
 fn global_memory_ui_revert(store: &Store, cmd: &CommandGlobalMemoryRevertData, writer: &str) -> Result<GlobalMemoryRevertResult, String> {
     let mut bundle = load_global_bundle_for_ui(store, &cmd.id, "revert")?;
+    if bundle.is_system {
+        return Err(format!("globalmemory:revert: {RULES_ARE_FIXED}"));
+    }
     let target = store
         .bundle_version_get(&cmd.target_version_id)
         .map_err(|e| format!("globalmemory:revert: store: {e}"))?
@@ -609,17 +570,8 @@ fn global_memory_ui_revert(store: &Store, cmd: &CommandGlobalMemoryRevertData, w
     bundle.instructions = target.instructions;
     bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
     let detail = json!({ "reverted_to": cmd.target_version_id }).to_string();
-    let version = if bundle.is_system {
-        // Reverting to text AgentMux itself seeded hands the entry back to
-        // the seeder, so it keeps receiving Operator Config updates;
-        // recording it as a human edit would opt it out of them for good
-        // (`bundle_reseed_system_if_owned` skips any non-seeder last writer).
-        let seeder = crate::backend::operator_config_seed::WRITTEN_BY;
-        let written_by = if target.written_by == seeder { seeder } else { writer };
-        store.bundle_upsert_system_if_changed(&bundle, written_by, "revert", &detail)
-    } else {
-        store.bundle_upsert_with_version(&bundle, writer, "", "revert", &detail)
-    }
+    let version = store
+        .bundle_upsert_with_version(&bundle, writer, "", "revert", &detail)
     .map_err(|e| format!("globalmemory:revert: {e}"))?;
     if restoring {
         crate::server::app_api::append_to_global_order(store, writer, &cmd.id, "globalmemory:revert")?;
@@ -820,16 +772,15 @@ mod delete_memory_tests {
     }
 
     #[tokio::test]
-    async fn deletesystemmemory_deletes_a_real_system_row_and_reports_it() {
+    async fn deletesystemmemory_is_refused_and_removes_nothing() {
         let state = test_state();
         seed_memory(&state, "sysmem-1", true);
         let (engine, mut output_rx) = WshRpcEngine::new();
         register(&engine, &state);
 
         let resp = send(&engine, &mut output_rx, COMMAND_DELETE_SYSTEM_MEMORY, "sysmem-1").await;
-        assert!(resp.error.is_empty(), "unexpected error: {}", resp.error);
-        let result: DeleteBundleResult = serde_json::from_value(resp.data.expect("expected result data")).unwrap();
-        assert!(result.deleted);
+        assert!(resp.error.contains("AgentMux rule"), "{:?}", resp.error);
+        assert!(state.id_store.bundle_get("sysmem-1").unwrap().is_some());
     }
 
     /// Both commands are recorded in the engine's schema with their exact
@@ -1020,51 +971,23 @@ mod global_memory_ui_tests {
     }
 
     #[tokio::test]
-    async fn upsertsystemmemory_honours_the_base_too() {
-        let state = test_state();
-        let (engine, mut rx) = WshRpcEngine::new();
-        register(&engine, &state);
-        let saved: Bundle = ok(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": "sys-base", "name": "Policy", "instructions": "v1",
-        }))
-        .await;
-        let resp = call(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": saved.id, "name": "Policy", "instructions": "draft",
-            "base_sha256": hash("Policy", "something else"),
-        }))
-        .await;
-        assert!(resp.error.contains("conflict:"), "expected a conflict, got {:?}", resp.error);
-        assert_eq!(state.id_store.bundle_get("sys-base").unwrap().unwrap().instructions, "v1");
-
-        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": "sys-base", "name": "Policy", "instructions": "v2",
-            "base_sha256": hash("Policy", "v1"),
-        }))
-        .await;
-        assert_eq!(state.id_store.bundle_get("sys-base").unwrap().unwrap().instructions, "v2");
-    }
-
-    /// A system-tier save by a registered agent is recorded as that agent, not the window; both are non-seeder writers.
-    #[tokio::test]
-    async fn upsertsystemmemory_records_an_agent_as_the_agent() {
+    async fn upsertsystemmemory_is_refused_for_the_window_and_for_an_agent() {
         use crate::backend::rpc_types::RpcContext;
         let state = test_state();
         let (engine, mut rx) = WshRpcEngine::new();
         register(&engine, &state);
-        engine.set_rpc_context(RpcContext { agent_id: "sys-writer".to_string(), ..Default::default() });
-        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": "sys-attr", "name": "Policy", "instructions": "v1",
-        }))
-        .await;
-        let versions = state.id_store.bundle_version_list("sys-attr").unwrap();
-        assert_eq!((versions[0].written_by.as_str(), versions[0].source.as_str()), ("sys-writer", "agent"));
-        engine.set_rpc_context(RpcContext::operator_for_tests());
-        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": "sys-attr", "name": "Policy", "instructions": "v2",
-        }))
-        .await;
-        let versions = state.id_store.bundle_version_list("sys-attr").unwrap();
-        assert_eq!((versions[0].written_by.as_str(), versions[0].source.as_str()), ("armory-ui", "human"));
+        for ctx in [
+            RpcContext::operator_for_tests(),
+            RpcContext { agent_id: "sys-writer".to_string(), ..Default::default() },
+        ] {
+            engine.set_rpc_context(ctx);
+            let resp = call(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
+                "id": "sys-attr", "name": "Policy", "instructions": "v1",
+            }))
+            .await;
+            assert!(resp.error.contains("AgentMux rule"), "{:?}", resp.error);
+        }
+        assert!(state.id_store.bundle_get("sys-attr").unwrap().is_none());
     }
 
     #[tokio::test]
@@ -1229,86 +1152,32 @@ mod global_memory_ui_tests {
         assert!(bad.error.contains("reach must be"), "a reach is fleet or machine");
     }
 
-    // Unlike the MCP tools, Memory → Global sees system-tier history — it can
-    // already edit those entries. A no-op revert of one records nothing.
+    // Memory → Global still shows a built-in entry's history (an earlier edit is in it), and reverts nothing.
     #[tokio::test]
-    async fn system_entries_have_history_and_a_no_op_revert_records_nothing() {
+    async fn a_system_entry_has_history_and_cannot_be_reverted() {
         let state = test_state();
         let (engine, mut rx) = WshRpcEngine::new();
         register(&engine, &state);
+        let mut sys: Bundle = serde_json::from_value(json!({
+            "id": "sys-hist", "name": "Policy", "instructions": "v1", "is_global": true,
+        }))
+        .unwrap();
+        sys.is_system = true;
         for body in ["v1", "v2"] {
-            ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-                "id": "sys-hist", "name": "Policy", "instructions": body,
-            }))
-            .await;
+            sys.instructions = body.to_string();
+            state.id_store.bundle_upsert_system_with_version(&sys, "armory-ui", "human", "{}").unwrap();
         }
         let history: GlobalMemoryHistoryResult =
             ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_HISTORY, json!({ "id": "sys-hist" })).await;
         assert_eq!(history.versions.len(), 2);
 
-        let latest = history.versions[0].id.clone();
-        let reverted: GlobalMemoryRevertResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
-            "id": "sys-hist", "target_version_id": latest,
-        }))
-        .await;
-        assert!(reverted.version.is_none());
-
         let oldest = history.versions[1].id.clone();
-        let reverted: GlobalMemoryRevertResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
+        let resp = call(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
             "id": "sys-hist", "target_version_id": oldest,
         }))
         .await;
-        assert_eq!(reverted.version.expect("a real revert records a version").source, "revert");
-        let row = state.id_store.bundle_get("sys-hist").unwrap().unwrap();
-        assert_eq!(row.instructions, "v1");
-        assert!(row.is_system, "reverting must not demote a system entry");
-    }
-
-    // Reverting a system entry to the text AgentMux seeded hands it back to
-    // the seeder: later Operator Config updates apply again.
-    #[tokio::test]
-    async fn reverting_a_system_entry_to_seeded_text_restores_seeder_ownership() {
-        use crate::backend::operator_config_seed::WRITTEN_BY;
-        let state = test_state();
-        let (engine, mut rx) = WshRpcEngine::new();
-        register(&engine, &state);
-        let mut seeded = Bundle {
-            id: "sys-own".into(),
-            name: "Policy".into(),
-            description: String::new(),
-            is_blank: false,
-            is_global: true,
-            provider: String::new(),
-            model: String::new(),
-            instructions: "seeded v1".into(),
-            instructions_by_provider: "{}".into(),
-            context_files: "[]".into(),
-            mcp_servers: "[]".into(),
-            skills: "[]".into(),
-            sort_order: 0,
-            created_at: 1,
-            updated_at: 1,
-            is_system: true,
-        };
-        state.id_store.bundle_reseed_system_if_owned(&seeded, WRITTEN_BY, "test_seed", "{}").unwrap();
-        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_SYSTEM_MEMORY, json!({
-            "id": "sys-own", "name": "Policy", "instructions": "local edit",
-        }))
-        .await;
-
-        let history: GlobalMemoryHistoryResult =
-            ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_HISTORY, json!({ "id": "sys-own" })).await;
-        let seeded_version = history.versions.iter().find(|v| v.written_by == WRITTEN_BY).unwrap().id.clone();
-        let reverted: GlobalMemoryRevertResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
-            "id": "sys-own", "target_version_id": seeded_version,
-        }))
-        .await;
-        assert_eq!(reverted.version.unwrap().written_by, WRITTEN_BY);
-
-        seeded.instructions = "seeded v2".into();
-        let outcome = state.id_store.bundle_reseed_system_if_owned(&seeded, WRITTEN_BY, "test_seed", "{}").unwrap();
-        assert!(!matches!(outcome, crate::backend::storage::BundleReseedOutcome::SkippedLocalEdit), "{outcome:?}");
-        assert_eq!(state.id_store.bundle_get("sys-own").unwrap().unwrap().instructions, "seeded v2");
+        assert!(resp.error.contains("AgentMux rule"), "{:?}", resp.error);
+        assert_eq!(state.id_store.bundle_get("sys-hist").unwrap().unwrap().instructions, "v2");
     }
 }
 

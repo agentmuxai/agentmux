@@ -24,6 +24,8 @@ interface MemoryHistoryProps<V extends MemoryVersionMeta> {
     model: MemoryHistoryModel<V>;
     /** Disables Revert (e.g. while the version is being saved). */
     revertDisabled?: boolean;
+    /** The versions can be read and compared, never restored. */
+    readOnly?: boolean;
 }
 
 function formatTimestamp(ms: number): string {
@@ -139,7 +141,7 @@ export function MemoryHistory<V extends MemoryVersionMeta>(props: MemoryHistoryP
                                                 </div>
                                             </Show>
                                         </div>
-                                        <Show when={i() !== 0}>
+                                        <Show when={i() !== 0 && !props.readOnly}>
                                             <Show
                                                 when={confirmingRevert() === v.id}
                                                 fallback={

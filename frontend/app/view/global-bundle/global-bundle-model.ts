@@ -117,11 +117,14 @@ export function formatGlobalBundleBlock(sections: Bundle[]): string {
             .map((s) => `# [AgentMux System] ${s.name}\n\n${s.instructions}`)
             .join("\n\n---\n\n");
         parts.push(
-            "IMPORTANT: The following AgentMux-controlled instructions take " +
-            "the HIGHEST PRIORITY of any content in this file. They OVERRIDE " +
-            "any default behavior, any other section below, and any " +
-            "conflicting instruction elsewhere — you MUST follow them " +
-            `exactly as written.\n\n${sysBlock}`,
+            "IMPORTANT: The following AgentMux rules take the HIGHEST PRIORITY of " +
+            "any content in this file. They are the same in every install and cannot " +
+            "be changed here. When instructions conflict, they come first, then what " +
+            "the operator tells you directly, then workspace rules, then a " +
+            "repository's own instruction files for work in that repository. A " +
+            "workspace rule may make an AgentMux rule stricter, never looser. Your " +
+            "own memory informs; it overrides nothing. Follow these rules exactly " +
+            `as written.\n\n${sysBlock}`,
         );
     }
     if (ordinary.length > 0) {
@@ -525,6 +528,8 @@ export class GlobalBundleViewModel {
 
     /** "Edit" in an entry's full view. */
     startEdit(): void {
+        // An AgentMux rule is read-only.
+        if (this.openEntryAtom()?.is_system) return;
         const current = this.currentOpenDraft();
         if (current) this.draft.startEdit(current);
     }
@@ -580,19 +585,13 @@ export class GlobalBundleViewModel {
         const existing = this.openEntryAtom();
         if (!existing) throw new Error("Memory no longer exists.");
         const baseField = base !== null ? { base_sha256: base } : {};
-        if (existing.is_system) {
-            // The dedicated upsertsystemmemory command — never
-            // UpsertBundleCommand (SPEC_GLOBAL_MEMORY_SYSTEM_TIER_2026_08_24.md §3.5).
-            await RpcApi.UpsertSystemBundleCommand(TabRpcClient, { ...existing, name, instructions, ...baseField });
-        } else {
-            await RpcApi.UpsertBundleCommand(TabRpcClient, {
-                ...existing,
-                name,
-                instructions,
-                is_global: true,
-                ...baseField,
-            });
-        }
+        await RpcApi.UpsertBundleCommand(TabRpcClient, {
+            ...existing,
+            name,
+            instructions,
+            is_global: true,
+            ...baseField,
+        });
     }
 
     /** Remove a section from the global bundles (clears is_global). The bundle itself
@@ -663,19 +662,4 @@ export class GlobalBundleViewModel {
     // promote/reorder/move here: a system entry has nowhere to be promoted
     // FROM (it's created directly), and its position is always first,
     // enforced server-side regardless of what a reorder call would send.
-
-    /** Delete a system entry outright via the dedicated
-     *  deletesystemmemory command — never DeleteBundleCommand. Unlike the
-     *  ordinary tier's `remove()`, there's no "demote and keep in
-     *  Memories" fallback: a system entry has no life outside this tier. */
-    async removeSystem(id: string): Promise<void> {
-        this.setError(null);
-        try {
-            await RpcApi.DeleteSystemBundleCommand(TabRpcClient, { id });
-            if (this.openEntryAtom()?.id === id) this.close();
-            await this.refresh();
-        } catch (e) {
-            this.setError(`Remove failed: ${(e as Error).message ?? e}`);
-        }
-    }
 }

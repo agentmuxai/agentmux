@@ -45,6 +45,8 @@ use super::storage::bundles::Bundle;
 use super::storage::store::Store;
 use super::storage::{BundleReseedOutcome, StoreError};
 
+mod moved_edits;
+
 /// The reserved `written_by` identity this seeder stamps on every version it
 /// writes. Never used by any other caller — an agent's own write stamps its
 /// real `AGENTMUX_AGENT_ID`, a human edit in Memory stamps
@@ -53,6 +55,8 @@ use super::storage::{BundleReseedOutcome, StoreError};
 /// version is what tells `bundle_reseed_system_if_owned` that nothing but
 /// AgentMux itself has touched the row since.
 pub const WRITTEN_BY: &str = "agentmux-operator-config-seed";
+/// The version source the seeder records.
+const SEEDED_SOURCE: &str = "agentmux_operator_config_seed";
 
 const SEED_MANIFEST: &str = include_str!("../../operator-config-seed.json");
 
@@ -155,7 +159,17 @@ fn embedded_manifest() -> Option<&'static SeedManifest> {
     MANIFEST.get_or_init(|| serde_json::from_str(SEED_MANIFEST).ok()).as_ref()
 }
 
-/// Global Memory narrowed to what an agent of `agent_mode` and `recipient` is given. Drops a system entry whose
+/// `bundles` with AgentMux's own rules as this build ships them: every stored system entry is set aside, so nothing
+/// written to the store can change what an agent is given (`SPEC_FACTORY_RULES_2026_12_24.md` section 6.2).
+fn from_the_app(bundles: Vec<Bundle>, manifest: &SeedManifest) -> Vec<Bundle> {
+    let mut rules: Vec<Bundle> = manifest.entries.iter().map(|e| shipped_bundle(e, 0)).collect();
+    // The order the stored entries have: by name.
+    rules.sort_by(|a, b| a.name.cmp(&b.name));
+    rules.into_iter().chain(bundles.into_iter().filter(|b| !b.is_system)).collect()
+}
+
+/// Global Memory narrowed to what an agent of `agent_mode` and `recipient` is given, its system entries taken from the
+/// app ([`from_the_app`]). Drops a system entry whose
 /// manifest entry targets other agent kinds. For a limited recipient it also drops a workspace entry the person did
 /// not mark "share with limited providers", and a system entry whose manifest entry does not share. A private or a
 /// trusted recipient is given Global Memory as before. System entries this build's manifest doesn't know always stay.
@@ -167,8 +181,9 @@ fn embedded_manifest() -> Option<&'static SeedManifest> {
 pub fn global_bundles_for_agent(bundles: Vec<Bundle>, agent_mode: &str, recipient: &Recipient) -> Vec<Bundle> {
     let caps = RuntimeCaps::of(RuntimeKind::of_agent_mode(agent_mode).is_container());
     let for_runtime = match embedded_manifest() {
-        Some(manifest) => filter_for_runtime(bundles, manifest, caps),
-        None => bundles,
+        Some(manifest) => filter_for_runtime(from_the_app(bundles, manifest), manifest, caps),
+        // A manifest that didn't parse ships no rules; the stored copies are not taken in their place.
+        None => bundles.into_iter().filter(|b| !b.is_system).collect(),
     };
     filter_for_recipient(for_runtime, embedded_manifest(), recipient)
 }
@@ -221,6 +236,8 @@ pub fn auto_seed_on_startup(store: &Arc<Store>) {
 /// tests can exercise it against a hand-built `SeedManifest` instead of the
 /// embedded JSON.
 fn seed_from_manifest(store: &Arc<Store>, manifest: &SeedManifest) {
+    // Edits to a built-in entry become workspace rules first, so the entry is the seeder's to write again.
+    moved_edits::move_them(store, manifest);
     // Prune BEFORE seeding, not after: when a release renames a manifest
     // entry's id while keeping the same (UNIQUE) display `name`, the old
     // id's row must be gone before the new id's INSERT is attempted, or
@@ -413,8 +430,19 @@ fn prune_entries_removed_from_manifest(store: &Arc<Store>, manifest: &SeedManife
 }
 
 fn seed_one(store: &Arc<Store>, entry: &SeedEntry, manifest_version: u32) -> Result<BundleReseedOutcome, StoreError> {
-    let now = agentmux_common::time::now_ms();
-    let bundle = Bundle {
+    let bundle = shipped_bundle(entry, agentmux_common::time::now_ms());
+
+    // manifest_version travels in source_detail so bundle_reseed_system_if_
+    // owned can refuse to let an older AgentMux build's own (older) manifest
+    // downgrade a newer build's already-seeded content on a shared store.db
+    // (Codex P2, PR #3244).
+    let source_detail = format!(r#"{{"manifest_version":{manifest_version}}}"#);
+    store.bundle_reseed_system_if_owned(&bundle, WRITTEN_BY, SEEDED_SOURCE, &source_detail)
+}
+
+/// The system entry as this build ships it.
+fn shipped_bundle(entry: &SeedEntry, now: i64) -> Bundle {
+    Bundle {
         id: entry.id.clone(),
         name: entry.name.clone(),
         description: String::new(),
@@ -431,14 +459,7 @@ fn seed_one(store: &Arc<Store>, entry: &SeedEntry, manifest_version: u32) -> Res
         created_at: now,
         updated_at: now,
         is_system: true,
-    };
-
-    // manifest_version travels in source_detail so bundle_reseed_system_if_
-    // owned can refuse to let an older AgentMux build's own (older) manifest
-    // downgrade a newer build's already-seeded content on a shared store.db
-    // (Codex P2, PR #3244).
-    let source_detail = format!(r#"{{"manifest_version":{manifest_version}}}"#);
-    store.bundle_reseed_system_if_owned(&bundle, WRITTEN_BY, "agentmux_operator_config_seed", &source_detail)
+    }
 }
 
 #[cfg(test)]
@@ -1036,12 +1057,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_system_entries_and_workspace_entries_always_stay() {
-        // A system row this build's manifest doesn't list (a newer build
-        // seeded it on a shared store) is delivered, not silently dropped.
-        let manifest = SeedManifest { version: 1, entries: vec![] };
-        let kept = filter_for_runtime(vec![global("op-newer", true), global("ws", false)], &manifest, RuntimeCaps::CONTAINER);
-        assert_eq!(ids(&kept), ["op-newer", "ws"]);
+    fn only_the_shipped_system_entries_are_given_and_workspace_entries_stay() {
+        // A system row this build doesn't ship is not given: otherwise a row written to the store would read as a rule.
+        let manifest = manifest_with(vec![entry("op-shipped", "shipped", "x")]);
+        let kept = from_the_app(vec![global("op-newer", true), global("ws", false)], &manifest);
+        assert_eq!(ids(&kept), ["op-shipped", "ws"]);
     }
 
     fn manifest_with(entries: Vec<SeedEntry>) -> SeedManifest {
@@ -1078,12 +1098,10 @@ mod tests {
 
     #[test]
     fn workspace_entry_is_host_only_in_the_real_manifest() {
-        let workspace = global("operator-config-workspace", true);
-        let app_api = global("operator-config-app-api", true);
-        let host = global_bundles_for_agent(vec![app_api.clone(), workspace.clone()], "standalone", &Recipient::unrestricted());
-        assert_eq!(ids(&host), ["operator-config-app-api", "operator-config-workspace"]);
-        let container = global_bundles_for_agent(vec![app_api, workspace], "container", &Recipient::unrestricted());
-        assert_eq!(ids(&container), ["operator-config-app-api"]);
+        let given = |mode: &str| global_bundles_for_agent(Vec::new(), mode, &Recipient::unrestricted());
+        let has = |mode: &str, id: &str| given(mode).iter().any(|b| b.id == id);
+        assert!(has("standalone", "operator-config-workspace") && has("standalone", "operator-config-app-api"));
+        assert!(!has("container", "operator-config-workspace") && has("container", "operator-config-app-api"));
     }
 }
 

@@ -27,7 +27,6 @@ const listMemoriesMock = vi.fn();
 const sectionsMock = vi.fn();
 const getClaudeGlobalConfigMock = vi.fn();
 const upsertMock = vi.fn();
-const upsertSystemMock = vi.fn();
 const reorderMock = vi.fn();
 const historyMock = vi.fn();
 const diffMock = vi.fn();
@@ -47,7 +46,6 @@ vi.mock("@/app/store/rpc-api", () => ({
         ListBundlesCommand: (...args: unknown[]) => listMemoriesMock(...args),
         GetClaudeGlobalConfigCommand: (...args: unknown[]) => getClaudeGlobalConfigMock(...args),
         UpsertBundleCommand: (...args: unknown[]) => upsertMock(...args),
-        UpsertSystemBundleCommand: (...args: unknown[]) => upsertSystemMock(...args),
         ReorderGlobalBundlesCommand: (...args: unknown[]) => reorderMock(...args),
         GlobalMemoryHistoryCommand: (...args: unknown[]) => historyMock(...args),
         GlobalMemoryDiffCommand: (...args: unknown[]) => diffMock(...args),
@@ -134,7 +132,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-    for (const m of [listMemoriesMock, sectionsMock, getClaudeGlobalConfigMock, upsertMock, upsertSystemMock, reorderMock, historyMock, diffMock, revertMock, removedMock, reachListMock, setReachMock, setConfigMock]) {
+    for (const m of [listMemoriesMock, sectionsMock, getClaudeGlobalConfigMock, upsertMock, reorderMock, historyMock, diffMock, revertMock, removedMock, reachListMock, setReachMock, setConfigMock]) {
         m.mockReset();
     }
     removedMock.mockResolvedValue({ entries: [] });
@@ -261,7 +259,7 @@ describe("GlobalBundleManager — where an entry goes", () => {
         reachListMock.mockResolvedValue({ entries: [{ id: "sys-1", reach: "machine" }, { id: "a", reach: "fleet" }] });
         render(() => <GlobalBundleManager />);
         await openTile("Policy");
-        await screen.findByText("Remove");
+        await screen.findByTestId("memory-pinned-top");
         expect(reachRadios()).toHaveLength(0);
 
         cleanup();
@@ -325,7 +323,7 @@ describe("GlobalBundleManager — share with limited providers", () => {
         expect(badge("entry", "Alpha")).toContain("Shared with limited");
         expect(badge("entry", "Beta") ?? "").not.toContain("Shared with limited");
         await openTile("Policy");
-        await screen.findByText("Remove");
+        await screen.findByTestId("memory-pinned-top");
         expect(shareSwitch()).toBeNull();
     });
 });
@@ -346,7 +344,7 @@ describe("GlobalBundleManager — tiles first", () => {
             expect(tileTitles()).toEqual(["Policy", "Alpha", "Beta", "CLAUDE.md", "Delivered to a Native agent", "+ Add memory"])
         );
         const system = document.querySelector('[data-kind="system"]');
-        expect(system?.querySelector(".memory-file-card-badge")?.textContent).toBe("system");
+        expect(system?.querySelector(".memory-file-card-badge")?.textContent).toBe("AgentMux rule");
         const claude = document.querySelector('[data-kind="claude-config"]');
         expect(claude?.querySelector(".memory-file-card-badge")?.textContent).toContain("read-only");
         expect(claude?.querySelector(".fa-lock")).not.toBeNull();
@@ -607,18 +605,15 @@ describe("GlobalBundleManager — full view: pinned editor, base-carrying save, 
         });
     });
 
-    test("a system entry saves through upsertsystemmemory, with its base", async () => {
+    test("an AgentMux rule is read-only: no edit, no remove", async () => {
         listMemoriesMock.mockResolvedValue([bundle("sys-1", "Policy", "p1", { is_system: true })]);
-        upsertSystemMock.mockImplementation((_c: unknown, b: Bundle) => Promise.resolve(b));
         render(() => <GlobalBundleManager />);
         await openTile("Policy");
-        fireEvent.click(await screen.findByText("Edit"));
-        fireEvent.input(textarea()!, { target: { value: "p2" } });
-        fireEvent.click(screen.getByText("Save"));
-
-        await waitFor(() => expect(upsertSystemMock).toHaveBeenCalled());
-        expect(upsertMock).not.toHaveBeenCalled();
-        expect(upsertSystemMock.mock.calls[0][1]).toMatchObject({ base_sha256: serverHash("Policy", "p1") });
+        const top = await screen.findByTestId("memory-pinned-top");
+        await screen.findByText(/changes only with a release/);
+        expect(top.textContent).not.toContain("Edit");
+        expect(screen.queryByText("Remove")).toBeNull();
+        expect(textarea()).toBeNull();
     });
 
     test("Ctrl+S saves and Cmd+S saves", async () => {

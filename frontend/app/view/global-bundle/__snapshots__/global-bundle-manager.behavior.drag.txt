@@ -12,7 +12,7 @@ ImportBanner created
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true">
@@ -43,7 +43,7 @@ beginDrag list-item {"itemId":"o1"}
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true" class="memory-file-card--dragging">
@@ -73,7 +73,7 @@ beginDrag list-item {"itemId":"o1"}
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true" class="memory-file-card--dragging">
@@ -103,7 +103,7 @@ beginDrag list-item {"itemId":"o1"}
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true" class="memory-file-card--dragging">
@@ -135,7 +135,7 @@ model.moveTo o1 o3
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true" class="">
@@ -167,7 +167,7 @@ endDrag dragend
         <span data-cb="onImported">
           "imported"
       <div class="native-memory-manager-file-grid global-bundle-grid">
-        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"system\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
+        <div data-stand="MemoryTile" data-props="{\"badges\":\"[{\\\"label\\\":\\\"AgentMux rule\\\",\\\"variant\\\":\\\"accent\\\"}]\",\"data\":\"{\\\"id\\\":\\\"s1\\\",\\\"kind\\\":\\\"system\\\"}\",\"icon\":\"\\\"fa-shield-halved\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry s1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onSelect">
           <span data-cb="onSelect">
             "select"
         <div data-stand="MemoryTile" data-props="{\"badges\":\"[]\",\"data\":\"{\\\"id\\\":\\\"o1\\\",\\\"kind\\\":\\\"entry\\\"}\",\"draggable\":\"true\",\"icon\":\"\\\"fa-file-lines\\\"\",\"meta\":\"\\\"age100\\\"\",\"monoTitle\":\"false\",\"testId\":\"\\\"global-memory-tile\\\"\",\"title\":\"\\\"Entry o1\\\"\",\"tokens\":\"undefined\",\"tokensTitle\":\"undefined\"}" data-handlers="onDragEnd,onDragLeave,onDragOver,onDragStart,onDrop,onSelect" draggable="true" class="">

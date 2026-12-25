@@ -78,19 +78,23 @@ async fn delete_memory_reports_whether_a_row_went() {
     assert!(!del(&saved.id));
 }
 
-/// The system tier has its own save and delete: the row it answers with is the
-/// stored one, and the ordinary delete refuses to touch it.
+/// A system-tier entry is an AgentMux rule: neither its own calls nor the ordinary delete change it.
 #[tokio::test]
-async fn system_memory_save_answers_with_the_stored_row_and_ordinary_delete_refuses_it() {
+async fn system_memory_is_neither_saved_nor_deleted() {
     let state = test_state();
-    let saved = upsert_system_memory(&state, &user_ctx(), upsert_req(serde_json::json!({ "id": "sys-direct", "name": "Sys" }))).unwrap();
-    assert!(saved.is_system, "the stored row is system-tier, whatever the request carried");
+    let request = upsert_req(serde_json::json!({ "id": "sys-direct", "name": "Sys" }));
+    let err = upsert_system_memory(&state, &user_ctx(), request).unwrap_err();
+    assert!(err.contains("AgentMux rule"), "{err}");
+    let mut sys: Bundle = serde_json::from_value(serde_json::json!({ "id": "sys-direct", "name": "Sys" })).unwrap();
+    sys.is_system = true;
+    state.id_store.bundle_upsert_system(&sys).unwrap();
 
-    let err = delete_memory(&state, serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap()).unwrap_err();
+    let id = || serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap();
+    let err = delete_memory(&state, id()).unwrap_err();
     assert_eq!(err, "deletememory: cannot delete a system Global Memory entry via the generic delete path; use bundle_delete_system");
-    assert!(state.id_store.bundle_get("sys-direct").unwrap().is_some(), "the refused delete removed nothing");
-    let system = delete_system_memory(&state, serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap()).unwrap();
-    assert!(system.deleted);
+    let err = delete_system_memory(&state, id()).unwrap_err();
+    assert!(err.contains("AgentMux rule"), "{err}");
+    assert!(state.id_store.bundle_get("sys-direct").unwrap().is_some());
 }
 
 /// A reorder answers with how many it moved.
