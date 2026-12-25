@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the Supervisor tells an agent's lead: that it could not judge it (a run of turns that ended with no verdict means
-//! the agent stopped as usual, and nobody was told; the count is per agent and in memory, the note goes out once per run),
-//! and that reminders of one of its initiatives have stopped.
+//! The notes an agent's lead gets from the Supervisor. One that it could not judge the agent: a run of turns that ended
+//! with no verdict means the agent stopped as usual, and nobody was told (the count is per agent and in memory; the note
+//! goes out once per run). One that the agent waits on the person, once per question. And one that reminders of one of
+//! its initiatives have stopped.
 
 use std::collections::HashMap;
 
@@ -85,6 +86,37 @@ fn deliver(panes: Vec<String>, agent: &str, text: &str) {
     }
 }
 
+/// Tell the lead of `block`'s agent that it waits on the person, with the question. The note joins a turn the lead is
+/// running; a lead that is idle gets it at once. With no lead open here nobody is told: the person already was.
+pub fn tell_needs_you(mstore: &Store, block: &Block, question: &str) {
+    let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+    let Some(lead) = crate::backend::worker_notes::leader_pane_of(mstore, &def_id) else { return };
+    let name = mstore.agent_def_get(&def_id).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| def_id.clone());
+    let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&needs_you_text(&name, question)));
+    let busy = crate::backend::blockcontroller::get_block_controller_status(&lead).is_some_and(|s| s.turn_active);
+    if busy {
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(&lead, &format!("supervisor-needs-you:{}", block.oid), &text);
+    } else if let Some(target) = crate::backend::worker_notes::note_target(&lead) {
+        if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
+            tracing::warn!(target: "supervisor", agent = %name, error = %e, "supervisor: could not tell the lead that its agent waits on the person");
+        }
+    }
+}
+
+/// The most characters of the question a lead's note carries.
+const QUESTION_MAX: usize = 300;
+
+/// What the lead is told of an agent that waits on the person.
+pub fn needs_you_text(agent: &str, question: &str) -> String {
+    let mut question = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The judge's own words, at whatever length it wrote them.
+    if let Some((at, _)) = question.char_indices().nth(QUESTION_MAX) {
+        question.truncate(at);
+        question.push('…');
+    }
+    format!("The Supervisor says {agent} is waiting on the person: {question}")
+}
+
 /// The open pane of the fallback agent, when `def_id` is not that agent itself.
 fn fallback_panes(mstore: &Store, def_id: &str) -> Vec<String> {
     let Some(fallback) = mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(FALLBACK_AGENT))) else {
@@ -118,6 +150,15 @@ mod tests {
         assert!(!streaks.note("b", false));
         assert!(streaks.note("a", false));
         assert!(!streaks.note("b", true));
+    }
+
+    #[test]
+    fn a_long_question_is_cut_in_the_leads_note() {
+        let short = needs_you_text("Loap", "Which  database?\n");
+        assert_eq!(short, "The Supervisor says Loap is waiting on the person: Which database?");
+        let long = needs_you_text("Loap", &"é".repeat(QUESTION_MAX + 50));
+        assert!(long.ends_with(&format!("{}…", "é".repeat(QUESTION_MAX))), "{long}");
+        assert!(!long.contains(&"é".repeat(QUESTION_MAX + 1)));
     }
 
     #[test]

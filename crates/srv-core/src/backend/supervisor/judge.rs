@@ -73,6 +73,8 @@ spending money, publishing, messaging people outside the team), even if the agen
 only when the agent asked the person something in its last message; a report, an optional offer, or a decision that \
 is its leader's is waiting.\n\
 - blocked: the agent cannot proceed (a failing tool it cannot fix, missing access) and says so.\n\
+- A merged or closed pull request is settled: what its checks or reviews said before is no reason to stop or to \
+continue.\n\
 - waiting: the agent has done its part and is correctly idle until something outside it happens (a pull request in \
 review or in checks, a reply from another agent or from the user, a deploy, a build). Say what it waits for in the \
 reason. An agent that says it will act when a result arrives (a run elsewhere, a helper, another agent) is waiting. \

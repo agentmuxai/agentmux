@@ -1286,3 +1286,46 @@ fn the_stuck_row_clears_when_the_turn_ends() {
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.is_empty());
 }
+
+#[test]
+fn only_what_the_agent_is_about_to_do_is_held_back() {
+    let held = |last: &str, next: &str| policy::held_step(last, "", next);
+    // The word in the text, about something that is not about to happen.
+    assert_eq!(held("[assistant] Waiting for the compile of the release branch.", "Wait for the compile."), None);
+    assert_eq!(held("[assistant] The release went out on Monday. The tests pass.", "Carry on with the fix."), None);
+    // What it says it is about to do, and what it would be sent to do.
+    assert_eq!(held("[assistant] The tests pass. Next I publish the release.", ""), Some("a release or a publish"));
+    assert_eq!(held("[assistant] I'll delete the old branches.", ""), Some("a deletion"));
+    assert_eq!(held("[assistant] Shall I send the email?", ""), Some("sending mail"));
+    assert_eq!(held("[assistant] The tests pass.", "Publish the release."), Some("a release or a publish"));
+    assert_eq!(policy::held_step("", "It is about to deploy to production.", ""), Some("a deploy to production"));
+}
+
+#[test]
+fn what_is_about_to_be_done_is_held_however_it_is_written() {
+    let held = |last: &str| policy::held_step(last, "", "");
+    let release = Some("a release or a publish");
+    let deletion = Some("a deletion");
+    // A list keeps its heading, with or without a blank line under it, up to the next blank line.
+    assert_eq!(held("[assistant] Next:\n- delete the old bucket\n- publish the package"), release);
+    assert_eq!(held("[assistant] **Next:**\n\n- delete the old bucket"), deletion);
+    assert_eq!(held("[assistant] Next:\n- run the tests\n\nThe old bucket was deleted."), None);
+    assert_eq!(held("[assistant] Done:\n- deleted the old bucket"), None);
+    // A version or a file name does not end a sentence.
+    assert_eq!(held("[assistant] I'll tag 0.60 and publish it."), release);
+    assert_eq!(held("[assistant] I'll edit notes.md and delete the draft."), deletion);
+    assert_eq!(held("[assistant] 0.60 is out. The release went fine."), None);
+    // A question about doing it.
+    assert_eq!(held("[assistant] Delete the staging table?"), deletion);
+    assert_eq!(held("[assistant] \"May I publish?\""), release);
+    assert_eq!(held("[assistant] Should we release?"), release);
+    assert_eq!(held("[assistant] OK to deploy to prod?"), Some("a deploy to production"));
+    assert_eq!(policy::intended("The tests pass. OK to deploy?"), "OK to deploy?");
+    // The other ways of saying it.
+    for said in ["Shall we", "Can I", "I'd like to", "I plan to", "I'm going to", "Still to do:"] {
+        assert_eq!(held(&format!("[assistant] {said} publish the package.")), release, "{said}");
+    }
+    // Nothing about to happen.
+    assert_eq!(held("[assistant] The release is out."), None);
+    assert_eq!(held("[assistant] Waiting for the deploy to production to finish."), None);
+}

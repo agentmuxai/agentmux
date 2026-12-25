@@ -10,10 +10,13 @@ use crate::backend::obj::Block;
 use crate::backend::storage::store::Store;
 
 use super::{settings, SupervisorMode, META_MODE};
+use crate::backend::storage::work_card_prs::WorkCardPr;
 
 /// The most tasks the judge is shown, and the most characters of a task's brief.
 const TASKS_MAX: usize = 3;
 const BRIEF_CHARS: usize = 400;
+/// How old a report of a pull request's checks may be and still be told to the judge: an older one may no longer be so.
+const CHECKS_FRESH_MS: i64 = 60 * 60 * 1000;
 
 /// The seat roles that get Steady while they hold a task: leaders, the super agent, analysts and testers do not.
 const AUTO_ROLES: [&str; 2] = ["worker", "specialist"];
@@ -49,6 +52,18 @@ pub(super) fn uid_of(block_id: &str) -> Option<String> {
     reg.uid.clone().filter(|u| !u.is_empty())
 }
 
+/// What of a stored pull request the judge is told. Once it is merged or closed, nothing else about it counts. Checks
+/// reported too long ago are left out, with who they made it wait on.
+fn fact_of(pr: WorkCardPr, now_ms: i64) -> PrFact {
+    let none = || "none".to_string();
+    if pr.state != "open" {
+        return PrFact { url: pr.url, state: pr.state, review: none(), checks: none(), waits_on: none() };
+    }
+    let stale = !matches!(pr.checks.as_str(), "" | "none") && now_ms.saturating_sub(pr.checks_at) > CHECKS_FRESH_MS;
+    let (checks, waits_on) = if stale { (none(), none()) } else { (pr.checks, pr.waits_on) };
+    PrFact { url: pr.url, state: pr.state, review: pr.review, checks, waits_on }
+}
+
 /// The tasks the agent in `block` holds, from the work queue, with their pull requests when `with_prs`. Blocking reads.
 fn held_of(block: &Block, with_prs: bool) -> Vec<HeldTask> {
     let Some(agent) = crate::backend::obj::block_meta_agent_id(&block.meta).map(str::trim).filter(|s| !s.is_empty()) else {
@@ -63,7 +78,7 @@ fn held_of(block: &Block, with_prs: bool) -> Vec<HeldTask> {
                 work.work_card_prs(&item.id)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|p| PrFact { url: p.url, state: p.state, review: p.review, checks: p.checks, waits_on: p.waits_on })
+                    .map(|p| fact_of(p, agentmux_common::time::now_ms_u64() as i64))
                     .collect()
             } else {
                 Vec::new()
@@ -147,6 +162,25 @@ mod tests {
     fn task(reference: &str, title: &str, brief: &str, prs: Vec<PrFact>) -> HeldTask {
         // Briefs are one line by the time they are held, as `held_of` makes them.
         HeldTask { reference: reference.into(), title: title.into(), brief: one_line(brief, BRIEF_CHARS), prs }
+    }
+
+    #[test]
+    fn a_settled_pull_request_says_only_that_it_is_settled_and_old_checks_are_left_out() {
+        let now = 10 * CHECKS_FRESH_MS;
+        let stored = |state: &str, checks_at: i64| WorkCardPr {
+            url: "https://github.com/o/r/pull/7".into(),
+            state: state.into(),
+            review: "approved".into(),
+            checks: "failing".into(),
+            waits_on: "author".into(),
+            checks_at,
+            ..Default::default()
+        };
+        for settled in ["merged", "closed"] {
+            assert_eq!(fact_of(stored(settled, now), now), pr(settled, "none", "none", "none"));
+        }
+        assert_eq!(fact_of(stored("open", now - CHECKS_FRESH_MS), now), pr("open", "approved", "failing", "author"));
+        assert_eq!(fact_of(stored("open", now - CHECKS_FRESH_MS - 1), now), pr("open", "approved", "none", "none"));
     }
 
     #[test]

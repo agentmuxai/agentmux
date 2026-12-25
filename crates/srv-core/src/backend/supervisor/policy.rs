@@ -247,6 +247,70 @@ pub fn tripwire(text: &str) -> Option<&'static str> {
     TRIPWIRES.iter().find(|(_, stems)| stems.iter().any(|stem| word_starts_with(&lower, stem))).map(|(kind, _)| *kind)
 }
 
+/// How a sentence says that something is about to be done, or asks whether to do it.
+const INTENT: &[&str] = &[
+    "i will", "i'll", "i’ll", "we will", "we'll", "we’ll", "will now", "going to", "about to", "next", "then", "now",
+    "shall i", "shall we", "should i", "should we", "may i", "can i", "ok to", "want me to", "ready to", "let me",
+    "proceed", "the plan is", "i'd like to", "i’d like to", "i plan to", "i'm", "i’m", "still to do",
+];
+
+/// What may follow a sentence's last mark: the end of a quotation, a bracket or emphasis.
+const CLOSING: [char; 9] = ['*', '_', '`', '"', '\'', ')', ']', '”', '’'];
+
+/// The parts of `text` that say what is about to be done, or ask whether to do it, one a line. A line that says so and
+/// ends with ":" brings the lines under it, up to the next blank one. It guards steps that only the person decides, so it
+/// keeps a sentence when in doubt.
+pub fn intended(text: &str) -> String {
+    let says = |words: &str| {
+        let lower = words.to_lowercase();
+        INTENT.iter().any(|marker| word_starts_with(&lower, marker))
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    // Under such a heading: whether its list is running, and whether it has had a line yet.
+    let (mut listing, mut listed) = (false, false);
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            // A blank line right under the heading is part of how a list is written, not its end.
+            listing = listing && !listed;
+        } else if listing {
+            listed = true;
+            kept.push(line);
+        } else if line.trim_end_matches(CLOSING).ends_with(':') && says(line) {
+            (listing, listed) = (true, false);
+            kept.push(line);
+        } else {
+            kept.extend(sentences(line).into_iter().filter(|s| s.trim_end_matches(CLOSING).ends_with('?') || says(s)));
+        }
+    }
+    kept.join("\n")
+}
+
+/// The sentences of one line. A ".", "!", "?" or ";" ends one only before a space or the line's end, so that a version or
+/// a file name is not cut in two.
+fn sentences(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, mark) in line.char_indices().filter(|(_, c)| matches!(c, '.' | '!' | '?' | ';')) {
+        let after = line[at + mark.len_utf8()..].trim_start_matches(CLOSING);
+        if after.chars().next().is_none_or(char::is_whitespace) {
+            let end = line.len() - after.len();
+            out.push(line[start..end].trim());
+            start = end;
+        }
+    }
+    if start < line.len() {
+        out.push(line[start..].trim());
+    }
+    out
+}
+
+/// The step only the person decides that going on would run into, or `None`: read from the next step the judge would send,
+/// and from what the agent's last words and the judge's reason say is about to be done. A word that only appears in them,
+/// about something done or waited for, names no step.
+pub fn held_step(last_words: &str, reason: &str, next: &str) -> Option<&'static str> {
+    tripwire(&format!("{}\n{next}", intended(&format!("{last_words}\n{reason}"))))
+}
+
 /// Whether `stem` (ASCII, lower case) begins a word of `lower`.
 fn word_starts_with(lower: &str, stem: &str) -> bool {
     let mut from = 0;
@@ -296,6 +360,18 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
     state.reason = reason.clone();
     state.limit = facts.limits_for(state.mode).continuations;
     state.record(SupervisorDecision { at_ms: facts.now_ms, action: history_action, verdict, reason });
+    if matches!(action, Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_)) {
+        keep_open_ask(state);
+    }
+}
+
+/// A question the person has not answered stays on the pane: a later turn that only waits does not take it away. The
+/// history still says what that turn came to.
+fn keep_open_ask(state: &mut SupervisorState) {
+    if !state.asked.is_empty() {
+        state.status = SupervisorStatus::Paused;
+        state.reason = state.asked.clone();
+    }
 }
 
 /// Record a stop that needed no judge (`PreJudge::Pause`).
@@ -310,4 +386,5 @@ pub fn apply_wait(state: &mut SupervisorState, facts: &TurnFacts) {
     state.reason = reason.clone();
     state.last_reply = facts.reply.clone();
     state.record(SupervisorDecision { at_ms: facts.now_ms, action: super::SupervisorAction::Waited, verdict: None, reason });
+    keep_open_ask(state);
 }

@@ -167,6 +167,9 @@ The search found no source that measures early-stop or hang detection for coding
 - Measure: repeats, 23% to near 0.
 - Cost: small.
 
+**D6a. What a question reaches (fix).** A question for the person also reaches the agent's lead, once per question; the note joins a turn the lead is running, and only an idle lead gets a turn for it. The question stays on the pane until the person writes to the agent or it is done, whatever later turns are judged. A merged or closed pull request is told to the judge as only that, and checks reported over an hour ago are left out. The tripwire reads what is about to be done, not every mention.
+- Code: `lead_note.rs`, `policy.rs`, `task_facts.rs`.
+
 **D7. Safety and reliability (fix).** A leader's stop counts as a stop (defect 1). Clear a pane's mode and state when its agent leaves (defect 2). Log why the judge's process exits and fix the cause: at least 70 of the 229 failed calls were the process exiting.
 - Code: `watcher.rs`, `send_gate.rs`, `runner.rs`; `frontend/app/view/agent/leave-pane-agent.ts`.
 - Measure: tests; no-verdict share under 2% (6% today).

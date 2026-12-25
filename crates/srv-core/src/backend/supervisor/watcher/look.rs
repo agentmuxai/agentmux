@@ -144,10 +144,20 @@ impl Supervisor {
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         state.auto = auto;
         state.look_at_ms = 0;
+        // Wanted stopped: nothing is judged for it, so nothing is sent that would start it.
+        if super::wanted_stopped(&block) {
+            self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+            state.status = SupervisorStatus::Watching;
+            state.reason.clear();
+            return self.save(block_id, generation, &state);
+        }
+        // Muted: the look waits for the mute's end, and what it is to judge stays kept.
         if let Some(mute) = Mute::active_in(&block.meta, now_ms) {
             state.status = SupervisorStatus::Watching;
             state.reason = mute.describe(now_ms);
-            return self.save(block_id, generation, &state);
+            state.look_at_ms = mute.until_ms;
+            self.save(block_id, generation, &state);
+            return self.wake_at(block_id, generation, mute.until_ms);
         }
         // After a restart nothing is kept: judged as a pane whose turn said nothing about itself.
         let kept = self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
