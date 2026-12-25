@@ -142,6 +142,7 @@ pub mod away_offers;
 pub mod agent_input_history;
 pub mod widget_storage;
 pub mod work_board;
+pub mod work_board_counts;
 pub mod work_board_stages;
 pub mod work_boards;
 pub mod work_claims;
