@@ -67,6 +67,11 @@
 #      time of each sample to a file, and when that is CI_STARVED_SECONDS old (300; healthy runs never leave more than 8
 #      seconds between samples) the attempt is ended then, not at its limit, and counts as a stall.
 #
+#   9. 2026-12-25: a runner that is lost takes its log and its trace with it (two PR runs ended "lost communication" at
+#      55 minutes, the step still in progress), so nothing says when it stopped or how much memory was left. GitHub keeps
+#      the annotations of a job while it runs, so every CI_NOTE_SECONDS (360; a step shows at most 10 notices) the
+#      monitor posts its latest sample as one: the last notice of a lost run says how far it got.
+#
 # CI_ATTEMPT_CMD replaces the cargo commands, CI_MONITOR=0 turns the trace and watchdog off, CI_CEILING=0 turns the
 # ceiling off: all three are for scripts/ci-nextest-run.test.sh.
 #
@@ -93,6 +98,9 @@ GAP_MEM_MB=2048
 # How old the last sample may be before the attempt is ended as starved, and how often that is looked at: see 8.
 STARVED_SECONDS="${CI_STARVED_SECONDS:-300}"
 STARVED_CHECK="${CI_STARVED_CHECK_SECONDS:-10}"
+# How often the latest sample is also posted as an annotation: see 9.
+NOTE_SECONDS="${CI_NOTE_SECONDS:-360}"
+NOTED=0
 CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
 # What the merge queue's run builds and tests (see attempt()).
 QUEUE_CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp -p agentmux-tray -p agentmux-local-proof"
@@ -218,8 +226,17 @@ judge() {
     STRIKES=$strikes
 }
 
+# The latest sample as an annotation, once in each NOTE_SECONDS since the monitor started ($1: seconds since then).
+progress_note() {
+    local slot=$(($1 / NOTE_SECONDS))
+    [ "$slot" -gt "$NOTED" ] || return 0
+    NOTED=$slot
+    echo "::notice title=$STEP_NAME progress::after $(($1 / 60)) min: ${SAMPLE#\[resources\] }"
+}
+
 monitor() {
-    local strikes=0 now last=0 gap=0 fd="" tick="$TRACE.tick" oom_seen=0
+    local strikes=0 now last=0 gap=0 fd="" tick="$TRACE.tick" oom_seen=0 started
+    printf -v started '%(%s)T' -1
     mkfifo "$tick" 2>/dev/null && exec {fd}<>"$tick"
     while true; do
         printf -v now '%(%s)T' -1
@@ -229,6 +246,7 @@ monitor() {
         echo "$SAMPLE"
         echo "$SAMPLE" >> "$TRACE"
         printf '%(%s)T\n' -1 > "$TRACE.beat"
+        progress_note $((now - started))
         if [ "$gap" -ge "$GAP_SECONDS" ]; then
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging"
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging" >> "$TRACE"

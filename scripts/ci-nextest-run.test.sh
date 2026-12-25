@@ -276,6 +276,18 @@ wait "$mon" 2>/dev/null
     && ok "a kill by the kernel in the scope is reported and counts as a stall" || bad "a kill by the kernel in the scope is reported and counts as a stall" "$(cat "$TRACE")"
 rm -f "$TRACE.tick"
 
+echo "the progress notices"
+notes=$(
+    # shellcheck source=/dev/null
+    source "$SCRIPT"
+    STEP_NAME=nextest NOTE_SECONDS=360 NOTED=0 SAMPLE="[resources] 09:00:00 mem_avail=900MB"
+    for at in 10 359 361 400 719 720 1900; do progress_note "$at"; done
+)
+want="::notice title=nextest progress::after 6 min: 09:00:00 mem_avail=900MB
+::notice title=nextest progress::after 12 min: 09:00:00 mem_avail=900MB
+::notice title=nextest progress::after 31 min: 09:00:00 mem_avail=900MB"
+[ "$notes" = "$want" ] && ok "one notice with the latest sample in each period, and none twice" || bad "one notice with the latest sample in each period, and none twice" "$notes"
+
 echo "the workflow's limits (the script ends a stall before the step's limit does, and the step before the job's)"
 # A PR's two attempts both fit under the step's limit. The queue's step only has to hold the first one: its retry has
 # room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits).
