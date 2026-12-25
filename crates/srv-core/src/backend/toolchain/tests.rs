@@ -120,7 +120,7 @@ fn each_kind_of_key_signs_only_its_own_kind_of_file() {
         let forged = signed_as("manifest", manifest_body(9, &[("6.6.6", "current")]), by);
         assert_eq!(cache.take_manifest(forged, &keys.get(), NOW), Err(Refused::Unsigned));
     }
-    let as_status = Signed { ..signed_as("status", json!({}), SIGNING) };
+    let as_status = signed_as("status", json!({}), SIGNING);
     assert_eq!(cache.take_status(as_status, &keys.get(), NOW), Err(Refused::Unsigned));
     assert_eq!(cache.take_revocation(revocation(&["t1"], SIGNING), &keys.get()), Err(Refused::Unsigned));
     // A status passed off where a manifest is expected: the kind is inside what was signed.
