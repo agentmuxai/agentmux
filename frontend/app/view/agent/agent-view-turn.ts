@@ -88,6 +88,7 @@ export function useTurnAndLaunch(p: {
         log,
         sendOpeningTurn: (payload) => late.commands.sendWithState(payload, [], true),
         retryLastTurn: () => late.retryLastTurn(),
+        send: (text, attachments, system) => late.commands.sendWithState(text, attachments, system),
         rootEl: () => late.root,
         reconcileTurnActive,
     });

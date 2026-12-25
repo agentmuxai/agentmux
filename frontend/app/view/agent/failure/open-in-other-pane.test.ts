@@ -8,7 +8,7 @@ const closeHolderPane = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentMoveHereCommand: moveHere } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: vi.fn() }));
-vi.mock("./refused-send", () => ({ refusedSendOf: () => undefined }));
+vi.mock("./refused-send", () => ({ refusedSendOf: () => undefined, sendRefused: () => undefined }));
 vi.mock("./open-here", async (orig) => ({ ...(await orig<typeof import("./open-here")>()), closeHolderPane }));
 
 import { requestOpenHere, takeOpenHere } from "./open-here";
