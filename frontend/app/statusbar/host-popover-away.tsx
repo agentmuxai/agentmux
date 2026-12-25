@@ -36,7 +36,7 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
     // "It matches" can be pressed once this code has been here, in this place, for `SETTLE_MS`.
     const [settled, setSettled] = createSignal(false);
     createEffect(
-        on([() => props.pairing.check_code, props.away.places], () => {
+        on([() => props.pairing.check_code, props.away.layout], () => {
             setSettled(false);
             const timer = setTimeout(() => setSettled(true), SETTLE_MS);
             onCleanup(() => clearTimeout(timer));
@@ -143,8 +143,6 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
 
 export function AwayRows(): JSX.Element {
     const away = createAwayPanel(awayAllowed);
-    // The switch's own failure shows under it, apart from a pairing's.
-    const [switchError, setSwitchError] = createSignal<string | null>(null);
 
     // Reads the list on open and whenever the switch changes; turned off, the code and the polling end.
     createEffect(
@@ -155,8 +153,8 @@ export function AwayRows(): JSX.Element {
     );
 
     const toggle = async (next: boolean) => {
-        setSwitchError(null);
-        setSwitchError(await setAwayAllowed(next));
+        away.setSwitchError(null);
+        away.setSwitchError(await setAwayAllowed(next));
     };
 
     // Every control here is the person's consent (allow, pair, compare the code, watch again), so an agent's UI tool is refused.
@@ -173,13 +171,13 @@ export function AwayRows(): JSX.Element {
                     />
                 </span>
             </div>
-            <Show when={switchError()}>
+            <Show when={away.switchError()}>
                 <div
                     class="status-bar-popover-row"
                     data-testid="away-switch-error"
                     style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
                 >
-                    <span>⚠ {switchError()}</span>
+                    <span>⚠ {away.switchError()}</span>
                 </div>
             </Show>
             <Show when={awayAllowed()}>

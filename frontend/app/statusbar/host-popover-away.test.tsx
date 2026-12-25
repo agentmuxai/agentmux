@@ -556,6 +556,59 @@ describe("AgentMux Away in the host popover", () => {
         }
     });
 
+    it("waits that second again when something above the check code comes or goes", async () => {
+        const [id, other] = ["d".repeat(32), "e".repeat(32)];
+        const compared = () => pairing(id, 1, false, { check_code: CODE });
+        const paired = () => pairing(other, 2, false, { confirmed: true });
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [paired(), compared()] }));
+        rpc.AwayOfferCommand.mockImplementationOnce(async () => ({ code: "ABCD-EFGH", expires_at: Date.now() + 20_000 }));
+        const settles = async (what: string) => {
+            expect(screen.getByTestId("away-matches"), what).toBeDisabled();
+            await vi.advanceTimersByTimeAsync(SETTLE_MS);
+            expect(screen.getByTestId("away-matches"), what).toBeEnabled();
+        };
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            await settles("the code came");
+            fireEvent.click(screen.getByTestId("away-pair"));
+            await vi.advanceTimersByTimeAsync(0);
+            await settles("a pairing code above it came");
+            // Reads that change nothing leave it as it is.
+            await vi.advanceTimersByTimeAsync(20_000 - SETTLE_MS - 1);
+            expect(screen.getByTestId("away-matches")).toBeEnabled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
+            await settles("the pairing code's time was up");
+            rpc.AwayPairingsCommand.mockImplementation(async () => {
+                throw new Error("UNAVAILABLE: AgentMux Cloud did not answer");
+            });
+            await vi.advanceTimersByTimeAsync(WAITING_MS - SETTLE_MS);
+            expect(screen.getByTestId("away-list-error")).toBeInTheDocument();
+            await settles("the list's error came");
+            // The error goes, and the row above gets a line of its own.
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [paired(), compared()] }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS - SETTLE_MS);
+            expect(screen.queryByTestId("away-list-error")).not.toBeInTheDocument();
+            await settles("the list's error went");
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...paired(), stopped_device: `away:${other}` }, compared()] }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS - SETTLE_MS);
+            expect(screen.getByTestId("away-allow-viewing")).toBeInTheDocument();
+            await settles("the row above got another line");
+            rpc.AwayOfferCommand.mockImplementationOnce(async () => {
+                throw new Error("UNAVAILABLE: too many codes just now. Wait a few minutes");
+            });
+            fireEvent.click(screen.getByTestId("away-pair"));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-error")).toBeInTheDocument();
+            await settles("an error came");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("reads the list at once when a new code is made, so an earlier unfinished pairing stops asking to be compared", async () => {
         const id = "f".repeat(32);
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1, false, { check_code: CODE })] }));
