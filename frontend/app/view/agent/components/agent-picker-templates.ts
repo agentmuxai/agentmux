@@ -65,6 +65,11 @@ function createDrafts() {
     return { draftFor, forget };
 }
 
+/** What a card's right-click menu opens with. The selection is read now, before the menu takes focus. */
+function menuAt(agent: AgentDefinition, evt: MouseEvent) {
+    return { agent, x: evt.clientX, y: evt.clientY, selected: window.getSelection()?.toString() ?? "" };
+}
+
 export function createTemplates(d: {
     agents: Accessor<AgentDefinition[]>;
     install: Pick<InstallStates, "installState" | "checkInstalled">;
@@ -116,12 +121,12 @@ export function createTemplates(d: {
     // belong to `MyAgentsList`, which has its own affordances and
     // never funnels through this handler.
     // The Hide menu is the kit Menu, opened at the pointer.
-    const [templateMenu, setTemplateMenu] = createSignal<{ agent: AgentDefinition; x: number; y: number } | null>(null);
+    const [templateMenu, setTemplateMenu] = createSignal<{ agent: AgentDefinition; x: number; y: number; selected: string } | null>(null);
     const handleTemplateContextMenu = (agent: AgentDefinition, evt: MouseEvent) => {
         evt.preventDefault();
         // The pane's own right-click menu is not wanted under this one.
         evt.stopPropagation();
-        setTemplateMenu({ agent, x: evt.clientX, y: evt.clientY });
+        setTemplateMenu(menuAt(agent, evt));
     };
     const hideTemplate = (agent: AgentDefinition) => {
         void (async () => {

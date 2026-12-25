@@ -52,6 +52,13 @@ pub(crate) fn invisible_activation(
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+mod unasked;
+#[cfg(target_os = "windows")]
+pub(crate) use unasked::{asked_for, note_unasked};
+#[cfg(target_os = "windows")]
+use unasked::{counts_as_seen, is_unasked};
+
 /// The window an invisible activation took focus from, waiting for
 /// `WM_AGENTMUX_HAND_BACK_ACTIVATION` to give it back. 0 = none.
 #[cfg(target_os = "windows")]
@@ -147,7 +154,7 @@ unsafe fn hand_back_activation() {
         return;
     }
     let fg = GetForegroundWindow();
-    if fg.is_null() || user_can_see(fg) || is_promoting(fg) || !is_own_window(fg) {
+    if fg.is_null() || counts_as_seen(user_can_see(fg), is_unasked(fg), false) || is_promoting(fg) || !is_own_window(fg) {
         return; // a window the user can see (or is about to) has it; leave it
     }
     if !user_can_see(target) {
@@ -158,6 +165,32 @@ unsafe fn hand_back_activation() {
         "[focus-restore] handed activation back from invisible {:p} to {:p} ok={}",
         fg, target, ok,
     );
+}
+
+/// What activating `hwnd`, which took focus from `previous`, calls for (`invisible_activation`). A click makes an
+/// agent's floating pane the person's own (`counts_as_seen`). Also answers whether `hwnd` counts as seen.
+#[cfg(target_os = "windows")]
+unsafe fn activation_call(
+    hwnd: *mut std::ffi::c_void,
+    previous: *mut std::ffi::c_void,
+    activation_state: u32,
+) -> (InvisibleActivation, bool) {
+    const WA_CLICKACTIVE: u32 = 2;
+    let by_click = activation_state == WA_CLICKACTIVE;
+    if by_click {
+        asked_for(hwnd);
+    }
+    let seen = counts_as_seen(user_can_see(hwnd), is_unasked(hwnd), by_click);
+    let remembered = HAND_BACK_TARGET.load(std::sync::atomic::Ordering::Relaxed) != 0;
+    let call = invisible_activation(
+        seen || is_promoting(hwnd),
+        // Any window the user can see, ours or another app's: a refill that took focus from another app should
+        // give it back too. Safe because the target is used once and hand_back_activation re-checks the
+        // foreground first.
+        previous != hwnd && counts_as_seen(user_can_see(previous), is_unasked(previous), false),
+        remembered,
+    );
+    (call, seen)
 }
 
 /// Top-level windows minimized now, so a later restore can be told from a resize.
@@ -208,17 +241,8 @@ pub(crate) unsafe fn install_top_level_focus_restore_hook(
                 // activation; see `invisible_activation`. lParam is the
                 // window losing activation (null if it is on another thread).
                 let previous = lparam as *mut std::ffi::c_void;
-                let remembered =
-                    HAND_BACK_TARGET.load(std::sync::atomic::Ordering::Relaxed) != 0;
-                match invisible_activation(
-                    user_can_see(hwnd) || is_promoting(hwnd),
-                    // Any window the user can see, ours or another app's: a
-                    // refill that took focus from another app should give it
-                    // back too. Safe because the target is used once and
-                    // hand_back_activation re-checks the foreground first.
-                    previous != hwnd && user_can_see(previous),
-                    remembered,
-                ) {
+                let (call, seen) = activation_call(hwnd, previous, activation_state);
+                match call {
                     InvisibleActivation::Forget => {
                         HAND_BACK_TARGET.store(0, std::sync::atomic::Ordering::Relaxed);
                         HAND_BACK_SOURCE.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -242,7 +266,7 @@ pub(crate) unsafe fn install_top_level_focus_restore_hook(
                 // The input owner re-applies the selection. Its effects are
                 // posted, so they run after CEF's own activation handling below,
                 // which would otherwise take focus straight back.
-                crate::input_owner::windows::window_activation(hwnd, true, user_can_see(hwnd));
+                crate::input_owner::windows::window_activation(hwnd, true, seen);
             } else {
                 crate::input_owner::windows::window_activation(hwnd, false, true);
             }

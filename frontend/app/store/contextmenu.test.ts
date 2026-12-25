@@ -160,3 +160,20 @@ describe("showTextInputContextMenu", () => {
         ta.remove();
     });
 });
+
+describe("a row of actions", () => {
+    it("is listed as a plain row for each action, and each runs its own pick", () => {
+        const left = vi.fn();
+        ContextMenuModel.showContextMenu(
+            [{ label: "Split", actions: [{ label: "Split Left", icon: "table-columns", shortcut: "Ctrl+L", click: left }, { label: "Split Up" }] }],
+            rightClick()
+        );
+        const shown = mocks.showContextMenu.mock.calls.at(-1)![1] as { label: string; icon?: string; sublabel?: string; id: string }[];
+        expect(shown.map((i) => [i.label, i.icon, i.sublabel])).toEqual([
+            ["Split Left", "table-columns", "Ctrl+L"],
+            ["Split Up", undefined, undefined],
+        ]);
+        ContextMenuModel.handleContextMenuClick(shown[0].id);
+        expect(left).toHaveBeenCalledOnce();
+    });
+});

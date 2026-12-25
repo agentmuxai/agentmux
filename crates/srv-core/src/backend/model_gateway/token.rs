@@ -6,7 +6,7 @@
 //! one agent. It lives for this srv launch, as the instance key an agent is launched with does.
 
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -40,6 +40,12 @@ struct Registry {
     replaced: HashMap<[u8; 32], (String, String)>,
     /// When each live token was made, so an event about a container that ended can leave alone a token made after it.
     minted: HashMap<[u8; 32], Instant>,
+    /// Per agent and route, access that ended only because its container did (stopped, recreated, removed): the grant, and
+    /// the digests of the tokens that held it, so a message queued with one can still say whose turn it is
+    /// ([`grant_ended_with_container`]). It authorizes nothing, and ending access on purpose drops it.
+    ended_with_container: HashMap<(String, String), (Grant, Vec<[u8; 32]>)>,
+    /// The agents and routes whose account link changed since a token was last asked for: a container's end keeps nothing.
+    relinked: HashSet<(String, String)>,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -73,6 +79,8 @@ pub fn token_for(agent: &str, def_id: &str, route: &str) -> String {
 pub fn token_for_account(agent: &str, def_id: &str, route: &str, account: &str) -> String {
     let mut reg = registry().lock().unwrap();
     let key = (def_id.to_string(), route.to_string());
+    // Asked for by an environment made from the link as it is now.
+    reg.relinked.remove(&key);
     let token = reg.by_agent.get(&key).cloned().unwrap_or_else(mint);
     reg.minted.entry(digest(&token)).or_insert_with(Instant::now);
     // A token an agent's process holds is never written into a transcript, for as long as it works.
@@ -123,6 +131,39 @@ pub fn current_grant_of_replaced(token: &str) -> Option<Grant> {
     reg.by_digest.get(&digest(reg.by_agent.get(key)?)).cloned()
 }
 
+/// The grant of a token that ended with its agent's container, for a message queued behind a turn whose container was
+/// updated at the turn's end: the agent's current grant for that route if it has one by now, else the one that ended.
+/// `None` once that access was ended on purpose or the account link changed. The token itself is never accepted.
+pub fn grant_ended_with_container(token: &str) -> Option<Grant> {
+    let reg = registry().lock().unwrap();
+    let presented = digest(token);
+    let (key, (ended, _)) = reg.ended_with_container.iter().find(|(_, (_, tokens))| tokens.contains(&presented))?;
+    let current = reg.by_agent.get(key).and_then(|t| reg.by_digest.get(&digest(t)));
+    Some(current.unwrap_or(ended).clone())
+}
+
+/// The agent `def_id`'s link to an account for `route` was made, changed or removed: nothing is kept of access that ended
+/// (or ends) with its container until a token is asked for again, so a queued message can't bring the old link back.
+pub fn link_changed(def_id: &str, route: &str) {
+    let mut reg = registry().lock().unwrap();
+    let key = (def_id.to_string(), route.to_string());
+    reg.ended_with_container.remove(&key);
+    reg.relinked.insert(key);
+}
+
+/// [`link_changed`] for every agent that spends the account `account`, which was removed.
+pub fn account_removed(account: &str) {
+    let mut reg = registry().lock().unwrap();
+    let spending: Vec<(String, String)> = reg
+        .by_agent
+        .iter()
+        .filter(|(_, token)| reg.by_digest.get(&digest(token)).is_some_and(|g| g.account == account))
+        .map(|(key, _)| key.clone())
+        .collect();
+    reg.relinked.extend(spending);
+    reg.ended_with_container.retain(|_, (grant, _)| grant.account != account);
+}
+
 pub fn grant_for(token: &str) -> Option<Grant> {
     if !token.starts_with(TOKEN_PREFIX) {
         return None;
@@ -134,6 +175,7 @@ pub fn grant_for(token: &str) -> Option<Grant> {
 pub fn revoke(def_id: &str, route: &str) {
     let mut reg = registry().lock().unwrap();
     let key = (def_id.to_string(), route.to_string());
+    reg.ended_with_container.remove(&key);
     end_token(&mut reg, &key);
 }
 
@@ -171,8 +213,23 @@ fn end_agent_tokens(name: &str, route: Option<&str>, min_age: Duration) {
         .map(|(key, _)| key.clone())
         .collect();
     for key in ended {
+        remember_ended_with_container(&mut reg, &key);
         end_token(&mut reg, &key);
     }
+}
+
+/// Before a container's end drops the token for `key`: keep whose it was, unless the account link changed meanwhile.
+fn remember_ended_with_container(reg: &mut Registry, key: &(String, String)) {
+    let Some(live) = reg.by_agent.get(key).map(|t| digest(t)) else { return };
+    let Some(grant) = reg.by_digest.get(&live).cloned() else { return };
+    if reg.relinked.contains(key) {
+        return;
+    }
+    let replaced: Vec<[u8; 32]> = reg.replaced.iter().filter(|(_, k)| *k == key).map(|(d, _)| *d).collect();
+    let kept = reg.ended_with_container.entry(key.clone()).or_insert_with(|| (grant.clone(), Vec::new()));
+    kept.0 = grant;
+    kept.1.push(live);
+    kept.1.extend(replaced);
 }
 
 /// Why a request that no token matched was refused, in words for the log and the refusal: it carried no credential, or

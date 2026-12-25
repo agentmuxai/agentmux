@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, originMatches, permissionFor, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { themeTokens } from "@/app/themes/theme-tokens";
 
@@ -381,8 +382,12 @@ describe("permissions", () => {
             ["clipboard.writeText", "clipboard:write"],
             ["ui.openUrl", "links:open"],
             ["agents.list", "agents:read"],
+            ["agents.details", "agents:details"],
             ["agents.send", "agents:send"],
             ["tasks.list", "tasks:read"],
+            ["waiting.list", "waiting:read"],
+            ["waiting.open", "waiting:read"],
+            ["drones.list", "drones:read"],
         ];
         for (const [method, permission] of cases) {
             const e = errorOf(await handleBridgeRequest(h, state, method, { key: "k", text: "t", agent: "a" }));
@@ -391,6 +396,35 @@ describe("permissions", () => {
         }
         const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" }));
         expect(e.data).toEqual({ permission: "net:https://api.github.com" });
+    });
+
+    it("says an address isn't absolute before it speaks of a permission, and asks the permission of every absolute one", async () => {
+        const h = host(pkg({ granted: ["net:https://api.github.com"] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const fetchError = async (params: Record<string, unknown>) => errorOf(await handleBridgeRequest(h, state, "net.fetch", params));
+        for (const url of ["/user", "user", "//api.github.com/user", "api.github.com/user", "https://", "", undefined, null]) {
+            const e = await fetchError({ url });
+            expect(e.code, String(url)).toBe(ERR.INVALID_PARAMS);
+            expect(e.message).toContain("absolute");
+        }
+        expect((await fetchError({})).code).toBe(ERR.INVALID_PARAMS);
+        const denied: [string, string][] = [
+            ["http://api.github.com/user", "net:http://api.github.com"],
+            ["https://api.github.com:8443/user", "net:https://api.github.com:8443"],
+            ["https://api.github.com@evil.example/user", "net:https://evil.example"],
+            ["http://127.0.0.1/", "net:http://127.0.0.1"],
+            ["file:///etc/hosts", "net:null"],
+            ["data:text/plain,hi", "net:null"],
+            ["javascript:1", "net:null"],
+        ];
+        for (const [url, permission] of denied) {
+            const e = await fetchError({ url });
+            expect(e.code, url).toBe(ERR.PERMISSION_DENIED);
+            expect(e.data).toEqual({ permission });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        expect(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).toEqual({ result: {} });
     });
 
     it("matches net origins exactly, subdomains only under *., ports included", () => {
@@ -468,11 +502,51 @@ describe("the calls W3 adds", () => {
         expect(h.writeClipboard).toHaveBeenCalledWith("copied");
     });
 
+    it("names the clipboard's limit, and keeps invalid-params for what isn't text", async () => {
+        const h = host(pkg({ granted }));
+        h.writeClipboard = vi.fn(async () => {});
+        const state = await ready(h);
+        const copy = (text?: unknown) => handleBridgeRequest(h, state, "clipboard.writeText", { text });
+        const big = errorOf(await copy("x".repeat(1024 * 1024 + 1)));
+        expect(big.code).toBe(ERR.LIMIT_EXCEEDED);
+        expect(big.data).toEqual({ limit: "clipboard" });
+        for (const wrong of [undefined, null, 5, ["a"], { length: 1024 * 1024 + 1 }]) expect(errorOf(await copy(wrong)).code).toBe(ERR.INVALID_PARAMS);
+        expect(h.writeClipboard).not.toHaveBeenCalled();
+        expect(await copy("x".repeat(1024 * 1024))).toEqual({ result: {} });
+    });
+
     it("says unavailable where this host can't do it", async () => {
         const h = host(pkg({ granted }));
         const state = await ready(h);
         expect(errorOf(await handleBridgeRequest(h, state, "files.pick", {})).code).toBe(ERR.UNAVAILABLE);
         expect(errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).code).toBe(ERR.UNAVAILABLE);
+    });
+});
+
+describe("a request that is too big", () => {
+    const origin = "https://api.github.com";
+    const tooBig = 10 * 1024 * 1024 + 1;
+
+    it("is refused before it is sent, as bytes and as text", async () => {
+        const h = host(pkg({ granted: [`net:${origin}`] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const base64Of = (bytes: number) => "A".repeat(Math.ceil((bytes * 4) / 3));
+        for (const body of [{ bodyBase64: base64Of(tooBig) }, { body: "é".repeat(tooBig / 2 + 1) }]) {
+            const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", ...body }));
+            expect(e).toMatchObject({ code: ERR.LIMIT_EXCEEDED, data: { limit: "requestBody" } });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", bodyBase64: base64Of(tooBig - 1) });
+        expect(h.srv).toHaveBeenCalledTimes(1);
+    });
+
+    it("is an error with a code when the window's socket won't take it", async () => {
+        const h = host(pkg({ granted: ["storage"] }));
+        h.srv = vi.fn(async () => {
+            throw new Error(MessageTooLargeError);
+        });
+        expect(errorOf(await handleBridgeRequest(h, await ready(h), "storage.set", { key: "k", value: 1 }))).toMatchObject({ code: ERR.LIMIT_EXCEEDED });
     });
 });
 

@@ -254,6 +254,15 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.contains("signing in") && t.ends_with(" id=1-2-3"), "{t}");
     assert!(!t.contains("  "), "no runs of spaces: {t:?}");
 
+    // Held because the receiver's saved model route can't be used: no sign-in releases that one.
+    let route = json!({ "success": false, "held": true, "held_reason": "needs_login", "retry_when": "sign_in", "request_id": "1-2-3",
+        "error": "agent Camper's model route can't be used — held for delivery on this AgentMux instance for up to 24 h, delivered once a usable model is picked for it" });
+    assert_eq!(crate::tool_helpers::held_for(&route).as_deref(), Some("model_route"));
+    let t = ok(route);
+    assert!(t.starts_with("HELD for Camper (model_route)"), "{t}");
+    assert!(t.contains("model is picked for Camper") && t.contains("24 hours") && t.contains("Do not resend"), "{t}");
+    assert!(!t.contains("sign") && !t.contains("  ") && t.ends_with(" id=1-2-3"), "{t:?}");
+
     // Held because the receiver's account is out of quota (unresponsive
     // agents step 2c), with and without a known reset.
     let t = ok(json!({ "success": false, "held": true, "held_reason": "usage_limit", "request_id": "1-2-3",
@@ -389,7 +398,7 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
 fn message_send_description_lists_every_answer() {
     let v: Value = serde_json::from_str(MESSAGE_TOOL).unwrap();
     let d = v["description"].as_str().unwrap();
-    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (peer_offline)", "HELD for X (usage_limit", "(unavailable)",
+    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (model_route)", "HELD for X (peer_offline)", "HELD for X (usage_limit", "(unavailable)",
               "via the cloud relay (unconfirmed", "signed in from your account", "(needs_login)", "(not_found)", "id="] {
         assert!(d.contains(s), "missing {s:?}");
     }

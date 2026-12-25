@@ -52,6 +52,9 @@ type HandleMap = Mutex<HashMap<String, tokio::task::AbortHandle>>;
 /// Missed slots counted at startup, at most (`jobs::missed_slots`).
 const MISSED_SLOTS_CAP: usize = 100_000;
 
+/// How late a one-time job still runs.
+const ONCE_LATE_LIMIT_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// How often pending fires are checked when no agent registers meanwhile.
 const PENDING_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -325,10 +328,34 @@ impl CronScheduler {
         self.schedule_job_inner(job, None);
     }
 
+    /// Settle the slots missed while AgentMux was off. True when the catch-up was delivered.
+    async fn catch_up(self: &Arc<Self>, job: &CronJob, m: Missed) -> bool {
+        // `latest` catches up the newest missed slot; `skip` leaves
+        // every missed slot in the collapsed skip row.
+        // A one-time job has no later slot to make up for a missed one: it runs late, if it was due within the last day.
+        let once_late = job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE
+            && agentmux_common::time::now_ms() - m.newest_ms <= ONCE_LATE_LIMIT_MS;
+        // Past its age limit a job runs nothing: its newest missed slot is counted with the others.
+        let latest = (job.catch_up == jobs::CATCH_UP_LATEST || once_late)
+            && !is_expired_by_age(job.created_at, job.max_age_secs, Utc::now().timestamp());
+        let skipped = match (latest, m.earlier) {
+            (true, earlier) => earlier,
+            (false, Some((first, n))) => Some((first, n + 1)),
+            (false, None) => Some((m.newest_ms, 1)),
+        };
+        if let (Some(runs), Some((first, n))) = (self.runs(), skipped) {
+            let (runs, job) = (runs.clone(), job.clone());
+            let _ = tokio::task::spawn_blocking(move || runs.record_missed_while_off(&job, first, n)).await;
+        }
+        // FIRE_ONCE_NOW, before the first sleep, so the catch-up
+        // counts toward max_fires only when it was delivered.
+        latest && self.fire(job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered())
+    }
+
     fn schedule_job_inner(self: &Arc<Self>, job: &CronJob, missed: Option<Missed>) {
         self.cancel_job(&job.id);
 
-        let schedule = match schedule::JobSchedule::of(job) {
+        let mut schedule = match schedule::JobSchedule::of(job) {
             Ok(schedule::JobSchedule::Manual) => return,
             Ok(s) => s,
             Err(e) => {
@@ -336,11 +363,10 @@ impl CronScheduler {
                 return;
             }
         };
-        // A one-time job fires at its time; the offset spreads recurring ones.
-        let jitter = if matches!(schedule, schedule::JobSchedule::Once { .. }) { 0 } else { schedule::jitter_ms(&job.id) };
+        let mut jitter = jitter_of(&schedule, &job.id);
 
         let sched = self.clone();
-        let job = job.clone();
+        let mut job = job.clone();
         let job_id = job.id.clone();
 
         let handle = tokio::spawn(async move {
@@ -352,21 +378,7 @@ impl CronScheduler {
             // skips a slot.
             let mut last_slot: Option<i64> = None;
             if let Some(m) = missed {
-                // `latest` catches up the newest missed slot; `skip` leaves
-                // every missed slot in the collapsed skip row.
-                let latest = job.catch_up == jobs::CATCH_UP_LATEST;
-                let skipped = match (latest, m.earlier) {
-                    (true, earlier) => earlier,
-                    (false, Some((first, n))) => Some((first, n + 1)),
-                    (false, None) => Some((m.newest_ms, 1)),
-                };
-                if let (Some(runs), Some((first, n))) = (sched.runs(), skipped) {
-                    let (runs, job) = (runs.clone(), job.clone());
-                    let _ = tokio::task::spawn_blocking(move || runs.record_missed_while_off(&job, first, n)).await;
-                }
-                // FIRE_ONCE_NOW, before the first sleep, so the catch-up
-                // counts toward max_fires only when it was delivered.
-                if latest && sched.fire(&job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                if sched.catch_up(&job, m).await {
                     fires += 1;
                 }
             }
@@ -413,7 +425,11 @@ impl CronScheduler {
                 }
                 let due = next_ms + jitter - agentmux_common::time::now_ms();
                 tokio::time::sleep(std::time::Duration::from_millis(due.max(0) as u64)).await;
-                last_slot = Some(next_ms);
+                match sched.on_wake(&mut job, &mut schedule, (&mut jitter, &mut last_slot), next_ms) {
+                    Step::Fire => {}
+                    Step::Wait => continue,
+                    Step::Stop => break,
+                }
                 // A pending fire may have been delivered meanwhile: count from
                 // the DB, so max_fires holds across both.
                 if let Some(n) = sched.persisted_fire_count(&job.id) {
@@ -439,6 +455,31 @@ impl CronScheduler {
         });
 
         self.handles.lock().unwrap().insert(job_id, handle.abort_handle());
+    }
+
+    /// What a job's timer does when its sleep for the slot at `slot_ms` ends, from the job as stored now.
+    fn on_wake(&self, job: &mut CronJob, schedule: &mut schedule::JobSchedule, (jitter, last_slot): (&mut i64, &mut Option<i64>), slot_ms: i64) -> Step {
+        match read_again(self.jobs_store.as_deref(), job, schedule) {
+            Woken::Fire => {
+                *last_slot = Some(slot_ms);
+                Step::Fire
+            }
+            Woken::Moved => {
+                *jitter = jitter_of(schedule, &job.id);
+                *last_slot = None;
+                Step::Wait
+            }
+            // Paused by another AgentMux, which may resume it unheard: a recurring timer lets this slot go.
+            Woken::Paused if !matches!(schedule, schedule::JobSchedule::Once { .. }) => {
+                *last_slot = Some(slot_ms);
+                Step::Wait
+            }
+            Woken::Paused | Woken::Gone => {
+                // No timer is left, so a later save here starts one.
+                self.handles.lock().unwrap().remove(&job.id);
+                Step::Stop
+            }
+        }
     }
 
     /// Whether a job has a live scheduled task.
@@ -485,7 +526,8 @@ impl CronScheduler {
     /// ignores it. An event that policy, a cap or Pause all refuses is a `skipped` row, not an error: nobody asked.
     pub async fn fire_event(&self, job: &CronJob, event: JobEvent) -> Fired {
         let none = Fired { run_id: None, outcome: None, waiting: None };
-        if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT {
+        // The count is read again: a source may hold a copy of the job from before its last run.
+        if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT || self.at_max_fires(&job.id) {
             return none;
         }
         let Some(runs) = self.runs().cloned() else { return none };
@@ -670,15 +712,20 @@ impl CronScheduler {
     /// that loop if the fire reached `max_fires`; `cron_record_fire` has
     /// already disabled the job in the DB.
     fn stop_at_max_fires(&self, id: &str) {
-        let at_max = self
-            .jobs_store
+        if self.at_max_fires(id) {
+            // Stop its loop, then turn it off as that loop would: the drone's stored trigger too, or the drone's next
+            // save turns it back on.
+            self.cancel_job(id);
+            self.disable_job(id, "max_fires reached");
+        }
+    }
+
+    /// Whether the job, as stored now, has started as many runs as its maximum allows.
+    fn at_max_fires(&self, id: &str) -> bool {
+        self.jobs_store
             .as_ref()
             .and_then(|s| s.cron_get(id).ok().flatten())
-            .is_some_and(|j| j.max_fires.is_some_and(|max| j.fire_count >= max));
-        if at_max {
-            tracing::info!(id, "cron: a pending fire reached max_fires; stopping the job");
-            self.cancel_job(id);
-        }
+            .is_some_and(|j| j.max_fires.is_some_and(|max| j.fire_count >= max))
     }
 
     /// Record a scheduled fire on the job: a delivered one counts
@@ -735,6 +782,13 @@ impl CronScheduler {
         for run in waiting {
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
             let expired = match (&job, run.scheduled_for_ms) {
+                // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does,
+                // or its age limit.
+                (Some(job), Some(slot)) if job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE => {
+                    now - slot > ONCE_LATE_LIMIT_MS
+                        || is_expired_by_age(job.created_at, job.max_age_secs, now / 1000)
+                        || jobs::policy::once_retimed(job, Some(slot))
+                }
                 (Some(job), Some(slot)) => {
                     // A pause ends it at once; an age bound only once passed;
                     // max_fires reached means it may not fire at all.
@@ -772,11 +826,18 @@ impl CronScheduler {
                 continue;
             }
             let delivery_started = agentmux_common::time::now_ms();
-            let Some(outcome) = self.deliver(&job, Some(&run.id), run.scheduled_for_ms).await else {
-                runs.pending_delivery_done(&run.id);
-                continue;
+            let outcome = match self.deliver_waiting(&job, &run.id, run.scheduled_for_ms).await {
+                start::Redelivery::NoWay => {
+                    runs.pending_delivery_done(&run.id);
+                    continue;
+                }
+                // The drone's row is already running, and no one message's answer is coming.
+                start::Redelivery::DroneStarted => FireOutcome::Delivered { block_id: None },
+                start::Redelivery::Outcome(outcome) => {
+                    runs.record_pending_delivery(&run, &outcome, delivery_started);
+                    outcome
+                }
             };
-            runs.record_pending_delivery(&run, &outcome, delivery_started);
             runs.pending_delivery_done(&run.id);
             // Only a delivery is recorded here: the slot already counted as one
             // miss when it first went undelivered, and a pending fire that
@@ -827,6 +888,63 @@ fn scheduler_fire_of(job: &CronJob) -> Option<SchedulerFire> {
         FireProof::Operator => SchedulerFire { job_id: job.id.clone(), job: name.to_string(), proof_uid: String::new(), runs_for: WRITER_OPERATOR.to_string() },
         FireProof::Agent(uid) => SchedulerFire { job_id: job.id.clone(), job: name.to_string(), proof_uid: uid, runs_for: String::new() },
     })
+}
+
+/// What a timer's loop does next.
+enum Step {
+    Fire,
+    /// Don't fire; sleep again.
+    Wait,
+    Stop,
+}
+
+/// What the stored row says about a job whose timer just ran out.
+enum Woken {
+    /// Fire it, as now read.
+    Fire,
+    /// Its times changed: wait for the new ones.
+    Moved,
+    /// Paused: don't fire.
+    Paused,
+    /// Deleted, or no longer timed: stop the timer.
+    Gone,
+}
+
+/// Another AgentMux sharing this store may have changed or deleted a job while its timer slept, and is not heard of
+/// here otherwise: the row says whether, when and what to fire.
+fn read_again(store: Option<&Store>, job: &mut CronJob, schedule: &mut schedule::JobSchedule) -> Woken {
+    let Some(store) = store else { return Woken::Fire };
+    let row = match store.cron_get(&job.id) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Woken::Gone,
+        // Unreadable now: go on with the job as last read.
+        Err(e) => {
+            tracing::warn!(id = %job.id, error = %e, "cron: could not read the job before firing");
+            return Woken::Fire;
+        }
+    };
+    let moved = !same_trigger(job, &row);
+    *job = row;
+    if !moved {
+        return if job.enabled { Woken::Fire } else { Woken::Paused };
+    }
+    match schedule::JobSchedule::of(job) {
+        Ok(schedule::JobSchedule::Manual) | Err(_) => Woken::Gone,
+        Ok(new) => {
+            *schedule = new;
+            Woken::Moved
+        }
+    }
+}
+
+/// A one-time job fires at its time; the offset spreads recurring ones.
+fn jitter_of(schedule: &schedule::JobSchedule, job_id: &str) -> i64 {
+    if matches!(schedule, schedule::JobSchedule::Once { .. }) { 0 } else { schedule::jitter_ms(job_id) }
+}
+
+/// Whether two reads of a job put its slots at the same times.
+fn same_trigger(a: &CronJob, b: &CronJob) -> bool {
+    (&a.trigger_kind, &a.expression, &a.tz, a.every_secs, a.once_at_ms) == (&b.trigger_kind, &b.expression, &b.tz, b.every_secs, b.once_at_ms)
 }
 
 /// Determine if a job needs a catch-up fire on startup.
@@ -914,6 +1032,22 @@ mod tests {
         let max_age_secs = Some(3_600);
         let next_fire_far_in_the_future = created_at + 86_400; // 24h away
         assert!(is_expired_by_age(created_at, max_age_secs, next_fire_far_in_the_future));
+    }
+
+    /// Another AgentMux pauses a job and resumes it, unheard here: the timer only lets the paused slots go.
+    #[test]
+    fn a_paused_job_keeps_its_timer_and_a_deleted_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let mut job = test_job("j-pause", "p", "t", "", "");
+        store.cron_create(&job).unwrap();
+        let mut schedule = schedule::JobSchedule::of(&job).unwrap();
+        store.cron_set_enabled("j-pause", false).unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Paused));
+        store.cron_set_enabled("j-pause", true).unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Fire));
+        store.cron_delete("j-pause").unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Gone));
     }
 }
 
