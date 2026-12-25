@@ -28,7 +28,7 @@ pub const SETTING: &str = "turn_gate";
 
 /// What a refused call is told: it needs the person, and where the person answers.
 pub const NEEDS_PERSON: &str =
-    "needs_person: a message AgentMux could not prove reached this agent, so this call waits for the person, who is asked in this agent's pane. Carry on with other work, tell the person here what you were asked to do, and try the call again once they have answered";
+    "needs_person: a message AgentMux could not prove reached this agent, so this call waits for the person, who is asked in this agent's pane. Message with action verify and no msgid shows which messages hold this. Carry on with other work, tell the person here what you were asked to do, and try the call again once they have answered";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateMode {
@@ -60,6 +60,11 @@ pub struct Mark {
     /// Empty when a message AgentMux could not prove marked this agent itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<String>,
+    /// As [`Holder::since_ms`], for the message the mark names.
+    pub since_ms: u64,
+    /// As [`Holder::ended`], for the message the mark names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<Ended>,
     /// The other messages that hold this mark, besides the one it names. The mark stands while any message holds it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Holder>,
@@ -74,6 +79,19 @@ pub struct Holder {
     /// As [`Mark::roots`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<String>,
+    /// When it arrived; for carried messages that stand as one, when the first of them did. 0 when that was not recorded.
+    #[serde(default)]
+    pub since_ms: u64,
+    /// The roots it was carried from that ended while it still held the mark.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<Ended>,
+}
+
+/// A root of a carried message that ended, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    pub root: String,
+    pub at_ms: u64,
 }
 
 /// A mark as the file holds it. One written before a mark had `roots` names the one `root` its whole mark was carried from.
@@ -88,12 +106,18 @@ struct Stored {
     #[serde(default)]
     root: String,
     #[serde(default)]
+    since_ms: u64,
+    #[serde(default)]
+    ended: Vec<Ended>,
+    #[serde(default)]
     earlier: Vec<Holder>,
 }
 
 impl From<Stored> for Mark {
     fn from(s: Stored) -> Self {
-        let mut mark = Mark { from: s.from, trust: s.trust, msg_id: s.msg_id, at_ms: s.at_ms, roots: s.roots, earlier: s.earlier };
+        // A mark written before it had `since_ms` says when by `at_ms`.
+        let since_ms = if s.since_ms == 0 { s.at_ms } else { s.since_ms };
+        let mut mark = Mark { from: s.from, trust: s.trust, msg_id: s.msg_id, at_ms: s.at_ms, roots: s.roots, since_ms, ended: s.ended, earlier: s.earlier };
         if !s.root.is_empty() {
             for roots in std::iter::once(&mut mark.roots).chain(mark.earlier.iter_mut().map(|h| &mut h.roots)) {
                 if roots.is_empty() {
@@ -121,12 +145,19 @@ fn merge_roots(have: &mut Vec<String>, more: &[String]) {
     have.dedup();
 }
 
-/// Take `root`, which ended, out of one message's roots. Whether the message still holds the mark: one carried from nothing
-/// else does not.
-fn still_holds(roots: &mut Vec<String>, root: &str) -> bool {
+/// Take `root`, which ended at `now_ms`, out of one message's roots. Whether the message still holds the mark: one carried
+/// from nothing else does not.
+fn still_holds(roots: &mut Vec<String>, ended: &mut Vec<Ended>, root: &str, now_ms: u64) -> bool {
     let before = roots.len();
     roots.retain(|r| r != root);
-    roots.len() == before || !roots.is_empty()
+    if roots.len() == before {
+        return true;
+    }
+    if roots.is_empty() {
+        return false;
+    }
+    ended.push(Ended { root: root.to_string(), at_ms: now_ms });
+    true
 }
 
 impl Mark {
@@ -134,15 +165,24 @@ impl Mark {
     fn hold(&mut self, mut holder: Holder) {
         if holder.msg_id == self.msg_id {
             merge_roots(&mut self.roots, &holder.roots);
+            self.since_ms = self.since_ms.min(holder.since_ms);
             return;
         }
         if let Some(same) = self.earlier.iter_mut().find(|h| h.msg_id == holder.msg_id) {
             merge_roots(&mut same.roots, &holder.roots);
+            same.since_ms = same.since_ms.min(holder.since_ms);
             return;
         }
-        // Messages carried from the same roots end together: one of them stands for all.
-        if !holder.roots.is_empty() && (self.roots == holder.roots || self.earlier.iter().any(|h| h.roots == holder.roots)) {
-            return;
+        // Messages carried from the same roots end together: one of them stands for all, since the first of them.
+        if !holder.roots.is_empty() {
+            if self.roots == holder.roots {
+                self.since_ms = self.since_ms.min(holder.since_ms);
+                return;
+            }
+            if let Some(same) = self.earlier.iter_mut().find(|h| h.roots == holder.roots) {
+                same.since_ms = same.since_ms.min(holder.since_ms);
+                return;
+            }
         }
         if self.earlier.len() >= MAX_EARLIER {
             if self.earlier.iter().any(|h| h.msg_id.is_empty()) {
@@ -156,13 +196,21 @@ impl Mark {
 
     /// The message this mark names, as a holder.
     fn named(&self) -> Holder {
-        Holder { from: self.from.clone(), trust: self.trust.clone(), msg_id: self.msg_id.clone(), roots: self.roots.clone() }
+        Holder { from: self.from.clone(), trust: self.trust.clone(), msg_id: self.msg_id.clone(), roots: self.roots.clone(), since_ms: self.since_ms, ended: self.ended.clone() }
+    }
+
+    /// Every message that holds this mark, the one it names among them, the oldest first.
+    pub fn messages(&self) -> Vec<Holder> {
+        let mut all: Vec<Holder> = self.earlier.iter().cloned().chain(std::iter::once(self.named())).collect();
+        all.sort_by_key(|h| h.since_ms);
+        all
     }
 
     /// The message it names holds it no more: name the next that does. Whether there is one.
     fn name_next(&mut self) -> bool {
         let Some(next) = self.earlier.pop() else { return false };
         (self.from, self.trust, self.msg_id, self.roots) = (next.from, next.trust, next.msg_id, next.roots);
+        (self.since_ms, self.ended) = (next.since_ms, next.ended);
         true
     }
 
@@ -246,7 +294,7 @@ impl Marks {
             return (false, Touched::default(), None);
         }
         let mut touched = Touched::default();
-        self.end_root(block_id, &mut touched);
+        self.end_root(block_id, agentmux_common::time::now_ms_u64(), &mut touched);
         (true, touched, self.snapshot())
     }
 
@@ -261,12 +309,12 @@ impl Marks {
         self.snapshot()
     }
 
-    /// `root` ended (the person released it, its day is over, or no message of its own holds its mark): every message carried
-    /// from it alone holds nothing more, and a mark no message holds is gone.
-    fn end_root(&mut self, root: &str, touched: &mut Touched) {
+    /// `root` ended at `now_ms` (the person released it, its day is over, or no message of its own holds its mark): every
+    /// message carried from it alone holds nothing more, and a mark no message holds is gone.
+    fn end_root(&mut self, root: &str, now_ms: u64, touched: &mut Touched) {
         self.held.retain(|block, mark| {
-            mark.earlier.retain_mut(|h| still_holds(&mut h.roots, root));
-            if still_holds(&mut mark.roots, root) {
+            mark.earlier.retain_mut(|h| still_holds(&mut h.roots, &mut h.ended, root, now_ms));
+            if still_holds(&mut mark.roots, &mut mark.ended, root, now_ms) {
                 return true;
             }
             let held = mark.name_next();
@@ -300,7 +348,7 @@ impl Marks {
         stale.sort_unstable();
         stale.dedup();
         for root in &stale {
-            self.end_root(root, &mut touched);
+            self.end_root(root, now_ms, &mut touched);
         }
         let snapshot = if changed || !stale.is_empty() { self.snapshot() } else { None };
         (touched, snapshot)
@@ -312,8 +360,10 @@ impl Marks {
         let gone: Vec<String> = blocks.iter().filter(|block| self.held.remove(block.as_str()).is_some()).cloned().collect();
         for mark in self.held.values_mut() {
             let mut orphaned = false;
-            for roots in std::iter::once(&mut mark.roots).chain(mark.earlier.iter_mut().map(|h| &mut h.roots)) {
+            let messages = std::iter::once((&mut mark.roots, &mut mark.ended)).chain(mark.earlier.iter_mut().map(|h| (&mut h.roots, &mut h.ended)));
+            for (roots, ended) in messages {
                 if roots.iter().any(|root| gone.contains(root)) {
+                    ended.extend(roots.iter().filter(|root| gone.contains(root)).map(|root| Ended { root: root.clone(), at_ms: now_ms }));
                     roots.clear();
                     orphaned = true;
                 }
@@ -348,7 +398,7 @@ impl Marks {
             self.held.remove(block_id);
         }
         if ended_as_root {
-            self.end_root(block_id, &mut touched);
+            self.end_root(block_id, agentmux_common::time::now_ms_u64(), &mut touched);
         }
         (lifted, touched, self.snapshot())
     }
@@ -379,7 +429,7 @@ pub fn open(file: PathBuf) {
 
 /// Mark the agent in `block_id`: a message AgentMux could not prove was delivered to it.
 pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots: Vec::new(), earlier: Vec::new() });
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots: Vec::new(), since_ms: at_ms, ended: Vec::new(), earlier: Vec::new() });
 }
 
 /// Mark the agent in `block_id` with the marks of `roots`, which a message of work from a marked agent carried to it. An agent
@@ -392,13 +442,13 @@ pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms
         return;
     }
     if mark_of(block_id).is_some() {
-        let holder = Holder { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), roots };
+        let holder = Holder { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), roots, since_ms: at_ms, ended: Vec::new() };
         if let Some(snapshot) = with_marks(|marks| marks.hold(block_id, holder, at_ms)) {
             snapshot.write();
         }
         return;
     }
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots, earlier: Vec::new() });
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots, since_ms: at_ms, ended: Vec::new(), earlier: Vec::new() });
 }
 
 /// The blocks whose marks a message of work from the agent in `block_id` carries on: none when it is not marked.
@@ -435,6 +485,11 @@ fn tell(touched: &Touched) {
     for block in &touched.renamed {
         super::turn_gate_panel::announce(block);
     }
+}
+
+/// Every mark, with the block of the agent that holds it.
+pub fn all_marks() -> Vec<(String, Mark)> {
+    with_marks(|marks| marks.held.iter().map(|(block, mark)| (block.clone(), mark.clone())).collect())
 }
 
 /// Lift the mark on the agent in `block_id`. Whether it had one.

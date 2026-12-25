@@ -3,7 +3,8 @@
 
 //! `Message verify`, `confirm`, `dismiss` and `raise`: the receiving agent's lead answers a message that waits on the person
 //! (`SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20.md`). Four routes, one handler: the path says what is asked, the body names the message
-//! (`{"msgid": "..."}`), and the token names the lead. The rule is `backend::leader_waiting`; nothing here decides.
+//! (`{"msgid": "..."}`), and the token names the lead. `verify` with no id lists what holds a mark on the caller and the agents it
+//! leads. The rule is `backend::leader_waiting`; nothing here decides.
 //!
 //! Only an agent's own token is accepted: the person decides in the window (the card), and the instance key never stands in for a lead.
 

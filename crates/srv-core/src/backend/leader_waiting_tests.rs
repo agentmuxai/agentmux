@@ -42,6 +42,13 @@ impl Env for Fake {
     fn clear_gate(&self, _block_id: &str, msg_id: &str) -> bool {
         self.gate_mark_of.as_deref() == Some(msg_id)
     }
+    // What holds a mark is tested with `turn_gate_held`.
+    fn marks(&self) -> Vec<(String, crate::backend::turn_gate::Mark)> {
+        Vec::new()
+    }
+    fn agent_in(&self, _block_id: &str) -> Option<(String, String)> {
+        None
+    }
 }
 
 fn store() -> Store {

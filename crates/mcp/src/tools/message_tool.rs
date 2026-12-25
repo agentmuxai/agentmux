@@ -93,15 +93,17 @@ async fn cancel(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
 /// proven) reads srv's own record of it and answers it. srv checks the caller is that agent's lead by its seat data.
 async fn waiting(tool: &str, cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let verb = tool.trim_start_matches("Message").to_lowercase();
-    let Some(msgid) = args.get("msgid").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) else {
+    let msgid = args.get("msgid").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    // `verify` without one lists what holds a mark; the others answer one message.
+    if msgid.is_empty() && verb != "verify" {
         anyhow::bail!("Message {verb} needs msgid: the id the waiting message's marker showed (the note that told you of it names it)");
-    };
+    }
     let ToolCtx { local_url, auth_key, client, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
     }
     let url = format!("{}/agentmux/reactive/waiting/{verb}", local_url.trim_end_matches('/'));
-    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&serde_json::json!({ "msgid": msgid.trim() })).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&serde_json::json!({ "msgid": msgid })).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {

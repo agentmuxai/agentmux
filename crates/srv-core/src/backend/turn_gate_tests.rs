@@ -125,8 +125,8 @@ fn the_marks_survive_a_restart_through_their_file() {
     let file = dir.path().join("turn_gate_marks.json");
     let mut first = Marks::default();
     first.open(file.clone());
-    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
-    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, roots: Vec::new(), since_ms: 0, ended: Vec::new(), earlier: Vec::new() }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, roots: Vec::new(), since_ms: 0, ended: Vec::new(), earlier: Vec::new() }).unwrap().write();
     first.clear("b2").2.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
@@ -143,7 +143,7 @@ fn a_mark_is_still_there_after_an_upgrade() {
     rusqlite::Connection::open(old_data.join("db").join("objects.db")).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
     let mut before = Marks::default();
     before.open(old_data.join("turn_gate_marks.json"));
-    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
+    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, roots: Vec::new(), since_ms: 0, ended: Vec::new(), earlier: Vec::new() }).unwrap().write();
 
     let new_data = versions.join("0.59.27").join("data");
     assert!(crate::migrations::carry_forward::from_previous_version(&new_data.join("db"), "0.59.27").is_some());
@@ -278,7 +278,7 @@ fn held_in(marks: &Marks) -> Vec<&str> {
 }
 
 fn marked_at(marks: &mut Marks, block: &str, msg: &str, at_ms: u64, root: &str) {
-    marks.set(block, Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: msg.into(), at_ms, roots: Some(root).filter(|r| !r.is_empty()).map(str::to_string).into_iter().collect(), earlier: Vec::new() });
+    marks.set(block, Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: msg.into(), at_ms, roots: Some(root).filter(|r| !r.is_empty()).map(str::to_string).into_iter().collect(), since_ms: 0, ended: Vec::new(), earlier: Vec::new() });
 }
 
 // On a `Marks` of their own: ending the shared marks by time would end other tests' too.
@@ -287,7 +287,7 @@ fn a_mark_ends_a_day_after_the_last_message_that_holds_it() {
     let mut marks = Marks::default();
     marked_at(&mut marks, "one", "m-1", 1_000, "");
     assert!(marks.expire(1_000 + EXPIRE_MS - 1).0.ended.is_empty());
-    marks.hold("one", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-2".into(), roots: Vec::new() }, 5_000);
+    marks.hold("one", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-2".into(), roots: Vec::new(), since_ms: 0, ended: Vec::new() }, 5_000);
     assert!(marks.expire(1_000 + EXPIRE_MS).0.ended.is_empty(), "a later message starts its day again");
     assert_eq!(marks.expire(5_000 + EXPIRE_MS).0.ended, vec!["one".to_string()]);
     assert!(held_in(&marks).is_empty());
@@ -309,7 +309,7 @@ fn an_old_mark_read_back_after_a_restart_still_ends() {
     let file = dir.path().join("marks.json");
     let mut before = Marks::default();
     before.open(file.clone());
-    before.set("one", Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: "m-1".into(), at_ms: 1_000, roots: Vec::new(), earlier: Vec::new() }).unwrap().write();
+    before.set("one", Mark { from: "someone".into(), trust: "network-claimed".into(), msg_id: "m-1".into(), at_ms: 1_000, roots: Vec::new(), since_ms: 0, ended: Vec::new(), earlier: Vec::new() }).unwrap().write();
     let mut after = Marks::default();
     after.open(file);
     assert_eq!(held_in(&after), vec!["one"], "a restart alone lifts nothing");
@@ -321,12 +321,56 @@ fn a_carried_mark_another_message_holds_outlives_its_root() {
     let mut marks = Marks::default();
     marked_at(&mut marks, "root", "m-1", 1_000, "");
     marked_at(&mut marks, "carried", "m-2", 2_000, "root");
-    marks.hold("carried", Holder { from: "another".into(), trust: "host-verified".into(), msg_id: "m-3".into(), roots: Vec::new() }, 9_000);
+    marks.hold("carried", Holder { from: "another".into(), trust: "host-verified".into(), msg_id: "m-3".into(), roots: Vec::new(), since_ms: 0, ended: Vec::new() }, 9_000);
     assert_eq!(marks.expire(1_000 + EXPIRE_MS).0.ended, vec!["root".to_string()]);
     assert_eq!(held_in(&marks), vec!["carried"]);
     assert!(marks.held["carried"].roots.is_empty(), "it stands on its own now");
     assert_eq!(marks.held["carried"].msg_id, "m-3", "and names the message that still holds it");
     assert_eq!(marks.expire(9_000 + EXPIRE_MS).0.ended, vec!["carried".to_string()]);
+}
+
+#[test]
+fn a_message_another_root_still_holds_says_which_root_ended_and_when() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "a", "m-a", 1_000, "");
+    marked_at(&mut marks, "b", "m-b", 5_000, "");
+    let both = vec!["a".to_string(), "b".to_string()];
+    marks.set("c", Mark { from: "b".into(), trust: "network-claimed".into(), msg_id: "m-c".into(), at_ms: 6_000, roots: both, since_ms: 6_000, ended: Vec::new(), earlier: Vec::new() });
+    marks.expire(1_000 + EXPIRE_MS);
+    assert_eq!(marks.held["c"].roots, vec!["b".to_string()]);
+    assert_eq!(marks.held["c"].ended, vec![Ended { root: "a".into(), at_ms: 1_000 + EXPIRE_MS }]);
+    assert_eq!(marks.held["c"].since_ms, 6_000);
+}
+
+#[test]
+fn a_carried_message_whose_root_pane_is_gone_keeps_its_age_and_says_so() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "gone", "m-a", 1_000, "");
+    marks.set("c", Mark { from: "x".into(), trust: "network-claimed".into(), msg_id: "m-c".into(), at_ms: 2_000, roots: vec!["gone".into()], since_ms: 2_000, ended: Vec::new(), earlier: Vec::new() });
+    marks.drop_blocks(&["gone".to_string()], 90_000);
+    let mark = &marks.held["c"];
+    assert!(mark.roots.is_empty());
+    assert_eq!(mark.ended, vec![Ended { root: "gone".into(), at_ms: 90_000 }]);
+    assert_eq!((mark.at_ms, mark.since_ms), (90_000, 2_000), "its day starts again; its age does not");
+}
+
+#[test]
+fn a_later_message_from_the_same_root_does_not_make_an_old_mark_look_new() {
+    let mut marks = Marks::default();
+    marked_at(&mut marks, "root", "m-1", 1_000, "");
+    let carried = |msg: &str, at_ms: u64| Mark { from: "x".into(), trust: "network-claimed".into(), msg_id: msg.into(), at_ms, roots: vec!["root".into()], since_ms: at_ms, ended: Vec::new(), earlier: Vec::new() };
+    marks.set("c", carried("m-2", 2_000));
+    marks.set("c", carried("m-3", 900_000));
+    let held = marks.held["c"].messages();
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].msg_id.as_str(), held[0].since_ms), ("m-3", 2_000));
+}
+
+#[test]
+fn a_mark_written_before_it_had_an_arrival_time_takes_the_one_it_has() {
+    let mark: Mark = serde_json::from_str(r#"{"from":"x","trust":"unverified","msg_id":"m-2","at_ms":5,"earlier":[{"from":"y","trust":"unverified","msg_id":"m-1"}]}"#).unwrap();
+    assert_eq!(mark.since_ms, 5);
+    assert_eq!(mark.earlier[0].since_ms, 0, "not recorded");
 }
 
 // Under `enforce` nothing ends by age, so this can run on the shared marks: a mark from long ago stands, also after the mode
@@ -355,12 +399,12 @@ fn the_mark_of_a_block_that_is_gone_is_removed_and_what_it_carried_stands() {
 /// A message of work carried to `block` from `roots`, as `mark_carried` takes it.
 fn carried(marks: &mut Marks, block: &str, msg: &str, roots: &[String]) {
     let roots = roots.iter().filter(|r| *r != block).cloned().collect();
-    let holder = Holder { from: format!("sender-of-{msg}"), trust: "network-claimed".into(), msg_id: msg.into(), roots };
+    let holder = Holder { from: format!("sender-of-{msg}"), trust: "network-claimed".into(), msg_id: msg.into(), roots, since_ms: 0, ended: Vec::new() };
     if marks.held.contains_key(block) {
         marks.hold(block, holder, 2_000);
     } else {
-        let Holder { from, trust, msg_id, roots } = holder;
-        marks.set(block, Mark { from, trust, msg_id, at_ms: 2_000, roots, earlier: Vec::new() });
+        let Holder { from, trust, msg_id, roots, since_ms, ended } = holder;
+        marks.set(block, Mark { from, trust, msg_id, at_ms: 2_000, roots, since_ms, ended, earlier: Vec::new() });
     }
 }
 
@@ -497,7 +541,7 @@ fn what_was_carried_stands_as_long_as_its_root_does() {
     let mut marks = Marks::default();
     marked_at(&mut marks, "root", "m-1", 1_000, "");
     marked_at(&mut marks, "carried", "m-2", 1_000, "root");
-    marks.hold("root", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-3".into(), roots: Vec::new() }, 9_000);
+    marks.hold("root", Holder { from: "another".into(), trust: "unverified".into(), msg_id: "m-3".into(), roots: Vec::new(), since_ms: 0, ended: Vec::new() }, 9_000);
     assert!(marks.expire(1_000 + EXPIRE_MS).0.ended.is_empty());
     assert_eq!(held_in(&marks), vec!["carried", "root"]);
 }

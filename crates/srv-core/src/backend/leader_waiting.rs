@@ -8,6 +8,8 @@
 //! (`reactive::leader_confirm` says what a confirm needs). The receiving agent hears of the answer in an `[AgentMux] ` note, which no
 //! agent can write. A message its lead does not answer in [`WAIT_SECS`] is raised to the person.
 //!
+//! `verify` with no `msgid` lists what holds a turn-gate mark on the caller and the agents it leads (`turn_gate_held`).
+//!
 //! Who the lead is comes from srv's seat data, by agent uid: never from a name, and never from the message.
 
 use std::sync::{Arc, OnceLock};
@@ -17,6 +19,7 @@ use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::jekt_waiting::{NewWaiting, WaitState, WaitingRow};
 use crate::backend::reactive::types::{LanOrigin, DRONE_SENDER};
 use crate::backend::storage::store::Store;
+use crate::backend::turn_gate::Mark;
 
 /// How long a message waits for its lead before it is raised to the person.
 pub const WAIT_SECS: i64 = 30 * 60;
@@ -78,6 +81,10 @@ pub trait Env {
     /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
     /// that mark: one carried from it to another agent stays. Whether it was lifted.
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
+    /// Every turn-gate mark, with the pane it is on.
+    fn marks(&self) -> Vec<(String, Mark)>;
+    /// The agent of the pane `block_id`: its uid and name. `None` for a pane that is gone or names no agent.
+    fn agent_in(&self, block_id: &str) -> Option<(String, String)>;
 }
 
 /// What the recipient reads in a note.
@@ -173,6 +180,9 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
 pub fn act(store: &Store, env: &dyn Env, caller: &str, what: Act, msg_id: &str, now: i64) -> Result<String, String> {
     let msg_id = msg_id.trim();
     if msg_id.is_empty() {
+        if what == Act::Verify {
+            return Ok(super::turn_gate_held::held(env, caller, u64::try_from(now).unwrap_or(0).saturating_mul(1000)));
+        }
         return Err("name the message: msgid is the id its marker showed".to_string());
     }
     // The rows with this id whose lead is the caller, by srv's seat data. Another agent's message is not found, not refused: whether it
@@ -360,6 +370,16 @@ impl Env for Live<'_> {
 
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {
         crate::backend::turn_gate::confirm_message(block_id, msg_id)
+    }
+
+    fn marks(&self) -> Vec<(String, Mark)> {
+        crate::backend::turn_gate::all_marks()
+    }
+
+    fn agent_in(&self, block_id: &str) -> Option<(String, String)> {
+        let id = agent_of(self.0, block_id)?;
+        let name = self.0.agent_def_get(&id).ok().flatten().map_or_else(|| id.clone(), |d| d.name);
+        Some((id, name))
     }
 }
 
