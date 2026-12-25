@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Work that follows the agents' events and is read for looking at (Atlas's map), kept out of the way of the keyboard.
+ * Work that follows the agents' events and is read for looking at (Atlas's map, the Fleet lists' reloads), kept out of
+ * the way of the keyboard.
+ *
  * A change does not recompute inside the write that made it: it is applied on a timer of its own, at once when things
  * are quiet, at most every `PACE_MS` while changes keep coming, and after a pause while the person types. It is never
  * later than `MAX_HOLD_MS`, typing or not.
@@ -10,17 +12,15 @@
 
 import { createMemo, type Accessor } from "solid-js";
 import { createFrameMemo, type FrameScheduler } from "@/util/frame-memo";
-import { msSinceInput } from "./stream-scheduler";
+import { MAX_HOLD_MS, msSinceInput, TYPING_PAUSE_MS } from "./stream-scheduler";
+
+export { MAX_HOLD_MS, TYPING_PAUSE_MS };
 
 /** The least time between two recomputations. */
 export const PACE_MS = 500;
-/** The person has paused when they have given no input for this long. */
-export const TYPING_PAUSE_MS = 500;
-/** A change waits no longer than this for a pause. */
-export const MAX_HOLD_MS = 2000;
 
-/** A `FrameScheduler` for `createFrameMemo` that runs by the rules above instead of on the next frame. */
-function pacedByTyping(): FrameScheduler {
+/** A `FrameScheduler` that runs by the rules above, no sooner than `gatherMs` after it is asked. */
+export function pacedByTyping(gatherMs = 0): FrameScheduler {
     let lastRun = Number.NEGATIVE_INFINITY;
     return {
         request(run) {
@@ -37,7 +37,7 @@ function pacedByTyping(): FrameScheduler {
                 run();
             };
             msSinceInput(); // listening starts with the first change, not with the first try
-            handle.timer = setTimeout(attempt, 0);
+            handle.timer = setTimeout(attempt, gatherMs);
             return handle;
         },
         cancel: (handle) => clearTimeout((handle as { timer?: ReturnType<typeof setTimeout> }).timer),

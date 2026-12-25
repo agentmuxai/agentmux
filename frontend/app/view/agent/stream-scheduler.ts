@@ -37,6 +37,9 @@
  *    and the text streams at 30 Hz, which the eye does not tell from 60.
  *  - Input already queued when a frame starts (`navigator.scheduling.isInputPending`, where the browser has it)
  *    is handled first: that frame's flushes wait for the next one, unless the oldest has waited STARVATION_MS.
+ *  - While the person types, a "hidden" pane does not flush: it waits for TYPING_PAUSE_MS without input, and no
+ *    longer than MAX_HOLD_MS. Nobody can see it, and its flush costs more than the typed pane's. Shown again, it
+ *    asks afresh and flushes at its new rate at once.
  *  - While a border is dragged, every pane takes the "hidden" rate. The pointer's moves are not input to the
  *    rule above, and a flush costs more than a frame often enough (script, then the pane's style and layout)
  *    to make the border lag. The text catches up within HIDDEN_DELAY_MS of the release.
@@ -78,8 +81,12 @@ export const BACKGROUND_DELAY_MS = 25;
 export const HIDDEN_DELAY_MS = 250;
 /** While the user is interacting, a pane flushes no more often than this (a frame at 60 Hz is 16.7 ms: every other one). */
 export const INTERACTING_MIN_GAP_MS = 30;
-/** A request that has waited this long goes first, whatever its rate. */
+/** A request that has waited this long goes first, whatever its rate (a "hidden" one: once it may flush at all). */
 export const MAX_WAIT_MS = 300;
+/** The person has paused when they have given no input for this long. */
+export const TYPING_PAUSE_MS = 500;
+/** Work held for a pause in typing waits no longer than this. */
+export const MAX_HOLD_MS = 2000;
 /** With no animation frames (`document.hidden`), one pane flushes this often. */
 export const HIDDEN_DRAIN_MS = 1000;
 /** A frame at 60 Hz: a pane due within it is armed on the frame, not a timer. */
@@ -176,10 +183,17 @@ function inputIsPending(): boolean {
     }
 }
 
-/** How long from `t` until a pane may flush: its rate's delay, and the gap since its last flush while interacting. */
+/** The earliest a pane may flush, whatever a frame's caps: its rate's delay, and for a hidden one a pause in typing. */
+function readyAt(req: Request, rate: FlushRate): number {
+    const at = req.requestedAt + delayOf(rate);
+    if (rate !== "hidden") return at;
+    return Math.max(at, Math.min(lastInputAt + TYPING_PAUSE_MS, req.requestedAt + MAX_HOLD_MS));
+}
+
+/** How long from `t` until a pane may flush: `readyAt`, and the gap since its last flush while interacting. */
 function dueIn(id: string, req: Request, t: number, interacting: boolean): number {
     const rate = rateOf(req);
-    let at = req.requestedAt + delayOf(rate);
+    let at = readyAt(req, rate);
     if (interacting && rate === "full") {
         at = Math.max(at, (lastFlushAt.get(id) ?? Number.NEGATIVE_INFINITY) + INTERACTING_MIN_GAP_MS);
     }
@@ -221,7 +235,7 @@ function arm(): void {
     let byRate = Number.POSITIVE_INFINITY;
     for (const [id, req] of pending) {
         soonest = Math.min(soonest, dueIn(id, req, t, interacting));
-        byRate = Math.min(byRate, req.requestedAt + delayOf(rateOf(req)) - t);
+        byRate = Math.min(byRate, readyAt(req, rateOf(req)) - t);
     }
     if (byRate <= FRAME_MS) {
         clearTimer();
@@ -368,7 +382,6 @@ function runFrame(): void {
     for (const [id, req] of pending) {
         const rate = rateOf(req);
         const waited = t - req.requestedAt;
-        if (waited < delayOf(rate)) continue;
         if (dueIn(id, req, t, interacting) > 0) continue;
         // A request that has waited MAX_WAIT_MS goes first, so busy "full" panes cannot starve it.
         due.push({ id, req, rate, rank: waited >= MAX_WAIT_MS ? -1 : RANK[rate] });
