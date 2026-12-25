@@ -133,6 +133,7 @@ pub fn registered(block_id: &str) {
     crate::backend::upgrade_notice::on_registered(block_id);
     crate::backend::background_work::on_registered(block_id);
     crate::backend::sensitive_restart::on_registered(block_id);
+    crate::backend::vault::request_notes::on_registered(block_id);
     crate::muxbus::cloud_subscriber::live_names::registration_changed();
 }
 

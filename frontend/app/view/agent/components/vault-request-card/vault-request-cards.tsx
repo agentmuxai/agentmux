@@ -130,20 +130,23 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
 
 /** Keeps one card per item of `list()` that names a pane, for as long as srv's
  *  list has it. A request from an agent no window shows names its pane too (`pane`): the card is there the moment the pane
- *  opens, and the Vault pane's list has the same request. */
+ *  opens, and the Vault pane's list has the same request. An agent that starts again runs in a new pane: its card moves there. */
 function follow<T extends { id: string; block_id: string; pane: string }>(list: () => T[], push: (item: T) => PaneRequestHandle): void {
-    const shown = new Map<string, PaneRequestHandle>();
+    const shown = new Map<string, { pane: string; card: PaneRequestHandle }>();
     createEffect(
         on(list, (items) => {
             const live = new Set(items.map((x) => x.id));
-            for (const [id, card] of shown) {
+            for (const [id, was] of shown) {
                 if (live.has(id)) continue;
-                card.close();
+                was.card.close();
                 shown.delete(id);
             }
             for (const item of items) {
-                if (!(item.block_id || item.pane) || shown.has(item.id)) continue;
-                shown.set(item.id, push(item));
+                const pane = item.block_id || item.pane;
+                const was = shown.get(item.id);
+                if (!pane || was?.pane === pane) continue;
+                was?.card.close();
+                shown.set(item.id, { pane, card: push(item) });
             }
         })
     );
