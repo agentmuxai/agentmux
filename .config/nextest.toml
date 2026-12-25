@@ -64,6 +64,7 @@ default-filter = '''
   | test(~the_spawn_surface_matches_the_inventory_exactly)
   | test(~every_inventory_row_is_classified_and_justified)
   | test(~nothing_else_stops_an_agent)
+  | test(~nothing_else_asks_the_system_for_the_home)
   | test(~only_known_code_reads_the_part_table_directly)
   | test(~every_advertised_tool_has_exactly_one_handler)
   | test(~every_route_an_agent_opens_through_applies_it)

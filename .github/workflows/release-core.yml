@@ -2073,8 +2073,10 @@ jobs:
   # schedule or for someone to deploy by hand (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5).
   # Each token comes from the actions broker, one per repository, for this file at its main on a version tag, and can only send that
   # dispatch (the broker's entries ci-landing-deploy, ci-tap-dispatch and ci-docs-dispatch). This job holds nothing else, runs nothing
-  # the release built, and a refused or failed dispatch is a warning, never a failed release: the channel check below is what says a
-  # channel is behind. Keep such a step here, not in `publish`: a red `publish` skips every job that follows a release.
+  # the release built, and a refused or failed dispatch never stops the release or the other two sends: it is a warning, and the
+  # channel check below is what says a channel is behind. The website is the one of the three that does not catch up on its own, so
+  # when it was not asked this job ends red (the channel check still runs, and release-retry leaves a published release alone).
+  # Keep such a step here, not in `publish`: a red `publish` skips every job that follows a release.
   follow:
     name: Ask the website, the Homebrew tap and the docs to follow
     needs: [gate, publish]
@@ -2199,11 +2201,21 @@ jobs:
           if [ "$SITE_SENT" = success ]; then
             echo "- Website: asked (the channel check reads what the site serves)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::Website: the dispatch was not sent (the broker refused a token, or the request failed): the site stays on the previous release until it is deployed by hand"
             echo "- Website: not asked" >> "$GITHUB_STEP_SUMMARY"
           fi
           check agentmuxai/homebrew-tap bump.yml sent-tap.txt "$TAP_SENT" "Homebrew"
           check agentmuxai/agentmux-docs deploy.yml sent-docs.txt "$DOCS_SENT" "Documentation"
+
+      # Last, so the other two sends and their check have run by then.
+      - name: The website was asked to deploy
+        if: ${{ !cancelled() }}
+        env:
+          SITE_SENT: ${{ steps.site_send.outcome }}
+        run: |
+          if [ "$SITE_SENT" != success ]; then
+            echo "::error::Website: the dispatch was not sent (the broker refused a token, or the request failed): the site stays on the previous release until it is deployed by hand. The release is published: do not rerun this run."
+            exit 1
+          fi
 
   # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).

@@ -15,6 +15,7 @@ import { makeIconClass } from "@/util/util";
 import { badgeText } from "./messages-select";
 import { publishMessagesHeaderButton, type MessagesPanelControls } from "./messages-state";
 import { t } from "@/app/i18n/i18n";
+import { claimForBlock } from "@/util/pane-claim";
 
 /** The button's face: the envelope, the unread count and a dot while something waits on the person. */
 function ButtonFace(props: { unread: number; needsYou: boolean }): JSX.Element {
@@ -50,6 +51,7 @@ export function publishHeaderButton(
     // A fake SignalAtom, as the find bar's magnifier uses: the read tracks the panel, the write opens or closes it.
     const active = (() => controls.state().open) as SignalAtom<boolean>;
     active._set = (open: boolean) => controls.patch({ open });
+    const stillMine = claimForBlock("messages-button", blockId);
     publishMessagesHeaderButton(blockId, {
         elemtype: "toggleiconbutton",
         // A function, not a node: the pane's header is drawn in more than one place (the tile preview among
@@ -64,5 +66,5 @@ export function publishHeaderButton(
         attention: () => unread() > 0 || needsYou(),
         active,
     });
-    onCleanup(() => publishMessagesHeaderButton(blockId, null));
+    onCleanup(() => stillMine() && publishMessagesHeaderButton(blockId, null));
 }

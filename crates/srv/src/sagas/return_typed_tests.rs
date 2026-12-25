@@ -54,3 +54,15 @@ async fn words_that_cannot_be_saved_are_counted_not_dropped_silently() {
     let returned = return_waiting_typed(&state, &block);
     assert_eq!((returned.saved, returned.unsaved), (0, 1));
 }
+
+#[tokio::test]
+async fn a_close_returns_what_srv_held_and_app_exit_leaves_it_on_the_block() {
+    use crate::sagas::agent_teardown::{run, Policy};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1 }]));
+    run(&state, &block, Policy::app_exit()).await;
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None);
+    run(&state, &block, Policy::close()).await;
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("held"));
+}

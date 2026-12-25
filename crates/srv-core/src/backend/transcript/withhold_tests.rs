@@ -579,7 +579,7 @@ fn when_even_the_exact_search_is_over_its_limit_every_line_reads_as_the_mark() {
     let mut registry = Registry::default();
     registry.add(Some("acct:a"), "canary-closed-0001-value", None);
     registry.limits = Some((0, 1));
-    assert!(matches!(registry.matcher(0).unwrap().small, Some(Matcher::Closed)));
+    assert!(registry.matcher(0).unwrap().closed());
     assert!(registry.alerts.iter().any(|a| a.contains("degraded to closed")), "{:?}", registry.alerts);
     let closed = Built { small: Some(Matcher::Closed), large: Arc::new(Vec::new()), extra: Arc::default() };
     assert_eq!(replaced(&closed, "an ordinary line"), MARK, "never the text");

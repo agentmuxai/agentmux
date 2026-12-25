@@ -200,8 +200,9 @@ function createShownDocument(rawNodes: Accessor<DocumentNode[]>, blockId: string
     // position rows at all.
     const layoutKey = `${blockId}:history`;
     const [layoutView, setLayoutView] = createSignal<LayoutView | null>(null);
-    registerLayoutPane(layoutKey, { layout: setLayoutView, zoom: () => {} });
-    onCleanup(() => unregisterLayoutPane(layoutKey));
+    const layout = { layout: setLayoutView, zoom: () => {} };
+    registerLayoutPane(layoutKey, layout);
+    onCleanup(() => unregisterLayoutPane(layoutKey, layout));
     return { withSpan, docNodes, docState, setDocState, layoutKey, layoutView };
 }
 
