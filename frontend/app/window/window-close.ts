@@ -36,10 +36,14 @@ export function warnsBeforeClosing(
 }
 
 /** Whether closing a window leaves its agents running: they keep running without it
- *  (`agents:always_available`, on unless the setting says off), except when it is the last window, whose
- *  close quits AgentMux. Then there is nothing to warn about. */
-export function closeKeepsAgentsRunning(settings: Record<string, unknown> | null | undefined, openWindows: number): boolean {
-    return openWindows > 1 && keepsRunningSetting(settings?.["agents:always_available"]);
+ *  (`agents:always_available`, on unless the setting says off), except when it is the last window and AgentMux
+ *  ends with it (`staysRunning` false). Then there is nothing to warn about. */
+export function closeKeepsAgentsRunning(
+    settings: Record<string, unknown> | null | undefined,
+    openWindows: number,
+    staysRunning = false
+): boolean {
+    return (openWindows > 1 || staysRunning) && keepsRunningSetting(settings?.["agents:always_available"]);
 }
 
 /** What the warning's "Don't ask again" writes. */
@@ -61,14 +65,17 @@ export function workingLine(agents: WindowAgent[]): string {
 }
 
 /** The close warning: who is working, how many agents stop, and where the
- *  window goes. `lastWindow`: closing it quits, and it opens again at the
- *  next launch. */
+ *  window goes. `lastWindow`: no other window is open. Closing it quits, and it
+ *  opens again at the next launch, unless AgentMux `staysRunning`: then the next
+ *  window opened brings it back. */
 export function closeWarningText(
     agents: WindowAgent[],
     workspace: string,
-    lastWindow: boolean
+    lastWindow: boolean,
+    staysRunning = false
 ): { title: string; description: string } {
-    const description = lastWindow ? "windowClose.stopsQuit" : "windowClose.stops";
+    let description = lastWindow ? "windowClose.stopsQuit" : "windowClose.stops";
+    if (lastWindow && staysRunning) description = "windowClose.stopsStays";
     return {
         title: t("windowClose.title", { working: workingLine(agents) }),
         description: t(description, { count: agents.length, workspace }),
@@ -162,12 +169,13 @@ export async function requestCloseWindow(): Promise<void> {
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;
     const settings = settingsAtom() as Record<string, unknown>;
-    if (closeKeepsAgentsRunning(settings, openWindowEntriesAtom().length) || !warnsBeforeClosing(agents, settings)) {
+    const staysRunning = runsWithNoWindow();
+    if (closeKeepsAgentsRunning(settings, openWindowEntriesAtom().length, staysRunning) || !warnsBeforeClosing(agents, settings)) {
         await leave(() => getApi().closeWindow());
         return;
     }
     openModal(WindowCloseConfirm, {
-        ...closeWarningText(agents, currentWorkspaceName(), openWindowEntriesAtom().length <= 1),
+        ...closeWarningText(agents, currentWorkspaceName(), openWindowEntriesAtom().length <= 1, staysRunning),
         onConfirm: (dontAskAgain: boolean) => {
             if (dontAskAgain) {
                 RpcApi.SetConfigCommand(TabRpcClient, DONT_ASK_AGAIN as any).catch(console.error);
