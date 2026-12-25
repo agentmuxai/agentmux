@@ -246,13 +246,15 @@ fn still_true(saved: Records, block_of: impl Fn(&str) -> Option<Block>) -> Recor
 /// Read the file and put back what is still true. Called once at startup, before anything can change the map,
 /// so the first save does not replace the file with an empty copy.
 pub(crate) fn restore(state: &AppState) {
-    let saved = match std::fs::read(path()) {
-        Ok(bytes) => serde_json::from_slice::<Records>(&bytes).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "[pane-openers] the saved records are unreadable; panes start with no opener");
-            Records::default()
-        }),
-        Err(_) => Records::default(),
-    };
+    restore_from(state, &std::fs::read(path()).unwrap_or_else(|_| b"{}".to_vec()));
+}
+
+/// [`restore`], given what the file holds.
+pub(crate) fn restore_from(state: &AppState, file: &[u8]) {
+    let saved = serde_json::from_slice::<Records>(file).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "[pane-openers] the saved records are unreadable; panes start with no opener");
+        Records::default()
+    });
     let mut kept = still_true(saved, |pane| state.mstore.get::<Block>(pane).ok().flatten());
     unfloat_unshown(&mut kept, &crate::server::service::session_windows::shown_block_ids(&state.mstore));
     let n = kept.panes.len();

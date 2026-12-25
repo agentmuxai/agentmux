@@ -311,3 +311,30 @@ async fn a_closed_floating_pane_no_longer_counts_as_a_floater() {
     assert!(crate::server::pane_openers::opened_by(&block, &agent), "still the agent's pane");
     crate::server::pane_openers::forget(&block);
 }
+
+/// A floating pane open when AgentMux stopped, its window still listed beside the main one: the next start leaves it
+/// counted as floating. One whose window the start forgot, for the main window to restore the session, is not.
+#[tokio::test]
+async fn a_floating_pane_open_at_quit_is_still_floating_after_the_restart() {
+    for main_window_listed in [true, false] {
+        let state = test_state();
+        let bootstrap = client(&state).windowids[0].clone();
+        close(&state, &bootstrap).await;
+        let main = window(&state, "real").await;
+        let pane = floating(&state, "floated").await;
+        let block = super::window_close::store_block_ids(&state.mstore, &pane.workspaceid).remove(0);
+        if !main_window_listed {
+            list_windows(&state, &[&pane.oid]);
+            state.mstore.delete::<Window>(&main.oid).unwrap();
+        }
+        let agent = format!("uid-{}", uuid::Uuid::new_v4());
+        let file = json!({ "panes": { block.clone(): { "agent": agent.clone(), "floating": true } } });
+
+        settle_floating_windows(&state.mstore);
+        crate::server::pane_openers::restore_from(&state, file.to_string().as_bytes());
+
+        let counted = crate::server::pane_openers::floaters_of(&agent).contains(&block);
+        assert_eq!(counted, main_window_listed, "main window listed: {main_window_listed}");
+        crate::server::pane_openers::forget(&block);
+    }
+}
