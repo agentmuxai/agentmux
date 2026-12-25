@@ -204,15 +204,8 @@ async fn dream_all_stop(state: &AppState, ctx: &RpcContext) -> Result<DreamAllRe
         .map(|count| DreamAllResult { count })
 }
 
-pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
-    let s = state.clone();
-    state.id_store.set_dream_observer(Arc::new(move || {
-        s.broker.publish_event::<crate::backend::mps_events::DreamsChanged>(&(), vec![], 0);
-    }));
-    dream_run::start_loop(state);
-    // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
-    super::app_api::agent_retire::start_loop(state);
+/// "Dream now" for all agents: what it would do, starting it, and stopping it.
+fn register_dream_all(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_ALL_PLAN, move |_cmd: CommandDreamAllPlanData, ctx| {
         let s = s.clone();
@@ -228,6 +221,18 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move { dream_all_stop(&s, &ctx).await }
     });
+}
+
+pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
+    let s = state.clone();
+    state.id_store.set_dream_observer(Arc::new(move || {
+        s.broker.publish_event::<crate::backend::mps_events::DreamsChanged>(&(), vec![], 0);
+    }));
+    dream_run::start_loop(state);
+    // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
+    super::app_api::agent_retire::start_loop(state);
+    register_dream_all(engine, state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
