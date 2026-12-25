@@ -306,37 +306,14 @@ pub(crate) fn forward_open_new_window_or_log(data_dir: &std::path::Path, dir_has
     });
 }
 
-/// Did systemd itself start this process as a service's program? Such a start only asks that AgentMux be
-/// running: a unit with `Restart=always` starts it again a few seconds after it exits, and none of those may open
-/// a window. `INVOCATION_ID` is not enough, since every descendant of a service inherits it, a person's terminal
-/// among them; `SYSTEMD_EXEC_PID` (systemd 248 and later) names the one process systemd ran. A desktop may run
-/// an app the person clicked as a service too: those are the `app-` units, and they open a window.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn service_program(exec_pid: Option<&str>, own_pid: u32, cgroup: &str) -> bool {
-    if exec_pid.and_then(|p| p.parse::<u32>().ok()) != Some(own_pid) {
-        return false;
-    }
-    let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"));
-    let unit = path.and_then(|p| p.rsplit('/').find(|u| u.ends_with(".service") || u.ends_with(".scope")));
-    unit.is_some_and(|u| u.ends_with(".service") && !u.starts_with("app-") && !u.starts_with("user@"))
-}
-
-/// [`service_program`] for this process.
-#[cfg(not(target_os = "windows"))]
-fn started_as_service() -> bool {
-    let exec_pid = std::env::var("SYSTEMD_EXEC_PID").ok();
-    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    service_program(exec_pid.as_deref(), std::process::id(), &cgroup)
-}
-
 /// What a launcher that lost the single-instance race does: open a window in
-/// the running instance, unless it was started by a login entry or a service,
-/// which only ask that AgentMux be running (SPEC_START_WITH_OS_2026_09_25.md §3.6).
+/// the running instance, unless it was started by a login entry, which only
+/// asks that AgentMux be running (SPEC_START_WITH_OS_2026_09_25.md §3.6).
 /// Not used by the macOS reopen handler, which is a user asking for a window.
 /// Returns the forward's error, if any, for [`await_running_instance`].
 #[cfg(not(target_os = "windows"))]
 fn forward_for_second_instance(data_dir: &std::path::Path, dir_hash: &str) -> Option<ForwardError> {
-    if !crate::autostart::second_instance_opens_window(&crate::launch_link::own_args()) || started_as_service() {
+    if !crate::autostart::second_instance_opens_window(&crate::launch_link::own_args()) {
         log("login or service start: AgentMux is already running — exiting without opening a window");
         return None;
     }
@@ -539,24 +516,7 @@ mod tests {
         assert!(allow < hand_over);
     }
 
-    use super::{await_running_instance, service_program, ForwardError, Handoff};
-
-    #[test]
-    fn only_the_program_systemd_ran_in_a_service_of_its_own_counts_as_a_service_start() {
-        let in_unit = |unit: &str| format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}\n");
-        let own = in_unit("agentmux.service");
-        assert!(service_program(Some("42"), 42, &own), "a user's unit ran this process");
-        assert!(service_program(Some("42"), 42, "0::/system.slice/agentmux-kiosk.service\n"), "a system unit too");
-        // A shell or a helper inside a service inherits the variable, which still names the service's first process.
-        assert!(!service_program(Some("7"), 42, &own));
-        assert!(!service_program(None, 42, &own), "not started by systemd, or systemd older than 248");
-        assert!(!service_program(Some(""), 42, &own));
-        // A desktop's own unit for an app the person clicked.
-        assert!(!service_program(Some("42"), 42, &in_unit("app-org.example.agentmux@1a2b.service")));
-        assert!(!service_program(Some("42"), 42, &in_unit("app-gnome-agentmux-42.scope")));
-        assert!(!service_program(Some("42"), 42, "0::/user.slice/user-1000.slice/user@1000.service\n"));
-        assert!(!service_program(Some("42"), 42, ""), "no cgroup to read");
-    }
+    use super::{await_running_instance, ForwardError, Handoff};
 
     #[cfg(target_os = "linux")]
     #[test]
