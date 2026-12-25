@@ -26,10 +26,17 @@ use crate::backend::storage::store::Store;
 
 use super::origin_sig::{vet_lines, WriterRuntime};
 
-/// [`vet_lines`], then each message's writer runtime as above, for the lines of `owner`'s transcript read for a viewer.
-/// `block_fs` is the block's own store; a fork's mark is read from the global transcript store when there is one.
+/// [`vet_lines`], then [`attribute_published`], for the stored lines of `owner`'s transcript read for a viewer.
 pub fn vet_for_viewer(mstore: &Store, block_fs: &FileStore, owner: &str, lines: &mut [String]) {
     vet_lines(owner, lines);
+    attribute_published(mstore, block_fs, owner, lines);
+}
+
+/// Each message's writer runtime as above, for lines taken from a published `output` event. Those were checked once,
+/// where they were published (`transcript::append`), and carry no signature any more: checked again, every one would
+/// lose who wrote it. Never for a line from anywhere else: what it says of itself is believed here.
+/// `block_fs` is the block's own store; a fork's mark is read from the global transcript store when there is one.
+pub fn attribute_published(mstore: &Store, block_fs: &FileStore, owner: &str, lines: &mut [String]) {
     let gfs = global_transcript_store().map_or(block_fs, |g| g.as_ref());
     let unstamped_container = unstamped_lines_are_a_containers(mstore, gfs, owner);
     attribute_lines(unstamped_container, &|from| runtime_of_agent(mstore, from), lines);

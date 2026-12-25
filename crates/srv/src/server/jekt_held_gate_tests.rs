@@ -83,3 +83,31 @@ async fn a_message_refused_for_the_model_route_stays_held() {
         assert!(needs_login().lock().unwrap().contains_key(&uid), "and not tried again until the gate passes: {refusal:?}");
     }
 }
+
+/// A new message the model route refuses is held like one already held, so picking a usable model releases it. The sender is
+/// told that, not that the agent is signed out.
+#[tokio::test]
+async fn a_new_message_refused_for_the_model_route_is_held() {
+    use crate::identity::resolver::SpawnGateError;
+    let (state, uid) = refused_agent(serde_json::json!({}));
+    needs_login().lock().unwrap().remove(&uid);
+    let told = SpawnGateError::ModelRouteUnreadable.turn_error();
+    let id = format!("req-first-{uid}");
+    let mut req = crate::backend::reactive::types::InjectionRequest {
+        target_agent: uid.trim_start_matches("uid-").to_string(),
+        message: "hi".to_string(),
+        source_agent: Some("sender".to_string()),
+        delivery_tier: Some("host".to_string()),
+        request_id: Some(id.clone()),
+        ..Default::default()
+    };
+    let resp: crate::backend::reactive::types::InjectionResponse = serde_json::from_value(serde_json::json!({ "success": false, "request_id": id, "error": told, "timestamp": 0 })).unwrap();
+    let mut replay = crate::server::reactive::replay::reserve(&mut req, 0);
+
+    let answer = crate::server::jekt_hold::hold_for_refusal_here(&state, crate::server::ReactiveAuthVia::FullAuthKey, &req, &resp, &mut replay).await.expect("held, not failed");
+
+    assert_eq!(state.mstore.jekt_held_for_target(&uid, 10).unwrap().len(), 1, "{answer}");
+    let said = answer["error"].as_str().unwrap_or_default();
+    assert!(said.contains("model route") && !said.contains("signed in"), "{said}");
+    assert!(needs_login().lock().unwrap().contains_key(&uid), "and not tried again until the gate passes");
+}

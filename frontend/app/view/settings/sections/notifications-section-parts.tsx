@@ -6,15 +6,17 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, Select, TextInput } from "@/app/element/ui";
-import { Match, Show, Switch, type JSX } from "solid-js";
+import { createSignal, Match, Show, Switch, type JSX } from "solid-js";
 
 import { hostHas } from "@/util/host-caps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
-import { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
+import { NOTIFICATIONS_SETTINGS, trayWords } from "./notifications-settings-index";
+import { isValidQuietHours } from "./notifications-quiet-hours";
 import { s, type AutostartState, type HostNotifications } from "./notifications-section-state";
+import { shownHere } from "../settings-model";
 
 const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
     <SettingRow
@@ -52,26 +54,59 @@ function BrowserPermissionRow({ browser }: { browser: NonNullable<HostNotificati
     );
 }
 
+/** Quiet hours: validate with srv's HH:MM-HH:MM rule before saving; an invalid value stays unsaved and shows the example. */
+function QuietHoursRow(): JSX.Element {
+    const [quietError, setQuietError] = createSignal<string>();
+    const [edited, setEdited] = createSignal(false);
+    const stored = () => ((s()["notify:quiethours"] as string | undefined) ?? "").trim();
+    const storedError = () =>
+        !edited() && stored() && !isValidQuietHours(stored())
+            ? t("settings.notifications.quietHours.storedInvalid")
+            : undefined;
+    const saveQuietHours = (raw: string) => {
+        const value = raw.trim();
+        if (!value) {
+            setQuietError(undefined);
+            set("notify:quiethours", null);
+            return;
+        }
+        if (!isValidQuietHours(value)) {
+            setQuietError(t("settings.notifications.quietHours.invalid"));
+            return;
+        }
+        setQuietError(undefined);
+        set("notify:quiethours", value);
+    };
+    return (
+        <SettingRow
+            settingKey="notify:quiethours"
+            id={NOTIFICATIONS_SETTINGS.quietHours.id}
+            indent
+            label={NOTIFICATIONS_SETTINGS.quietHours.label}
+            description={NOTIFICATIONS_SETTINGS.quietHours.description}
+            error={quietError() ?? storedError()}
+            control={
+                <TextInput
+                    class="setting-text"
+                    type="text"
+                    value={(s()["notify:quiethours"] as string) ?? ""}
+                    placeholder="22:00-08:00"
+                    onInput={() => {
+                        setEdited(true);
+                        if (quietError()) setQuietError(undefined);
+                    }}
+                    onBlur={(e) => saveQuietHours(e.currentTarget.value)}
+                />
+            }
+        />
+    );
+}
+
 /** When notifications stay quiet: the quiet hours, and what still gets through a pause. */
 function QuietRows(): JSX.Element {
     return (
         <>
-            <SettingRow
-                settingKey="notify:quiethours"
-                id={NOTIFICATIONS_SETTINGS.quietHours.id}
-                indent
-                label={NOTIFICATIONS_SETTINGS.quietHours.label}
-                description={NOTIFICATIONS_SETTINGS.quietHours.description}
-                control={
-                    <TextInput
-                        class="setting-text"
-                        type="text"
-                        value={(s()["notify:quiethours"] as string) ?? ""}
-                        placeholder="22:00-08:00"
-                        onBlur={(e) => set("notify:quiethours", e.currentTarget.value.trim() || null)}
-                    />
-                }
-            />
+            <QuietHoursRow />
             <SettingRow
                 settingKey="notify:pause:allowattention"
                 id={NOTIFICATIONS_SETTINGS.pauseAllowAttention.id}
@@ -142,8 +177,7 @@ export function OsNotificationsGroup({ browser }: { browser: HostNotifications }
                 {kindRow(NOTIFICATIONS_SETTINGS.osJobFailed, "notify:os:jobfailed")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osVaultExpiring, "notify:os:vaultexpiring")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osSummary, "notify:os:summary")}
-                {/* A tab has no taskbar button of its own to badge. */}
-                {!browser && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
+                {shownHere(NOTIFICATIONS_SETTINGS.taskbarAttention) && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
                 <QuietRows />
                 <SettingRow
                     settingKey="notify:os:preview"
@@ -197,7 +231,7 @@ export function TrayGroup(): JSX.Element {
         <>
             {/* Desktop-only: a host without a tray or login entries doesn't show these. */}
             <Show when={hostHas("tray") || hostHas("autostart")}>
-                <SectionHeader label={t("settings.notifications.group.systemTray")} />
+                <SectionHeader label={t(trayWords("settings.notifications.group.systemTray")())} />
             </Show>
             <Show when={hostHas("tray")}>
                 <SettingRow

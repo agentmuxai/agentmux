@@ -20,7 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { ROUTE_CREDITS_TITLE, formatResetTime } from "@/app/store/agent-unavailable";
+import { ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -324,7 +324,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
         case "route_credits":
             return { sentence: t("unavailable.sentence.routeCredits") };
         case "route_refused":
-            return { sentence: t("unavailable.sentence.routeRefused") };
+            return { sentence: t(isUnusableRoute(f.failure) ? "unavailable.sentence.routeUnusable" : "unavailable.sentence.routeRefused") };
         case "account_refused":
             return { sentence: t(isNoLicense(f.failure) ? "unavailable.sentence.noLicense" : "unavailable.sentence.notEligible") };
         case "out_of_quota": {
@@ -447,6 +447,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
 /** The model route running out of credits, and the route refusing the request. */
 function describeRoute(kind: "route_credits" | "route_refused", f: UnavailableFacts): DescribedState {
     const failure = f.failure;
+    if (kind === "route_refused" && isUnusableRoute(failure)) return describeUnusableRoute(f);
     const resets = failure?.resetsAtMs ?? f.runtime?.resetsAt;
     const credits = kind === "route_credits";
     return {
@@ -460,6 +461,24 @@ function describeRoute(kind: "route_credits" | "route_refused", f: UnavailableFa
         dismissKey: credits ? `route_credits:${resets ?? failure?.at ?? ""}` : `route_refused:${failure?.at ?? ""}`,
         ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
+/** A saved model route srv can't use: the fix is a pick in the model menu, so no account or key is offered. */
+function describeUnusableRoute(f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
+    // What srv adds for a route's own refusal ("... once the route allows it") says nothing true of this one.
+    const detail = failure?.detail?.split(" This agent runs on a model route")[0];
+    return {
+        tone: "error",
+        sigil: "🚧",
+        title: t("unavailable.title.routeUnusable"),
+        primary: "details",
+        secondaries: ["copy_details", "dismiss"],
+        codeLine: codeLineOf(failure),
+        dismissible: true,
+        dismissKey: `route_unusable:${failure?.at ?? ""}`,
+        ...(detail ? { rawDetail: detail } : {}),
     };
 }
 

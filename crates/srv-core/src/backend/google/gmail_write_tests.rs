@@ -243,3 +243,15 @@ fn a_reply_carries_the_threads_message_ids_and_the_original_subject() {
     assert!(reply_of(&json!({ "messages": [{ "payload": { "headers": [{ "name": "Message-ID", "value": "not an id" }] } }] })).is_none());
     assert!(reply_fetch_plan("t1").unwrap().url.ends_with("/threads/t1"));
 }
+
+#[test]
+fn a_reply_answers_the_last_mail_not_an_unsent_draft_in_the_thread() {
+    let message = |id: &str, label: &str| json!({ "labelIds": [label], "payload": { "headers": [{ "name": "Message-ID", "value": id }] } });
+    let thread = json!({ "messages": [message("<got@mail.example>", "INBOX"), message("<unsent@mail.example>", "DRAFT")] });
+    let r = reply_of(&thread).unwrap();
+    assert_eq!((r.in_reply_to.as_str(), r.references.as_str()), ("<got@mail.example>", "<got@mail.example>"));
+    assert!(!only_drafts(&thread));
+    let alone = json!({ "messages": [message("<unsent@mail.example>", "DRAFT")] });
+    assert!(only_drafts(&alone) && reply_of(&alone).is_none());
+    assert!(!only_drafts(&json!({ "messages": [] })));
+}

@@ -113,6 +113,16 @@ describe("resolveUnavailable: precedence", () => {
         expect(refused?.title).toBe("The model route refused the request");
     });
 
+    it("a saved route that can't be used says to pick a model, not to check a key: no route was asked", () => {
+        const detail =
+            "model route can't be used: its saved route can't be read. Pick a model for the agent again; it is not started on your own account instead. This agent runs on a model route, so there is no sign-in to fix: change its model, or send the message again once the route allows it.";
+        const gated = resolveUnavailable(facts({ failure: { code: "route_refused", detail, turnAttempted: true, at: NOW }, verdict: "active" }));
+        expect(gated?.title).toBe("This agent's saved model can't be used");
+        expect(gated?.sentence).toBe("Pick a model for this agent again.");
+        expect([gated?.primary, ...(gated?.secondaries ?? [])]).not.toContain("open_accounts");
+        expect(gated?.rawDetail).not.toContain("once the route allows it");
+    });
+
     it("an account the provider refuses is its own state: the fix is the admin's or another account, never a sign-in", () => {
         const noLicense = resolveUnavailable(
             facts({

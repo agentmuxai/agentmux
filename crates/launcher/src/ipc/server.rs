@@ -602,6 +602,8 @@ where
         // `WindowOpened` (covers crash-reproject re-opening windows within
         // the grace, and ordinary re-opens). The supervisor additionally
         // disarms on every host exit (the crash-restart-gap guard).
+        // Whether a window has opened: a start that ends before one is said, and the portable Linux command waits for it.
+        crate::last_words::note(&events);
         for ev in &events {
             if let Some(why) = crate::teardown_backstop::arm_reason(ev, resting) {
                 if crate::teardown_backstop::arm() {
@@ -843,7 +845,7 @@ async fn enforce_register_first(
         Command::NotifySrvLatency { .. } => {
             ("NotifySrvLatency before Register (wrong direction)".to_string(), false)
         }
-        Command::QuitApp => ("QuitApp before Register (wrong direction)".to_string(), false),
+        Command::QuitApp | Command::ReportLastWindowClosed => ("a quit command before Register".to_string(), false),
         Command::Goodbye => ("Goodbye before Register".to_string(), true),
         Command::ReportWindowOpened { .. } => {
             ("ReportWindowOpened before Register".to_string(), true)

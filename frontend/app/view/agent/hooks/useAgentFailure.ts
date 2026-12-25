@@ -66,6 +66,7 @@ import { sourceOf } from "@/app/store/agent-pane-state/failure-precedence";
 import type { FailureClearReason } from "@/app/store/agent-pane-state/types";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { watchNoAnswerRow } from "../failure/no-answer-row";
+import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
 
@@ -702,6 +703,14 @@ function watchUsageResend(s: FailureHookState) {
     });
 }
 
+/** The refused message a row says was not sent: for an agent open in another pane, and for a sign-in failure. AgentMux's
+ *  own document is not the person's words. */
+function heldFor(blockId: string, code: PaneFailure["data"]["code"]): string | undefined {
+    if (code !== "open_in_other_pane" && code !== "auth") return undefined;
+    const kept = refusedSendOf(blockId);
+    return kept?.system ? undefined : kept?.text;
+}
+
 /** The row's view flags: what is expanded, counting down, armed or copied, and what the recovery says. */
 function rowViewState(s: FailureHookState, pf: PaneFailure, verdict: FailureVerdict | null): FailureViewState {
     const { opts } = s;
@@ -720,7 +729,7 @@ function rowViewState(s: FailureHookState, pf: PaneFailure, verdict: FailureVerd
         takingOver: s.takingOver(),
         copyState: s.copyState(),
         reconnectHint: opts.reconnect?.reconnectHint() ?? null,
-        notSent: pf.data.code === "open_in_other_pane" ? refusedSendOf(opts.blockId)?.text : undefined,
+        notSent: heldFor(opts.blockId, pf.data.code),
         verdict: verdict ?? undefined,
         agoLabel: agoLabel(pf.at, Date.now()),
         quotaLine: quotaLine(pf.data, Date.now()),
@@ -800,6 +809,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
 
     watchFailureCleared(s);
     watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
+    watchUnusableRouteRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
     watchAccount(s);
     watchUsageResend(s);

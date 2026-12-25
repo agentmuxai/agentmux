@@ -587,6 +587,7 @@ impl Store {
               WHERE q.state = '{open}' AND q.attempts < q.max_attempts
                 AND (q.not_before IS NULL OR q.not_before <= ?4)
                 AND NOT {WAITS_ON_UNFINISHED}
+                AND {hold}
                 AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?2)
                      OR (q.target_agent_uid = '' AND q.target_agent <> '' AND q.target_agent = ?1))
                 AND {visible}
@@ -594,6 +595,7 @@ impl Store {
               LIMIT ?3",
             q = q_cols(),
             open = work_state::OPEN,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             visible = super::work_boards::card_visible_to_agent("?1", "?2"),
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -624,7 +626,8 @@ impl Store {
     }
 
     /// The id of the task `agent` held at `at_ms`: the latest one it took by then that nothing had ended (completed,
-    /// submitted, released, expired, cancelled, given to another agent or taken back) before `at_ms`. An agent took a
+    /// submitted and not sent back to it, released, handed back, paused, expired, cancelled, given to another agent or
+    /// taken back) before `at_ms`. An agent took a
     /// task when it claimed it (the agent is the line's actor), or when the board started it on the agent or began
     /// tracking its work (the operator is the actor, and the line's text names the agent). What the Audit links a row
     /// to. The history is kept 30 days after a task finishes, so an older row has none.
@@ -650,8 +653,13 @@ impl Store {
                  SELECT t.work_id FROM took t
                   WHERE NOT EXISTS (SELECT 1 FROM db_work_events x
                                      WHERE x.work_id = t.work_id AND x.at > t.at AND x.at <= ?2
-                                       AND x.kind IN ('completed', 'submitted', 'released', 'expired', 'cancelled',
-                                                      'assigned', 'reassigned', 'taken_back'))
+                                       AND (x.kind IN ('completed', 'released', 'handed_back', 'expired', 'cancelled',
+                                                       'assigned', 'reassigned', 'taken_back')
+                                            OR (x.kind = 'held' AND x.from_state = 'claimed')
+                                            OR (x.kind = 'submitted' AND NOT EXISTS (
+                                                    SELECT 1 FROM db_work_events b
+                                                     WHERE b.work_id = t.work_id AND b.kind = 'sent_back' AND b.to_state = 'claimed'
+                                                       AND b.at >= x.at AND b.at <= ?2))))
                   ORDER BY t.at DESC, t.id DESC",
         )?;
         let rows = stmt.query_map(params![agent, at_ms], |r| r.get::<_, String>(0))?;
@@ -827,7 +835,7 @@ impl Store {
         }
         let set = if set.is_empty() { String::new() } else { format!(", {set}") };
         let sql = format!(
-            "UPDATE db_work_queue SET state = ?1, updated_at = ?2, expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
+            "UPDATE db_work_queue SET state = ?1, updated_at = MAX(updated_at, ?2), expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
         );
         let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&to, &now_ms, &work_id, &before];
         binds.extend_from_slice(extra);

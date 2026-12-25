@@ -217,5 +217,7 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return { kind: "not-detected", stage: "terminal-closed" };
         case "terminal-unavailable":
             return { kind: "unavailable" };
+        case "no-sign-in":
+            return { kind: "error", message: p.provider.signInHelp ?? "" };
     }
 }

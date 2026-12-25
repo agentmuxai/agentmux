@@ -130,6 +130,11 @@ fn idle_days_error(got: &str) -> String {
     format!("app query: idle_days is a whole number of days, 0 or more (got {got:?})")
 }
 
+fn max_chars_error(got: &str) -> String {
+    let got: String = got.chars().take(40).collect();
+    format!("app query: max_chars is a whole number of characters (got {got:?})")
+}
+
 /// Which page of an idle `tasks` query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -344,10 +349,15 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             if entry.contains("{{") {
                 return Err("app query: `entry` must name a Global Memory entry, not a {{reference}}".to_string());
             }
-            let max_chars = match node.data.get("max_chars").and_then(|v| v.as_u64()) {
-                Some(n) => (n as usize).clamp(1, MAX_MEMORY_CHARS),
-                None => DEFAULT_MEMORY_CHARS,
+            // A number, or the text of one (the pane stores what is typed). Anything else is an error, not the default.
+            let typed = match node.data.get("max_chars") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(n)) => Some(n.as_u64().ok_or_else(|| max_chars_error(&n.to_string()))?),
+                Some(Value::String(s)) if s.trim().is_empty() => None,
+                Some(Value::String(s)) => Some(s.trim().parse().map_err(|_| max_chars_error(s))?),
+                Some(other) => return Err(max_chars_error(&other.to_string())),
             };
+            let max_chars = typed.map_or(DEFAULT_MEMORY_CHARS, |n: u64| (n as usize).clamp(1, MAX_MEMORY_CHARS));
             Ok(Query::Memory(MemoryFilter { entry: entry.to_string(), max_chars }))
         }
         "presence" => {
@@ -553,12 +563,15 @@ fn run_row(
     aliases: &HashMap<String, String>,
 ) -> Value {
     let source = crate::server::app_api::runs::source_of(r);
-    let result = match r.state.as_str() {
-        "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
-        "scheduled" | "running" => "running",
-        "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
-        "finished" => "done",
-        _ => r.state.as_str(),
+    let result = match crate::server::app_api::runs::ended_pending(r) {
+        Some(ended) => ended,
+        None => match r.state.as_str() {
+            "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
+            "scheduled" | "running" => "running",
+            "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
+            "finished" => "done",
+            _ => r.state.as_str(),
+        },
     };
     let (drone_id, drone) = run_drone(r, jobs, triggers, aliases);
     let drone_run_id = r.links.get("drone_run_id").and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -663,9 +676,25 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
     if matched_drone {
         return drone_runs_answer(jobs, ledger, &ids, f, &triggers, &aliases);
     }
-    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
+    let schedules = jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))?;
+    for job in &schedules {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
-            ids.push(job.id);
+            ids.push(job.id.clone());
+        }
+    }
+    if ids.len() > 1 {
+        // The ledger keeps a deleted schedule's runs under its name. Where one that exists has the name, a deleted one
+        // is not a second candidate; a Drone or cloud job has no schedule to look for and stays.
+        let mut kept = Vec::new();
+        for id in &ids {
+            let newest = ledger.job_runs_for_job(id, 1, None).map_err(read)?;
+            let deleted = newest.first().is_some_and(|r| r.job_source == crate::backend::jobs::SOURCE_CRON) && !schedules.iter().any(|j| &j.id == id);
+            if !deleted {
+                kept.push(id.clone());
+            }
+        }
+        if !kept.is_empty() {
+            ids = kept;
         }
     }
     match ids.as_slice() {
@@ -1118,6 +1147,32 @@ mod tests {
         assert_eq!(plan(&node(json!({ "query": "jobs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert!(plan(&node(json!({ "query": "jobs", "job": "{{trigger.job}}" })), &s).unwrap_err().contains("not a {{reference}}"));
         assert_eq!(plan(&node(json!({ "query": "lan_peers" })), &s).unwrap(), Query::LanPeers);
+    }
+
+    #[test]
+    fn the_characters_of_a_memory_entry_may_be_typed_as_text() {
+        let s = ExecutionScope::new();
+        // The pane stores what is typed, so the number arrives as its text.
+        let typed = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "12000" })), &s).unwrap();
+        assert_eq!(typed, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: 12_000 }));
+        let blank = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": " " })), &s).unwrap();
+        assert_eq!(blank, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: DEFAULT_MEMORY_CHARS }));
+        let err = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "lots" })), &s).unwrap_err();
+        assert!(err.contains("max_chars"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_schedule_added_again_under_the_same_name_is_read_as_itself() {
+        use crate::backend::storage::job_runs::JobRun;
+        let state = ledger_with(&[("j2", "Nightly")], &[("r2", "j2", 300)]);
+        // The deleted schedule's runs stay in the ledger under its old id.
+        state.mstore.job_run_insert(&JobRun::new("r1", "j1", "cron", "Nightly", "schedule", "finished", 100)).unwrap();
+        let a = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: "Nightly".to_string(), limit: 20 }).unwrap();
+        let ids: Vec<&str> = a["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!((a.get("ambiguous"), ids), (None, vec!["r2"]), "{a:#}");
+        let twins = ledger_with(&[("k1", "Twin"), ("k2", "Twin")], &[("t1", "k1", 100), ("t2", "k2", 200)]);
+        let a = jobs_answer(&twins.mstore, &twins.mstore, &JobsFilter { job: "Twin".to_string(), limit: 20 }).unwrap();
+        assert_eq!(a["ambiguous"], json!(true), "two that exist are still not guessed between");
     }
 
     #[test]

@@ -56,6 +56,22 @@ describe("DownloadStrip", () => {
         expect(screen.queryByText("Hide")).toBeNull();
     });
 
+    it("keeps the same Cancel button when a running row gets a progress update", () => {
+        const rows = applyDownloadUpdate([], upd({ download_id: 7 }));
+        const [downloads, setDownloads] = createSignal(rows);
+        const model = {
+            downloadsAtom: downloads,
+            cancelDownload: vi.fn(),
+            revealDownload: vi.fn(),
+            dismissDownload: vi.fn(),
+        };
+        render(() => <DownloadStrip model={model as unknown as BrowserViewModel} />);
+        const cancel = screen.getByText("Cancel");
+        setDownloads((current) => applyDownloadUpdate(current, upd({ download_id: 7, received: 9_000_000 })));
+        expect(screen.queryByText("4.2 MB of 18.0 MB")).toBeNull();
+        expect(screen.getByText("Cancel")).toBe(cancel);
+    });
+
     it("shows an unknown total as received bytes only", () => {
         setup([upd({ total: -1 })]);
         expect(screen.getByText("4.2 MB")).toBeTruthy();
