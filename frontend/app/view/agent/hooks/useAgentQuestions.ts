@@ -14,8 +14,9 @@
  * person chose goes as a follow-up turn in AgentMux's own note, never as
  * words the person typed. A default the timer filled in goes that way only to a
  * one-shot agent, whose turn ends with the question open, for a question asked
- * in this window's session by an agent nobody stopped; otherwise it is not sent,
- * and the question waits for the person (`mayAutoAnswer`).
+ * in this window's session by an agent nobody stopped, here or from elsewhere;
+ * otherwise it is not sent, and the question waits for the person
+ * (`mayAutoAnswer`).
  * `handleCancel` is the same shape for a REAL protocol-level decline (Cancel
  * button / Escape) — see docs/specs/SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md.
  *
@@ -93,6 +94,10 @@ interface UseAgentQuestionsResult {
 /** The delivery error of a one-shot agent: its turn has ended, so srv never holds its question. */
 const ONE_SHOT = "UNSUPPORTED_CONTROLLER";
 
+/** What srv adds to that error when the agent was stopped after its last turn began, from here or from elsewhere: a
+ *  pane that was not mounted then has no other way to know. */
+const STOPPED_SINCE = "STOPPED_SINCE_ITS_LAST_TURN";
+
 /** The questions this window saw asked (`true`), or saw the person stop the agent on (`false`), by block and tool use id. It
  *  outlives a pane's unmount (a tab switch), not a reload or a relaunch. */
 const [asked, setAsked] = createSignal<ReadonlyMap<string, boolean>>(new Map<string, boolean>());
@@ -161,7 +166,7 @@ function useAskedQuestions(opts: UseAgentQuestionsOptions, pendingQuestions: () 
     // A default the timer filled in follows up only where srv held the question, or for a one-shot agent asked
     // in this session and not stopped. One left from before a stop or a restart waits for the person.
     const holdBackDefault = (outcome: AnswerOutcome, msg: string): boolean => {
-        const oneShotHere = msg.includes(ONE_SHOT) && asked().get(askedKey(outcome.tool_use_id)) === true;
+        const oneShotHere = msg.includes(ONE_SHOT) && !msg.includes(STOPPED_SINCE) && asked().get(askedKey(outcome.tool_use_id)) === true;
         if (outcome.autoFilledCount === 0 || msg.includes(HELD_BUT_NOT_SENT) || oneShotHere) return false;
         opts.log("agent", `The question can no longer be answered by default; it waits for you (${msg})`);
         setUnheld((ids) => new Set(ids).add(outcome.tool_use_id));

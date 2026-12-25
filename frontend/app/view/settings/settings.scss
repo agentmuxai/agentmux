@@ -892,6 +892,43 @@
     color: var(--secondary-text-color);
 }
 
+// The Lobby (sections/contact-lobby.tsx): a stranger's message as quoted text, and the choices made on accepting.
+.setting-lobby-intro {
+    margin: 0;
+    padding-left: var(--space-2);
+    border-left: 2px solid var(--border-color);
+    white-space: pre-wrap;
+    unicode-bidi: plaintext;
+    max-height: 8lh;
+    overflow-y: auto;
+}
+
+.setting-lobby-request + .setting-lobby-request {
+    border-top: 1px solid var(--border-color);
+    padding-top: var(--space-2);
+}
+
+// A stranger using a name that is taken: the one line that warns of someone passing as another.
+.setting-lobby-warning {
+    color: var(--warning-text-color);
+}
+
+.setting-lobby-heading {
+    margin-top: var(--space-4);
+}
+
+.setting-lobby-key {
+    font-weight: 400;
+    color: var(--secondary-text-color);
+}
+
+.setting-lobby-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin-top: var(--space-2);
+}
+
 .setting-pins-actions {
     display: flex;
     gap: var(--space-2);

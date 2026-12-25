@@ -137,6 +137,9 @@ export function onPendingMessageExpired(state: AgentPaneState, command: Extract<
             ],
         };
     }
+    // srv queued it behind the agent's running process and will deliver it: it is not lost, so its row stays
+    // (ArrowUp still takes it back) until srv accepts or withdraws it.
+    if (entry.waiting) return { state, events: [] };
     return {
         state: {
             ...state,
