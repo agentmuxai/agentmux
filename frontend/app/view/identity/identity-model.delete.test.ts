@@ -85,6 +85,22 @@ describe("account delete flow", () => {
         expect(model.deleteNoticeAtom()).toBe("Couldn't delete me@example.com: store locked");
     });
 
+    it("a delete that finishes leaves the question asked about another account meanwhile", async () => {
+        const first = mkAccount();
+        const second = mkAccount({ id: "acct-2" });
+        const model = modelWith([first, second]);
+        let finish = (_: unknown) => {};
+        deleteMock.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+
+        model.requestDelete(first);
+        const running = model.confirmDelete();
+        model.requestDelete(second);
+        finish({ deleted: true, affectedAgents: [], cleanup: { outcome: "removed" } });
+        await running;
+
+        expect(model.pendingDeleteAtom()?.id).toBe("acct-2");
+    });
+
     it("cancelling deletes nothing", () => {
         const account = mkAccount();
         const model = modelWith([account]);

@@ -135,4 +135,9 @@ conversation_visibility: string,
  * stored seat alone. `listagents` gives a spawned worker with no seat its
  * effective one (`backend::agent_seat::effective_seat`).
  */
-seat?: AgentSeat, };
+seat?: AgentSeat, 
+/**
+ * `true`: the agent holds this computer's steward duty (`Store::agent_steward_get`). From the shared record, filled where
+ * `seat` is.
+ */
+steward?: boolean, };

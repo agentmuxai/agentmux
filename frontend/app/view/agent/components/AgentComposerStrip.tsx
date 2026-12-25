@@ -319,8 +319,8 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
 const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?.()?.meta);
 
 /**
- * The agent's role, as the tag every other surface draws (seat-tag.tsx): "Leader · product", and the role alone
- * when the row is tight. An agent with no seat has no slot.
+ * The agent's role, as the tag every other surface draws (seat-tag.tsx): "Leader · product", and without the
+ * qualifier when the row is tight (a steward's second tag stays). An agent with no seat has no slot.
  */
 function seatSlot(props: AgentComposerStripProps): Slot {
     return {
@@ -334,7 +334,7 @@ function seatSlot(props: AgentComposerStripProps): Slot {
                     <SeatTag
                         class="agent-composer-strip-seat"
                         size="xs"
-                        seat={compact() ? { role: seat().role, qualifier: null } : seat()}
+                        seat={compact() ? { role: seat().role, qualifier: null, steward: seat().steward } : seat()}
                         title={seatTooltipLine(seat())}
                     />
                 )}

@@ -156,7 +156,7 @@ fn quit_as_asked(state: &Arc<AppState>) {
 
 /// `agentmuxMenuQuit:` — the app menu's Quit and ⌘Q. They stop every agent, and used to go straight
 /// to `terminate:`; now they ask first, as the tray's Quit does, when an agent is in the middle of a
-/// turn and the close warning is on (srv decides: `GET /agentmux/quit-question`). The question is
+/// turn and the close warning is on, or an Editor file is unsaved (srv decides: `GET /agentmux/quit-question`). The question is
 /// asked off the main thread, so the windows keep painting while the dialog is open; a second Quit
 /// meanwhile is dropped. A quit already under way (an agreed upgrade restart, the tray's Quit) is
 /// not asked again, and any failure to ask quits as before.
@@ -178,7 +178,7 @@ unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
     let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
         let question = quit_question::ask_srv(&endpoint, &key);
         if let Some(q) = &question {
-            tracing::info!("quit: {} of {} agents working; asking", q.working.len(), q.agents);
+            tracing::info!("quit: {} of {} agents working, {} files unsaved; asking", q.working.len(), q.agents, q.unsaved);
         }
         let go = quit_question::goes_ahead(question.as_ref(), |body| match quit_question::confirm_macos(body) {
             Ok(answer) => Some(answer),
