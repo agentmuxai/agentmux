@@ -92,3 +92,37 @@ async fn agent_send_is_the_windows_alone_and_a_connection_that_is_not_gets_what_
     let reached = super::agent_io::agent_send_from(&state, &RpcContext::operator_for_tests(), cmd()).await.unwrap_err();
     assert!(reached.starts_with("NOT_RUNNING"), "{reached}");
 }
+
+/// A slash command sent this way arrives as written; the note that waits goes with the message after it.
+#[tokio::test]
+async fn agent_send_leaves_a_slash_command_as_written_and_the_note_goes_with_the_next_message() {
+    use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
+    let state = test_state();
+    let block_id = "send-command-block";
+    let mut meta = obj::MetaMapType::new();
+    meta.insert("view".to_string(), serde_json::json!("agent"));
+    meta.insert("cmd".to_string(), serde_json::json!("claude"));
+    let mut block = crate::backend::obj::Block { oid: block_id.to_string(), meta, ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    let pane = Arc::new(PersistentSubprocessController::new(
+        "tab-send".to_string(),
+        block_id.to_string(),
+        Some(state.broker.clone()),
+        None,
+        Some(state.mstore.clone()),
+        Some(state.filestore.clone()),
+    ));
+    // Takes every message, as a running agent's process does.
+    let mut stdin = pane.take_stdin_for_test();
+    blockcontroller::register_controller(block_id, pane);
+    crate::backend::reactive::held_notes::hold(block_id, "test-note", "[AgentMux] a waiting note");
+    let cmd = |message: &str| CommandAgentSendData { block_id: block_id.to_string(), message: message.to_string() };
+
+    agent_send(&state, cmd("/compact")).await.unwrap();
+    let line = stdin.recv().await.unwrap();
+    assert!(line.contains("\"/compact\"") && !line.contains("a waiting note"), "{line}");
+
+    agent_send(&state, cmd("carry on")).await.unwrap();
+    let line = stdin.recv().await.unwrap();
+    assert!(line.contains("carry on") && line.contains("a waiting note"), "{line}");
+}
