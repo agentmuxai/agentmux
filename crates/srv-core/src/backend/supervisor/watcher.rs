@@ -990,16 +990,15 @@ impl Supervisor {
     /// announced, and the run waits for the user's next message.
     fn stand_down_for_stop(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, now_ms: u64) {
         let mut state = self.state_for(block_id, block, mode, now_ms);
+        let said = match crate::backend::user_stop::stopped_by(block_id) {
+            Some(who) => format!("{who} stopped it; it waits for its next message."),
+            None => STOPPED_BY_USER.to_string(),
+        };
         state.status = SupervisorStatus::Watching;
-        state.reason = STOPPED_BY_USER.to_string();
+        state.reason = said.clone();
         state.look_at_ms = 0;
         self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
-        state.record(SupervisorDecision {
-            at_ms: now_ms,
-            action: SupervisorAction::Stopped,
-            verdict: None,
-            reason: STOPPED_BY_USER.to_string(),
-        });
+        state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::Stopped, verdict: None, reason: said });
         self.save(block_id, generation, &state);
     }
 
@@ -1133,6 +1132,13 @@ impl Supervisor {
         control::may_mute(&block.meta, by.rank, now_ms, minutes == 0)?;
         let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
         let mute = (minutes > 0).then(|| Mute { until_ms: now_ms + minutes * 60_000, rank: by.rank, by: by.by.clone(), reason });
+        // Lifted early: a look that waited for the old mute's end is taken now.
+        if let (None, Some(was)) = (&mute, Mute::active_in(&block.meta, now_ms)) {
+            let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(run) = runs.get_mut(block_id).filter(|r| r.look_at_ms == was.until_ms) {
+                run.look_at_ms = now_ms;
+            }
+        }
         self.write_meta(block_id, control::META_MUTE, mute.as_ref().map(Mute::to_value))?;
         let note = mute.as_ref().map_or_else(|| "No longer muted.".to_string(), |m| m.describe(now_ms));
         self.note(block_id, &block, note, now_ms);
