@@ -355,9 +355,11 @@ pub(crate) fn same_account(a: &str, b: &str) -> bool {
     a.is_empty() || b.is_empty() || a == b
 }
 
-/// Whether a question is up, in any pane, about a change the site took of `username`'s password on `origin`.
-pub(crate) fn took_change_asked(profile: &str, origin: &str, username: &str) -> bool {
-    OFFERS.lock().held.values().any(|h| h.ask && h.profile == profile && h.origin == origin && same_account(&h.username, username))
+/// Whether a question is up, in a pane that is still there, about a change the site took of `username`'s password on
+/// `origin`.
+pub(crate) fn took_change_asked(state: &AppState, profile: &str, origin: &str, username: &str) -> bool {
+    let there = |pane: &str| state.mstore.get::<crate::backend::obj::Block>(pane).ok().flatten().is_some();
+    OFFERS.lock().held.iter().any(|(pane, h)| h.ask && h.profile == profile && h.origin == origin && same_account(&h.username, username) && there(pane))
 }
 
 /// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
