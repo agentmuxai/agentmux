@@ -143,7 +143,8 @@ type BeforeTake = Box<dyn Fn(&str) + Send + Sync>;
 static BEFORE_TAKE: std::sync::OnceLock<BeforeTake> = std::sync::OnceLock::new();
 
 /// Run for a pane each time its notes are about to be taken for a message, so that a note which is due only now (the
-/// factory rules) goes with that message. The first one set stays.
+/// factory rules) goes with that message. The first one set stays. It may ask the pane's controller for its status, so
+/// no caller of [`attach`] may hold that controller's lock: one that does uses [`before_take`] and [`attach_under_lock`].
 pub fn set_before_take(run: impl Fn(&str) + Send + Sync + 'static) {
     let _ = BEFORE_TAKE.set(Box::new(run));
 }
@@ -352,9 +353,19 @@ pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached
 /// `message` with the notes held for `block_id` after it, and the guard that
 /// holds them again if the message doesn't go.
 pub fn attach(block_id: &str, message: &str) -> (String, Attached) {
+    before_take(block_id);
+    attach_under_lock(block_id, message)
+}
+
+/// Run what [`set_before_take`] set for the pane: for a caller of [`attach_under_lock`], before it locks.
+pub fn before_take(block_id: &str) {
     if let Some(run) = BEFORE_TAKE.get() {
         run(block_id);
     }
+}
+
+/// [`attach`] without [`before_take`], which the caller has run before taking its controller's lock.
+pub fn attach_under_lock(block_id: &str, message: &str) -> (String, Attached) {
     let notes = held().take(block_id);
     let full = with_notes(message, &notes);
     let suffix = (!notes.is_empty() && !message.trim().is_empty()).then(|| full[message.len()..].to_string());
