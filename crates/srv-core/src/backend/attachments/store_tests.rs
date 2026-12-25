@@ -182,6 +182,11 @@ fn a_failed_decode_is_discarded_but_a_processed_one_is_kept() {
     s.discard_if_unprocessed(&id);
     assert!(walk_files(&s.root().join("blobs")).unwrap().is_empty());
 
+    s.place_undecoded(&s.copy_in(&bad, |_| true).unwrap().0, &id, "bad.png").unwrap();
+    s.mark_sent(&id);
+    s.discard_if_unprocessed(&id); // an agent has received it: kept, with nothing derived
+    assert_eq!(walk_files(&s.root().join("blobs")).unwrap().len(), 1);
+
     let (good, _) = ingest(&s, &png(dir.path(), "good.png", 2)).unwrap();
     s.discard_if_unprocessed(&good);
     assert!(s.meta(&good, &fingerprint(2000)).is_some());

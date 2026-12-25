@@ -73,6 +73,8 @@ pub(crate) fn make_task(state: &AppState, entry: &Entry) -> Result<String, Strin
     let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| format!("could not read the board: {e}"))?;
     let payload = "A memory pass is waiting. Claim this task, then call Dreams next to read it and Dreams submit to hand in your proposal.";
     let (work_id, _) = crate::server::work_queue::enqueue_pass_card(state, &board, "A memory pass is waiting", payload, DREAM_KIND, now)?;
+    // The pass looks for the claim only now and then: until its first round is there, `next` answers that it is starting.
+    exchange().expect(&work_id);
     crate::server::work_queue::publish_changed(state);
     Ok(work_id)
 }
@@ -134,10 +136,14 @@ pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str,
         match state.work_store.work_queue_get(work_id) {
             Ok(Some(item)) if item.state == work_state::CLAIMED && item.claimed_by == entry.holder() => return Ok(()),
             Ok(Some(item)) if item.state == work_state::OPEN || item.state == work_state::HELD || item.state == work_state::CLAIMED => {}
-            _ => return Err(CallFailed { reason: format!("the task of this pass on {} was closed", entry.label()), spent: None, skip: true }),
+            _ => {
+                exchange().forget(work_id);
+                return Err(CallFailed { reason: format!("the task of this pass on {} was closed", entry.label()), spent: None, skip: true });
+            }
         }
         if started.elapsed() >= limit {
             let _ = state.work_store.work_queue_cancel(work_id, "Nobody took this memory pass in time.", agentmux_common::time::now_ms());
+            exchange().forget(work_id);
             crate::server::work_queue::publish_changed(state);
             return Err(CallFailed::from(format!("{} did not claim the pass within {}", entry.label(), span_words(limit))));
         }
@@ -215,6 +221,7 @@ mod tests {
             last_used_at: None,
             paused_for: None,
             paused_until: None,
+            expires_at: None,
             home: None,
         }
     }

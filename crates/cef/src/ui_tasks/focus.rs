@@ -100,6 +100,9 @@ pub(crate) fn focus_on_ui(state: &Arc<AppState>, label: &str) -> FocusOutcome {
     #[cfg(target_os = "windows")]
     if let Some(hwnd) = crate::floating_pane::floater_hwnd_for_label(label) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+        // A raise is the person asking for it, so the focus hook must not hand it back. It arrives as a plain
+        // activation, not a click, and restoring activates too: say so before either.
+        crate::client::wndproc::asked_for(hwnd as _);
         let restored = unsafe {
             // SetForegroundWindow on a minimized window activates it without un-minimizing.
             let minimized = IsIconic(hwnd as _) != 0;

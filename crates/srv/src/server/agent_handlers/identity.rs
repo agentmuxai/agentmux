@@ -102,6 +102,9 @@ struct VerifyKeyReq {
 #[serde(rename_all = "camelCase")]
 struct OAuthStartReq {
     provider: String,
+    /// The id the caller will know this connect by, so its Cancel can name it before srv answers.
+    #[serde(default)]
+    session_id: Option<String>,
     /// The new account's label; ignored when `accountId` is set.
     #[serde(default)]
     name: String,
@@ -257,6 +260,7 @@ fn panel_start_options(
         replace_user: req.replace_github_user,
         open_system_browser: true,
         login_hint: None,
+        session_id: req.session_id.clone(),
     }
 }
 

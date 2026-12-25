@@ -13,6 +13,8 @@ function makeCtx(quickFork: () => Promise<boolean>): SlashCommandContext {
         documentNodes: () => [],
         log: vi.fn(),
         setAuthUrl: vi.fn(),
+        setAuthNotice: vi.fn(),
+        canRetry: () => false,
         notifyControllerHealthy: vi.fn(),
         clearAuthFailure: vi.fn(),
         forceControllerRefresh: vi.fn().mockResolvedValue(true),

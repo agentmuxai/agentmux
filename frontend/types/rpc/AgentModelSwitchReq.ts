@@ -11,7 +11,7 @@ route: string,
 model: string, 
 /**
  * Restart the agent's panes (at the end of a turn in progress). The caller that goes on to change the
- * harness's own model itself leaves it out, so there is one restart and not two.
+ * harness's own model itself leaves it out, so there is one restart and not two; a fresh switch wins over it.
  */
 restart: boolean, 
 /**

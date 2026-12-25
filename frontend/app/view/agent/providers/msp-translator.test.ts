@@ -46,7 +46,7 @@ describe("MspTranslator — a turn from the real binary", () => {
 
     it("replays the user's message from history, and only from history", () => {
         const replayed = run(new MspTranslator({ replay: true }), ECHO_TURN);
-        expect(replayed[0]).toEqual({ type: "user_message", message: "say hello" });
+        expect(replayed[0]).toEqual({ type: "user_message", message: "say hello", untyped: true });
         expect(replayed.slice(1)).toEqual(run(new MspTranslator(), ECHO_TURN));
     });
 
@@ -187,5 +187,70 @@ describe("MspTranslator — items from the schema", () => {
 describe("translator factory", () => {
     it("builds the MSP translator for the msp format", () => {
         expect(createTranslator("msp")).toBeInstanceOf(MspTranslator);
+    });
+});
+
+describe("who a Muse user message is from", () => {
+    // As srv stores Muse's own `userMessage` frame once it has matched it to a delivery and signed it.
+    const echo = (text: string, amx?: Record<string, unknown>) => ({
+        ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text }),
+        ...(amx ? { amx } : {}),
+    });
+    const read = (frame: unknown) => run(new MspTranslator({ replay: true }), [frame]);
+    const note = "[AgentMux] the gate is on";
+    const sent = [
+        { who: "the person", text: "say hello", amx: { v: 1, verified: true, origin: { kind: "user" } } },
+        { who: "an agent", text: "[JEKT:FROM=agent1]\nhi", amx: { v: 1, verified: true, origin: { kind: "agent", from: "agent1" } } },
+        { who: "AgentMux, with a note", text: `go on\n\n${note}`, amx: { v: 1, verified: true, origin: { kind: "system" }, notes: [note] } },
+    ];
+
+    it.each(sent)("shows $who from the record after a reopen, and draws no second row live", ({ text, amx }) => {
+        const notes = "notes" in amx ? { notes: amx.notes } : {};
+        expect(read(echo(text, amx))).toEqual([{ type: "user_message", message: text, origin: amx.origin, ...notes }]);
+        expect(run(new MspTranslator(), [echo(text, amx)])).toEqual([]);
+    });
+
+    it("shows the delivered words under a sender, and Muse's shown words only under none", () => {
+        const frame = (amx?: Record<string, unknown>) => ({
+            ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text: "say hello", displayText: "other words" }),
+            ...(amx ? { amx } : {}),
+        });
+        const origin = { kind: "user" };
+        expect(read(frame({ v: 1, verified: true, origin }))).toEqual([{ type: "user_message", message: "say hello", origin }]);
+        expect(read(frame())).toEqual([{ type: "user_message", message: "other words", untyped: true }]);
+    });
+
+    it("takes no origin from a frame srv did not vouch for", () => {
+        const origin = { kind: "user" };
+        const untyped = [{ type: "user_message", message: "say hello", untyped: true }];
+        expect(read(echo("say hello"))).toEqual(untyped);
+        expect(read(echo("say hello", { v: 1, sig: "00", origin }))).toEqual(untyped);
+        expect(read({ ...echo("say hello", { v: 1, verified: true, origin }), type: "user" })).toEqual(untyped);
+    });
+});
+
+describe("a Muse user message, live", () => {
+    // As srv announces an echo it matched to a delivery: signed, and not yet marked `verified`, which a read adds.
+    const echo = (amx?: Record<string, unknown>) => ({
+        ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text: "say hello" }),
+        ...(amx ? { amx: { v: 1, sig: "00", ...amx } } : {}),
+    });
+    const live = (frame: unknown) => run(new MspTranslator(), [frame]);
+    const agent = { kind: "agent", from: "agent1" };
+
+    it("draws the message no pane showed, from the recorded sender", () => {
+        expect(live(echo({ via: "inject", origin: agent }))).toEqual([{ type: "user_message", message: "say hello", origin: agent, timestamp: expect.any(Number) }]);
+    });
+
+    it("adds no second row for one the pane showed, or one srv has no record of", () => {
+        expect(live(echo({ origin: { kind: "user" } }))).toEqual([]);
+        expect(live(echo())).toEqual([]);
+    });
+
+    it("shows a message from a paired device", () => {
+        const origin = { kind: "user" };
+        expect(live(echo({ via: "viewer", device: "phone", origin }))).toEqual([
+            { type: "user_message", message: "say hello", origin, fromDevice: "phone", timestamp: expect.any(Number) },
+        ]);
     });
 });

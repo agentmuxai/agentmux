@@ -98,7 +98,13 @@ pub(super) async fn open_pane_floating(
     meta: MetaMapType,
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
-    let open_already = floaters_under_the_cap(state, cmd).await?;
+    let (ahead, slot) = floaters_under_the_cap(state, cmd).await?;
+    // A background session's place, under caps of its own. Each place is held until `note_opened` has recorded the
+    // pane, or the open failed.
+    let background_slot = match cmd.opener.as_deref().filter(|_| cmd.background) {
+        Some(agent) => Some(super::floater_place::reserve_background(state, agent).await?),
+        None => None,
+    };
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -129,22 +135,47 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
-    let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
-    announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
+    // On the agent's record now, which the caps count.
+    drop(slot);
+    drop(background_slot);
+    let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id.clone(), view, true);
+    if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, ahead).await {
+        drop_refused_floater(state, &new_tab_id, &new_ws_id, &block_id).await;
+        return Err(format!("pane.open: floating: the window could not open it ({why}); nothing was opened"));
+    }
     Ok(result)
 }
 
-/// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
-/// it has open now.
-async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
-    let open_already = match cmd.opener.as_deref() {
-        Some(agent) => super::floater_place::live_floaters(state, agent).await,
-        None => Vec::new(),
-    };
-    if open_already.len() >= super::floater_place::MAX_FLOATERS {
-        return Err(super::floater_place::limit_text(&open_already));
+/// Undo an agent's floating open that the window refused: the pane, the workspace made for it, and its place under
+/// the agent's cap.
+async fn drop_refused_floater(state: &AppState, tab_id: &str, workspace_id: &str, block_id: &str) {
+    if let Err(e) = crate::sagas::delete_block::run(state, tab_id.to_string(), block_id.to_string()).await {
+        tracing::warn!(block = %block_id, "pane.open: floating: the refused pane could not be closed: {e}");
+        return;
     }
-    Ok(open_already)
+    crate::server::pane_openers::forget(block_id);
+    delete_floater_workspace(state, workspace_id).await;
+}
+
+/// Remove the workspace a floating pane was given and no window ever showed.
+pub(crate) async fn delete_floater_workspace(state: &AppState, workspace_id: &str) {
+    let command = agentmux_common::ipc::Command::DeleteWorkspace { workspace_id: workspace_id.to_string(), force: false };
+    let events = crate::server::service::dispatch_to_reducer(state, command).await;
+    for event in &events {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore) {
+            tracing::warn!(workspace = %workspace_id, "floating pane: its empty workspace could not be removed: {e}");
+        }
+    }
+    crate::server::service::publish_events(state, &events);
+}
+
+/// An agent has at most `MAX_FLOATERS` floating panes open: a place is taken before anything is made. Returns how
+/// many are ahead of this one, and the place. The person's own opens take none, and neither does a background
+/// session: no screen shows it, and it has caps of its own.
+async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<(usize, Option<super::floater_place::Slot>), String> {
+    let Some(agent) = cmd.opener.as_deref().filter(|_| !cmd.background) else { return Ok((0, None)) };
+    let (ahead, slot) = super::floater_place::reserve(state, agent).await?;
+    Ok((ahead, Some(slot)))
 }
 
 /// Create the block through the reducer (NOT wcore-direct) so it lands in
@@ -181,7 +212,7 @@ async fn tear_off_into_floater(state: &AppState, block_id: &str, source_tab_id: 
 
 /// Tell the source window to open the floater. For an agent's open the event carries what it asked for, and
 /// the open waits for the window to say where the pane went (`placed`), or says `queued` when it does not
-/// answer in time.
+/// answer in time. An error is the window saying it could not open it: the caller undoes the float.
 pub(crate) async fn announce_floater(
     state: &AppState,
     source_ws_id: &str,
@@ -189,14 +220,14 @@ pub(crate) async fn announce_floater(
     cmd: &CommandPaneOpenData,
     result: &mut PaneOpenResult,
     already_open: usize,
-) {
+) -> Result<(), String> {
     let window_id = {
         let s = state.srv_state.lock().await;
         s.windows.iter().find(|(_, w)| w.workspace_id == source_ws_id).map(|(id, _)| id.clone())
     };
     let Some(win) = window_id else {
         tracing::warn!(source_ws = %source_ws_id, "pane.open: floating: no window mapped to source workspace — floater not opened");
-        return;
+        return Ok(());
     };
     let (place, waiting) = match cmd.opener {
         Some(_) => {
@@ -210,15 +241,19 @@ pub(crate) async fn announce_floater(
     };
     let open = crate::backend::mps_events::OpenFloatingPaneEvent { block_id: result.block_id.clone(), workspace_id: new_ws_id.to_string(), place };
     state.broker.publish_event::<crate::backend::mps_events::OpenFloatingPane>(&open, vec![win], 0);
-    let Some((id, rx)) = waiting else { return };
+    let Some((id, rx)) = waiting else { return Ok(()) };
     match tokio::time::timeout(super::floater_place::WAIT, rx).await {
         Ok(Ok(Ok(placed))) => result.placed = Some(placed),
-        Ok(Ok(Err(why))) => tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}"),
+        Ok(Ok(Err(why))) => {
+            tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}");
+            return Err(why);
+        }
         _ => {
             super::floater_place::forget(&id);
             result.queued = true;
         }
     }
+    Ok(())
 }
 
 /// The title the opener gave the pane. A browser pane also records the address it was opened at, so it keeps
@@ -408,7 +443,7 @@ const META_OFFSET: &str = "editor:offset";
 const META_PAGE: &str = "editor:page";
 
 /// The viewers the Editor opens a file in (frontend `VIEWER_IDS`).
-const VIEWERS: [&str; 7] = ["text", "large", "image", "media", "pdf", "hex", "info"];
+const VIEWERS: [&str; 8] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
 
 /// pane.open's `viewer`, checked against the Editor's viewers.
 pub(crate) fn requested_viewer(cmd: &CommandPaneOpenData) -> Result<Option<&'static str>, String> {

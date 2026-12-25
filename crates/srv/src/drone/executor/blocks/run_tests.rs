@@ -102,7 +102,7 @@ fn what_started_the_run_is_outside_text() {
 #[test]
 fn a_host_command_and_the_things_not_given_yet_are_refused_with_a_reason() {
     let host = parse(&node(json!({ "command": ["ls"], "where": "host" }))).unwrap_err();
-    assert!(host.contains("named allowance") && host.contains("`where: container`"), "{host}");
+    assert!(host.contains("not a container step"), "{host}");
     assert!(parse(&node(json!({ "command": ["ls"], "where": "elsewhere" }))).is_err());
     assert!(parse(&node(json!({ "command": ["ls"], "where": "container" }))).is_ok());
     for key in ["hosts", "network", "stdin"] {

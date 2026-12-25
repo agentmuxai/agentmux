@@ -50,8 +50,9 @@ pub mod oauth_probe;
 pub mod provider;
 pub mod secret;
 mod sign_in_withhold;
+mod signin_notice;
 
-pub use errors::SpawnGateError;
+pub use errors::{SpawnGateError, MODEL_ROUTE_UNUSABLE_MARK};
 pub use inject::block_agent_id;
 pub use inject::{
     inject_identity_env, inject_identity_env_async, inject_identity_env_for_spawn, resolve_account,

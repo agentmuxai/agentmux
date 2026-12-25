@@ -28,6 +28,15 @@ async fn facts_say_what_is_true_of_the_agent() {
     assert_eq!(facts.host, state.hostname);
 }
 
+#[test]
+fn the_agents_list_is_read_only_when_a_group_asks_about_models() {
+    let groups = |selector: Value| parse_groups(Some(&json!([{ "id": "g", "selector": selector }]))).unwrap();
+    assert!(!asks_model(&[]));
+    assert!(!asks_model(&groups(json!({ "include": [{ "provider": "muse" }] }))));
+    assert!(asks_model(&groups(json!({ "include": [{ "model": "haiku" }] }))));
+    assert!(asks_model(&groups(json!({ "include": [{ "all": true }], "exclude": [{ "model": "haiku" }] }))));
+}
+
 #[tokio::test]
 async fn with_no_groups_every_agent_may_be_dreamed_by_the_schedule() {
     let state = crate::server::tests::test_state();
@@ -64,4 +73,16 @@ async fn a_groups_setting_that_is_not_usable_leaves_every_agent_dreaming() {
     let def = add(&state, "agent-scope-f", "claude", "host");
     let s = settings(&[(SETTING_GROUPS, json!([{ "id": "g", "selector": { "include": [] } }]))]);
     assert_eq!(refusal_in(&state, &s, &def), None);
+}
+
+#[tokio::test]
+async fn a_group_may_name_an_agent_by_its_definition_id_or_its_slug() {
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("uid-scope-g", "Scope G", "claude", "host", 0, "");
+    def.slug = "scope-g".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    for named in ["uid-scope-g", "scope-g"] {
+        let groups = json!([{ "id": "named", "selector": { "include": [{ "ids": [named] }] } }]);
+        assert_eq!(refusal_in(&state, &settings(&[(SETTING_GROUPS, groups)]), &def), None, "{named}");
+    }
 }

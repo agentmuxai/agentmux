@@ -35,7 +35,7 @@ describe("seat-format", () => {
     it("labels the role, with the qualifier after it", () => {
         expect(seatBadgeText(leader)).toBe("Leader · product");
         expect(seatBadgeText(worker)).toBe("Worker");
-        expect(roleLabel("platform_tester")).toBe("Platform tester");
+        expect(roleLabel("platform_tester")).toBe("Tester");
         expect(roleLabel("super")).toBe("Super agent");
         expect(roleLabel("captain")).toBe("captain");
     });
@@ -72,6 +72,19 @@ describe("seat-format", () => {
         expect(seatReportsLine({ lead: null, area: null })).toBe("reports to the operator");
         expect(seatTooltipLine(leader)).toBe("Leader · product — reports to the operator — agent pane, identity, …");
         expect(seatTooltipLine({ ...worker, area: null })).toBe("Worker — reports to Camper");
+    });
+
+    it("carries the steward duty into the tooltip, the block meta and the list", () => {
+        const steward: SeatSummary = { ...worker, area: null, steward: true };
+        expect(seatTooltipLine(steward)).toBe("Worker — Steward — reports to Camper");
+        expect(readSeatMeta({ "agent:seat": steward })?.steward).toBe(true);
+        expect(readSeatMeta({ "agent:seat": { role: "worker", steward: "yes" } })).not.toHaveProperty("steward");
+        const seats = seatsByAgent([
+            { id: "a", name: "A", steward: true, seat: { role: "worker", set_at_ms: 1 } },
+            { id: "b", name: "B", seat: { role: "worker", set_at_ms: 1 } },
+        ]);
+        expect(seats.get("a")?.steward).toBe(true);
+        expect(seats.get("b")).not.toHaveProperty("steward");
     });
 
     it("reads agent:seat from block meta, and nothing it can't trust", () => {
@@ -125,10 +138,21 @@ describe("seat-format", () => {
     });
 });
 
+describe("the roles", () => {
+    it("offers the foreman first, above the leaders", () => {
+        expect(SEAT_ROLES.slice(0, 2).map((r) => r.value)).toEqual(["foreman", "leader"]);
+        expect(roleLabel("foreman")).toBe("Foreman");
+    });
+
+    it("calls a platform_tester seat Tester, the word New agent uses", () => {
+        expect(roleLabel("platform_tester")).toBe("Tester");
+    });
+});
+
 describe("seatHue", () => {
     it("gives every role its own hue, named for the role", () => {
         const hues = SEAT_ROLES.map((r) => seatHue(r.value));
-        expect(hues).toEqual(["seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
+        expect(hues).toEqual(["seat-foreman", "seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
         expect(new Set(hues).size).toBe(SEAT_ROLES.length);
     });
 

@@ -112,7 +112,7 @@ done
 if (( DRY_RUN )); then
     echo >&2
     echo "DRY RUN — would bump $RELEASE_TYPE with these entries:" >&2
-    for d in "${DESCRIPTIONS[@]}"; do
+    for d in ${DESCRIPTIONS[@]+"${DESCRIPTIONS[@]}"}; do
         echo "  - $d" >&2
     done
     exit 0

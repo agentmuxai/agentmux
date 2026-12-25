@@ -313,7 +313,7 @@ async fn the_last_close_saves_the_workspace_too() {
     let state = state_with_workspace();
     no_windows(&state);
     let (_, ws) = window(&state, "main", "term").await;
-    super::super::session_windows::save_on_last_close(&state.mstore, &ws, Some("Main"), &Default::default());
+    super::super::session_windows::save_on_last_close(&state.mstore, &ws, Some("Main"), &Default::default(), &[]);
     let saved: Value = serde_json::from_str(&row(&state).record.unwrap()).unwrap();
     assert_eq!(windows_of(&saved)[0]["window"]["name"], "Main");
     assert_eq!(load_last_session_snapshot(&state.mstore).unwrap()["saved_at_ms"], saved["saved_at_ms"]);
