@@ -57,6 +57,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;
@@ -363,6 +364,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;

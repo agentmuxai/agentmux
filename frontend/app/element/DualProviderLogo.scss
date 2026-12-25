@@ -1,0 +1,8 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The logo's layout display lives here rather than inline so a caller's class can hide the logo (the narrow Agent
+// picker hides its logo column).
+.dual-provider-logo {
+    display: inline-flex;
+}

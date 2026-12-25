@@ -26,6 +26,7 @@ import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-par
 import { stableAgentTree } from "./swarm-node-identity";
 import { NeedsNewerNotes } from "./swarm-needs-newer";
 import { remoteChip, remoteRows, remoteSections, type RemoteRow } from "./swarm-remote";
+import { stableRemoteRows } from "./swarm-remote-identity";
 import { agentsWithoutRow } from "./swarm-runtime";
 import { openAgentInActiveTab, sharedAgentRuntime, startAgent } from "@/app/store/agent-runtime-live";
 import { SwarmGroupByControl, SwarmSeatList, useSwarmSeats } from "./swarm-seats";
@@ -135,7 +136,11 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     });
     const rowsByKey = createMemo(() => new Map(keyedRows()));
     const clearableCount = createMemo(() => collectClearableRows(tree()).length);
-    const remote = createMemo(() => remoteRows(remoteSections(model.otherInstancesAtom())));
+    // Like the listing: a pane nobody can see keeps its last rows, and a row that shows the same keeps its object.
+    const remote = createMemo<RemoteRow[]>((last) => {
+        if (ctx.visibility() !== "active" || attention() === "away") return last;
+        return stableRemoteRows(last, remoteRows(remoteSections(model.otherInstancesAtom())));
+    }, []);
     const remoteByKey = createMemo(
         () => new Map(remote().map((r) => [remoteAgentKey(r.section, r.agent), r] as const))
     );
