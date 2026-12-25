@@ -343,6 +343,18 @@ fn a_message_another_root_still_holds_says_which_root_ended_and_when() {
 }
 
 #[test]
+fn a_root_that_ends_again_is_kept_once_with_its_latest_end() {
+    let mut marks = Marks::default();
+    let carried = |roots: &[&str]| roots.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+    marks.set("c", Mark { from: "x".into(), trust: "network-claimed".into(), msg_id: "m-c".into(), at_ms: 1, roots: carried(&["a", "b"]), since_ms: 1, ended: Vec::new(), earlier: Vec::new() });
+    marks.end_root("a", 100, &mut Touched::default());
+    marks.hold("c", Holder { from: "x".into(), trust: "network-claimed".into(), msg_id: "m-c".into(), roots: carried(&["a"]), since_ms: 150, ended: Vec::new() }, 150);
+    assert_eq!(marks.held["c"].roots, carried(&["a", "b"]), "carried again");
+    marks.end_root("a", 200, &mut Touched::default());
+    assert_eq!(marks.held["c"].ended, vec![Ended { root: "a".into(), at_ms: 200 }]);
+}
+
+#[test]
 fn a_carried_message_whose_root_pane_is_gone_keeps_its_age_and_says_so() {
     let mut marks = Marks::default();
     marked_at(&mut marks, "gone", "m-a", 1_000, "");

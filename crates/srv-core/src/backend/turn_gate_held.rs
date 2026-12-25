@@ -3,7 +3,8 @@
 
 //! `Message verify` with no `msgid`: which messages hold a turn-gate mark (`turn_gate`), on the agent that asks and on the agents
 //! it leads, so that nobody has to read logs to find where a mark comes from. AgentMux's own record only: the marks keep none
-//! of a message's words. An agent the caller does not lead is not listed, and nothing says whether it has a mark.
+//! of a message's words. An agent the caller does not lead is not listed. A carried message names the agents it was carried
+//! from, led or not, because that is how a mark's source is found: of those only the name is shown.
 
 use super::leader_waiting::Env;
 use super::reactive::sanitize::quote_in_system_note;

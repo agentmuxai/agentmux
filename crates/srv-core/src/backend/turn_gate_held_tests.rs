@@ -102,6 +102,18 @@ fn an_agent_is_not_shown_the_marks_of_an_agent_it_does_not_lead() {
 }
 
 #[test]
+fn an_agent_it_does_not_lead_is_only_named_as_where_a_mark_came_from() {
+    let env = Fake {
+        marks: vec![("block-beeb".into(), mark("m-beeb", "relay", 1, &["block-dot"])), ("block-dot".into(), mark("m-dot", "dots-sender", 2, &[]))],
+    };
+    let said = ask(&env, "uid-beeb");
+    assert!(said.contains("carried from Dot."), "{said}");
+    for of_dots in ["m-dot", "dots-sender", "Dot:"] {
+        assert!(!said.contains(of_dots), "{of_dots} is Dot's: {said}");
+    }
+}
+
+#[test]
 fn only_verify_goes_without_a_msgid() {
     let store = Store::open_in_memory().unwrap();
     for what in [Act::Confirm, Act::Dismiss, Act::Raise] {

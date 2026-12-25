@@ -145,6 +145,12 @@ fn merge_roots(have: &mut Vec<String>, more: &[String]) {
     have.dedup();
 }
 
+/// Keep that `root` ended at `now_ms`: one entry a root, its latest end, however often it is carried again and ends again.
+fn note_ended(ended: &mut Vec<Ended>, root: &str, now_ms: u64) {
+    ended.retain(|e| e.root != root);
+    ended.push(Ended { root: root.to_string(), at_ms: now_ms });
+}
+
 /// Take `root`, which ended at `now_ms`, out of one message's roots. Whether the message still holds the mark: one carried
 /// from nothing else does not.
 fn still_holds(roots: &mut Vec<String>, ended: &mut Vec<Ended>, root: &str, now_ms: u64) -> bool {
@@ -156,7 +162,7 @@ fn still_holds(roots: &mut Vec<String>, ended: &mut Vec<Ended>, root: &str, now_
     if roots.is_empty() {
         return false;
     }
-    ended.push(Ended { root: root.to_string(), at_ms: now_ms });
+    note_ended(ended, root, now_ms);
     true
 }
 
@@ -363,7 +369,9 @@ impl Marks {
             let messages = std::iter::once((&mut mark.roots, &mut mark.ended)).chain(mark.earlier.iter_mut().map(|h| (&mut h.roots, &mut h.ended)));
             for (roots, ended) in messages {
                 if roots.iter().any(|root| gone.contains(root)) {
-                    ended.extend(roots.iter().filter(|root| gone.contains(root)).map(|root| Ended { root: root.clone(), at_ms: now_ms }));
+                    for root in roots.iter().filter(|root| gone.contains(root)) {
+                        note_ended(ended, root, now_ms);
+                    }
                     roots.clear();
                     orphaned = true;
                 }
