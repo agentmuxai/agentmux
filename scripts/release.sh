@@ -185,7 +185,7 @@ done
 if (( DRY_RUN )); then
     echo >&2
     echo "DRY RUN — would bump $RELEASE_TYPE with these entries:" >&2
-    for d in "${DESCRIPTIONS[@]}"; do
+    for d in ${DESCRIPTIONS[@]+"${DESCRIPTIONS[@]}"}; do
         echo "  - $d" >&2
     done
     exit 0
@@ -226,7 +226,7 @@ TODAY="$(date +%Y-%m-%d)"
     echo
     echo "## $NEW_VERSION — $TODAY"
     echo
-    for d in "${DESCRIPTIONS[@]}"; do
+    for d in ${DESCRIPTIONS[@]+"${DESCRIPTIONS[@]}"}; do
         echo "- $d"
     done
     # No extra `echo` here: `tail -n +2` below already reproduces the blank

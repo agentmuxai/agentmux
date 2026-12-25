@@ -97,9 +97,18 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
         });
     }
     // The one lookup the picker and the Toolchain pane use too: AgentMux's install, else the user's own copy for a
-    // provider AgentMux doesn't install (agy). A harness AgentMux installs nothing of is answered here, before any
-    // install folder is looked at.
+    // provider AgentMux doesn't install (agy).
     let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    cli_path_from_lookup(provider, located).await
+}
+
+/// The CLI to run given what the lookup found (`located`): that copy, or else AgentMux's own, installed when missing.
+pub(super) async fn cli_path_from_lookup(provider: &providers::ProviderConfig, located: Option<String>) -> Result<String, String> {
+    // A copy that is there needs no install folder.
+    if let Some(path) = located.as_ref().filter(|path| std::path::Path::new(path).exists()) {
+        return Ok(path.clone());
+    }
+    // A harness AgentMux installs nothing of is answered here, before any install folder is looked at.
     if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
         return Err(person_installed_missing(provider));
     }
