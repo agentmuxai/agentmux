@@ -190,11 +190,12 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
 }
 
 /// Who is asked, before a stop here may delete anything, whether it still shares the Vault with this machine: the machine
-/// that made a Vault that arrived, with the collection's id. None for a Vault made here, or whose maker is not known.
+/// that made a Vault that arrived, with the collection's id. None for a Vault made here, one whose maker is not known, and
+/// one that is also in AgentMux Cloud, where a stop deletes nothing.
 pub fn maker_to_ask(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Option<(String, String)> {
     within(store, me, false, now_ms, |ctx| {
         let s = sharing::get(ctx.conn, vault_id).ok()??;
-        if !matches!(s.role, Role::Replica) {
+        if !matches!(s.role, Role::Replica) || served::is_cloud(ctx.conn, &s.collection).ok()? {
             return None;
         }
         let maker = sharing_remove::maker(ctx.conn, &s.collection).filter(|maker| maker.as_str() != ctx.me.id)?;
@@ -205,7 +206,7 @@ pub fn maker_to_ask(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -
 }
 
 /// What stopping would do to the Vault `vault_id` as things stand: how many entries it has, and how many of them would stay
-/// here. Nothing is changed. A Vault made here keeps them all.
+/// here. Nothing is changed. A Vault made here keeps them all, and so does one that is also in AgentMux Cloud.
 pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, vault_id: &str, now_ms: i64, maker_shares: bool) -> Result<(usize, usize), ShareError> {
     // Read before the step, which holds the store.
     let entries = held_now(store, entries_of(store, vault_id)?, key, profiles)?;
@@ -214,9 +215,10 @@ pub fn preview(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles,
             return Err(ShareError::NotActive);
         }
         let Some(s) = sharing::get(ctx.conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
+        let cloud = served::is_cloud(ctx.conn, &s.collection).map_err(db)?;
         let stay = match s.role {
-            Role::Replica => only_here(ctx.conn, ctx.me.id, &s.collection, &entries, ctx.now_ms, maker_shares).map_err(db)?.len(),
-            Role::Origin => entries.len(),
+            Role::Replica if !cloud => only_here(ctx.conn, ctx.me.id, &s.collection, &entries, ctx.now_ms, maker_shares).map_err(db)?.len(),
+            _ => entries.len(),
         };
         Ok((entries.len(), stay))
     })
