@@ -255,6 +255,14 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
     });
 
+    it("heads the question about saving a changed password with Save?, which its buttons answer", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Save?");
+    });
+
     it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {
         requests = [request()];
         await refreshVault();

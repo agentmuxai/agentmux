@@ -465,6 +465,10 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                     when={u.import}
                     fallback={
                         <>
+                            {/* What a no costs comes first: in a narrow pane the rest can be below the fold. */}
+                            <Show when={u.agent_typed}>
+                                <p>{t("vault.use.typed.warning")}</p>
+                            </Show>
                             <UseDeadline use={u} />
                             <UseSays use={u} />
                             <UseSubject use={u} answer={a} />

@@ -60,7 +60,8 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
     const shown = promptTitle(props.use, true);
     return (
         <section class="vault-request-card" data-prompt-class={promptClassOf("vault.use")} aria-label={title}>
-            <PromptHeader class={promptClassOf("vault.use")} />
+            {/* Saving a password the agent already changed allows nothing: its buttons answer "Save?". */}
+            <PromptHeader class={promptClassOf("vault.use")} label={props.use.agent_typed ? t("vault.use.typed.header") : undefined} />
             <h3 class="vault-request-card-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h3>
