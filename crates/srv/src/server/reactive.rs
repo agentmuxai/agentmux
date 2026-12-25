@@ -92,7 +92,6 @@ pub(super) async fn forward_inject_to_peer(
                 );
                 return ForwardOutcome::Inconclusive;
             };
-            // Another person's computer: none of its words or ids go further, to the answer or to the echo.
             let body = if peer.kind == person_send::KIND { person_send::own_answer(req, &body) } else { body };
             if super::jekt_hold::peer_refused(&body) {
                 return ForwardOutcome::Refused(body);
