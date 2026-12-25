@@ -191,6 +191,10 @@
             "method": "SensitiveDecideCommand"
         },
         {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
+        },
+        {
             "command": "agent.notice.decide",
             "method": "AgentNoticeDecideCommand"
         },

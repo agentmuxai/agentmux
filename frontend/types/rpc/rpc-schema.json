@@ -9206,6 +9206,23 @@
     }
   },
   {
+    "command": "sensitive.seen",
+    "request": "agentmux_srv::sagas::sensitive_window::CommandSensitiveSeenData",
+    "requestName": "CommandSensitiveSeenData",
+    "requestTs": {
+      "imports": [
+        "CommandSensitiveSeenData"
+      ],
+      "name": "CommandSensitiveSeenData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "services.ask.answer",
     "request": "agentmux_srv_core::backend::rpc_types::service_asks::CommandServicesAskAnswerData",
     "requestName": "CommandServicesAskAnswerData",

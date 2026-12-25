@@ -10,6 +10,10 @@ export type ResolveRunReq = { run_id: string,
  */
 action: string, 
 /**
+ * With `run_again` and `skip`: the step being answered. Refused when another step is the one waiting.
+ */
+block_id: string, 
+/**
  * With `skip`: what the step is taken to have said. It is treated as
  * outside text (tainted) whoever sends it. At most 64 KB.
  */

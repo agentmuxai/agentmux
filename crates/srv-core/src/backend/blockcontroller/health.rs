@@ -1077,8 +1077,8 @@ impl TurnActivityTracker {
     /// Whether the first total a resumed process reports is the session's history (see [`crate::backend::session_total::SessionTotal::starting`]). The harness's own figure comes
     /// back with the session, so on a plan it is. On a route or a key the figure is the gateway's, which is zeroed for the new process
     /// (`spend::reset_session`), so the first total is that first turn's real cost and is counted.
-    /// Only the persistent reader puts the gateway's figure on a `result` line: the per-turn paths report the harness's own, on a
-    /// route or a key too, and start through [`Self::note_turn_spawned`].
+    /// The per-turn paths start through [`Self::note_turn_spawned`]: on a route they count the gateway's figure from zero for
+    /// each turn, and elsewhere the harness's own.
     pub fn first_total_is_history(resumed: bool, on_route: bool) -> bool {
         resumed && !on_route
     }

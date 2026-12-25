@@ -965,7 +965,7 @@ async fn muses_record_of_a_delivered_message_says_who_sent_it() {
     let sent = [
         (person.as_model_text("say hello").into_owned(), RecordOrigin::new(person)),
         ("[JEKT:FROM=agent1]\nhi".to_string(), RecordOrigin::new(MessageOrigin::from_sender("agent1"))),
-        (format!("go on\n\n{note}"), RecordOrigin { origin: MessageOrigin::system(), notes: vec![note.clone()], resend: false }),
+        (format!("go on\n\n{note}"), RecordOrigin { origin: MessageOrigin::system(), notes: vec![note.clone()], resend: false, unshown: false }),
     ];
     for (text, record) in &sent {
         c.send_message(text.clone(), None, Some(record)).unwrap();

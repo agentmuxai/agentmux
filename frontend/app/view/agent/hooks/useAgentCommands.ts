@@ -631,6 +631,7 @@ function buildCommandContext(opts: UseAgentCommandsOptions, s: CommandsState, wa
         block: opts.block,
         documentNodes: opts.documentNodes,
         log: opts.log,
+        showLog: () => opts.model.dispatchPane({ type: "DetailsExpand" }, "user"),
         setAuthUrl: opts.setAuthUrl,
         notifyControllerHealthy: opts.notifyControllerHealthy,
         // Auth failures only — see flushPendingControllerRefresh above.
