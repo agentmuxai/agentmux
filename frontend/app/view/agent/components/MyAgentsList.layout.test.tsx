@@ -28,9 +28,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 // A fixed-size box where the 40 px provider logo goes, so the tile has its real
 // icon column.
 vi.mock("@/element/DualProviderLogo", () => ({
-    DualProviderLogo: (props: { class?: string }) => (
-        <span class={props.class} style={{ display: "block", width: "40px", height: "40px" }} />
-    ),
+    DualProviderLogo: (props: { class?: string }) => <span class={props.class} style={{ width: "40px", height: "40px" }} />,
 }));
 
 const BROWSER = findBrowser();
