@@ -120,6 +120,19 @@ fn param<'a>(params: &'a Value, name: &str) -> Option<&'a str> {
     params.get(name).and_then(Value::as_str)
 }
 
+/// `tasks.list`: the Kanban's unfinished tasks and those finished lately.
+async fn tasks(st: &AppState) -> Result<Value, AccessError> {
+    let store = st.work_store.clone();
+    let tasks = tokio::task::spawn_blocking(move || {
+        let now = agentmux_common::time::now_ms();
+        store.work_board_list(now - TASKS_FINISHED_WINDOW_MS, TASKS_LIMIT, now)
+    })
+    .await
+    .map_err(|e| AccessError::internal(e.to_string()))?
+    .map_err(|e| AccessError::internal(e.to_string()))?;
+    Ok(json!({ "tasks": tasks.iter().map(task_row).collect::<Vec<_>>() }))
+}
+
 async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq) -> Result<Value, AccessError> {
     let (_session, pkg) = access::sessions().authorize(packages, &req.token)?;
     let p = &req.params;
@@ -177,15 +190,7 @@ async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq)
         }
         "tasks.list" => {
             access::require(&pkg, "tasks:read")?;
-            let identity = st.work_store.clone();
-            let tasks = tokio::task::spawn_blocking(move || {
-                let now = agentmux_common::time::now_ms();
-                identity.work_board_list(now - TASKS_FINISHED_WINDOW_MS, TASKS_LIMIT, now)
-            })
-            .await
-            .map_err(|e| AccessError::internal(e.to_string()))?
-            .map_err(store_err)?;
-            Ok(json!({ "tasks": tasks.iter().map(task_row).collect::<Vec<_>>() }))
+            tasks(st).await
         }
         "jobs.list" => {
             access::require(&pkg, jobs_widget::JOBS)?;

@@ -46,6 +46,18 @@ const MAX_IN_FLIGHT = 64;
 /** Commands kept for a pane that hasn't connected yet. */
 const MAX_PENDING_COMMANDS = 20;
 
+/** A widget's toast, under the widget's own name. */
+function toastFrom(name: string, text: string, kind: "info" | "success" | "warning" | "error"): void {
+    pushNotification({
+        icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
+        title: name,
+        message: text,
+        timestamp: new Date().toISOString(),
+        type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
+        expiration: Date.now() + 6000,
+    });
+}
+
 export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPaneInfo): PaneTabManifest {
     return {
         apiVersion: 1,
@@ -171,15 +183,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         setTitle,
         setActions,
         setMenu,
-        toast: (text, kind) =>
-            pushNotification({
-                icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
-                title: pkg.name,
-                message: text,
-                timestamp: new Date().toISOString(),
-                type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
-                expiration: Date.now() + 6000,
-            }),
+        toast: (text, kind) => toastFrom(pkg.name, text, kind),
         openUrl: async (url) => {
             await createBlockSplitHorizontally({ meta: { view: "browser", url } }, ctx.blockId, "after");
         },

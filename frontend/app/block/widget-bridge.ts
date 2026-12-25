@@ -266,6 +266,33 @@ function refusedAtOnce(method: string, p: Record<string, unknown>, pkg: WidgetPa
     return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
 }
 
+/** The methods srv answers, on the pane's session. */
+const SRV_METHODS: ReadonlySet<string> = new Set([
+    "storage.get",
+    "storage.set",
+    "storage.delete",
+    "storage.list",
+    "agents.list",
+    "agents.details",
+    "agents.send",
+    "tasks.list",
+    "jobs.list",
+    "net.fetch",
+]);
+
+/** `waiting.list` and `waiting.open`: answered in this window, which holds the summary. */
+async function answerWaiting(host: BridgeHost, state: BridgeState, method: "waiting.list" | "waiting.open", p: Record<string, unknown>): Promise<BridgeReply> {
+    const feed = await host.waiting?.();
+    if (!feed) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+    const ids = (state.waitingIds ??= new WaitingIds());
+    if (method === "waiting.list") return ok({ waiting: waitingRows(feed.summary(), ids) });
+    if (!str(p.id, 100) || !p.id) return fail(ERR.INVALID_PARAMS, "waiting.open needs { id }, from waiting.list");
+    const click = waitingClick(feed.summary(), ids, p.id);
+    if (!click) return fail(ERR.NOT_FOUND, "that no longer waits");
+    await feed.go(click);
+    return ok();
+}
+
 async function answer(host: BridgeHost, state: BridgeState, method: string, params: unknown): Promise<BridgeReply> {
     const p = isObj(params) ? params : {};
     const { pkg, pane, ctx } = host;
@@ -289,6 +316,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
 
     const refused = refusedAtOnce(method, p, pkg);
     if (refused) return refused;
+    if (SRV_METHODS.has(method)) return ok(await askSrv(host, method, p));
 
     switch (method) {
         case "meta.get":
@@ -412,30 +440,9 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             if (!host.openPane) return fail(ERR.UNAVAILABLE, "this AgentMux can't open panes from widgets");
             return ok({ pane: await host.openPane(openView, meta, split) });
         }
-        case "storage.get":
-        case "storage.set":
-        case "storage.delete":
-        case "storage.list":
-        case "agents.list":
-        case "agents.details":
-        case "agents.send":
-        case "tasks.list":
-        case "jobs.list":
-        case "net.fetch": {
-            return ok(await askSrv(host, method, p));
-        }
         case "waiting.list":
-        case "waiting.open": {
-            const feed = await host.waiting?.();
-            if (!feed) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
-            const ids = (state.waitingIds ??= new WaitingIds());
-            if (method === "waiting.list") return ok({ waiting: waitingRows(feed.summary(), ids) });
-            if (!str(p.id, 100) || !p.id) return fail(ERR.INVALID_PARAMS, "waiting.open needs { id }, from waiting.list");
-            const click = waitingClick(feed.summary(), ids, p.id);
-            if (!click) return fail(ERR.NOT_FOUND, "that no longer waits");
-            await feed.go(click);
-            return ok();
-        }
+        case "waiting.open":
+            return answerWaiting(host, state, method, p);
         case "files.pick": {
             if (!host.pickFiles) return fail(ERR.UNAVAILABLE, "this AgentMux has no file dialog for widgets");
             const accept = Array.isArray(p.accept) ? p.accept.filter((a): a is string => str(a, 100)) : [];
