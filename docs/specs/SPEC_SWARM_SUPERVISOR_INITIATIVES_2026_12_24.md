@@ -29,7 +29,7 @@ The judge sees only the end of the conversation and the tasks held, so **signs**
 
 ## I2. Who sets it
 
-The same three ranks as the Supervisor's mode (the person, the lead, the agent): each may add, change, pause and end initiatives at its own rank or below. A lower rank cannot alter what a higher one set. A higher rank's Pause stands against a lower one's Resume, but pausing or resuming takes nothing over: the words stay the setter's to change until a higher rank changes them or the end date.
+The same three ranks as the Supervisor's mode (the person, the lead, the agent): each may add, change, pause and end initiatives at its own rank or below. A lower rank cannot alter what a higher one set. A higher rank's Pause stands against a lower one's Resume, End or new end date, so it stays where the pauser sees it, but pausing or resuming takes nothing over: the words stay the setter's to change until a higher rank changes them or the end date.
 
 **Decided:** an agent may give itself an initiative, with or without a lead. Initiative reminders are **separate from Steady and Drive**: they restate a recorded aim and nothing else, never continue a task with new instructions and never answer anything, so they widen no permission. A Supervisor the person has set to Off on that agent silences them too. Off stops looks and reminders, not what the agent is meant to know: after a compaction it is still given its initiatives again.
 

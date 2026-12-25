@@ -468,6 +468,13 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     let all = list(store, agent_id);
     let mut initiative = all.iter().find(|i| i.id == id).cloned().ok_or_else(|| "NOT_FOUND: that agent has no initiative with this id".to_string())?;
     may_change(initiative.held, actor.rank)?;
+    // What a higher rank paused stays where it can be seen: a lower one may not resume it, end it or give it an end.
+    let above = initiative.paused_by.filter(|by| initiative.state == InitiativeState::Paused && *by > actor.rank);
+    let lifts = change.state.is_some_and(|state| state != InitiativeState::Paused);
+    let ends = change.until_ms.is_some_and(|until| until != 0 && until != initiative.until_ms);
+    if let Some(by) = above.filter(|_| lifts || ends) {
+        return Err(format!("SET_BY_HIGHER: {} paused this initiative, so only that rank or a higher one can resume or end it", by.word()));
+    }
     if initiative.state == InitiativeState::Ended {
         return Err("INVALID_ARG: it has ended; add a new one".to_string());
     }
@@ -491,9 +498,6 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
     }
     if let Some(state) = change.state {
         let paused = initiative.state == InitiativeState::Paused;
-        if let Some(by) = initiative.paused_by.filter(|by| paused && state == InitiativeState::Active && *by > actor.rank) {
-            return Err(format!("SET_BY_HIGHER: {} paused this initiative, so only that rank or a higher one can resume it", by.word()));
-        }
         initiative.paused_by = (state == InitiativeState::Paused).then(|| initiative.paused_by.filter(|_| paused).map_or(actor.rank, |by| by.max(actor.rank)));
         initiative.state = state;
     }

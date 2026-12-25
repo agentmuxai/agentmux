@@ -227,6 +227,11 @@ fn a_persons_pause_stands_and_leaves_the_words_the_agents_own() {
     change(&s, "x", &id, &person(2), state(InitiativeState::Paused)).unwrap();
     let refused = change(&s, "x", &id, &by(Rank::Own, 3), state(InitiativeState::Active)).unwrap_err();
     assert!(refused.starts_with("SET_BY_HIGHER: the person paused"), "{refused}");
+    // Nor may it end it, or give it an end: what the person paused stays where they see it.
+    let ended = change(&s, "x", &id, &by(Rank::Own, 3), state(InitiativeState::Ended)).unwrap_err();
+    assert!(ended.starts_with("SET_BY_HIGHER: the person paused"), "{ended}");
+    let soon = change(&s, "x", &id, &by(Rank::Own, 3), Change { until_ms: Some(4), ..Change::default() }).unwrap_err();
+    assert!(soon.starts_with("SET_BY_HIGHER"), "{soon}");
     // Its own words stay the agent's, paused or not.
     let aim = |words: &str| Change { aim: Some(words.to_string()), ..Change::default() };
     assert_eq!(change(&s, "x", &id, &by(Rank::Own, 4), aim("Sharper.")).unwrap().state, InitiativeState::Paused);
