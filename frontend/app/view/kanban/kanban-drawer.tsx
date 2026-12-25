@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX, type Setter } from "solid-js";
 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
+import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
@@ -97,7 +98,7 @@ function EventLine(props: { ev: KanbanEvent; now: number }): JSX.Element {
                             {" "}
                             <a
                                 href={props.ev.body}
-                                title={props.ev.body}
+                                {...tip(props.ev.body)}
                                 onClick={(e) => {
                                     e.preventDefault();
                                     void openLink(props.ev.body);
