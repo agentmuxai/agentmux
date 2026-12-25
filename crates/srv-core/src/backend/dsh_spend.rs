@@ -8,8 +8,9 @@
 //! `assistant/message` record with the call's own `usage`: uncached input, output, cache-read and cache-write tokens, and
 //! the model that answered. That log is `<DSH_HOME>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`, one zstd
 //! stream of JSON lines whose first record (`type: "session"`) names the working folder. An agent's day is every call
-//! logged today in its own sessions that ran in its working folder, priced with DeepSeek's published rates. Where no other
-//! agent on the harness runs in that folder, a session nobody is recorded for is its own too ([`Sessions`]).
+//! logged today in its own sessions that ran in its working folder, priced with DeepSeek's published rates. A helper
+//! session, whose header names the session that started it, is that one's. Where no other agent on the harness runs in the
+//! folder, a session nobody is recorded for is the agent's too ([`Sessions`]).
 //!
 //! The figure is read, never added to: reading the same log twice gives the same day, so a restart or a re-read counts
 //! nothing twice. Only the numbers are read; the conversation in a log is neither kept nor shown.
@@ -155,10 +156,53 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    fn counts(&self, log: &Path) -> bool {
-        let id = session_of(log);
-        self.own.contains(&id) || (!self.shared_folder && !self.others.contains(&id))
+    /// Whether the log is the agent's: it goes to whoever is recorded for the first recorded session up its chain of
+    /// parents, and by the folder when the chain ends (or loops) with none.
+    fn counts(&self, dsh_home: &Path, log: &Path) -> bool {
+        // Nothing to tell apart, so no header is read.
+        if !self.shared_folder && self.others.is_empty() {
+            return true;
+        }
+        let (mut id, mut file, mut passed) = (session_of(log), Some(log.to_path_buf()), HashSet::new());
+        while passed.insert(id.clone()) {
+            if self.own.contains(&id) {
+                return true;
+            }
+            if self.others.contains(&id) {
+                return false;
+            }
+            let Some(parent) = file.take().or_else(|| log_of(dsh_home, &id)).and_then(|f| parent_of(&f)) else { break };
+            id = parent;
+        }
+        !self.shared_folder
     }
+}
+
+/// The session that started a log's, as its header (its first line) says: a helper an agent delegates to gets a log of
+/// its own.
+fn parent_of(log: &Path) -> Option<String> {
+    let packed = std::fs::File::open(log).ok()?;
+    let mut header = String::new();
+    std::io::BufReader::new(zstd::Decoder::new(packed).ok()?.take(MAX_LINE as u64)).read_line(&mut header).ok()?;
+    serde_json::from_str::<serde_json::Value>(&header).ok()?.get("parentSession")?.as_str().map(str::to_string)
+}
+
+/// The log of session `id`, under whichever folder holds it: a parent's may be from an earlier day.
+fn log_of(dsh_home: &Path, id: &str) -> Option<PathBuf> {
+    // An id is one directory's name: one that is a path is not followed.
+    if Path::new(id).file_name() != Some(std::ffi::OsStr::new(id)) {
+        return None;
+    }
+    let folders = std::fs::read_dir(dsh_home.join("sessions")).ok()?;
+    folders.flatten().find_map(|folder| {
+        let files = std::fs::read_dir(folder.path().join(id)).ok()?;
+        files.flatten().find(|f| is_log(&f.file_name().to_string_lossy())).map(|f| f.path())
+    })
+}
+
+/// Whether a file in a session's directory is its log.
+fn is_log(name: &str) -> bool {
+    name.starts_with("session.") && name.ends_with(".jsonl.zstd")
 }
 
 /// The session a log is of, which its folder names: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
@@ -176,9 +220,7 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
     for session in folders.flatten().filter_map(|f| std::fs::read_dir(f.path()).ok()).flat_map(|d| d.flatten()) {
         let Ok(files) = std::fs::read_dir(session.path()) else { continue };
         for file in files.flatten() {
-            let name = file.file_name();
-            let name = name.to_string_lossy();
-            if !(name.starts_with("session.") && name.ends_with(".jsonl.zstd")) {
+            if !is_log(&file.file_name().to_string_lossy()) {
                 continue;
             }
             let Ok(meta) = file.metadata() else { continue };
@@ -301,7 +343,7 @@ fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64, sessions
     let mut sum = Spend::default();
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
         let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(&path) {
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(dsh_home, &path) {
             continue;
         }
         add(&mut sum, &spend);
@@ -369,7 +411,7 @@ pub fn found_today_of(dsh_home: &Path, cwd: &str, now_ms: i64, sessions: &Sessio
     let mut left = MAX_READ;
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
         let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(&path) {
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(dsh_home, &path) {
             continue;
         }
         gained(&path, &calls, day, &mut found);

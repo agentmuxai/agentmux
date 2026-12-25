@@ -27,6 +27,11 @@ fn session_row(cwd: &str) -> String {
     json!({ "type": "session", "version": 4, "id": "s", "createdAt": 1, "cwd": cwd, "isSeeded": false, "delegationDepth": 0 }).to_string()
 }
 
+/// The header of a helper session that `parent` started.
+fn helper_row(cwd: &str, parent: &str) -> String {
+    json!({ "type": "session", "version": 4, "id": "h", "createdAt": 1, "cwd": cwd, "isSeeded": false, "delegationDepth": 1, "origin": "subagent", "parentSession": parent }).to_string()
+}
+
 fn write_log(home: &Path, folder: &str, id: &str, rows: &[String]) {
     let dir = home.join("sessions").join(folder).join(id);
     std::fs::create_dir_all(&dir).unwrap();
@@ -252,4 +257,32 @@ fn two_agents_in_one_folder_are_each_charged_for_their_own_sessions() {
     // Alone in the folder: a session nobody is recorded for is its own, another agent's still is not.
     let alone = Sessions { shared_folder: false, ..shared };
     assert_eq!(today_of(home.path(), "/w/shared", now, &alone).tokens.input, 305);
+}
+
+#[test]
+fn a_helper_session_counts_for_whoever_its_chain_of_parents_leads_to() {
+    let home = tempfile::tempdir().unwrap();
+    let now = 1_790_000_000_000;
+    let cwd = "/w/shared";
+    let logs = [
+        ("a-own", session_row(cwd), 1),
+        ("a-help", helper_row(cwd, "a-own"), 2),
+        ("a-deep", helper_row(cwd, "a-help"), 4),
+        ("b-own", session_row(cwd), 8),
+        ("b-help", helper_row(cwd, "b-own"), 16),
+        ("lost-help", helper_row(cwd, "gone"), 32),
+        ("loop-a", helper_row(cwd, "loop-b"), 64),
+        ("loop-b", helper_row(cwd, "loop-a"), 128),
+    ];
+    for (id, header, input) in logs {
+        write_log(home.path(), "--a--", id, &[header, call_row(now, "deepseek-v4-flash", input, 0, 0)]);
+    }
+    let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<std::collections::HashSet<_>>();
+    let of = |own: &str, other: &str, shared_folder| {
+        today_of(home.path(), cwd, now, &Sessions { own: ids(&[own]), others: ids(&[other]), shared_folder }).tokens.input
+    };
+    assert_eq!(of("a-own", "b-own", true), 1 + 2 + 4, "its own and the helpers under it, two deep too");
+    assert_eq!(of("b-own", "a-own", true), 8 + 16, "and none of them are the other's");
+    // Alone in the folder: what no recorded session started is its own, another agent's helpers still are not.
+    assert_eq!(of("a-own", "b-own", false), 1 + 2 + 4 + 32 + 64 + 128);
 }
