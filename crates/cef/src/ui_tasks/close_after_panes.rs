@@ -7,6 +7,9 @@
 //! (`AppState::pending_overlay_destroy`): a view taken away earlier trips Chromium's
 //! `weak_ptr.h` check, which aborts the host and with it every window. Closing the window takes
 //! the view away too, so it waits as well, hidden meanwhile.
+//!
+//! A floating window goes with its panes, and the pane's own close can arrive just after the
+//! window's. So a pane still open in a floating window is closed here first, and waited for too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use cef::*;
 
 use super::{get_window_on_ui, CloseWindowTask};
+use crate::browser_pane::label::pane_block_id;
 use crate::state::AppState;
 
 const LOOK_EVERY_MS: i64 = 50;
@@ -28,10 +32,33 @@ pub(super) fn close_when_panes_are_gone(state: &Arc<AppState>, label: &str) {
     post_task(ThreadId::UI, Some(&mut task));
 }
 
-/// Whether the close of `window` waits another turn, `looks` turns in. `pending` is the closed
-/// panes not yet gone, each with the window it was in.
-fn waits<T>(pending: &HashMap<String, (String, T)>, window: &str, looks: u32) -> bool {
-    looks < MAX_LOOKS && pending.values().any(|(of, _)| of == window)
+/// Whether one of `panes` (pane to its window and overlay) is in `window`.
+fn holds<T>(panes: &HashMap<String, (String, T)>, window: &str) -> bool {
+    panes.values().any(|(of, _)| of == window)
+}
+
+/// Whether the close of `window` waits another turn, `looks` turns in: it holds a pane closed and
+/// not yet gone (`closing`), or it is a floating window with a pane still open in it (`open`).
+fn waits(closing: bool, open: bool, window: &str, looks: u32) -> bool {
+    looks < MAX_LOOKS && (closing || (open && window.starts_with("floating-")))
+}
+
+/// Close the panes still open in floating window `window`, the way any pane is closed.
+fn close_open_panes(state: &Arc<AppState>, window: &str) {
+    if !window.starts_with("floating-") {
+        return;
+    }
+    let open: Vec<String> = {
+        let overlays = state.browser_pane_overlays.lock();
+        overlays.iter().filter(|(_, (of, _))| of == window).map(|(pane, _)| pane.clone()).collect()
+    };
+    for pane in open {
+        let Some(block_id) = pane_block_id(&pane) else { continue };
+        // Not the pane already made again elsewhere under the same block (a dock or tear-off).
+        if state.live_browser_pane_label(block_id).as_deref() == Some(pane.as_str()) {
+            state.browser_panes.close(block_id, state);
+        }
+    }
 }
 
 wrap_task! {
@@ -43,9 +70,13 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            // The lock is dropped here: hiding or closing a window can run callbacks that take it.
-            let wait = waits(&self.state.pending_overlay_destroy.lock(), &self.label, self.looks);
-            if !wait {
+            if self.looks == 0 {
+                close_open_panes(&self.state, &self.label);
+            }
+            // Each lock is dropped here: hiding or closing a window can run callbacks that take it.
+            let closing = holds(&self.state.pending_overlay_destroy.lock(), &self.label);
+            let open = holds(&self.state.browser_pane_overlays.lock(), &self.label);
+            if !waits(closing, open, &self.label, self.looks) {
                 if self.looks >= MAX_LOOKS {
                     tracing::warn!(label = %self.label, "[close-window] a closed pane is still not gone: closing the window anyway");
                 }
@@ -67,26 +98,35 @@ wrap_task! {
 
 #[cfg(test)]
 mod tests {
-    use super::{waits, MAX_LOOKS};
+    use super::{holds, waits, MAX_LOOKS};
     use std::collections::HashMap;
 
-    fn pending(panes: &[(&str, &str)]) -> HashMap<String, (String, ())> {
-        panes.iter().map(|(pane, window)| (pane.to_string(), (window.to_string(), ()))).collect()
+    fn panes(of: &[(&str, &str)]) -> HashMap<String, (String, ())> {
+        of.iter().map(|(pane, window)| (pane.to_string(), (window.to_string(), ()))).collect()
     }
 
     #[test]
-    fn a_window_waits_for_a_pane_closed_in_it_and_no_other() {
-        let panes = pending(&[("browser-pane-a-1", "floating-1")]);
-        assert!(waits(&panes, "floating-1", 0));
-        assert!(!waits(&panes, "floating-2", 0));
-        assert!(!waits(&panes, "main", 0));
-        assert!(!waits(&pending(&[]), "floating-1", 0));
+    fn a_window_holds_its_own_panes_and_no_others() {
+        let closing = panes(&[("browser-pane-a-1", "floating-1")]);
+        assert!(holds(&closing, "floating-1"));
+        assert!(!holds(&closing, "floating-2"));
+        assert!(!holds(&closing, "main"));
+        assert!(!holds(&panes(&[]), "floating-1"));
+    }
+
+    #[test]
+    fn a_window_waits_for_a_closed_pane_and_a_floating_one_for_an_open_pane_too() {
+        assert!(waits(true, false, "main", 0));
+        assert!(waits(true, false, "floating-1", 0));
+        assert!(waits(false, true, "floating-1", 0));
+        // Another window's open panes are not this close's to end.
+        assert!(!waits(false, true, "main", 0));
+        assert!(!waits(false, false, "floating-1", 0));
     }
 
     #[test]
     fn a_pane_that_never_finishes_closing_does_not_keep_its_window() {
-        let panes = pending(&[("browser-pane-a-1", "floating-1")]);
-        assert!(waits(&panes, "floating-1", MAX_LOOKS - 1));
-        assert!(!waits(&panes, "floating-1", MAX_LOOKS));
+        assert!(waits(true, false, "floating-1", MAX_LOOKS - 1));
+        assert!(!waits(true, false, "floating-1", MAX_LOOKS));
     }
 }
