@@ -10,6 +10,7 @@ use serde::Serialize;
 
 pub const EVENT_SENSITIVE_PENDING: &str = "sensitive:pending";
 pub const EVENT_SENSITIVE_CLEARED: &str = "sensitive:cleared";
+pub const EVENT_SENSITIVE_UNKNOWN: &str = "sensitive:unknown";
 pub const EVENT_AGENT_NOTICE: &str = "agent:notice";
 pub const EVENT_AGENT_GRANTS: &str = "agent:grants";
 pub const EVENT_PANE_CONFIRM: &str = "pane:confirm";
@@ -51,6 +52,17 @@ pub struct SensitiveView {
 pub struct SensitiveClearedEvent {
     pub request_id: String,
     pub outcome: String,
+}
+
+/// `sensitive:unknown`: a request that was under way, and AgentMux can't say whether it happened. Kept in front of the
+/// person until they answer that they saw it, or it is known after all; then it is sent again with `open` false.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SensitiveUnknownEvent {
+    pub request_id: String,
+    /// What to say, in AgentMux's own words.
+    pub text: String,
+    pub open: bool,
 }
 
 /// A notice as the pane draws it: a one-line `line`, a `pending` card with a countdown, or the end

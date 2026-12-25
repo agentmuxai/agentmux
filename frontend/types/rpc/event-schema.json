@@ -1087,6 +1087,15 @@
     }
   },
   {
+    "event": "sensitive:unknown",
+    "payloadTs": {
+      "imports": [
+        "SensitiveUnknownEvent"
+      ],
+      "name": "SensitiveUnknownEvent"
+    }
+  },
+  {
     "event": "serviceasks",
     "payloadTs": {
       "imports": [
