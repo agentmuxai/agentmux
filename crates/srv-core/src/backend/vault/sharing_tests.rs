@@ -2066,6 +2066,21 @@ fn stopping_the_network_on_a_vault_that_is_also_in_the_cloud_keeps_its_collectio
     assert_eq!(stop(&b, &arrival.vault_id, NOW + 3), Err(ShareError::NotShared));
 }
 
+#[test]
+fn a_stop_on_a_vault_that_is_also_in_the_cloud_counts_every_entry_as_staying_and_asks_nobody() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    served::set_cloud(&b.store.conn().lock().unwrap(), &collection, true).unwrap();
+
+    let said = sharing_stop::preview(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 2, true).unwrap();
+    assert_eq!(said, (1, 1), "nothing of it is deleted");
+    assert_eq!(sharing_stop::maker_to_ask(&b.store, &identity(&b), &on_b, NOW + 2), None, "nothing depends on its answer");
+}
+
 /// How many entries the membership chain of `collection` holds on `m`.
 fn chain_len(m: &Machine, collection: &str) -> usize {
     crate::backend::user_sync::chain_store::load_all(&m.store.conn().lock().unwrap()).unwrap()[collection].entries.len()
