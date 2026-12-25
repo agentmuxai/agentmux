@@ -72,9 +72,15 @@ pub(crate) struct Seen {
 }
 
 /// When the newest of a pane's background work started. One with no known start holds nothing: the ceiling could
-/// never end it.
-pub(crate) fn newest_start(items: &[background_set::Item]) -> Option<i64> {
-    items.iter().filter(|i| i.started_at_ms > 0).map(|i| i.started_at_ms as i64).max()
+/// never end it. A process tree counts only in an agent's pane (`agents_pane`): a terminal's root is a shell, so a
+/// program a person left open there (an editor, a pager) is a tree too, and is not an agent's background job. A
+/// declared background shell is an agent's wherever it is.
+pub(crate) fn newest_start(items: &[background_set::Item], agents_pane: bool) -> Option<i64> {
+    items
+        .iter()
+        .filter(|i| i.started_at_ms > 0 && (agents_pane || i.kind == background_set::Kind::Shell))
+        .map(|i| i.started_at_ms as i64)
+        .max()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,10 +140,12 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
 }
 
 fn running_panes(now_ms: i64) -> Vec<Seen> {
+    let registry = crate::backend::process_tracker::registry::global();
     get_all_controllers()
         .iter()
         .filter_map(|(block_id, ctrl)| {
-            let background_started_ms = newest_start(&background_set::for_block(block_id, now_ms as u64));
+            let agents_pane = registry.as_ref().is_some_and(|r| r.is_agent_block(block_id));
+            let background_started_ms = newest_start(&background_set::for_block(block_id, now_ms as u64), agents_pane);
             let status = ctrl.get_runtime_status();
             if status.shellprocstatus != STATUS_RUNNING {
                 // Nothing of the pane's own runs, but what its agent left in the background may.

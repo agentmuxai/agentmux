@@ -94,9 +94,23 @@ fn background_work_keeps_a_quiet_pane_busy_until_the_four_hour_ceiling() {
 #[test]
 fn the_newest_background_item_sets_the_ceiling_and_one_with_no_known_start_holds_nothing() {
     let item = |started_at_ms: u64| background_set::Item { kind: background_set::Kind::Process, label: "job".into(), started_at_ms };
-    assert_eq!(newest_start(&[item(5), item(9), item(0)]), Some(9));
-    assert_eq!(newest_start(&[item(0)]), None);
-    assert_eq!(newest_start(&[]), None);
+    assert_eq!(newest_start(&[item(5), item(9), item(0)], true), Some(9));
+    assert_eq!(newest_start(&[item(0)], true), None);
+    assert_eq!(newest_start(&[], true), None);
+}
+
+#[test]
+fn a_program_left_open_in_a_terminal_does_not_keep_the_workspace_up() {
+    let open = [background_set::Item { kind: background_set::Kind::Process, label: "vim notes".into(), started_at_ms: (NOW - 30 * MIN) as u64 }];
+    let pane = |agents_pane| Seen { background_started_ms: newest_start(&open, agents_pane), ..seen(false, Some(11)) };
+    assert!(!summarize(&[pane(false)], NOW).busy, "a terminal pane with no output for 11 minutes");
+    assert!(summarize(&[pane(true)], NOW).busy, "the same tree left by an agent is its background job");
+}
+
+#[test]
+fn a_declared_background_shell_counts_without_an_agents_tracker() {
+    let shell = [background_set::Item { kind: background_set::Kind::Shell, label: "task dev".into(), started_at_ms: 7 }];
+    assert_eq!(newest_start(&shell, false), Some(7));
 }
 
 #[test]

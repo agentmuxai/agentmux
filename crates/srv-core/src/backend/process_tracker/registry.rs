@@ -42,10 +42,10 @@ pub fn global() -> Option<Arc<AgentProcessRegistry>> {
 const OOM_SCORE_RAISE: i32 = 500;
 
 /// Has the kernel end `pid`, and whatever it forks from here on, before srv when memory runs out. Best effort: a
-/// process that has already gone has nothing to raise.
+/// process that has already gone has nothing to raise. Never srv's own process.
 fn kill_before_srv(pid: u32) {
     #[cfg(target_os = "linux")]
-    {
+    if pid != std::process::id() {
         let own = std::fs::read_to_string("/proc/self/oom_score_adj").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
         let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), (own + OOM_SCORE_RAISE).min(1000).to_string());
     }
@@ -528,14 +528,19 @@ impl AgentProcessRegistry {
     /// Add `pid` to `block_id`'s tracker if it has one, without marking it a
     /// root. `Ok(false)` when the block has no tracker.
     pub fn adopt(&self, block_id: &str, pid: u32) -> Result<bool, String> {
-        kill_before_srv(pid);
         let tracker = match self.inner.lock().get(block_id) {
             Some(e) => e.tracker.clone(),
             None => return Ok(false),
         };
+        kill_before_srv(pid);
         self.note_started(block_id, pid);
         tracker.assign_process(pid)?;
         Ok(true)
+    }
+
+    /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
+    pub fn is_agent_block(&self, block_id: &str) -> bool {
+        self.inner.lock().get(block_id).is_some_and(|e| e.agent)
     }
 
     /// Drop a block's tracker — call when the pane closes. The tracker's
@@ -1096,10 +1101,24 @@ mod tests {
         let score = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap().trim().parse::<i32>().unwrap();
         let registry = AgentProcessRegistry::new(None);
         let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let own = score("self");
+        assert_eq!(registry.adopt("no-such-block", child.id()), Ok(false));
+        assert_eq!(score(&child.id().to_string()), own, "a process of no tracked pane is left as it was");
         let _ = registry.assign_kind("test-block-oom", child.id(), true);
-        assert!(score(&child.id().to_string()) > score("self"));
+        // The kernel's highest score is 1000, which srv itself can already be at.
+        assert_eq!(score(&child.id().to_string()), (own + OOM_SCORE_RAISE).min(1000));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn only_a_pane_an_agent_was_started_in_is_an_agents_block() {
+        let registry = AgentProcessRegistry::new(None);
+        registry.ensure_tracker_kind("test-block-terminal", false);
+        registry.ensure_tracker_kind("test-block-agent", true);
+        assert!(!registry.is_agent_block("test-block-terminal"));
+        assert!(registry.is_agent_block("test-block-agent"));
+        assert!(!registry.is_agent_block("no-such-block"));
     }
 
     #[test]
