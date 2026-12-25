@@ -2,4 +2,4 @@
 type: patch
 ---
 
-LAN: don't announce addresses on down or container-bridge interfaces, and pair over another of the other computer's addresses when the listed one does not answer
+LAN: don't announce addresses on container and virtual bridges, and pair over another of the other computer's addresses when the listed one does not answer

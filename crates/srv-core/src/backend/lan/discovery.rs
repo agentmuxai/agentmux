@@ -1295,7 +1295,7 @@ impl LanDiscovery {
         let local = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
-            .filter(|i| !reach::left_out(&i.name))
+            .filter(|i| reach::expected_to_announce(&i.name))
             .map(|i| (i.name.clone(), i.ip()));
         let expected = mdns_health::expected_by_interface(local);
         let announced = self.announced_v4.lock().clone();

@@ -6,8 +6,8 @@
 //!
 //! A peer announces on each of its interfaces with that interface's own address, and some of those
 //! can't be reached from anywhere else: a container bridge, a virtual network, an interface that is
-//! down. So this machine leaves its own such interfaces out, and a call to a peer is not tied to the
-//! one address the peer happens to be listed at.
+//! down. So this machine leaves its bridges out, and a call to a peer is not tied to the one address
+//! the peer happens to be listed at.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
@@ -23,11 +23,23 @@ static ANNOUNCED: LazyLock<Mutex<HashMap<String, BTreeSet<IpAddr>>>> = LazyLock:
 /// How many addresses are kept for one peer.
 const KEPT_PER_PEER: usize = 8;
 
-/// Whether another machine can't reach this one on the interface `name`: a container or virtual
-/// bridge, or one that is down. A bridge the person made themselves (`br0`) is not one of these.
-pub(super) fn not_for_peers(name: &str, down: bool) -> bool {
+/// Whether `name` is a container or virtual bridge: no other machine reaches this one on it. A bridge the person
+/// made themselves (`br0`) is not one of these.
+fn virtual_bridge(name: &str) -> bool {
     let docker_network = name.strip_prefix("br-").is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    down || docker_network || ["docker", "veth", "virbr"].iter().any(|p| name.starts_with(p))
+    docker_network || ["docker", "veth", "virbr"].iter().any(|p| name.starts_with(p))
+}
+
+/// Which of `names` are switched off for announcing when the daemon starts. Switched off is by name and for as long as
+/// the daemon runs (it applies the choice again at every interface check, and nothing turns it back on), so only what
+/// never becomes reachable: an interface that is merely down now, like a cable not yet in, is left on.
+fn switched_off(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    names.into_iter().filter(|n| virtual_bridge(n)).collect()
+}
+
+/// Whether an announcement on `name` can be expected now.
+fn expected(name: &str, down: bool) -> bool {
+    !down && !virtual_bridge(name)
 }
 
 /// Whether the system says `name` is down. Read on Linux only, where an interface keeps its addresses while down.
@@ -35,16 +47,17 @@ fn is_down(name: &str) -> bool {
     cfg!(target_os = "linux") && std::fs::read_to_string(format!("/sys/class/net/{name}/operstate")).is_ok_and(|s| s.trim() == "down")
 }
 
-/// Whether this machine's interface `name` is left out of what is announced.
-pub(super) fn left_out(name: &str) -> bool {
-    not_for_peers(name, is_down(name))
+/// Whether the health check expects an announcement on this machine's interface `name`. Asked at every check, so an
+/// interface that comes up is expected from then on.
+pub(super) fn expected_to_announce(name: &str) -> bool {
+    expected(name, is_down(name))
 }
 
-/// The mDNS daemon, announcing nothing where no other machine can reach us. Set before anything is registered.
+/// The mDNS daemon, announcing nothing on a container or virtual bridge. Set before anything is registered.
 pub(super) fn daemon() -> Result<ServiceDaemon, String> {
     let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon failed: {e}"))?;
     let names: BTreeSet<String> = if_addrs::get_if_addrs().unwrap_or_default().into_iter().map(|i| i.name).collect();
-    for name in names.into_iter().filter(|n| left_out(n)) {
+    for name in switched_off(names) {
         if let Err(e) = daemon.disable_interface(IfKind::Name(name.clone())) {
             tracing::warn!(interface = %name, "mDNS: could not leave the interface out: {e}");
         }
@@ -116,14 +129,25 @@ mod tests {
     }
 
     #[test]
-    fn container_virtual_and_down_interfaces_are_not_announced() {
+    fn container_and_virtual_bridges_are_not_announced_on() {
         for name in ["docker0", "br-0f3a9c2b1d4e", "veth1a2b3c", "virbr0"] {
-            assert!(not_for_peers(name, false), "{name}");
+            assert!(virtual_bridge(name), "{name}");
+            assert!(!expected(name, false), "{name}");
         }
-        assert!(not_for_peers("eth0", true), "down");
         for name in ["eth0", "en0", "wlan0", "br0", "br-lan", "Ethernet", "tailscale0"] {
-            assert!(!not_for_peers(name, false), "{name}");
+            assert!(!virtual_bridge(name), "{name}");
+            assert!(expected(name, false), "{name}");
         }
+    }
+
+    /// Switched off is switched off until the next start, so an interface that is only down when AgentMux starts is
+    /// not: it is just not expected to announce while it is down.
+    #[test]
+    fn an_interface_that_is_down_is_not_switched_off() {
+        let names = ["eth0", "docker0", "wlan0"].map(String::from);
+        assert_eq!(switched_off(names), ["docker0"]);
+        assert!(!expected("eth0", true), "not expected while down");
+        assert!(expected("eth0", false), "expected again once up");
     }
 
     #[test]
