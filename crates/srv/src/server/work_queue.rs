@@ -181,12 +181,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
     let item = new_work_item(&req, target_agent_uid, caller, now);
-    // The factory rules' line for the filer, when it files for someone its lead should hear of first.
-    let reminder = remote.is_none().then(|| {
-        let filer = if item.created_by_uid.is_empty() { &item.created_by } else { &item.created_by_uid };
-        crate::backend::factory_reminders::on_filing(&state.mstore, filer, &target.0)
-    });
-    let reminder = reminder.flatten().map(|line| json!({ "reminder": line }));
+    let reminder = filing_reminder(&state, &remote, &item, &target.0);
     let filer = super::turn_gate_tasks::TaskFiler::of_caller(&state, caller); // a task a marked agent files carries its mark to whoever it reaches
 
     let after = match super::work_tasks::resolve_after(&state, &req.after) {
@@ -246,6 +241,16 @@ fn unfileable(req: &EnqueueRequest) -> Option<(StatusCode, Json<Value>)> {
         return Some(err(StatusCode::BAD_REQUEST, "specify target_agent or target_group, not both"));
     }
     None
+}
+
+/// The factory rules' line for a filer on this computer, when it files for someone its lead should hear
+/// of first.
+fn filing_reminder(state: &AppState, remote: &Option<String>, item: &WorkItem, target: &str) -> Option<Value> {
+    if remote.is_some() {
+        return None;
+    }
+    let filer = if item.created_by_uid.is_empty() { &item.created_by } else { &item.created_by_uid };
+    crate::backend::factory_reminders::on_filing(&state.mstore, filer, target).map(|line| json!({ "reminder": line }))
 }
 
 /// Whose name the history of a filing carries.
