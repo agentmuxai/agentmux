@@ -42,7 +42,7 @@ impl Home {
         if let Some(shared) = crate::registry::resolve_state_root() {
             home.shared = shared;
         }
-        if let Some(user) = dirs::home_dir() {
+        if let Some(user) = agentmux_common::home::dir() {
             home.bashwrap_dir = user.join(".agentmux").join("state").join("bashwrap-cwd");
         }
         Ok(home)
