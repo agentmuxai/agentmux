@@ -16,9 +16,10 @@ import http from "node:http";
  * Start the server. `toolInputs` is the Bash call to script, or a list of
  * them, made one per request in order (ids `toolu_contract_1`, `_2`, ...).
  * Resolves to `{ url, requests, close }`; `requests` records each request's
- * path and kind, for a failure message.
+ * path, kind and body. A list given here may be added to later.
+ * `inputTokens()` sets the usage a reply reports (default 1).
  */
-export function startFakeAnthropic(toolInputs) {
+export function startFakeAnthropic(toolInputs, { inputTokens = () => 1 } = {}) {
   const calls = Array.isArray(toolInputs) ? toolInputs : [toolInputs];
   const requests = [];
   let callsSent = 0;
@@ -51,7 +52,7 @@ export function startFakeAnthropic(toolInputs) {
           ? [{ type: "tool_use", id: `toolu_contract_${callsSent + 1}`, name: "Bash", input: calls[callsSent] }]
           : [{ type: "text", text: "OK" }];
       if (content[0].type === "tool_use") callsSent++;
-      requests.push({ path, kind: content[0].type, stream: parsed.stream === true });
+      requests.push({ path, kind: content[0].type, stream: parsed.stream === true, body: parsed });
       const message = {
         id: `msg_contract_${requests.length}`,
         type: "message",
@@ -60,7 +61,7 @@ export function startFakeAnthropic(toolInputs) {
         content,
         stop_reason: content[0].type === "tool_use" ? "tool_use" : "end_turn",
         stop_sequence: null,
-        usage: { input_tokens: 1, output_tokens: 1 },
+        usage: { input_tokens: inputTokens(), output_tokens: 1 },
       };
       if (parsed.stream === true) streamMessage(res, message);
       else {

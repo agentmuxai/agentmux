@@ -94,3 +94,9 @@ jobs:
 
             - name: Run the MCP servers contract
               run: node scripts/cli-contract/mcp-servers-contract.mjs --claude "$RUNNER_TEMP/claude/node_modules/.bin/claude"
+
+            # What a version passes before the Toolchain may offer it. On the weekly run this is the newest release, so a
+            # change that would break it shows up before anyone is offered it. Resume across versions needs two versions
+            # and reports "not run" here.
+            - name: Run the version contract
+              run: node scripts/cli-contract/claude-version-contract.mjs --claude "$RUNNER_TEMP/claude/node_modules/.bin/claude"
