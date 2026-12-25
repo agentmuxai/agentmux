@@ -230,6 +230,12 @@ function signInTried(f: AgentFailure, view: FailureViewState): boolean {
     return (view.turnAttempted ?? true) && !(f.code === "auth" && f.title === NOT_SIGNED_IN_TITLE);
 }
 
+/** Whether a row of this class has a button that sends a refused message again (`failureToRow`'s actions). A message
+ *  kept behind a row without one could never be sent, so the pane gives it back to the composer instead. */
+export function rowCanSendKept(code: AgentFailure["code"]): boolean {
+    return code !== "spawn_failure" && code !== "context_exceeded" && code !== "agent_deleted";
+}
+
 /** Project a failure + view state + handlers into a PaneRow descriptor. */
 export function failureToRow(f: AgentFailure, view: FailureViewState, on: FailureActions): FailureRow {
     if (view.verdict === "lapsed") return lapsedRow(f, view, on);

@@ -531,8 +531,11 @@ declare global {
 
     /** A window opened at a user's click, to be pointed at a URL later (`AppApi.reserveExternalWindow`). */
     type ExternalWindow = {
-        /** Shows `url` (http or https) in the window, cut off from this page first. */
-        navigate(url: string): void;
+        /**
+         * Shows `url` (http or https) in the window, cut off from this page first. A promise when the host can't tell
+         * yet whether the window opened: it rejects if it did not.
+         */
+        navigate(url: string): void | Promise<void>;
         /** Closes it, when the URL never came. */
         close(): void;
     };
@@ -730,6 +733,12 @@ declare global {
          *  the user cancelled. See
          *  docs/specs/SPEC_ABF_IMPORT_UI_PHASE3_2026_08_02.md §4 Step 1. */
         showOpenBundleDialog(): Promise<string | null>;
+        /** Native "save file" dialog for a file the page holds, with
+         *  `defaultName` suggested. AgentMux's own windows have no download
+         *  handler, so saving asks here and srv writes the file. Resolves to
+         *  the chosen absolute path, or null if cancelled. Writes nothing
+         *  itself. */
+        showSaveFileDialog(defaultName: string): Promise<string | null>;
         /** Native "save file" dialog for an exported workspace
          *  (`*.agentmux-workspace.json`), opening in
          *  `~/.agentmux/shared/workspaces/` with `<defaultName>` suggested.
@@ -848,6 +857,8 @@ declare global {
         closeWindowByLabel: (label: string) => Promise<void>;
         /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
         hideFloater: (label: string) => Promise<void>;
+        /** Show a floating window hidden by `hideFloater` again: the close it was hidden for did not happen. */
+        showFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -1320,6 +1331,8 @@ declare global {
         paneBackend?: "views" | "hwnd";
         /** Windows and Linux: a Views pane under a menu is cut around it and stays live, where it used to hide whole. */
         paneClip?: boolean;
+        /** AgentMux stays up after its last window closes: the host's answer, not the setting's. */
+        keepsRunning?: boolean;
         arch?: string;
     }
 

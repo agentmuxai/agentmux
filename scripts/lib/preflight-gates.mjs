@@ -10,6 +10,7 @@
 export const GATES = [
     { id: "doc-status", name: "doc status vocabulary", cmd: ["bash", "scripts/check-doc-status.sh"] },
     { id: "name-resolver-callers", name: "name-resolver callers", cmd: ["bash", "scripts/check-name-resolver-callers.sh"] },
+    { id: "spawn-inventory", name: "every start of a program is on the list", cmd: ["node", "scripts/check-spawn-inventory.mjs"] },
     { id: "time-helpers", name: "no hand-rolled epoch time", cmd: ["node", "scripts/check-time-helpers.mjs"] },
     { id: "untyped-rpc-handlers", name: "no untyped RPC handlers", cmd: ["node", "scripts/check-untyped-rpc-handlers.mjs"] },
     { id: "comment-hygiene", name: "no review history in comments", cmd: ["node", "scripts/check-comment-hygiene.mjs"] },
@@ -105,6 +106,7 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/verify-srv-identity-darwin.test.sh",
         "scripts/verify-app-identity-darwin.test.sh",
         "scripts/macos-signing-scripts.test.sh",
+        "scripts/macos-min-system.test.sh",
         "scripts/agentmux-install-update.test.sh",
         "scripts/check-hash-from-stdin.test.sh",
         "scripts/check-anonymous-pull.test.sh",

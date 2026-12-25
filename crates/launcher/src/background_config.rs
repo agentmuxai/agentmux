@@ -87,13 +87,11 @@ pub fn resolve(env_background: bool, env_tray: bool, background_flag: bool, sett
 }
 
 /// Read both settings from a settings.json file. Each key keeps its default
-/// unless it holds a bool; a missing or unreadable file yields the defaults.
+/// unless it holds a bool; a missing file yields the defaults. A file that no longer parses is read from the last good
+/// copy beside it, as srv does, and yields the defaults only without one.
 pub fn read_settings(settings_path: &Path) -> Settings {
     let mut s = Settings::default();
-    let Ok(text) = std::fs::read_to_string(settings_path) else {
-        return s;
-    };
-    let Some(json) = agentmux_common::settings_jsonc::parse_jsonc(&text) else {
+    let Some(json) = agentmux_common::settings_jsonc::read_file_or_last_good(settings_path) else {
         return s;
     };
     if let Some(v) = json.get(BACKGROUND_KEY).and_then(|v| v.as_bool()) {
@@ -187,6 +185,22 @@ mod tests {
         assert_eq!(read("bad", "not json {"), DEFAULTS);
         // A string "true" is not a bool — must not enable a resident process.
         assert_eq!(read("str", r#"{"app:runinbackground": "true", "app:showtray": "false"}"#), DEFAULTS);
+    }
+
+    #[test]
+    fn a_broken_file_is_read_from_the_last_good_copy_beside_it() {
+        let p = write_tmp("lastgood", "not json {");
+        let mut copy = p.file_name().unwrap().to_os_string();
+        copy.push(".lastgood");
+        let copy = p.with_file_name(copy);
+        std::fs::write(&copy, r#"{"app:runinbackground": true}"#).unwrap();
+        let broken = read_settings(&p);
+        // A file that is gone is the person's choice: the copy is only for one that doesn't parse.
+        std::fs::remove_file(&p).unwrap();
+        let gone = read_settings(&p);
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(broken, Settings { run_in_background: true, show_tray: true });
+        assert_eq!(gone, DEFAULTS);
     }
 
     #[test]

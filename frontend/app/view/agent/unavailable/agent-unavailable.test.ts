@@ -558,3 +558,24 @@ describe("layoutZoom", () => {
         expect(layoutZoom([undefined, Number.NaN, 0, -1], 1.25)).toBe(1.25);
     });
 });
+
+describe("a spend cap on a harness whose requests nothing can refuse", () => {
+    const stopped = (routeId: string) =>
+        resolveUnavailable(facts({ spend: { at: NOW, scope: "agent", spent: 3.6, cap: 2, routeId } }))!;
+
+    it("says what does happen on the DeepSeek Harness, and offers no reset the server would turn down", () => {
+        const d = stopped("dsh");
+        expect(d.sentence).toContain("$3.60 of its $2");
+        expect(d.sentence).toContain("can't refuse the DeepSeek Harness's requests");
+        expect(d.sentence).toContain("still runs and spends");
+        expect(d.sentence).not.toContain("are refused");
+        expect(d.primary).toBe("raise_cap");
+        expect(d.secondaries).not.toContain("reset_spend");
+    });
+
+    it("leaves a route through the gateway as it is: its requests are refused, and the day can be reset", () => {
+        const d = stopped("openrouter");
+        expect(d.sentence).toContain("its requests are refused");
+        expect(d.secondaries).toContain("reset_spend");
+    });
+});

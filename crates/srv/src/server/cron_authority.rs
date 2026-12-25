@@ -131,6 +131,7 @@ pub(crate) fn pause_jobs_of(state: &AppState, uid: &str, slug: &str, reason: &st
         match store.cron_pause_with_reason(&job.id, reason) {
             Ok(true) => {
                 crate::server::drone_triggers::set_trigger_enabled(state, &job.id, false, reason);
+                crate::server::cron::end_waiting_on_pause(state, job);
                 if job.enabled {
                     state.cron_scheduler.cancel_job(&job.id);
                     paused.push(job.name.clone());

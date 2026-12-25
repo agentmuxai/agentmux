@@ -41,6 +41,8 @@ Cost guards already shipped (`server/agent_lifecycle.rs`): idle stop of an agent
 - Container agents: parking skips teardown, so the container keeps running like a native agent.
 - The closed-windows list shows how many agents kept running.
 
+**AgentMux stays running after its windows** ("Keep running after all windows are closed"). The last main window's close is then a close like any other for its agents: they are parked, and a turn under way goes on. The window is not listed as closed: it is the session's, the record names the parked blocks (`parked`), and the next window opened puts them back. A floating pane's window doesn't count as an open window for that. The host says which case it is (`CloseWindow`'s second argument: background service on and no quit under way); a caller that says nothing gets the stopping close. The close question says which of the two happens.
+
 **4.2 Window close confirm.** With always-available on nothing stops, so `window:confirmcloseworking` no longer asks. Closing shows the same one-line note as a pane close ("N agents keep running without a window. Open them from My agents"). With `agents:always_available` off the old confirm stays and its text stays true.
 
 **4.3 `/shutdown`.** New primary name for what `/quit` does; `/quit` and `/exit` stay as aliases so nothing breaks. Description: "Shut this agent down (stops it; the conversation is kept)". Same saga (`self_quit`), plus: desired state is set `stopped` before teardown.

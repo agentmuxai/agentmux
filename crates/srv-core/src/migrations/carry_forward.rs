@@ -1140,7 +1140,7 @@ mod tests {
         }
         let layout = Layout { versions_root: root.path().join("channels/stable/versions"), running: "0.59.29".into(), channel: "stable".into(), portable_parents: Vec::new() };
         let policy = Policy { idle: std::time::Duration::ZERO, ..Policy::default() };
-        let looked = || plan(&layout, &policy, std::time::SystemTime::now(), &InUse { procs: Some(Vec::new()) });
+        let looked = || plan(&layout, &policy, std::time::SystemTime::now(), &InUse { procs: Some(Vec::new()), agent_folders: Some(Vec::new()) });
         let found = looked();
         assert!(found.kept.iter().any(|(dir, why)| dir.ends_with("0.59.26") && *why == Keep::NotCarried), "{:?}", found.kept);
         assert!(found.removable.iter().any(|c| c.dir.ends_with("0.59.27")), "a version that holds no only copy goes");

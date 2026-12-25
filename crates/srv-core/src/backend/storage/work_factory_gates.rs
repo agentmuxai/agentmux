@@ -235,6 +235,14 @@ fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
 
 const MARK_COLS: &str = "board, gate, work_id, state, by_agent, at, note, evidence, head_key, quote_person, quote_text, quote_at";
 
+/// The marks of one task's "done means" points (`work_done.rs`).
+pub(crate) fn done_marks(conn: &rusqlite::Connection, work_id: &str) -> Result<Vec<GateMark>, StoreError> {
+    let sql = format!("SELECT {MARK_COLS} FROM db_factory_gate_marks WHERE work_id = ?1 AND gate LIKE 'done-%' ORDER BY at DESC");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![work_id], row_to_mark)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 impl Store {
     /// Record a mark: replaces the task's current mark for the gate and adds a line to the history.
     /// `m.state` is `passed` or `failed`; the caller checked the gate, the task and any quote.
