@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
     log: [] as string[],
     board: null as any,
     listFails: false,
+    unlisted: [] as any[],
     episodes: [] as any[],
     defs: [] as any[],
     settings: {} as Record<string, unknown>,
@@ -27,6 +28,7 @@ const h = vi.hoisted(() => ({
     resize: null as null | ((width: number) => void),
     boards: 0,
     needs: null as number | null,
+    moves: [] as string[],
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -37,6 +39,12 @@ vi.mock("@/app/store/rpc-api", () => ({
             return h.board;
         },
         KanbanStageCountsCommand: async () => ({ board: "main", now: 0, stages: [] }),
+        KanbanTaskCommand: async (_c: unknown, req: { id: string }) => {
+            h.log.push(`rpc KanbanTask ${req.id}`);
+            const task = h.unlisted.find((t) => t.id === req.id || String(t.card.num) === req.id);
+            if (!task) throw new Error("no such task");
+            return { task, events: [] };
+        },
         KanbanActCommand: async (_c: unknown, req: unknown) => {
             h.log.push(`rpc KanbanAct ${JSON.stringify(req)}`);
             return {};
@@ -56,6 +64,10 @@ vi.mock("@/app/store/mps", () => ({
 vi.mock("@/app/store/config-signals", async (orig) => ({
     ...(await orig<typeof import("@/app/store/config-signals")>()),
     settingsAtom: () => h.settings,
+}));
+vi.mock("@/app/store/pane-history", async (orig) => ({
+    ...(await orig<typeof import("@/app/store/pane-history")>()),
+    recordPlaceMove: (blockId: string) => h.moves.push(blockId),
 }));
 vi.mock("@/app/util/reveal-block", () => ({
     revealBlock: (id: string, opts: unknown) => void h.log.push(`revealBlock ${id} ${JSON.stringify(opts)}`),
@@ -180,10 +192,12 @@ beforeEach(() => {
     (globalThis as any).ResizeObserver = FakeResizeObserver;
     h.log.length = 0;
     h.listFails = false;
+    h.unlisted = [];
     h.drops.length = 0;
     h.resize = null;
     h.boards = 0;
     h.needs = null;
+    h.moves.length = 0;
     h.settings = {};
     h.episodes = [];
     h.board = {
@@ -455,6 +469,45 @@ describe("opening a task and an agent", () => {
         fireEvent.click(q(view.container, ".stub-drawer-close"));
         h.log.push(`drawer: ${!!q(view.container, ".stub-drawer")}`);
         await expect(out()).toMatchFileSnapshot(snap("open-request"));
+    });
+
+    it("reads a finished task no list holds, for a request and from another task's drawer", async () => {
+        h.unlisted = [task(50, "done")];
+        const [request, setRequest] = createSignal<string | null>(null);
+        const onOpenHandled = vi.fn(() => setRequest(null));
+        const view = render(() => <KanbanSection visible openRequest={request()} onOpenHandled={onOpenHandled} placeBlockId="K" />);
+        await settle();
+        setRequest("50");
+        await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w50"');
+        expect(onOpenHandled).toHaveBeenCalledTimes(1);
+        // The drawer's "Starts after" opens by id: listed, then unlisted.
+        fireEvent.click(q(view.container, ".stub-drawer-task"));
+        await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w2"');
+        // One that is nowhere is said, and the request doesn't stay pending.
+        fireEvent.click(q(view.container, ".stub-drawer-close"));
+        setRequest("w77");
+        await settle();
+        expect(onOpenHandled).toHaveBeenCalledTimes(2);
+        expect(view.container.querySelector(".stub-drawer")).toBeNull();
+        expect(view.container.textContent).toContain("no such task");
+        // Another card opens fine: the failed open's red line goes with it.
+        fireEvent.click(q(view.container, ".stub-board-open"));
+        await settle();
+        expect(q(view.container, ".stub-drawer")).not.toBeNull();
+        expect(view.container.textContent).not.toContain("no such task");
+    });
+
+    it("records one trail step when a task opens from inside a card's drawer", async () => {
+        const view = await mount({ placeBlockId: "K" });
+        fireEvent.click(q(view.container, ".stub-board-open"));
+        await settle();
+        h.moves.length = 0;
+        fireEvent.click(q(view.container, ".stub-drawer-task"));
+        await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w2"');
+        expect(h.moves).toEqual(["K"]);
     });
 
     it("opens a card's drawer, and an agent through the pane's handler or by revealing it", async () => {

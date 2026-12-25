@@ -29,7 +29,9 @@ pub const MAX_LINE_CHARS: usize = 200;
 /// "Share what my agents are working on". Absent means on. The key is written
 /// out at the read so the settings-defaults check finds this default.
 pub fn sharing_on(settings: &SettingsType) -> bool {
-    settings.extra.get("swarm:sharesummaries").and_then(|v| v.as_bool()).unwrap_or(true)
+    // A privacy choice made under either name holds, so a rollback never starts sharing again.
+    let off = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_bool()) == Some(false);
+    !off(settings.extra.get("swarm:sharesummaries")) && !off(settings.extra.get("fleet:sharesummaries"))
 }
 
 /// One line: whitespace and control characters folded to single spaces,
@@ -116,5 +118,8 @@ mod tests {
         assert!(read(serde_json::json!({})));
         assert!(!read(serde_json::json!({ "swarm:sharesummaries": false })));
         assert!(read(serde_json::json!({ "swarm:sharesummaries": "no" })), "not a boolean: the default");
+        assert!(!read(serde_json::json!({ "fleet:sharesummaries": false })), "written under its Fleet name");
+        assert!(!read(serde_json::json!({ "swarm:sharesummaries": true, "fleet:sharesummaries": false })), "off under either name");
+        assert!(!read(serde_json::json!({ "swarm:sharesummaries": false, "fleet:sharesummaries": true })), "off under either name");
     }
 }

@@ -232,10 +232,10 @@ pub fn preview(
     p
 }
 
-/// Copies `w` into the widgets folder, replacing an installed version.
+/// Copies `w` into the widgets folder; a different version of an installed widget waits for the person's approval.
 pub fn install(widgets_dir: &Path, w: &BundleWidget) -> Result<String, String> {
     let (_tmp, root) = stage(w)?;
-    wp::install(widgets_dir, &root, true)
+    wp::pending::offer(widgets_dir, true, |into| wp::install(into, &root, true))
 }
 
 /// A bundle export as a zip, with `widgets` (each an approved package's id,

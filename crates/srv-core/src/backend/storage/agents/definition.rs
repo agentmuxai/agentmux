@@ -66,6 +66,19 @@ impl Store {
             .map(|record| super::super::def_registry_mirror::record_to_agent_definition(&record)))
     }
 
+    /// The working folder of every agent this srv can see, for a caller that must not act on part of the list: unlike
+    /// [`Store::agent_def_list`], a shared list that cannot be read is an error.
+    pub fn agent_working_folders(&self) -> Result<Vec<String>, String> {
+        let listed = self.agent_def_list().map_err(|e| e.to_string())?;
+        let mut folders: Vec<String> = listed.into_iter().map(|a| a.working_directory).collect();
+        if let Some(registry) = self.shared_def_registry() {
+            let shared = registry.list_active().map_err(|e| e.to_string())?;
+            let shared = shared.iter().map(super::super::def_registry_mirror::record_to_agent_definition);
+            folders.extend(shared.map(|a| a.working_directory));
+        }
+        Ok(folders)
+    }
+
     /// List all agent definitions, **most-recently-used first**.
     ///
     /// Reads from the consolidated `db_agents` table, ordered by

@@ -64,7 +64,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 /// Fields of `enqueue` that travel to another machine's board. Not `target_group` (a group is local),
 /// not `for: "me"` (this agent has no backlog there), and never a filer: srv names the agent itself.
-const ENQUEUE_FIELDS: &[&str] = &["title", "payload", "kind", "target_agent", "priority", "max_attempts", "not_before", "repo", "hold", "review", "after", "first", "ui_change", "board"];
+const ENQUEUE_FIELDS: &[&str] = &["title", "payload", "kind", "target_agent", "priority", "max_attempts", "not_before", "repo", "hold", "review", "after", "first", "ui_change", "board", "done_when"];
 
 /// `enqueue` and `list` with a `host`: this agent's request to that machine's board.
 async fn remote(host: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

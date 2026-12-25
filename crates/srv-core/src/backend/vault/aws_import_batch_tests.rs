@@ -210,7 +210,7 @@ fn a_batch_of_links_goes_to_fleet_when_it_names_no_vault_and_the_agent_may_use_i
     let one = BatchPlan { items: plan.items[..1].to_vec(), ..plan.clone() };
     assert_eq!(one.asked_text(), "where 1 key lives in AWS Secrets Manager");
     let approved = plan.approved(&[0, 1]);
-    let made: Vec<ItemResult> = approved.items.iter().map(|p| ItemResult { label: p.label().to_string(), id: Some("made".into()), error: None }).collect();
+    let made: Vec<ItemResult> = approved.items.iter().map(|p| ItemResult { label: p.label().to_string(), id: Some("made".into()), ..Default::default() }).collect();
     assert_eq!(plan.ran_text(&approved, &made), ("done", format!("2 of 2 approved, 2 recorded, 0 failed; list {}", approved.list)));
     // A Vault the batch names is the one it goes into, and a batch that copies anything keeps the agent's first.
     assert_eq!(check(&s, &BatchRequest { vault: Some("Personal".into()), ..links() }, "builder").unwrap().vault_name, "Personal");
@@ -284,6 +284,18 @@ fn the_approved_rows_are_the_ticked_ones_in_the_lists_order() {
     assert_ne!(plan.approved(&[0, 1, 2]).list, check(&s, &three(), "builder").unwrap().approved(&[0, 1, 2]).list, "another asking of the same list is another batch");
     let none = plan.approved(&[]);
     assert!(none.items.is_empty() && none.left_out.len() == 3);
+}
+
+#[tokio::test]
+async fn a_new_logins_site_is_held_for_review_and_its_row_carries_it() {
+    let s = store();
+    let mut login = item("hosts/alpha", "Alpha");
+    login.fields = [("site".to_string(), "https://alpha.example.com".to_string())].into();
+    let plan = check(&s, &batch(vec![login]), "builder").unwrap();
+    let approved = plan.approved(&[0]);
+    let results = perform(&s, &Cli::holding(&["hosts/alpha"]), &approved.items, Via::Host, "builder", BUDGET).await;
+    let held: Vec<_> = results[0].held.iter().map(|h| (h.field.as_str(), h.value.as_str())).collect();
+    assert_eq!(held, [("site", "https://alpha.example.com")]);
 }
 
 #[tokio::test]

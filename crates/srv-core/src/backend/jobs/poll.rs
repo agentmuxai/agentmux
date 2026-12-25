@@ -25,8 +25,7 @@
 //!
 //! The run reads `{{trigger.query}}`, `{{trigger.key}}` (the item's id) and `{{trigger.item}}` (the item as the
 //! query lists it). An item is never reported twice: the job's event ids (`backend::storage::job_events`) remember
-//! it for a week, and an item that is still in the answer is remembered for as long as it is there. (An item that is
-//! still there when srv restarts more than a week after it was reported is reported again: its id has been forgotten.) A poll that finds
+//! it for a week after the last look that found it, through a restart too. A poll that finds
 //! more than [`MAX_NEW_PER_POLL`] new items starts that many and leaves the rest for the next poll. A poll whose
 //! question fails (the ledger is not ready yet, say) is skipped and asked again at the next time.
 
@@ -43,6 +42,7 @@ use sha2::{Digest, Sha256};
 use super::definition::{event_source, trigger_kind};
 use crate::backend::cron::{CronScheduler, JobEvent};
 use crate::backend::storage::cron::CronJob;
+use crate::backend::storage::job_events::POLL_PREFIX;
 use crate::backend::storage::store::Store;
 
 /// The questions a poll may ask.
@@ -260,7 +260,7 @@ pub(crate) fn items_of_for_test(query: &str, answer: &Value) -> Vec<(String, Val
 
 /// The id under which a job's first look is kept with its event ids.
 fn baseline_marker(signature: &str) -> String {
-    format!("poll:baseline:{signature}")
+    format!("{POLL_PREFIX}baseline:{signature}")
 }
 
 #[cfg(test)]
@@ -269,7 +269,7 @@ pub(crate) fn marker_of_for_test(job: &CronJob) -> Option<String> {
 }
 
 fn event_id(query: &str, id: &str) -> String {
-    format!("poll:{query}:{id}")
+    format!("{POLL_PREFIX}{query}:{id}")
 }
 
 /// What one job's poll remembers between times.
@@ -368,10 +368,12 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
         let items = items_of(&plan.query, &answer);
         let present: HashSet<String> = items.iter().map(|(id, _)| id.clone()).collect();
         let marker = baseline_marker(&plan.signature);
-        if !plan.include_existing {
-            // The marker is an id like the others and would go with the week's sweep: each look moves it forward, so
-            // a restart after a long stop still knows this is not the first look.
-            let _ = store.job_event_touch(&job.id, &marker, now);
+        // Each look moves forward the marker and every item still on the list, and only then forgets what it has not seen
+        // for a week: a restart after weeks knows this is not the first look and starts nothing again.
+        let mut still_there: Vec<String> = items.iter().map(|(id, _)| event_id(&plan.query, id)).collect();
+        still_there.push(marker.clone());
+        if let Err(e) = store.job_poll_looked(&job.id, &still_there, now) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: a poll couldn't note what is still there");
         }
         if !st.baselined {
             if !plan.include_existing {
@@ -394,22 +396,35 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
             }
             st.baselined = true;
         }
-        let mut started = 0;
-        for (id, item) in items {
-            if st.seen.contains(&id) {
-                continue;
-            }
-            if started >= MAX_NEW_PER_POLL {
-                break;
-            }
-            started += 1;
-            st.seen.insert(id.clone());
-            let input = json!({ "query": plan.query, "key": id, "item": item });
-            let fired = scheduler.fire_event(job, JobEvent { id: event_id(&plan.query, &id), source: event_source::POLL.to_string(), input }).await;
-            // An item the job already heard of, or that a cap or the policy refused, starts nothing.
-            offered += usize::from(fired.run_id.is_some());
-        }
+        offered += offer_new(scheduler, job, &plan.query, items, &mut st.seen).await;
         st.seen.retain(|id| present.contains(id));
+    }
+    offered
+}
+
+/// Offer the job the items of an answer it has not looked at, a few at a time: how many started a run.
+async fn offer_new(scheduler: &CronScheduler, job: &CronJob, query: &str, items: Vec<(String, Value)>, seen: &mut HashSet<String>) -> usize {
+    let Some(ledger) = scheduler.runs() else { return 0 };
+    let (mut tried, mut offered) = (0, 0);
+    for (id, item) in items {
+        if seen.contains(&id) {
+            continue;
+        }
+        if tried >= MAX_NEW_PER_POLL {
+            break;
+        }
+        tried += 1;
+        seen.insert(id.clone());
+        let input = json!({ "query": query, "key": id, "item": item });
+        let heard_as = event_id(query, &id);
+        let fired = scheduler.fire_event(job, JobEvent { id: heard_as.clone(), source: event_source::POLL.to_string(), input }).await;
+        // An item the job already heard of starts nothing.
+        offered += usize::from(fired.run_id.is_some());
+        // One that the policy, a limit or Pause all refused is not heard: the next look offers it, and those after it.
+        if fired.run_id.is_none() && !ledger.store().job_event_heard(&job.id, &heard_as).unwrap_or(true) {
+            seen.remove(&id);
+            break;
+        }
     }
     offered
 }

@@ -43,7 +43,7 @@ fn cases() -> Vec<Case> {
             json!({ "kind": "review", "lease_ms": 5000 }),
             json!({ "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" } }),
             "/agentmux/work/claim",
-            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000, "groups": [] }),
+            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000 }),
             &["Claimed", "(attempt 1)", "id=12 and attempt=1", "Title: TT", "PP"],
         ),
         c(
@@ -64,12 +64,33 @@ fn cases() -> Vec<Case> {
             json!({ "id": "12" }),
             &["Not claimed: it is on hold."],
         ),
+        // srv marks the bulletins it adds to a claim's answer as seen, so the answer has to show them.
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({
+                "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" },
+                "bulletins": [{ "id": "b1", "text": "[BULLETIN:FROM=AgentY]\nCI is slow today\n[/BULLETIN]" }, { "id": "b2", "text": "second one" }],
+                "bulletins_note": "Another agent's words.",
+            }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["Title: TT\n\nPP\n\nBulletins you had not seen", "Another agent's words.", "CI is slow today\n[/BULLETIN]\n\nsecond one"],
+        ),
+        c(
+            "WorkClaim",
+            json!({}),
+            json!({ "claimed": false, "bulletins": [{ "id": "b1", "text": "CI is slow today" }], "bulletins_note": "Another agent's words." }),
+            "/agentmux/work/claim",
+            json!({}),
+            &["No work available on the queue right now.\n\nBulletins you had not seen", "CI is slow today"],
+        ),
         c(
             "WorkUpdate",
-            json!({ "id": "#7", "attempt": 1, "note": "n", "links": { "pr": "https://x/pr/1", "branch": "b" } }),
+            json!({ "id": "#7", "attempt": 1, "note": "n", "links": { "pr": "https://x/pr/1", "branch": "b", "unpr": "https://x/pr/2" } }),
             json!({}),
             "/agentmux/work/7/update",
-            json!({ "agent_id": "tester", "attempt": 1, "note": "n", "pr_url": "https://x/pr/1", "branch": "b" }),
+            json!({ "agent_id": "tester", "attempt": 1, "note": "n", "pr_url": "https://x/pr/1", "branch": "b", "unpr": "https://x/pr/2" }),
             &["Updated task 7."],
         ),
         c(
@@ -574,4 +595,11 @@ fn a_board_names_where_the_id_is_for_every_move_and_is_not_refused() {
     }
     assert!(refuse_unused_fields("WorkEdit", &json!({ "id": "12", "title": "T" })).is_ok());
     assert!(refuse_unused_fields("WorkEdit", &json!({ "id": "12", "hold": null })).is_ok(), "a null field is no field");
+}
+
+#[test]
+fn a_cancel_says_every_task_it_took_with_it() {
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 2, "cancelled": ["#13", "#14"] })), " Cancelled with it: #13, #14.");
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 1, "held": ["#13"] })), " Put on hold: #13.");
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 0 })), "");
 }

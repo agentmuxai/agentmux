@@ -177,7 +177,7 @@ async fn an_unreachable_peer_is_stale() {
 #[tokio::test]
 async fn a_peer_that_never_answers_is_no_answer() {
     let mut state = test_state();
-    state.http_client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(150)).build().unwrap();
+    state.local_http_client = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_millis(150)));
     // The kernel completes the connection from its backlog; nothing reads it.
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", silent.local_addr().unwrap());

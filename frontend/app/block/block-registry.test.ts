@@ -41,7 +41,7 @@ const NEW_ICONS: Record<string, string> = {
     shortcuts: "shapes", memory: "brain", identity: "user", toolchain: "wrench", settings: "cog",
 };
 const NEW_LABELS: Record<string, string> = {
-    cpuplot: "Sysinfo", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings", memory: "Mind",
+    cpuplot: "Sysinfo", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings", memory: "Mind", swarm: "Fleet",
 };
 
 describe("built-in pane tabs (block-registry.ts)", () => {

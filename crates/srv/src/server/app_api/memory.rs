@@ -345,6 +345,27 @@ pub(crate) fn memory_history_impl<'o>(
     Ok(serde_json::to_value(crate::backend::rpc_types::NativeMemoryHistoryResult { versions }).map_err(|e| e.to_string())?)
 }
 
+/// `memory.history_search`: the caller's own history layer (SPEC_DREAMS_V2 §5.7), found by the
+/// token's resolved owner id, never the name in the request. `agent_id` is only the actor name the
+/// HTTP handler counts; the store is queried for the caller's row, so a name that selects another
+/// agent cannot select that agent's layer.
+pub(crate) fn memory_history_search_impl<'o>(
+    state: &AppState,
+    owner: impl Into<SelfOwner<'o>>,
+    query: &str,
+    kind: Option<&str>,
+    topic: Option<&str>,
+    limit: usize,
+) -> Result<serde_json::Value, ApiError> {
+    let owner = owner.into();
+    let agent_id = owner.owner_id(&state.mstore).map_err(|e| e.under("memory.history_search"))?;
+    let found = state
+        .id_store
+        .history_search(&agent_id, query, kind, topic, limit)
+        .map_err(|e| format!("memory.history_search: store: {e}"))?;
+    Ok(serde_json::to_value(found).map_err(|e| e.to_string())?)
+}
+
 pub(crate) fn memory_diff_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
@@ -412,6 +433,8 @@ pub(crate) fn memory_revert_impl<'o>(
 
     let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.revert"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.revert: mkdir: {e}"))?;
+
+    crate::server::native_memory_handlers::keep_unrecorded_edit(&state.id_store, &version_agent_id, &dir, filename, "revert", "memory.revert")?;
 
     // Version recorded BEFORE the live-file write below — same fs-watch-race
     // rationale as memory_write_impl above (reagent P1). Fatal on failure,

@@ -10,6 +10,7 @@ use serde::Serialize;
 
 pub const EVENT_SENSITIVE_PENDING: &str = "sensitive:pending";
 pub const EVENT_SENSITIVE_CLEARED: &str = "sensitive:cleared";
+pub const EVENT_SENSITIVE_UNKNOWN: &str = "sensitive:unknown";
 pub const EVENT_AGENT_NOTICE: &str = "agent:notice";
 pub const EVENT_AGENT_GRANTS: &str = "agent:grants";
 pub const EVENT_PANE_CONFIRM: &str = "pane:confirm";
@@ -53,6 +54,17 @@ pub struct SensitiveClearedEvent {
     pub outcome: String,
 }
 
+/// `sensitive:unknown`: a request that was under way, and AgentMux can't say whether it happened. Kept in front of the
+/// person until they answer that they saw it, or it is known after all; then it is sent again with `open` false.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SensitiveUnknownEvent {
+    pub request_id: String,
+    /// What to say, in AgentMux's own words.
+    pub text: String,
+    pub open: bool,
+}
+
 /// A notice as the pane draws it: a one-line `line`, a `pending` card with a countdown, or the end
 /// of a card (`cleared`, with its `outcome`).
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -61,9 +73,10 @@ pub struct NoticeView {
     pub id: String,
     /// `github` and `aws` are a container agent refused a credential (`sagas::credential_notice`), `memorylimit` an
     /// agent at its memory limit (`server::agent_memory_limit`), `exchangelimit` two agents stopped from messaging each other with nobody
-    /// on this machine to tell (`server::jekt_exchange`): a line with no countdown and no buttons, kept until the person
+    /// on this machine to tell (`server::jekt_exchange`), `signin` an agent whose saved sign-in could not be read at launch
+    /// (`identity::resolver::signin_notice`): a line with no countdown and no buttons, kept until the person
     /// dismisses it, or srv takes it down (the credential works again).
-    #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit""#)]
+    #[ts(type = r#""spawn" | "ssh" | "google" | "google_send" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin""#)]
     pub kind: &'static str,
     pub block_id: String,
     pub agent: String,

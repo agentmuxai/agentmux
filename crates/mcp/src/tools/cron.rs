@@ -26,7 +26,14 @@ fn drone_job_body(arguments: &Value) -> Result<Value> {
     let drone_id = text("drone_id").ok_or_else(|| anyhow::anyhow!("missing required parameter: drone_id"))?;
     let name = text("name").ok_or_else(|| anyhow::anyhow!("missing required parameter: name"))?;
     let trigger = match (text("expression"), arguments.get("event").filter(|v| v.is_object())) {
-        (Some(cron), None) => serde_json::json!({ "kind": "cron", "cron": cron, "tz": text("tz").unwrap_or("UTC") }),
+        (Some(cron), None) => {
+            let mut t = serde_json::json!({ "kind": "cron", "cron": cron });
+            // Without one, srv reads the schedule in the person's zone.
+            if let Some(tz) = text("tz") {
+                t["tz"] = serde_json::json!(tz);
+            }
+            t
+        }
         (None, Some(event)) => {
             let mut t = event.clone();
             t["kind"] = serde_json::json!("event");
@@ -318,7 +325,11 @@ async fn run_cron_report(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 /// One run on one line: state (and reason), outcome, when, cost, summary.
 fn run_brief(r: &serde_json::Value) -> String {
     let s = |k: &str| r[k].as_str().unwrap_or("");
-    let mut state = s("state").to_string();
+    // A run that ended while waiting keeps `pending`: its end time says it waits no more (srv's `ended_pending`).
+    let mut state = match s("state") {
+        "pending" if r["ended_at_ms"].is_i64() => (if s("reason") == "expired" { "missed" } else { "skipped" }).to_string(),
+        other => other.to_string(),
+    };
     if !s("reason").is_empty() {
         state = format!("{state} ({})", s("reason"));
     }
@@ -366,15 +377,25 @@ mod tests {
         assert_eq!(cron["action"], json!({ "kind": "drone", "drone_id": "d1" }));
         assert_eq!(cron["trigger"], json!({ "kind": "cron", "cron": "0 9 * * 1-5", "tz": "Europe/Berlin" }));
         assert_eq!(cron["policy"]["overlap"], "skip");
-        let utc = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *" })).unwrap();
-        assert_eq!(utc["trigger"]["tz"], "UTC");
-        assert!(utc.get("policy").is_none());
+        let no_zone = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *" })).unwrap();
+        assert_eq!(no_zone["trigger"], json!({ "kind": "cron", "cron": "* * * * *" }), "srv decides the zone and names it in its answer");
+        assert!(no_zone.get("policy").is_none());
         let event = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "event": { "source": "file_watch", "filter": { "path": "/a/b/c" } } })).unwrap();
         assert_eq!(event["trigger"], json!({ "kind": "event", "source": "file_watch", "filter": { "path": "/a/b/c" } }));
         assert!(drone_job_body(&json!({ "name": "n", "expression": "* * * * *" })).is_err(), "a drone is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "expression": "* * * * *" })).is_err(), "a name is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n" })).is_err(), "a trigger is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *", "event": { "source": "poll" } })).is_err(), "not both");
+    }
+
+    #[test]
+    fn a_run_that_ended_while_waiting_does_not_read_as_pending() {
+        let run = |reason: &str, ended: serde_json::Value| {
+            run_brief(&json!({ "id": "r1", "state": "pending", "reason": reason, "outcome": "unknown", "ended_at_ms": ended }))
+        };
+        assert!(run("paused", json!(1_800_000_000_000i64)).contains("skipped (paused)"), "{}", run("paused", json!(1)));
+        assert!(run("expired", json!(1_800_000_000_000i64)).contains("missed (expired)"));
+        assert!(run("target_stopped", serde_json::Value::Null).contains("pending (target_stopped)"), "still waiting");
     }
 
     #[test]

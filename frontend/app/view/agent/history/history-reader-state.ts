@@ -83,6 +83,8 @@ export interface AgentHistoryViewProps {
     zoomFactor?: Accessor<number>;
     /** The agent's definition id: lists its archived conversations and sessions. */
     agentId?: string;
+    /** Goes back to the live conversation's tab, when the reader was opened beside one. */
+    onBackToConversation?: () => void;
 }
 
 /** What the reader's parts call on each other: each is made by one group and read by the others. */
@@ -95,7 +97,7 @@ interface HistoryActions {
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
     load(): Promise<void>;
-    loadStatic(end?: number): Promise<void>;
+    loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
     showOlder(): Promise<void>;
@@ -198,8 +200,9 @@ function createShownDocument(rawNodes: Accessor<DocumentNode[]>, blockId: string
     // position rows at all.
     const layoutKey = `${blockId}:history`;
     const [layoutView, setLayoutView] = createSignal<LayoutView | null>(null);
-    registerLayoutPane(layoutKey, { layout: setLayoutView, zoom: () => {} });
-    onCleanup(() => unregisterLayoutPane(layoutKey));
+    const layout = { layout: setLayoutView, zoom: () => {} };
+    registerLayoutPane(layoutKey, layout);
+    onCleanup(() => unregisterLayoutPane(layoutKey, layout));
     return { withSpan, docNodes, docState, setDocState, layoutKey, layoutView };
 }
 
@@ -247,6 +250,10 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         resetWhileHidden: false,
         // Set by the list and the root element as they are drawn:
         scrollToBottom: undefined as ((reason?: string) => void) | undefined,
+        // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
+        landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
+        // Set by the view: the reader was put somewhere by something other than Up.
+        forgetLanding: undefined as (() => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,
         // Made by the groups: whether the tab is hidden, and the actions the parts call on each other.
         hidden: (() => false) as Accessor<boolean>,

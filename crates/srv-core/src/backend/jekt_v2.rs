@@ -434,6 +434,14 @@ pub fn check_quote_with(quote: &serde_json::Value, key: Option<&VerifyingKey>, m
     Quoted { status: status.as_str(), typed: Some(typed), raw: Some(quote.clone()) }
 }
 
+/// Whether `message` is an envelope whose body is sealed to one install, which no other can open.
+pub fn is_sealed(message: &str) -> bool {
+    message
+        .strip_prefix(PREFIX)
+        .and_then(|rest| envelope::parse_wire(rest.as_bytes()).ok())
+        .is_some_and(|wire| wire.get("envelope").and_then(|e| e.get("body")).and_then(|b| b.get("sealed")).is_some())
+}
+
 /// Look at `message` as the draft's section 1.2 says, with this install's own service registry.
 pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
     open_with(message, expect, &super::jekt_services::FileRegistry)
@@ -450,12 +458,7 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
         return open_service(&wire, name, expect, registry);
     }
     let key = expect.key.and_then(|k| <[u8; 32]>::try_from(k).ok()).and_then(|k| VerifyingKey::from_bytes(&k).ok());
-    let Some(key) = key else {
-        return match wire.get("envelope").and_then(|e| e.get("body")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
-            Some(text) => Inbound::Unsigned(text.to_string()),
-            None => Inbound::Refused(Refusal::Malformed),
-        };
-    };
+    let Some(key) = key else { return open_unkeyed(&wire, expect) };
     let mut opts = VerifyOptions::new(expect.now);
     opts.window_secs = expect.window_secs;
     let env = match envelope::verify(&wire, &key, &opts) {
@@ -487,6 +490,26 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
     let order = env.seq.map(|seq| Box::new(Ordered { conversation: jekt_core::order::Conversation::of(&env), seq, shown: None }));
     let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, order, chain, service: None };
     Inbound::V2 { text, delivery }
+}
+
+/// An envelope with no key to check it against (the sender's key could not be proven now): its words, as `Unsigned`, so the usual marks of a
+/// message nothing proved apply and it is not lost. A body sealed to this install is opened with its secret, bound to this envelope and
+/// agreeing with the transport about who sent what to whom; opening proves nothing about who sealed it (anyone may seal to a public key),
+/// so the text is never more than `Unsigned` for having opened. A sealed body this install cannot open is refused.
+fn open_unkeyed(wire: &serde_json::Value, expect: &Expect<'_>) -> Inbound {
+    let Some(envelope) = wire.get("envelope") else { return Inbound::Refused(Refusal::Malformed) };
+    if let Some(text) = envelope.get("body").and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
+        return Inbound::Unsigned(text.to_string());
+    }
+    let Some(secret) = expect.seal_secret else { return Inbound::Refused(Refusal::UnsupportedBody) };
+    let Ok(env) = serde_json::from_value::<Envelope>(envelope.clone()) else { return Inbound::Refused(Refusal::Malformed) };
+    if env.validate_syntax().is_err() || !(env.id == expect.msgid && env.from.agent.eq_ignore_ascii_case(expect.source) && env.to.agent.eq_ignore_ascii_case(expect.target)) {
+        return Inbound::Refused(Refusal::Malformed);
+    }
+    match env.open_body(secret) {
+        Ok(text) => Inbound::Unsigned(text),
+        Err(refusal) => Inbound::Refused(refusal),
+    }
 }
 
 /// The receipt owed for the envelope `value`, whose id is `id`: the hash of its signed bytes and the digest of what it says.

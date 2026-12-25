@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
+import { refusedSendOf, rememberRefusedSend } from "./failure/refused-send";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH, LEFT_AGENT_META, leavePaneAgent } from "./leave-pane-agent";
 
 describe("leavePaneAgent: an agent taken out of its pane in place", () => {
@@ -23,6 +24,12 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("no controller"));
     });
 
+    it("forgets a refused message, so the next agent's Retry can't send it", async () => {
+        rememberRefusedSend("blk", { text: "for the old agent", attachments: [] });
+        await leavePaneAgent("blk", { stop: async () => {}, setMeta: async () => {} });
+        expect(refusedSendOf("blk")).toBeUndefined();
+    });
+
     it("clears everything that made the pane a container pane or the previous agent's launch", () => {
         for (const key of [
             "agentId", "agentName", "agentMode", "agentInstanceId", "controller",
@@ -30,6 +37,13 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
             "cmd", "cmd:args", "cmd:cwd", "cmd:env", "agent:sessionid", "agent:runtime",
         ]) {
             expect(LEFT_AGENT_META, key).toHaveProperty(key, null);
+        }
+    });
+
+    it("ends the Supervisor's run, and leaves the mode, mute and limits to srv, which keeps them with the agent", () => {
+        expect(LEFT_AGENT_META).toHaveProperty(["supervisor:state"], null);
+        for (const key of ["supervisor:mode", "supervisor:setby", "supervisor:mute", "supervisor:limits", "supervisor:for"]) {
+            expect(LEFT_AGENT_META, key).not.toHaveProperty([key]);
         }
     });
 

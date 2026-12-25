@@ -13,6 +13,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
 
 // The jobs that build or package something the release ships. A new one is added here, and the test then requires it.
+// build-demo is not one: the demo is for the website, not the app, so it never holds a release back (its own tests below).
 const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package"];
 // The checks that every Windows and macOS program is signed (scripts/workflow-release-signed-checks.test.mjs): a release that is not signed is not published.
 const CHECK_JOBS = ["check-signed-windows", "check-signed-macos"];
@@ -66,6 +67,42 @@ describe("release-core.yml: what a release waits for", () => {
         const publish = jobBlock("publish");
         expect(publish).not.toMatch(/incomplete/i);
         expect(publish).not.toContain("PACKAGE_RESULT");
+    });
+});
+
+describe("release-core.yml: the website never holds a release, or what follows one", () => {
+    const needsOf = (block) => block.match(/^    needs: \[([^\]]*)\]/m)?.[1].split(",").map((n) => n.trim()) ?? [];
+
+    // A job that failed, timed out or never got a runner: none of the three may stop the release.
+    it.each(["sign-release", "publish"])("%s waits for the demo's build and does not read its result", (job) => {
+        const block = jobBlock(job);
+        expect(needsOf(block)).toContain("build-demo");
+        expect(condition(block)).not.toContain("needs.build-demo");
+        // Only a condition with a status function of its own runs after a need that failed.
+        expect(condition(block)).toContain("!cancelled()");
+    });
+
+    // Every job after a release needs `publish` to have succeeded, so nothing about the website may fail it.
+    it("publish asks for no token and sends nothing to the website", () => {
+        const publish = jobBlock("publish");
+        expect(publish).not.toContain("actions-broker");
+        expect(publish).not.toContain("ci-landing-deploy");
+        expect(publish).not.toContain("agentmux-landing/dispatches");
+        expect(publish).not.toContain("id-token");
+    });
+
+    it("asks the website in `follow`, where a refusal or a failure is a warning", () => {
+        const follow = jobBlock("follow");
+        expect(needsOf(follow)).toEqual(["gate", "publish"]);
+        expect(follow).toContain("entry: ci-landing-deploy");
+        const step = (name) => follow.slice(follow.indexOf(`- name: ${name}\n`)).split(/\n      - name: /)[0];
+        for (const name of ["Ask the actions broker for a token for the website", "Ask the website to deploy"]) {
+            expect(follow, name).toContain(`- name: ${name}\n`);
+            expect(step(name), name).toMatch(/^        continue-on-error: true$/m);
+        }
+        expect(step("Ask the website to deploy")).toContain("TARGET: agentmuxai/agentmux-landing");
+        expect(follow).toContain("SITE_SENT: ${{ steps.site_send.outcome }}");
+        expect(follow).toContain("::warning::Website: the dispatch was not sent");
     });
 });
 
@@ -243,5 +280,16 @@ describe("headless-upgrade-check.yml: the pull-request rehearsal never runs unde
         expect(block).toMatch(/^    permissions:\n {6}contents: read\n/m);
         expect(block).not.toContain("id-token");
         expect(block).not.toContain("secrets.");
+    });
+});
+
+describe("the landing demo builds leave the Rust crate list out", () => {
+    const ci = readFileSync(join(ROOT, ".github/workflows/ci-pr.yml"), "utf8").replace(/\r\n/g, "\n");
+    // The step that builds the bundle, up to the command it runs.
+    const env = (yaml, command) => yaml.slice(yaml.lastIndexOf("- name:", yaml.indexOf(command)), yaml.indexOf(command));
+
+    it("in the release job and in the pull-request job, neither of which has the toolchain or the crates", () => {
+        expect(env(jobBlock("build-demo"), "run: node scripts/package-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+        expect(env(ci, "run: node scripts/build-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
     });
 });

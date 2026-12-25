@@ -8,8 +8,9 @@
 //! The run does not repeat the step on its own. It waits, `needs_attention`, for
 //! a person or an agent to say: *run it again*, *skip it* (saying what it is taken
 //! to have said, which is outside text, so tainted) or *cancel the run*. A run
-//! that is stopped meanwhile (its job's timeout, the next run of its job) ends as
-//! any run does.
+//! that is stopped meanwhile (its job's timeout, the next run of its job, a day
+//! without an answer when a job started it: `backend::jobs::answer`) ends as any
+//! run does.
 
 use serde_json::Value;
 
@@ -24,7 +25,7 @@ impl<'a> Scheduler<'a> {
     /// is ready to run again, or it is taken as finished with the output given.
     pub(super) async fn settle_in_flight(&mut self, id: &'a str, forced: bool) -> Result<(), String> {
         let run_id = self.run_id.to_string();
-        let answer = drone_decision::wait_for_decision(&run_id);
+        let answer = drone_decision::wait_for_decision(&run_id, id);
         let reason = format!("block {id} was running when the run stopped and it has effects, so it may already have done its work");
         let _ = self.tx.send(RunEvent::NeedsAttention { run_id: run_id.clone(), block_id: id.to_string(), reason });
         let cancel = self.cancel.clone();

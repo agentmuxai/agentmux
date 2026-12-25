@@ -47,6 +47,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("AGENTMUX_AGENT_FORMER_NAMES", Everywhere, "the names the agent had before a rename"),
     spec("AGENTMUX_AGENT_FORMER_SLUGS", Everywhere, "the slugs the agent had before a rename"),
     spec("AGENTMUX_BLOCKID", Everywhere, "the pane the agent's tools speak for"),
+    spec("AGENTMUX_PER_TURN", Everywhere, "set on a turn that runs as its own process, so the agent's tools refuse a timer that would end with it"),
     spec("GIT_AUTHOR_NAME", Everywhere, "git identity: the agent's id"),
     spec("GIT_AUTHOR_EMAIL", Everywhere, "git identity: the agent's id"),
     spec("GIT_COMMITTER_NAME", Everywhere, "git identity: the agent's id"),
@@ -55,6 +56,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("CLAUDE_CODE_HARBOR_KITE", Everywhere, "cli_messaging's gate for the CLI"),
     spec("ENABLE_CLAUDEAI_MCP_SERVERS", Everywhere, "claudeai_connectors' switch for the CLI"),
     spec("CLAUDE_CODE_SUBAGENT_MODEL", Everywhere, "the model the CLI's subagents use"),
+    spec("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", Everywhere, "the CLI continues a session another account started"),
     // An agent on a model route (backend::model_gateway): its harness is pointed at srv, never at a key.
     spec("ANTHROPIC_BASE_URL", Rewrite, "the gateway on srv; a container is given the address it can reach, as for AGENTMUX_LOCAL_URL"),
     spec("ANTHROPIC_AUTH_TOKEN", Everywhere, "the agent's gateway token, the harness's only credential on a model route"),

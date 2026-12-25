@@ -1,0 +1,121 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+
+use super::super::factory_gates::{gate_mark, watch};
+use super::*;
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
+
+const NOW: i64 = 1_800_000_000_000;
+const MIN: i64 = 60_000;
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<String>>,
+}
+
+impl NoteSink for Recorder {
+    fn send(&self, _agent: &str, _key: &str, text: &str, _wake: bool) -> Result<(), String> {
+        self.sent.lock().unwrap().push(text.into());
+        Ok(())
+    }
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+}
+
+fn store() -> (Store, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    (s, dir)
+}
+
+fn add(s: &Store, id: &str) {
+    s.work_queue_enqueue(&WorkItem {
+        id: id.into(),
+        title: format!("task {id}"),
+        payload: "do it".into(),
+        kind: "build".into(),
+        target_agent: String::new(),
+        target_group: String::new(),
+        priority: 0,
+        state: String::new(),
+        claimed_by: String::new(),
+        target_agent_uid: String::new(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tester".into(),
+        created_by_uid: String::new(),
+        created_at: 1,
+        updated_at: 1,
+        not_before: None,
+        result: String::new(),
+    })
+    .unwrap();
+    s.work_card_ensure(id, 1).unwrap();
+}
+
+/// A task done at `NOW`: at the `merged` stage, where the look-check gate is.
+fn add_done(s: &Store, id: &str) {
+    add(s, id);
+    let filter = ClaimFilter { agent_id: "pell".into(), ..Default::default() };
+    let (item, _) = s.work_claim_one(id, &filter, NOW, 60 * MIN).unwrap().expect("claimed");
+    s.work_queue_complete(id, &item.claimed_by, &item.claimed_by_uid, item.attempts, "done", NOW).unwrap().expect("done");
+}
+
+fn watching(s: &Store, agent: &str, minutes: i64) {
+    let uid = format!("uid-{agent}");
+    watch(s, (uid.as_str(), agent), &json!({ "on": ["gate_waiting_over"], "minutes": minutes }), NOW).unwrap();
+}
+
+fn pass_look_check(s: &Store, task: &str) {
+    let graph = |b: &Board| -> Value { super::super::kanban_counts::graph_for_board(b) };
+    gate_mark(s, &graph, ("uid-a", "agent-a"), &json!({ "task": task, "gate": "look-check", "state": "passed" }), NOW).unwrap();
+}
+
+#[test]
+fn a_task_that_waits_over_the_watchs_minutes_is_told_once_and_again_when_none_does() {
+    let (s, _d) = store();
+    add_done(&s, "t1");
+    add(&s, "other");
+    pass_look_check(&s, "other");
+    watching(&s, "waiting-watcher", 30);
+    let (sink, mut waits) = (Recorder::default(), Waits::default());
+
+    check(&s, &sink, &mut waits, NOW + 10 * MIN);
+    assert!(sink.take().is_empty(), "ten minutes is not over thirty");
+
+    check(&s, &sink, &mut waits, NOW + 31 * MIN);
+    let sent = sink.take();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("1 task(s) have waited over 30 minutes") && sent[0].contains("31 minutes"), "{}", sent[0]);
+
+    check(&s, &sink, &mut waits, NOW + 40 * MIN);
+    assert!(sink.take().is_empty(), "at most once an hour per gate");
+
+    pass_look_check(&s, "t1");
+    check(&s, &sink, &mut waits, NOW + 45 * MIN);
+    let sent = sink.take();
+    assert!(sent.len() == 1 && sent[0].contains("No task has waited over 30 minutes"), "{sent:?}");
+    check(&s, &sink, &mut waits, NOW + 46 * MIN);
+    assert!(sink.take().is_empty(), "back to normal is said once");
+}
+
+#[test]
+fn a_gate_that_needs_marks_and_has_none_is_a_rule_only_and_times_nothing() {
+    let (s, _d) = store();
+    add_done(&s, "t1");
+    watching(&s, "untracked-watcher", 1);
+    let (sink, mut waits) = (Recorder::default(), Waits::default());
+    check(&s, &sink, &mut waits, NOW + 120 * MIN);
+    assert!(sink.take().is_empty());
+    assert!(waits.since.is_empty());
+}

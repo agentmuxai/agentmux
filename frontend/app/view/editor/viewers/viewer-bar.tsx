@@ -9,9 +9,9 @@
  * docs/specs/SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS_2026_10_15.md §4.3.
  */
 
-import { IconButton, SegmentedControl } from "@/app/element/ui";
+import { ConfirmPanel, IconButton, SegmentedControl } from "@/app/element/ui";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { VIEWER_LABELS, type ViewerId } from "./viewer-choice";
 import { t } from "@/app/i18n/i18n";
 
@@ -28,11 +28,20 @@ export interface ViewerBarProps {
     followFolder?: { on: boolean; toggle: () => void };
     /** Absent for dropped bytes, which have no file on disk. */
     onReveal?: () => void;
-    onOpenWithSystem?: () => void;
+    onOpenWithSystem?: OpenWithSystem;
 }
 
+/** Opens the file with the system's app. Resolves `true` when nothing was opened because that would run the file and
+ *  the person has not said yes to it (`runConfirmed`). */
+export type OpenWithSystem = ((runConfirmed?: boolean) => unknown) & { asking?: () => void };
+
 export function ViewerBar(props: ViewerBarProps): JSX.Element {
+    // "Run this file?", for a file srv says the system would run.
+    const [asksToRun, setAsksToRun] = createSignal(false);
+    const openWithSystem = () => void Promise.resolve(props.onOpenWithSystem?.()).then((runs) => setAsksToRun(runs === true));
+
     return (
+        <>
         <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" aria-label={t("editorViewerBar.aria")} data-zoom-scope="chrome">
             <Show when={props.start}>
                 <div class="editor-viewer-bar-group">{props.start}</div>
@@ -62,7 +71,7 @@ export function ViewerBar(props: ViewerBarProps): JSX.Element {
                     {(reveal) => <IconButton icon="folder-open" density="compact" label={revealInFileManagerLabel()} onClick={() => reveal()()} />}
                 </Show>
                 <Show when={props.onOpenWithSystem}>
-                    {(open) => <IconButton icon="arrow-up-right-from-square" density="compact" label={t("editorViewerBar.openSystem")} onClick={() => open()()} />}
+                    <IconButton icon="arrow-up-right-from-square" density="compact" label={t("editorViewerBar.openSystem")} onClick={openWithSystem} />
                 </Show>
             </div>
             <Show when={props.facts?.length}>
@@ -71,5 +80,21 @@ export function ViewerBar(props: ViewerBarProps): JSX.Element {
                 </div>
             </Show>
         </div>
+        <Show when={asksToRun()}>
+            <ConfirmPanel
+                title={t("infoCard.runTitle")}
+                confirmLabel={t("infoCard.run")}
+                cancelLabel={t("editorViewerBar.cancel")}
+                destructive
+                onConfirm={() => {
+                    setAsksToRun(false);
+                    void props.onOpenWithSystem?.(true);
+                }}
+                onCancel={() => setAsksToRun(false)}
+            >
+                {t("editorViewerBar.runBody")}
+            </ConfirmPanel>
+        </Show>
+        </>
     );
 }

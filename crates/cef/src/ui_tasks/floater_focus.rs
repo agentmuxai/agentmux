@@ -10,9 +10,15 @@
 // (`_NET_ACTIVE_WINDOW` of the root) before the show and, whenever the floater is the active one at a check during the
 // next few seconds, asks the window manager (the same EWMH client message a pager sends) to activate the person's
 // window again. It may flicker for a frame. macOS and native Wayland are not handled here: nothing is changed on them.
+//
+// On Windows a floater from the warm pool is shown without activating it (`commands/pane_pool.rs`). A cold one is also
+// shown that way, but creating the browser inside it can still take the foreground, so the same watch hands it back.
+// Windows says when a click activated a window, so a click on the new floater ends its watch at once.
 
-#[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::Arc;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::Mutex;
 
 #[allow(unused_imports)]
 use cef::*;
@@ -68,54 +74,73 @@ impl Watch {
 
 /// The floaters being watched now, each with the window it would hand back to: so a floater opened while another is
 /// still watched hands back to that one's target, and never takes the other floater as the person's window.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 static WATCHED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn watched() -> std::sync::MutexGuard<'static, Vec<(u32, u32)>> {
     WATCHED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn is_watched(window: u32) -> bool {
     watched().iter().any(|(f, _)| *f == window)
 }
 
-/// The active window before a floater is shown, to give back to (`None` where this is not done).
-#[cfg(target_os = "linux")]
-pub(crate) fn before_show() -> Option<u32> {
-    x11::active_window()
+/// A click activated `floater` (Windows): it is the person's now, so nothing more is handed back from it.
+#[cfg(target_os = "windows")]
+pub(crate) fn person_chose(floater: u32) {
+    watched().retain(|(f, _)| *f != floater);
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The active window before a floater is shown, to give back to (`None` where this is not done).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn before_show() -> Option<u32> {
+    desktop::active_window()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub(crate) fn before_show() -> Option<u32> {
     None
 }
 
 /// Labels of cold-path floaters (the pane pool was empty, so the window is created and shown later by the reveal path)
 /// that an agent opened without the person asking for them.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 static COLD_INACTIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Remember that the cold-path floater `label` must not take the foreground when its reveal shows it (`activate` is
+/// Remember that the cold-path floater `label` must not take the foreground when it is shown (`activate` is
 /// false: an agent opened it).
 pub(crate) fn note_cold_inactive(label: &str, activate: Option<bool>) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     if activate == Some(false) {
         COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner()).push(label.to_string());
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let _ = (label, activate);
+}
+
+/// Whether `label` was noted by [`note_cold_inactive`]. Asked once: the note is gone after it.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn take_cold_inactive(label: &str) -> bool {
+    let mut cold = COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    cold.iter().position(|l| l == label).map(|i| cold.remove(i)).is_some()
+}
+
+/// A cold floater about to be shown (Windows): if an agent opened it, what has the foreground now gets it back.
+#[cfg(target_os = "windows")]
+pub(crate) fn keep_foreground(label: &str, floater: u32) {
+    if take_cold_inactive(label) {
+        guard(floater, before_show());
+    }
 }
 
 /// Show `window` (the reveal path), handing the foreground back after it when `label` was noted as one that must not
 /// take it. Every other window is shown as before.
 pub(crate) fn show_window(label: &str, window: &cef::Window) {
+    // Windows shows its cold floaters itself (`floating_pane.rs`), not through here.
     #[cfg(target_os = "linux")]
-    let keep = {
-        let mut cold = COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        cold.iter().position(|l| l == label).map(|i| cold.remove(i)).is_some()
-    };
+    let keep = take_cold_inactive(label);
     #[cfg(not(target_os = "linux"))]
     let keep = {
         let _ = label;
@@ -134,7 +159,15 @@ pub(crate) fn show_window(label: &str, window: &cef::Window) {
 /// seconds (see `GUARD_TICKS`).
 #[cfg(target_os = "linux")]
 pub(crate) fn after_show(window: &cef::Window, previous: Option<u32>) {
-    let floater = window.window_handle() as u32;
+    guard(window.window_handle() as u32, previous);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn after_show(_window: &cef::Window, _previous: Option<u32>) {}
+
+/// Watch the foreground for `floater` and hand it back to `previous` when the floater took it.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn guard(floater: u32, previous: Option<u32>) {
     let Some(previous) = previous.filter(|_| floater != 0) else {
         return;
     };
@@ -144,24 +177,21 @@ pub(crate) fn after_show(window: &cef::Window, previous: Option<u32>) {
     post_tick(floater, Arc::new(Mutex::new(Watch::new(other))), GUARD_TICKS, FIRST_TICK_MS);
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn after_show(_window: &cef::Window, _previous: Option<u32>) {}
-
 /// How long the foreground is watched: this many checks, `TICK_MS` apart, the first after `FIRST_TICK_MS`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const GUARD_TICKS: u32 = 30;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const FIRST_TICK_MS: i64 = 40;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const TICK_MS: i64 = 100;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn post_tick(floater: u32, watch: Arc<Mutex<Watch>>, left: u32, delay_ms: i64) {
     let mut task = ReturnFocusTask::new(floater, watch, left);
     post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 wrap_task! {
     struct ReturnFocusTask {
         floater: u32,
@@ -171,7 +201,11 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let active = x11::active_window();
+            // Its watch was ended by a click (`person_chose`).
+            if !is_watched(self.floater) {
+                return;
+            }
+            let active = desktop::active_window();
             let (back, other) = {
                 let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
                 (watch.step(active, self.floater, is_watched), watch.other)
@@ -180,7 +214,7 @@ wrap_task! {
                 entry.1 = other;
             }
             if let Some(back) = back {
-                match x11::activate(back) {
+                match desktop::activate(back) {
                     Ok(()) => tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened"),
                     Err(e) => tracing::warn!(target: "pool:pane", "[floater] could not hand the foreground back: {e}"),
                 }
@@ -191,6 +225,37 @@ wrap_task! {
                 watched().retain(|(f, _)| *f != self.floater);
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+use x11 as desktop;
+#[cfg(target_os = "windows")]
+use win32 as desktop;
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use std::error::Error;
+
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+
+    /// The foreground window, if it is one on screen: the pane pool's hidden windows are not a place the person is.
+    pub(super) fn active_window() -> Option<u32> {
+        // SAFETY: no pointers are passed; a null or stale handle is answered as not visible.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return None;
+        }
+        Some(hwnd as usize as u32).filter(|w| *w != 0)
+    }
+
+    pub(super) fn activate(window: u32) -> Result<(), Box<dyn Error>> {
+        // SAFETY: a stale HWND fails harmlessly. A window handle is 32 bits, sign-extended.
+        if unsafe { SetForegroundWindow(window as i32 as isize as HWND) } == 0 {
+            return Err("Windows refused".into());
+        }
+        Ok(())
     }
 }
 
@@ -232,6 +297,28 @@ mod x11 {
 #[cfg(test)]
 mod tests {
     use super::{Watch, MAX_EPISODES};
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn only_a_floater_opened_without_the_person_asking_is_noted_and_only_once() {
+        super::note_cold_inactive("floating-asked", Some(true));
+        super::note_cold_inactive("floating-unsaid", None);
+        super::note_cold_inactive("floating-agent", Some(false));
+        assert!(!super::take_cold_inactive("floating-asked"));
+        assert!(!super::take_cold_inactive("floating-unsaid"));
+        assert!(super::take_cold_inactive("floating-agent"));
+        assert!(!super::take_cold_inactive("floating-agent"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_click_ends_the_watch_of_that_floater_only() {
+        super::watched().extend([(901, 10), (902, 10)]);
+        super::person_chose(901);
+        assert!(!super::is_watched(901));
+        assert!(super::is_watched(902));
+        super::person_chose(902);
+    }
 
     const APP: u32 = 10;
     const FLOATER: u32 = 77;

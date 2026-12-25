@@ -107,6 +107,17 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     let mut resume = request(Some(&worker.slug), "somewhere");
     resume.resume = true;
     assert_eq!(ask(&state, &lead, resume).await.unwrap_err().status, StatusCode::CONFLICT);
+    // Whoever asks where it stands is told how far it is, and why it waits.
+    let stands = |state: AppState| async move {
+        let asked = Json(serde_json::from_value(json!({ "agent": "Moving-worker" })).unwrap());
+        let answer = super::super::agent_handover::handle_agent_move_status(State(state), None, asked).await;
+        serde_json::from_slice::<Value>(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap()
+    };
+    assert_eq!(stands(state.clone()).await["moving"]["stage"], "asking");
+    progress::note(&worker.id, 1, 4, Duration::from_secs(100), std::time::Instant::now());
+    let waiting = stands(state.clone()).await;
+    assert_eq!(waiting["moving"]["percent"], 25, "{waiting}");
+    assert!(waiting["note"].as_str().unwrap().contains("so the other computer can keep up"), "{waiting}");
     // And bring_back waits for it.
     let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
     let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
@@ -114,6 +125,7 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     drop(claim);
     assert!(!move_in_flight(&worker.id), "released when the move ends");
+    assert_eq!(stands(state.clone()).await.get("moving"), None);
 }
 
 #[test]
@@ -141,6 +153,13 @@ fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_b
     let src = include_str!("agent_move.rs");
     assert!(src.contains("did not confirm the move ended"), "an unconfirmed end keeps the agent handed over");
     assert!(src.contains("did not answer where the move stands; nothing was changed"), "a resume that cannot read the destination's state changes nothing");
+}
+
+#[test]
+fn a_resumed_move_refused_for_its_saved_route_says_to_resume() {
+    // At the offer the agent is already handed over, so what is left to do after picking a model is the resume.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"route_to_copy(state, &target, "resume the move").map_err(stopped)"#), "the refusal at the offer names the resume");
 }
 
 #[test]
@@ -305,4 +324,234 @@ async fn a_dry_run_history_note_counts_the_reserve_and_memory_files_against_the_
     let limits = Limits { max_total_bytes: HISTORY_RESERVE_BYTES + (4 << 20), ..Limits::default() };
     let note = history_facts_with_limits(&state, &other, limits)["note"].as_str().unwrap().to_string();
     assert!(note.contains("all of it would be carried"), "{note}");
+}
+
+fn keep_a_move(state: &AppState, journals: &Path, archives: &Path, who: &AgentDefinition, name: &str, mark: Option<&str>) -> PathBuf {
+    std::fs::create_dir_all(journals).unwrap();
+    std::fs::create_dir_all(archives).unwrap();
+    let file = archives.join(name);
+    std::fs::write(&file, b"archive").unwrap();
+    let journal = Journal { move_id: "m".into(), attempt: 1, host: "narko".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into() };
+    std::fs::write(journals.join(format!("{}.json", who.id)), serde_json::to_vec(&journal).unwrap()).unwrap();
+    if let Some(hash) = mark {
+        let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "narko".into(), at_ms: 1, manifest_hash: hash.into() };
+        state.mstore.agent_handover_set(&who.id, Some(&mark)).unwrap();
+    }
+    file
+}
+
+#[tokio::test]
+async fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_kept() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-waiting");
+    let brought_back = agent(&state, "Sweep-back");
+    let other_move = agent(&state, "Sweep-other");
+
+    let kept = keep_a_move(&state, &journals, &archives, &waiting, "waiting.abf", Some("h"));
+    let gone = keep_a_move(&state, &journals, &archives, &brought_back, "back.abf", None);
+    let replaced = keep_a_move(&state, &journals, &archives, &other_move, "other.abf", Some("another-manifest"));
+    let orphan = archives.join("orphan.abf");
+    std::fs::write(&orphan, b"archive").unwrap();
+    std::fs::write(journals.join("notes.txt"), b"not a journal").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 5, "three archives and two journals");
+    assert!(kept.is_file() && journals.join(format!("{}.json", waiting.id)).is_file(), "a move waiting for a resume keeps both");
+    for removed in [&gone, &replaced, &orphan] {
+        assert!(!removed.exists(), "{removed:?}");
+    }
+    assert!(!journals.join(format!("{}.json", brought_back.id)).exists() && !journals.join(format!("{}.json", other_move.id)).exists());
+    assert!(journals.join("notes.txt").is_file(), "what is not a journal is left alone");
+    // A second start finds nothing more to remove.
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+}
+
+#[tokio::test]
+async fn a_start_where_the_shared_definitions_did_not_open_removes_nothing() {
+    // No definition store attached, as after a failed open: no hand-over mark can be read, so no move is known to be over.
+    let state = test_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-unopened");
+    let file = keep_a_move(&state, &journals, &archives, &waiting, "unopened.abf", None);
+    let unlisted = archives.join("unlisted.abf");
+    std::fs::write(&unlisted, b"archive").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+    assert!(file.is_file() && journals.join(format!("{}.json", waiting.id)).is_file(), "the stopped move can still be resumed");
+    assert!(unlisted.is_file(), "an archive is not judged without the definitions either");
+}
+
+#[tokio::test]
+async fn a_start_with_no_folders_has_nothing_to_remove() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    assert_eq!(sweep_in(&state.mstore, &data.path().join("move-journals"), &data.path().join("move-archives"), &|| false), 0);
+}
+
+#[tokio::test]
+async fn a_journal_stays_while_its_agent_is_still_handed_over_even_when_its_archive_file_is_gone() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-lost-file");
+    let file = keep_a_move(&state, &journals, &archives, &waiting, "lost.abf", Some("h"));
+    std::fs::remove_file(&file).unwrap();
+    sweep_in(&state.mstore, &journals, &archives, &|| false);
+    assert!(journals.join(format!("{}.json", waiting.id)).is_file(), "bring_back still has the journal that makes it ask the destination");
+}
+
+#[tokio::test]
+async fn the_archive_of_a_move_that_ends_during_a_sweep_is_not_listed_for_removal() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let ending = agent(&state, "Sweep-ending");
+    let file = keep_a_move(&state, &journals, &archives, &ending, "ending.abf", None);
+    let claim = MoveClaim::take(&ending.id).ok().expect("the move is in flight");
+    // The move was in flight when its journal was read and has ended by the sweep's last look (`false`): its archive is not
+    // among the files listed for removal.
+    sweep_in(&state.mstore, &journals, &archives, &|| false);
+    drop(claim);
+    assert!(file.is_file() && journals.join(format!("{}.json", ending.id)).is_file(), "an agent whose move is in flight keeps both");
+}
+
+#[tokio::test]
+async fn nothing_is_removed_while_a_move_runs() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let gone = agent(&state, "Sweep-busy");
+    let file = keep_a_move(&state, &journals, &archives, &gone, "busy.abf", None);
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| true), 0);
+    assert!(file.is_file() && journals.join(format!("{}.json", gone.id)).is_file());
+}
+
+#[tokio::test]
+async fn a_journal_written_by_another_version_finds_its_archive_in_this_versions_folder_and_is_kept() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-upgraded");
+    let carried = keep_a_move(&state, &journals, &archives, &waiting, "carried.abf", Some("h"));
+    // The journal was written under the older version's data folder, which the upgrade did not keep.
+    let old_file = data.path().join("versions").join("0.60.91").join("data").join("move-archives").join("carried.abf");
+    let mut journal: serde_json::Value = serde_json::from_slice(&std::fs::read(journals.join(format!("{}.json", waiting.id))).unwrap()).unwrap();
+    journal["file"] = serde_json::json!(old_file);
+    std::fs::write(journals.join(format!("{}.json", waiting.id)), serde_json::to_vec(&journal).unwrap()).unwrap();
+    assert_eq!(read_journal_at(&journals.join(format!("{}.json", waiting.id)), &archives).unwrap().file, carried);
+    sweep_in(&state.mstore, &journals, &archives, &|| false);
+    assert!(carried.is_file(), "the carried archive of a move still waiting stays");
+}
+
+#[tokio::test]
+async fn a_hand_over_to_a_computer_with_no_journal_is_not_brought_back_without_force() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Lost-lead");
+    let worker = agent(&state, "Lost-worker");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "charlie".into(), at_ms: 1, manifest_hash: "h".into() };
+    state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
+    assert!(read_journal(&worker.id).is_none());
+    let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
+    let req = |force: bool| -> crate::server::app_api::agent_handover::HandoverRequest { serde_json::from_value(json!({ "agent": worker.slug, "force": force })).unwrap() };
+    let refused = release_kept_move(&state, &actor, &req(false)).await.unwrap_err();
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.message);
+    assert!(refused.message.contains("charlie") && refused.message.contains("force"), "{}", refused.message);
+    // With force, or for a hand-over to a file, there is nothing to ask and it goes on.
+    let ok = release_kept_move(&state, &actor, &req(true)).await;
+    assert!(ok.is_ok(), "{ok:?}");
+    let to_file = crate::registry::Handover { to: "a file".into(), ..mark };
+    state.mstore.agent_handover_set(&worker.id, Some(&to_file)).unwrap();
+    let ok = release_kept_move(&state, &actor, &req(false)).await;
+    assert!(ok.is_ok(), "{ok:?}");
+}
+
+#[tokio::test]
+async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Audit-lead");
+    let worker = agent(&state, "Audit-worker");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let mark = crate::registry::Handover { state: crate::registry::Handover::HANDED_OVER.to_string(), to: "a file".into(), at_ms: 1, manifest_hash: "h".into() };
+    state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
+    let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
+    let answered = crate::server::app_api::agent_handover::handle_agent_bring_back(State(state.clone()), None, Json(req)).await;
+    assert_eq!(answered.status(), StatusCode::OK);
+    let mut dry = request(Some(&worker.slug), "nowhere-on-this-lan");
+    dry.dry_run = true;
+    run(&state, None, dry).await.unwrap_err();
+    let rows: Vec<_> = state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.target_agent == worker.slug).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in rows {
+        assert_eq!(row.source_agent.as_deref(), Some("you"), "{row:?}");
+        assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
+    }
+}
+
+#[test]
+fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
+    let cut = "memory file notes.md could not be read and was left out: access denied";
+    let contents = contents_of(&json!({ "memory_files": 1, "sessions": 1, "warnings": [cut] }));
+    assert!(contents.iter().any(|line| line.contains("notes.md")), "the offer names it: {contents:?}");
+
+    let answer = warnings_of(&contents, &json!({ "warnings": ["one session was opened read-only"] }));
+    assert_eq!(answer, vec![json!(cut), json!("one session was opened read-only")]);
+
+    let many: Vec<String> = (0..25).map(|i| format!("memory file {i}.md was cut")).collect();
+    let contents = contents_of(&json!({ "warnings": many }));
+    assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
+}
+
+#[tokio::test]
+async fn a_move_goes_on_when_its_caller_stops_waiting() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _ = done.send(());
+        Ok(json!({}))
+    };
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), to_completion(work)).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished).await.expect("still running").expect("it finished");
+}
+
+/// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
+/// so the destination keeps the route.
+#[tokio::test]
+async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
+    let (state, _dir) = seated_state();
+    state
+        .id_store
+        .bundle_upsert(&crate::backend::storage::store::Bundle {
+            id: "b-offer".into(),
+            name: "b-offer".into(),
+            description: String::new(),
+            is_blank: false,
+            is_global: false,
+            provider: "claude".into(),
+            model: String::new(),
+            instructions: String::new(),
+            instructions_by_provider: "{}".into(),
+            context_files: "[]".into(),
+            mcp_servers: "[]".into(),
+            skills: "[]".into(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        })
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Bundled", "", "host", 1, "");
+    def.memory_id = "b-offer".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let def = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    assert!(def.provider.is_empty(), "the agent has no provider of its own: {:?}", def.provider);
+    let saved = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, "claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017").unwrap();
+
+    let (harness, route) = offered_harness(&state, &def, crate::backend::model_gateway::launch::choice_of(&state.mstore, &id));
+    assert_eq!(harness, "claude");
+    let route = route.expect("the picked route is offered");
+    assert_eq!((route.harness, route.route, route.model), ("claude".to_string(), saved.route, saved.model));
 }

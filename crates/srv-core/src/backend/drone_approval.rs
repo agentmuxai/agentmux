@@ -5,9 +5,9 @@
 //!
 //! An Approval block stops its run and shows a person the proposed action and the inputs it was made from, the
 //! ones that came from outside text marked as such. Each open approval is kept here, with the key of the wait the
-//! run holds. The key never leaves AgentMux: an answer names the run and the block, and this finds the key. That
-//! is what keeps an agent, which can read a run's events, from answering for the person: the answering route
-//! accepts only the person's own client (`server::drone_approval_handlers`).
+//! run holds: an answer names the run and the block, and this finds the key. The wait is the person's to end
+//! (`drone_wait::open_for_person`): only [`answer`] ends it, and it is called by the route that accepts only the
+//! person's own client (`server::drone_approval_handlers`).
 //!
 //! It lives in the core, beside `drone_wait`, so the handlers can answer without reaching up into `drone/`.
 
@@ -81,7 +81,7 @@ pub fn answer(run_id: &str, block_id: &str, approve: bool, by: &str) -> Result<(
             None => return Err("nothing is waiting for an answer there: it was answered, it timed out, or the run ended".to_string()),
         }
     };
-    crate::backend::drone_wait::signal(&key, json!({ "approve": approve, "by": by }))
+    crate::backend::drone_wait::answer_as_person(&key, json!({ "approve": approve, "by": by }))
 }
 
 #[cfg(test)]
@@ -95,7 +95,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_reaches_the_wait_the_run_holds_and_only_once() {
         let key = crate::backend::drone_wait::new_key();
-        let rx = crate::backend::drone_wait::open(&key);
+        let rx = crate::backend::drone_wait::open_for_person(&key);
         register(card("r1", "b", "d1", 5), &key);
         answer("r1", "b", true, "operator").unwrap();
         assert_eq!(rx.await.unwrap(), json!({ "approve": true, "by": "operator" }));

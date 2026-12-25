@@ -22,7 +22,9 @@ fn the_daemons_architecture_words_are_read() {
 fn a_volume_is_named_by_provider_pin_and_architecture() {
     let x = hermes(Arch::X86_64);
     let a = hermes(Arch::Aarch64);
-    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-x86_64", x.version));
+    // The marker ends in the lock's digest, and so does the volume: a new lock is another volume.
+    let digest = x.marker().rsplit('-').next().unwrap().to_string();
+    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-x86_64-{digest}", x.version));
     assert_ne!(x.volume_name(), a.volume_name(), "another architecture is another volume");
     assert!(!x.volume_name().starts_with("agentmux-cli-"), "never a per-agent volume's name");
     assert!(x.volume_name().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)));

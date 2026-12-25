@@ -15,6 +15,7 @@ import { createTab } from "@/app/store/tab-actions";
 import { hostHas } from "@/util/host-caps";
 import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
+import { toggleMaximize } from "@/layout/lib/layoutRestoreCover";
 import { fireAndForget } from "@/util/util";
 import { genericClose, simpleCloseStaticTab } from "@/app/store/keymodel-nav";
 import { openCommandPalette } from "@/app/store/open-command-palette";
@@ -27,6 +28,8 @@ import { openWidgetCommands, widgetEntries } from "@/app/store/palette-open-comm
 import { keyCommandEntries } from "@/app/store/palette-key-commands";
 import { clearRecentEntry } from "@/app/store/palette-recent";
 import { openNewWindowFromHere } from "@/app/store/window-appearance";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { userInThisWindow } from "@/app/store/input-owner";
 import { destinationCommands } from "@/app/store/palette-destination-commands";
 import { runViewAction } from "@/app/store/view-actions";
@@ -174,7 +177,7 @@ function registerOpenCommands(): void {
     });
     commandRegistry.register({
         id: "open:tower",
-        get label() { return t("cmd.open.tower"); },
+        get label() { return t(towerLabelKey("cmd.open.tower")); },
         category: "Open",
         icon: "tower-observation",
         execute: (opts) => openPane({ meta: { view: "tower" } }, opts?.forceNew),
@@ -189,7 +192,7 @@ function registerOpenCommands(): void {
     });
     commandRegistry.register({
         id: "new:tower",
-        get label() { return t("cmd.new.tower"); },
+        get label() { return t(towerLabelKey("cmd.new.tower")); },
         category: "Open",
         icon: "tower-observation",
         execute: () => openPane({ meta: { view: "tower" } }, true),
@@ -257,6 +260,8 @@ function registerOpenViewCommands(): void {
     commandRegistry.register({
         id: "new:swarm",
         get label() { return t("cmd.new.swarm"); },
+        // The pane's old name still finds it.
+        keywords: "swarm",
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",
@@ -275,12 +280,26 @@ function registerOpenViewCommands(): void {
 /** The "Split" commands. */
 function registerSplitCommands(): void {
     commandRegistry.register({
+        id: "split:left",
+        get label() { return t("cmd.split.left"); },
+        category: "Split",
+        icon: "table-columns",
+        execute: () => handleSplitHorizontal("before"),
+    });
+    commandRegistry.register({
         id: "split:right",
         get label() { return t("cmd.split.right"); },
         category: "Split",
         icon: "table-columns",
         // What its key does (a Shortcuts pane that starts where the focused pane was).
         execute: () => handleSplitHorizontal("after"),
+    });
+    commandRegistry.register({
+        id: "split:up",
+        get label() { return t("cmd.split.up"); },
+        category: "Split",
+        icon: "table-list",
+        execute: () => handleSplitVertical("before"),
     });
     commandRegistry.register({
         id: "split:down",
@@ -470,7 +489,7 @@ function registerPaneCommands(): void {
             const focusedNode = layoutModel.focusedNode?.();
             // A pinned pane is drawn at its own place in every tab: it is not maximized.
             if (focusedNode != null && !paneIsPinned(focusedNode.data?.blockId ?? "")) {
-                layoutModel.magnifyNodeToggle(focusedNode.id);
+                toggleMaximize(layoutModel, focusedNode.id);
             }
         },
     });
@@ -716,6 +735,11 @@ function registerBarAndKeyCommands(): void {
     for (const entry of [...openWidgetCommands(), ...keyCommandEntries(), clearRecentEntry]) commandRegistry.register(entry);
     commandRegistry.addProvider(widgetEntries);
     commandRegistry.addProvider(tmuxSessionEntries);
+}
+
+/** The Tower commands name the process viewer of the system whose processes it lists: the server's. */
+function towerLabelKey(base: string): string {
+    return keyForSystem(knownSrvPlatform(), base, { win32: `${base}.win32`, darwin: `${base}.darwin` });
 }
 
 export function registerDefaultCommands(): void {

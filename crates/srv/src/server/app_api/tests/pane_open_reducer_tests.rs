@@ -1342,7 +1342,7 @@ fn files_view_meta_takes_the_folder_and_the_selection() {
     cmd.cwd = None;
     cmd.select = None;
     let meta = pane::build_pane_meta(&cmd).unwrap();
-    let home = dirs::home_dir().unwrap().to_string_lossy().into_owned();
+    let home = agentmux_common::home::dir().unwrap().to_string_lossy().into_owned();
     assert_eq!(meta["files:path"], home.as_str(), "defaults to home");
 }
 
@@ -2740,6 +2740,11 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     let (s, body) = post_json(&app, "/api/v1/ui/browser/open", merged(&auth, serde_json::json!({ "url": "https://github.com/" }))).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let pane = body["data"]["pane"].as_str().unwrap().to_string();
+    // With no shared folder the agent's own profile can't be made and the tab is Incognito, whose saved log gives no
+    // reasons. This test is about a tab with a profile, so name one.
+    let mut jar = crate::backend::obj::MetaMapType::new();
+    jar.insert("browser:identity".to_string(), serde_json::json!("profile:a-tests-own"));
+    crate::server::http_shell::broadcast_meta_update(&state, &pane, &jar).unwrap();
 
     // A fill is logged by its field, never its value.
     fake.plain.store(true, SeqCst);

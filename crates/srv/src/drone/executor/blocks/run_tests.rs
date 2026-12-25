@@ -22,6 +22,21 @@ fn done(code: i64, stdout: &str, stderr: &str) -> OneShotOutcome {
 }
 
 #[test]
+fn a_value_across_the_output_limit_leaves_no_part_of_it_in_the_outcome_or_the_error() {
+    let value = "made-up-value-0123456789-abcdefghij-XYZ!";
+    let scrubber = Scrubber::new(&[("api-key-deploy".to_string(), value.to_string())]);
+    // Starts 30 bytes before the limit, as read with the room past it.
+    let text = format!("{}{value}", "a".repeat(OUTPUT_CAP - 30));
+    let mut outcome = done(1, &text, &text);
+    hide(&mut outcome, &scrubber);
+    assert!(outcome.truncated);
+    assert_eq!(outcome.stdout, "a".repeat(OUTPUT_CAP - 30));
+    assert_eq!(outcome.stderr, outcome.stdout);
+    let error = outcome_of(&outcome, &[0]).unwrap_err();
+    assert!(!error.contains("made-up"), "{error}");
+}
+
+#[test]
 fn a_command_is_a_program_and_its_arguments_run_as_given() {
     let n = node(json!({ "command": ["scripts/verify.sh", "--tag", "v1"], "env": { "MODE": "ci" }, "cwd": "/work" }));
     let (one, ok) = compose(&n, &ExecutionScope::new()).unwrap();
@@ -87,7 +102,7 @@ fn what_started_the_run_is_outside_text() {
 #[test]
 fn a_host_command_and_the_things_not_given_yet_are_refused_with_a_reason() {
     let host = parse(&node(json!({ "command": ["ls"], "where": "host" }))).unwrap_err();
-    assert!(host.contains("named allowance") && host.contains("`where: container`"), "{host}");
+    assert!(host.contains("not a container step"), "{host}");
     assert!(parse(&node(json!({ "command": ["ls"], "where": "elsewhere" }))).is_err());
     assert!(parse(&node(json!({ "command": ["ls"], "where": "container" }))).is_ok());
     for key in ["hosts", "network", "stdin"] {

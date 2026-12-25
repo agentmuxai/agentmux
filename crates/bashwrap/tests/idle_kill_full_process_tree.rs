@@ -18,6 +18,8 @@
 // This binary must hold this checkout's code (`agentmux_common::checkout`).
 agentmux_common::checkout_guard!();
 
+mod own_files;
+
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -117,6 +119,7 @@ async fn bashwrap_binary_idle_kill_cleans_up_full_process_tree() {
 
     let start = Instant::now();
     let mut child = tokio::process::Command::new(bin)
+        .envs(own_files::vars())
         .args(["exec", "--tool-id=test-binary-idle-kill", &format!("--b64-cmd={b64}")])
         .env("AGENTMUX_BASHWRAP_IDLE_TIMEOUT_SECS", "1")
         .stdout(Stdio::null())
@@ -150,6 +153,7 @@ async fn bashwrap_binary_idle_kill_cleans_up_full_process_tree() {
         "process tree should be fully cleaned up once the wrapper binary \
          exits — found {survivors} process(es) still matching marker {marker:?}"
     );
+    own_files::assert_used();
 }
 
 /// `pgrep -f` lists one PID per line on Linux and macOS (BSD `pgrep` has no
@@ -178,6 +182,7 @@ async fn bashwrap_binary_idle_kill_takes_a_nohup_child_on_unix() {
         URL_SAFE_NO_PAD.encode(command.as_bytes())
     };
     let mut child = tokio::process::Command::new(bin)
+        .envs(own_files::vars())
         .args(["exec", "--tool-id=test-binary-idle-kill-unix", &format!("--b64-cmd={b64}")])
         .env("AGENTMUX_BASHWRAP_IDLE_TIMEOUT_SECS", "1")
         .stdout(Stdio::null())
@@ -196,4 +201,5 @@ async fn bashwrap_binary_idle_kill_takes_a_nohup_child_on_unix() {
         left = count_processes_with_marker(&marker);
     }
     assert_eq!(left, 0, "the idle-kill must take the whole group, the nohup child included");
+    own_files::assert_used();
 }

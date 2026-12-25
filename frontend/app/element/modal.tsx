@@ -87,7 +87,7 @@ import { fadeOutBackdrop } from "./modal-exit-fade";
 import { createBackdropDismiss, createModalCaret, type ModalCaret } from "./modal-caret";
 import { firstFocusable, lastFocusable } from "./modal-focus-trap";
 import { holdCaret } from "./modal-caret-guard";
-import { ModalTitleIdContext } from "./modal-parts";
+import { FocusSentinel, ModalTitleIdContext } from "./modal-parts";
 import { acquireRegionLock, releaseRegionLock } from "./modal-region-lock";
 import { push, remove, isReachable, type StackEntry } from "./modal-stack";
 
@@ -155,10 +155,11 @@ const ModalRootBindings: Component<{
     mount: HTMLElement;
     paintFirst?: boolean;
     scope: ModalScope;
+    pinsStayAbove?: boolean;
 }> = (p) => {
     usePaneOverlay(p.getClipEl, p.paintFirst ? { firstReadAfterLayout: true } : undefined);
     // A floater set to stay on top would cover a tab or window modal (it is its own OS window): it steps under for now.
-    if (p.scope !== "pane") onCleanup(holdFloatersBelowModal());
+    if (p.scope !== "pane" && !p.pinsStayAbove) onCleanup(holdFloatersBelowModal());
     onMount(() => {
         const el = p.getEl();
         const stop = el ? carryPaneScope(el, p.mount) : undefined;
@@ -210,6 +211,9 @@ export interface ModalProps {
      *  only the panel's own rectangle out of native browser panes. A click on the empty region still closes the
      *  modal and does nothing else. The command palette hangs from the top bar this way. */
     backdrop?: "dim" | "none";
+    /** Floating panes set to stay on top stay there while this is open: for a light panel that a press closes (the command
+     *  palette). Any other tab or window modal takes them under its window, so none of them covers it. */
+    pinsStayAbove?: boolean;
     /** The modal answers a press before anything else: its clip rectangle is read after the frame's layout, and on close
      *  the page's lock and the caret's return follow the frame that removed it, not the key's task. For a surface the person opens and closes by keystroke (the command palette). */
     paintFirst?: boolean;
@@ -225,6 +229,9 @@ export interface ModalProps {
      *  by the sentinels, the caret by modal-caret-guard.ts, and the panes' own focus code and the composer's stand back
      *  while a modal covers them (focusManager, `modalCovers`). */
     lockPage?: boolean;
+    /** The modal is mounted over part of a pane, and the rest of the pane stays live: Tab may leave the dialog (no
+     *  sentinels hold it) and it isn't announced as modal. */
+    coversPart?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
     panelClass?: string;
@@ -389,10 +396,8 @@ export const Modal: Component<ModalProps> = (props) => {
         setResolvedScope(resolved.scope);
         setFellBackFrom(resolved.fellBackFrom ?? null);
 
-        // Acquire the per-region scroll + inert lock. Reference-counted
-        // per lock-region element: the first modal in a region performs
-        // the real lock; later modals just bump the count so the lock
-        // stays active until the *last* modal in that region closes.
+        // Acquire the per-region scroll + inert lock. Reference-counted per lock-region element: the first modal in a
+        // region performs the real lock, later ones bump the count, and it stays until the last one there closes.
         if (lockRegion) acquireRegionLock(lockRegion);
 
         // Register in the scope-aware stack so ESC / backdrop dispatch
@@ -471,6 +476,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             ref={(el) => {
                                 rootRef = el;
                                 setThemeScopeActive(el, true);
+                                if (props.coversPart) el.setAttribute("aria-modal", "false");
                                 props.rootRef?.(el);
                                 onCleanup(() => props.rootRef?.(null));
                             }}
@@ -490,14 +496,9 @@ export const Modal: Component<ModalProps> = (props) => {
                             tabIndex={-1}
                             onKeyDown={handleKeyDown}
                         >
-                            <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} /></Show>
+                            <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} pinsStayAbove={props.pinsStayAbove} /></Show>
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
-                            <span
-                                class="modal-focus-sentinel"
-                                tabindex="0"
-                                aria-hidden="true"
-                                onFocus={onSentinelStartFocus}
-                            />
+                            <FocusSentinel off={props.coversPart} onFocus={onSentinelStartFocus} />
                             <div
                                 ref={panelRef}
                                 class={`modal-panel ${props.panelClass ?? ""}`}
@@ -514,12 +515,7 @@ export const Modal: Component<ModalProps> = (props) => {
                                 </Show>
                                 {props.children}
                             </div>
-                            <span
-                                class="modal-focus-sentinel"
-                                tabindex="0"
-                                aria-hidden="true"
-                                onFocus={onSentinelEndFocus}
-                            />
+                            <FocusSentinel off={props.coversPart} onFocus={onSentinelEndFocus} />
                         </div>
                     </ModalTitleIdContext.Provider>
                 </Portal>

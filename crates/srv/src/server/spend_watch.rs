@@ -68,6 +68,7 @@ pub(crate) fn start(state: AppState) {
     }
     // A route out of credits stops every agent on it; its first success ends that (`on_settled`).
     crate::backend::route_credits::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+    super::spend_watch_dsh::remove_copies();
     tokio::spawn(super::spend_watch_dsh::poll_balance(state.clone()));
     tokio::spawn(async move {
         let mut refresh = tokio::time::interval(REFRESH_EVERY);
@@ -157,8 +158,20 @@ fn forget_alert_off_route(slug: &str, on_route: bool, now: i64) {
     }
 }
 
+/// The blocks of definition `def_id` that a spend figure, warning or stop is put on and whose turn a stop interrupts: the ones in a
+/// tab and the parked ones, since an agent started by a schedule or a message, or whose pane was closed, runs with no pane.
+pub(super) fn blocks_of(state: &AppState, def_id: &str) -> Vec<String> {
+    match super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) {
+        Ok(all) => all.into_iter().filter(|(b, _)| obj::meta_get_string(&b.meta, "agentId", "") == def_id).map(|(b, _)| b.oid).collect(),
+        Err(e) => {
+            tracing::warn!(def_id, "spend watch: the blocks could not be listed, only the open panes are used: {e}");
+            worker_notes::live_panes_of(&state.mstore, def_id)
+        }
+    }
+}
+
 fn drop_stale(state: &AppState, def_id: &str, on_route: bool, now: i64) {
-    for block_id in worker_notes::live_panes_of(&state.mstore, def_id) {
+    for block_id in blocks_of(state, def_id) {
         let Some(block) = state.mstore.get::<obj::Block>(&block_id).ok().flatten() else { continue };
         for key in stale_keys(&block.meta, on_route, now) {
             set_meta(state, &block_id, key, Value::Null);
@@ -192,7 +205,10 @@ pub(super) fn publish_today(state: &AppState, def_id: &str, agent: &str, cap: Op
         }
         last.insert(agent.to_string(), now);
     }
-    let value = json!({ "day": now.div_euclid(86_400_000), "spent": spent, "cap": cap });
+    let mut value = json!({ "day": now.div_euclid(86_400_000), "spent": spent, "cap": cap });
+    if crate::backend::dsh_spend::container::is_partial(def_id, now) {
+        value["partial"] = json!(true);
+    }
     for block_id in worker_notes::live_panes_of(&state.mstore, def_id) {
         let same = state.mstore.get::<obj::Block>(&block_id).ok().flatten().is_some_and(|b| b.meta.get(TODAY_META_KEY) == Some(&value));
         if !same {
@@ -265,7 +281,7 @@ pub(crate) fn set_meta(state: &AppState, block_id: &str, key: &str, value: Value
 
 /// Takes `key` off every open pane of the agent that carries it.
 pub(crate) fn clear(state: &AppState, def_id: &str, key: &str) {
-    for block_id in worker_notes::live_panes_of(&state.mstore, def_id) {
+    for block_id in blocks_of(state, def_id) {
         let carries = state.mstore.get::<obj::Block>(&block_id).ok().flatten().is_some_and(|b| b.meta.get(key).is_some_and(|v| !v.is_null()));
         if carries {
             set_meta(state, &block_id, key, Value::Null);
@@ -275,14 +291,14 @@ pub(crate) fn clear(state: &AppState, def_id: &str, key: &str) {
 
 pub(super) fn warn(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
     let card = card(state, grant, hit, now);
-    for block_id in worker_notes::live_panes_of(&state.mstore, &grant.def_id) {
+    for block_id in blocks_of(state, &grant.def_id) {
         set_meta(state, &block_id, WARNING_META_KEY, card.clone());
     }
 }
 
 pub(super) fn stop(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
     let card = card(state, grant, hit, now);
-    for block_id in worker_notes::live_panes_of(&state.mstore, &grant.def_id) {
+    for block_id in blocks_of(state, &grant.def_id) {
         set_meta(state, &block_id, STOPPED_META_KEY, card.clone());
         set_meta(state, &block_id, WARNING_META_KEY, Value::Null);
         // The turn in flight ends now rather than retrying against the refusal.
@@ -446,7 +462,7 @@ mod tests {
         let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
         let now = 5_000;
-        spend::record("stop-return", "openrouter", model, &used, Some(1.0), now);
+        spend::record("stop-return", "stop-return", "openrouter", model, &used, Some(1.0), now);
         spend::set_alerted("stop-return", 100, now);
         forget_alert_off_route("stop-return", true, now);
         assert_eq!(spend::alerted("stop-return", now), 100, "on its route the stop stays counted as sent");
@@ -497,12 +513,12 @@ mod tests {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1, ..Default::default() };
         let now = agentmux_common::time::now_ms();
-        spend::record("view-agent", "openrouter", model, &used, Some(4.5), now);
+        spend::record("view-agent", "view-agent", "openrouter", model, &used, Some(4.5), now);
         let defs = store.agent_def_list().unwrap();
         let shown = view(&store, &store, &Default::default(), &defs, "view-def").expect("an agent on a route");
         assert_eq!((shown["spent_usd"].as_f64(), shown["cap_usd"].as_f64(), shown["stopped"].as_bool()), (Some(4.5), Some(cap::DEFAULT_AGENT_CAP_USD), Some(false)));
         assert!(view(&store, &store, &Default::default(), &defs, "plain-def").is_none(), "a login agent has no spend line");
-        spend::record("view-agent", "openrouter", model, &used, Some(cap::DEFAULT_AGENT_CAP_USD - 4.5), now);
+        spend::record("view-agent", "view-agent", "openrouter", model, &used, Some(cap::DEFAULT_AGENT_CAP_USD - 4.5), now);
         assert_eq!(view(&store, &store, &Default::default(), &defs, "view-def").unwrap()["stopped"], json!(true));
     }
 }

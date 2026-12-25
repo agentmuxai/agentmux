@@ -517,8 +517,8 @@ pub struct CommandAgentSetSeatData {
 #[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SeatInput {
-    /// One of `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    /// One of `foreman`, `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     /// At most 40 characters; blank means none.
     #[serde(default)]
@@ -542,6 +542,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lane: Option<String>,
+    /// The steward duty (this computer's disk space, updates and agents; one agent on a computer): `true` gives it, `false`
+    /// takes it away. Absent leaves it as it is. Clearing the seat ends it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// Request for `agent.pane.unregister`: forget a pane's registration, by
@@ -553,6 +558,11 @@ pub struct CommandAgentPaneUnregisterData {
     pub agent_id: String,
     #[serde(default)]
     pub block_id: String,
+    // Set by a person's own "stop receiving" action. Without it the block of a detached agent that was not stopped
+    // keeps its registration.
+    #[serde(default)]
+    #[ts(optional)]
+    pub explicit: Option<bool>,
 }
 
 /// Response for `agent.pane.unregister`.
@@ -667,7 +677,7 @@ pub struct AgentSetSeatResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SeatSummary {
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     pub qualifier: Option<String>,
     /// `null`: the agent reports to the operator.
@@ -677,6 +687,10 @@ pub struct SeatSummary {
     #[ts(optional)]
     pub also_leads: Option<Vec<SeatLead>>,
     pub area: Option<String>,
+    /// `true`: the agent holds its computer's steward duty; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// A seat's lead: its uid, and its name when this machine knows it (`null`

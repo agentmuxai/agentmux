@@ -199,7 +199,7 @@ async fn remote_agents(cx: &ToolCtx<'_>, action: &str, args: &Value, host: &str)
 /// pane (srv's `agent_notice`), then an `agent.open` that may
 /// install the worker's CLI (150 s), with room to spare. A wait that ran out
 /// while srv carried on would launch a worker that never gets its brief.
-const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
+pub(super) const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
 
 /// `spawn`: srv builds a worker from this agent's definition and opens it next to it
 /// (`/api/v1/agent/spawn`), then the brief goes to the worker as this
@@ -653,8 +653,8 @@ async fn ask_go_ahead(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     Ok(serde_json::to_string_pretty(&body)?)
 }
 
-/// `ask_pin_change`: asks the person to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the card from its own record of
-/// the pin, shows it in this agent's pane, and answers where the ask stands.
+/// `ask_pin_change`: asks to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the request from its own record of
+/// the pin, files it for the super agent's review and the person's countdown, and answers where it stands.
 async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let (Some(change), Some(kind), Some(agent_id)) = (str_arg(args, "pin_change"), str_arg(args, "pin_kind"), str_arg(args, "pin_agent")) else {
@@ -803,12 +803,12 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         }
     }
     let url = format!("{}/api/v1/agent/move", cx.local_url.trim_end_matches('/'));
-    // The destination's person decides while this waits: longer than a short request.
+    // The destination's person decides while this waits, and a very large history takes most of an hour to send.
     let resp = cx
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
-        .timeout(std::time::Duration::from_secs(60 * 30))
+        .timeout(std::time::Duration::from_secs(60 * 90))
         .json(&Value::Object(body))
         .send()
         .await
@@ -971,14 +971,12 @@ async fn lifecycle(cx: &ToolCtx<'_>, action: &str, args: &Value) -> Result<Strin
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let agent = str_arg(args, "agent").ok_or_else(|| anyhow::anyhow!("missing required parameter: agent"))?;
     let url = format!("{}/api/v1/agent/{action}", cx.local_url.trim_end_matches('/'));
-    let resp = cx
-        .client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, cx.auth_key)
-        .json(&json!({ "agent": agent }))
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let mut request = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&json!({ "agent": agent }));
+    if action == "start" {
+        // srv may first install the agent's CLI.
+        request = request.timeout(SPAWN_WAIT);
+    }
+    let resp = request.send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -1083,6 +1081,15 @@ async fn message_stats(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::test_stub::{stub_srv_after, Fixture};
+
+    #[tokio::test]
+    async fn a_start_outwaits_the_clients_own_limit() {
+        let wait = std::time::Duration::from_millis(600);
+        let srv = stub_srv_after(wait, "200 OK", json!({ "block_id": "b1" }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        lifecycle(&fx.cx(), "start", &json!({ "agent": "x" })).await.unwrap();
+    }
 
     #[test]
     fn every_action_is_in_the_schema() {

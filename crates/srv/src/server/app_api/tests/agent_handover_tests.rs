@@ -94,7 +94,8 @@ async fn bring_back_says_when_the_agents_scheduled_jobs_stay_paused() {
     let lead = agent(&state, "Lead", w_lead.path());
     let worker = agent(&state, "Worker", w_worker.path());
     state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
-    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    // By file: a hand-over to a computer with no record of the move is brought back only on force.
+    let mark = Handover { state: "handed_over".into(), to: "a file".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
     let mut job = crate::backend::cron::test_job("worker-job", "check in", &worker.slug, &worker.id, &worker.id);
     job.created_by = worker.slug.clone();
@@ -118,7 +119,8 @@ async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stan
     let (w_a, w_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let me = agent(&state, "Me", w_a.path());
     let stranger = agent(&state, "Stranger", w_b.path());
-    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    // By file: a hand-over to a computer with no record of the move is brought back only on force.
+    let mark = Handover { state: "handed_over".into(), to: "a file".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
 
     let (code, body) = bring_back(&state, &stranger, json!({ "agent": me.slug })).await;
@@ -287,4 +289,26 @@ async fn bring_back_waits_for_a_hand_over_that_is_still_running() {
     drop(claim);
     let (code, body) = bring_back(&state, &me, json!({})).await;
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
+
+/// A move is refused for a saved route that can't be read before the other computer is looked for: nothing is stopped.
+#[tokio::test]
+async fn an_agent_whose_saved_model_route_cannot_be_read_is_not_moved() {
+    use crate::backend::model_gateway::launch::CONTENT_TYPE;
+    use crate::server::app_api::agent_move::{handle_agent_move, MoveRequest};
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let unreadable = crate::backend::storage::AgentContent { agent_id: worker.id.clone(), content_type: CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 };
+    state.mstore.agent_content_set(&unreadable).unwrap();
+
+    for dry_run in [true, false] {
+        let req: MoveRequest = serde_json::from_value(json!({ "agent": worker.slug, "host": "elsewhere", "dry_run": dry_run })).unwrap();
+        let (status, answer) = read(handle_agent_move(State(state.clone()), who(&lead), Json(req)).await).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("saved model route can't be read"), "{answer}");
+    }
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
 }

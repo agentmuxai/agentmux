@@ -283,7 +283,9 @@ mod front {
             Ok(p) => p,
             Err(e) => return crate::fail(&e),
         };
-        let step = ApplyArgs { digest: Some(package.digest()), reader: owner_only::user_sid(), allow_domain_joined: a.allow_domain_joined, port: a.port, pause: true, ..nothing(Action::Install) };
+        // Run again over a service, an install keeps the port it has.
+        let port = plan::kept_port(a.port, installed_command(&winservice::service_name(channel)).as_deref());
+        let step = ApplyArgs { digest: Some(package.digest()), reader: owner_only::user_sid(), allow_domain_joined: a.allow_domain_joined, port, pause: true, ..nothing(Action::Install) };
         let code = if owner_only::is_elevated() {
             apply::run(channel, &ApplyArgs { pause: false, ..step })
         } else {
@@ -301,10 +303,10 @@ mod front {
     /// that already runs this version.
     pub fn update(channel: &str, a: &InstallArgs) -> i32 {
         let name = winservice::service_name(channel);
-        let Some(command) = win::open(&name, ServiceAccess::QUERY_CONFIG).ok().and_then(|s| s.query_config().ok()).map(|c| c.executable_path.to_string_lossy().into_owned()) else {
+        if installed_command(&name).is_none() {
             println!("The service {name} is not installed. `agentmux service install` installs it.");
             return 1;
-        };
+        }
         match plan::update_verdict(super::super::winsvc_report::installed_version(channel).as_deref(), crate::VERSION) {
             Ok(None) => {}
             Ok(Some(said)) => {
@@ -313,8 +315,13 @@ mod front {
             }
             Err(refusal) => return crate::fail(&refusal),
         }
-        let port = a.port.or_else(|| plan::port_of_command(&command));
-        install(channel, &InstallArgs { allow_domain_joined: a.allow_domain_joined, port })
+        install(channel, a)
+    }
+
+    /// The command line of the service `name`, when there is one that can be asked.
+    fn installed_command(name: &str) -> Option<String> {
+        let service = win::open(name, ServiceAccess::QUERY_CONFIG).ok()?;
+        Some(service.query_config().ok()?.executable_path.to_string_lossy().into_owned())
     }
 
     /// `service update --from <folder>`: the release the person staged is installed by the installed copy, as an administrator, and
@@ -345,9 +352,22 @@ mod front {
     }
 
     pub fn uninstall(channel: &str, purge: bool, yes: bool) -> i32 {
-        if !win::exists(&winservice::service_name(channel)) {
-            println!("The service {} is not installed.", winservice::service_name(channel));
-            return 1;
+        let name = winservice::service_name(channel);
+        // Anything but "there is no such folder" means there may be data: the administrator step looks for itself.
+        let data = data_root(channel).filter(|d| !std::fs::symlink_metadata(d).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        match plan::removal(win::exists(&name), purge, data.is_some()) {
+            plan::Removal::NotInstalled => {
+                println!("The service {name} is not installed.");
+                if let Some(data) = data {
+                    println!("Its data is still in {}: `agentmux service uninstall --purge` deletes it.", data.display());
+                }
+                return 1;
+            }
+            plan::Removal::NothingLeft => {
+                println!("The service {name} is not installed, and there is no data to delete.");
+                return 0;
+            }
+            plan::Removal::Service | plan::Removal::DataOnly => {}
         }
         if purge && !yes && !confirm_purge(channel) {
             println!("Nothing was removed.");
@@ -356,12 +376,17 @@ mod front {
         relay_installed(channel, Action::Uninstall, purge)
     }
 
+    /// The service's data folder, when Windows says where its folders are.
+    fn data_root(channel: &str) -> Option<std::path::PathBuf> {
+        match (win::known_folder(Known::ProgramFiles), win::known_folder(Known::ProgramData)) {
+            (Ok(f), Ok(d)) => Some(plan::layout(&f, &d, channel, "0").data_root),
+            _ => None,
+        }
+    }
+
     /// Ask in the terminal before the service's data is deleted. No terminal, no answer: it is not deleted.
     fn confirm_purge(channel: &str) -> bool {
-        let data = match (win::known_folder(Known::ProgramFiles), win::known_folder(Known::ProgramData)) {
-            (Ok(f), Ok(d)) => plan::layout(&f, &d, channel, "0").data_root,
-            _ => return false,
-        };
+        let Some(data) = data_root(channel) else { return false };
         if !std::io::stdin().is_terminal() {
             eprintln!("agentmux: --purge deletes {}: give --yes to do it without being asked", data.display());
             return false;
@@ -377,7 +402,8 @@ mod front {
     /// Run `action` as an administrator, by the installed copy (only administrators can change it).
     pub fn relay_installed(channel: &str, action: Action, purge: bool) -> i32 {
         let step = ApplyArgs { purge, pause: true, ..nothing(action) };
-        if !win::exists(&winservice::service_name(channel)) {
+        // A purge needs no service: it deletes what an uninstall left.
+        if !(action == Action::Uninstall && purge) && !win::exists(&winservice::service_name(channel)) {
             println!("The service {} is not installed.", winservice::service_name(channel));
             return 1;
         }

@@ -215,7 +215,9 @@ pub fn migration_failed_dialog_body(reason: &str) -> String {
     format!(
         "AgentMux could not update its data store and will not start.\n\n\
          {}\n\n\
-         Restart AgentMux to retry. Migrations only run after a copy of the \
+         Nothing is lost. Restart AgentMux to retry, or get the newest AgentMux \
+         from agentmux.ai and start that.\n\n\
+         Migrations only run after a copy of the \
          store is written to ~/.agentmux/shared/backups/pre-migration-*/ — \
          if the error above is about writing that copy, nothing was changed. \
          Run `muxlog srv` for the full log.",
@@ -806,33 +808,111 @@ async fn closed_before_ready(
     error
 }
 
-/// Show the person why an srv spawn failed, in plain words, for the failures the launcher can explain:
-/// a migration that could not run, or another server already holding this channel's data folder. Other
-/// errors are the caller's to log, as before. Kept here so Windows and Unix say the same words.
+/// What [`report_spawn_failure`]'s offer of the version before did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Only a Linux package install has a version to go back to.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum GoBack {
+    /// There was nothing to offer, or the question could not be put on screen.
+    NotOffered,
+    /// The person was asked and nothing was installed.
+    Declined,
+    /// The helper is waiting for this launcher to exit.
+    Accepted,
+}
+
+/// Show the person why an srv spawn failed, in plain words. Kept here so Windows and Unix say the same words.
+#[cfg_attr(not(any(target_os = "windows", all(test, target_os = "linux"))), allow(dead_code))]
 pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
+    report_spawn_failure(e, data_dir, crate::install_gate::show_start_failure, || GoBack::NotOffered);
+}
+
+/// [`show_spawn_failure`] where the version before can be offered (`offer`). A failure with a reason of its own is said
+/// before the question; a bare one only when nothing was offered, since the question already says the start failed.
+pub fn report_spawn_failure(
+    e: &SrvSpawnError,
+    data_dir: &std::path::Path,
+    show: impl FnOnce(&str, &str),
+    offer: impl FnOnce() -> GoBack,
+) {
+    // Whatever the failure, the start window must not stay up over what is asked or said next.
+    crate::install_gate::dismiss_start_window();
+    let words = spawn_failure_words(e, data_dir, &crate::logging::log_path());
+    if is_bare(e) {
+        if offer() == GoBack::NotOffered {
+            if let Some((title, body)) = words {
+                show(title, &body);
+            }
+        }
+        return;
+    }
+    if let Some((title, body)) = words {
+        show(title, &body);
+    }
+    offer();
+}
+
+/// Whether `e` tells the person no more than that the server did not start.
+fn is_bare(e: &SrvSpawnError) -> bool {
     match e {
-        SrvSpawnError::MigrationFailed(reason) => {
-            // On Windows the launcher has no console in release, so the dialog is the only thing the
-            // person sees; on Unix `show_fatal_dialog` prints today. Same helper either way.
-            crate::show_fatal_dialog(MIGRATION_FAILED_DIALOG_TITLE, &migration_failed_dialog_body(reason));
-        }
-        SrvSpawnError::DataDirHeld => {
-            // Another server (a headless one, or another launch) holds this channel's data folder:
-            // say so plainly rather than let the splash end on a failed start (task #49109).
-            crate::show_fatal_dialog(DATA_DIR_HELD_DIALOG_TITLE, &data_dir_held_dialog_body(data_dir));
-        }
-        SrvSpawnError::SharedFolderHeld(owner) => {
-            // Another version uses the shared folder and this one has to update it first: say who, and to close
-            // it, instead of a splash that ends on "interrupted".
-            crate::show_fatal_dialog(SHARED_FOLDER_HELD_DIALOG_TITLE, &shared_folder_held_dialog_body(owner));
-        }
-        SrvSpawnError::HeadlessRunning { url, .. } => {
-            // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one. Say where to use it.
-            crate::show_fatal_dialog(HEADLESS_RUNNING_DIALOG_TITLE, &headless_running_dialog_body(url));
-        }
-        _ => {}
+        SrvSpawnError::BinaryNotFound(_) | SrvSpawnError::SpawnFailed(_) | SrvSpawnError::EstartTimeout | SrvSpawnError::EstartChannelClosed => true,
+        #[cfg(target_os = "windows")]
+        SrvSpawnError::JobAssignFailed(_) | SrvSpawnError::ResumeFailed(_) => true,
+        _ => false,
     }
 }
+
+/// What to say about a server that did not start. No catch-all: a new way to fail has to be given words here, or a
+/// reason in the tests for having none.
+fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path, log: &std::path::Path) -> Option<(&'static str, String)> {
+    Some(match e {
+        SrvSpawnError::BinaryNotFound(_) => (
+            START_FAILED_DIALOG_TITLE,
+            start_failed_body("A program AgentMux needs is missing from its install, so AgentMux did not start. Install AgentMux again.", log),
+        ),
+        SrvSpawnError::SpawnFailed(_) => (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY, log)),
+        #[cfg(target_os = "windows")]
+        SrvSpawnError::JobAssignFailed(_) | SrvSpawnError::ResumeFailed(_) => {
+            (START_FAILED_DIALOG_TITLE, start_failed_body(NOT_STARTED_BODY, log))
+        }
+        SrvSpawnError::EstartChannelClosed => (
+            START_FAILED_DIALOG_TITLE,
+            start_failed_body(
+                "AgentMux's background service stopped before it was ready, so AgentMux did not start. \
+                 Start AgentMux again; if this keeps happening, install it again.",
+                log,
+            ),
+        ),
+        // `spawn_srv` prepares the data and starts again; an srv that still asks comes back as `MigrationFailed`.
+        SrvSpawnError::NeedsPrepare(_) => return None,
+        SrvSpawnError::MigrationFailed(reason) => (MIGRATION_FAILED_DIALOG_TITLE, migration_failed_dialog_body(reason)),
+        // Another server (a headless one, or another launch) holds this channel's data folder: say so plainly rather
+        // than let the splash end on a failed start.
+        SrvSpawnError::DataDirHeld => (DATA_DIR_HELD_DIALOG_TITLE, data_dir_held_dialog_body(data_dir)),
+        // Another version uses the shared folder and this one has to update it first: say who, and to close it.
+        SrvSpawnError::SharedFolderHeld(owner) => (SHARED_FOLDER_HELD_DIALOG_TITLE, shared_folder_held_dialog_body(owner)),
+        // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
+        SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
+        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, start_failed_body(SLOW_START_DIALOG_BODY, log)),
+    })
+}
+
+const START_FAILED_DIALOG_TITLE: &str = "AgentMux couldn't start";
+#[cfg(not(target_os = "linux"))]
+const NOT_STARTED_BODY: &str = "AgentMux's background service could not be started, so AgentMux did not start. \
+Antivirus software may be blocking it. Start AgentMux again; if this keeps happening, install it again.";
+#[cfg(target_os = "linux")]
+const NOT_STARTED_BODY: &str = "AgentMux's background service could not be started, so AgentMux did not start. \
+Start AgentMux again; if this keeps happening, install it again.";
+
+/// `what` happened, and where the log that has the reason is.
+fn start_failed_body(what: &str, log: &std::path::Path) -> String {
+    format!("{what}{}", crate::logging::log_note_for(log))
+}
+
+const SLOW_START_DIALOG_TITLE: &str = "AgentMux took too long to start";
+const SLOW_START_DIALOG_BODY: &str = "AgentMux's background service did not answer in time, so AgentMux did not start. \
+This can happen on a busy or slow computer: start AgentMux again.";
 
 /// Resolve the agentmux-srv binary path from the LAUNCHER's vantage
 /// point.
@@ -907,10 +987,130 @@ pub fn assign_pid_to_job(
 mod migration_failed_tests {
     use super::*;
 
+    /// A data update that failed is shown by the desktop's own box, with the start window taken down first.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_start_is_shown_by_a_native_box() {
+        use std::os::unix::fs::PermissionsExt;
+        // The box is another program and the start window a variable of the environment: run in a process of its own.
+        if std::env::var_os("AGENTMUX_TEST_SHOW_FAILURE").is_some() {
+            show_spawn_failure(&SrvSpawnError::MigrationFailed("disk full".into()), std::path::Path::new("data"));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let zenity = dir.path().join("zenity");
+        std::fs::write(&zenity, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/shown\"\n").unwrap();
+        std::fs::set_permissions(&zenity, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ready = dir.path().join("ready");
+        let tests = module_path!().split_once("::").unwrap().1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([format!("{tests}::a_failed_start_is_shown_by_a_native_box").as_str(), "--exact"])
+            .env("AGENTMUX_TEST_SHOW_FAILURE", "1")
+            .env("AGENTMUX_SPLASH_READY_FILE", &ready)
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(ready.exists(), "the start window is taken down");
+        let shown = std::fs::read_to_string(dir.path().join("shown")).expect("a box");
+        assert!(shown.contains("disk full"), "{shown}");
+    }
+
     #[test]
     fn display_names_the_migration_and_carries_srv_reason() {
         let e = SrvSpawnError::MigrationFailed("migration 0007 failed: disk I/O error".into());
         assert_eq!(e.to_string(), "database migration failed: migration 0007 failed: disk I/O error");
+    }
+
+    /// The ways a start can fail that have no words of their own, and why.
+    const WITHOUT_WORDS: [(&str, &str); 1] = [("NeedsPrepare", "spawn_srv handles it, and turns a repeat into MigrationFailed")];
+
+    fn every_failure() -> Vec<SrvSpawnError> {
+        vec![
+            SrvSpawnError::BinaryNotFound("x".into()),
+            SrvSpawnError::SpawnFailed("x".into()),
+            #[cfg(target_os = "windows")]
+            SrvSpawnError::JobAssignFailed("x".into()),
+            #[cfg(target_os = "windows")]
+            SrvSpawnError::ResumeFailed("x".into()),
+            SrvSpawnError::EstartTimeout,
+            SrvSpawnError::EstartChannelClosed,
+            SrvSpawnError::MigrationFailed("x".into()),
+            SrvSpawnError::NeedsPrepare("x".into()),
+            SrvSpawnError::DataDirHeld,
+            SrvSpawnError::SharedFolderHeld(String::new()),
+            SrvSpawnError::HeadlessRunning { owner: String::new(), url: String::new() },
+        ]
+    }
+
+    #[test]
+    fn every_way_a_start_can_fail_has_words_or_a_reason_not_to() {
+        for e in every_failure() {
+            let debug = format!("{e:?}");
+            let name = debug.split(['(', ' ']).next().unwrap();
+            let listed = WITHOUT_WORDS.iter().any(|(n, _)| *n == name);
+            assert_eq!(spawn_failure_words(&e, std::path::Path::new("data"), std::path::Path::new("no-log")).is_none(), listed, "{name}");
+        }
+    }
+
+    /// A log in a folder of the test's own.
+    fn a_log() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        std::fs::write(&log, "line").unwrap();
+        (dir, log)
+    }
+
+    #[test]
+    fn a_server_that_stops_at_once_is_said_with_the_log_and_what_to_do() {
+        let (_dir, log) = a_log();
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data"), &log).expect("a box");
+        assert!(body.contains(&log.display().to_string()) && body.contains("Start AgentMux again"), "{body}");
+    }
+
+    #[test]
+    fn a_slow_start_names_the_log_too() {
+        let (_dir, log) = a_log();
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data"), &log).expect("a box");
+        assert!(body.contains(&log.display().to_string()) && body.contains("start AgentMux again"), "{body}");
+    }
+
+    #[test]
+    fn antivirus_is_not_blamed_on_linux() {
+        assert_eq!(NOT_STARTED_BODY.contains("Antivirus"), !cfg!(target_os = "linux"));
+    }
+
+    /// What is said and asked, in order.
+    fn said_and_asked(e: SrvSpawnError, answer: GoBack) -> Vec<&'static str> {
+        let order = std::cell::RefCell::new(Vec::new());
+        report_spawn_failure(&e, std::path::Path::new("data"), |_, _| order.borrow_mut().push("box"), || {
+            order.borrow_mut().push("offer");
+            answer
+        });
+        order.into_inner()
+    }
+
+    #[test]
+    fn a_bare_failure_gets_a_box_only_when_no_way_back_was_offered() {
+        let bare: [fn() -> SrvSpawnError; 3] =
+            [|| SrvSpawnError::EstartChannelClosed, || SrvSpawnError::EstartTimeout, || SrvSpawnError::SpawnFailed("x".into())];
+        for e in bare {
+            assert_eq!(said_and_asked(e(), GoBack::NotOffered), ["offer", "box"]);
+            assert_eq!(said_and_asked(e(), GoBack::Declined), ["offer"]);
+            assert_eq!(said_and_asked(e(), GoBack::Accepted), ["offer"]);
+        }
+    }
+
+    #[test]
+    fn a_failure_with_a_reason_says_it_before_offering_the_way_back() {
+        let e = SrvSpawnError::MigrationFailed("disk full".into());
+        assert_eq!(said_and_asked(e, GoBack::Declined), ["box", "offer"]);
+    }
+
+    #[test]
+    fn a_server_too_slow_to_start_is_said_on_screen() {
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data"), std::path::Path::new("no-log")).expect("a box");
+        assert!(body.contains("start AgentMux again"), "{body}");
     }
 
     #[test]
@@ -918,6 +1118,8 @@ mod migration_failed_tests {
         let body = migration_failed_dialog_body("open shared store: database is locked");
         assert!(body.contains("open shared store: database is locked"));
         assert!(body.contains("Restart AgentMux to retry"));
+        assert!(body.contains("Nothing is lost"));
+        assert!(body.contains("the newest AgentMux from agentmux.ai"), "must give a way on besides retrying");
         assert!(body.contains("shared/backups/pre-migration-"), "must say where the pre-run copy lives");
     }
 

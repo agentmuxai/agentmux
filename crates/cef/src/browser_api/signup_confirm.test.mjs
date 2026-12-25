@@ -5,7 +5,7 @@
 //
 // The fields that take the same strong password as the one the person was offered (`signup_fill.rs`, `CONFIRM_FIELDS`): the
 // confirm field of a sign-up, however the page names it, and never a current password or a PIN. The function is cut out of its
-// Rust source with `__SHOWN__` and `__INDEX__` put in, as the host sends it, and called on the offered field. jsdom has no
+// Rust source with `__CURRENT_OF__`, `__SHOWN__` and `__INDEX__` put in, as the host sends it, and called on the offered field. jsdom has no
 // layout, so a box is given to every element unless it carries `data-hidden`.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,8 +21,9 @@ function constant(name, quote) {
 }
 
 const SHOWN = constant("SHOWN", 'r#"');
+const CURRENT_OF = constant("CURRENT_OF", 'r#"');
 const CONFIRM = constant("CONFIRM_FIELDS", 'r#"');
-const fn = (index) => new Function(`return (${CONFIRM.replace("__SHOWN__", SHOWN).replace("__INDEX__", String(index))});`)();
+const fn = (index) => new Function(`return (${CONFIRM.replace("__CURRENT_OF__", CURRENT_OF).replace("__SHOWN__", SHOWN).replace("__INDEX__", String(index))});`)();
 
 beforeAll(() => {
     Element.prototype.getClientRects = function () {

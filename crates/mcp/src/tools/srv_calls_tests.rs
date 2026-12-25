@@ -44,6 +44,7 @@ fn calls() -> Vec<Call> {
         c(Memory, "MemoryRead", json!({ "filename": "a.md" }), "memory/read", true),
         c(Memory, "MemoryWrite", json!({ "filename": "a.md", "content": "x" }), "memory/write", false),
         c(Memory, "MemoryHistory", json!({ "filename": "a.md" }), "memory/history", true),
+        c(Memory, "MemoryHistorySearch", json!({ "query": "x" }), "memory/history/search", true),
         c(Memory, "MemoryDiff", json!({ "from_version_id": "v1", "to_version_id": "v2" }), "memory/diff", true),
         c(Memory, "MemoryRevert", json!({ "filename": "a.md", "target_version_id": "v1" }), "memory/revert", false),
         c(GlobalMemory, "GlobalMemoryList", json!({}), "globalmemory/list", true),

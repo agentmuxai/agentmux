@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Factory detail panel: switching the selected gate re-derives its words (the Show keeps its
- * children across gate-to-gate changes), the gate's button names the stage it actually opens, and a
- * multi-source stage's median is labelled approximate.
+ * The Factory pane's tiles and detail panel: they name stages and checkpoints and say a checkpoint's rule, and nothing about
+ * tasks; switching the selected gate re-derives its words (the Show keeps its children across gate-to-gate changes).
  */
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
@@ -19,50 +18,40 @@ import type { FactoryGate, FactoryNode } from "./factory-graph";
 
 afterEach(() => cleanup());
 
-function gate(id: string, count: number | null, stored: Partial<FactoryGate> = {}): FactoryGate {
-    return { id, afterNodeId: "specd", count, tracked: count !== null, marked: false, failing: 0, recent: [], label: null, who: "", needs: "", resetsOn: "", ...stored };
+function gate(id: string, stored: Partial<FactoryGate> = {}): FactoryGate {
+    return { id, afterNodeId: "specd", label: null, who: "", needs: "", resetsOn: "", ...stored };
 }
 
-function node(sources: string[], medianTokens: number): FactoryNode {
-    return {
-        id: "waiting",
-        sources,
-        stage: { id: "waiting", name: "Waiting" },
-        count: 3,
-        held: 0,
-        oldestUpdatedAt: null,
-        medianTokens,
-        drone: null,
-    } as unknown as FactoryNode;
+function node(drone: string | null = null): FactoryNode {
+    return { id: "waiting", sources: ["specd"], stage: { id: "waiting", name: "Waiting" }, drone } as unknown as FactoryNode;
 }
 
-const afterNode = node(["specd"], 10);
-
-function mount(props: { gate: FactoryGate | null; node: FactoryNode | null }) {
+function mount(props: { gate: FactoryGate | null; node: FactoryNode | null; onOpenDrone?: (id: string) => void }) {
     return createRoot(() => {
         const [gateSig, setGate] = createSignal<FactoryGate | null>(props.gate);
         const [nodeSig] = createSignal<FactoryNode | null>(props.node);
-        const view = render(() => (
-            <FactoryDetail node={nodeSig()} gate={gateSig()} afterNode={afterNode} now={0} onOpenStage={() => undefined} onOpenDrone={() => undefined} />
-        ));
+        const view = render(() => <FactoryDetail node={nodeSig()} gate={gateSig()} onOpenDrone={props.onOpenDrone ?? (() => undefined)} />);
         return { view, setGate };
     });
 }
 
+/** Words a task count or a way into the task board would need. */
+const TASK_WORDS = /Kanban|waiting|oldest|tokens|on hold|#\d/i;
+
 describe("the gate detail panel", () => {
-    it("shows each selected gate's own words, not the first gate's", () => {
-        const { view, setGate } = mount({ gate: gate("spec-approval", 2), node: null });
+    it("shows each selected gate's own name and rule, not the first gate's", () => {
+        const { view, setGate } = mount({ gate: gate("spec-approval"), node: null });
         const heading = () => view.container.querySelector(".factory-detail h3")?.textContent;
         expect(heading()).toBe("Spec approval");
         expect(view.container.textContent).toContain("waits for your word");
-        setGate(gate("checks", 5));
+        setGate(gate("checks"));
         expect(heading()).toBe("Checks");
         expect(view.container.textContent).toContain("waits for its checks");
-        expect(view.container.textContent).toContain("5 waiting");
+        expect(view.container.querySelector("button")).toBeNull();
     });
 
     it("speaks a stored-graph gate in its own label and who/needs, never raw keys", () => {
-        const stored = gate("outline-approval", null, { label: "Outline approval", who: "person", needs: "marks", resetsOn: "new_head" });
+        const stored = gate("outline-approval", { label: "Outline approval", who: "person", needs: "marks", resetsOn: "new_head" });
         const { view } = mount({ gate: stored, node: null });
         expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Outline approval");
         expect(view.container.textContent).toContain("marked by hand");
@@ -70,100 +59,95 @@ describe("the gate detail panel", () => {
         expect(view.container.textContent).not.toContain("factory.gate.");
     });
 
-    it("names the following stage its button opens", () => {
-        const { view } = mount({ gate: gate("spec-approval", 2), node: null });
-        expect(view.container.textContent).toContain("Open Waiting in Kanban");
-    });
-});
-
-describe("a marked gate's detail", () => {
-    const marked = (recent: FactoryGate["recent"], failing = 0): FactoryGate => ({
-        id: "operator-word",
-        afterNodeId: "merged",
-        count: 2,
-        tracked: true,
-        marked: true,
-        failing,
-        recent,
-        label: null,
-        who: "",
-        needs: "",
-        resetsOn: "",
-    });
-
-    it("lists who marked what and how long ago, and the person's words only as the quote the machine heard", () => {
-        const { view } = mount({
-            gate: marked([
-                { task: "#12", state: "passed", effect: "passed", by: "agent-a", at: 0, quote: { person: "the-person", text: "go ahead", at: 1 } },
-            ]),
-            node: null,
-        });
-        const text = view.container.textContent ?? "";
-        expect(text).toContain("Recent marks");
-        expect(text).toContain("#12");
-        expect(text).toContain("agent-a");
-        expect(view.container.querySelector(".factory-mark__quote")?.textContent).toContain("go ahead");
-        expect(view.container.querySelector(".factory-mark--passed")).not.toBeNull();
-    });
-
-    it("draws a mark that does not count outlined and says why, and shows no quote it was never given", () => {
-        const { view } = mount({
-            gate: marked([{ task: "#7", state: "passed", effect: "passed_unattested", by: "agent-b", at: 0 }]),
-            node: null,
-        });
-        expect(view.container.querySelector(".factory-mark--passed_unattested")).not.toBeNull();
-        expect(view.container.textContent).toContain("an agent says the person approved; no quote");
-        expect(view.container.querySelector(".factory-mark__quote")).toBeNull();
-    });
-
-    it("says how many fail, and shows no marks section for a gate nobody marked", () => {
-        const failing = mount({ gate: marked([{ task: "#3", state: "failed", effect: "failed", by: "agent-c", at: 0, note: "clipped" }], 1), node: null });
-        expect(failing.view.container.querySelector(".factory-gate__failing")?.textContent).toBe("1 failing");
-        expect(failing.view.container.textContent).toContain("clipped");
-        cleanup();
-        const none = mount({ gate: gate("checks", 2), node: null });
-        expect(none.view.container.querySelector(".factory-marks")).toBeNull();
-        expect(none.view.container.querySelector(".factory-gate__failing")).toBeNull();
-    });
-
     it("names a gate the app has no words for by the graph's label and shows no rule line", () => {
-        const { view } = mount({ gate: { ...marked([]), id: "sources-checked", label: "Sources checked" }, node: null });
+        const { view } = mount({ gate: gate("sources-checked", { label: "Sources checked" }), node: null });
         expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Sources checked");
+        expect(view.container.querySelector(".factory-detail p")).toBeNull();
+    });
+
+    it("says nothing about tasks for any built-in gate", () => {
+        const ids = ["spec-approval", "checks", "review", "merge-queue", "look-check", "operator-word"];
+        for (const id of ids) {
+            const { view } = mount({ gate: gate(id), node: null });
+            expect(view.container.querySelector(".factory-detail h3")?.textContent).not.toBe(id);
+            expect(view.container.textContent).not.toMatch(/Kanban|oldest|tokens|on hold|#\d/i);
+            cleanup();
+        }
+        const stored = mount({ gate: gate("linked", { label: "Linked", who: "computed", needs: "computed" }), node: null });
+        expect(stored.view.container.textContent).not.toMatch(TASK_WORDS);
     });
 });
 
-describe("the graph canvas (fallback layout, before the worker answers)", () => {
-    const fnode = (id: string, name: string): FactoryNode =>
-        ({ id, sources: [id], stage: { id, name }, count: 2, held: 0, oldestUpdatedAt: null, medianTokens: null, drone: null }) as unknown as FactoryNode;
-
-    it("places stage and gate tiles in flow order with drawn edges between consecutive tiles", () => {
-        const view = createRoot(() =>
-            render(() => (
-                <FactoryGraph
-                    chain={[fnode("a", "Alpha"), fnode("b", "Beta")]}
-                    gates={[gate("g1", 2, { afterNodeId: "a" })]}
-                    needs={null}
-                    narrow={false}
-                    zoom={1}
-                    blockId="board-1"
-                    now={0}
-                    selected={null}
-                    onPickNode={() => undefined}
-                    onPickGate={() => undefined}
-                />
-            )),
-        );
-        const tiles = [...view.container.querySelectorAll(".factory-graph__tile")];
-        expect(tiles).toHaveLength(3);
-        // No measured width in jsdom: the fallback stacks one column at the engine's margin and pitch.
-        expect(tiles[0].getAttribute("style")).toContain("left: 12px");
-        expect(tiles[0].getAttribute("style")).toContain("top: 12px");
-        expect(tiles[1].getAttribute("style")).toContain("top: 124px");
-        expect(view.container.querySelector("[data-factory-gate='g1']")).not.toBeNull();
-        const wires = [...view.container.querySelectorAll(".factory-edge")];
-        expect(wires).toHaveLength(2);
-        expect(wires[0].getAttribute("d")).toMatch(/^M /);
+describe("the stage detail panel", () => {
+    it("shows the stage's name, and the way into its Drone only where it has one", () => {
+        const plain = mount({ gate: null, node: node() });
+        expect(plain.view.container.querySelector(".factory-detail")?.textContent).toBe("Waiting");
+        expect(plain.view.container.querySelector("button")).toBeNull();
         cleanup();
+        const onOpenDrone = vi.fn();
+        const driven = mount({ gate: null, node: node("drone-triager"), onOpenDrone });
+        fireEvent.click(driven.view.getByText("Open Drone"));
+        expect(onOpenDrone).toHaveBeenCalledWith("drone-triager");
+    });
+});
+
+describe("the open factory's chart", () => {
+    const fnode = (id: string, name: string, drone: string | null = null): FactoryNode =>
+        ({ id, sources: [id], stage: { id, name }, drone }) as unknown as FactoryNode;
+
+    const chart = (props: { chain: FactoryNode[]; gates: FactoryGate[]; needs?: FactoryNode | null; onPickNode?: (id: string) => void; onPickGate?: (id: string) => void; selected?: string }) =>
+        render(() => (
+            <FactoryGraph
+                chain={props.chain}
+                gates={props.gates}
+                needs={props.needs ?? null}
+                selected={props.selected ? { kind: "gate", id: props.selected } : null}
+                onPickNode={props.onPickNode ?? (() => undefined)}
+                onPickGate={props.onPickGate ?? (() => undefined)}
+            />
+        ));
+
+    const lines = (root: HTMLElement) => [...root.querySelectorAll(".factory-flow__step")].map((step) => step.textContent);
+
+    it("is the template view's straight line: stages in order, each stop saying whether it is for you or a check", () => {
+        const onPickGate = vi.fn();
+        const view = chart({
+            chain: [fnode("specd", "Spec approved"), fnode("progress", "Building"), fnode("review", "Review")],
+            gates: [gate("spec-approval"), gate("review", { afterNodeId: "progress" }), gate("operator-word", { afterNodeId: "review", label: "Release word", who: "person" })],
+            needs: fnode("needs", "Needs a person"),
+            onPickGate,
+        });
+        expect(lines(view.container)).toEqual([
+            "Spec approved",
+            "Stops for you: Spec approval",
+            "Building",
+            "Check: Review",
+            "Review",
+            "Stops for you: Release word",
+        ]);
+        expect(view.container.querySelector("svg")).toBeNull();
+        expect(view.container.querySelector(".factory-flow__aside")?.textContent).toContain("Needs a person");
+        // A stage is its name, and only a gate is a button.
+        expect([...view.container.querySelectorAll("button")].map((b) => b.getAttribute("data-factory-gate"))).toEqual(["spec-approval", "review", "operator-word"]);
+        fireEvent.click(view.container.querySelector("[data-factory-gate='review']")!);
+        expect(onPickGate).toHaveBeenCalledWith("review");
+    });
+
+    it("picks a stop for you when it is pressed, and keeps it marked as a stop while it shows as selected", () => {
+        const onPickGate = vi.fn();
+        const view = chart({ chain: [fnode("specd", "Spec approved")], gates: [gate("spec-approval")], selected: "spec-approval", onPickGate });
+        const stop = view.container.querySelector<HTMLButtonElement>("button[data-factory-gate='spec-approval']")!;
+        fireEvent.click(stop);
+        expect(onPickGate).toHaveBeenCalledWith("spec-approval");
+        expect(stop.getAttribute("aria-pressed")).toBe("true");
+        expect(stop.closest(".factory-flow__step")?.classList.contains("factory-flow__step--person")).toBe(true);
+    });
+
+    it("makes a stage that a Drone runs a button, in the line and beside it", () => {
+        const onPickNode = vi.fn();
+        const view = chart({ chain: [fnode("a", "Alpha", "d1")], gates: [], needs: fnode("needs", "Needs me", "d2"), onPickNode });
+        for (const id of ["a", "needs"]) fireEvent.click(view.container.querySelector(`button[data-factory-node='${id}']`)!);
+        expect(onPickNode.mock.calls).toEqual([["a"], ["needs"]]);
     });
 });
 
@@ -227,13 +211,28 @@ describe("the narrow-width observer", () => {
     });
 });
 
-describe("the stage detail panel", () => {
-    it("marks a multi-source stage's median approximate, and only then", () => {
-        const multi = mount({ gate: null, node: node(["review", "needs"], 42) });
-        expect(multi.view.container.textContent).toContain("median 42 tokens (approx.)");
-        cleanup();
-        const single = mount({ gate: null, node: node(["review"], 42) });
-        expect(single.view.container.textContent).toContain("median 42 tokens");
-        expect(single.view.container.textContent).not.toContain("(approx.)");
+describe("a step pressed in a narrow pane", () => {
+    it.each(["checks", "spec-approval"])("is scrolled clear of the rule when pressed or reached by keyboard (%s)", (id) => {
+        const scrolled = vi.fn();
+        Element.prototype.scrollIntoView = scrolled;
+        const view = render(() => (
+            <div class="factory--narrow">
+                <FactoryGraph chain={[node()]} gates={[gate(id, { afterNodeId: "waiting" })]} needs={null} selected={null} onPickNode={() => undefined} onPickGate={() => undefined} />
+                <aside class="factory-detail" />
+            </div>
+        ));
+        const step = view.container.querySelector<HTMLButtonElement>("[data-factory-gate]")!;
+        fireEvent.click(step);
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        // A mouse press's focus is left alone: moving the step before the release would lose the click.
+        const visible = vi.spyOn(step, "matches").mockReturnValue(false);
+        step.focus();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        step.blur();
+        visible.mockReturnValue(true);
+        step.focus();
+        expect(scrolled).toHaveBeenCalledTimes(2);
+        expect(step.style.scrollMarginBottom).toBe("4px");
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
 });

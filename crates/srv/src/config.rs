@@ -292,6 +292,17 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
     },
+    /// Ask a headless srv to start `agentmux restart` outside its panes (`agentmux restart` run inside one, which
+    /// could not start the server again after stopping it). Proves the key to the server the way `open` does.
+    Restart {
+        /// The server's web port (`--web-port`). By default read from the file the server writes
+        /// beside its key file.
+        #[arg(long)]
+        port: Option<u16>,
+        /// The server's key file (default: `srv-auth-key` in its data folder).
+        #[arg(long, value_name = "FILE")]
+        key_file: Option<PathBuf>,
+    },
     /// Give pre-fix forks the agent id `fork_slug` gives, keeping the old one
     /// as a former slug (SPEC_FORK_SLUG_MIGRATION_2026_10_22.md §4 Phase 2).
     /// With no flag, or `--plan`, prints what would change and changes nothing.
@@ -432,35 +443,46 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    // Serialize config tests — they mutate process-global env vars
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    const VARS: [&str; 9] = [
+        "AGENTMUX_AUTH_KEY",
+        "AGENTMUX_DATA_DIR",
+        "AGENTMUX_DATA_HOME",
+        "AGENTMUX_CONFIG_DIR",
+        "AGENTMUX_CONFIG_HOME",
+        "AGENTMUX_APP_PATH",
+        "AGENTMUX_RUNTIME_MODE",
+        "AGENTMUX_DEV",
+        "AGENTMUX_HOST_REG_SECRET",
+    ];
 
-    /// Lock helper that recovers from poisoned mutex. A panic in any
-    /// test would otherwise propagate poison to all later tests via
-    /// `lock().unwrap()` and produce noise unrelated to the actual
-    /// failing test.
-    fn lock() -> std::sync::MutexGuard<'static, ()> {
-        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    /// The process's variables, for one test at a time. They are put back when it ends: a later test in the same process still
+    /// needs the folder of its own that `AGENTMUX_DATA_HOME` names.
+    struct Env {
+        saved: [Option<std::ffi::OsString>; VARS.len()],
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Env {
+        fn drop(&mut self) {
+            for (k, v) in VARS.iter().zip(&self.saved) {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    fn lock() -> Env {
+        let lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Env { saved: VARS.map(|k| std::env::var_os(k)), _lock: lock }
     }
 
     /// Clear every env var our config reads so each test starts from
     /// a known state, regardless of leakage from prior tests.
     fn clear_env() {
-        for k in [
-            "AGENTMUX_AUTH_KEY",
-            "AGENTMUX_DATA_DIR",
-            "AGENTMUX_DATA_HOME",
-            "AGENTMUX_CONFIG_DIR",
-            "AGENTMUX_CONFIG_HOME",
-            "AGENTMUX_APP_PATH",
-            "AGENTMUX_RUNTIME_MODE",
-            "AGENTMUX_DEV",
-            "AGENTMUX_HOST_REG_SECRET",
-        ] {
-            std::env::remove_var(k);
-        }
+        VARS.iter().for_each(|k| std::env::remove_var(k));
     }
 
     #[test]

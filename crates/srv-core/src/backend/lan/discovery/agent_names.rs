@@ -105,6 +105,8 @@ pub fn agent_names_body(
 /// agents.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PeerAgents {
+    pub instance_id: Option<String>,
+    pub hostname: Option<String>,
     pub names: Vec<String>,
     /// Lower-cased name → state, for listed names only.
     pub status: BTreeMap<String, AgentState>,
@@ -234,7 +236,28 @@ pub fn parse_agent_names_body(value: &serde_json::Value) -> PeerAgents {
                 .collect()
         })
         .unwrap_or_default();
-    PeerAgents { names, status, lines, providers, kinds, seats, accounts, resets }
+    let identity = |field, limit| value.get(field).map(|value| {
+        value.as_str().filter(|text| text.len() <= limit).unwrap_or_default().to_string()
+    });
+    PeerAgents {
+        instance_id: identity("instance_id", 128), hostname: identity("hostname", 253),
+        names, status, lines, providers, kinds, seats, accounts, resets,
+    }
+}
+
+impl LanDiscoveryController {
+    pub fn agent_names_body(
+        &self,
+        store: &crate::backend::storage::store::Store,
+        settings: &crate::backend::wconfig::SettingsType,
+        agents: &[crate::backend::reactive::types::AgentRegistration],
+        account_of_block: impl Fn(&str) -> Option<String>,
+    ) -> serde_json::Value {
+        let mut body = agent_names_body(store, settings, agents, account_of_block);
+        body["instance_id"] = json!(self.instance_id);
+        body["hostname"] = json!(self.hostname);
+        body
+    }
 }
 
 /// Applies one poll of a peer's `agent-names` route to its entry, and says
@@ -252,6 +275,14 @@ pub(super) fn apply_agent_names_poll(
     peer: Option<PeerAgents>,
     now_secs: u64,
 ) -> bool {
+    // The answer must be the peer the entry claims to be. A field the entry does not know yet (an mDNS resolution with a
+    // blank TXT record leaves it empty until a later one fills it in) is not compared: there is nothing to contradict.
+    let peer = peer.filter(|peer| {
+        peer.instance_id.as_ref().is_none_or(|id| entry.instance_id.is_empty() || (!id.is_empty() && id == &entry.instance_id))
+            && peer.hostname.as_ref().is_none_or(|name| {
+                entry.hostname.trim().is_empty() || (!name.trim().is_empty() && name.trim().eq_ignore_ascii_case(entry.hostname.trim()))
+            })
+    });
     let Some(peer) = peer else {
         let changed = !entry.agent_status.is_empty()
             || !entry.agent_lines.is_empty()
@@ -619,6 +650,90 @@ mod tests {
         let _ = apply_agent_names_poll(&mut inst, Some(peer), 1000);
         assert_eq!(inst.last_seen, 1000);
         assert_eq!(inst.last_polled_ok, 1000);
+    }
+
+    #[test]
+    fn a_matching_poll_identity_refreshes_the_entry() {
+        let mut entry = instance();
+        let peer = parse_agent_names_body(&json!({
+            "instance_id": entry.instance_id,
+            "hostname": entry.hostname.to_uppercase(),
+            "agents": ["new-agent"],
+        }));
+        assert!(apply_agent_names_poll(&mut entry, Some(peer), 1000));
+        assert_eq!(entry.last_seen, 1000);
+        assert_eq!(entry.last_polled_ok, 1000);
+        assert_eq!(entry.agents, ["new-agent"]);
+    }
+
+    #[test]
+    fn a_mismatching_poll_identity_does_not_refresh_or_replace_names() {
+        for identity in [
+            json!({"instance_id": "different-instance"}),
+            json!({"hostname": "different-host"}),
+            json!({"instance_id": null}),
+            json!({"hostname": 42}),
+            json!({"hostname": " "}),
+            json!({"hostname": "x".repeat(254)}),
+        ] {
+            let mut entry = instance();
+            entry.last_seen = 10;
+            entry.last_polled_ok = 9;
+            entry.agent_status.insert("old-agent".into(), AgentState::Working);
+            let old_names = entry.agents.clone();
+            let mut body = identity;
+            body["agents"] = json!(["wrong-agent"]);
+            let peer = parse_agent_names_body(&body);
+            assert!(apply_agent_names_poll(&mut entry, Some(peer), 1000));
+            assert_eq!(entry.last_seen, 10);
+            assert_eq!(entry.last_polled_ok, 9);
+            assert_eq!(entry.agents, old_names);
+            assert!(entry.agent_status.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_entry_that_does_not_know_its_identity_yet_is_still_refreshed_by_a_poll() {
+        let mut entry = instance();
+        entry.instance_id.clear();
+        entry.hostname.clear();
+        let peer = parse_agent_names_body(&json!({"instance_id": "host-a-29700", "hostname": "HOST-A", "agents": ["new-agent"]}));
+        assert!(apply_agent_names_poll(&mut entry, Some(peer), 1000));
+        assert_eq!(entry.last_seen, 1000);
+        assert_eq!(entry.last_polled_ok, 1000);
+        assert_eq!(entry.agents, ["new-agent"]);
+    }
+
+    #[test]
+    fn a_missing_identity_field_keeps_older_peers_compatible() {
+        for field in ["instance_id", "hostname", "both"] {
+            let mut entry = instance();
+            let mut body = json!({"instance_id": entry.instance_id, "hostname": entry.hostname, "agents": []});
+            body.as_object_mut().unwrap().remove(field);
+            if field == "both" {
+                body.as_object_mut().unwrap().remove("instance_id");
+                body.as_object_mut().unwrap().remove("hostname");
+            }
+            apply_agent_names_poll(&mut entry, Some(parse_agent_names_body(&body)), 1000);
+            assert_eq!(entry.last_seen, 1000);
+            assert_eq!(entry.last_polled_ok, 1000);
+        }
+    }
+
+    #[test]
+    fn the_controller_adds_only_its_discovery_identity_to_agent_names() {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        let controller = LanDiscoveryController::new(
+            "test-instance".into(), "test-host".into(), "0".into(), 29700,
+            Arc::new(crate::backend::eventbus::EventBus::new()), "test-key".into(),
+        );
+        let mut body = controller.agent_names_body(&store, &Default::default(), &[], |_| None);
+        assert_eq!(body.as_object_mut().unwrap().remove("instance_id"), Some(json!(controller.instance_id)));
+        assert_eq!(body.as_object_mut().unwrap().remove("hostname"), Some(json!(controller.hostname)));
+        let mut original = agent_names_body(&store, &Default::default(), &[], |_| None);
+        body.as_object_mut().unwrap().remove("now_ms");
+        original.as_object_mut().unwrap().remove("now_ms");
+        assert_eq!(body, original);
     }
 
     fn instance() -> LanInstance {

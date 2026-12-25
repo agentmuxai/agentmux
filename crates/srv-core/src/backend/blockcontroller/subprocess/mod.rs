@@ -70,6 +70,8 @@ pub mod host_spawn;
 pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
 pub mod session;
+mod session_missing;
+mod unsent;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -82,6 +84,16 @@ pub(crate) mod fake_docker;
 pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";
 
 pub const BLOCK_CONTROLLER_SUBPROCESS: &str = "subprocess";
+
+/// Set on a turn that runs as its own process.
+const PER_TURN_VAR: &str = "AGENTMUX_PER_TURN";
+
+/// The turn's environment, saying its process tree lasts for this turn only: the agent's tools run in a process that
+/// ends with it, so they refuse what they could not keep running (a timer).
+fn one_turn(mut config: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
+    config.env_vars.insert(PER_TURN_VAR.to_string(), "1".to_string());
+    config
+}
 
 /// Configuration for spawning a subprocess turn.
 #[derive(Debug, Clone, Default)]
@@ -158,6 +170,21 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
         && config.record.as_ref().is_some_and(|r| r.origin.kind == crate::backend::blockcontroller::health::TriggerKind::System)
 }
 
+impl SubprocessController {
+    /// Drop the turns waiting to start that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut dropped = 0;
+        for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
+            let before = queue.len();
+            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            dropped += before - queue.len();
+        }
+        dropped
+    }
+}
+
 /// Where a message waiting for the running turn goes in the queue, and whether that is ahead of messages already
 /// waiting. A compaction runs next: the context it shrinks only grows while the messages ahead of it run, so it goes
 /// behind the compactions already waiting (their order is kept) and in front of everything else. Any other message
@@ -198,6 +225,10 @@ struct SubprocessControllerInner {
     /// a queued message or a stale `agent:sessionid` that still names one must
     /// not resume it.
     retired_sessions: Vec<String>,
+    /// The front of the queue is a message whose turn did not start: it runs before the next one accepted (unsent.rs).
+    unsent_first: bool,
+    /// The container is being asked whether it is signed in yet (unsent.rs).
+    sign_in_watch: bool,
     /// A fresh container agent waiting for its Session Context block before its first turn (first_turn_hold.rs).
     session_context_gate: first_turn_hold::SessionContextGate,
     /// Whether the container turn's pass is over while its exec lives on (yield_to_queue.rs).
@@ -252,10 +283,27 @@ pub struct SubprocessController {
     container_context: Mutex<Option<replace::ContainerContext>>,
 }
 
-/// A container turn's first step: ready the container. `Err` carries the text
-/// the pane has already been shown; the turn ends without running.
+/// A container turn's first step: ready the container. `Err` says why it could not; the turn ends without running,
+/// and its message is kept (unsent.rs).
 pub type StartupStep =
-    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartupFailure>> + Send>> + Send + Sync>;
+
+/// Whether a container is signed in now. Asks without saying anything to the pane.
+pub type SignInCheck = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync>;
+
+/// Why a container turn's first step refused.
+pub struct StartupFailure {
+    /// The text the pane has already been shown.
+    pub message: String,
+    /// Set when only the sign-in is missing.
+    pub signed_in: Option<SignInCheck>,
+}
+
+impl From<String> for StartupFailure {
+    fn from(message: String) -> Self {
+        Self { message, signed_in: None }
+    }
+}
 
 impl SubprocessController {
     /// Create a new SubprocessController.
@@ -314,6 +362,8 @@ impl SubprocessController {
                 queued_for_replacement: VecDeque::new(),
                 retired_sessions: Vec::new(),
                 session_context_gate: Default::default(),
+                unsent_first: false,
+                sign_in_watch: false,
                 pass: Default::default(),
             })),
             broker,
@@ -422,6 +472,32 @@ impl SubprocessController {
         self.emit_message_queued(message_id.as_deref(), ahead);
         yield_to_queue::watch(&self.inner, &self.block_id);
         yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
+    }
+
+    /// Start `next`, taken from the queue; one that can't start is reported (`failed`) and the one behind it is tried, so
+    /// nothing is left waiting with nothing running. The same failure twice in a row is the agent's and not the message's
+    /// (its session held elsewhere, its CLI not starting): the second goes back to the front, and it and those behind it
+    /// wait for the next turn. `start` queues it again if a turn has started meanwhile.
+    fn start_queued(
+        &self,
+        mut next: Option<SubprocessSpawnConfig>,
+        mut start: impl FnMut(SubprocessSpawnConfig) -> Result<(), String>,
+        mut failed: impl FnMut(&str),
+    ) {
+        let mut last_failure = None;
+        while let Some(config) = next {
+            let again = config.clone();
+            let Err(error) = start(config) else { return };
+            // Digits apart: a lease refusal says how long ago the lease was renewed.
+            let failure: String = error.chars().filter(|c| !c.is_ascii_digit()).collect();
+            if last_failure.as_ref() == Some(&failure) {
+                self.inner.lock().unwrap().pending_messages.push_front(again);
+                return;
+            }
+            failed(&error);
+            last_failure = Some(failure);
+            next = self.inner.lock().unwrap().pending_messages.pop_front();
+        }
     }
 
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
@@ -582,6 +658,21 @@ impl Controller for SubprocessController {
         self.get_status_snapshot()
     }
 
+    fn take_waiting_typed(&self) -> Vec<String> {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut words = Vec::new();
+        let typed = |c: &SubprocessSpawnConfig| {
+            super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+        };
+        // In the order sent: what a stop held came before what was queued since.
+        for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {
+            super::waiting_typed::take_from(queue, &mut words, typed);
+        }
+        inner.unsent_first &= !inner.pending_messages.is_empty();
+        words
+    }
+
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         // SubprocessController doesn't accept raw PTY input — user messages
         // go through spawn_turn() (via AgentInputCommand RPC).
@@ -705,7 +796,7 @@ impl UserRecordSink {
         if !persists_user_record(&format) {
             // The CLI echoes the prompt itself: the echo is stored with this origin when it comes.
             if let (true, Some(record)) = (echoes_prompt(&format), self.record.as_ref()) {
-                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.clone());
+                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.delivered(self.shown_by_pane));
             }
             return;
         }

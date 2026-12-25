@@ -134,3 +134,27 @@ fn what_the_pane_gives_is_read_together_backups_links_with_commas_and_a_pasted_k
     assert!(read_texts(&["{ not json".to_string()], None).unwrap_err().contains("JSON"));
     assert!(read_texts(&[format!("{{\"unrelated\": \"{SEED}\"}}")], None).unwrap_err().contains("not an Aegis or 2FAS"));
 }
+
+#[test]
+fn a_picture_with_a_code_that_cannot_be_read_lists_it_as_skipped() {
+    let found = read(include_bytes!("qr_fixtures/qr_one_unreadable.png")).unwrap();
+    assert_eq!(names(&found), [("Example".into(), "me@example.test".into(), String::new()), (String::new(), String::new(), UNREAD_CODE.into())]);
+}
+
+#[test]
+fn what_a_text_file_holds_besides_its_links_is_listed_and_not_dropped() {
+    let mixed = format!("otpauth://totp/A:a?secret={SEED}\n{OTHER}\n");
+    let found = read(mixed.as_bytes()).unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].skipped, OTHER_TEXT);
+    assert!(found[1].link.is_empty() && !found[1].account.contains(OTHER), "the text itself is not repeated");
+}
+
+#[test]
+fn several_bare_keys_in_one_file_are_refused_and_not_read_as_one() {
+    for file in [format!("{SEED}\n{OTHER}\n"), format!("{SEED},{OTHER}")] {
+        let err = read(file.as_bytes()).unwrap_err();
+        assert!(err == SEVERAL_LINES && !err.contains(SEED), "{err}");
+    }
+    assert_eq!(read(format!("{SEED}\n\n").as_bytes()).unwrap().len(), 1, "one key and blank lines is one key");
+}

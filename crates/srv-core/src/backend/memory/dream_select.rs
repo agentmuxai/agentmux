@@ -18,6 +18,8 @@ pub mod reason {
     pub const NOT_SIGNED_IN: &str = "not_signed_in";
     pub const QUOTA: &str = "quota";
     pub const CAP_REACHED: &str = "cap_reached";
+    /// The pass's prompt is larger than the runner's own `max_input_tokens`.
+    pub const INPUT_CAP: &str = "input_cap";
     pub const SAME_MAKER: &str = "same_maker";
     pub const MAKER_UNKNOWN: &str = "maker_unknown";
 }
@@ -200,8 +202,9 @@ pub fn plan(runners: &[Runner], role: Role, need: &Need<'_>, order: Order) -> Pl
     for i in at {
         let refused = refusal(&runners[i], role, need);
         if refused.is_none() {
+            // Past the attempts a pass makes: left out, and the scan goes on so a later refusal is still recorded.
             if callable == MAX_ATTEMPTS {
-                break;
+                continue;
             }
             callable += 1;
         }

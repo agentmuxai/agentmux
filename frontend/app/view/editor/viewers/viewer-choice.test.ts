@@ -123,6 +123,9 @@ describe("isProgramPath", () => {
     it("is true for what the system would run", () => {
         expect(isProgramPath("C:/x/setup.exe")).toBe(true);
         expect(isProgramPath("/home/u/build.SH")).toBe(true);
+        for (const name of ["a.command", "a.hta", "a.vbs", "a.Tool", "a.workflow", "a.ps1xml", "a.settingcontent-ms", "a.desktop", "a.AppImage"]) {
+            expect(isProgramPath(`/home/u/${name}`), name).toBe(true);
+        }
         expect(isProgramPath("C:/x/photo.png")).toBe(false);
         expect(isProgramPath("C:/x/exe")).toBe(false);
     });

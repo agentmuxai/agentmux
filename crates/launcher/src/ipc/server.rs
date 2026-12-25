@@ -108,6 +108,15 @@ pub fn bind_first_pipe_instance(pipe_name: &str) -> std::io::Result<NamedPipeSer
         .create(pipe_name)
 }
 
+/// End the server and give up its pipe name, so that the next launcher can claim it.
+#[cfg(target_os = "windows")]
+pub(crate) async fn stop(server: tokio::task::JoinHandle<()>) {
+    server.abort();
+    let _ = server.await;
+    // The handle closes once the IO driver has cancelled the pending connect.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
 /// Run the named-pipe IPC server until cancelled (or task panics).
 ///
 /// Returns a JoinHandle the caller (main.rs) holds for the life of
@@ -298,6 +307,8 @@ where
     // single connection can't send Ping before Register.
     let mut registered_kind: Option<ClientKind> = None;
     let mut registered_pid: Option<u32> = None;
+    // The host pipe's session, if this connection is the host's.
+    let mut host_session: Option<u64> = None;
     // Connection ID is server-allocated (not state-allocated) and
     // exists only for log correlation; the reducer-allocated
     // client_id (returned in Registered) is the wire-visible one.
@@ -374,9 +385,7 @@ where
                 // connection so subsequent saga commands buffer
                 // (up to 64) until the host reconnects (or fail at
                 // the 30s timeout). Idempotent if not the host.
-                if matches!(registered_kind, Some(ClientKind::Host)) {
-                    ctx.host_pipe.clear_writer().await;
-                }
+                ctx.host_pipe.clear_writer(host_session).await;
                 // Phase E.1b — synthetic Goodbye on ungraceful
                 // disconnect so the reducer marks the PID Exited;
                 // otherwise reconnect-from-same-PID hits
@@ -390,9 +399,7 @@ where
                     "[ipc] read error conn_id={}: {}",
                     conn_id, e
                 ));
-                if matches!(registered_kind, Some(ClientKind::Host)) {
-                    ctx.host_pipe.clear_writer().await;
-                }
+                ctx.host_pipe.clear_writer(host_session).await;
                 dispatch_synthetic_goodbye(&ctx, conn_id, registered_pid).await;
                 fanout_handle.abort();
                 return;
@@ -565,25 +572,8 @@ where
         // `LAUNCHER_START_INSTANT` is a once-init `Instant`; the
         // first request seeds it, subsequent ones read its delta.
         let now_ms = launcher_start_ms();
-        // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — record UI-liveness
-        // telemetry at the transport layer, before the reducer (whose arm
-        // for this variant is a deliberate no-op: this is host-thread
-        // telemetry, not domain state). Latency logged only for a
-        // nonce-matched reply; any reply updates `last_alive`.
-        if let Command::ReportUiThreadAlive { nonce } = &cmd {
-            match crate::ui_liveness::record_alive(*nonce) {
-                Some(rtt) => crate::logging::log(&format!(
-                    "[ui-liveness] UI thread alive — probe nonce={} rtt={}ms",
-                    nonce,
-                    rtt.as_millis()
-                )),
-                None => crate::logging::log(&format!(
-                    "[ui-liveness] UI thread alive — unmatched/late reply nonce={}",
-                    nonce
-                )),
-            }
-        }
-        let reducer::Reduced { events, diagnostics } = {
+        read_at_transport(registered_kind, &cmd);
+        let (reducer::Reduced { events, diagnostics }, resting) = {
             let mut state = ctx.state.lock().await;
             let rctx = reducer::Ctx {
                 now_rfc3339,
@@ -591,7 +581,8 @@ where
                 registered_pid,
                 now_ms,
             };
-            reducer::update(&mut state, cmd.clone(), &rctx)
+            let reduced = reducer::update(&mut state, cmd.clone(), &rctx);
+            (reduced, state.background_service_enabled)
         };
         // The reducer does no I/O; write its log lines now that the state
         // lock is released.
@@ -606,43 +597,26 @@ where
         // reducer owns — hooking the emitted events keeps the reducer pure
         // while still only reacting to reports the reducer accepted).
         //
-        // Arm: `PoolDrained` (host's own "last user window closed, drain
-        // begins" report) or `OrphanInstance` drift (mirror saw the last
-        // user window close with the host still Running). Disarm: any
+        // Arm: `teardown_backstop::arm_reason` (never while the host rests in
+        // the background). Disarm: any
         // `WindowOpened` (covers crash-reproject re-opening windows within
         // the grace, and ordinary re-opens). The supervisor additionally
         // disarms on every host exit (the crash-restart-gap guard).
+        // Whether a window has opened: a start that ends before one is said, and the portable Linux command waits for it.
+        crate::last_words::note(&events);
         for ev in &events {
-            match ev {
-                Event::PoolDrained { label, .. } => {
-                    if crate::teardown_backstop::arm() {
-                        crate::logging::log(&format!(
-                            "[teardown-backstop] ARMED (PoolDrained, label={}) — grace {}s, then ≥{} unanswered probes ⇒ teardown",
-                            label,
-                            crate::teardown_backstop::TEARDOWN_GRACE.as_secs(),
-                            crate::teardown_backstop::TEARDOWN_REQUIRED_MISSES,
-                        ));
-                    }
+            if let Some(why) = crate::teardown_backstop::arm_reason(ev, resting) {
+                if crate::teardown_backstop::arm() {
+                    crate::logging::log(&format!(
+                        "[teardown-backstop] ARMED ({why}) — grace {}s, then ≥{} unanswered probes ⇒ teardown",
+                        crate::teardown_backstop::TEARDOWN_GRACE.as_secs(),
+                        crate::teardown_backstop::TEARDOWN_REQUIRED_MISSES,
+                    ));
                 }
-                Event::HwndDriftDetected {
-                    kind: agentmux_common::ipc::HwndDriftKind::OrphanInstance,
-                    ..
-                } => {
-                    if crate::teardown_backstop::arm() {
-                        crate::logging::log(
-                            "[teardown-backstop] ARMED (OrphanInstance drift — last user window closed, host still alive)",
-                        );
-                    }
+            } else if let Event::WindowOpened { label, .. } = ev {
+                if crate::teardown_backstop::disarm() {
+                    crate::logging::log(&format!("[teardown-backstop] disarmed — user window opened (label={label})"));
                 }
-                Event::WindowOpened { label, .. } => {
-                    if crate::teardown_backstop::disarm() {
-                        crate::logging::log(&format!(
-                            "[teardown-backstop] disarmed — user window opened (label={})",
-                            label
-                        ));
-                    }
-                }
-                _ => {}
             }
         }
 
@@ -668,13 +642,13 @@ where
                     // saga-issued commands (CPD-3+) can be transmitted
                     // and so any pending Command frames buffered during
                     // a prior host disconnect drain in FIFO order.
-                    // Returns a session_id we don't need today (events
-                    // bypass HostPipe — see fanout task above), but the
-                    // counter is in place for future code that does.
+                    // The session it answers is what this connection's end
+                    // clears (`clear_writer`).
                     let session = ctx
                         .host_pipe
                         .set_writer(std::sync::Arc::clone(&writer))
                         .await;
+                    host_session = Some(session);
                     crate::log(&format!(
                         "[ipc] conn_id={} host registered (session={}) — HostPipe writer installed",
                         conn_id, session
@@ -754,9 +728,7 @@ where
             // CPD-2 — clear HostPipe writer on graceful goodbye too
             // so a host that re-registers via a fresh connection can
             // re-install cleanly. Idempotent if not host.
-            if matches!(registered_kind, Some(ClientKind::Host)) {
-                ctx.host_pipe.clear_writer().await;
-            }
+            ctx.host_pipe.clear_writer(host_session).await;
             fanout_handle.abort();
             return;
         }
@@ -810,6 +782,28 @@ async fn dispatch_synthetic_goodbye(
     }
 }
 
+/// What the launcher takes from a command before the reducer sees it, whose arms for these are deliberate no-ops:
+/// telemetry about the host's UI thread (SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1), and the host asking for a quit.
+/// A UI reply's latency is logged only when its nonce matches; any reply updates `last_alive`.
+fn read_at_transport(from: Option<ClientKind>, cmd: &Command) {
+    if crate::host_quit::host_asks_to_quit(from, cmd) {
+        crate::host_quit::quit_asked_by_host();
+    }
+    if let Command::ReportUiThreadAlive { nonce } = cmd {
+        match crate::ui_liveness::record_alive(*nonce) {
+            Some(rtt) => crate::logging::log(&format!(
+                "[ui-liveness] UI thread alive — probe nonce={} rtt={}ms",
+                nonce,
+                rtt.as_millis()
+            )),
+            None => crate::logging::log(&format!(
+                "[ui-liveness] UI thread alive — unmatched/late reply nonce={}",
+                nonce
+            )),
+        }
+    }
+}
+
 /// Phase B.9.1 — milliseconds since the launcher's IPC server
 /// started (first call seeds the epoch). Used as the monotonic
 /// clock for WRR observability timestamps in `reducer::Ctx::now_ms`.
@@ -851,7 +845,7 @@ async fn enforce_register_first(
         Command::NotifySrvLatency { .. } => {
             ("NotifySrvLatency before Register (wrong direction)".to_string(), false)
         }
-        Command::QuitApp => ("QuitApp before Register (wrong direction)".to_string(), false),
+        Command::QuitApp | Command::ReportLastWindowClosed => ("a quit command before Register".to_string(), false),
         Command::Goodbye => ("Goodbye before Register".to_string(), true),
         Command::ReportWindowOpened { .. } => {
             ("ReportWindowOpened before Register".to_string(), true)
@@ -1157,4 +1151,23 @@ async fn send_event_shared(
     w.write_all(&buf).await?;
     w.flush().await?;
     Ok(())
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod stop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stopped_server_gives_up_its_pipe_name() {
+        let name = format!(r"\\.\pipe\agentmux-test-stop-{}", std::process::id());
+        let first = bind_first_pipe_instance(&name).expect("first bind");
+        let server = tokio::spawn(async move {
+            let _ = first.connect().await;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        assert!(bind_first_pipe_instance(&name).is_err(), "held while the server runs");
+        stop(server).await;
+        assert!(bind_first_pipe_instance(&name).is_ok());
+    }
 }

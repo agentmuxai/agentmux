@@ -41,7 +41,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 16;
+pub const KANBAN_SCHEMA_VERSION: i64 = 18;
 
 /// The one-row table holding the shape a file was last brought to.
 const VERSION_TABLE: &str = "
@@ -453,6 +453,31 @@ const STEPS: &[Step] = &[
                  PRIMARY KEY (board, stage)
              );",
         )],
+    },
+    // The gate and task each person's quote passed, so the same words pass no other (the Factory MuxAPI spec 2.3).
+    Step {
+        version: 17,
+        release: "0.60.93",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_factory_quote_uses (
+                 quote_person TEXT NOT NULL,
+                 quote_at     INTEGER NOT NULL,
+                 quote_text   TEXT NOT NULL,
+                 board        TEXT NOT NULL,
+                 gate         TEXT NOT NULL,
+                 work_id      TEXT NOT NULL,
+                 at           INTEGER NOT NULL,
+                 head_key     TEXT NOT NULL DEFAULT '',
+                 spent        INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (quote_person, quote_at, quote_text)
+             );",
+        )],
+    },
+    // The commits notices and reports named for a linked pull request: the other columns hold only the last one.
+    Step {
+        version: 18,
+        release: "0.60.97",
+        actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN named_heads TEXT NOT NULL DEFAULT '[]'"])],
     },
 ];
 

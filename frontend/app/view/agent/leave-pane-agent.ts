@@ -12,9 +12,11 @@
  * the container image (so the pane showed a container's update banner), and was started natively with the previous
  * agent's credentials directory in its environment (#10823).
  *
- * `close-agent-tab.ts` already refused this for closing the last tab, because it "leaves the CLI running and stale
- * meta behind"; Back and Start a new session had no such guard.
+ * Closing a tab or a pane never had this: it deletes the block, CLI and meta together.
  */
+
+import { forgetOwedDocument, forgetRefusedSend } from "./failure/refused-send";
+import { forgetSrvHold } from "./offline/own-send";
 
 /** Meta keys that describe the agent in the pane, or its launch. A null deletes the key (srv `merge_meta`). */
 export const LEFT_AGENT_META: Record<string, null> = {
@@ -54,6 +56,9 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:prep": null,
     "agent:account_move": null,
     "agent:context": null,
+    // the Supervisor's run of this conversation. The mode (the person's Off included), a mute and limits are the agent's:
+    // srv keeps them on the pane for the same agent and removes them when a different one is launched into it.
+    "supervisor:state": null,
 };
 
 /**
@@ -86,4 +91,8 @@ export async function leavePaneAgent(
         deps.warn?.(`stopping the CLI of ${blockId} before leaving its agent failed: ${String((e as Error)?.message ?? e)}`);
     }
     await deps.setMeta({ ...LEFT_AGENT_META });
+    // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
+    forgetRefusedSend(blockId);
+    forgetOwedDocument(blockId);
+    forgetSrvHold(blockId);
 }

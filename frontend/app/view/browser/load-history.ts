@@ -61,8 +61,9 @@ function read(): LoadHistory {
     }
 }
 
-/** Note that the page at `url` took `ms` to load. */
-export function recordLoad(url: string, ms: number): void {
+/** Note that the page at `url` took `ms` to load, unless its tab (`identity`) is Incognito: nothing of that tab is kept. */
+export function recordLoad(url: string, ms: number, identity?: string): void {
+    if (identity?.startsWith("incognito:")) return;
     const origin = originOf(url);
     if (!origin) return;
     try {

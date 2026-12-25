@@ -131,7 +131,7 @@ async fn the_last_close_of_a_quit_keeps_the_quits_record() {
     let (_, last_ws) = window(&state, "window-2", "sysinfo", 10, 20).await;
     save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, true).unwrap());
 
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     let kept = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(windows_of(&kept).len(), 2, "the quit's record, not the last window alone");
 
@@ -139,14 +139,14 @@ async fn the_last_close_of_a_quit_keeps_the_quits_record() {
     let mut stale = kept;
     stale["saved_at_ms"] = json!(agentmux_common::time::now_ms() - QUIT_RECORD_KEPT_FOR_MS - 1);
     save_last_session_snapshot(&state.mstore, stale);
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     let replaced = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(entry_views(&replaced), ["sysinfo"]);
     assert!(replaced.get("windows").is_none());
 
     // Nor does a record that wasn't a quit's hold the close back.
     save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     assert!(load_last_session_snapshot(&state.mstore).unwrap().get("windows").is_none());
 }
 
@@ -478,7 +478,7 @@ async fn closing_the_last_window_keeps_its_name_for_the_next_start() {
     // CloseWindow reads the name before it prunes the row.
     let closing = window_name(&state.mstore.get::<Window>(&win_id).unwrap().unwrap());
     no_windows(&state);
-    save_on_last_close(&state.mstore, &ws, closing.as_deref(), &Default::default());
+    save_on_last_close(&state.mstore, &ws, closing.as_deref(), &Default::default(), &[]);
     let record = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!((record["window"]["name"].as_str(), record["name"].as_str()), (Some("Release work"), Some("Upgrades")));
 
@@ -585,7 +585,7 @@ async fn closing_the_last_window_keeps_its_theme_and_opacity_for_the_next_start(
     // CloseWindow reads them before it prunes the row.
     let closing = saved_appearance(&state.mstore, &state.mstore.get::<Window>(&win_id).unwrap().unwrap());
     no_windows(&state);
-    save_on_last_close(&state.mstore, &ws, None, &closing);
+    save_on_last_close(&state.mstore, &ws, None, &closing, &[]);
     let record = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(record["window"]["meta"], json!({ "window:theme": "dracula", "window:opacity": 0.7 }));
 
@@ -631,4 +631,116 @@ async fn a_record_can_only_set_a_theme_and_an_opacity_on_a_restored_window() {
     client.meta.insert(NAMES_META_KEY.into(), json!({ restored.clone(): "Release work" }));
     state.mstore.update(&mut client).unwrap();
     assert_eq!(restored_window_name(&state.mstore, &restored).as_deref(), Some("Release work"));
+}
+
+/// Closes every pane of the workspace `ws`: its tabs stay, holding nothing.
+fn close_all_panes(state: &AppState, ws: &str) {
+    let workspace = state.mstore.get::<Workspace>(ws).unwrap().unwrap();
+    for tab_id in workspace.pinnedtabids.iter().chain(workspace.tabids.iter()) {
+        let mut tab = state.mstore.get::<Tab>(tab_id).unwrap().unwrap();
+        for block_id in tab.blockids.drain(..) {
+            state.mstore.delete::<Block>(&block_id).unwrap();
+        }
+        state.mstore.update(&mut tab).unwrap();
+    }
+}
+
+/// The tab names and pane counts of the only workspace a restore of the stored record makes.
+async fn restored_shape(state: &AppState) -> Vec<(String, usize)> {
+    no_windows(state);
+    let (ws, _) = restore_last_session(state)
+        .await
+        .unwrap()
+        .expect("the empty window comes back");
+    let workspace = state.mstore.get::<Workspace>(&ws).unwrap().unwrap();
+    workspace
+        .tabids
+        .iter()
+        .map(|id| state.mstore.get::<Tab>(id).unwrap().unwrap())
+        .map(|tab| (tab.name, tab.blockids.len()))
+        .collect()
+}
+
+#[tokio::test]
+async fn closed_panes_stay_closed_when_the_window_was_empty_at_the_save() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, ws) = window(&state, "main", "agent", 0, 0).await;
+    save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
+    close_all_panes(&state, &ws);
+
+    let record = snapshot_session(&state.mstore, true).expect("an open window with no panes is still a window");
+    assert!(entry_views(&record).is_empty());
+    save_last_session_snapshot(&state.mstore, record);
+    assert_eq!(restored_shape(&state).await, [("agent tab".to_string(), 0)]);
+}
+
+#[tokio::test]
+async fn closed_panes_stay_closed_when_the_empty_window_is_the_last_one_closed() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, ws) = window(&state, "main", "agent", 0, 0).await;
+    save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
+    close_all_panes(&state, &ws);
+
+    save_on_last_close(&state.mstore, &ws, None, &Default::default(), &[]);
+    assert!(entry_views(&load_last_session_snapshot(&state.mstore).unwrap()).is_empty());
+    assert_eq!(restored_shape(&state).await, [("agent tab".to_string(), 0)]);
+}
+
+#[tokio::test]
+async fn an_empty_window_beside_one_with_panes_is_left_out() {
+    let state = test_state();
+    no_windows(&state);
+    window(&state, "main", "agent", 0, 0).await;
+    let (_, emptied) = window(&state, "window-2", "sysinfo", 10, 20).await;
+    close_all_panes(&state, &emptied);
+
+    let record = snapshot_session(&state.mstore, true).unwrap();
+    assert_eq!(windows_of(&record).len(), 1);
+    assert_eq!(entry_views(&record), ["agent"]);
+}
+
+/// A pane floated out of the only window: the host lists no window for the floating one, so the quit would leave its
+/// row out while the main window holds nothing. Recording that window as empty would bring the pane back nowhere.
+#[tokio::test]
+async fn a_pane_floated_out_of_the_only_window_comes_back_after_a_quit() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    window(&state, "floating-1", "agent", 30, 40).await;
+    close_all_panes(&state, &main_ws);
+    let open: std::collections::HashSet<String> = [main_id.clone()].into();
+
+    if let Some(record) = snapshot_session_of(&state.mstore, true, Some(&open)) {
+        save_last_session_snapshot(&state.mstore, record);
+    }
+    // The quit closes the main window; the floating window's close never reaches srv.
+    state.mstore.delete::<Window>(&main_id).unwrap();
+    let mut client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    client.windowids.retain(|id| *id != main_id);
+    state.mstore.update(&mut client).unwrap();
+
+    // The next start: the first window takes a listed row, else restores the record.
+    forget_windows_left_by_quit(&state.mstore);
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    let shown = match client.windowids.first() {
+        Some(id) => state.mstore.get::<Window>(id).unwrap().unwrap().workspaceid,
+        None => restore_last_session(&state).await.unwrap().expect("a window comes back").0,
+    };
+    assert_eq!(views(&state, &shown), ["agent"], "the floating pane is in the window that opens");
+}
+
+#[tokio::test]
+async fn no_empty_record_is_made_while_a_subwindow_holds_a_pane() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    let (sub_id, _) = window(&state, "sub", "agent", 30, 40).await;
+    let mut sub = state.mstore.get::<Window>(&sub_id).unwrap().unwrap();
+    sub.kind = Some("subwindow".into());
+    state.mstore.update(&mut sub).unwrap();
+    close_all_panes(&state, &main_ws);
+
+    assert!(snapshot_session(&state.mstore, true).is_none());
 }

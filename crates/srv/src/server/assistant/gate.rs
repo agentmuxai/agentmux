@@ -56,7 +56,7 @@ pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<bool, Stri
     state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| true).map_err(|e| format!("could not make the board: {e}"))
 }
 
-/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that lists it both
+/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that reads it both
 /// learn how it works from the board itself.
 pub(crate) fn first_task(entry: &Entry) -> (String, String) {
     let name = entry.label();
@@ -179,6 +179,17 @@ fn shown(item: &Value) -> Value {
     Value::Object(out)
 }
 
+/// A task as `list` shows it: without the two fields that can be any length, so the answer stays one an assistant can take
+/// in whole. `get` answers with them.
+fn listed(item: &Value) -> Value {
+    let mut out = shown(item);
+    if let Some(o) = out.as_object_mut() {
+        o.remove("payload");
+        o.remove("result");
+    }
+    out
+}
+
 fn items_of(state: &AppState, entry: &Entry, filter: &str, limit: usize) -> Result<Vec<Value>, String> {
     // The board is the entry's, passed by slug; the viewer is none, so the board's own agent list is not consulted: this
     // is the person's own computer answering for a board made for this connection.
@@ -189,10 +200,16 @@ fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     let Some(filter) = state_filter(asked) else {
         return Answer::refused("state must be one of open, claimed, held, blocked, review, done");
     };
-    match items_of(state, entry, filter, LIST_LIMIT) {
+    match items_of(state, entry, filter, LOOKUP_LIMIT) {
         Ok(items) => {
-            let tasks: Vec<Value> = items.iter().map(shown).collect();
-            Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", json!({ "board": entry.board_slug(), "count": tasks.len(), "tasks": tasks })))
+            let tasks: Vec<Value> = items.iter().take(LIST_LIMIT).map(listed).collect();
+            // The numbers of the rest, so an old task is not out of sight: `get` takes each.
+            let rest: Vec<&Value> = items.iter().skip(LIST_LIMIT).filter_map(|i| i.get("num")).collect();
+            let answer = json!({
+                "board": entry.board_slug(), "count": tasks.len(), "total": items.len(), "tasks": tasks, "not_shown": rest,
+                "more": "get a task by its number for its payload and result, also one in not_shown",
+            });
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{answer}"))
         }
         Err(e) => Answer::refused(format!("could not read the board: {e}")),
     }
@@ -214,13 +231,56 @@ pub(super) fn find(state: &AppState, entry: &Entry, id: &str) -> Result<Option<V
     Ok(None)
 }
 
+/// Why the task was last sent back, until it is handed in again.
+pub(super) fn sent_back_reason(state: &AppState, entry: &Entry, work_id: &str) -> Option<String> {
+    let withheld = "it was sent back; the reason isn't passed on, read the task";
+    last_word(state, entry, work_id, "sent_back", &["submitted", "completed"], withheld)
+}
+
+/// What was answered to the assistant's last question, until it asks another or hands the task in.
+pub(super) fn answer_given(state: &AppState, entry: &Entry, work_id: &str) -> Option<String> {
+    let withheld = "it was answered; the answer isn't passed on, read the task";
+    last_word(state, entry, work_id, "answered", &["asked", "submitted", "completed"], withheld)
+}
+
+/// The text of the task's last `kind` line, unless one of `ended_by` came after it. It goes to the assistant's vendor, so it
+/// passes the same scan as a leader's answer. A public-only vendor is given only the person's own words (`withheld` else):
+/// a scan can't tell an agent's private prose from public.
+fn last_word(state: &AppState, entry: &Entry, work_id: &str, kind: &str, ended_by: &[&str], withheld: &str) -> Option<String> {
+    let history = state.work_store.work_events(work_id, 200).ok()?;
+    let last = history.iter().rev().find(|e| e.kind == kind || ended_by.contains(&e.kind.as_str()))?;
+    if last.kind != kind {
+        return None;
+    }
+    if last.body.is_empty() {
+        return Some("nothing was written".to_string());
+    }
+    if entry.public_only() && last.actor_kind != "operator" {
+        return Some(withheld.to_string());
+    }
+    Some(match super::outbound_scan::screen(&last.body, &state.hostname) {
+        Ok(()) => last.body.clone(),
+        Err(_) => "the text holds something private and was not sent: ask for it in other words".to_string(),
+    })
+}
+
 fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
     let id = id.trim();
     if id.is_empty() {
         return Answer::refused("id is required: the task's number, for example 12");
     }
     match find(state, entry, id) {
-        Ok(Some(task)) => Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", shown(&task))),
+        Ok(Some(task)) => {
+            let mut out = shown(&task);
+            let work_id = task.get("id").and_then(Value::as_str).unwrap_or("");
+            if let Some(reason) = sent_back_reason(state, entry, work_id) {
+                out["sent_back"] = reason.into();
+            }
+            if let Some(answer) = answer_given(state, entry, work_id) {
+                out["answer"] = answer.into();
+            }
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
+        }
         // Another board's task, and one that does not exist, answer the same.
         Ok(None) => Answer::refused("no such task on your board"),
         Err(e) => Answer::refused(format!("could not read the board: {e}")),

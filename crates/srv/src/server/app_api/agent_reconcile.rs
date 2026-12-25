@@ -12,7 +12,7 @@
 //! same keeper is left alone, so a second run changes nothing.
 
 use super::agent_block::{agent_blocks_by_uid, blocks_in_tabs_or_parked, describe_tab, AgentBlock};
-use super::agent_attach::{set_desired, DESIRED_STOPPED};
+use super::agent_attach::set_stopped_by_agentmux;
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block};
 use crate::backend::rpc::action_record::{ActionRecord, Target};
@@ -97,7 +97,7 @@ fn close_duplicate(state: &AppState, d: &Duplicate) {
         "{name} is open in {there}, so this pane is closed. Go there to keep working in it, or move it here: the other pane stops and this one resumes the same conversation."
     );
     crate::server::agent_takeover::surface_classified_failure(state, &d.block_id, &failure);
-    set_desired(mstore, &d.block_id, DESIRED_STOPPED);
+    set_stopped_by_agentmux(mstore, &d.block_id, "duplicate pane");
     crate::backend::reactive::get_global_handler().audit_action(&ActionRecord {
         actor: Actor::Srv,
         command: AUDIT_COMMAND.to_string(),

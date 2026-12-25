@@ -60,6 +60,20 @@ pub fn identity_key_from_oauth_dir(provider: &str, dir: &str) -> Option<String> 
     Some(hex::encode(digest)[..16].to_string())
 }
 
+/// The provider's own id of the account a login in `dir` is signed in as, for telling copies of one login apart
+/// (`account_merge`): Claude's account and organisation ([`identity_key_from_oauth_dir`]), Codex's workspace (the
+/// ChatGPT account id in its `auth.json`). `None` for a provider that keeps no such id, or a folder that doesn't say.
+/// Hashed, as the identity key is.
+pub fn merge_key_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if provider != "codex" {
+        return identity_key_from_oauth_dir(provider, dir);
+    }
+    let id = super::account_identity_files::codex_account_id(dir)?;
+    let digest = Sha256::digest(format!("codex\0{id}").as_bytes());
+    Some(hex::encode(digest)[..16].to_string())
+}
+
 /// `oauthAccount` from the `.claude.json` Claude writes into `dir`.
 fn oauth_account(provider: &str, dir: &str) -> Option<serde_json::Value> {
     if !matches!(provider, "claude" | "claude-code") || dir.is_empty() {
@@ -178,6 +192,26 @@ mod tests {
         let d = dir_with(r#"{"oauthAccount":{"accountUuid":"acc-1","organizationUuid":"org-1"}}"#);
         assert_eq!(identity_key_from_oauth_dir("codex", d.path().to_str().unwrap()), None);
         assert_eq!(identity_key_from_oauth_dir("claude", "/no/such/dir"), None);
+    }
+
+    #[test]
+    fn the_merge_key_of_a_codex_login_is_its_workspace() {
+        let codex = |workspace: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("auth.json"), format!(r#"{{"tokens":{{"account_id":"{workspace}","access_token":"SECRET"}}}}"#)).unwrap();
+            dir
+        };
+        let key = |d: &tempfile::TempDir| merge_key_from_oauth_dir("codex", d.path().to_str().unwrap());
+        let (personal, again, team) = (codex("ws-personal"), codex("ws-personal"), codex("ws-team"));
+
+        let k = key(&personal).expect("a key");
+        assert_eq!(k.len(), 16);
+        assert!(!k.contains("ws-personal"), "hashed, not the raw id");
+        assert_eq!(key(&again).as_deref(), Some(k.as_str()), "the same workspace");
+        assert_ne!(key(&team).as_deref(), Some(k.as_str()), "another workspace of the same email");
+        assert_eq!(key(&tempfile::tempdir().unwrap()), None, "no auth.json");
+        assert_eq!(merge_key_from_oauth_dir("codex", ""), None);
+        assert_eq!(merge_key_from_oauth_dir("grok", personal.path().to_str().unwrap()), None, "no key kept for grok");
     }
 
     #[test]

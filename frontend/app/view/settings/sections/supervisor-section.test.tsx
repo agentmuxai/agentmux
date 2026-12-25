@@ -40,6 +40,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.enabled",
             "setting-supervisor.autoworkers",
             "setting-supervisor.judge",
+            "setting-supervisor.judge_othervendors",
             "setting-supervisor.judge_route",
             "setting-supervisor.judge_model",
             "setting-supervisor.judge_local",
@@ -48,6 +49,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.drive_continuations",
             "setting-supervisor.drive_minutes",
             "setting-supervisor.noprogress",
+            "setting-supervisor.quiet",
             "setting-supervisor.cooldown",
             "setting-supervisor.hourly",
             "setting-supervisor.daily",
@@ -60,7 +62,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.notify_failed",
             "setting-supervisor.notify_done",
         ]);
-        expect(container.textContent).toContain("It judges each finished turn with a small model (the judge above).");
+        expect(container.textContent).toContain("It judges an agent that has stayed quiet after a turn, with a small model (the judge above).");
     });
 
     it("explains the switch in both states: what it allows, and where an agent's mode is set", () => {
@@ -69,7 +71,7 @@ describe("the Supervisor section", () => {
             const { container, unmount } = render(() => <SupervisorSection />);
             const text = container.querySelector("#setting-supervisor\\.enabled")!.textContent!;
             expect(text).toContain("keep agents going when a turn ends");
-            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in the Swarm");
+            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in Fleet");
             unmount();
         }
     });
@@ -92,7 +94,7 @@ describe("the Supervisor section", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
         const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input.setting-number:not(.setting-number--wide)")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 60, 400, 60, 20, 60, 45]);
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 2000, 200, 20, 60, 45]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -106,10 +108,11 @@ describe("the Supervisor section", () => {
             ["supervisor:drive:continuations", 15, 1, 100],
             ["supervisor:drive:minutes", 120, 0, 1440],
             ["supervisor:noprogress", 2, 1, 10],
+            ["supervisor:quiet", 10, 0, 1440],
             ["supervisor:cooldown", 30, 0, 600],
             ["supervisor:hourly", 60, 0, 1000],
-            ["supervisor:daily", 400, 0, 100000],
-            ["supervisor:daily:agent", 60, 0, 100000],
+            ["supervisor:daily", 2000, 0, 100000],
+            ["supervisor:daily:agent", 200, 0, 100000],
             ["supervisor:stuck:minutes", 20, 0, 1440],
             ["supervisor:stuck:toolminutes", 60, 1, 1440],
             ["supervisor:stuck:overlong", 45, 1, 1440],
@@ -120,6 +123,28 @@ describe("the Supervisor section", () => {
             "supervisor:notify:failed",
             "supervisor:notify:done",
         ]);
+    });
+
+    it("Claude judges agents on other providers only once that is switched on", () => {
+        withSettings({});
+        const { container } = render(() => <SupervisorSection />);
+        const toggle = container.querySelector<HTMLElement>("#setting-supervisor\\.judge_othervendors [role=switch]")!;
+        expect(toggle.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(toggle);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { "supervisor:judge:othervendors": true });
+    });
+
+    it("the judge's text fields are the usual wide text field, and the address of a model server a wider one", () => {
+        const { container } = render(() => <SupervisorSection />);
+        const field = (id: string) => container.querySelector<HTMLInputElement>(`#setting-supervisor\\.${id} input`)!;
+        for (const id of ["judge_route", "judge_model"]) {
+            expect(field(id).classList.contains("setting-text")).toBe(true);
+            expect(field(id).classList.contains("setting-text--address")).toBe(false);
+            expect(field(id).classList.contains("setting-number")).toBe(false);
+        }
+        expect(field("judge_local").classList.contains("setting-text")).toBe(true);
+        expect(field("judge_local").classList.contains("setting-text--address")).toBe(true);
+        expect(field("judge_local").placeholder).toBe("http://127.0.0.1:11434");
     });
 
     it("the judge's choice and text write their keys, an empty text clears it, and the workers' default is on until turned off", () => {
@@ -155,13 +180,14 @@ describe("the Supervisor section", () => {
 describe("the Supervisor settings in the search", () => {
     it("has one entry per row, all in the Supervisor section, and finds them by their words", () => {
         const entries = Object.values(SUPERVISOR_SETTINGS);
-        expect(entries).toHaveLength(22);
+        expect(entries).toHaveLength(24);
         expect(entries.every((e) => e.section === "supervisor" && !e.opens)).toBe(true);
         for (const e of entries) expect(SETTINGS_INDEX).toContain(e);
         for (const [q, id] of [
             ["supervisor", "supervisor.enabled"],
             ["fleet budget", "supervisor.hourly"],
-            ["wait before continuing", "supervisor.cooldown"],
+            ["quiet before judging", "supervisor.quiet"],
+            ["least wait after a continuation", "supervisor.cooldown"],
             ["who runs the judge", "supervisor.judge"],
             ["stuck", "supervisor.stuck_minutes"],
             ["supervisor:notify:done", "supervisor.notify_done"],

@@ -11,8 +11,8 @@
 use serde_json::{json, Value};
 
 use super::entry::Entry;
-use super::gate::{find, Answer, UNTRUSTED_NOTE};
-use crate::backend::storage::work_board::CardUpdate;
+use super::gate::{find, sent_back_reason, Answer, UNTRUSTED_NOTE};
+use crate::backend::storage::work_board::{BoardTask, CardUpdate};
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
 use crate::server::work_tasks::{clean, finish, record, text_too_long};
 use crate::server::AppState;
@@ -20,7 +20,7 @@ use crate::server::AppState;
 /// How long a held task stays the assistant's without any sign of life.
 const LEASE_MS: i64 = 2 * 60 * 60 * 1000;
 /// The most tasks one connection holds at once.
-const MAX_HELD: usize = 2;
+pub(super) const MAX_HELD: usize = 2;
 
 /// The task on the connection's board that `id` names: its work id, or why not. Another board's task and a task that
 /// does not exist answer the same.
@@ -57,7 +57,7 @@ pub(super) fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) ->
 }
 
 /// How many tasks this connection holds: those it works on and those waiting for an answer.
-fn held_count(state: &AppState, entry: &Entry) -> usize {
+pub(super) fn held_count(state: &AppState, entry: &Entry) -> usize {
     let holder = entry.holder();
     [work_state::CLAIMED, work_state::BLOCKED]
         .into_iter()
@@ -93,6 +93,36 @@ fn changed(state: &AppState) {
     crate::server::work_queue::publish_changed(state);
 }
 
+/// Whether a connected assistant holds `task`: it claims under the name of its own board, and is never a registered agent.
+pub(crate) fn holds_task(state: &AppState, task: &BoardTask) -> bool {
+    let holder = task.item.claimed_by.as_str();
+    holder.starts_with("assistant-")
+        && state.work_store.work_board_resolve(Some(holder), agentmux_common::time::now_ms()).is_ok_and(|b| b.id == task.card.board_id)
+}
+
+/// Whether an agent's words may be given to the connection holding a task. `mail.rs` sends a public-only vendor no free text
+/// from an agent, and this is the same rule; a connection not listed yet could be one.
+pub(super) fn agent_words_may_go(holding: Option<&Entry>) -> Result<(), String> {
+    match holding {
+        Some(e) if !e.public_only() => Ok(()),
+        Some(e) => Err(format!(
+            "{} may see public work only, and a scan cannot tell private text from public, so an agent's answer is not sent to it: put what it needs in the task's own text, and leave the question to the person",
+            e.label()
+        )),
+        None => Err("that assistant's connection has not been read yet, so an agent's answer cannot be sent: try again in a minute".to_string()),
+    }
+}
+
+/// The assistant's question was answered: the task is its again, for its own lease. `get` reads the answer from the history,
+/// so it is checked here, where whoever wrote it can still say it another way.
+pub(crate) fn answered(state: &AppState, task: &BoardTask, answer: &str, by_person: bool, now: i64) -> Result<(), String> {
+    if !by_person {
+        agent_words_may_go(super::roster::holding(&task.item.claimed_by).as_ref())?;
+    }
+    super::outbound_scan::screen(answer, &state.hostname)?;
+    state.work_store.work_answered(&task.item.id, now, LEASE_MS).map(|_| ()).map_err(|e| e.to_string())
+}
+
 pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
     let work_id = match locate(state, entry, id) {
         Ok(w) => w,
@@ -108,10 +138,11 @@ pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
         Ok(Some((item, before))) => {
             record(state, &work_id, &entry.actor(), "agent", "claimed", &before, work_state::CLAIMED, "");
             changed(state);
-            Answer::ok(format!(
-                "{UNTRUSTED_NOTE}\n{}",
-                json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" })
-            ))
+            let mut out = json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" });
+            if let Some(reason) = sent_back_reason(state, entry, &work_id) {
+                out["sent_back"] = reason.into();
+            }
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
         }
         Ok(None) => Answer::refused("this task cannot be claimed now: it is not open, it waits on another task, or it is aimed at someone else"),
         Err(e) => Answer::refused(format!("could not claim: {e}")),
@@ -153,7 +184,7 @@ pub(super) async fn complete(state: &AppState, entry: &Entry, id: &str, args: &s
     // The same finish as the agents' own `complete`: to Review when the task needs review, else done. The answer is
     // cut down to the state: what `finish` adds (the agent's next task) is not the assistant's to see.
     let result = labelled(entry, &result);
-    let (status, axum::response::Json(body)) = finish(state, None, &work_id, &entry.holder(), item.attempts, &result, None).await;
+    let (status, axum::response::Json(body)) = finish(state, None, &work_id, &entry.holder(), item.attempts, &result, None, None).await;
     if status.is_success() {
         let to = body.get("state").and_then(Value::as_str).unwrap_or("done");
         Answer::ok(format!("handed in; the task is now {to}"))

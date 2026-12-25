@@ -52,9 +52,9 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         found=$((found + 1))
         prog="$name: $(basename "$f")"
         info="$(codesign -dvv "$f" 2>&1 || true)"
-        if ! echo "$info" | grep -q "Authority=Developer ID Application"; then fail "$prog is not signed with a Developer ID certificate"; continue; fi
+        if ! grep -q "Authority=Developer ID Application" <<< "$info"; then fail "$prog is not signed with a Developer ID certificate"; continue; fi
         if [ "$(echo "$info" | sed -n 's/^TeamIdentifier=//p')" != "$TEAM" ]; then fail "$prog is not signed by our team"; continue; fi
-        if ! echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime"; then fail "$prog is not signed with the hardened runtime"; continue; fi
+        if ! grep -q "flags=0x[0-9a-f]*(.*runtime" <<< "$info"; then fail "$prog is not signed with the hardened runtime"; continue; fi
         # macOS keys the Local Network permission to the program's signing identity: a fixed identifier keeps the person's grant
         # across upgrades, where the linker's ad-hoc one (agentmux_srv-<hash>) is a new program for every build.
         if [ "$(basename "$f")" = agentmux-srv ] && [ "$(echo "$info" | sed -n 's/^Identifier=//p')" != ai.agentmux.srv ]; then fail "$prog does not carry the fixed identifier ai.agentmux.srv (it has '$(echo "$info" | sed -n 's/^Identifier=//p')')"; continue; fi
@@ -80,7 +80,7 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         info="$(codesign -dvv "$app" 2>&1 || true)"
         if [ "$(echo "$info" | sed -n 's/^TeamIdentifier=//p')" != "$TEAM" ]; then fail "$a is not signed by our team"; continue; fi
         if [ "$(echo "$info" | sed -n 's/^Identifier=//p')" != ai.agentmux.headless ]; then fail "$a does not carry the identifier ai.agentmux.headless"; continue; fi
-        if ! echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime"; then fail "$a is not signed with the hardened runtime"; continue; fi
+        if ! grep -q "flags=0x[0-9a-f]*(.*runtime" <<< "$info"; then fail "$a is not signed with the hardened runtime"; continue; fi
         if ! codesign --verify --deep --strict "$app"; then fail "$a does not verify, with its whole bundle"; continue; fi
         if ! xcrun stapler validate "$app"; then fail "$a has no stapled notarization ticket"; continue; fi
         out="$(spctl -a -t exec -vv "$app" 2>&1 || true)"

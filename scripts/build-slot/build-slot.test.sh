@@ -197,7 +197,7 @@ BUSY="$TMP/b10" HOLD_UNTIL="$MARK10" bash "$SUT" -- bash "$TMP/job.sh" >/dev/nul
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the heavy holder never took the slot"; fi
 BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "with limit-light 0 a light run exited $st, wanted 75 on the heavy lane"
-bash "$SUT" status | grep -q "light lane: off" && ok || bad "status did not say the light lane is off"
+grep -q "light lane: off" <<< "$(bash "$SUT" status)" && ok || bad "status did not say the light lane is off"
 : > "$MARK10"; wait "$H10" 2>/dev/null
 
 # 11. A waiting run says so: the line reaches a redirected stderr file with no terminal, at once and
@@ -222,7 +222,7 @@ n=$(grep -c "queued (" "$TMP/wait11.err" 2>/dev/null || true)
 grep -q "gives up after 20s" "$TMP/wait11.err" && ok || bad "the waiting line did not name the give-up"
 if grep -q "place " "$TMP/wait11.err" && grep -q " of " "$TMP/wait11.err" && grep -q "held .*m by test" "$TMP/wait11.err"; then ok; else bad "the waiting line lacked place/holder: $(cat "$TMP/wait11.err")"; fi
 grep -q "nothing ran, run it again" "$TMP/wait11.err" && ok || bad "the give-up did not say nothing ran"
-awk -F'\t' '$6==75 && $7=="heavy"' "$AGENTMUX_BUILD_SLOT_DIR/history.log" | grep -q . && ok || bad "no heavy give-up row in the history"
+grep -q . <<< "$(awk -F'\t' '$6==75 && $7=="heavy"' "$AGENTMUX_BUILD_SLOT_DIR/history.log")" && ok || bad "no heavy give-up row in the history"
 [ -z "$(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null)" ] && ok || bad "the gave-up waiter left its ticket behind"
 : > "$MARK11"; wait "$H11" 2>/dev/null
 
@@ -298,16 +298,16 @@ newroot w
 printf '1\told\told cargo\t0\t0\t0\n' >"$AGENTMUX_BUILD_SLOT_DIR/history.log"
 printf '2\tnew\tlight test\t0\t0\t0\tlight\n' >>"$AGENTMUX_BUILD_SLOT_DIR/history.log"
 h=$(bash "$SUT" history)
-printf '%s\n' "$h" | grep -q "^heavy" && ok || bad "history did not print the heavy lane: $h"
-printf '%s\n' "$h" | grep -q "^light" && ok || bad "history did not print the light lane: $h"
-printf '%s\n' "$h" | grep -q "old cargo" && ok || bad "a six-column row's reason was not counted: $h"
+grep -q "^heavy" <<< "$h" && ok || bad "history did not print the heavy lane: $h"
+grep -q "^light" <<< "$h" && ok || bad "history did not print the light lane: $h"
+grep -q "old cargo" <<< "$h" && ok || bad "a six-column row's reason was not counted: $h"
 MARK15="$TMP/rel15"; rm -f "$MARK15"
 BUSY="$TMP/b15h" HOLD_UNTIL="$MARK15" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H15=$!
 BUSY="$TMP/b15l" HOLD_UNTIL="$MARK15" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L15=$!
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner"
 s=$(bash "$SUT" status)
-printf '%s\n' "$s" | grep -q "slot: HELD" && ok || bad "status did not show the heavy holder: $s"
-printf '%s\n' "$s" | grep -q "slot-light: HELD" && ok || bad "status did not show the light holder: $s"
+grep -q "slot: HELD" <<< "$s" && ok || bad "status did not show the heavy holder: $s"
+grep -q "slot-light: HELD" <<< "$s" && ok || bad "status did not show the light holder: $s"
 : > "$MARK15"; wait "$H15" "$L15" 2>/dev/null
 
 # 16. A waiter killed with -9 leaves a stale ticket that is dropped, so it never wedges the lane.
@@ -328,6 +328,50 @@ BUILD_SLOT_TICKET_STALE_SECS=1 BUILD_SLOT_MAX_WAIT=60 bash "$SUT" -- bash -c 'ec
 grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed waiter never ran"
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
 wait "$H16" 2>/dev/null
+
+# 17. A call that came through shim.cmd (cmd.exe, PowerShell) reaches the tool with its arguments as
+#     typed: Git Bash would rewrite the ones that look like Unix paths when it starts a Windows
+#     program, so each one with a "/" goes on its exclusion list. A call made in Git Bash does not.
+SHIM17="$TMP/shim17"; mkdir -p "$SHIM17/bin" "$SHIM17/real"
+cp "$HERE/shim" "$SHIM17/bin/docker"; chmod +x "$SHIM17/bin/docker"
+printf '#!/bin/sh\necho "excl=${MSYS2_ARG_CONV_EXCL:-} from=${AGENTMUX_SHIM_FROM_CMD:-}" >>"$SHIMLOG"\n' >"$SHIM17/real/docker"
+chmod +x "$SHIM17/real/docker"
+export SHIMLOG="$TMP/shim17.log"
+docker17() { # <env assignments...> -- <args...>  -> the line the tool wrote
+  local vars=()
+  while [ "$1" != "--" ]; do vars+=("$1"); shift; done; shift
+  : >"$SHIMLOG"
+  env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD ${vars[@]+"${vars[@]}"} \
+    PATH="$SHIM17/bin:$SHIM17/real:$PATH" bash "$SHIM17/bin/docker" "$@" >/dev/null 2>&1
+  cat "$SHIMLOG"
+}
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w /work alpine '--format={{.A}}|{{.B}}' --volume=/a:/b 'x/y;z')
+[ "$got" = "excl=/work;--volume=/a:/b;x/y from=" ] && ok || bad "arguments from shim.cmd were not kept as typed: [$got]"
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 MSYS2_ARG_CONV_EXCL=/keep -- run -w /work)
+[ "$got" = "excl=/keep;/work from=" ] && ok || bad "a list the person set was not kept: [$got]"
+got=$(docker17 -- run -w /work)
+[ "$got" = "excl= from=" ] && ok || bad "a call made in Git Bash was changed: [$got]"
+
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w / alpine)
+[ "$got" = "excl=/ from=" ] && ok || bad "docker's -w / was not kept as typed: [$got]"
+cp "$HERE/shim" "$SHIM17/bin/cargo"; cp "$SHIM17/real/docker" "$SHIM17/real/cargo"; chmod +x "$SHIM17/bin/cargo" "$SHIM17/real/cargo"
+: >"$SHIMLOG"
+env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL AGENTMUX_SHIM_FROM_CMD=1 PATH="$SHIM17/bin:$SHIM17/real:$PATH" \
+  bash "$SHIM17/bin/cargo" run -- / /work >/dev/null 2>&1
+got=$(cat "$SHIMLOG")
+[ "$got" = "excl=/work from=" ] && ok || bad "a bare / given to cargo switched rewriting off for every path: [$got]"
+
+# On Windows, the whole way: a batch file calls docker.cmd, and the stand-in prints what it got.
+if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  E2E="$TMP/e2e17"; mkdir -p "$E2E/bin" "$E2E/real"
+  cp "$HERE/shim" "$E2E/bin/docker"; chmod +x "$E2E/bin/docker"; cp "$HERE/shim.cmd" "$E2E/bin/docker.cmd"
+  echo 'console.log(process.argv.slice(2).join(" "))' >"$E2E/real/argv.js"
+  printf '@node "%%~dp0argv.js" %%*\r\n' >"$E2E/real/docker.cmd"
+  printf '@call "%%~dp0bin\\docker.cmd" run -w /work --volume=/a:/b alpine\r\n@echo marker=%%AGENTMUX_SHIM_FROM_CMD%%.\r\n' >"$E2E/call.cmd"
+  got=$(cd "$E2E" && PATH="$E2E/bin:$E2E/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD cmd //c '.\call.cmd' 2>&1 | tr -d '\r')
+  [ "$got" = "run -w /work --volume=/a:/b alpine
+marker=." ] && ok || bad "through docker.cmd the tool got: [$got]"
+fi
 
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

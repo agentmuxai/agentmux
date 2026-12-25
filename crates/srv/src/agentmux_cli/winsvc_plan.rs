@@ -73,6 +73,14 @@ pub fn key_file(data_root: &Path, channel: &str, version: &str) -> PathBuf {
     data_root.join("channels").join(channel).join("versions").join(version).join("data").join("srv-auth-key")
 }
 
+/// The file, beside the key, where the service says that a first start is still preparing its data.
+pub const PROGRESS_FILE: &str = "start-progress";
+
+/// [`PROGRESS_FILE`] of the version whose key this is.
+pub fn progress_file(key_file: &Path) -> PathBuf {
+    key_file.with_file_name(PROGRESS_FILE)
+}
+
 /// The file the server writes its web port to, beside its key.
 pub fn port_file(key_file: &Path) -> PathBuf {
     let mut name = key_file.file_name().unwrap_or_default().to_os_string();
@@ -345,6 +353,26 @@ pub fn port_of_command(command: &str) -> Option<u16> {
     None
 }
 
+/// The port an install is for: the one given, else the one the service that is there was given.
+pub fn kept_port(asked: Option<u16>, installed_command: Option<&str>) -> Option<u16> {
+    asked.or_else(|| installed_command.and_then(port_of_command))
+}
+
+/// Why a server is not started on `port`. `choose` is the command that picks another one for whoever reads this.
+pub fn port_taken(port: u16, choose: &str) -> String {
+    format!("port {} or {} is in use by another program: choose another with `{choose}`", port, port.saturating_add(1))
+}
+
+/// What a failed install ends with: whether the service is still there. `made`: this install made it, so it is removed again.
+pub fn install_failed(why: &str, made: bool, data_root: &Path) -> String {
+    let log = data_root.display();
+    if made {
+        format!("{why}. The service this install made is removed again; its log is in {log}")
+    } else {
+        format!("{why}. The service stays installed: `agentmux service status` says how it is, and its log is in {log}")
+    }
+}
+
 /// What `service update` does for a service that runs `installed`, from a program of version `this`: `Ok(None)` to go on,
 /// `Ok(Some(words))` when there is nothing to do (the same version), `Err(words)` when it would put an older version in.
 pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<String>, String> {
@@ -357,6 +385,44 @@ pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<Stri
         (Some(a), Some(b)) if a > b => Err(format!("the service runs {installed}, which is newer than this program ({this}). Run the update from the newer install, or `agentmux service install` to put this one in")),
         _ => Ok(None),
     }
+}
+
+/// What `service uninstall` has to do, from what is there.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// The service is there: remove it, and its data too when asked.
+    Service,
+    /// The service is gone and its data is not: an earlier uninstall kept it, or could not delete all of it.
+    DataOnly,
+    NotInstalled,
+    /// The data was to be deleted and there is none: nothing left to do.
+    NothingLeft,
+}
+
+pub fn removal(installed: bool, purge: bool, data: bool) -> Removal {
+    match (installed, purge, data) {
+        (true, _, _) => Removal::Service,
+        (false, true, true) => Removal::DataOnly,
+        (false, true, false) => Removal::NothingLeft,
+        (false, false, _) => Removal::NotInstalled,
+    }
+}
+
+/// The entries a failed purge names; a folder a running program holds can have thousands.
+const LEFT_SHOWN: usize = 10;
+
+/// What a purge that could not delete everything says: what is left, and how to go on.
+pub fn purge_left(data_root: &Path, left: &[String]) -> String {
+    let mut said = format!("cannot delete all of {}. Left:", data_root.display());
+    for entry in left.iter().take(LEFT_SHOWN) {
+        said.push_str("\n  ");
+        said.push_str(entry);
+    }
+    if left.len() > LEFT_SHOWN {
+        said.push_str(&format!("\n  and {} more", left.len() - LEFT_SHOWN));
+    }
+    said.push_str("\nClose what holds them, then run `agentmux service uninstall --purge` for this channel again.");
+    said
 }
 
 /// What `agentmux uninstall` says when a Windows service of the channel is installed: it removes an install's own files, never a service.
@@ -380,6 +446,25 @@ mod tests {
         assert_eq!(port_of_command("agentmux service run --port"), None);
     }
 
+    /// `service install` run again with no `--port` keeps the port the service was given (#51462).
+    #[test]
+    fn an_install_over_a_service_keeps_its_port_unless_one_is_given() {
+        let line = "\"C:\\p\\agentmux.exe\" --channel headless --home C:\\d service run --port 7500";
+        assert_eq!(kept_port(None, Some(line)), Some(7500));
+        assert_eq!(kept_port(Some(7600), Some(line)), Some(7600), "a port given wins");
+        assert_eq!(kept_port(None, Some("\"C:\\p\\agentmux.exe\" service run")), None);
+        assert_eq!(kept_port(None, None), None, "no service yet");
+    }
+
+    #[test]
+    fn a_failed_install_says_the_service_stays_only_when_it_does() {
+        let dir = Path::new("C:\\d");
+        let made = install_failed("cannot start it", true, dir);
+        assert!(made.starts_with("cannot start it.") && made.contains("removed again") && !made.contains("stays installed"), "{made}");
+        let was_there = install_failed("cannot start it", false, dir);
+        assert!(was_there.contains("stays installed") && was_there.contains("agentmux service status"), "{was_there}");
+    }
+
     #[test]
     fn an_update_goes_on_for_an_older_service_stops_for_the_same_version_and_refuses_to_go_back() {
         assert_eq!(update_verdict(Some("0.60.41"), "0.60.47"), Ok(None));
@@ -390,6 +475,24 @@ mod tests {
         let back = update_verdict(Some("0.61.0"), "0.60.47").unwrap_err();
         assert!(back.contains("0.61.0") && back.contains("newer"), "{back}");
         assert_eq!(update_verdict(Some("0.60.47"), "0.60.47-rc.1"), Ok(None), "a different spelling is a different version");
+    }
+
+    #[test]
+    fn a_purge_goes_on_when_the_service_is_gone_and_its_data_is_not() {
+        assert_eq!(removal(false, true, true), Removal::DataOnly);
+        assert_eq!(removal(false, true, false), Removal::NothingLeft);
+        assert_eq!(removal(false, false, true), Removal::NotInstalled, "data is deleted only when asked");
+        assert_eq!(removal(true, false, true), Removal::Service);
+        assert_eq!(removal(true, true, false), Removal::Service);
+    }
+
+    #[test]
+    fn a_failed_purge_names_what_is_left() {
+        let left: Vec<String> = (0..12).map(|i| format!("C:\\d\\f{i}: in use")).collect();
+        let said = purge_left(Path::new("C:\\d"), &left);
+        assert!(said.contains("C:\\d\\f0: in use") && said.contains("C:\\d\\f9: in use") && said.contains("and 2 more"), "{said}");
+        assert!(!said.contains("C:\\d\\f10"), "{said}");
+        assert!(said.contains("service uninstall --purge"), "{said}");
     }
 
     #[test]
