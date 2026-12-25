@@ -900,10 +900,11 @@ export class SwarmViewModel {
     }
 
     // An event sent while the socket was down is gone: read the lists and each block's state again.
+    // Not loadAll: its loading state would take the list off the screen meanwhile.
     private reloadAfterReconnect(): void {
         this.unsubs.push(
             onReconnectRefresh(() => {
-                void this.loadAll();
+                void this.reloadAll();
                 this.subscribeToBlockStatuses([...this.lastSubscribedBlockIds], new Set());
             })
         );
