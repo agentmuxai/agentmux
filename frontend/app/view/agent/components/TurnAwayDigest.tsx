@@ -5,6 +5,7 @@ import { Show, createEffect, createSignal, onCleanup, type Accessor, type JSX } 
 import { t } from "@/app/i18n/i18n";
 import { CloseButton } from "@/app/element/ui";
 import { markTurnsSeen, unseenTurnsFor } from "@/app/store/turn-awareness";
+import { isPrimaryButtonDown, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 import { awaySummary } from "../turn-trigger-text";
 
 /** How long the "While you were away" line stays before it hides itself. */
@@ -43,15 +44,43 @@ export function TurnAwayDigest(props: {
         }, 250);
         onCleanup(() => clearInterval(timer));
     });
+    // The press that focuses the pane is also what makes it looked at. A line added then moves what is under the
+    // pointer before the release, and the click is lost, so a press in progress is let finish first.
+    let stopWaiting: (() => void) | null = null;
+    const dropWaiting = () => {
+        stopWaiting?.();
+        stopWaiting = null;
+    };
+    const showAfterPress = (next: { text: string }) => {
+        dropWaiting();
+        if (!isPrimaryButtonDown()) {
+            setLine(next);
+            return;
+        }
+        let later: ReturnType<typeof setTimeout> | undefined;
+        const unsubscribe = onPrimaryButtonRelease(() => {
+            unsubscribe();
+            // The release's own mouseup and click are handled before this runs.
+            later = setTimeout(() => setLine(next), 0);
+        });
+        stopWaiting = () => {
+            unsubscribe();
+            clearTimeout(later);
+        };
+    };
+    onCleanup(dropWaiting);
     createEffect(() => {
         if (!props.looking()) return;
         const seen = unseenTurnsFor(props.blockId) ? markTurnsSeen(props.blockId) : null;
-        if (seen) setLine({ text: awaySummary(seen) });
+        if (seen) showAfterPress({ text: awaySummary(seen) });
     });
     let wasBusy = props.busy();
     createEffect(() => {
         const busy = props.busy();
-        if (busy && !wasBusy) setLine(null);
+        if (busy && !wasBusy) {
+            dropWaiting();
+            setLine(null);
+        }
         wasBusy = busy;
     });
     // Keyed: the line is cleared from effects that a window-focus change runs
