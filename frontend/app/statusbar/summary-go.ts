@@ -22,8 +22,8 @@ const SETTINGS_SECTION: Partial<Record<AnswerPlace, string>> = {
     widgets: "widgets",
 };
 
-/** Where a request with no pane of its own is answered. */
-async function goToAnswerPlace(kind: string, key: string): Promise<void> {
+/** Shows where a request with no pane of its own is answered. A widget's click comes here too, so it only ever shows a place. */
+export async function goToAnswerPlace(kind: string, key: string): Promise<void> {
     const place = KIND_PLACES[kind]?.answer ?? "pane";
     if (place === "upgrade") {
         openVersionPanel();
