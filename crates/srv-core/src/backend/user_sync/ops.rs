@@ -1034,6 +1034,39 @@ fn chain_epoch(ctx: &Ctx, collection: &str) -> Result<u32, OpError> {
     Ok(chain.state(collection).map_err(|_| OpError::Bad)?.epoch)
 }
 
+/// A computer joining for the first time takes the answers of the computer it joins through (`from`): it signs each as its
+/// own, so what they put out stays out here and nothing is asked that was answered there. One that a later answer of
+/// `from`'s replaces is left, and so is one naming a computer that is a member again. How many were signed.
+pub fn take_answers(ctx: &mut Ctx, collection: &str, from: &str) -> Result<usize, OpError> {
+    let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
+    let state = chain.state(collection).map_err(|_| OpError::Bad)?;
+    let theirs: Vec<&Entry> = chain.entries.iter().filter(|e| e.signer == from).collect();
+    let replaced: BTreeSet<&str> = theirs
+        .iter()
+        .filter_map(|e| match &e.change {
+            Change::Settle { over, .. } => Some(over),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let answers: Vec<Change> = theirs
+        .iter()
+        .filter(|e| !replaced.contains(e.hash().as_str()))
+        .filter_map(|e| match &e.change {
+            Change::Settle { asked, out, .. } if !out.is_empty() && !out.iter().any(|m| state.members.contains_key(m)) => {
+                Some(Change::Settle { asked: asked.clone(), out: out.clone(), over: Vec::new(), ended: BTreeMap::new() })
+            }
+            _ => None,
+        })
+        .collect();
+    let taken = answers.len();
+    for answer in answers {
+        change(ctx, collection, answer)?;
+    }
+    Ok(taken)
+}
+
 fn sign_and_take(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, OpError> {
     let chain = ctx.chains.get_mut(collection).ok_or(OpError::NotMember)?;
     let entry = chain.next(ctx.me.private, collection, ctx.me.id, change).ok_or(OpError::Bad)?;

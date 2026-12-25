@@ -193,8 +193,20 @@ pub fn answered(conn: &Connection, collection: &str, me: &str) -> Option<Answere
         .iter()
         .find(|id| then.len() == 1 && !state.members.contains_key(**id) && !answered_from(id))
         .map(|id| MayAsk { machine: name_in(&chain, id), maker: sharing_remove::maker(conn, collection).as_deref() == Some(*id) });
-    let line = AnsweredLine { waiting, differing, may_ask };
+    // An answer made before this computer was in the Vault, and taken on joining, was not asked of its person: only what
+    // differs from it is said.
+    let line = if taken_on_joining(&chain.entries, at, me) { AnsweredLine { differing, ..AnsweredLine::default() } } else { AnsweredLine { waiting, differing, may_ask } };
     (line != AnsweredLine::default()).then_some(line)
+}
+
+/// Whether the answer of `me` at `at` repeats one that another computer had signed before `me` was let in.
+fn taken_on_joining(entries: &[Entry], at: usize, me: &str) -> bool {
+    let said = |e: &Entry| match &e.change {
+        Change::Settle { asked, out, .. } => Some((asked.clone(), out.clone())),
+        _ => None,
+    };
+    let let_in = entries[..at].iter().rposition(|e| matches!(&e.change, Change::Found { member, .. } | Change::Add { member } if member.id == me));
+    let_in.is_some_and(|joined| entries[..joined].iter().any(|e| e.signer != me && said(e) == said(&entries[at])))
 }
 
 /// A person's answer on this computer to the open question of the shared Vault `vault_id`: the computers of `out` leave.

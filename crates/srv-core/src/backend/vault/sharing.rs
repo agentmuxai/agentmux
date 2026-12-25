@@ -532,7 +532,13 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
         Ok(Arrival { vault_id, collection: offer.collection.clone(), name })
     });
     match done {
-        Ok(arrival) => tx.commit().map(|()| arrival).map_err(db),
+        Ok(arrival) => {
+            // One that cannot be signed is left: this computer's person is then asked, which shares nothing meanwhile.
+            if let Err(e) = ops::take_answers(ctx, &offer.collection, from) {
+                tracing::warn!(error = ?e, "vault sync: an answer of the computer joined through was not taken");
+            }
+            tx.commit().map(|()| arrival).map_err(db)
+        }
         Err(e) => {
             ctx.chains.remove(&offer.collection);
             Err(e)
