@@ -1078,7 +1078,7 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
         let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
-        assert!(message.contains("in their own terminal"), "{message}");
+        assert!(message.contains("in a terminal they logged in to"), "{message}");
         assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.

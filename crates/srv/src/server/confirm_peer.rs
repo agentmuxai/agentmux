@@ -31,7 +31,7 @@ pub(crate) const REFUSED_TEXT: &str = "this confirm is the person's own answer t
 
 /// What is told when the confirm's sender could not be found, or came through a proxy: it was not taken, and the person's own
 /// terminal on this machine, or their own browser on the printed address and code, still works.
-pub(crate) const UNKNOWN_TEXT: &str = "this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` in their own terminal here, or opens the printed address and code in their own browser";
+pub(crate) const UNKNOWN_TEXT: &str = "this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` here in a terminal they logged in to (a plain ssh login or tmux, not GNU screen), or opens the printed address and code in their own browser";
 
 /// The text of a confirm that was not taken.
 pub(crate) fn refusal_text(how: &ConfirmHow) -> &'static str {
