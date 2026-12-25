@@ -630,6 +630,9 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
     );
     let launch = SendLaunch { cli_command, cli_args, working_dir, env_vars, session_id_field };
 
+    // The notes waiting for the agent go with this message as with any other, a change of its factory rules among them.
+    let (message, notes) = crate::backend::reactive::held_notes::attach(&cmd.block_id, &cmd.message);
+    let record = crate::backend::message_origin::RecordOrigin { notes: notes.note_texts(), ..record };
     // Dispatch to persistent or subprocess controller
     let mut session_id = None;
     // App Server owns a persistent thread/turn process and has its own
@@ -642,27 +645,28 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         .as_any()
         .downcast_ref::<blockcontroller::app_server_controller::AppServerController>()
     {
-        app_server_ctrl.send_message_from(cmd.message, Vec::new(), false, Some(&record))?;
+        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&record))?;
     } else if let Some(persistent_ctrl) = ctrl
         .as_any()
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
-        session_id = send_via_persistent(persistent_ctrl, &block, launch, cmd.message, record)?;
+        session_id = send_via_persistent(persistent_ctrl, &block, launch, message, record)?;
     } else if let Some(subprocess_ctrl) = ctrl
         .as_any()
         .downcast_ref::<blockcontroller::subprocess::SubprocessController>()
     {
-        send_via_subprocess(state, subprocess_ctrl, &block, &cmd.block_id, launch, cmd.message, record).await?;
+        send_via_subprocess(state, subprocess_ctrl, &block, &cmd.block_id, launch, message, record).await?;
     } else if let Some(acp_ctrl) =
         blockcontroller::session_agent::session_agent(ctrl.as_ref())
     {
         // If the agent exited, start it again; the message waits
         // for the new session.
         acp_ctrl.ensure_started(block.meta.clone())?;
-        acp_ctrl.send_message(cmd.message, None, Some(&record))?;
+        acp_ctrl.send_message(message, None, Some(&record))?;
     } else {
         return Err("NOT_RUNNING: controller type not supported".to_string());
     }
+    notes.delivered();
 
     Ok(AgentSendResult {
         block_id: cmd.block_id,
