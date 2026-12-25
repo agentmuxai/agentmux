@@ -26,6 +26,7 @@
  * flow's auto-login phase).
  */
 
+import { refusedSendOf } from "../failure/refused-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
 import { loginBackend } from "../flows/login-backend";
@@ -92,6 +93,8 @@ export interface UseAgentControllerStatusOptions {
      * nothing" symptom).
      */
     onRecovered?: () => void;
+    /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
+    onSignedInUnsent?: () => void;
     /**
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Forwarded to the launch flow to seed the PTY size at spawn.
@@ -583,6 +586,9 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     c.dispatch({ type: "LoginRecoveryReleased", id });
     if (retryAfterLogin) {
         opts.onRecovered?.();
+    } else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) {
+        // Typed while signed out, and this sign-in was made here: it is sent, not left in the box.
+        opts.onSignedInUnsent();
     } else {
         // No turn ever ran: send the startup sequence instead.
         // onReady self-guards on `agent:sessionid`.

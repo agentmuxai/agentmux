@@ -2543,6 +2543,7 @@
     "failureRow.signal": "signal {{signal}}",
     "failureRow.retryable": "retryable",
     "failureRow.notSent": "not sent: \"{{message}}\"",
+    "failureRow.notSentSignIn": "not sent (the Log in button sends it, otherwise it goes back to the box): \"{{message}}\"",
     "failureRow.tried.one": "{{title}}, tried {{count}} time, next in {{seconds}} s",
     "failureRow.tried.other": "{{title}}, tried {{count}} times, next in {{seconds}} s",
     "failureRow.retryNowIn": "Retry now ({{seconds}}s)",

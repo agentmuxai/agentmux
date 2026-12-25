@@ -5,7 +5,9 @@
 
 import type { Accessor } from "solid-js";
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { clearFailure } from "../failure/failure-writer";
+import { sendAfterFirstSignIn } from "../failure/refused-send";
 import { startupOnReady } from "../startup/startupOnReady";
 import { createSignInNotice, loggedInLine } from "../sign-in-notice";
 import { createSystemNotifier } from "../system-notification";
@@ -29,6 +31,8 @@ export function useAgentLaunchStatus(p: {
     sendOpeningTurn: (payload: string) => Promise<void>;
     /** Read when a recovery finishes, after the pane has built the rest of itself. */
     retryLastTurn: () => void;
+    /** The pane's send, for what was typed while signed out. */
+    send: (text: string, attachments: AttachmentRef[], system?: boolean) => Promise<void>;
     /** The pane's root element, for the launch term size; assigned during render. */
     rootEl: () => HTMLElement | undefined;
     reconcileTurnActive: (active: boolean) => void;
@@ -71,6 +75,11 @@ export function useAgentLaunchStatus(p: {
             // retry; loginViaTerminal's no-retry path calls onReady() instead.
             clearFailure(p.paneModel, { reason: "recovered", system: true });
             p.retryLastTurn();
+        },
+        onSignedInUnsent: () => {
+            if (status.loginWaiting()) return;
+            clearFailure(p.paneModel, { reason: "recovered", system: true });
+            void sendAfterFirstSignIn(p.blockId, startup, p.send);
         },
         getInitialTermSize: () => computeTermSizeFromEl(p.rootEl()),
         // Mount-time turn-phase reconciliation (REPORT_AGENT_PANE_STATE_RECONCILIATION_2026_07_07.md Finding 1).

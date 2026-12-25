@@ -6,6 +6,9 @@
  * A refused send is taken off the conversation, so without this the text would be gone once the
  * pane told the user why; Move here sends it, and the row shows what was not sent.
  *
+ * AgentMux's own document and the person's message are kept apart: only the person's words ever go back to the box,
+ * and each is sent again as what it is.
+ *
  * Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.5.
  */
 
@@ -24,34 +27,52 @@ export function isOpenInOtherPaneError(error: string): boolean {
     return error.includes("already open in another pane (block ");
 }
 
-const [refused, setRefused] = createSignal<ReadonlyMap<string, RefusedSend>>(new Map());
+interface Kept {
+    system?: RefusedSend;
+    own?: RefusedSend;
+}
+
+type Send = (text: string, attachments: AttachmentRef[], system?: boolean) => Promise<void>;
+
+const [refused, setRefused] = createSignal<ReadonlyMap<string, Kept>>(new Map());
 
 const isSame = (kept: RefusedSend, text: string, attachments: AttachmentRef[]) =>
     kept.text === text && JSON.stringify(kept.attachments) === JSON.stringify(attachments);
 
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
+    const slot = send.system ? "system" : "own";
     setRefused((prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
         // resent and refused again stays as it is.
-        const kept = prev.get(blockId);
+        const kept = prev.get(blockId) ?? {};
+        const before = kept[slot];
         const merged =
-            !kept || isSame(kept, send.text, send.attachments)
+            !before || isSame(before, send.text, send.attachments)
                 ? send
-                : { text: [kept.text, send.text].join("\n\n"), attachments: [...kept.attachments, ...send.attachments] };
-        return new Map(prev).set(blockId, merged);
+                : { ...before, text: [before.text, send.text].join("\n\n"), attachments: [...before.attachments, ...send.attachments] };
+        return new Map(prev).set(blockId, { ...kept, [slot]: merged });
     });
 }
 
-/** The message pane `blockId` last had refused, still waiting to be sent (reactive). */
+/** The person's message pane `blockId` last had refused, else AgentMux's document, still waiting to be sent (reactive). */
 export function refusedSendOf(blockId: string): RefusedSend | undefined {
-    return refused().get(blockId);
+    const kept = refused().get(blockId);
+    return kept?.own ?? kept?.system;
 }
 
 /** The kept message is on its way again, so it is not kept meanwhile: a new refusal keeps it anew. Another message
  *  leaves what is kept where it is. */
 export function takeKeptIfSending(blockId: string, text: string, attachments: AttachmentRef[]): void {
-    const kept = refused().get(blockId);
-    if (kept && isSame(kept, text, attachments)) forgetRefusedSend(blockId);
+    setRefused((prev) => {
+        const kept = prev.get(blockId);
+        const slot = (["system", "own"] as const).find((s) => kept?.[s] && isSame(kept[s], text, attachments));
+        if (!slot) return prev;
+        const rest: Kept = { ...kept, [slot]: undefined };
+        const next = new Map(prev);
+        if (rest.own || rest.system) next.set(blockId, rest);
+        else next.delete(blockId);
+        return next;
+    });
 }
 
 export function forgetRefusedSend(blockId: string): void {
@@ -61,4 +82,30 @@ export function forgetRefusedSend(blockId: string): void {
         next.delete(blockId);
         return next;
     });
+}
+
+/** All that is kept, AgentMux's document first, and kept no more. Taken before any is sent: one going through would
+ *  otherwise put the others back in the box. */
+function takeAll(blockId: string): RefusedSend[] {
+    const kept = refused().get(blockId);
+    forgetRefusedSend(blockId);
+    return [kept?.system, kept?.own].filter((s): s is RefusedSend => !!s);
+}
+
+async function sendEach(list: RefusedSend[], send: Send): Promise<void> {
+    for (const s of list) await send(s.text, s.attachments, s.system);
+}
+
+/** Sends what pane `blockId` was refused, each as what it is; undefined when nothing is kept. */
+export function sendRefused(blockId: string, send: Send): Promise<void> | undefined {
+    const list = takeAll(blockId);
+    return list.length > 0 ? sendEach(list, send) : undefined;
+}
+
+/** A sign-in made from the pane before any turn: what was refused meanwhile goes now, behind the start-up document. */
+export async function sendAfterFirstSignIn(blockId: string, startup: () => unknown, send: Send): Promise<void> {
+    const list = takeAll(blockId);
+    // Unless the start-up document was refused too, it has not been written yet.
+    if (!list.some((s) => s.system)) await startup();
+    await sendEach(list, send);
 }
