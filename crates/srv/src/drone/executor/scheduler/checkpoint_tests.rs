@@ -919,7 +919,7 @@ async fn a_step_that_was_running_at_a_restart_has_no_known_cost_when_run_again()
                 break;
             }
         }
-        decide(&c.run_id, Decision::RunAgain).unwrap();
+        decide(&c.run_id, "call", Decision::RunAgain).unwrap();
     };
     let (ended, ()) = tokio::join!(resume((&graph, &c, Limits::default()), &tx, &states), answer);
 
