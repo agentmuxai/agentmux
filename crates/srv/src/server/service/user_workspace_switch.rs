@@ -8,7 +8,9 @@
 //! **Switching** (`workspace.SwitchUserWorkspace`, and the switch that ends
 //! `CreateUserWorkspace` and Import…), all in srv:
 //! 1. the open workspace is saved, then saves wait (`LayoutWrites::hold_saves`)
-//!    until the windows have moved, so no save stores a mix of the two;
+//!    until the windows have moved, so no save stores a mix of the two, a
+//!    quit's included. A marker on the client says a switch is under way, for a
+//!    start after one was cut off ([`recover_cut_off_switch`]);
 //! 2. its windows other than the one the user acted from close here: their
 //!    rows go, their contents stay, and their windows stay `open` in its
 //!    record. The host closes the OS windows afterwards (the reply names them);
@@ -164,6 +166,13 @@ fn window_patch(waiting: serde_json::Map<String, Value>) -> Value {
 /// Switch to workspace `target_id`, reusing window `window_id` for its first
 /// window. See the module doc for the steps.
 pub(crate) async fn switch_to(state: &AppState, target_id: &str, window_id: &str) -> Result<Switched, String> {
+    // In a task of its own: a caller that goes away (its window reloaded) must not stop a switch halfway, with saves
+    // no longer held.
+    let (state, target_id, window_id) = (state.clone(), target_id.to_string(), window_id.to_string());
+    tokio::spawn(async move { switch_now(&state, &target_id, &window_id).await }).await.map_err(|e| e.to_string())?
+}
+
+async fn switch_now(state: &AppState, target_id: &str, window_id: &str) -> Result<Switched, String> {
     let guard = SWITCH_LOCK.clone().lock_owned().await;
     let store = &state.mstore;
     let target = store
@@ -198,11 +207,11 @@ pub(crate) async fn switch_to(state: &AppState, target_id: &str, window_id: &str
     // it. Until this has worked nothing else changes: a failure puts the
     // client back as it was, so the open workspace stays the open one and its
     // windows stay open (#5360).
-    let before = client_meta_of(store, &SWITCH_META_KEYS);
+    let before = mark_switching(store, &acting);
     let main_ws = match open_target(state, &target, &acting).await {
         Ok(ws) => ws,
         Err(e) => {
-            restore_client_meta(store, before);
+            set_client_meta(store, before);
             tracing::warn!(workspace = %target.id, error = %e, "user_workspace: the switch failed; the open workspace stays open");
             return Err(e);
         }
@@ -224,6 +233,7 @@ pub(crate) async fn switch_to(state: &AppState, target_id: &str, window_id: &str
         closed.push((w.oid.clone(), label));
     }
 
+    set_client_meta(store, vec![(SWITCHING_META_KEY.to_string(), None)]);
     drop(held);
     let saving = Arc::clone(store);
     let _ = tokio::task::spawn_blocking(move || super::user_workspace::save_now(&saving)).await;
@@ -246,9 +256,48 @@ pub(crate) async fn switch_to(state: &AppState, target_id: &str, window_id: &str
 #[cfg(test)]
 pub(crate) const FAIL_OPEN_NAME: &str = "fail-open (test)";
 
+/// Client meta while a switch moves the windows: the window that asked, what it showed, and what the client held before
+/// the switch changed anything.
+const SWITCHING_META_KEY: &str = "workspace:switching";
+
+/// Marks a switch as under way. Returns what it may change, as it was: put back if the switch fails, or at the next
+/// start if the run stops first.
+fn mark_switching(store: &Store, acting: &Window) -> Vec<(String, Option<Value>)> {
+    let before = client_meta_of(store, &SWITCH_META_KEYS);
+    let held: serde_json::Map<String, Value> = before.iter().filter_map(|(k, v)| Some((k.clone(), v.clone()?))).collect();
+    let mark = json!({ "window": acting.oid, "shows": acting.workspaceid, "before": held });
+    set_client_meta(store, vec![(SWITCHING_META_KEY.to_string(), Some(mark))]);
+    before
+}
+
+/// The last run stopped in the middle of a switch (a kill, a crash): the
+/// workspace that was open is the open one again, and the window that asked
+/// shows what it did. Otherwise the next save would store the old windows as the
+/// new workspace's. Runs at startup, before anything reads the windows.
+pub(crate) fn recover_cut_off_switch(store: &Store) {
+    let Some(mark) = client(store).and_then(|c| c.meta.get(SWITCHING_META_KEY).cloned()) else { return };
+    let text = |key: &str| mark.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    if let (Some(window_id), Some(shows)) = (text("window"), text("shows")) {
+        let kept = store.get::<crate::backend::obj::Workspace>(shows).ok().flatten().is_some();
+        if let Some(mut window) = store.get::<Window>(window_id).ok().flatten().filter(|w| kept && w.workspaceid != shows) {
+            window.workspaceid = shows.to_string();
+            if let Err(e) = store.update(&mut window) {
+                tracing::warn!(error = %e, "user_workspace: the window that asked couldn't be put back");
+            }
+        }
+    }
+    // Everything the switch may have changed, the target's waiting windows and closed list among it. The mark itself
+    // was not there before, so this removes it.
+    let held = |key: &str| mark.get("before").and_then(|before| before.get(key)).cloned();
+    set_client_meta(store, SWITCH_META_KEYS.iter().map(|key| (key.to_string(), held(key))).collect());
+    tracing::warn!("user_workspace: the last run stopped during a switch; the workspace that was open is open again");
+}
+
 /// The client meta keys a switch changes: the open workspace, its closed
-/// windows, the restored windows' queues and the quit's session record.
-const SWITCH_META_KEYS: [&str; 8] = [
+/// windows, the restored windows' queues, the quit's session record and the
+/// switch's own marker.
+const SWITCH_META_KEYS: [&str; 9] = [
+    SWITCHING_META_KEY,
     CURRENT_META_KEY,
     NAME_META_KEY,
     super::session_closed::CLOSED_META_KEY,
@@ -264,8 +313,8 @@ fn client_meta_of(store: &Store, keys: &[&str]) -> Vec<(String, Option<Value>)> 
     keys.iter().map(|k| (k.to_string(), meta.get(*k).cloned())).collect()
 }
 
-/// Put `saved` (from [`client_meta_of`]) back, in one transaction.
-fn restore_client_meta(store: &Store, saved: Vec<(String, Option<Value>)>) {
+/// Set each key (`None` removes it), in one transaction: what [`client_meta_of`] read, put back.
+fn set_client_meta(store: &Store, saved: Vec<(String, Option<Value>)>) {
     let result = store.with_tx(|tx| {
         let Some(mut client) = tx.get_all::<Client>()?.into_iter().next() else { return Ok(()) };
         for (key, value) in saved {
@@ -278,7 +327,7 @@ fn restore_client_meta(store: &Store, saved: Vec<(String, Option<Value>)>) {
         Ok(())
     });
     if let Err(e) = result {
-        tracing::warn!(error = %e, "user_workspace: couldn't put the open workspace back after a failed switch");
+        tracing::warn!(error = %e, "user_workspace: couldn't write what a switch keeps on the client");
     }
 }
 
