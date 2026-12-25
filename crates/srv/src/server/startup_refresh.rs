@@ -70,6 +70,8 @@ impl Refresh {
 
 /// Starts the watcher.
 pub(crate) fn start(state: AppState) {
+    let told = state.clone();
+    crate::backend::reactive::held_notes::set_before_take(move |block_id| super::factory_rules_notes::before_message(&told, block_id));
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CHECK_EVERY);
         let mut pass = Pass::default();
@@ -290,7 +292,7 @@ fn refresh_panes(state: &AppState, panes: &[String]) -> usize {
 
 /// The pane's folder as a path that exists on this machine. `agent.open` stores a default folder as
 /// `~/.agentmux/agents/<slug>`, unexpanded, and the launch expands it when it writes the file.
-fn pane_cwd(mstore: &Store, block_id: &str) -> Option<String> {
+pub(super) fn pane_cwd(mstore: &Store, block_id: &str) -> Option<String> {
     let block = mstore.get::<Block>(block_id).ok().flatten()?;
     let raw = obj::meta_get_string(&block.meta, "cmd:cwd", "");
     let raw = raw.trim();
@@ -337,6 +339,7 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
         }
     };
     let Some(claude_md) = files.into_iter().find(|f| f.path == "CLAUDE.md") else { return Refresh::NotOurs };
+    super::factory_rules_notes::before_rewrite(state, block_id);
     if outside {
         return match crate::backend::host_agent_files::refresh_instructions(&dir.to_string_lossy(), &agent_id, &claude_md.content) {
             Ok(true) => Refresh::Written,

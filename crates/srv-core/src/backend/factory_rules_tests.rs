@@ -138,3 +138,15 @@ fn nothing_is_said_while_no_agent_has_a_seat_or_of_an_agent_unknown_here() {
     assert_eq!(block_for(&store, &def.id, true), "");
     assert_eq!(block_from(&crew(), None, "ghost", true), "");
 }
+
+/// What a running agent has is read back from the file it was started on.
+#[test]
+fn the_rules_are_read_back_from_a_startup_file_as_they_were_composed() {
+    for id in ["w", "n"] {
+        let block = block_from(&crew(), None, id, true);
+        let file = format!("<!-- written by AgentMux -->\n\n# Memory\n\n{block}\n\n---\n\nYou are **not** the seat line.");
+        assert_eq!(section_of(&file), Some(block.as_str()));
+        assert_eq!(section_of(&format!("intro\n\n{block}")), Some(block.as_str()), "at the end of the file");
+    }
+    assert_eq!(section_of("# Memory\n\nNothing of ours."), None);
+}
