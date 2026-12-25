@@ -513,6 +513,11 @@
         min-width: 0;
     }
 
+    // The name has its line to itself and the badges go under it: beside a badge only its first letters were left.
+    .agent-view .agent-recent-sessions-entry {
+        flex-basis: 100%;
+    }
+
     .agent-view .agent-recent-sessions-line1 > :not(.agent-recent-sessions-entry) {
         min-width: 0;
         max-width: 100%;
