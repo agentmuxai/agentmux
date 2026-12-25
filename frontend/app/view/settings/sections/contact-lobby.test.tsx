@@ -3,6 +3,7 @@
 
 /** Settings › Lobby: requests as the person's alone, and accepting one. */
 
+import { PRIVATE_SELECTOR } from "@/app/capture/capture-mask";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,6 +67,7 @@ describe("ContactLobby", () => {
         const section = container.querySelector("#setting-devices\\.lobby")!;
         expect(section.hasAttribute("data-operator-only")).toBe(true);
         expect(section.hasAttribute("data-agent-hidden")).toBe(true);
+        expect(section.matches(PRIVATE_SELECTOR), "blacked out in a window picture").toBe(true);
     });
 
     it("makes no link of an address, closes up blank lines and keeps the key beside the name", async () => {
