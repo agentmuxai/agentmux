@@ -279,7 +279,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 mod stopped_key;
 pub(crate) mod former_slug;
-mod lan_v2;
+mod lan_v2; pub(super) mod moved_sender;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
@@ -616,6 +616,7 @@ async fn admit(
     verify_reagent_signature(req, now_unix_secs());
     super::lan_watch::during("sender signature check", verify_lan_signature(state, req)).await;
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
+    moved_sender::settle(state, auth_via, req);
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
