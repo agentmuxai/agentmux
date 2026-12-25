@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::{shipped_bundle, SeedEntry, SeedManifest, SEEDED_SOURCE, WRITTEN_BY};
+use crate::backend::audience::Audience;
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::bundles::Bundle;
 use crate::backend::storage::store::Store;
@@ -76,7 +77,7 @@ fn changes_of(entry: &SeedEntry, before: &str, now: &str, writer: &str) -> Optio
          where it contradicts an AgentMux rule, the AgentMux rule holds.",
         entry.name
     );
-    if entry.agent_types.iter().any(|t| t == "host") && !entry.agent_types.iter().any(|t| t == "container") {
+    if matches!(entry.audience(), Some(Audience::NativeOnly(..))) {
         text.push_str(" The entry was for agents that run on this computer.");
     }
     if writer != PERSON {

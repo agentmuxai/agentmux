@@ -1009,7 +1009,12 @@ mod write_agent_config_files_tests {
         let (_marker, body) = written.split_once("\n\n").unwrap();
         assert_eq!(cost.total_tokens_est, agentmux_common::tokens::estimate_tokens(body));
         let kinds: Vec<&str> = cost.parts.iter().map(|p| p.kind.as_str()).collect();
-        assert_eq!(kinds, ["workspace_global", "bundle", "soul", "formatting"]);
+        // AgentMux's own rules come with every launch, whatever the store holds.
+        let recipient = crate::backend::global_recipient::Recipient::unrestricted();
+        let shipped = crate::backend::operator_config_seed::global_bundles_for_agent(Vec::new(), &agent.agent_type, &recipient);
+        let mut expected = vec!["operator_config"; shipped.len()];
+        expected.extend(["workspace_global", "bundle", "soul", "formatting"]);
+        assert_eq!(kinds, expected);
         assert!(cost.delivered_by_file && cost.startup_file.as_deref() == Some("AGENTS.md"));
     }
 }
