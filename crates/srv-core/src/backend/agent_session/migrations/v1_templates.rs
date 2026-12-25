@@ -299,6 +299,7 @@ pub fn migrate_promote_template_sessions_v1(
                 // settings reset, not carried over, on a fresh
                 // instantiation).
                 seat: None,
+                steward: None,
                 conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             };
             if let Err(e) = mstore.agent_def_insert(&mut new_def) {

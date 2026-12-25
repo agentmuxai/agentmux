@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { RpcApi, type BackgroundTaskView, type FleetActionResult, type FleetStagePlan } from "@/app/store/rpc-api";
 import {
     localFleetTargets,
@@ -27,7 +28,7 @@ import { remoteSections, type SwarmOtherInstances } from "./swarm-remote";
 import { actionableKeys } from "./swarm-filter-state";
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { sameList, traced } from "@/app/util/select-trace";
-import { countdownCandidates, withRetiredEntry } from "./swarm-retire";
+import { countdownCandidates, filterRetired, pruneRetiredEntries, withRetiredEntry } from "./swarm-retire";
 import { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage } from "./swarm-retired-rows";
 import { groupBackgroundTasks, type AgentBackgroundTasks } from "./swarm-background";
 import { toolDetail } from "@/app/agent-model/tool-descriptors";
@@ -507,42 +508,7 @@ export function workflowRetireSignal(w: Pick<WorkflowDispatch, "memberCount" | "
     return w.membersDone * 1_000_000 + w.memberCount;
 }
 
-/**
- * Drop any row whose key is in `retired` and whose `lastEventAt` still matches the snapshot taken
- * at retire time; newer activity for the same key shows the row again with no separate un-retire
- * action (SPEC_SUBAGENT_LIVE_RECONCILIATION_AND_RETIRE_2026_07_20 §6). Shared by both
- * `AgentTreeNode` buckets in `buildTree()`, generic over `T`.
- */
-export function filterRetired<T>(
-    rows: T[],
-    retired: Map<string, number>,
-    rowKey: (row: T) => string,
-    lastEventAt: (row: T) => number
-): T[] {
-    return rows.filter((row) => retired.get(rowKey(row)) !== lastEventAt(row));
-}
-
-/**
- * Drop `retired` entries whose key is no longer in `liveKeys` at all: a row gone from live state
- * (block closed, dispatch pruned, #2233) can never un-retire itself, so its entry would only grow
- * for the life of the session (#2235). A row still live keeps its entry. Returns `retired`
- * unchanged (same reference) when nothing was dropped, so a signal setter doesn't fire a no-op
- * update.
- */
-export function pruneRetiredEntries(retired: Map<string, number>, liveKeys: Set<string>): Map<string, number> {
-    let changed = false;
-    const next = new Map<string, number>();
-    for (const [key, lastEventAt] of retired) {
-        if (liveKeys.has(key)) {
-            next.set(key, lastEventAt);
-        } else {
-            changed = true;
-        }
-    }
-    return changed ? next : retired;
-}
-
-export { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage };
+export { filterRetired, loadRetiredRowKeysFromStorage, pruneRetiredEntries, saveRetiredRowKeysToStorage };
 
 /**
  * Stabilize `WorkflowDispatch` wrapper identity across `buildTree()` calls, mirroring
@@ -947,9 +913,20 @@ export class SwarmViewModel {
         this.listenProgressEvents();
         this.listenTrackedBlockEvents();
         this.startTrackedBlocksPoll();
+        this.reloadAfterReconnect();
 
         // term:osc_title / term:ambient_summary meta changes need no handler here: the block atom
         // in MOS updates reactively and the view's memo already reacts.
+    }
+
+    // An event sent while the socket was down is gone: read the lists and each block's state again.
+    private reloadAfterReconnect(): void {
+        this.unsubs.push(
+            onReconnectRefresh(() => {
+                void this.loadAll();
+                this.subscribeToBlockStatuses([...this.lastSubscribedBlockIds], new Set());
+            })
+        );
     }
 
     // Subagent and dispatch events: each one reloads the subagent list.

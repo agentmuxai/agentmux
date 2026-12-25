@@ -290,3 +290,13 @@ describe("the log of waits", () => {
         expect(lines[1]).toMatch(/^\[waiting\] end window=\S* key=b1 source=srv:k1 kind=confirm reason=closed left=0$/);
     });
 });
+
+describe("what a Vault question is said to be", () => {
+    it("says a changed password is waiting to be saved, not that a secret is wanted", () => {
+        const a = { kind: "vault", text: "x", window_ids: [] as string[], since_ms: 0, active: true };
+        applyUserAttention({ ...a, key: "s1", block_id: "b-secret" }, "w1");
+        applyUserAttention({ ...a, key: "c1", block_id: "b-changed", about: "changed-password" }, "w1");
+        const said = Object.fromEntries(waitingPanes().map((w) => [w.blockId, w.what]));
+        expect(said).toEqual({ "b-secret": "needs a secret from you", "b-changed": "asks to save a changed password" });
+    });
+});

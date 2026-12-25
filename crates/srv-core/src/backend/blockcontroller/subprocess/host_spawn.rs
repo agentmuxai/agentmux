@@ -429,6 +429,9 @@ impl SubprocessController {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        // On a model route the line that ends the turn says what the gateway was charged.
+                        let real = super::session::route_result_line(&mstore_read, &block_id_read, trimmed);
+                        let trimmed = real.as_deref().unwrap_or(trimmed);
 
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
@@ -755,6 +758,7 @@ impl TurnEnd {
         let inband_error_frame = last_inband_error.lock().unwrap().clone();
         let inband_is_api_error = inband_error_frame.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
+            super::session_missing::drop_missing(&self.inner, &self.block_id, &self.mstore, &self.event_bus, &stderr_tail.lock().unwrap());
             let tail = stderr_tail.lock().unwrap().join("\n");
             // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = inband_error_frame.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();

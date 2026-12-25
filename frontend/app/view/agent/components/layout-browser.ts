@@ -19,6 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { connectPage, evaluate, sleep, startBrowser, waitForDrawnPage, waitForResult, type Send } from "./layout-browser-cdp";
+import { stopBrowserTree } from "./layout-browser-process";
 
 /** What browser lookup can see; the real machine by default, a fake in tests. */
 export interface BrowserLookup {
@@ -222,7 +223,7 @@ export async function measureInBrowser<T>(
             stderr = handle.stderr;
             break;
         } catch (e) {
-            handle.child.kill("SIGKILL");
+            await stopBrowserTree(handle.child);
             const hung = /did not start listening/.test((e as Error).message);
             if (!hung || attempt >= 2 || remaining() < 1_500) {
                 throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, handle.child, handle.stderr)}`);
@@ -258,11 +259,14 @@ export async function measureInBrowser<T>(
         }
     } finally {
         close?.();
-        if (child.exitCode === null) child.kill("SIGKILL");
         try {
-            rmSync(dir, { recursive: true, force: true });
-        } catch {
-            // the profile can still be locked for a moment on Windows
+            await stopBrowserTree(child);
+        } finally {
+            try {
+                rmSync(dir, { recursive: true, force: true });
+            } catch {
+                // the profile can still be locked for a moment on Windows
+            }
         }
     }
 }

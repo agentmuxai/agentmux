@@ -26,7 +26,7 @@ use crate::backend::storage::StoreError;
 use crate::backend::mps::Broker;
 
 use super::errors::{refusal_linked, SpawnGateError};
-use super::oauth_probe::{oauth_status, probe_oauth_status};
+use super::oauth_probe::{oauth_status, probe_oauth_status, probe_oauth_status_twice};
 use super::provider::{provider_class, ProviderClass};
 use super::secret::{resolve_account_secret, resolve_secret};
 
@@ -805,9 +805,9 @@ mod tests {
             env.get("CLAUDE_CONFIG_DIR").cloned(),
             Some(test_config_dir("id-oauth")),
         );
-        // And does NOT set the anthropic api-key env var — dispatch
-        // is by provider class, not by token shape.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // And puts no anthropic api key in — dispatch is by provider
+        // class, not by token shape. It is left empty, not unset.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     /// docs/specs/SPEC_BLOCK_AMBIENT_HOME_DIR_IDENTITY_BINDING_2026_08_25.md —
@@ -1492,6 +1492,7 @@ mod tests {
         // Agent definition.
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1584,6 +1585,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1651,6 +1653,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1720,6 +1723,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1797,6 +1801,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1868,8 +1873,8 @@ mod tests {
         // GitHub injection succeeded.
         assert_eq!(env.get("GITHUB_TOKEN").map(String::as_str), Some("ghp_good"));
         assert_eq!(env.get("GH_TOKEN").map(String::as_str), Some("ghp_good"));
-        // Anthropic was skipped (env var missing) but didn't abort.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // Anthropic was skipped (env var missing) but didn't abort: its variable is empty, not one srv inherited.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     #[cfg(debug_assertions)]
@@ -1879,6 +1884,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -2239,6 +2245,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
