@@ -687,6 +687,13 @@
     overflow-wrap: anywhere;
 }
 
+// Why a save left the question up, on its own line.
+.editor-unsaved-problem {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+    color: var(--error-text-color);
+}
+
 .editor-disk-conflict-actions,
 .editor-unsaved-actions {
     display: flex;

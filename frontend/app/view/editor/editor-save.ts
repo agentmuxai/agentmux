@@ -14,6 +14,7 @@ import { errorSentence } from "./editor-rename-names";
 import { t } from "@/app/i18n/i18n";
 import type { DiskConflicts } from "./editor-disk-conflict";
 import { sha256Hex } from "./editor-hash";
+import { tabName } from "./editor-unsaved";
 
 /** What the model lends a save. */
 export interface SaveHost {
@@ -69,6 +70,24 @@ export async function saveTab(host: SaveHost, opts?: { overwrite?: boolean }): P
         const tooLarge = message.includes(MessageTooLargeError);
         fail(host, tab.id, tooLarge ? t("editorModel.saveTooLarge") : t("editorModel.saveFailed", { message }));
     }
+}
+
+/**
+ * Save every tab with unsaved text. Resolves null when none is left, else why the first one left is not saved, with that tab
+ * in front. An untitled tab is left: writing its scratch file does not keep it, Save As does.
+ */
+export async function saveUnsavedTabs(host: SaveHost, show: (tabId: string) => void): Promise<string | null> {
+    const unsaved = () => snapshot(host.blockId)?.tabs.filter((tab) => tab.dirty) ?? [];
+    for (const tab of unsaved()) {
+        if (!tab.isScratch) await saveTab({ ...host, activeTab: () => tab });
+    }
+    const left = unsaved()[0];
+    if (!left) return null;
+    show(left.id);
+    const name = tabName(left);
+    if (left.isScratch) return t("editor.unsavedClose.needsName", { name });
+    if (host.diskConflicts.has(left.id)) return t("editor.unsavedClose.changedOnDisk", { name });
+    return t("editor.unsavedClose.notSaved", { name, reason: left.loadError ?? "" }).trim();
 }
 
 /** Promote the active scratch tab to a real path. Answers why it failed, or null. */
