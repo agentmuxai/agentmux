@@ -192,6 +192,34 @@ fn a_failed_decode_is_discarded_but_a_processed_one_is_kept() {
     assert!(s.meta(&good, &fingerprint(2000)).is_some());
 }
 
+/// A file stored unopened may not be delivered (and marked sent) yet, so another
+/// job's failure on the same bytes must not take it.
+#[test]
+fn a_file_stored_unopened_survives_a_failed_job_for_the_same_bytes() {
+    let (dir, s) = store();
+    let bad = png(dir.path(), "bad.png", 1);
+    let bytes = std::fs::read(&bad).unwrap();
+    std::fs::write(&bad, &bytes[..bytes.len() / 3]).unwrap();
+    let copy = || s.copy_in(&bad, |_| true).unwrap();
+
+    for unopened_first in [true, false] {
+        let (mut upload, id, _) = copy();
+        if unopened_first {
+            s.place_undecoded(&upload, &id, "bad.png").unwrap();
+            upload = copy().0;
+        }
+        let (blob, kind) = s.place(&upload, &id, "bad.png").unwrap();
+        if !unopened_first {
+            s.place_undecoded(&copy().0, &id, "bad.png").unwrap();
+        }
+        assert!(s.derive_and_save(&id, &blob, kind, "bad.png", 2000).is_err());
+        s.discard_if_unprocessed(&id);
+        assert!(s.has_blob(&id), "unopened_first: {unopened_first}");
+        std::fs::remove_file(blob).unwrap();
+        std::fs::remove_file(s.root().join("unread").join(&id)).unwrap();
+    }
+}
+
 /// A jekt that wasn't delivered gives back what it was charged, never
 /// below zero (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §6.4).
 #[test]
