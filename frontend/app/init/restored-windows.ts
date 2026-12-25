@@ -13,7 +13,11 @@ export async function reopenRestoredWindows(): Promise<void> {
     try {
         const restored = await WindowService.TakeRestoredWindows();
         for (const w of restored ?? []) {
-            await getApi().openRestoredWindow(w);
+            try {
+                await getApi().openRestoredWindow(w);
+            } catch (e) {
+                console.warn("[session-restore] couldn't reopen one of the last session's windows", e);
+            }
         }
     } catch (e) {
         console.warn("[session-restore] couldn't reopen the last session's other windows", e);
