@@ -22,7 +22,7 @@ export const WATCH_MS = 4000;
 /** How often the list is read while the panel shows a live pairing and no code is showing: slower than for a code. */
 export const WAITING_MS = 10_000;
 
-/** How long "It matches" waits after a check code appears or changes, or a row moves, so a click is for what the person has read. */
+/** How long "It matches" waits after a check code appears or changes, or anything in the panel moves, so a click is for what the person has read. */
 export const SETTLE_MS = 1000;
 
 /** How many more times the list is read for a disconnected pairing that is still in it. */
@@ -66,6 +66,10 @@ function inPlace(onScreen: AwayPairingInfo[], next: AwayPairingInfo[]): AwayPair
     const had = new Set(kept.map((p) => p.pairing_id));
     return [...kept, ...next.filter((p) => !had.has(p.pairing_id))];
 }
+
+/** What decides a row's height: which pairing it is, and which of its lines show. */
+const rowShape = (p: AwayPairingInfo): string =>
+    [p.pairing_id, p.revoked, p.ended_here, p.stopped_for_safety, p.pair_again, p.confirmed, !!p.check_code, !!p.stopped_device].join(",");
 
 /** One read of the list after `WAITING_MS`. Starting it again, or stopping it, drops the one not yet made. */
 function createLaterRead(read: () => void) {
@@ -127,8 +131,6 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
     // Kept by pairing id: a row is the same one from read to read, and only what changed in it is drawn again.
     const [list, setList] = createStore<{ rows: AwayPairingInfo[] }>({ rows: [] });
     const pairings = () => list.rows;
-    // Which rows there are, in order: changes only when one comes, goes or moves.
-    const places = createMemo(() => pairings().map((p) => p.pairing_id).join(" "));
     const [listError, setListError] = createSignal<string | null>(null);
     const later = createLaterRead(() => void refresh());
 
@@ -183,13 +185,15 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
     /** The person dismissed a pairing stopped for safety: its row goes now, also when the list can't be read again. */
     const dismissed = (pairingId: string) => setList("rows", (rows) => rows.filter((p) => p.pairing_id !== pairingId || !p.stopped_for_safety));
 
-    return { pairings, places, dismissed, listError, setListError, refresh, expectEnding, stopReading: later.stop };
+    return { pairings, dismissed, listError, setListError, refresh, expectEnding, stopReading: later.stop };
 }
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
 export function createAwayPanel(allowed: () => boolean, now: () => number = Date.now) {
     const [code, setCode] = createSignal<AwayCode | null>(null);
     const [error, setError] = createSignal<string | null>(null);
+    // The switch's own failure shows under it, apart from a pairing's.
+    const [switchError, setSwitchError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
     // Milliseconds left on the code on screen; ticks each second.
     const [left, setLeft] = createSignal(0);
@@ -205,11 +209,13 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
-    const { pairings, places, dismissed, listError, setListError, refresh, expectEnding, stopReading } = createPairedList(
+    const { pairings, dismissed, listError, setListError, refresh, expectEnding, stopReading } = createPairedList(
         allowed,
         () => code() !== null,
         () => generation,
     );
+    // Changes only when something in the panel moves: a line or a code comes or goes, or a row does or gets another shape.
+    const layout = createMemo(() => JSON.stringify([code() !== null, switchError(), error(), listError(), pairings().map(rowShape)]));
     onCleanup(() => {
         generation++;
         stopTimers();
@@ -264,7 +270,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         setListError(null);
     };
 
-    return { code, left, pairings, places, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, dismiss, allowViewing, turnedOff, setError };
+    return { code, left, pairings, layout, error, listError, switchError, setSwitchError, busy, refresh, pair, confirm, noMatch, disconnect, dismiss, allowViewing, turnedOff };
 }
 
 /** What `createAwayPanel` returns. */
