@@ -575,6 +575,22 @@ async fn a_parked_agents_usage_limit_blocks_its_account() {
     assert!(blocked.get("limited").is_some_and(|why| why.contains("out of quota")), "{blocked:?}");
 }
 
+/// A model route's own credits running out is the route key's balance, not the plan's quota: the account of the pane on it
+/// stays free to take work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_route_out_of_credits_does_not_block_the_plan_account() {
+    let state = test_state();
+    let (_, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let accounts = [account("routed", "r@example.com", "valid")];
+    state.id_store.identity_upsert(&accounts[0]).unwrap();
+    let failure = json!({ "code": "usage_limit", "title": crate::agents::failure::ROUTE_CREDITS_TITLE, "detail": "d", "retryable": false });
+    new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-routed", LAST_FAILURE_META_KEY: failure, RUN_ACCOUNT_META_KEY: "routed" })).await;
+
+    let blocked = account_blocks_at(&state, &accounts, agentmux_common::time::now_ms_u64());
+
+    assert!(!blocked.contains_key("routed"), "{blocked:?}");
+}
+
 /// `agent.list` lists a parked agent, with no tab.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_list_includes_a_parked_agent_with_an_empty_tab() {
@@ -705,6 +721,25 @@ async fn a_worker_moves_to_another_account_when_the_leaders_cannot_run() {
     let (def, tab, block) = seed_leader(&state, "claude", "host", json!({})).await;
     failing_pane(&state, &tab, &leader_account(&def).id, "rate_limited").await;
     assert_eq!(choose_account(&state, &leader_in(&state, &def, &block), "claude", None).unwrap().note, None);
+}
+
+/// A container worker signs in on its own, so it is not put on another account when the leader's can't run: the
+/// refusal says why, and a named account (or the leader's own, while it can run) is still allowed.
+#[tokio::test]
+async fn a_container_worker_is_not_put_on_another_account_when_the_leaders_cannot_run() {
+    let state = test_state();
+    let (def, tab, block) = seed_leader(&state, "claude", "host", json!({})).await;
+    let own = leader_account(&def);
+    state.id_store.identity_upsert(&account("spare", "spare@example.com", "valid")).unwrap();
+    let leader = leader_in(&state, &def, &block);
+    // While the leader's account can run, a container worker follows it as any worker does.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, true).unwrap().id, own.id);
+    failing_pane(&state, &tab, &own.id, "usage_limit").await;
+    let e = choose_account_for(&state, &leader, "claude", None, true).unwrap_err();
+    assert!(e.message.starts_with("NO_ACCOUNT") && e.message.contains("signs in on its own"), "{}", e.message);
+    // A host worker still moves, and a named account is still the caller's choice.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, false).unwrap().id, "spare");
+    assert_eq!(choose_account_for(&state, &leader, "claude", Some("spare@example.com"), true).unwrap().id, "spare");
 }
 
 /// An out-of-quota block lifts at its reset, with the pane still open

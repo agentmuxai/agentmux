@@ -98,6 +98,10 @@ vi.mock("../settings-controls", async (orig) => {
 
 import * as globalStore from "@/app/store/global";
 import { NotificationsSection } from "./notifications-section";
+import { setPlatform } from "@/util/platformutil";
+
+// Windows, where every row is there (the taskbar dot is Windows only).
+setPlatform("win32");
 
 const setSettings = (globalStore as any).__setSettings as (v: unknown) => void;
 const T = h.log;

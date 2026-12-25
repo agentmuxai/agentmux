@@ -424,6 +424,10 @@ fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
         let (status, error, shown) = match action {
             Action::CloseTabs { block_ids, detail } => batch::run(&state, &v, block_ids, detail).await,
             action => {
+                // An agent asked for this stop: the pane says it was that agent's, not the user's.
+                if matches!(action, Action::Stop { .. }) {
+                    crate::backend::user_stop::note_agent_stop(&v.block_id, &v.by);
+                }
                 let (status, error) = match run_action(&state, &v.block_id, action).await {
                     Ok(()) => ("shut_down", None),
                     // Already gone: the user closed or stopped it meanwhile.

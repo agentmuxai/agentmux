@@ -125,11 +125,11 @@ export function takeLoginWindow(): ExternalWindow | null {
 }
 
 /** Shows `url` in the reserved window, if there is one; whether it did. */
-export function navigateLoginWindow(url: string): boolean {
+export async function navigateLoginWindow(url: string): Promise<boolean> {
     const win = takeLoginWindow();
     if (!win) return false;
     try {
-        win.navigate(url);
+        await win.navigate(url);
         return true;
     } catch (e) {
         console.warn(`[login-window] navigate failed: ${(e as Error)?.message ?? String(e)}`);

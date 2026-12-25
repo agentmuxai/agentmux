@@ -79,6 +79,9 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
         },
         historyEarlierMessages(s),
     );
+    s.forgetLanding = () => {
+        cameFromConversation = false;
+    };
     s.landOnNewest = (beforeLine) => {
         cameFromConversation = true;
         // Two frames: the rows are in the list before the jump aims at one.
@@ -138,6 +141,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
                     onLoadOlder={s.act.loadOlder}
+                    hasOlderHistory={() => s.historyOffset() > 0}
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
                     layoutView={s.layoutView}

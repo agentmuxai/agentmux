@@ -1172,6 +1172,18 @@ async fn switching_all_limited_agents_moves_each_to_an_account_with_quota() {
 #[path = "failover_tests.rs"]
 mod failover_tests;
 
+#[cfg(test)]
+#[path = "container_login_tests.rs"]
+mod container_login_tests;
+
+#[cfg(test)]
+#[path = "stopped_tests.rs"]
+mod stopped_tests;
+
+#[cfg(test)]
+#[path = "template_links_tests.rs"]
+mod template_links_tests;
+
 #[path = "move_notice_tests.rs"]
 mod move_notice_tests;
 
@@ -1277,6 +1289,21 @@ async fn an_idle_agent_and_a_failover_are_never_asked() {
     cleanup(&[&resting, &failing]);
 }
 
+/// Asked for a fresh session on the model it already has, the agent is given one.
+#[tokio::test]
+async fn a_fresh_session_starts_when_the_model_picked_is_the_one_the_agent_has() {
+    let state = test_state();
+    state.id_store.identity_upsert(&account("old", "claude", "valid")).unwrap();
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Ag", "old", None, false).await;
+    let req = crate::server::app_api::agent_model::AgentModelSwitchReq { blockid: block.clone(), route: String::new(), model: String::new(), restart: true, fresh: true, handoff: None };
+    let done = crate::server::app_api::agent_model::switch_model(&state, &req).unwrap();
+    assert_eq!((done.changed, done.restarted, done.fresh, done.failed.len()), (false, 0, 1, 0));
+    cleanup(&[&block]);
+}
+
 #[path = "key_account_tests.rs"]
 mod key_account_tests;
 
@@ -1294,6 +1321,168 @@ async fn the_status_does_not_follow_a_word_the_caller_typed() {
 
 #[path = "switch_error_tests.rs"]
 mod switch_error_tests;
+
+/// A move writes the new sign-in folder on the stored pane and then restarts it: the restart reads the pane again, not the
+/// copy taken before the write.
+#[tokio::test]
+async fn a_restart_after_a_move_starts_from_the_pane_as_stored() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let id = pane(&state, &tab, "a", "A", "old", None, false).await;
+    let before = state.mstore.get::<Block>(&id).unwrap().unwrap();
+    // The pane as stored now is one a restart refuses, so the answer shows which copy was read.
+    crate::server::prep::set_block_meta(&state, &[id.as_str()], &[("controller", json!("persistent")), ("agentProvider", json!("aider"))]);
+    let err = moves::restart(&state, &before).expect_err("the stored pane's harness was removed");
+    assert!(err.contains("Aider"), "{err}");
+    cleanup(&[&id]);
+}
+
+/// An older build sends a Codex account as its email form: it names the account here while one workspace holds that email,
+/// and is refused as ambiguous with two.
+#[tokio::test]
+async fn an_older_builds_codex_id_names_an_account_only_while_one_workspace_holds_the_email() {
+    let state = test_state();
+    let codex = |id: &str, workspace: &str| {
+        let dir = std::env::temp_dir().join(format!("am-episodes-tests-{}", std::process::id())).join(format!("{id}-ws"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), json!({ "tokens": { "account_id": workspace } }).to_string()).unwrap();
+        let mut a = account(id, "codex", "valid");
+        a.secret_ref = SecretRef::OAuthConfigDir { dir: dir.to_string_lossy().into_owned() };
+        a.context = json!({ "email": "me@example.com" });
+        a
+    };
+    let both = [codex("older-a", "ws-a"), codex("older-b", "ws-b")];
+    let sent = crate::identity::stable_account::email_form_id(&both[0]).unwrap();
+    let one = accounts::pick(&state, &both[..1], &sent, &[], "codex").expect("one workspace holds the email");
+    assert_eq!(one.id, "older-a");
+    let refused = accounts::pick(&state, &both, &sent, &[], "codex").expect_err("two workspaces hold it");
+    assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
+    // A login with no workspace recorded has the email id itself; with another of that email it is no answer either.
+    let mut unrun = account("older-c", "codex", "valid");
+    unrun.context = json!({ "email": "me@example.com" });
+    let refused = accounts::pick(&state, &[both[0].clone(), unrun], &sent, &[], "codex").expect_err("still two");
+    assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
+}
+
+/// A pane whose restart failed still runs on the account that is out: it is neither told it moved nor given a turn.
+#[test]
+fn only_the_panes_that_restarted_are_told_they_moved_and_carry_on() {
+    let block = |id: &str| Block { oid: id.to_string(), ..Default::default() };
+    let (moved, cut_off) = switch::restarted_only(&[block("ok"), block("refused")], vec!["ok".to_string(), "refused".to_string()], &["ok"]);
+    assert_eq!(moved.iter().map(|b| b.oid.as_str()).collect::<Vec<_>>(), ["ok"]);
+    assert_eq!(cut_off, ["ok"]);
+}
+
+/// Adding an Antigravity account is not asking to move the agents on the computer's own sign-in onto it.
+#[tokio::test]
+async fn a_new_agy_account_links_no_unlinked_agy_agent() {
+    let state = test_state();
+    state.id_store.identity_upsert(&account("g", "agy", "valid")).unwrap();
+    let mut def = crate::backend::storage::agents::test_agent_def("own", "Agent own", "agy", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert!(link_unlinked::link(&state, "g").is_empty());
+    assert!(linked_account(&state, "own").is_empty());
+}
+
+/// With no pane open, the change records the conversation left, and the next pane resumes only the account's own.
+#[tokio::test]
+async fn an_agent_with_no_open_pane_resumes_only_its_accounts_own_conversation() {
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let mut def = crate::backend::storage::agents::test_agent_def("coder", "Coder", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    let seed = |sid: &str| conversations::seed(&state, "coder", "codex", Some(sid.to_string()));
+    let remember = |from: &str, to: &str, latest: &str| conversations::remember(&state, "coder", "codex", Some(from), to, &[], Some(latest.to_string()));
+
+    remember("cx-a", "cx-b", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-b", "codex").unwrap();
+    assert_eq!(seed("sess-a"), None, "another account's conversation is not resumed");
+    assert_eq!(seed("sess-new"), Some("sess-new".to_string()), "one nobody left is");
+
+    // Back before a turn ran: sess-a stays the first account's, and is resumed there.
+    remember("cx-b", "cx-a", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    assert_eq!(seed("sess-a"), Some("sess-a".to_string()));
+    remember("cx-a", "cx-b", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-b", "codex").unwrap();
+    assert_eq!(seed("sess-a"), None);
+
+    // After a turn on the second account, a change back takes up the first one's again.
+    remember("cx-b", "cx-a", "sess-b");
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    assert_eq!(seed("sess-b"), Some("sess-a".to_string()));
+}
+
+/// The session of an agent that was moved, imported or spawned is in its own row alone. A change of account with no pane open
+/// records it as left like any other, so it isn't resumed on the wrong account and is there after the change back. One that was
+/// ended on purpose stays ended.
+#[tokio::test]
+async fn an_agent_whose_session_is_in_its_own_row_keeps_it_over_a_change_of_account() {
+    use crate::backend::storage::InstanceUpdate;
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let mut def = crate::backend::storage::agents::test_agent_def("imported", "Imported", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("imported", "cx-a", "codex").unwrap();
+    let save = |sid: &str| state.mstore.instance_update_partial("imported", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    let move_to = |n: usize| switch::switch_to(&state, "operator", "imported", &accounts[n], "codex", &accounts, switch::AccountSwitchWhen::Now).unwrap();
+    // What its next pane resumes (`open_agent_inner`).
+    let next = || conversations::seed(&state, "imported", "codex", crate::server::app_api::agent_open::newest_session(&state.mstore, "imported"));
+
+    assert!(save("sess-a").instance_name.is_empty(), "it has no name row, so no record in the registry");
+    assert_eq!(next().as_deref(), Some("sess-a"));
+    move_to(1);
+    assert_eq!(linked_account(&state, "imported"), ["cx-b"]);
+    assert_eq!(next(), None, "the first account's conversation is not resumed on the second");
+    move_to(0);
+    assert_eq!(next().as_deref(), Some("sess-a"), "back on its account, it is");
+
+    save("");
+    move_to(1);
+    assert_eq!(next(), None, "ended on purpose");
+    move_to(0);
+    assert_eq!(next(), None, "and a change back doesn't bring it back");
+}
+
+/// A Codex conversation lives in its account's folder: a change of account keeps it under the account left, starts a new one,
+/// and a change back takes it up again.
+#[tokio::test]
+async fn a_change_of_account_keeps_each_accounts_conversation() {
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let tab = new_tab(&state).await;
+    let mut def = crate::backend::storage::agents::test_agent_def("coder", "Coder", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    let id = pane(&state, &tab, "coder", "Coder", "cx-a", None, false).await;
+    let session = |sid: &str| crate::server::prep::set_block_meta(&state, &[id.as_str()], &[("agent:sessionid", json!(sid))]);
+    let meta = |key: &str| state.mstore.get::<crate::backend::obj::Block>(&id).unwrap().unwrap().meta.get(key).cloned().unwrap_or_default();
+    let move_to = |n: usize| {
+        let (s, all) = (state.clone(), accounts.clone());
+        tokio::task::spawn_blocking(move || switch::switch_to(&s, "operator", "coder", &all[n], "codex", &all, switch::AccountSwitchWhen::Now))
+    };
+
+    session("sess-a");
+    assert_eq!(move_to(1).await.unwrap().unwrap().restarted, 1);
+    assert_eq!(meta("agent:sessionid"), json!(""), "nothing of the other account's is resumed");
+    assert_eq!(meta(conversations::META_SESSIONS_BY_ACCOUNT)["cx-a"], json!("sess-a"));
+
+    session("sess-b");
+    move_to(0).await.unwrap().unwrap();
+    assert_eq!(meta("agent:sessionid"), json!("sess-a"), "back on its account, the conversation is resumed");
+    assert_eq!(meta(conversations::META_SESSIONS_BY_ACCOUNT)["cx-b"], json!("sess-b"));
+    cleanup(&[&id]);
+}
 
 /// A route a moved agent of `id` is waiting to take.
 fn waits_for_a_route(state: &AppState, id: &str) {

@@ -18,8 +18,10 @@ export function outsideLines(): string[] {
     const headless = info?.serverKind === "headless";
     const windowsOrMac = platform === "win32" || platform === "darwin";
     const lines: string[] = [];
-    // The desktop app's Windows installer changes no PATH; on macOS only the Homebrew install does.
-    if (platform === "linux" || (headless && windowsOrMac)) lines.push("path");
+    // The desktop app's Windows installer changes no PATH; on macOS only the Homebrew install does, and on Linux
+    // only a package does (an AppImage or the portable archive puts nothing there).
+    if (headless && (platform === "linux" || windowsOrMac)) lines.push("path");
+    else if (platform === "linux") lines.push("pathPackage");
     else if (platform === "darwin") lines.push("pathHomebrew");
     lines.push(headless ? "service" : "start");
     lines.push(windowsOrMac ? "pairingAsks" : "pairing");

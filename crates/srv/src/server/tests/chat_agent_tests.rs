@@ -78,6 +78,20 @@ async fn six_posts_a_minute_in_a_conversation_and_the_refusal_says_when_to_try_a
 }
 
 #[tokio::test]
+async fn a_refused_post_uses_up_none_of_the_six_a_minute() {
+    let state = test_state();
+    let jory = agent("toolrefused");
+    let c = dm_with(&state, "toolrefused");
+    for n in 0..8 {
+        let e = call(&state, &jory, "post", json!({ "conversation": c, "body": "my password is hunter2" }), 200_000 + n).unwrap_err();
+        assert!(e.starts_with("INVALID_ARG:"), "{e}");
+    }
+    for n in 0..6 {
+        call(&state, &jory, "post", json!({ "conversation": c, "body": format!("update {n}") }), 201_000 + n).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_credential_or_a_body_that_is_empty_or_too_long_is_refused_as_the_window_s_is() {
     let state = test_state();
     let jory = agent("toolguard");
@@ -121,6 +135,28 @@ async fn react_mark_read_and_members_go_through_the_same_store() {
     let members = call(&state, &jory, "members", json!({ "conversation": c }), 3_002).unwrap();
     let keys: Vec<&str> = members["members"].as_array().unwrap().iter().filter_map(|m| m["key"].as_str()).collect();
     assert!(keys.contains(&"person:local") && keys.contains(&"agent:toolother"), "{keys:?}");
+}
+
+#[tokio::test]
+async fn reactions_and_read_marks_have_a_minutes_allowance_each() {
+    let state = test_state();
+    let jory = agent("toolmarks");
+    let c = dm_with(&state, "toolmarks");
+    let m = person_says(&state, &c, "ship it", 2_000);
+    let react = |n: i64| call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍", "on": n % 2 == 0 }), 100_000 + n);
+    let mark = |n: i64| call(&state, &jory, "mark_read", json!({ "conversation": c }), 100_000 + n);
+    for n in 0..30 {
+        react(n).unwrap();
+    }
+    let e = react(30).unwrap_err();
+    assert!(e.starts_with("RATE_LIMITED:") && e.contains("try again in"), "{e}");
+    // Its own allowance: the reactions have used none of it.
+    for n in 0..30 {
+        mark(n).unwrap();
+    }
+    assert!(mark(30).unwrap_err().starts_with("RATE_LIMITED:"));
+    react(61_000).unwrap();
+    mark(61_000).unwrap();
 }
 
 #[tokio::test]

@@ -358,6 +358,57 @@ async fn a_switch_that_fails_halfway_leaves_the_open_workspace_open() {
     assert_eq!(user_workspace::save_now(&state.mstore), user_workspace::Saved::Unchanged, "and it saves as before");
 }
 
+/// A quit in the middle of a switch must not save the old windows as the new workspace's.
+#[tokio::test]
+async fn a_quit_during_a_switch_does_not_overwrite_the_workspace_being_opened() {
+    let state = fresh_state().await;
+    open_window(&state, "main").await;
+    let other = insert_workspace(&state.mstore, "Other").unwrap();
+    let _held = SavesHeld::new(&state.mstore);
+    set_current(&state.mstore, &other).unwrap();
+
+    let record = crate::server::service::session_windows::snapshot_session(&state.mstore, false).unwrap();
+    assert_eq!(user_workspace::write_record_now(&state.mstore, record), Saved::HeldForSwitch);
+    assert_eq!(row(&state, &other.id).record, None);
+}
+
+/// A switch cut off by a kill is undone at the next start: the windows are still the old workspace's.
+#[tokio::test]
+async fn a_switch_cut_off_by_a_stop_is_undone_at_the_next_start() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main").await;
+    let left = current_id(&state.mstore).unwrap();
+    let other = insert_workspace(&state.mstore, "Other").unwrap();
+    mark_switching(&state.mstore, &main);
+    set_current(&state.mstore, &other).unwrap();
+
+    recover_cut_off_switch(&state.mstore);
+
+    assert_eq!(current_id(&state.mstore).as_deref(), Some(left.as_str()));
+    assert_eq!(shown_by(&state, &main.oid), main.workspaceid);
+    assert!(!client(&state.mstore).unwrap().meta.contains_key(SWITCHING_META_KEY));
+}
+
+#[tokio::test]
+async fn a_cut_off_switch_gives_back_what_the_client_held_and_drops_what_the_target_left() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main").await;
+    let other = insert_workspace(&state.mstore, "Other").unwrap();
+    let closed = crate::server::service::session_closed::CLOSED_META_KEY;
+    let waiting = crate::server::service::session_windows::RESTORE_LIST_KEYS[0];
+    set_client_meta(&state.mstore, vec![(closed.to_string(), Some(json!(["a closed window"])))]);
+    mark_switching(&state.mstore, &main);
+    set_current(&state.mstore, &other).unwrap();
+    // What opening the target writes before the stop.
+    set_client_meta(&state.mstore, vec![(waiting.to_string(), Some(json!(["the target's"])))]);
+
+    recover_cut_off_switch(&state.mstore);
+
+    let meta = client(&state.mstore).unwrap().meta;
+    assert_eq!(meta.get(closed), Some(&json!(["a closed window"])), "the closed list is back");
+    assert!(!meta.contains_key(waiting), "the target's waiting windows don't stay under the old workspace");
+}
+
 #[tokio::test]
 async fn saves_wait_while_a_switch_moves_the_windows() {
     let state = fresh_state().await;

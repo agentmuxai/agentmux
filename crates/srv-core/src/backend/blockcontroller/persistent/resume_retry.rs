@@ -141,40 +141,7 @@ impl PersistentSubprocessController {
     /// continuation packet for a process that starts without it
     /// (SPEC_DURABLE_CONVERSATION_MEMORY_2026_09_23.md §4.4).
     pub(super) fn continuation_packet(&self) -> Option<String> {
-        let zone = global_prior_zone(self.mstore.as_deref(), &self.block_id);
-        // A zone found corrupt is left out: the packet is built from the pane's own transcript.
-        let gfs = zone.as_deref().and_then(crate::backend::transcript::damage::global_for);
-        let global = zone.as_deref().zip(gfs.as_deref()).map(|(z, g)| (g, z));
-        let (tail, starts_mid_line) = packet_history_tail(
-            self.filestore.as_deref(),
-            &self.block_id,
-            global,
-            crate::backend::continuity::PACKET_TAIL_BYTES,
-        )?;
-        // The agent's running summary, kept beside its global transcript
-        // (`continuity_state.rs`). Missing for panes that aren't anchored to
-        // an agent, or until the first update has run.
-        let state = global.and_then(|(g, z)| crate::backend::continuity_state::latest_state(g, z));
-        // What AgentMux itself knows right now, written without a model: the packet
-        // is right about "in flight" even when the summary is old or was never made.
-        let now_ms = agentmux_common::time::now_ms();
-        let facts_text = self.mstore.as_deref().map(|mstore| {
-            // The claimed tasks are on the work store: the identity store, unless the build has its own.
-            let work_store = crate::backend::work_store_handle::get().or_else(|| self.identity_store.clone());
-            let facts = crate::backend::continuity_facts::collect(mstore, work_store.as_deref(), &self.block_id);
-            crate::backend::continuity_facts::render(&facts, now_ms)
-        });
-        crate::backend::continuity::build_continuation_packet(
-            &tail,
-            starts_mid_line,
-            state.as_ref().map(|s| crate::backend::continuity::RunningState {
-                text: &s.text,
-                created_at_ms: s.created_at_ms,
-            }),
-            facts_text
-                .as_deref()
-                .map(|text| crate::backend::continuity::RuntimeFacts { text, at_ms: now_ms }),
-        )
+        continuation_packet_for(self.mstore.as_deref(), self.filestore.as_deref(), self.identity_store.as_ref(), &self.block_id)
     }
 
     /// The continuation packet a fresh spawn onto prior history carries, or
@@ -813,6 +780,50 @@ pub(crate) fn pane_history_tail(
     let zone = global_prior_zone(mstore, block_id)?;
     let gfs = crate::backend::transcript::damage::global_for(&zone)?;
     read_transcript_tail(&gfs, &zone, crate::backend::agent_session::OUTPUT_FILE, max_bytes)
+}
+
+/// [`PersistentSubprocessController::continuation_packet`] for a controller that holds the three stores itself (a per-turn
+/// controller, which has no `persistent` state).
+pub(crate) fn continuation_packet_for(
+    mstore: Option<&Store>,
+    filestore: Option<&FileStore>,
+    identity_store: Option<&Arc<Store>>,
+    block_id: &str,
+) -> Option<String> {
+    let zone = global_prior_zone(mstore, block_id);
+    // A zone found corrupt is left out: the packet is built from the pane's own transcript.
+    let gfs = zone.as_deref().and_then(crate::backend::transcript::damage::global_for);
+    let global = zone.as_deref().zip(gfs.as_deref()).map(|(z, g)| (g, z));
+    let (tail, starts_mid_line) = packet_history_tail(
+        filestore,
+        block_id,
+        global,
+        crate::backend::continuity::PACKET_TAIL_BYTES,
+    )?;
+    // The agent's running summary, kept beside its global transcript
+    // (`continuity_state.rs`). Missing for panes that aren't anchored to
+    // an agent, or until the first update has run.
+    let state = global.and_then(|(g, z)| crate::backend::continuity_state::latest_state(g, z));
+    // What AgentMux itself knows right now, written without a model: the packet
+    // is right about "in flight" even when the summary is old or was never made.
+    let now_ms = agentmux_common::time::now_ms();
+    let facts_text = mstore.map(|mstore| {
+        // The claimed tasks are on the work store: the identity store, unless the build has its own.
+        let work_store = crate::backend::work_store_handle::get().or_else(|| identity_store.cloned());
+        let facts = crate::backend::continuity_facts::collect(mstore, work_store.as_deref(), block_id);
+        crate::backend::continuity_facts::render(&facts, now_ms)
+    });
+    crate::backend::continuity::build_continuation_packet(
+        &tail,
+        starts_mid_line,
+        state.as_ref().map(|s| crate::backend::continuity::RunningState {
+            text: &s.text,
+            created_at_ms: s.created_at_ms,
+        }),
+        facts_text
+            .as_deref()
+            .map(|text| crate::backend::continuity::RuntimeFacts { text, at_ms: now_ms }),
+    )
 }
 
 /// The transcript a continuation packet is built from: the agent's global
