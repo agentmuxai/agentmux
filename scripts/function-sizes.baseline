@@ -207,7 +207,7 @@
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-196 frontend/app-init.ts::initAppInner
+195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
