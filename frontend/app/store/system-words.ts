@@ -13,3 +13,11 @@ export function keyForSystem(
 ): string {
     return own[system as keyof typeof own] ?? base;
 }
+
+/** The label keys macOS words its own way: it has a menu bar where the others have a system tray. */
+const MAC_LABEL_KEYS = new Set(["settings.sections.notifications"]);
+
+/** The key of a label named by one key everywhere (a section, a link's place): its own on macOS where it has one. */
+export function ownLabelKey(system: NodeJS.Platform, base: string): string {
+    return system === "darwin" && MAC_LABEL_KEYS.has(base) ? `${base}.darwin` : base;
+}

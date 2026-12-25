@@ -15,9 +15,12 @@ vi.mock("@/util/platformutil", () => ({
     isWindows: () => page.system === "win32",
 }));
 
+import { destinationLabel } from "@/app/deeplinks/registry";
+import { ERROR_CATALOG } from "@/app/errors/catalog";
+import { t } from "@/app/i18n/i18n";
 import { onSrvInfo } from "@/app/store/srv-info";
 import { settingsEntriesFrom } from "@/app/modals/palette-settings";
-import { shownHere } from "./settings-model";
+import { SETTINGS_SECTION_LABELS, shownHere } from "./settings-model";
 import { BROWSER_SETTINGS } from "./sections/browser-section";
 import { NOTIFICATIONS_SETTINGS } from "./sections/notifications-settings-index";
 import { TERMINAL_SETTINGS } from "./sections/terminal-settings-index";
@@ -71,6 +74,26 @@ describe("a description by the page's system", () => {
         page.system = "linux";
         expect(tray()).toContain("system tray");
         expect(tray()).not.toMatch(/Windows|menu bar/);
+    });
+
+    it("calls the tray the menu bar on macOS, wherever Notifications names it", () => {
+        const words = () => [
+            SETTINGS_SECTION_LABELS.notifications,
+            destinationLabel({ view: "settings", place: "section", values: { section: "notifications" } }, t),
+            ERROR_CATALOG["AMX-LIFECYCLE-002"].retry!,
+            ...Object.values(NOTIFICATIONS_SETTINGS).flatMap((e) => [e.label, e.description ?? "", e.group ?? ""]),
+        ];
+        page.system = "darwin";
+        expect(words().filter((w) => /\btray\b/i.test(w))).toEqual([]);
+        expect(SETTINGS_SECTION_LABELS.notifications).toBe("Notifications & Menu Bar");
+        expect(NOTIFICATIONS_SETTINGS.showTray.label).toBe("Show icon in the menu bar");
+        expect(NOTIFICATIONS_SETTINGS.showTray.group).toBe("Menu bar");
+        for (const system of ["win32", "linux"]) {
+            page.system = system;
+            expect(words().filter((w) => /menu bar/i.test(w)), system).toEqual([]);
+            expect(SETTINGS_SECTION_LABELS.notifications).toBe("Notifications & Tray");
+            expect(NOTIFICATIONS_SETTINGS.showTray.label).toBe("Show icon in the system tray");
+        }
     });
 
     it("mentions the Incognito tab on Windows only", () => {

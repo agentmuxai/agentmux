@@ -53,7 +53,7 @@ export function ShellAndTextGroup(): JSX.Element {
                         class="setting-text"
                         type="text"
                         value={(s()["term:fontfamily"] as string) ?? ""}
-                        placeholder={"Hack, Consolas, monospace"}
+                        placeholder={"Hack, monospace"}
                         onBlur={(e) => set("term:fontfamily", e.currentTarget.value)}
                     />
                 }

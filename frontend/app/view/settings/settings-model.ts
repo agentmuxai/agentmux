@@ -9,6 +9,8 @@ import { t } from "@/app/i18n/i18n";
 import { sectionKeyOf, sectionOf, type PaneSections } from "@/app/store/pane-sections";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
+import { ownLabelKey } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 import { readZoom } from "@/app/store/zoom-factor";
 
 export type SettingsSection =
@@ -61,10 +63,10 @@ export function shownHere(entry: Pick<SettingsIndexEntry, "when">): boolean {
 interface SettingEntrySpec {
     id: string;
     section: SettingsSection;
-    labelKey: string;
-    /** A function where the words differ by system (system-words.ts): the key to use now. */
+    /** A function where the words differ by system (system-words.ts): the key to use now. So for the two below. */
+    labelKey: string | (() => string);
     descriptionKey?: string | (() => string);
-    groupKey?: string;
+    groupKey?: string | (() => string);
     keywords: string[];
     opens?: () => void;
     devOnly?: boolean;
@@ -86,14 +88,14 @@ export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
     return {
         ...rest,
         get label() {
-            return t(labelKey);
+            return t(typeof labelKey === "string" ? labelKey : labelKey());
         },
         get description() {
             // A place in it is its words here, for the search; the row draws it as a link (SettingRow).
             return keyNow ? plainSettingText(placeText(keyNow())) : undefined;
         },
         get group() {
-            return groupKey ? t(groupKey) : undefined;
+            return groupKey ? t(typeof groupKey === "string" ? groupKey : groupKey()) : undefined;
         },
     };
 }
@@ -125,7 +127,7 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
         return t("settings.sections.sounds");
     },
     get notifications() {
-        return t("settings.sections.notifications");
+        return t(ownLabelKey(getPlatform(), "settings.sections.notifications"));
     },
     get recording() {
         return t("settings.sections.recording");

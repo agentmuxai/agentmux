@@ -13,7 +13,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
-import { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
+import { NOTIFICATIONS_SETTINGS, trayWords } from "./notifications-settings-index";
 import { isValidQuietHours } from "./notifications-quiet-hours";
 import { s, type AutostartState, type HostNotifications } from "./notifications-section-state";
 import { shownHere } from "../settings-model";
@@ -231,7 +231,7 @@ export function TrayGroup(): JSX.Element {
         <>
             {/* Desktop-only: a host without a tray or login entries doesn't show these. */}
             <Show when={hostHas("tray") || hostHas("autostart")}>
-                <SectionHeader label={t("settings.notifications.group.systemTray")} />
+                <SectionHeader label={t(trayWords("settings.notifications.group.systemTray")())} />
             </Show>
             <Show when={hostHas("tray")}>
                 <SettingRow

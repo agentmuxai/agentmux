@@ -6,35 +6,38 @@ import { getApi } from "@/util/app-api";
 import { getPlatform, isWindows } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
+/** macOS has a menu bar where Windows and Linux have a system tray. */
+export const trayWords = (base: string) => () => keyForSystem(getPlatform(), base, { darwin: `${base}.darwin` });
+
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const NOTIFICATIONS_SETTINGS = {
     showTray: settingEntry({
         id: "notifications.show_tray",
-        labelKey: "settings.notifications.showTray.label",
+        labelKey: trayWords("settings.notifications.showTray.label"),
         descriptionKey: () =>
             keyForSystem(getPlatform(), "settings.notifications.showTray.description", {
                 win32: "settings.notifications.showTray.description.win32",
                 darwin: "settings.notifications.showTray.description.darwin",
             }),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["system tray", "tray icon", "menu bar", "notification area", "app:showtray"],
     }),
     runInBackground: settingEntry({
         id: "notifications.run_in_background",
         labelKey: "settings.notifications.runInBackground.label",
-        descriptionKey: "settings.notifications.runInBackground.description",
+        descriptionKey: trayWords("settings.notifications.runInBackground.description"),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["background", "minimize to tray", "close to tray", "keep running", "app:runinbackground"],
     }),
     autostart: settingEntry({
         id: "notifications.autostart",
         labelKey: "settings.notifications.autostart.label",
-        descriptionKey: "settings.notifications.autostart.description",
+        descriptionKey: trayWords("settings.notifications.autostart.description"),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["auto start", "autostart", "launch at login", "startup", "run at boot", "login items", "app:startatlogin"],
     }),
     osEnabled: settingEntry({
@@ -126,7 +129,7 @@ export const NOTIFICATIONS_SETTINGS = {
     pauseAllowAttention: settingEntry({
         id: "notifications.pause_allow_attention",
         labelKey: "settings.notifications.pauseAllowAttention.label",
-        descriptionKey: "settings.notifications.pauseAllowAttention.description",
+        descriptionKey: trayWords("settings.notifications.pauseAllowAttention.description"),
         section: "notifications",
         groupKey: "settings.notifications.group.notifications",
         keywords: ["pause", "snooze", "do not disturb", "notify:pause:allowattention"],
