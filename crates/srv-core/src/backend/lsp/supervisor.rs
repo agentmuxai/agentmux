@@ -25,7 +25,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
@@ -95,16 +95,31 @@ struct ServerHandle {
     documents: std::sync::Mutex<Documents>,
 }
 
-/// How long a server is given to take the news that a window's files are closed.
+/// How long a caller waits for a server to take the news that a window's files are closed.
 const CLOSE_WITHIN: Duration = Duration::from_secs(2);
 
 /// One message to a server, framed as the protocol has it: `Content-Length: <bytes>\r\n\r\n` and the body.
-async fn write_message(stdin: &mut ChildStdin, message_json: &str) -> std::io::Result<()> {
+async fn write_message(
+    stdin: &mut (impl AsyncWrite + Unpin),
+    message_json: &str,
+) -> std::io::Result<()> {
     let body = message_json.as_bytes();
     let header = format!("Content-Length: {}\r\n\r\n", body.len());
     stdin.write_all(header.as_bytes()).await?;
     stdin.write_all(body).await?;
     stdin.flush().await
+}
+
+/// Runs `write` to its end in a task of its own, and waits for it no longer than `within`: whether it was done by
+/// then. A write dropped part way leaves half a message, and a server reads every later one wrongly.
+async fn wait_for_write(
+    within: Duration,
+    write: impl std::future::Future<Output = std::io::Result<()>> + Send + 'static,
+) -> bool {
+    matches!(
+        tokio::time::timeout(within, tokio::spawn(write)).await,
+        Ok(Ok(Ok(())))
+    )
 }
 
 /// One server's `initialize`, seen by `send` and by the task reading the server.
@@ -118,18 +133,25 @@ fn broadcast_message(event_bus: &EventBus, server_id: &str, message: serde_json:
 
 impl ServerHandle {
     /// `window` has none of the server's files open any more: the server is told of those no other window has.
-    async fn forget_window(&self, window: &str) {
-        let told = tokio::time::timeout(CLOSE_WITHIN, async {
-            let mut stdin = self.stdin.lock().await;
-            let closed = self.documents.lock().unwrap_or_else(|e| e.into_inner()).window_gone(window);
+    /// A server that reads nothing keeps the task, and the lock, until [`Self::end`] kills it.
+    async fn forget_window(self: &Arc<Self>, window: &str) {
+        let (handle, window) = (self.clone(), window.to_string());
+        // The task is in line for the lock before the caller stops waiting, so what is sent afterwards comes later.
+        let told = wait_for_write(CLOSE_WITHIN, async move {
+            let mut stdin = handle.stdin.lock().await;
+            let closed = handle
+                .documents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .window_gone(&window);
             for message in closed {
-                write_message(&mut stdin, &message.to_string()).await?;
+                write_message(&mut *stdin, &message.to_string()).await?;
             }
-            Ok::<(), std::io::Error>(())
+            Ok(())
         })
         .await;
-        if !matches!(told, Ok(Ok(()))) {
-            tracing::warn!("LSP: a server did not take the closing of a window's files");
+        if !told {
+            tracing::warn!("LSP: a server has not taken the closing of a window's files");
         }
     }
 
@@ -459,7 +481,7 @@ impl LspSupervisor {
             }
             None => message_json,
         };
-        write_message(&mut stdin, message_json).await?;
+        write_message(&mut *stdin, message_json).await?;
         Ok(())
     }
 
@@ -904,6 +926,25 @@ mod tests {
     fn did_open(file: &std::path::Path) -> String {
         let uri = url::Url::from_file_path(file).unwrap().to_string();
         serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": { "uri": uri, "languageId": "typescript", "version": 1, "text": "" } } }).to_string()
+    }
+
+    /// A server that starts reading only after the wait still gets a whole message.
+    #[tokio::test]
+    async fn a_write_no_longer_waited_for_still_ends_whole() {
+        let (mut ours, mut theirs) = tokio::io::duplex(16);
+        let body = "x".repeat(1000);
+        let sent = body.clone();
+        let write = async move { write_message(&mut ours, &sent).await };
+        assert!(
+            !wait_for_write(Duration::from_millis(20), write).await,
+            "nothing has read yet"
+        );
+        let mut read = String::new();
+        theirs.read_to_string(&mut read).await.unwrap();
+        assert_eq!(
+            read,
+            format!("Content-Length: {}\r\n\r\n{body}", body.len())
+        );
     }
 
     /// A window that closes, or lets go of the server, leaves no file open at it for itself.
