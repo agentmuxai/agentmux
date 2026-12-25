@@ -184,7 +184,6 @@ mod tests {
     /// (`docs/incident/RCA_UPGRADE_LOSES_LAYOUT_2026_10_22.md`).
     #[test]
     fn ensure_dirs_leaves_a_new_versions_databases_to_srv() {
-        agentmux_common::home::name_a_temp_one_for_tests();
         let root = tempfile::tempdir().unwrap();
         let channel_dir = root.path().join("channels").join("stable");
         put_db(&channel_dir.join("data").join("db"));
