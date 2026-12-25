@@ -2,4 +2,4 @@
 type: patch
 ---
 
-An agent stopped from the Swarm no longer keeps showing as working
+An agent stopped from Fleet no longer keeps showing as working
