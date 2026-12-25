@@ -14,6 +14,7 @@ import {
     type FleetResultEntry,
     type FleetTargetInfo,
 } from "./swarm-fleet-targets";
+import { hasRenderableBlock, holdsNoAgent } from "./swarm-row-filter";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -351,29 +352,7 @@ export function swarmContextTokens(meta: MetaType | null | undefined): number | 
     return contextReadingFromMeta(meta?.["agent:context"])?.tokens ?? null;
 }
 
-/**
- * Whether a blockId in `buildTree()`'s row list should render a row: false only when its MOS oref
- * has definitively resolved to nothing. While loading it returns `true` (render, as before;
- * self-corrects when the fetch resolves) because `MOS.getMuxObjectAtom` seeds a fresh oref with `{
- * value: null, loading: true }` (`mos.ts`'s `createMuxValueObject`), so a just-spawned real block
- * would otherwise look like a phantom on the first `buildTree()` pass (#2438; plausibly the cause
- * of "a live-spawned subagent wasn't observed in Swarm").
- *
- * A `null` block with `isLoading === false` means the fetch completed with nothing there: usually a
- * subagent's `parent_block_id` (added to the row-id set as a registration-ordering fallback) that
- * never resolved to a registered block, or a pruned block whose subagent record outlived it
- * (`prune_block` runs on BlockDeleted/TabDeleted/WorkspaceDeleted; a block whose own registration
- * never completed was never "deleted"). A placeholder `"Agent"` row for such an id is
- * indistinguishable from a real agent and leaves any grouped dispatch as an empty "No activity yet"
- * row. Distinct from a real block whose `agentName` hasn't reached its meta yet (`buildTree()`'s
- * `"Agent"` fallback). Pure, so it is unit-testable without MOS
- * (RETRO_SWARM_PHANTOM_ROWS_AND_STALE_TRACKING_2026_08_06.md).
- */
-export function hasRenderableBlock<T>(block: T | null | undefined, isLoading: boolean): boolean {
-    if (isLoading) return true;
-    return block != null;
-}
-
+export { hasRenderableBlock } from "./swarm-row-filter";
 export type { FleetResultEntry } from "./swarm-fleet-targets";
 
 /**
@@ -1692,7 +1671,7 @@ export class SwarmViewModel {
             // resolved either way, found or a definitive "not found" (mos.ts's `startFetch`; any
             // other fetch error leaves it `null`).
             const isLoading = MOS.getMuxObjectLoadingAtom(`block:${blockId}`)() !== false;
-            if (!hasRenderableBlock(block, isLoading)) return [];
+            if (!hasRenderableBlock(block, isLoading) || holdsNoAgent(block?.meta)) return [];
             const agentName =
                 (block?.meta?.["agentName"] as string | undefined)?.trim() ||
                 "Agent";
