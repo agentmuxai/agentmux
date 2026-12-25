@@ -330,7 +330,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -340,7 +340,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -757,7 +757,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -767,7 +767,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -1166,7 +1166,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -1176,7 +1176,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -1559,7 +1559,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -1569,7 +1569,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

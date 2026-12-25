@@ -117,7 +117,7 @@ export const NOTIFICATIONS_SETTINGS = {
         labelKey: "settings.notifications.osJobFailed.label",
         descriptionKey: "settings.notifications.osJobFailed.description",
         section: "notifications",
-        keywords: ["job", "cron", "schedule", "failed", "incident", "notify:os:jobfailed"],
+        keywords: ["drone", "job", "cron", "schedule", "failed", "incident", "notify:os:jobfailed"],
     }),
     osVaultExpiring: settingEntry({
         id: "notifications.os_vault_expiring",
