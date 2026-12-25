@@ -263,7 +263,6 @@ fn serve_measures_a_sessions_shell_through_the_daemon() {
     let _ = a.child.wait();
 }
 
-/// Several attaches at once, with no daemon running: one daemon, one session.
 /// A second attach takes the session. The first is told, so it can stop instead of attaching again and throwing the second
 /// one out, over and over.
 #[test]
@@ -283,6 +282,7 @@ fn a_client_whose_session_is_taken_over_is_told() {
     let _ = second.child.wait();
 }
 
+/// Several attaches at once, with no daemon running: one daemon, one session.
 #[test]
 fn concurrent_attaches_share_one_daemon_and_one_session() {
     let home = std::env::temp_dir().join(format!("amr-race-{}", std::process::id()));
