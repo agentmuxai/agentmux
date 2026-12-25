@@ -223,13 +223,13 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
     describe("a refused send", () => {
         const file = { id: "a1", name: "shot.png" };
 
-        async function refuse(during?: (model: AgentPaneModel) => void): Promise<void> {
+        async function refuse(during?: (model: AgentPaneModel) => void, refused = true): Promise<void> {
             const model = registerPane(BLOCK_ID, fullRegistration());
             model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
             model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
             hub.agentInput.mockImplementation(async () => {
                 during?.(model);
-                throw new Error("Attachments need a working folder");
+                if (refused) throw new Error("Attachments need a working folder");
             });
             await createRoot(async (dispose) => {
                 const commands = useAgentCommands({
@@ -280,6 +280,14 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             let onTheWay: unknown = "not sent";
             await refuse(() => (onTheWay = refusedSendOf(BLOCK_ID)));
             expect(onTheWay).toEqual({ text: "an earlier one", attachments: [] });
+        });
+
+        it("kept before goes back to the composer when another message gets through, and is not dropped", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "typed while signed out", attachments: [] });
+            await refuse(undefined, false);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(getComposerDraft(BLOCK_ID)).toBe("typed while signed out");
+            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
 
         it("with no failure row puts its text and files back in the composer, and keeps no copy", async () => {

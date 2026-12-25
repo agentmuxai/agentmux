@@ -55,6 +55,16 @@ describe("useKeptSendReturn", () => {
         pane.dispose();
     });
 
+    // A sign-in that was dismissed or cancelled leaves no row, with the pane still reading signed out.
+    it("gives a message back when no row is left, signed in or not", async () => {
+        keep("held with no row");
+        const pane = mount();
+        pane.setState("failure", null);
+        await wait();
+        expect(getComposerDraft(BLOCK)).toBe("held with no row");
+        pane.dispose();
+    });
+
     it("gives two messages back together, after what was typed since", async () => {
         const pane = mount();
         keep("one");
