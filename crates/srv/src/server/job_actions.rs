@@ -32,6 +32,9 @@ const TASK_KIND: &str = "job";
 /// an agent on another AgentMux, which no list here holds.
 const AWAY_TRY_EVERY_MS: i64 = 10 * 60 * 1000;
 
+/// A run not tried for this long was sent or has ended, so it is forgotten: a waiting one is tried far more often.
+const AWAY_FORGET_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// When each such run was first seen waiting, or last tried.
 static AWAY_SINCE: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
 
@@ -298,7 +301,11 @@ fn is_pending(state: &AppState, run_id: &str) -> bool {
 
 /// Whether pending run `run_id`, its agent not seen here, waits for a later try.
 fn holds_while_away(run_id: &str, now: i64) -> bool {
-    let mut since = AWAY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    holds_since(&mut AWAY_SINCE.lock().unwrap_or_else(|e| e.into_inner()), run_id, now)
+}
+
+fn holds_since(since: &mut HashMap<String, i64>, run_id: &str, now: i64) -> bool {
+    since.retain(|_, last| now - *last < AWAY_FORGET_MS);
     let last = since.entry(run_id.to_string()).or_insert(now);
     if now - *last < AWAY_TRY_EVERY_MS {
         return true;
@@ -365,6 +372,15 @@ mod tests {
         assert!(!holds_while_away(run, start + AWAY_TRY_EVERY_MS), "tried, though no agent here has the name");
         assert!(holds_while_away(run, start + AWAY_TRY_EVERY_MS + 1), "then held until the next one");
         assert!(!holds_while_away(run, start + 2 * AWAY_TRY_EVERY_MS));
+    }
+
+    #[test]
+    fn a_run_no_longer_tried_is_forgotten() {
+        let (mut since, start) = (HashMap::new(), 1_700_000_000_000);
+        holds_since(&mut since, "gone", start);
+        holds_since(&mut since, "waits", start + AWAY_TRY_EVERY_MS);
+        holds_since(&mut since, "waits", start + AWAY_FORGET_MS);
+        assert_eq!(since.keys().collect::<Vec<_>>(), vec!["waits"]);
     }
 
     fn job(created_by: &str, created_by_uid: &str) -> CronJob {
