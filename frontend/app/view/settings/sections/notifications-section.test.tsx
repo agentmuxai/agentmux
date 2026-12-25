@@ -53,7 +53,10 @@ function toggleFor(label: string): HTMLElement {
 }
 
 describe("Notifications & Tray — tray icon and run in background", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
     beforeEach(() => {
+        setPlatform("linux");
         setConfig.mockReset();
         getAutostartStatus.mockReset();
         useHost();
@@ -258,7 +261,10 @@ describe("Notifications & Tray — quiet hours", () => {
 });
 
 describe("Notifications & Tray — a host without a tray or login entries", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
     beforeEach(() => {
+        setPlatform("linux");
         getAutostartStatus.mockReset().mockResolvedValue({ available: false, enabled: false });
         settings = {};
     });

@@ -11,6 +11,7 @@ import { t } from "@/app/i18n/i18n";
 import { fullConfigAtom, settingsAtom } from "@/app/store/global";
 import { NumberControl, set, SettingRow, SliderControl, ToggleControl } from "../settings-controls";
 import { DefaultShellSetting } from "./default-shell";
+import { shownHere } from "../settings-model";
 import { TERMINAL_SETTINGS } from "./terminal-settings-index";
 
 const s = () => settingsAtom() ?? ({} as any);
@@ -123,18 +124,20 @@ export function KeysGroup(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="term:macoptionismeta"
-                id={TERMINAL_SETTINGS.macOptionIsMeta.id}
-                label={TERMINAL_SETTINGS.macOptionIsMeta.label}
-                description={TERMINAL_SETTINGS.macOptionIsMeta.description}
-                control={
-                    <ToggleControl
-                        checked={!!(s()["term:macoptionismeta"] as boolean)}
-                        onChange={(v) => set("term:macoptionismeta", v)}
-                    />
-                }
-            />
+            <Show when={shownHere(TERMINAL_SETTINGS.macOptionIsMeta)}>
+                <SettingRow
+                    settingKey="term:macoptionismeta"
+                    id={TERMINAL_SETTINGS.macOptionIsMeta.id}
+                    label={TERMINAL_SETTINGS.macOptionIsMeta.label}
+                    description={TERMINAL_SETTINGS.macOptionIsMeta.description}
+                    control={
+                        <ToggleControl
+                            checked={!!(s()["term:macoptionismeta"] as boolean)}
+                            onChange={(v) => set("term:macoptionismeta", v)}
+                        />
+                    }
+                />
+            </Show>
         </>
     );
 }

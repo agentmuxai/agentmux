@@ -41,7 +41,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, Consolas, monospace" prop-value="Fira Code, monospace">
+              <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, monospace" prop-value="Fira Code, monospace">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Comma-separated font fallback list"
     <div class="setting-row" id="setting-terminal.theme">

@@ -112,6 +112,8 @@ describe("a description by the server's system", () => {
         expect(description()).not.toContain("WSL");
         server("win32");
         expect(description()).toContain("WSL");
+        // tmux has no native Windows version, so "on this computer" does not hold there.
+        expect(description()).not.toContain("tmux session (3.2 or newer, on this computer");
         server("linux");
         expect(description()).not.toContain("WSL");
     });
