@@ -95,14 +95,19 @@ function BringStep(props: {
     onContinue: () => void;
     onCancel: () => void;
 }): JSX.Element {
+    let picker: HTMLInputElement | undefined;
     return (
         <>
             <p class="warden-manager-dim">{t("vault.code.about")}</p>
             <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
                 {t("vault.code.drop", { count: MOST_CODES, paste: keyLabel("mod+v") })}
-                <label class="vault-code__file">
-                    <input type="file" accept="image/*,.json,.txt,.csv,application/json,text/plain" multiple onChange={(e) => props.onFiles([...(e.currentTarget.files ?? [])])} />
-                </label>
+                {/* The browser's own file control takes no theme: it is hidden, and the button opens it. */}
+                <input ref={picker} type="file" hidden accept="image/*,.json,.txt,.csv,application/json,text/plain" multiple onChange={(e) => props.onFiles([...(e.currentTarget.files ?? [])])} />
+                <div class="vault-code__file">
+                    <Button density="compact" onClick={() => picker?.click()}>
+                        {t("vault.code.choose")}
+                    </Button>
+                </div>
             </div>
             <For each={props.notes}>{(n) => <p class="warden-manager-dim">{n}</p>}</For>
             <Field label={t("vault.code.textLabel")} layout="stacked" description={t("vault.code.textHelp")}>
