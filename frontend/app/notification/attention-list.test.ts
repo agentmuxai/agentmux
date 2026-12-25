@@ -66,12 +66,14 @@ describe("mergeAttention", () => {
 
     it("adds an agent that only srv says waits that this window knows is elsewhere, once, marked as not local", () => {
         const rows = [row({ name: "Clare", color: "#aa0000", block_id: "b2", state: "waiting_on_user" })];
-        const items = mergeAttention([pane("b1", "asks you a question", 100)], rows, seen, () => false);
+        const items = mergeAttention([pane("b1", "asks you a question", 100)], rows, seen, (b) => b === "b1");
         expect(items.map((i) => [i.blockId, i.local])).toEqual([
             ["b1", true],
             ["b2", false],
         ]);
         expect(items[1]).toMatchObject({ name: "Clare", what: "is waiting for you", since: 500 });
+        // A wait this window holds for a pane that has moved away is marked as elsewhere too.
+        expect(mergeAttention([pane("b1", "asks for your consent", 100)], [], seen, () => false)[0].local).toBe(false);
     });
 
     it("says a pane is in another window only when this window knows it is not here", () => {

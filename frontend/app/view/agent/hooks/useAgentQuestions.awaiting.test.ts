@@ -31,6 +31,7 @@ vi.mock("@/app/store/services", () => ({
 }));
 vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: () => () => ({ meta: hub.blockMeta }) },
+    workspace: () => undefined,
 }));
 
 import { META_AWAITING_USER } from "@/app/store/swarm-line";
