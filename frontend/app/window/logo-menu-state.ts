@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from "@/app/i18n/i18n";
-import { atoms, getApi, settingsAtom } from "@/store/global";
+import { atoms, getApi } from "@/store/global";
 import { hostHas } from "@/util/host-caps";
 import { OPACITY_MENUS_NOTE, pageCarriesWindowFade } from "@/util/window-fade";
 import { fireAndForget } from "@/util/util"; // instant-path: allow the Workspaces actions use it, never the theme click
@@ -184,10 +184,10 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
         },
         { label: "", divider: true },
         {
-            // It closes this window. With "Keep running" on, AgentMux stays up after its last window closes (the
-            // tray's Quit ends it), so it doesn't say "Exit" then. Read when drawn, so the items aren't rebuilt.
+            // It closes this window. Where AgentMux stays up after its last window closes (the tray's Quit ends it),
+            // it doesn't say "Exit". The host knows; the "Keep running" setting doesn't (no tray, or not restarted).
             get label() {
-                return settingsAtom()?.["app:runinbackground"] ? t("logoMenu.closeWindow") : t("logoMenu.exit");
+                return getApi().getAboutModalDetails()?.keepsRunning ? t("logoMenu.closeWindow") : t("logoMenu.exit");
             },
             icon: "right-from-bracket",
             // Warns first when an agent in this window is working.

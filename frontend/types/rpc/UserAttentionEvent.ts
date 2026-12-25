@@ -21,4 +21,8 @@ window_ids: Array<string>, since_ms: number,
 /**
  * True while it's open; false once, when it ends.
  */
-active: boolean, };
+active: boolean, 
+/**
+ * What the call is about, where `kind` alone would say it wrongly: `changed-password`. Empty otherwise.
+ */
+about?: string, };

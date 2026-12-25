@@ -39,7 +39,7 @@ use crate::backend::storage::job_incidents::JobIncident;
 use crate::backend::storage::job_runs::{JobFlag, JobRun};
 use crate::drone::storage::DroneStore;
 use crate::server::caller::Caller;
-use crate::server::cron::{handle_cron_delete, handle_cron_patch, handle_cron_run_now};
+use crate::server::cron::{handle_cron_delete, handle_cron_run_now, patch_job};
 use crate::server::job_caps;
 
 use super::AppState;
@@ -135,6 +135,10 @@ pub struct JobView {
     pub cost_week_usd: f64,
     /// Any of those runs reported a cost; when none did the tab shows "—".
     pub cost_known: bool,
+    /// The same for the runs since local midnight alone. Only a widget's list reads it (`jobs_widget`).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub cost_today_known: bool,
     /// It takes Run now, Pause, Resume and Delete here: a cron job does; a
     /// Drone graph, run from its own pane, doesn't.
     pub actions: bool,
@@ -237,6 +241,10 @@ pub struct JobsActRequest {
     #[serde(default)]
     #[ts(optional)]
     pub job_id: Option<String>,
+    /// `resume`: the person has read what turning the drone on lets it do, and says yes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_turn_on: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, ts_rs::TS)]
@@ -249,6 +257,10 @@ pub struct JobsActResult {
     pub outcome: Option<String>,
     /// Why it didn't happen, in words.
     pub error: Option<String>,
+    /// `turn_on`: nothing was changed; the person is asked first, and a yes is the same call with `confirm_turn_on`.
+    pub needs_confirmation: Option<String>,
+    /// With `needs_confirmation`: what turning the drone on lets it do, one line each.
+    pub lines: Vec<String>,
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -294,6 +306,7 @@ struct Ledgered {
     cost_today_usd: f64,
     cost_week_usd: f64,
     cost_known: bool,
+    cost_today_known: bool,
 }
 
 fn ledgered(ledger: &RunLedger, job_id: &str, midnight: i64, week: i64) -> Ledgered {
@@ -311,6 +324,7 @@ fn ledgered(ledger: &RunLedger, job_id: &str, midnight: i64, week: i64) -> Ledge
         cost_today_usd: today,
         cost_week_usd: week_usd,
         cost_known: known_today || known_week,
+        cost_today_known: known_today,
     }
 }
 
@@ -377,6 +391,7 @@ fn cron_view(job: &CronJob, l: Ledgered, paused_all: bool, owner_block_id: Optio
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: true,
         over_cap: None,
         run_cap_usd: None,
@@ -414,6 +429,7 @@ fn drone_view(id: &str, name: &str, l: Ledgered) -> JobView {
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: false,
         over_cap: None,
         run_cap_usd: None,
@@ -466,6 +482,7 @@ fn cloud_view(t: &ApprovedTemplate, l: Ledgered, regs: &[crate::backend::reactiv
         cost_today_usd: l.cost_today_usd,
         cost_week_usd: l.cost_week_usd,
         cost_known: l.cost_known,
+        cost_today_known: l.cost_today_known,
         actions: false,
         over_cap: None,
         run_cap_usd: None,
@@ -591,13 +608,17 @@ fn caller_of(state: &AppState, ctx: &RpcContext) -> Result<Option<Caller>, Strin
 /// refused.
 fn answered(status: axum::http::StatusCode, body: &Value) -> Result<JobsActResult, String> {
     let error = body.get("error").and_then(Value::as_str).map(str::to_string);
+    if let Some(kind) = body.get("needs_confirmation").and_then(Value::as_str) {
+        let lines = body.get("lines").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        return Ok(JobsActResult { needs_confirmation: Some(kind.to_string()), error, lines, ..Default::default() });
+    }
     if !status.is_success() {
         return Err(error.unwrap_or_else(|| format!("refused ({status})")));
     }
     let outcome = body.get("outcome").and_then(Value::as_str).map(str::to_string);
     let ok = outcome.as_deref().is_none_or(|o| o == "delivered");
     let run_id = body.get("run_id").and_then(Value::as_str).map(str::to_string);
-    Ok(JobsActResult { ok, run_id, outcome, error })
+    Ok(JobsActResult { ok, run_id, outcome, error, ..Default::default() })
 }
 
 async fn act(state: &AppState, req: JobsActRequest, ctx: &RpcContext) -> Result<JobsActResult, String> {
@@ -620,7 +641,12 @@ async fn act(state: &AppState, req: JobsActRequest, ctx: &RpcContext) -> Result<
             let (status, Json(body)) = match req.action.as_str() {
                 "run_now" => handle_cron_run_now(st, caller, Path(id)).await,
                 "delete" => handle_cron_delete(st, caller, Path(id)).await,
-                action => handle_cron_patch(st, caller, Path(id), Json(serde_json::json!({ "action": action }))).await,
+                // With no agent calling it is the person's own window (`caller_of`): they are asked before a turn-on
+                // that lets a drone change things outside, which the Schedule route does only for them.
+                action => {
+                    let origin = job_caps::Origin { from_host: caller.is_none(), confirm_turn_on: req.confirm_turn_on == Some(true), ..Default::default() };
+                    patch_job(state, caller.as_ref().map(|c| &c.0), &id, serde_json::json!({ "action": action }), origin)
+                }
             };
             let out = answered(status, &body);
             if let Some(ledger) = state.cron_scheduler.runs() {

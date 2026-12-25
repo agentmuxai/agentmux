@@ -770,6 +770,32 @@ async fn a_one_time_job_due_while_off_runs_late() {
     assert!(rig.runs("j-once").iter().all(|r| r.state != state::SKIPPED));
 }
 
+/// A one-time job whose age limit passed while AgentMux was off does not run late.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_past_its_age_limit_does_not_run_late() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once-old", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    job.max_age_secs = Some(90 * 60);
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.start_at(now_dt).await;
+    // The job's own loop switches it off once the catch-up is settled.
+    for _ in 0..1_000 {
+        if !rig.store.cron_get(&job.id).unwrap().unwrap().enabled {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!rig.store.cron_get(&job.id).unwrap().unwrap().enabled);
+    assert!(rig.seen.lock().unwrap().is_empty(), "nothing sent");
+    let runs = rig.runs("j-once-old");
+    assert!(runs.iter().all(|r| r.state == state::SKIPPED) && !runs.is_empty(), "{runs:?}");
+}
+
 /// At startup no agent is registered yet: the late run of a one-time job waits for its agent, whatever its catch-up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_one_time_job_whose_agent_is_away_is_delivered_when_it_is_back() {

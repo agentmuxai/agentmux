@@ -309,7 +309,7 @@ purpose line of each template of §4. Two links: "What's a factory?" (opens the 
   template panel) sets `chosen`, so the new factory's board does not open under the card. Existing users with several boards and tasks see it once, as a
   card, not a startup interruption.
 - **Never in the way:** not a toast on every start, not a modal, not above a pane the person is typing in. It sits at
-  the top of the Kanban or the new-tab surface.
+  the top of the Kanban. The Shortcuts pane (the new-tab surface) does not show it.
 - **Always reachable afterwards:** the Factory pane's empty state shows the same types; the command palette has
   "Set up a factory"; and an agent can offer it by calling `Factory templates`.
 - **No agent present:** a user with no agent yet can look at templates and make a factory; Run says that no agent is
@@ -387,7 +387,7 @@ needs it, before a design assumption is built on it:
    seats it declares; a broken plan is refused with reasons and writes nothing; `undo` restores the previous
    stage set and archives the board; `undo` is refused when a created agent has since been used; `export` then
    `create` round-trips; a container agent creates and undoes a factory.
-5. **First-run offer.** The card (Kanban and new-tab surface), `factory:offer` state, the Factory pane empty state
+5. **First-run offer.** The card (Kanban), `factory:offer` state, the Factory pane empty state
    and the palette entry; the brief sent on a click. Tests: vitest: shows when `unseen`, not when `dismissed` or
    `chosen`, "Not now" persists, no `role=dialog` anywhere in the card, narrow width keeps every type reachable,
    a click sends the template id and nothing else.

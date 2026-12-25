@@ -34,6 +34,7 @@ mod linux_activate;
 #[cfg(not(target_os = "windows"))]
 mod window_maximized;
 mod drag;
+mod drain_floaters;
 mod pool;
 #[allow(dead_code)]
 pub(crate) mod floater_focus;
@@ -53,7 +54,7 @@ mod create_window;
 pub use create_window::{post_create_restored_window, post_create_window, post_create_window_with};
 pub use window::*;
 #[cfg(not(target_os = "windows"))]
-pub use hide_window::post_hide_window;
+pub use hide_window::post_window_shown;
 pub use page_fade::post_page_fade;
 #[cfg(not(target_os = "windows"))]
 pub use window_maximized::*;

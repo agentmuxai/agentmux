@@ -41,23 +41,25 @@ pub fn minimize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
 
 /// Hide a floating window now, ahead of its close: the person has closed its last pane, and the window is gone on the next
 /// frame while its layout save, view teardown and srv calls follow. Args: `{ "label": string }`; only `floating-*` labels, so a
-/// stray call never hides the main window. The close that follows destroys it.
+/// stray call never hides the main window. The close that follows destroys it. `"show": true` shows it again: that close
+/// did not happen, and a hidden window's pane would go on where nobody can see it.
 pub fn hide_floater(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or_default();
     if !label.starts_with("floating-") {
         return Err("hide_floater takes the label of a floating window".to_string());
     }
+    let show = args.get("show").and_then(|v| v.as_bool()).unwrap_or(false);
     #[cfg(target_os = "windows")]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
         // The strict resolver: a label with no window of its own hides nothing (the other resolver falls back to
         // some top-level window of ours, which could be the main window).
         if let Some(hwnd) = resolve_window_hwnd_strict(state, label) {
-            ShowWindow(hwnd, SW_HIDE);
+            ShowWindow(hwnd, if show { SW_SHOW } else { SW_HIDE });
         }
     }
     #[cfg(not(target_os = "windows"))]
-    crate::ui_tasks::post_hide_window(state, label);
+    crate::ui_tasks::post_window_shown(state, label, show);
     Ok(serde_json::Value::Null)
 }
 

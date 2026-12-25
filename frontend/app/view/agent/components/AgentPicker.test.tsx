@@ -56,6 +56,7 @@ vi.mock("@/app/store/rpc-api", () => {
         ListBundlesCommand: vi.fn().mockResolvedValue([]),
         // Fork flow (#2721 Phase 1 — continueSessionId/forkSession wiring).
         ForkAgentDefinitionCommand: vi.fn(),
+        CopyForkHistoryCommand: vi.fn().mockResolvedValue({}),
         // A pane that srv held an open for (a shared folder) asks, then opens the agent into itself.
         FolderOverlapCheckCommand: vi.fn().mockResolvedValue({ overlaps: [] }),
         FolderOverlapAcceptCommand: vi.fn().mockResolvedValue({ chosen: true }),
@@ -400,9 +401,10 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
             "A worker takes one task at a time.",
             "A specialist looks after one area, such as releases or design.",
             "A tester tries the work before it ships.",
+            "A steward looks after one computer: its disk space, its updates and its agents.",
         ]);
         expect(roles.textContent).toContain("You can still talk to any agent directly.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester"]);
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester", "steward"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
@@ -425,6 +427,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
     const START = "a start-at-login entry, if you switch it on";
     const SERVICE = "a background service that starts AgentMux for you, if setup added one";
     const PATH = "the agentmux command on your PATH";
+    const PACKAGE = "the agentmux command on your PATH, with a package install";
     const BREW = "the agentmux command on your PATH, with a Homebrew install";
     const PAIR = "optional pairing with your other computers";
     const PAIR_ASKS = `${PAIR} (your system may ask about it)`;
@@ -433,7 +436,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         ["a server that has not said", null, null, [START, PAIR]],
         ["the desktop app on Windows", "win32", "desktop", [START, PAIR_ASKS]],
         ["the desktop app on macOS", "darwin", "desktop", [BREW, START, PAIR_ASKS]],
-        ["the desktop app on Linux", "linux", "desktop", [PATH, START, PAIR]],
+        ["the desktop app on Linux", "linux", "desktop", [PACKAGE, START, PAIR]],
         ["Headless on Windows", "win32", "headless", [PATH, SERVICE, PAIR_ASKS]],
         ["Headless on macOS", "darwin", "headless", [PATH, SERVICE, PAIR_ASKS]],
         ["Headless on Linux", "linux", "headless", [PATH, SERVICE, PAIR]],

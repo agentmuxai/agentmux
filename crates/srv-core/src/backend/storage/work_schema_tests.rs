@@ -314,7 +314,7 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_work_ui", &["work_id", "ui_change", "no_media_reason", "reason_attempt", "updated_at"]),
         ("db_boards", &["id", "slug", "name", "tier", "readable", "agents", "is_default", "archived", "next_num", "aliases", "pending_delete_at", "created_by", "created_at", "updated_at", "stages", "stages_rev"]),
         ("db_board_events", &["id", "board_id", "at", "actor", "actor_kind", "kind", "body", "detail"]),
-        ("db_work_card_prs", &["work_id", "repo", "number", "state", "head", "reviews", "checks", "opened_at", "merged_at", "updated_at", "source", "unlinked", "linked_at", "repo_id", "checks_head", "checks_at", "flow_merge", "flow_at"]),
+        ("db_work_card_prs", &["work_id", "repo", "number", "state", "head", "reviews", "checks", "opened_at", "merged_at", "updated_at", "source", "unlinked", "linked_at", "repo_id", "checks_head", "checks_at", "flow_merge", "flow_at", "named_heads"]),
         ("db_work_pr_unmatched", &["repo", "number", "state", "agent_id", "task_ref", "why", "head", "updated_at", "first_seen", "last_seen"]),
         ("db_work_spend", &["work_id", "stage", "agent", "host", "provider", "model", "cause", "basis", "calls", "uncached_input", "cache_read", "cache_write_5m", "cache_write_1h", "output", "reasoning", "first_at", "last_at"]),
         ("db_work_spend_calls", &["zone", "id", "at", "key", "counted"]),

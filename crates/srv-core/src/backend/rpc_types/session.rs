@@ -232,6 +232,11 @@ pub struct SessionRestoreResult {
 #[serde(rename_all = "snake_case")]
 pub struct CommandSessionExportData {
     pub block_id: String,
+    /// Where to write the export: the path the person chose in the window's save dialog. The answer then carries
+    /// no content.
+    #[serde(default)]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 /// Response from session:export.

@@ -40,12 +40,12 @@ Claude Code, Codex, Gemini, Copilot and more work in it as agents, each with its
 [![Website](https://img.shields.io/badge/Website-agentmux.ai-blue)](https://agentmux.ai)
 
 <p align="center">
-  <a href="https://agentmux.ai/#demo">
+  <a href="https://agentmux.ai/demo">
     <img src="./assets/demo.gif" alt="AgentMux with invented data: an agent asks which payment provider to use, the answer is given, the agent runs the tests, and its card moves to Review on the Kanban" width="860">
   </a>
 </p>
 
-<p align="center"><a href="https://agentmux.ai/#demo"><b>Try the demo in your browser</b></a> (made-up agents and tasks)</p>
+<p align="center"><a href="https://agentmux.ai/demo"><b>Try the demo in your browser</b></a> (made-up agents and tasks)</p>
 
 ## The Problem
 

@@ -259,6 +259,7 @@ mod tests {
                     former_slugs: Vec::new(),
                     seat: None,
                     handover: None,
+                    steward: None,
                     content: Vec::new(),
                     skills: Vec::new(),
                 },

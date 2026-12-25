@@ -42,7 +42,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -128,7 +128,7 @@ muxbus connect
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -216,7 +216,7 @@ muxbus connect
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
