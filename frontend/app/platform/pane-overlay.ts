@@ -193,6 +193,29 @@ export function onPaneOverlayReleased(cb: () => void): () => void {
     return () => releaseListeners.delete(cb);
 }
 
+let releaseFrame = 0;
+
+function scheduleRelease(): void {
+    if (releaseScheduled) return;
+    releaseScheduled = true;
+    releaseFrame = requestAnimationFrame(() => {
+        releaseScheduled = false;
+        for (const cb of [...releaseListeners]) cb();
+    });
+}
+
+/** Takes back a release not yet sent: what closed the overlay says itself when the keyboard moves on. */
+export function cancelRelease(): void {
+    if (!releaseScheduled) return;
+    cancelAnimationFrame(releaseFrame);
+    releaseScheduled = false;
+}
+
+/** Something that took the keyboard from a browser pane closed, over one or not: tell the release listeners. */
+export function releaseKeys(): void {
+    scheduleRelease();
+}
+
 // Listeners told when an overlay that takes the keyboard is shown, or moves (input-owner.ts).
 const keyOverlayListeners = new Set<() => void>();
 
@@ -213,13 +236,7 @@ function dropOverlayRect(id: number): boolean {
     const rect = overlayRects.get(id);
     if (!overlayRects.delete(id)) return false;
     const holdsKeys = keyOverlays.has(id);
-    if (rect != null && holdsKeys && releaseListeners.size > 0 && anyPaneIntersects(rect) && !releaseScheduled) {
-        releaseScheduled = true;
-        requestAnimationFrame(() => {
-            releaseScheduled = false;
-            for (const cb of [...releaseListeners]) cb();
-        });
-    }
+    if (rect != null && holdsKeys && releaseListeners.size > 0 && anyPaneIntersects(rect)) scheduleRelease();
     return true;
 }
 

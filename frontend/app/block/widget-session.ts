@@ -13,13 +13,21 @@ import { RpcApi } from "@/app/store/rpc-api";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getWebServerEndpoint } from "@/util/endpoints";
-import { BridgeError, bridgeErrorOf, ERR, type BridgeHost } from "./widget-bridge";
+import { b64, BridgeError, bridgeErrorOf, ERR, type BridgeHost } from "./widget-bridge";
 
 /** Text of a call from here on goes over HTTP. A character is at most 6 bytes as JSON, so what stays is under the socket's 5 MB. */
 export const BIG_CALL_CHARS = 800_000;
 
 const textOf = (params: Record<string, unknown>): number =>
     Object.values(params).reduce<number>((n, v) => n + (typeof v === "string" ? v.length : 0), 0);
+
+/** The params of a big call as they travel. A `net.fetch` text goes as base64, which srv sends as the same bytes: a character can
+ *  take 6 bytes as JSON, and 10 MB of those is more than the route takes. */
+function packed(method: string, params: Record<string, unknown>): Record<string, unknown> {
+    const { body, ...rest } = params;
+    if (method !== "net.fetch" || typeof body !== "string" || rest.bodyBase64 != null) return params;
+    return { ...rest, bodyBase64: b64.encode(new TextEncoder().encode(body)) };
+}
 
 /** One HTTP request to srv. Whatever goes wrong is a `BridgeError`: srv's own refusal, or what became of the request. */
 async function request(path: string, init: RequestInit & { headers: Record<string, string> }): Promise<Response> {
@@ -71,9 +79,9 @@ export function widgetSession(
     return {
         srv: (method, params) =>
             onSession(async (token) => {
-                const call = { token, method, params };
-                if (textOf(params) < BIG_CALL_CHARS) return (await RpcApi.WidgetsCallCommand(TabRpcClient, call)).result;
-                const r = await request("/agentmux/widget/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call) });
+                if (textOf(params) < BIG_CALL_CHARS) return (await RpcApi.WidgetsCallCommand(TabRpcClient, { token, method, params })).result;
+                const body = JSON.stringify({ token, method, params: packed(method, params) });
+                const r = await request("/agentmux/widget/call", { method: "POST", headers: { "Content-Type": "application/json" }, body });
                 return (await r.json()).result;
             }),
         end: () => void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {}),

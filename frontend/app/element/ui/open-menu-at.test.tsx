@@ -25,7 +25,8 @@ const computeMenuPosition = vi.hoisted(() => vi.fn(async () => ({ style: { posit
 vi.mock("@/app/util/menu-position", () => ({ computeMenuPosition }));
 
 import { createSignal } from "solid-js";
-import { closeMenuAt, isMenuAtOpen } from "@/app/util/menu-at-open";
+import { claimOpen } from "@/app/element/tooltip-timing";
+import { closeMenuAt, isMenuAtOpen, onMenuAtOpening } from "@/app/util/menu-at-open";
 import { menuEntriesFrom, openMenuAt } from "./open-menu-at";
 
 let frames: FrameRequestCallback[] = [];
@@ -125,12 +126,44 @@ describe("openMenuAt", () => {
     });
     afterEach(() => {
         closeMenuAt();
+        onMenuAtOpening(null);
         cleanup();
         vi.unstubAllGlobals();
         document.body.innerHTML = "";
     });
 
     const event = (x = 40, y = 90) => ({ stopPropagation: vi.fn(), clientX: x, clientY: y });
+
+    it("closes the tooltip that is open, so it does not cover the menu", () => {
+        const tip = { close: vi.fn() };
+        claimOpen(tip);
+        openMenuAt([{ label: "Paste" }], event());
+        expect(tip.close).toHaveBeenCalled();
+    });
+
+    it("leaves the focus to whoever took the keyboard from a web page for it", async () => {
+        const giveBack = vi.fn();
+        onMenuAtOpening(() => giveBack);
+        const behind = document.body.appendChild(document.createElement("input"));
+        behind.focus();
+        openMenuAt([{ label: "Paste" }], event());
+        behind.blur();
+        const refocus = vi.spyOn(behind, "focus");
+        closeMenuAt();
+        await Promise.resolve();
+        expect(giveBack.mock.calls).toEqual([[false]]);
+        expect(refocus).not.toHaveBeenCalled();
+    });
+
+    it("says whether a row's pick closed it, or Escape", () => {
+        const giveBack = vi.fn();
+        onMenuAtOpening(() => giveBack);
+        openMenuAt([{ label: "Paste" }], event());
+        fireEvent.click(rows()[0]);
+        openMenuAt([{ label: "Paste" }], event());
+        fireEvent.keyDown(document.querySelector('[role="menu"]')!, { key: "Escape" });
+        expect(giveBack.mock.calls).toEqual([[true], [false]]);
+    });
 
     it("stops the event, shows the rows, and hangs the menu downward from the pointer", () => {
         const ev = event();
