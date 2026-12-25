@@ -1,0 +1,105 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::server::app_api::memory_write_impl;
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn add_agent(state: &AppState, id: &str, dir: &std::path::Path) {
+    let mut def = crate::backend::storage::AgentDefinition {
+        working_directory: dir.to_string_lossy().to_string(),
+        ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 0, "")
+    };
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state
+        .mstore
+        .agent_content_set(&crate::backend::storage::AgentContent {
+            agent_id: id.to_string(),
+            content_type: "env".to_string(),
+            content: format!("CLAUDE_CONFIG_DIR={}\n", dir.display()),
+            updated_at: 0,
+        })
+        .unwrap();
+}
+
+/// A server with `with_notes` agents that have a note, and one (`bare`) that has none.
+fn seeded(with_notes: &[&str]) -> (Vec<tempfile::TempDir>, AppState) {
+    let state = crate::server::tests::test_state();
+    let mut dirs = Vec::new();
+    for id in with_notes {
+        let dir = tempfile::tempdir().unwrap();
+        add_agent(&state, id, dir.path());
+        memory_write_impl(&state, *id, "MEMORY.md", "- Run cargo tests one at a time.", None).unwrap();
+        dirs.push(dir);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    add_agent(&state, "bare", dir.path());
+    dirs.push(dir);
+    (dirs, state)
+}
+
+fn dreams_of(state: &AppState, agent: &str) -> Vec<Dream> {
+    state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent), None, 50).unwrap()
+}
+
+fn left(plan: &DreamAllPlan, reason: DreamLeftOutReason) -> u32 {
+    plan.left_out.iter().find(|l| l.reason == reason).map_or(0, |l| l.count)
+}
+
+/// The queued pass of `agent` ends as held for `reason`.
+fn hold_queued(state: &AppState, agent: &str, reason: &str) {
+    let d = dreams_of(state, agent).into_iter().find(|d| d.state == dstate::QUEUED).unwrap();
+    assert!(state.id_store.dream_move(&d.id, dstate::QUEUED, dstate::HELD, reason, "", NOW).unwrap());
+}
+
+#[tokio::test]
+async fn all_agents_queues_only_agents_with_something_new_and_says_why_the_rest_are_left_out() {
+    let (_dirs, state) = seeded(&["a1", "a2", "never"]);
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:never": ["never"] })).unwrap());
+
+    let before = plan(&state, NOW).unwrap();
+    assert_eq!(before.will_dream, 2, "a1 and a2");
+    assert_eq!((left(&before, DreamLeftOutReason::Empty), left(&before, DreamLeftOutReason::Never)), (1, 1));
+    assert!(before.batch.is_none() && !before.assistant_takes);
+
+    assert_eq!(queue_all(&state, "person", NOW).unwrap(), 2);
+    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by == "all:person" && d.trigger_kind == trigger::PERSON));
+    assert!(dreams_of(&state, "never").is_empty() && dreams_of(&state, "bare").is_empty());
+    assert_eq!(queue_all(&state, "person", NOW + 1).unwrap(), 0, "their passes are still open");
+
+    let after = plan(&state, NOW).unwrap();
+    assert_eq!((after.will_dream, left(&after, DreamLeftOutReason::Open)), (0, 2));
+    let batch = after.batch.unwrap();
+    assert_eq!((batch.total, batch.open, batch.queued, batch.stopped), (2, 2, 2, 0));
+}
+
+#[tokio::test]
+async fn stop_holds_the_passes_that_have_not_started() {
+    let (_dirs, state) = seeded(&["a1", "a2"]);
+    queue_all(&state, "person", NOW).unwrap();
+    assert_eq!(stop_all(&state, NOW).unwrap(), 2);
+    let batch = plan(&state, NOW).unwrap().batch.unwrap();
+    assert_eq!((batch.total, batch.open, batch.queued, batch.stopped, batch.left_at_limit), (2, 0, 0, 2, 0));
+    assert_eq!(stop_all(&state, NOW).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_whose_pass_was_left_at_a_limit_has_something_new_in_the_next_plan() {
+    let (_dirs, state) = seeded(&["a1"]);
+    queue_all(&state, "person", NOW).unwrap();
+    hold_queued(&state, "a1", "skipped: cap_reached");
+    let plan = plan(&state, NOW).unwrap();
+    assert_eq!(plan.will_dream, 1, "a held pass read nothing, so the memory still has something new");
+    let batch = plan.batch.unwrap();
+    assert_eq!((batch.left_at_limit, batch.open, batch.stopped), (1, 0, 0));
+}
+
+#[test]
+fn a_pass_stopped_while_it_waited_is_counted_as_stopped_not_as_at_a_limit() {
+    assert!(was_stopped("stopped") && was_stopped("skipped: stopped"));
+    assert!(!was_stopped("skipped: cap_reached"));
+    assert!(held_at_limit("skipped: cap_reached") && held_at_limit(hold::DAILY_CAP));
+    assert!(held_at_limit("skipped: Claude has had its 3 memory passes for the last 24 hours"));
+    assert!(!held_at_limit("nothing to read") && !held_at_limit("skipped: stopped"));
+}

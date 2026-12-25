@@ -16,6 +16,7 @@ const rpc = vi.hoisted(() => ({
     ListAgentDefinitionsCommand: vi.fn(),
     SetConfigCommand: vi.fn(),
     DreamNowCommand: vi.fn(),
+    DreamAllPlanCommand: vi.fn(),
 }));
 const setting = vi.hoisted(() => ({ on: false, mode: undefined as string | undefined, reviewFirst: undefined as string[] | undefined }));
 vi.mock("@/app/store/global", async (orig) => ({
@@ -127,7 +128,7 @@ describe("Memory → Dreams", () => {
         const button = (await screen.findByRole("button", { name: "Dream now" })) as HTMLButtonElement;
         expect(button.disabled).toBe(true);
         const choose = screen.getByRole("combobox", { name: "Agent to dream" }) as HTMLSelectElement;
-        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "Global Memory", "Wren"]);
+        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "All agents", "Global Memory", "Wren"]);
         fireEvent.change(choose, { target: { value: "agent-1" } });
         fireEvent.click(button);
         await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "agent-1" }));
@@ -276,7 +277,7 @@ describe("Memory → Dreams", () => {
         expect(screen.getByText("+ new line")).toBeTruthy();
         expect(rpc.DreamGetCommand).toHaveBeenCalledWith({}, { id: "d1" });
         const called = Object.keys(rpc).filter((k) => rpc[k as keyof typeof rpc].mock.calls.length > 0);
-        expect(called.sort()).toEqual(["DreamGetCommand", "DreamsListCommand", "ListAgentDefinitionsCommand"]);
+        expect(called.sort()).toEqual(["DreamAllPlanCommand", "DreamGetCommand", "DreamsListCommand", "ListAgentDefinitionsCommand"]);
     });
 
     it("loads the next page from the last dream's time and id", async () => {

@@ -322,3 +322,80 @@ pub struct CommandDreamNowData {
 pub struct DreamNowResult {
     pub id: String,
 }
+
+/// `agent:memory:dream_all_plan`: what "All agents" would do now, and how far the last one got.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamAllPlanData {}
+
+/// `agent:memory:dream_all`: queue a pass for every agent the plan covers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamAllData {}
+
+/// `agent:memory:dream_all_stop`: stop the passes of the last "All agents" that have not started.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamAllStopData {}
+
+/// Why "All agents" leaves an agent out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "lowercase")]
+pub enum DreamLeftOutReason {
+    Unchanged,
+    Empty,
+    Waiting,
+    Open,
+    Never,
+}
+
+/// How many agents are left out for one reason.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamLeftOut {
+    pub reason: DreamLeftOutReason,
+    pub count: u32,
+}
+
+/// The passes of the last "All agents": `open` are queued or running, `queued` of them have not started (those
+/// `waiting_for_assistant` among them), `waiting_for_limit` are queued until a day's limit frees, `ready` wait for the
+/// person, `stopped` were ended by Stop and `left_at_limit` by a money or pass limit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamBatch {
+    pub total: u32,
+    pub open: u32,
+    pub queued: u32,
+    pub waiting_for_assistant: u32,
+    pub waiting_for_limit: u32,
+    pub ready: u32,
+    pub stopped: u32,
+    pub left_at_limit: u32,
+}
+
+/// What "All agents" would do now. `likely_reach` is how many of them today's limits are likely to reach, when that is
+/// fewer than all. `assistant_takes` says a connected assistant takes passes, and `assistant_passes_max` is the cap the
+/// person set on them, `null` for none. `paid_proposals` says a paid model may propose a pass, not only check one.
+/// `max_cost_usd` is the most the paid calls can cost, `null` when none is paid.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamAllPlan {
+    pub will_dream: u32,
+    pub left_out: Vec<DreamLeftOut>,
+    pub likely_reach: Option<u32>,
+    pub assistant_takes: bool,
+    pub assistant_passes_left: Option<u32>,
+    pub assistant_passes_max: Option<u32>,
+    pub paid_proposals: bool,
+    pub max_cost_usd: Option<f64>,
+    pub dreams_on: bool,
+    pub batch: Option<DreamBatch>,
+}
+
+/// How many passes were queued, or ended by Stop.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamAllResult {
+    pub count: u32,
+}

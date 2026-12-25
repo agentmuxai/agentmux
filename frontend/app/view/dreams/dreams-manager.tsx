@@ -38,7 +38,7 @@ import {
     DREAMS_PAGE,
     filesTouched,
     find,
-    HOLD_REASONS,
+    holdReason,
     hasOpenDream,
     listOf,
     mergeFresh,
@@ -397,7 +397,7 @@ function DreamRow(props: {
     const d = props.dream;
     const state = () => find(STATES, props.state);
     const trigger = () => find(TRIGGERS, d.trigger_kind);
-    const hold = () => find(HOLD_REASONS, d.hold_reason);
+    const hold = () => holdReason(d.hold_reason);
     return (
         <li class="dreams-row" classList={{ "is-open": props.open }}>
             <Button

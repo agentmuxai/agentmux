@@ -138,6 +138,7 @@ pub(crate) mod dream_undo;
 pub(crate) mod dream_history;
 pub(crate) mod dream_global_run;
 pub(crate) mod dream_lessons;
+pub(crate) mod dream_all;
 pub(crate) mod dream_routing;
 pub(crate) mod dream_run;
 mod dream_harness_call;

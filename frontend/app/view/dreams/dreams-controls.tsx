@@ -15,6 +15,7 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingsKeyAtom } from "@/app/store/global";
+import { ALL_AGENTS, createDreamAll, DreamAllError, DreamAllPlanPanel, DreamAllProgress } from "./dreams-all";
 import { errorText, modeOf, MODES, shownMode, type DreamMode } from "./dreams-model";
 import { ReviewFirstRow } from "./dreams-review-first";
 
@@ -90,7 +91,15 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
     const [asking, setAsking] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [queued, setQueued] = createSignal<"running" | "waiting" | null>(null);
+    const all = createDreamAll(() => props.onQueued());
+    const allChosen = () => agent() === ALL_AGENTS;
+    const nothingForAll = () => (all.plan()?.will_dream ?? 0) === 0;
     const ask = () => {
+        if (allChosen()) {
+            setError(null);
+            void all.start();
+            return;
+        }
         setAsking(true);
         setError(null);
         setQueued(null);
@@ -106,6 +115,7 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
     };
     const options = () => [
         { value: "", label: t("memory.dreams.now.choose") },
+        { value: ALL_AGENTS, label: t("memory.dreams.all.option") },
         // Global Memory has no agent of its own: srv takes the id `global` as its pass (dream_global_run.rs).
         { value: "global", label: t("memory.dreams.memory.global") },
         ...props.agents.map((a) => ({ value: a.id, label: a.name || a.slug || a.id })),
@@ -124,12 +134,32 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
                     onChange={(id) => {
                         setAgent(id);
                         setQueued(null);
+                        // Fresh numbers each time it is chosen: agents have worked since the last read.
+                        if (id === ALL_AGENTS) void all.read();
                     }}
                 />
-                <Button density="compact" tone="accent" busy={asking()} disabled={asking() || agent() === ""} onClick={ask}>
+                <Button
+                    density="compact"
+                    tone="accent"
+                    busy={asking() || all.busy()}
+                    disabled={asking() || all.busy() || agent() === "" || (allChosen() && nothingForAll())}
+                    onClick={ask}
+                >
                     {t("memory.dreams.now.button")}
                 </Button>
             </div>
+            {/* While passes run and there is nothing more to start, the progress line below says it all. */}
+            <Show when={allChosen() && !(nothingForAll() && (all.plan()?.batch?.open ?? 0) > 0) && all.plan()}>
+                {(plan) => <DreamAllPlanPanel plan={plan()} />}
+            </Show>
+            <Show when={all.plan()?.batch}>
+                {(batch) => (
+                    <Show when={batch().open + batch().waiting_for_limit > 0 || allChosen()}>
+                        <DreamAllProgress batch={batch()} busy={all.busy()} onStop={() => void all.stop()} />
+                    </Show>
+                )}
+            </Show>
+            <DreamAllError state={all} />
             <Show when={error()}>
                 <Notice tone="danger">{error()}</Notice>
             </Show>

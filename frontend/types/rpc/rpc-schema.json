@@ -967,6 +967,63 @@
     }
   },
   {
+    "command": "agent:memory:dream_all",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllData",
+    "requestName": "CommandDreamAllData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllData"
+      ],
+      "name": "CommandDreamAllData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_plan",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllPlanData",
+    "requestName": "CommandDreamAllPlanData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllPlanData"
+      ],
+      "name": "CommandDreamAllPlanData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllPlan",
+    "responseName": "DreamAllPlan",
+    "responseTs": {
+      "imports": [
+        "DreamAllPlan"
+      ],
+      "name": "DreamAllPlan"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_stop",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllStopData",
+    "requestName": "CommandDreamAllStopData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllStopData"
+      ],
+      "name": "CommandDreamAllStopData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
     "command": "agent:memory:dream_apply",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamApplyData",
     "requestName": "CommandDreamApplyData",

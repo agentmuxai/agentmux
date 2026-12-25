@@ -250,6 +250,18 @@ pub(crate) fn queue_dream_scoped(
     scope: &str,
     now_ms: i64,
 ) -> Result<String, String> {
+    queue_dream_by(state, agent_id, trigger_kind, scope, "", now_ms)
+}
+
+/// [`queue_dream_scoped`], recording who asked (`requested_by`; "All agents" marks its passes so they are counted together).
+pub(crate) fn queue_dream_by(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    requested_by: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -275,6 +287,7 @@ pub(crate) fn queue_dream_scoped(
     let id = uuid::Uuid::new_v4().to_string();
     let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
     dream.scope = scope.to_string();
+    dream.requested_by = requested_by.to_string();
     state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }

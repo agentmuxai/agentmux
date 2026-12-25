@@ -1,0 +1,334 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! "Dream now" for all agents (Mind → Dreams → Passes): what it would do, queueing it, how far the last one got, and
+//! stopping it. Its passes are ordinary person passes, so the schedule, the groups' runners and every money limit apply to
+//! them as to one the person queues alone. Unlike that one, an agent with nothing new, one with a pass open or waiting for
+//! the person, and one set never to dream are left out.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+
+use super::dream_run::{Settings, Spend, Via};
+use super::dream_triggers::{memory_state, MemoryState};
+use crate::server::assistant::dream_pass;
+use super::AppState;
+use crate::server::assistant::dream_inflight::{request_stop, waiting_for_claim};
+use crate::backend::memory::dream_budget;
+use crate::backend::memory::dream_groups::{parse_groups, Group, Place, SETTING_GROUPS};
+use crate::backend::memory::dream_runners::Kind;
+use crate::backend::memory::dream_schedule::hold;
+use crate::backend::rpc_types::{DreamAllPlan, DreamBatch, DreamLeftOut, DreamLeftOutReason};
+use crate::backend::storage::dream_runs::RunFilter;
+use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+use crate::backend::storage::AgentDefinition;
+
+/// What a pass of "All agents" is recorded as asked by: this and who asked (`person`, or the agent's id).
+pub(crate) const BATCH_PREFIX: &str = "all:";
+/// The hold reason of a pass Stop ended before it started; one stopped while it waited for an assistant records
+/// `skipped: stopped`, as every skipped pass does.
+pub(crate) const STOPPED: &str = "stopped";
+/// The newest dreams read to find the last "All agents".
+const RECENT: usize = 1000;
+/// The span the usual cost of a pass is taken from.
+const COST_LOOK_MS: i64 = 7 * dream_budget::WINDOW_MS;
+
+/// Who "All agents" would queue a pass for, and how many it leaves out for each reason.
+struct Split {
+    queue: Vec<AgentDefinition>,
+    left_out: Vec<DreamLeftOut>,
+}
+
+fn split(state: &AppState, extra: &HashMap<String, Value>) -> Result<Split, String> {
+    use DreamLeftOutReason as Why;
+    const L: &str = "dream.all";
+    let agents = state.mstore.agent_def_list().map_err(|e| format!("{L}: the agents could not be listed: {e}"))?;
+    let mut queue = Vec::new();
+    let mut counts = [(Why::Unchanged, 0u32), (Why::Empty, 0), (Why::Waiting, 0), (Why::Open, 0), (Why::Never, 0)];
+    for agent in agents.into_iter().filter(|a| a.is_seeded == 0) {
+        let why = if super::dream_scope::place_in(state, extra, &agent) == Place::Never {
+            Some(Why::Never)
+        } else {
+            let dreams = state
+                .id_store
+                .dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50)
+                .map_err(|e| format!("{L}: store: {e}"))?;
+            if dreams.iter().any(is_open) {
+                Some(Why::Open)
+            } else if dreams.iter().any(|d| d.state == dstate::READY) {
+                Some(Why::Waiting)
+            } else {
+                match memory_state(state, &agent.id) {
+                    Ok(MemoryState::Changed) => None,
+                    Ok(MemoryState::Unchanged) => Some(Why::Unchanged),
+                    Ok(MemoryState::Empty) => Some(Why::Empty),
+                    Err(e) => {
+                        tracing::warn!(agent = %agent.id, "{L}: the memory could not be read: {e}");
+                        Some(Why::Empty)
+                    }
+                }
+            }
+        };
+        match why {
+            None => queue.push(agent),
+            Some(why) => counts.iter_mut().filter(|(w, _)| *w == why).for_each(|(_, n)| *n += 1),
+        }
+    }
+    let left_out = counts.into_iter().filter(|(_, n)| *n > 0).map(|(reason, count)| DreamLeftOut { reason, count }).collect();
+    Ok(Split { queue, left_out })
+}
+
+fn is_open(d: &Dream) -> bool {
+    matches!(d.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING)
+}
+
+/// Queue a pass for every agent the plan covers, recorded as asked by `asked_by`. Returns how many were queued.
+pub(crate) fn queue_all(state: &AppState, asked_by: &str, now_ms: i64) -> Result<u32, String> {
+    // One at a time, so that two starts at once can't both find an agent with nothing open.
+    static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let extra = state.config_watcher.get_settings().extra;
+    let requested_by = format!("{BATCH_PREFIX}{asked_by}");
+    let mut queued = 0;
+    for agent in split(state, &extra)?.queue {
+        match super::dream_run::queue_dream_by(state, &agent.id, trigger::PERSON, "", &requested_by, now_ms) {
+            Ok(_) => queued += 1,
+            Err(e) => tracing::warn!(agent = %agent.id, "dream.all: {e}"),
+        }
+    }
+    Ok(queued)
+}
+
+/// The passes of the last "All agents" of the past day, if there was one.
+fn last_batch(state: &AppState, now_ms: i64) -> Result<Vec<Dream>, String> {
+    let recent = state
+        .id_store
+        .dream_list(Some(memory_kind::PERSONAL), None, None, RECENT)
+        .map_err(|e| format!("dream.all: store: {e}"))?;
+    let since = now_ms - dream_budget::WINDOW_MS;
+    let mut rows: Vec<Dream> = recent.into_iter().filter(|d| d.requested_by.starts_with(BATCH_PREFIX) && d.created_at_ms >= since).collect();
+    let Some(latest) = rows.iter().map(|d| d.created_at_ms).max() else { return Ok(Vec::new()) };
+    rows.retain(|d| d.created_at_ms == latest);
+    Ok(rows)
+}
+
+/// Whether a pass was held because a limit on money or passes was reached.
+fn held_at_limit(reason: &str) -> bool {
+    reason == hold::DAILY_CAP
+        || reason == hold::NIGHTLY
+        || reason.contains("cap_reached")
+        || reason.contains("memory passes for the last 24 hours")
+}
+
+fn was_stopped(reason: &str) -> bool {
+    reason == STOPPED || reason.strip_prefix("skipped: ") == Some(STOPPED)
+}
+
+fn batch(state: &AppState, now_ms: i64) -> Result<Option<DreamBatch>, String> {
+    let rows = last_batch(state, now_ms)?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let spend = Spend::read(state, now_ms, rows.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("dream.all: store: {e}"))?;
+    let mut b = DreamBatch { total: rows.len() as u32, ..DreamBatch::default() };
+    for d in &rows {
+        match d.state.as_str() {
+            dstate::QUEUED => {
+                b.queued += 1;
+                // The schedule leaves such a pass queued until the limit frees.
+                if spend.fleet >= dream_budget::FLEET_DAY_MICRO_USD || spend.of(&d.agent_id) >= dream_budget::AGENT_DAY_MICRO_USD {
+                    b.waiting_for_limit += 1;
+                } else {
+                    b.open += 1;
+                }
+            }
+            dstate::RUNNING | dstate::CHECKING => {
+                b.open += 1;
+                if waiting_for_claim(&d.id) {
+                    b.queued += 1;
+                    b.waiting_for_assistant += 1;
+                }
+            }
+            dstate::READY => b.ready += 1,
+            dstate::HELD if was_stopped(&d.hold_reason) => b.stopped += 1,
+            dstate::HELD if held_at_limit(&d.hold_reason) => b.left_at_limit += 1,
+            _ => {}
+        }
+    }
+    Ok(Some(b))
+}
+
+/// Stop the passes of the last "All agents" that have not started: the queued ones and those only waiting for an assistant.
+/// One being worked on finishes. Returns how many.
+pub(crate) fn stop_all(state: &AppState, now_ms: i64) -> Result<u32, String> {
+    let mut stopped = 0;
+    let rows = last_batch(state, now_ms)?;
+    for d in rows.iter().filter(|d| matches!(d.state.as_str(), dstate::RUNNING | dstate::CHECKING) && waiting_for_claim(&d.id)) {
+        request_stop(&d.id);
+        stopped += 1;
+    }
+    for d in rows.iter().filter(|d| d.state == dstate::QUEUED) {
+        // The loop may have taken it since the list was read: then it runs, and is not counted.
+        match state.id_store.dream_move(&d.id, dstate::QUEUED, dstate::HELD, STOPPED, "", now_ms) {
+            Ok(true) => stopped += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(dream = %d.id, "dream.all: not stopped: {e}"),
+        }
+    }
+    Ok(stopped)
+}
+
+/// What would propose an agent's pass.
+#[derive(Clone, Copy, PartialEq)]
+enum Proposer {
+    /// The agent's own sign-in or a harness: a plan, with no price.
+    Plan,
+    /// A connected assistant first, with a paid model after it or none.
+    Assistant { then_paid: bool },
+    /// A paid model.
+    Paid,
+}
+
+/// How one agent's pass would be run: who proposes, and whether any call of it is paid.
+struct How {
+    proposer: Proposer,
+    paid: bool,
+}
+
+fn how(group: Option<&Group>, settings: &Settings) -> How {
+    let Some(g) = group else {
+        let proposer = if settings.via == Via::Bedrock { Proposer::Paid } else { Proposer::Plan };
+        return How { proposer, paid: proposer == Proposer::Paid || settings.mode.is_some() };
+    };
+    let has = |kind: Kind| g.proposers.iter().any(|r| r.kind == kind);
+    let proposer = if has(Kind::Harness) {
+        Proposer::Plan
+    } else if has(Kind::Assistant) {
+        Proposer::Assistant { then_paid: has(Kind::Route) }
+    } else {
+        Proposer::Paid
+    };
+    let paid_check = g.checkers.iter().any(|r| r.kind == Kind::Route);
+    How { proposer, paid: paid_check || matches!(proposer, Proposer::Paid | Proposer::Assistant { then_paid: true }) }
+}
+
+/// What the passes of the past week that had a price cost, on average; `None` with none to go by.
+fn usual_cost_usd(state: &AppState, now_ms: i64) -> Option<f64> {
+    let filter = RunFilter { agent_id: None, runner: None, outcome: None, since_ms: Some(now_ms - COST_LOOK_MS) };
+    let runs = state.id_store.dream_runs_list(&filter, 2000).ok()?;
+    let mut by_dream: HashMap<&str, f64> = HashMap::new();
+    for run in &runs {
+        *by_dream.entry(run.dream_id.as_str()).or_default() += super::dream_run_record::counted_usd(run);
+    }
+    let priced: Vec<f64> = by_dream.into_values().filter(|usd| *usd > 0.0).collect();
+    (!priced.is_empty()).then(|| priced.iter().sum::<f64>() / priced.len() as f64)
+}
+
+/// The money and pass limits as they bear on the passes `queue` would get.
+struct Reach {
+    assistant_takes: bool,
+    assistant_left: Option<u32>,
+    assistant_max: Option<u32>,
+    paid_proposals: bool,
+    max_cost_usd: Option<f64>,
+    likely: Option<u32>,
+}
+
+fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinition], now_ms: i64) -> Result<Reach, String> {
+    let settings = super::dream_run::settings(state);
+    let groups = parse_groups(extra.get(SETTING_GROUPS)).unwrap_or_default();
+    let mut hows = Vec::with_capacity(queue.len());
+    let mut used: Vec<&Group> = Vec::new();
+    // Whether any agent's pass runs outside every group: its paid calls have no night cap of their own.
+    let mut ungrouped = false;
+    for agent in queue {
+        let group = match super::dream_scope::place_in(state, extra, agent) {
+            Place::Group { id, .. } => groups.iter().find(|g| g.id == id && !g.proposers.is_empty()),
+            _ => None,
+        };
+        if let Some(g) = group.filter(|g| !used.iter().any(|u| u.id == g.id)) {
+            used.push(g);
+        }
+        ungrouped |= group.is_none();
+        hows.push(how(group, &settings));
+    }
+
+    // The connected assistants that would take passes now, and what is left of the cap when the person set one.
+    let connections: HashSet<&str> =
+        used.iter().flat_map(|g| &g.proposers).filter(|r| r.kind == Kind::Assistant).map(|r| r.connection.as_str()).collect();
+    let live: Vec<_> = connections.iter().filter_map(|c| dream_pass::offer(c).ok()).collect();
+    let cap = dream_pass::max_passes(state).filter(|_| !live.is_empty());
+    let left: Option<u64> = cap.map(|max| live.iter().map(|e| dream_pass::passes_left(state, e, max).unwrap_or(0)).sum());
+
+    // What the paid calls can cost: under the pass cap, the day's cap for all agents and, when every paid runner has one,
+    // the runners' own night caps.
+    let paid = hows.iter().filter(|h| h.paid).count();
+    let spend = Spend::read(state, now_ms, std::iter::empty()).map_err(|e| format!("dream.all: store: {e}"))?;
+    let usd = |micro: u64| micro as f64 / 1_000_000.0;
+    let mut room = usd(dream_budget::FLEET_DAY_MICRO_USD.saturating_sub(spend.fleet));
+    let routes: HashMap<&str, Option<f64>> = used
+        .iter()
+        .flat_map(|g| g.proposers.iter().chain(&g.checkers))
+        .filter(|r| r.kind == Kind::Route)
+        .map(|r| (r.id.as_str(), r.caps.night_usd))
+        .collect();
+    if !ungrouped && !routes.is_empty() && routes.values().all(Option::is_some) {
+        let mut left = 0.0;
+        for (id, cap) in &routes {
+            let filter = RunFilter { agent_id: None, runner: Some(id), outcome: None, since_ms: Some(now_ms - dream_budget::WINDOW_MS) };
+            let runs = state.id_store.dream_runs_list(&filter, 2000).map_err(|e| format!("dream.all: store: {e}"))?;
+            let spent: f64 = runs.iter().map(super::dream_run_record::counted_usd).sum();
+            left += (cap.unwrap_or(0.0) - spent).max(0.0);
+        }
+        room = room.min(left);
+    }
+    let max_cost_usd = (paid > 0).then(|| room.min(paid as f64 * usd(dream_budget::PASS_MICRO_USD)));
+
+    // How many of the passes the limits are likely to reach.
+    let no_fallback = hows.iter().filter(|h| h.proposer == Proposer::Assistant { then_paid: false }).count();
+    let without_assistant = match (live.is_empty(), left) {
+        (true, _) => no_fallback,
+        (false, Some(left)) => no_fallback.saturating_sub(left as usize),
+        (false, None) => 0,
+    };
+    let mut likely = queue.len() - without_assistant;
+    if paid > 0 {
+        if let Some(cost) = usual_cost_usd(state, now_ms) {
+            let free = hows.iter().filter(|h| !h.paid).count();
+            let paid_fit = (room / cost).floor() as usize;
+            likely = likely.min(free + paid_fit);
+        }
+    }
+    Ok(Reach {
+        assistant_takes: !live.is_empty(),
+        assistant_left: left.map(|l| l as u32),
+        assistant_max: cap.map(|max| (max * live.len() as u64) as u32),
+        paid_proposals: hows.iter().any(|h| matches!(h.proposer, Proposer::Paid | Proposer::Assistant { then_paid: true })),
+        max_cost_usd,
+        likely: (likely < queue.len()).then_some(likely as u32),
+    })
+}
+
+/// What "All agents" would do now, and how far the last one got.
+pub(crate) fn plan(state: &AppState, now_ms: i64) -> Result<DreamAllPlan, String> {
+    let extra = state.config_watcher.get_settings().extra;
+    let split = split(state, &extra)?;
+    let reach = reach(state, &extra, &split.queue, now_ms)?;
+    Ok(DreamAllPlan {
+        will_dream: split.queue.len() as u32,
+        left_out: split.left_out,
+        likely_reach: reach.likely,
+        assistant_takes: reach.assistant_takes,
+        assistant_passes_left: reach.assistant_left,
+        assistant_passes_max: reach.assistant_max,
+        paid_proposals: reach.paid_proposals,
+        max_cost_usd: reach.max_cost_usd,
+        dreams_on: super::dream_run::settings(state).enabled,
+        batch: batch(state, now_ms)?,
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/dream_all_tests.rs"]
+mod tests;
