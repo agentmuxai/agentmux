@@ -27,6 +27,8 @@ pub(crate) struct Expect<'a> {
     /// What the person was shown about it when the offer was filed (`RouteCall::shown`): the route is kept only when it still
     /// comes to the same, so a key added after the person decided does not start billing they were not told about.
     pub route_shown: &'a str,
+    /// Whose computer the source is, which decides whether the running summary is taken over.
+    pub signer: super::summary::Signer,
 }
 
 /// What a paid route the offer names comes to on this computer.
@@ -127,6 +129,7 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>, at: &su
     if !plan.origin.verified() {
         plan.origin = super::Origin::Pinned { computer: super::one_line(&loaded.manifest.source.host_hint, 40), how: super::origin::Pin::Offer };
     }
+    super::summary::settle(&mut plan, &loaded, expect.signer.clone());
     if !plan.blockers.is_empty() {
         return Err(Why::Blocked(plan.blockers.join("; ")));
     }

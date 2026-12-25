@@ -31,6 +31,7 @@ pub(crate) mod moved;
 mod origin;
 mod restore;
 pub(crate) mod runtime;
+pub(crate) mod summary;
 
 use origin::Origin;
 use runtime::Where;
@@ -92,6 +93,8 @@ struct Plan {
     container: bool,
     /// Which copy of its harness's CLI the agent runs here: the computer's own only where this computer can honour it.
     cli_source: AgentCliSource,
+    /// Its running summary is placed too ([`summary`]).
+    takes_summary: bool,
     /// The agent comes back under its own id from the record its deletion kept ([`restore`]): that record is brought back first.
     restores: bool,
 }
@@ -123,13 +126,17 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let at = Where::decide(state, container).await;
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
-    let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
+    let (loaded, mut plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
         let (mut plan, how) = plan_import(&st, &loaded, asked, name.as_deref(), &at)?;
         plan.warnings.extend(how);
         Ok((loaded, plan))
     })
     .await
     .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))??;
+    if summary::carried(&loaded) {
+        let signer = summary::signer_of(state, &loaded.signature).await;
+        summary::settle(&mut plan, &loaded, signer);
+    }
 
     if req.dry_run {
         return Ok(report(&loaded, &plan, true, None));
@@ -327,7 +334,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source, restores: false })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source, takes_summary: false, restores: false })
 }
 
 /// What `apply` made beyond the plan.
@@ -428,10 +435,10 @@ fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, read
     Ok(())
 }
 
-/// Puts the agent's running summary beside its current conversation. `Ok(false)` when the archive has none.
+/// Puts the agent's running summary beside its current conversation. `Ok(false)` when it is not taken over, or there is none.
 fn place_running_summary(gfs: &crate::backend::storage::filestore::FileStore, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, zones: &[String]) -> Result<bool, String> {
     let Some(zone) = place::session_zone(&plan.uid, "history/current.jsonl").filter(|z| zones.contains(z)) else { return Ok(false) };
-    if reader.manifest().part(place::SUMMARY_PART).is_none() {
+    if !plan.takes_summary || reader.manifest().part(place::SUMMARY_PART).is_none() {
         return Ok(false);
     }
     let raw = reader.read_part_bytes(place::SUMMARY_PART, MAX_SUMMARY_BYTES).map_err(|e| e.to_string())?;

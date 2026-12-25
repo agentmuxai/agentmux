@@ -31,6 +31,7 @@ use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOf
 use crate::backend::agent_move::staging::{Consent, Counterpart, MoveState, Offer, StageError, Staging, Status};
 use crate::server::app_api::agent_spawn::import::moved::{self, Expect, Why};
 use crate::server::app_api::agent_spawn::import::runtime;
+use crate::server::app_api::agent_spawn::import::summary::{signer, Signer};
 
 /// The largest `agent.move.chunk` body: one 256 KiB sealed chunk as base64, with the envelope around it.
 pub(super) const MAX_CHUNK_PARAMS: usize = 400 * 1024;
@@ -382,8 +383,8 @@ fn take_back(state: &AppState, staging: &Staging, who: &Counterpart, summary: &O
 }
 
 /// The commit, on a blocking thread: it reads and writes files.
-fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: MoveState, summary: &OfferSummary, keys: ([u8; 32], [u8; 32], [u8; 32]), at: &runtime::Where) -> Result<Value, RemoteRefusal> {
-    let (source_public, my_public, my_private) = keys;
+fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: MoveState, summary: &OfferSummary, (signer, keys): (Signer, [[u8; 32]; 3]), at: &runtime::Where) -> Result<Value, RemoteRefusal> {
+    let [source_public, my_public, my_private] = keys;
     let staging = staging(state)?;
     let binding = MoveBinding::new(&summary.move_id, summary.attempt, &summary.manifest_hash, &summary.source_install, &summary.dest_install, summary.total_chunks)
         .map_err(|e| RemoteRefusal::new("bad_offer", e.to_string()))?;
@@ -404,7 +405,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         moved::undo_partial(state, &scratch);
     }
     let shown = staging.route_shown_of(&req.move_id, who).map_err(refuse)?;
-    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name, route: summary.route.as_ref(), route_shown: &shown };
+    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name, route: summary.route.as_ref(), route_shown: &shown, signer };
     let verified = match moved::verify(state, &scratch, &expect, at) {
         Ok(v) => v,
         Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),
@@ -472,12 +473,13 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     let me = me(state)?;
     let source_public = source_key(state, caller)?;
     let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt });
-    let keys = (source_public, me.public_key, me.private_key);
+    let keys = [source_public, me.public_key, me.private_key];
+    let whose = signer(state, &source_public).await;
     // The runtime the person decided on, asked again now: Docker may have stopped since.
     let at = runtime::Where::decide(state, summary.runtime == runtime::CONTAINER).await;
     let done = tokio::task::spawn_blocking(move || {
         let _claim = claim;
-        commit_blocking(&st2, &who2, &req2, st.state, &summary, keys, &at)
+        commit_blocking(&st2, &who2, &req2, st.state, &summary, (whose, keys), &at)
     })
     .await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);

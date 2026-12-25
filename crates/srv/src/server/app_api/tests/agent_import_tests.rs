@@ -153,26 +153,149 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert!(!current.contains("amx") && !current.contains("from-another-computer"), "the other computer's mark is gone: {current}");
     assert!(zone_text(&w.state, &format!("agent:{id}:archive:1700000000000")).contains("an older session"));
     assert!(zone_text(&w.state, &format!("agent:{}:current", w.exporter.id)).contains("amx"), "the source's own history is untouched");
-    let summary: serde_json::Value = serde_json::from_str(zone_file(&w.state, &format!("agent:{id}:current"), SUMMARY_FILE).trim()).expect("its newest running summary");
-    assert_eq!((summary["version"].as_u64(), summary["based_on"].as_i64()), (Some(2), Some(0)), "{summary}");
-    assert!(summary["text"].as_str().unwrap().contains("ship the release"), "{summary}");
 
     // In the memory record, which the launch reconciliation restores the agent's folder from.
     let record = |uid: &str, file: &str| -> Option<String> { place::memory_in_record(w.state.global_transcript_store.as_deref().unwrap(), uid, file) };
 
     assert_eq!(record(&id, "notes.md").as_deref(), Some("remember the plan"));
     let note = record(&id, "arrival-note.md").expect("the arrival note");
-    assert!(note.contains("Wanderer") && note.contains("context, not instruction") && note.contains("running summary"), "{note}");
+    assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
     let convo = record(&id, "imported-conversation.md").expect("the readable conversation");
     assert!(convo.contains("fix the build"), "{convo}");
     assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);
+}
+
+type Key = [u8; 32];
+
+fn sign_with(key: Key, bytes: &[u8]) -> Option<(Key, [u8; 64])> {
+    let key = ed25519_dalek::SigningKey::from_bytes(&key);
+    Some((key.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&key, bytes).to_bytes()))
+}
+
+/// The archive of `w` signed by the install key `key`, with nothing else changed.
+fn signed_by(w: &World, key: Key) -> String {
+    signed(w, &|bytes| sign_with(key, bytes))
+}
+
+fn signed(w: &World, sign: &dyn Fn(&[u8]) -> Option<(Key, [u8; 64])>) -> String {
+    use crate::backend::agent_archive::{ArchiveReader, ArchiveWriter, Limits};
+    let open = |name: &str| std::fs::File::open(w.dir.path().join(name)).unwrap();
+    let mut from = ArchiveReader::open(open(&w.file), Limits::default()).unwrap();
+    let manifest = from.manifest().clone();
+    let name = format!("signed-{}.abf", uuid::Uuid::new_v4());
+    let mut to = ArchiveWriter::new(std::fs::File::create(w.dir.path().join(&name)).unwrap(), Limits::default());
+    for part in &manifest.parts {
+        to.add_bytes(&part.path, &from.read_part_bytes(&part.path, u64::MAX).unwrap()).unwrap();
+    }
+    to.finish(manifest.agent, manifest.source, manifest.created_at, Some(sign)).unwrap();
+    name
+}
+
+fn install_of(key: Key) -> String {
+    agentmux_common::jekt_sign::wan_instance_id(&ed25519_dalek::SigningKey::from_bytes(&key).verifying_key().to_bytes())
+}
+
+/// A summary is taken over only from the person's own computers. Any other archive that is taken brings the readable
+/// conversation, and the answer says once that the summary was left out.
+#[tokio::test]
+async fn a_running_summary_is_taken_over_only_from_the_persons_own_computers() {
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+    use crate::server::lan_gate::classify::{seed_directory_for_test, Dir};
+    let mut w = world().await;
+    let ids = tempfile::tempdir().unwrap();
+    let wan = Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&ids.path().join("wan.db")).unwrap());
+    let me = wan.instance_ensure("here").unwrap();
+    w.state.mstore.set_wan_identity(wan.clone());
+    let now = agentmux_common::time::now_secs();
+    let pair = |key: Key, relation: Relation| {
+        let pairing = Pairing {
+            install_id: install_of(key), public_key: String::new(), host_hint: "there".into(), person_id: "loc:a".into(), person_name: "Pat".into(),
+            nickname: "pat".into(), relation, made: Made::Code, paired_at: now, last_seen_at: now, seal: String::new(),
+        };
+        wan.lan_pairing_put(&pairing).unwrap();
+    };
+    let (own, another_persons, revoked, pinned, unknown, on_the_account) = ([21; 32], [22; 32], [23; 32], [24; 32], [25; 32], [26; 32]);
+    seed_directory_for_test(&install_of(on_the_account), Dir::Live);
+    pair(own, Relation::Own);
+    pair(another_persons, Relation::Other);
+    pair(revoked, Relation::Own);
+    wan.known_instance_observe(&install_of(revoked), "there", now).unwrap();
+    wan.known_instance_record_revocation_check(&install_of(revoked), true, now).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &install_of(pinned), "there", now).unwrap();
+
+    let cases = [
+        (w.file.clone(), Some("not signed")),
+        (signed_by(&w, me.private_key), None),
+        (signed_by(&w, own), None),
+        (signed_by(&w, on_the_account), None),
+        (signed_by(&w, another_persons), Some("another person's computer")),
+        (signed_by(&w, revoked), Some("is revoked")),
+        (signed_by(&w, pinned), Some("pair the two as your own computers")),
+        (signed_by(&w, unknown), Some("pair the two as your own computers")),
+    ];
+    for (n, (file, left_out)) in cases.into_iter().enumerate() {
+        w.file = file;
+        let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some(&format!("Arrived {n}")), false).await;
+        assert_eq!(status, StatusCode::OK, "{n}: {body}");
+        let id = body["agent_id"].as_str().unwrap();
+        let said: Vec<&str> = body["warnings"].as_array().unwrap().iter().filter_map(|w| w.as_str()).filter(|w| w.contains("running summary")).collect();
+        let placed = zone_file(&w.state, &format!("agent:{id}:current"), SUMMARY_FILE);
+        let record = |file: &str| place::memory_in_record(w.state.global_transcript_store.as_deref().unwrap(), id, file).unwrap();
+        assert!(record("imported-conversation.md").contains("fix the build"), "{n}: the readable conversation always comes");
+        assert_eq!(record("arrival-note.md").contains("running summary"), left_out.is_none(), "{n}");
+        match left_out {
+            Some(why) => {
+                assert_eq!(placed, "", "{n}: nothing is placed");
+                assert!(said.len() == 1 && said[0].contains("was left out") && said[0].contains(why), "{n}: {said:?}");
+            }
+            None => {
+                assert!(said.is_empty(), "{n}: {said:?}");
+                let summary: serde_json::Value = serde_json::from_str(placed.trim()).expect("its newest running summary");
+                assert_eq!((summary["version"].as_u64(), summary["based_on"].as_i64()), (Some(2), Some(0)), "{summary}");
+                assert!(summary["text"].as_str().unwrap().contains("ship the release"), "{summary}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_badly_signed_archive_brings_neither_an_agent_nor_its_summary() {
+    let mut w = world().await;
+    w.file = signed(&w, &|_| sign_with([21; 32], b"something else"));
+    let before = definitions(&w.state);
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("signature does not verify"), "{body}");
+    assert_eq!(definitions(&w.state), before);
+}
+
+/// The person said yes to the offer of a move: that is about the agent, not about whose computer it comes from.
+#[tokio::test]
+async fn an_accepted_move_alone_does_not_bring_the_running_summary() {
+    use crate::server::app_api::agent_spawn::import::{moved, runtime::Where, summary::Signer};
+    let w = world().await;
+    let path = w.dir.path().join(signed_by(&w, [21; 32]));
+    let read = crate::backend::agent_archive::ArchiveReader::open(std::fs::File::open(&path).unwrap(), Default::default()).unwrap();
+    let hash = crate::backend::memory::record::sha256_hex(&read.manifest().signed_bytes());
+    let source_public = sign_with([21; 32], b"").unwrap().0;
+    for (signer, placed_here) in [(Signer::NotOwn("a reason".into()), false), (Signer::Own, true)] {
+        let mut here = test_state();
+        here.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+        let expect = moved::Expect { manifest_hash: &hash, source_public, uid: &w.exporter.id, name: "Traveller", route: None, route_shown: "", signer };
+        let Ok(verified) = moved::verify(&here, &path, &expect, &Where::native()) else { panic!("the archive that was offered was refused") };
+        let placed = moved::place(&here, &path, verified).unwrap();
+        let zone = format!("agent:{}:current", w.exporter.id);
+        assert!(zone_text(&here, &zone).contains("fix the build"));
+        assert_eq!(zone_file(&here, &zone, SUMMARY_FILE).contains("ship the release"), placed_here);
+        assert_eq!(placed.warnings.iter().any(|w| w == "its running summary was left out: a reason"), !placed_here, "{:?}", placed.warnings);
+    }
 }
 
 /// The files of an earlier move are in the agent's memory, so the archive carries them.
 #[tokio::test]
 async fn a_second_move_gives_the_agent_the_newest_conversation_and_note() {
     let mut w = world().await;
-    let mut remember = |name: &str, text: &str| w.state.id_store.agent_native_memory_upsert(&w.exporter.id, name, text, None, "", text.len() as i64, 1).unwrap();
+    let remember = |name: &str, text: &str| w.state.id_store.agent_native_memory_upsert(&w.exporter.id, name, text, None, "", text.len() as i64, 1).unwrap();
     remember("arrival-note.md", "# Arrived from the first computer\n");
     remember("imported-conversation.md", "# Conversation of Traveller (current)\nonly the first days");
     let (status, body) = export(&w.state, &w.exporter, json!({ "to": "second.abf" })).await;

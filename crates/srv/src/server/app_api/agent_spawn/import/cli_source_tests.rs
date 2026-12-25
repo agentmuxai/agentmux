@@ -100,7 +100,7 @@ async fn a_moved_agent_keeps_the_computers_own_copy_only_where_omarchy_is_and_ot
     let omarchy_here = crate::backend::omarchy::Roots::here().is_omarchy();
     let dest = test_state();
     let public = ed25519_dalek::SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
-    let expect = Expect { manifest_hash: &manifest_hash, source_public: public, uid: "agent-moving", name: "Mover", route: None, route_shown: "" };
+    let expect = Expect { manifest_hash: &manifest_hash, source_public: public, uid: "agent-moving", name: "Mover", route: None, route_shown: "", signer: summary::Signer::Own };
     let verified = moved::verify(&dest, &path, &expect, &Where::native()).map_err(|_| "the archive that was offered was refused").unwrap();
     let placed = moved::place(&dest, &path, verified).unwrap();
     assert_eq!(placed.uid, "agent-moving", "a move keeps the id");
