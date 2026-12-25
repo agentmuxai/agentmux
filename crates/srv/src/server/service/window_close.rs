@@ -195,7 +195,10 @@ async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: Strin
         super::session_closed::forget(store, &ws_id);
         close_workspace(state, ws_id).await;
     } else {
-        super::session_closed::keep_workspace(state, ws_id, closing.placement, will_empty_windowids, None).await;
+        // Unlisted: the close that ends the session, so its window is not also a closed one and its agents stop; and
+        // the close that leaves no window listed at all, which a floating pane's can be.
+        let unlisted = ends_session || will_empty_windowids;
+        super::session_closed::keep_workspace(state, ws_id, closing.placement, unlisted, None).await;
     }
 }
 

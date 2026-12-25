@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::session_closed::closed_entries;
 use super::session_windows::settle_floating_windows;
 use super::window::handle_window_service;
 use super::window_create::handle_create_window;
@@ -145,6 +146,38 @@ async fn closing_the_main_window_while_a_pane_floats_keeps_the_main_windows_pane
         assert!(client(&state).windowids.is_empty(), "the next start restores the session ({floating_close_arrives})");
         assert_eq!(record_tab_name(&state).as_deref(), Some("real"), "which is the main window ({floating_close_arrives})");
     }
+}
+
+/// The close that saves the session treats the window as the session's: it is not listed as a closed window too.
+#[tokio::test]
+async fn the_last_main_window_is_not_also_a_closed_window_while_a_pane_floats() {
+    let state = test_state();
+    let bootstrap = client(&state).windowids[0].clone();
+    close(&state, &bootstrap).await;
+    let first = window(&state, "first").await;
+    let second = window(&state, "second").await;
+    floating(&state, "floating").await;
+    let listed = |ws: &str| closed_entries(&state.mstore).iter().any(|e| e["workspaceid"] == json!(ws));
+
+    // With another main window still open, this one is worth keeping and is listed as closed.
+    close(&state, &first.oid).await;
+    assert!(listed(&first.workspaceid), "precondition: these contents are worth keeping");
+
+    close(&state, &second.oid).await;
+    assert_eq!(record_tab_name(&state).as_deref(), Some("second"), "the last main window is the session");
+    assert!(!listed(&second.workspaceid), "and not a closed window as well");
+}
+
+/// A floating pane left as the very last window: its close lists nothing, though it saves no session either.
+#[tokio::test]
+async fn a_floating_pane_closed_last_is_not_listed_as_a_closed_window() {
+    let state = test_state();
+    let bootstrap = client(&state).windowids[0].clone();
+    close(&state, &bootstrap).await;
+    let pane = floating(&state, "floating").await;
+
+    close(&state, &pane.oid).await;
+    assert!(!closed_entries(&state.mstore).iter().any(|e| e["workspaceid"] == json!(pane.workspaceid)));
 }
 
 #[tokio::test]
