@@ -66,7 +66,7 @@ const PAGE_UP_MS = 5000;
  * that gives a page none (a pane of AgentMux's own Browser) still opens the
  * tab, and an empty window there would stay blank for good. The waiting page
  * cuts itself off from this page (no opener, no referrer) and accepts only
- * http(s). Null when the browser can't do it; `navigate` refuses when the
+ * http(s). Null when the browser can't do it; `navigate` fails when the
  * browser blocked the window (no handle, and no word from the page in
  * `PAGE_UP_MS`), so the login then points at its link instead.
  */
@@ -78,6 +78,7 @@ function reserveExternalWindow(): ExternalWindow | null {
     const openedAt = Date.now();
     let ready = false;
     let waiting: string | null = null;
+    let shown: (() => void) | null = null;
     const finish = () => setTimeout(() => channel.close(), 1000);
     const go = (href: string) => {
         channel.postMessage({ type: "go", url: href });
@@ -87,18 +88,29 @@ function reserveExternalWindow(): ExternalWindow | null {
         if (e.data?.type !== "ready") return;
         ready = true;
         if (waiting) go(waiting);
+        shown?.();
     };
     return {
         navigate(url) {
             const href = webUrl(url);
             if (ready) return go(href);
-            // The page has not said it is up: it may still be loading. With no handle and no word from it in all
-            // this time, the browser blocked the window.
-            if (!w && Date.now() - openedAt >= PAGE_UP_MS) {
-                channel.close();
-                throw new Error("the sign-in window did not open");
-            }
+            // The page has not said it is up: it may still be loading.
             waiting = href;
+            if (w) return;
+            // With no handle, only the page's word says it opened. None in all this time: the browser blocked it.
+            return new Promise<void>((resolve, reject) => {
+                const give = setTimeout(
+                    () => {
+                        channel.close();
+                        reject(new Error("the sign-in window did not open"));
+                    },
+                    Math.max(0, openedAt + PAGE_UP_MS - Date.now()),
+                );
+                shown = () => {
+                    clearTimeout(give);
+                    resolve();
+                };
+            });
         },
         close() {
             channel.postMessage({ type: "close" });
