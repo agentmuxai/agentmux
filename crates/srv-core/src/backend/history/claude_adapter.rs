@@ -66,7 +66,7 @@ impl ClaudeHistoryAdapter {
         // srv that answers with this version's data directory, which has no
         // `channels/` or `dev/` to scan.
         let agentmux_home = crate::srv_info::agentmux_root();
-        Self::with_roots(dirs::home_dir(), shared_dir, agentmux_home)
+        Self::with_roots(agentmux_common::home::dir(), shared_dir, agentmux_home)
     }
 
     pub fn with_roots(

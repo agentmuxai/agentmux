@@ -248,6 +248,15 @@ fn a_prompt_is_recognised_per_shell() {
     assert!(at_prompt("user@host:~/x$ ", ShellFamily::Posix));
     assert!(at_prompt("# ", ShellFamily::Posix));
     assert!(at_prompt("~/x ❯", ShellFamily::Posix));
+    assert!(at_prompt("out\n➜  agentmux", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main)", ShellFamily::Posix));
+    assert!(at_prompt("➜  ~ ", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main) ✗", ShellFamily::Posix));
+    // A command typed at that prompt and still running is not a prompt.
+    assert!(!at_prompt("➜  agentmux sleep 10", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux ./build.sh", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux git:(main) make", ShellFamily::Posix));
+    assert!(!at_prompt("➜ ", ShellFamily::Posix));
     assert!(!at_prompt("Compiling crate", ShellFamily::Posix));
     assert!(!at_prompt("", ShellFamily::Posix));
 }
@@ -439,6 +448,7 @@ async fn a_background_run_starts_a_job_and_says_how_to_wait_for_it() {
     )
     .unwrap();
     assert_eq!((said["terminal"].as_str(), said["kind"].as_str()), (Some("sh-bg-1"), Some("background")));
+    assert_eq!(said["shell"].as_str(), Some("the remote host's login shell"), "{said}");
     assert!(said["note"].as_str().unwrap().starts_with("Runs as a background job; its output streams into a shell row in this conversation. wait with until \"exit\""), "{said}");
     let seen = srv.seen.lock().unwrap().clone();
     assert_eq!(seen.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/shell/create"]);

@@ -189,8 +189,17 @@ describe("resolveLanIndicator", () => {
             expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "ok" }).state).toBe("idle");
         });
 
-        it("ignores ok, unknown, off and no verdict", () => {
-            for (const f of ["ok", "unknown", "off", null, undefined] as const) {
+        it("shows unknown as a problem: no listener is bound behind it, so it is not searching", () => {
+            const alone = resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "unknown" });
+            expect(alone.state).toBe("unknown");
+            expect(alone.searching).toBe(false);
+            expect(alone.label).toContain("not accepting LAN connections");
+            expect(resolveLanIndicator({ enabled: true, peerCount: 2, firewall: "unknown" }).label).toContain("2 peers heard, but");
+            expect(firewallMessage("unknown", "settings")).toContain("not accepting LAN connections");
+        });
+
+        it("ignores ok, off and no verdict", () => {
+            for (const f of ["ok", "off", null, undefined] as const) {
                 expect(resolveLanIndicator({ enabled: true, peerCount: 2, firewall: f }).state).toBe("peers");
                 expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: f }).state).toBe("idle");
             }
@@ -222,7 +231,7 @@ describe("resolveLanIndicator", () => {
                 expect(withPeers).toContain(fact[f]);
                 expect(withPeers).not.toMatch(/heard, but (Not on the LAN|LAN):/);
             }
-            for (const f of ["ok", "unknown", "off", null, undefined, "nonsense"]) {
+            for (const f of ["ok", "off", null, undefined, "nonsense"]) {
                 expect(firewallMessage(f)).toBeNull();
             }
         });

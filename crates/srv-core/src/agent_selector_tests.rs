@@ -7,6 +7,7 @@ use serde_json::json;
 fn agent() -> Facts {
     Facts {
         id: "a1".into(),
+        definition_id: "def-a1".into(),
         provider: "muse".into(),
         container: true,
         seat: "worker docs".into(),
@@ -94,4 +95,13 @@ fn decide_agrees_with_specificity_for_who_is_selected() {
     ] {
         assert_eq!(matches!(s.decide(&a), Decision::Included { .. }), s.specificity_for(&a).is_some());
     }
+}
+
+#[test]
+fn ids_name_an_agent_by_its_id_or_its_definition_id() {
+    let a = agent();
+    for id in ["a1", "def-a1"] {
+        assert!(clause(json!({ "ids": [id] })).matches(&a), "{id}");
+    }
+    assert!(!clause(json!({ "ids": ["a2"] })).matches(&a));
 }

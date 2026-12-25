@@ -3,10 +3,11 @@
 
 import { onCleanup, onMount } from "solid-js";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
-import { isNewerLedger, parseTurnLedger, type TurnLedger } from "@/app/store/agent-pane-state/turn-ledger";
+import { costRise, isNewerLedger, parseTurnLedger, type TurnLedger } from "@/app/store/agent-pane-state/turn-ledger";
 import * as MOS from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { recordTurn } from "@/app/store/token-usage";
 
 /**
  * The latest ledger seen per block, outliving the pane. A remount on the same
@@ -22,6 +23,14 @@ export function cachedTurnLedger(blockId: string): TurnLedger | undefined {
     return latestLedger.get(blockId);
 }
 
+/** The status bar's breakdown gets the cost from here too: a pass's own stats carry none for Claude. */
+function recordSpend(blockId: string, costUsd: number): void {
+    if (costUsd <= 0) return;
+    const meta = MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta;
+    const agentName = meta?.agentName ?? blockId.slice(0, 7);
+    recordTurn(meta?.agentProvider ?? "claude", null, { blockId, agentName, costUsd, numTurns: 0 });
+}
+
 /**
  * Feed srv's turn ledger (`agentturn`) into the pane reducer as `TurnObserved`
  * (the cached one at once on mount, then every change).
@@ -34,7 +43,11 @@ export function useTurnLedger(blockId: string, paneModel: Pick<AgentPaneModel, "
         const unsub = onMuxEvent(WpsEvent.AgentTurn, (data) => {
                 const ledger = parseTurnLedger(data);
                 if (!ledger) return;
-                if (isNewerLedger(ledger, latestLedger.get(blockId))) latestLedger.set(blockId, ledger);
+                const previous = latestLedger.get(blockId);
+                if (isNewerLedger(ledger, previous)) {
+                    latestLedger.set(blockId, ledger);
+                    recordSpend(blockId, costRise(previous, ledger));
+                }
                 paneModel.dispatchPane({ type: "TurnObserved", ledger }, "system");
             }, MOS.makeORef("block", blockId));
         onCleanup(() => unsub?.());

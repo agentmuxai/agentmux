@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+use agentmux_common::server_kind::VaultRequests;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -365,7 +366,9 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
         // an entry moved between them. Only the host: a move can open a value to more agents.
         "vault_create" => Ok((json!({ "vault": vault::vaults::create(store, &s("name"), vault_agents(body)?)? }), true)),
         "vault_update" => {
-            vault::vaults::update(store, &s("id"), &s("name"), vault_agents(body)?)?;
+            // Left out, who may use the Vault stays as stored; `vault_agents` would read that as all.
+            let agents = body.get("agents").filter(|a| !a.is_null()).map(|_| vault_agents(body)).transpose()?;
+            vault::vaults::update(store, &s("id"), &s("name"), agents)?;
             Ok((json!({}), true))
         }
         "vault_delete" => {
@@ -972,6 +975,15 @@ pub(super) fn asking_agent(
     }
 }
 
+const NOBODY_CAN_GIVE_IT: &str =
+    "this kind of entry can't be given in a web workspace yet: ask the person to use the AgentMux desktop app";
+
+/// Whether a request could ever be answered here (`vault.requests`). Where only the page's one key can be given, an
+/// agent asking for anything else is told so at once instead of waiting for nobody.
+pub(super) fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
+    requests == VaultRequests::Any || super::vault_person_key::is_the_key(kind, label)
+}
+
 /// `POST /api/v1/vault/request`: ask the person for a new entry; answer when
 /// they save or dismiss it, or when the wait runs out (the request stays
 /// open in the Vault, and the agent finds the entry with `list` later).
@@ -1025,6 +1037,9 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
     };
     if !found.is_empty() {
         return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
+    }
+    if !someone_can_give(agentmux_common::server_kind::caps().vault_requests, &body.kind, &label) {
+        return error(StatusCode::CONFLICT, NOBODY_CAN_GIVE_IT);
     }
     let req = requests::VaultRequest {
         vault: vault_id,

@@ -73,6 +73,14 @@ pub fn key_file(data_root: &Path, channel: &str, version: &str) -> PathBuf {
     data_root.join("channels").join(channel).join("versions").join(version).join("data").join("srv-auth-key")
 }
 
+/// The file, beside the key, where the service says that a first start is still preparing its data.
+pub const PROGRESS_FILE: &str = "start-progress";
+
+/// [`PROGRESS_FILE`] of the version whose key this is.
+pub fn progress_file(key_file: &Path) -> PathBuf {
+    key_file.with_file_name(PROGRESS_FILE)
+}
+
 /// The file the server writes its web port to, beside its key.
 pub fn port_file(key_file: &Path) -> PathBuf {
     let mut name = key_file.file_name().unwrap_or_default().to_os_string();
@@ -345,6 +353,26 @@ pub fn port_of_command(command: &str) -> Option<u16> {
     None
 }
 
+/// The port an install is for: the one given, else the one the service that is there was given.
+pub fn kept_port(asked: Option<u16>, installed_command: Option<&str>) -> Option<u16> {
+    asked.or_else(|| installed_command.and_then(port_of_command))
+}
+
+/// Why a server is not started on `port`. `choose` is the command that picks another one for whoever reads this.
+pub fn port_taken(port: u16, choose: &str) -> String {
+    format!("port {} or {} is in use by another program: choose another with `{choose}`", port, port.saturating_add(1))
+}
+
+/// What a failed install ends with: whether the service is still there. `made`: this install made it, so it is removed again.
+pub fn install_failed(why: &str, made: bool, data_root: &Path) -> String {
+    let log = data_root.display();
+    if made {
+        format!("{why}. The service this install made is removed again; its log is in {log}")
+    } else {
+        format!("{why}. The service stays installed: `agentmux service status` says how it is, and its log is in {log}")
+    }
+}
+
 /// What `service update` does for a service that runs `installed`, from a program of version `this`: `Ok(None)` to go on,
 /// `Ok(Some(words))` when there is nothing to do (the same version), `Err(words)` when it would put an older version in.
 pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<String>, String> {
@@ -416,6 +444,25 @@ mod tests {
         assert_eq!(port_of_command("\"C:\\p\\agentmux.exe\" --port 9999 --channel x service run"), None, "only what follows service run is the service's");
         assert_eq!(port_of_command("agentmux service run --port nope"), None);
         assert_eq!(port_of_command("agentmux service run --port"), None);
+    }
+
+    /// `service install` run again with no `--port` keeps the port the service was given (#51462).
+    #[test]
+    fn an_install_over_a_service_keeps_its_port_unless_one_is_given() {
+        let line = "\"C:\\p\\agentmux.exe\" --channel headless --home C:\\d service run --port 7500";
+        assert_eq!(kept_port(None, Some(line)), Some(7500));
+        assert_eq!(kept_port(Some(7600), Some(line)), Some(7600), "a port given wins");
+        assert_eq!(kept_port(None, Some("\"C:\\p\\agentmux.exe\" service run")), None);
+        assert_eq!(kept_port(None, None), None, "no service yet");
+    }
+
+    #[test]
+    fn a_failed_install_says_the_service_stays_only_when_it_does() {
+        let dir = Path::new("C:\\d");
+        let made = install_failed("cannot start it", true, dir);
+        assert!(made.starts_with("cannot start it.") && made.contains("removed again") && !made.contains("stays installed"), "{made}");
+        let was_there = install_failed("cannot start it", false, dir);
+        assert!(was_there.contains("stays installed") && was_there.contains("agentmux service status"), "{was_there}");
     }
 
     #[test]

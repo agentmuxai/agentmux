@@ -59,6 +59,7 @@ import {
 import { DreamPassControls, DreamTopControls } from "./dreams-controls";
 import { DreamMetricsManager } from "./dream-metrics-manager";
 import { DreamsGroup } from "./dreams-group";
+import { DreamGroupsPanel } from "./dream-groups-panel";
 import { HistoryLayerManager } from "./history-layer-manager";
 import "./dreams-manager.scss";
 
@@ -477,7 +478,7 @@ function DreamsList(props: {
     );
 }
 
-const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "history" || value === "metrics";
+const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "groups" || value === "history" || value === "metrics";
 
 const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
     if (d.memory_kind === "global") return t("memory.dreams.memory.global");
@@ -517,6 +518,58 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
     return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
 }
 
+/** A dream still open that the first page does not hold (loaded by "Load more", or pushed out of it) is read by itself,
+ * so that its row ends too and the reading stops. */
+function readLeftOut(dreams: DreamView[], page: DreamView[], setDreams: Setter<DreamView[]>): void {
+    const inPage = new Set(page.map((d) => d.id));
+    for (const d of dreams) {
+        if (inPage.has(d.id) || !hasOpenDream([d])) continue;
+        RpcApi.DreamGetCommand(TabRpcClient, { id: d.id }).then(
+            (got) => setDreams((list) => mergeFresh(list, [got.dream])),
+            () => {}
+        );
+    }
+}
+
+/** The groups under Passes: the dream groups, the history dream and the metrics. */
+function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups>; pane?: SectionPaneModel<MemorySection> }): JSX.Element {
+    const groups = props.groups;
+    return (
+        <>
+            <DreamsGroup
+                id="groups"
+                label={t("memory.dreams.group.groups")}
+                description={t("memory.dreams.groups.explainer")}
+                open={groups.isOpen("groups")}
+                mounted={groups.isMounted("groups")}
+                onToggle={() => groups.toggle("groups")}
+            >
+                {() => <DreamGroupsPanel />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="history"
+                label={t("memory.dreams.group.history")}
+                description={t("memory.history.explainer")}
+                open={groups.isOpen("history")}
+                mounted={groups.isMounted("history")}
+                onToggle={() => groups.toggle("history")}
+            >
+                {() => <HistoryLayerManager embedded paneBlockId={props.pane?.blockId} />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="metrics"
+                label={t("memory.dreams.group.metrics")}
+                description={t("memory.metrics.explainer")}
+                open={groups.isOpen("metrics")}
+                mounted={groups.isMounted("metrics")}
+                onToggle={() => groups.toggle("metrics")}
+            >
+                {() => <DreamMetricsManager embedded />}
+            </DreamsGroup>
+        </>
+    );
+}
+
 /** While the pane stays open: reads the list again for the dreams that are waiting, and asks whether a second model can
  * still check a pass. */
 function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, setSecondModel: Setter<boolean | null>): void {
@@ -528,6 +581,7 @@ function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, se
             (r) => {
                 setSecondModel(r.second_model);
                 setDreams((list) => mergeFresh(list, r.dreams));
+                readLeftOut(dreams(), r.dreams, setDreams);
             },
             () => {}
         );
@@ -611,26 +665,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                         </>
                     )}
                 </DreamsGroup>
-                <DreamsGroup
-                    id="history"
-                    label={t("memory.dreams.group.history")}
-                    description={t("memory.history.explainer")}
-                    open={groups.isOpen("history")}
-                    mounted={groups.isMounted("history")}
-                    onToggle={() => groups.toggle("history")}
-                >
-                    {() => <HistoryLayerManager embedded />}
-                </DreamsGroup>
-                <DreamsGroup
-                    id="metrics"
-                    label={t("memory.dreams.group.metrics")}
-                    description={t("memory.metrics.explainer")}
-                    open={groups.isOpen("metrics")}
-                    mounted={groups.isMounted("metrics")}
-                    onToggle={() => groups.toggle("metrics")}
-                >
-                    {() => <DreamMetricsManager embedded />}
-                </DreamsGroup>
+                <DreamsOtherGroups groups={groups} pane={props.pane} />
             </PaneScroll>
         </PaneBody>
     );
