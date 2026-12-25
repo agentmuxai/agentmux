@@ -83,6 +83,17 @@ describe("summarize", () => {
         expect(s.parts.find((p) => p.id === "vault")!.rows.every((r) => r.click.to === "vault")).toBe(true);
     });
 
+    it("names a Vault row by the asking agent's row, not by the id the request carries", () => {
+        const agents = [agentRow("b", "waiting_on_user", { name: "Builder Bee", color: "#aa0000" })];
+        const s = summarize(input({ agents, uses: [use("u1", { agent: "builder", pane: "blk-b" })], requests: [request("r1", { agent: "stray", pane: "" })] }));
+        const rows = s.parts.find((p) => p.id === "vault")!.rows;
+        expect(rows.map((r) => [r.name, r.color])).toEqual([
+            ["Builder Bee", "#aa0000"],
+            // No pane of its own to find it by: the id is what is known.
+            ["stray", undefined],
+        ]);
+    });
+
     it("sends a Vault row to the pane's card when this window knows the pane", () => {
         const s = summarize(input({ items: [item("p", { kinds: ["vault"] })], uses: [use("u1", { block_id: "p" })] }));
         expect(s.parts.find((p) => p.id === "vault")!.rows[0].click).toMatchObject({ to: "pane" });

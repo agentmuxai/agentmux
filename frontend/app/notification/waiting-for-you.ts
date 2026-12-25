@@ -20,9 +20,9 @@
  * tone only while this window isn't in front, and send no OS notification.
  */
 
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import { fireEvent as firePaneEvent } from "@/app/store/agent-pane-state-store";
-import { MOS } from "@/app/store/global";
+import { MOS, workspace } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
@@ -31,6 +31,7 @@ import { windowId } from "@/app/store/window-identity";
 
 import type { UserAttentionEvent } from "@/types/rpc/UserAttentionEvent";
 import { BROWSER_WHAT, browserWaitsShown } from "./browser-waits";
+import { paneIsHere } from "./pane-is-here";
 import { APP_KEY_PREFIX } from "./waiting-keys";
 
 
@@ -54,6 +55,9 @@ const [version, setVersion] = createSignal(0);
 const bump = () => setVersion((v) => v + 1);
 /** `blockId\0source` → disposes the watch that ends that wait on its own. */
 const watches = new Map<string, () => void>();
+/** How long a pane must be gone from this window's tabs before a watched wait is dropped: a move between two tabs
+ *  here can take it out of one before it is in the other. */
+export const LEFT_WINDOW_MS = 2_000;
 
 /** A wait srv announced for a pane that another window shows: this window plays no tone for it, but its status bar lists it. */
 export interface WaitingElsewhere {
@@ -131,9 +135,23 @@ function watch(blockId: string, source: string, stillWaiting: () => boolean): vo
             const gone = !MOS.getMuxObjectAtom<Block>(`block:${blockId}`)();
             if (gone || !stillWaiting()) queueMicrotask(() => endWaitingForYou(blockId, source, gone ? "closed" : "submitted"));
         });
+        dropWhenPaneLeaves(blockId, source);
         return d;
     });
     watches.set(key, dispose);
+}
+
+/** A pane moved to another window is answered there, and `stillWaiting` here reads a mount this window no longer
+ *  has, so it would wait for ever: drop it. srv's row still lists it, as another window's. A window that changed
+ *  workspace has not lost the pane, so that drops nothing. */
+function dropWhenPaneLeaves(blockId: string, source: string): void {
+    const home = workspace()?.oid;
+    const left = createMemo(() => workspace()?.oid === home && paneIsHere(blockId) === false);
+    createEffect(() => {
+        if (!left()) return;
+        const timer = setTimeout(() => endWaitingForYou(blockId, source, "moved"), LEFT_WINDOW_MS);
+        onCleanup(() => clearTimeout(timer));
+    });
 }
 
 /** A pane's last wait that has just ended: what it was and how long it lasted (the status bar's list of asks that already ended). */
@@ -156,8 +174,9 @@ export function onWaitingEnded(listener: (ended: EndedWait) => void): () => void
 }
 
 /** `source` no longer waits in pane `blockId`: `submitted` when the user
- *  answered, `closed` when it went away unanswered. */
-export function endWaitingForYou(blockId: string, source: string, reason: "submitted" | "closed" = "submitted"): void {
+ *  answered, `closed` when it went away unanswered, `moved` when the pane
+ *  left for another window, where it still waits. */
+export function endWaitingForYou(blockId: string, source: string, reason: "submitted" | "closed" | "moved" = "submitted"): void {
     const key = `${blockId}\0${source}`;
     watches.get(key)?.();
     watches.delete(key);
@@ -174,7 +193,9 @@ export function endWaitingForYou(blockId: string, source: string, reason: "submi
     waiting.delete(blockId);
     since.delete(blockId);
     bump();
-    firePaneEvent(blockId, { type: "waiting-ended", reason });
+    firePaneEvent(blockId, { type: "waiting-ended", reason: reason === "moved" ? "closed" : reason });
+    // The ask of a moved pane has not ended: it is not one of the asks that did.
+    if (reason === "moved") return;
     const ended: EndedWait = { blockId, what: entry?.what ?? "", kind: entry?.kind || OWN_WAIT, since: began, reason };
     for (const listener of endListeners) listener(ended);
 }

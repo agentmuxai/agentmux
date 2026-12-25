@@ -13,11 +13,12 @@ import { paneRoleColor } from "@/app/block/pane-color-scheme";
 import { describePaneTab } from "@/app/element/pane-tab-model";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
-import { MOS, workspace } from "@/app/store/global";
+import { MOS } from "@/app/store/global";
 import { parseInkToken } from "@/app/tab/tab-ink";
 import { nearestTone } from "@/app/theme/paint";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { BROWSER_WHAT, browserWaitsShown } from "./browser-waits";
+import { paneIsHere } from "./pane-is-here";
 import { waitingPanes, type WaitingPane } from "./waiting-for-you";
 
 export interface AttentionItem {
@@ -83,18 +84,22 @@ export function mergeAttention(
 ): AttentionItem[] {
     const byBlock = new Map<string, AgentRuntime>();
     for (const r of rows) if (r.block_id) byBlock.set(r.block_id, r);
+    // The agent that waits in a pane which is not its own (a Browser pane it asked a click in): the row is that agent's.
+    const askers = new Map<string, AgentRuntime>();
+    for (const r of rows) if (r.waiting_in) askers.set(r.waiting_in, r);
     const items: AttentionItem[] = panes.map((p) => {
         const row = byBlock.get(p.blockId);
-        const own = row ? undefined : paneName(p.blockId);
+        const asker = row ? undefined : askers.get(p.blockId);
+        const own = row || asker ? undefined : paneName(p.blockId);
         return {
             blockId: p.blockId,
-            name: row?.name || own || UNKNOWN_NAME,
+            name: row?.name || asker?.name || own || UNKNOWN_NAME,
             agentId: row?.agent_id,
-            color: row?.color,
+            color: row?.color ?? asker?.color,
             what: p.what,
             since: p.since,
             kinds: p.kinds ?? [],
-            local: true,
+            local: here(p.blockId) !== false,
             ...(own ? { pane: true as const } : {}),
         };
     });
@@ -120,19 +125,6 @@ export function mergeAttention(
         });
     }
     return items.sort((a, b) => a.since - b.since);
-}
-
-/** Whether `blockId` is in a tab of this window's workspace: undefined while a tab is not loaded to say. */
-function paneIsHere(blockId: string): boolean | undefined {
-    const ws = workspace();
-    if (!ws) return undefined;
-    let unknown = false;
-    for (const tabId of [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])]) {
-        const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId));
-        if (!tab) unknown = true;
-        else if (tab.blockids?.includes(blockId)) return true;
-    }
-    return unknown ? undefined : false;
 }
 
 /** What a pane that is not an agent's is called: its tab's label ("Connectors · Remotes"). None for an agent's pane. */
