@@ -99,9 +99,11 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 </Show>
             </div>
             <div class="agent-notice-actions">
-                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
-                    {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
-                </Button>
+                <div class="agent-notice-stop">
+                    <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
+                        {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
+                    </Button>
+                </div>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
                         {n.always_label}
