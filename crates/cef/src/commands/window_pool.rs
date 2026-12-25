@@ -852,7 +852,7 @@ pub fn demote_srv_cleanup(state: &Arc<AppState>, label: &str) {
                     "demote_srv_cleanup({}): backend_close_window window_id={}",
                     lbl, window_id
                 ));
-                crate::client::backend_close_window(&web_endpoint, &auth_key, &window_id);
+                crate::client::backend_close_window(&web_endpoint, &window_id, state_for_thread.stays_running_after_close());
                 crate::launcher_ipc::report_backend_window_id_unregistered(lbl);
             }
             None => {
@@ -873,7 +873,7 @@ pub fn demote_srv_cleanup(state: &Arc<AppState>, label: &str) {
                             "demote_srv_cleanup({}): resolved via host:label crumb — backend_close_window window_id={}",
                             lbl, window_id
                         ));
-                        crate::client::backend_close_window(&web_endpoint, &auth_key, window_id);
+                        crate::client::backend_close_window(&web_endpoint, window_id, state_for_thread.stays_running_after_close());
                     }
                     // No srv row carries the label: the window never had one (a pool window closed
                     // before it was ever promoted, as every quit closes them) or it is closed already.
