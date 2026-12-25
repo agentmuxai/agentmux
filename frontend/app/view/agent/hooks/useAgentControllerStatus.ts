@@ -123,6 +123,10 @@ export interface UseAgentControllerStatus {
     agentReady: Accessor<boolean>;
     isLoading: Accessor<boolean>;
     loginWaiting: Accessor<boolean>;
+    /** The pane's own sign-in is under way and nothing has signed the agent in yet. */
+    signInPending: Accessor<boolean>;
+    /** End that sign-in: the agent turned out to be signed in from outside it. */
+    endSignInDoneElsewhere: () => void;
     /** What the flow is doing right now, for a specific footer label instead
      *  of a generic "Working…" — see launch-phase.ts. */
     launchPhase: Accessor<LaunchPhase | null>;
@@ -514,7 +518,8 @@ async function loginCliPath(
         c.dispatch({ type: "LoginFailed", id, failure: { kind: "error", message: resolved.error } });
         return null;
     }
-    return resolved.cliPath;
+    // Finding (or installing) the CLI takes seconds: a sign-in cancelled meanwhile goes no further.
+    return isCancelled(c) ? null : resolved.cliPath;
 }
 
 /** Run the provider's login and confirm it signed in. `choice`: the sign-in picked from a harness's menu, run in place of the catalog's. */
@@ -666,6 +671,14 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     const prov = c.opts.provider();
     if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
+}
+
+/** The agent turned out to be signed in while this pane's own sign-in was still pending: end that sign-in. */
+function endSignInDoneElsewhere(c: ControllerCtx) {
+    if (!c.store.signInPending()) return;
+    c.opts.log("auth", "Signed in elsewhere; ending the sign-in this pane started");
+    cancelLogin(c);
+    c.dispatch({ type: "SignedInElsewhere" });
 }
 
 /** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. Keyed by the pane, not by the
@@ -845,6 +858,8 @@ export function useAgentControllerStatus(
         agentReady: store.agentReady,
         isLoading,
         loginWaiting: store.loginWaiting,
+        signInPending: store.signInPending,
+        endSignInDoneElsewhere: () => endSignInDoneElsewhere(c),
         launchPhase: store.phase,
         authStatus: store.authStatus,
         startLaunchFlow: () => startLaunchFlow(c),

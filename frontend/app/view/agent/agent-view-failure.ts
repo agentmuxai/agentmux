@@ -19,6 +19,7 @@ import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
 import { refusedSendOf } from "./failure/refused-send";
 import { useKeptSendReturn } from "./failure/useKeptSendReturn";
+import { useSignInDoneElsewhere } from "./failure/useSignInDoneElsewhere";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
@@ -86,6 +87,18 @@ export function useFailureHandling(p: {
         refreshLinkedAccountId: account.refreshLinkedAccountId,
     });
     late.declareAuthHealthy = declareAuthHealthy;
+
+    // Signed in from outside while this pane's own sign-in was pending (failure/useSignInDoneElsewhere.ts).
+    useSignInDoneElsewhere({
+        blockId: model.blockId,
+        paneModel,
+        signedOut: () => loginStatus() === "unauthenticated",
+        signInPending: status.signInPending,
+        onSignedIn: () => {
+            status.endSignInDoneElsewhere();
+            declareAuthHealthy(true);
+        },
+    });
 
     // The failure row and its actions: per-class buttons and a bounded auto-retry ladder for transient
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).
