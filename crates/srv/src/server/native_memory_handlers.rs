@@ -243,7 +243,7 @@ pub(crate) fn native_memory_list(state: &AppState, cmd: CommandNativeMemoryListD
     let resolved = resolve_memory_dir_by_id(mstore, &agent).ok_or_else(|| {
         format!("agent:memory:list: agent {} has no resolvable memory directory", cmd.agent_id)
     })?;
-    let unverified = resolved.provenance == MemoryDirProvenance::Unverified;
+    let unverified = !resolved.provenance.is_verified();
     let memory_dir = resolved.path;
 
     // Existing mirror metadata (no content) for this agent, keyed by

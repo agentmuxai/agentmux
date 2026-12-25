@@ -28,6 +28,15 @@ async fn facts_say_what_is_true_of_the_agent() {
     assert_eq!(facts.host, state.hostname);
 }
 
+#[test]
+fn the_agents_list_is_read_only_when_a_group_asks_about_models() {
+    let groups = |selector: Value| parse_groups(Some(&json!([{ "id": "g", "selector": selector }]))).unwrap();
+    assert!(!asks_model(&[]));
+    assert!(!asks_model(&groups(json!({ "include": [{ "provider": "muse" }] }))));
+    assert!(asks_model(&groups(json!({ "include": [{ "model": "haiku" }] }))));
+    assert!(asks_model(&groups(json!({ "include": [{ "all": true }], "exclude": [{ "model": "haiku" }] }))));
+}
+
 #[tokio::test]
 async fn with_no_groups_every_agent_may_be_dreamed_by_the_schedule() {
     let state = crate::server::tests::test_state();

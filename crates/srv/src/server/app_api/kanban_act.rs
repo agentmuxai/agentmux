@@ -225,7 +225,7 @@ impl Act<'_> {
         if let Err(e) = tell(state, &reg, actor, start_text(&fresh, started.attempts, actor)).await {
             // Not delivered: put it back as it was, its attempt not used,
             // rather than leave it held by an agent that never heard of it.
-            let _ = store.work_unstart(
+            let back = store.work_unstart(
                 &t.item.id,
                 &reg.agent_id,
                 started.attempts,
@@ -234,6 +234,10 @@ impl Act<'_> {
                 &t.item.target_agent_uid,
                 now,
             );
+            // The start cleared the group the task was aimed at: left empty, any agent could claim it.
+            if back.unwrap_or(false) && !t.item.target_group.is_empty() {
+                let _ = store.work_restore_group(&t.item.id, &t.item.target_group, now);
+            }
             record(state, &t.item.id, &actor.name, actor.kind(), "start_failed", work_state::CLAIMED, &t.item.state, &format!("couldn't reach {}", reg.agent_id));
             changed(state);
             return Err(format!("couldn't reach {}: {e}", reg.agent_id));
@@ -254,17 +258,22 @@ impl Act<'_> {
         if t.item.state != work_state::BLOCKED {
             return Err("this task isn't waiting on a question".into());
         }
-        let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
-        let msg = format!(
-            "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
-            if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
-            t.card.name(),
-            quote_in_system_note(&t.item.title),
-            t.card.id_arg(),
-            t.item.attempts
-        );
-        tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
-        store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        // A connected assistant can't be told anything: it reads the answer when it next gets the task.
+        if crate::server::assistant::holds_task(state, &t) {
+            crate::server::assistant::answered(state, &t, text, actor.is_operator, now)?;
+        } else {
+            let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
+            let msg = format!(
+                "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
+                if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
+                t.card.name(),
+                quote_in_system_note(&t.item.title),
+                t.card.id_arg(),
+                t.item.attempts
+            );
+            tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
+            store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        }
         store.work_card_set_question(&t.item.id, "", now).map_err(|e| e.to_string())?;
         record(state, &t.item.id, &actor.name, actor.kind(), "answered", work_state::BLOCKED, work_state::CLAIMED, text);
         Ok(json!({ "ok": true }))
@@ -297,44 +306,57 @@ impl Act<'_> {
         // claim can slip in between.
         let research = crate::backend::kanban::is_research_kind(&t.item.kind);
         let why = format!("its {} {} was cancelled", t.item.kind.trim().to_ascii_lowercase(), t.card.name());
-        let mut held: Vec<String> = Vec::new();
-        let mut were_held: Vec<String> = Vec::new();
-        if research {
-            for f in store.work_followers_of(&t.item.id).map_err(|e| e.to_string())? {
-                match f.state.as_str() {
-                    work_state::OPEN => {
-                        if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() {
-                            held.push(f.id);
-                        }
-                    }
-                    work_state::HELD => were_held.push(f.id),
-                    _ => {}
+        // Each with the number the caller is told.
+        let mut held: Vec<(String, String)> = Vec::new();
+        let mut were_held: Vec<(String, String)> = Vec::new();
+        let cascade = req.followers.as_deref() != Some("hold");
+        // What waits on a task cancelled with it goes too, so those are walked as well, all held before any is cancelled.
+        let mut walk = if research { vec![t.item.id.clone()] } else { Vec::new() };
+        let mut seen = std::collections::HashSet::new();
+        while let Some(of) = walk.pop() {
+            for f in store.work_followers_of(&of).map_err(|e| e.to_string())? {
+                if !seen.insert(f.id.clone()) {
+                    continue;
                 }
+                let to = match f.state.as_str() {
+                    work_state::OPEN if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() => &mut held,
+                    work_state::HELD => &mut were_held,
+                    _ => continue,
+                };
+                if cascade {
+                    walk.push(f.id.clone());
+                }
+                let label = f.label();
+                to.push((f.id, label));
             }
         }
         if !store.work_queue_cancel(&t.item.id, text, now).map_err(|e| e.to_string())? {
             // Nothing to cancel: let the builds go as they were.
-            for id in &held {
+            for (id, _) in &held {
                 let _ = store.work_unhold(id, now);
             }
             return Err("it is already finished".into());
         }
         record(state, &t.item.id, &actor.name, actor.kind(), "cancelled", &t.item.state, work_state::CANCELLED, text);
-        let mut followers = 0;
-        if req.followers.as_deref() == Some("hold") {
-            for id in &held {
-                record(state, id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
-                followers += 1;
+        let mut taken: Vec<String> = Vec::new();
+        if !cascade {
+            for (id, label) in held {
+                record(state, &id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
+                taken.push(label);
             }
         } else {
-            for id in held.iter().chain(were_held.iter()) {
-                if store.work_queue_cancel(id, &why, now).map_err(|e| e.to_string())? {
-                    record(state, id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
-                    followers += 1;
+            for (id, label) in held.into_iter().chain(were_held) {
+                if store.work_queue_cancel(&id, &why, now).map_err(|e| e.to_string())? {
+                    record(state, &id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
+                    taken.push(label);
                 }
             }
         }
-        Ok(json!({ "ok": true, "followers": followers }))
+        let mut out = json!({ "ok": true, "followers": taken.len() });
+        if !taken.is_empty() {
+            out[if cascade { "cancelled" } else { "held" }] = json!(taken);
+        }
+        Ok(out)
     }
 
     pub(super) fn retry(&self) -> Result<Value, String> {

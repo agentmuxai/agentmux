@@ -365,6 +365,17 @@ describe("the lost-delivery timer of an idle send", () => {
 describe("the deferred controller refresh", () => {
     const failing = () => vi.fn(async () => false);
 
+    it("is waiting for idle from the deferral until the backend confirms it", async () => {
+        let confirmedIdle = false;
+        const m = mount({ isBackendTurnConfirmedIdle: () => confirmedIdle });
+        expect(m.commands.awaitingIdleForRefresh()).toBe(false);
+        await deferRefresh(m.commands);
+        expect(m.commands.awaitingIdleForRefresh()).toBe(true);
+        // Confirmed idle: what is left is the refresh itself, which has its own bounded retry.
+        confirmedIdle = true;
+        expect(m.commands.awaitingIdleForRefresh()).toBe(false);
+    });
+
     it("retries a failed refresh every 5 s, three times, then leaves it to the next send", async () => {
         vi.useFakeTimers();
         const forceControllerRefresh = failing();
@@ -679,8 +690,8 @@ const started = (m: ReturnType<typeof mount>) => m.model.dispatchPane({ type: "T
 const failuresRaised = (m: ReturnType<typeof mount>) => events(m, "FailureObserved");
 
 describe("the idle send's auth guard", () => {
-    const notice = "Not logged in — run /login to sign in, then send again.";
-    const waitingNotice = "Not logged in yet — wait for the login attempt to finish, then try again.";
+    const notice = "Not logged in — your message is kept. Run /login to sign in.";
+    const waitingNotice = "Not logged in yet — your message is kept. Wait for the login attempt to finish.";
 
     it("refuses before it touches the agent's args, and says why in the log and on screen", async () => {
         const m = mount({ canRetry: () => true, provider: () => claude });
