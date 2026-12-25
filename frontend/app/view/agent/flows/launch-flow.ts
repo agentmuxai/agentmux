@@ -173,7 +173,7 @@ async function probeContainerRuntime(log: LogFn): Promise<"available" | "missing
 }
 
 /** Phase 0 for a container agent: true when the launch must stop (the runtime is missing), after saying so. */
-async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void): Promise<boolean> {
+async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): Promise<boolean> {
     const docker = await probeContainerRuntime(log);
     if (docker === "available") {
         log("docker", "container runtime available");
@@ -184,13 +184,13 @@ async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase
         return false;
     }
     log("docker", "Container runtime not found", "error");
-    log(
-        "docker",
-        serverCapIs("container.agents", "no")
-            ? "A cloud workspace can't run container agents. A new agent made here runs in the workspace itself."
-            : "Container agents require a compatible container runtime (e.g. Docker) to run.",
-        "error",
-    );
+    const cloud = serverCapIs("container.agents", "no");
+    const why = cloud
+        ? "A cloud workspace can't run container agents. A new agent made here runs in the workspace itself."
+        : "Container agents require a compatible container runtime (e.g. Docker) to run.";
+    log("docker", why, "error");
+    // The launch log is not shown, so the pane is told too.
+    notify(cloud ? why : "This agent runs in a container, and Docker or Podman isn't running. Start it, then send your message.", "warning");
     setPhase({ kind: "failed", reason: "container runtime not found" });
     return true;
 }
@@ -264,6 +264,23 @@ function refusedForContainer(provider: ProviderDefinition, agentMode: string, lo
     setPhase({ kind: "failed", reason: why });
     notify(why, "warning");
     return true;
+}
+
+/** Phase 1's failure: say why ResolveCli failed, in the log and in the pane. */
+function cliResolveFailed(err: unknown, log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): void {
+    // Route through translateError so typed wire-format errors
+    // from ResolveCli render as readable text in the activity
+    // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
+    // Legacy free-text errors pass through unchanged.
+    const t = translateError(err);
+    // Log the retry hint FIRST so the error line is the most
+    // recent entry — reads better in the shell terminal with the
+    // error message last, right before the user's eye.
+    if (t.retry) log("cli", t.retry, "warn");
+    log("cli", `${t.title}: ${t.message}`, "error");
+    setPhase({ kind: "failed", reason: t.message });
+    // The launch log is not shown, so the pane is told too.
+    notify(`${t.title}: ${t.message}`, "warning");
 }
 
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
@@ -343,7 +360,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     if (isContainerAgentMode(agentMode)) {
         log("docker", "container agent — checking for container runtime...");
-        if (await containerRuntimeMissing(log, setPhase)) return "fatal";
+        if (await containerRuntimeMissing(log, setPhase, notify)) return "fatal";
     }
 
     // A container agent's CLI is installed inside its container on the first
@@ -378,17 +395,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         cliResult = await cliDone;
     } catch (err: any) {
         unsubInstall();
-        // Route through translateError so typed wire-format errors
-        // from ResolveCli render as readable text in the activity
-        // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
-        // Legacy free-text errors pass through unchanged.
-        const t = translateError(err);
-        // Log the retry hint FIRST so the error line is the most
-        // recent entry — reads better in the shell terminal with the
-        // error message last, right before the user's eye.
-        if (t.retry) log("cli", t.retry, "warn");
-        log("cli", `${t.title}: ${t.message}`, "error");
-        setPhase({ kind: "failed", reason: t.message });
+        cliResolveFailed(err, log, setPhase, notify);
         return "fatal";
     }
     unsubInstall();
