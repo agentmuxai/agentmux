@@ -166,19 +166,17 @@ fn ensure_controller(
     if blockcontroller::get_controller(block_id).is_some() && !ended {
         return Ok(());
     }
-    start_controller(state, agent, provider, block_id, tab_id, ended)
+    start_controller(state, agent, provider, block_id, tab_id)
 }
 
-/// Create the block's controller and start it, or restart the one there. `replace_ended`: the caller found one whose
-/// process has ended, and it is replaced. Otherwise the caller found none, and one that a window made since then is kept:
-/// a forced resync waits for the window's and would then kill the process that one just started.
+/// Create the block's controller and start it. One whose process has ended is replaced; one that runs is kept, because a
+/// window may have made or restarted it since the caller looked, and replacing it would kill the process that just started.
 pub(super) fn start_controller(
     state: &AppState,
     agent: &crate::backend::storage::agents::AgentDefinition,
     provider: &providers::ProviderConfig,
     block_id: &str,
     tab_id: &str,
-    replace_ended: bool,
 ) -> Result<(), String> {
     let mstore = &state.mstore;
     let controller_type = controller_type_of(agent, provider);
@@ -194,7 +192,7 @@ pub(super) fn start_controller(
         &block,
         tab_id,
         None,
-        replace_ended,
+        blockcontroller::resync_steps::Force::IfEnded,
         true,
         Some(state.broker.clone()),
         Some(state.event_bus.clone()),

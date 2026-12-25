@@ -239,6 +239,95 @@ fn resync_controller_replace_path_calls_stop_for_replace_not_stop() {
     delete_controller(block_id);
 }
 
+/// A controller whose process can start again while a resync waits for its turn.
+struct EndedController {
+    ended: std::sync::atomic::AtomicBool,
+    counts: CountingController,
+}
+
+impl EndedController {
+    /// Registered for `block_id`, its process ended.
+    fn there(block_id: &str) -> Arc<Self> {
+        let counts = CountingController::new(block_id, BLOCK_CONTROLLER_SUBPROCESS);
+        let ctrl = Arc::new(Self { ended: true.into(), counts });
+        register_controller(block_id, ctrl.clone());
+        ctrl
+    }
+
+    fn stopped(&self) -> u32 {
+        self.counts.stop_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Controller for EndedController {
+    fn start(&self, m: MetaMapType, o: Option<serde_json::Value>, f: bool) -> Result<(), String> {
+        self.counts.start(m, o, f)
+    }
+    fn stop(&self, g: bool, s: &str) -> Result<(), String> {
+        self.counts.stop(g, s)
+    }
+    fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
+        let ended = self.ended.load(std::sync::atomic::Ordering::SeqCst);
+        BlockControllerRuntimeStatus {
+            blockid: self.counts.block_id.clone(),
+            shellprocstatus: if ended { STATUS_DONE } else { STATUS_RUNNING }.to_string(),
+            shellprocconnname: "local".to_string(),
+            ..Default::default()
+        }
+    }
+    fn send_input(&self, i: BlockInputUnion, s: Option<u64>) -> Result<(), String> {
+        self.counts.send_input(i, s)
+    }
+    fn controller_type(&self) -> &str {
+        self.counts.controller_type()
+    }
+    fn block_id(&self) -> &str {
+        self.counts.block_id()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A resync that replaces only an ended process, as an agent's start does.
+fn resync_if_ended(block_id: &str) -> Result<(), String> {
+    let mut meta = MetaMapType::new();
+    meta.insert(META_KEY_CONTROLLER.to_string(), serde_json::Value::String(BLOCK_CONTROLLER_SUBPROCESS.to_string()));
+    let block = crate::backend::obj::Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() };
+    resync_controller(&block, "tab-1", None, resync_steps::Force::IfEnded, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None)
+}
+
+/// Another resync had the block's turn and started its process again: the one that waited keeps that process.
+#[test]
+fn a_process_started_again_while_a_resync_waited_is_kept() {
+    let block_id = "block-ended-then-running";
+    let ctrl = EndedController::there(block_id);
+
+    let turn = resync_lock::ResyncGuard::acquire(block_id);
+    let waiting = std::thread::spawn(move || resync_if_ended(block_id));
+    // Long enough for the other thread to be at the lock. Were it slower, it would find the process running all the same.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    ctrl.ended.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(turn);
+
+    waiting.join().unwrap().unwrap();
+    assert_eq!(ctrl.stopped(), 0, "the process that runs again is not killed");
+    assert!(get_controller(block_id).is_some_and(|c| c.as_any().is::<EndedController>()));
+    delete_controller(block_id);
+}
+
+#[test]
+fn a_process_that_is_still_ended_when_its_resync_gets_its_turn_is_replaced() {
+    let block_id = "block-still-ended";
+    let ctrl = EndedController::there(block_id);
+
+    resync_if_ended(block_id).unwrap();
+
+    assert_eq!(ctrl.stopped(), 1);
+    assert!(get_controller(block_id).is_some_and(|c| !c.as_any().is::<EndedController>()), "a new controller has the block");
+    delete_controller(block_id);
+}
+
 #[test]
 fn test_status_constants() {
     assert_eq!(STATUS_INIT, "init");
