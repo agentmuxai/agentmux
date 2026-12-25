@@ -1257,6 +1257,27 @@
     overflow-wrap: anywhere;
 }
 
+// Each on its own line: what should stay true, two lines at most (the tip has all of it), and what slipped.
+.swarm-initiative-aim,
+.swarm-initiative-why {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.swarm-initiative-aim {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.swarm-initiative-why {
+    color: var(--warning-color);
+}
+
 .swarm-initiative-by,
 .swarm-initiative-standing {
     font-size: 0.9em;

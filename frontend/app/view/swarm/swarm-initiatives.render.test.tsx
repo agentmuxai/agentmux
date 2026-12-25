@@ -193,6 +193,22 @@ describe("InitiativesPanel when nothing will look", () => {
     });
 });
 
+describe("InitiativesPanel rows", () => {
+    it("show the aim, the end date and what slipped without hovering", async () => {
+        rpc.list.mockResolvedValue(
+            listed(initiative({ until_ms: Date.UTC(2027, 0, 15, 12), finding: "slipped", finding_at_ms: 1, finding_why: "Nothing has looked at the build." }))
+        );
+        const { container } = panel();
+        await waitFor(() => expect(container.textContent).toContain("The nightly build stays green."));
+        expect(container.textContent).toContain("until ");
+        expect(container.textContent).toContain("Nothing has looked at the build.");
+    });
+
+    it("says who reworded one the agent set", () => {
+        expect(initiativeSetBy(initiative({ set_by: "self", changed_by: "person" }))).toMatch(/set by the agent, .*changed by you$/);
+    });
+});
+
 describe("the chip", () => {
     const meta = (summary: unknown) => ({ agentProvider: "claude", "supervisor:aims": summary });
     const chip = (summary: unknown, onInitiatives?: () => void) =>

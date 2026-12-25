@@ -23,12 +23,18 @@ const ACTIVE_MAX = 3;
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const day = (ms: number) => new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" });
 
-/** Who added it, as the person reads it. */
-export function initiativeSetBy(i: SupervisorInitiative): string {
+const addedBy = (i: SupervisorInitiative) => {
     const date = day(i.set_at_ms);
     if (i.set_by === "person") return t("swarm.initiatives.setByYou", { date });
     if (i.set_by === "lead") return t("swarm.initiatives.setByLead", { name: i.set_by_name, date });
     return t("swarm.initiatives.setBySelf", { date });
+};
+
+/** Who added it, and who else has reworded it, as the person reads it. */
+export function initiativeSetBy(i: SupervisorInitiative): string {
+    if (!i.changed_by) return addedBy(i);
+    const by = i.changed_by === "person" ? "changedByYou" : i.changed_by === "lead" ? "changedByLead" : "changedBySelf";
+    return `${addedBy(i)}, ${t(`swarm.initiatives.${by}`)}`;
 }
 
 /** Where it stands: paused, reminders stopped, or what the last look found. */
@@ -105,13 +111,20 @@ function Row(props: { initiative: SupervisorInitiative; send: (change: Sent) => 
     return (
         <>
             <div class="swarm-initiative" data-state={i().state}>
-                <span class="swarm-initiative-name" {...tip(i().finding_why || i().aim)}>
-                    {i().name}
-                </span>
+                <span class="swarm-initiative-name">{i().name}</span>
                 <span class="swarm-initiative-by">{initiativeSetBy(i())}</span>
                 <span class="swarm-initiative-standing" data-finding={i().finding}>
                     {initiativeStanding(i())}
                 </span>
+                <span class="swarm-initiative-aim" {...tip(i().aim)}>
+                    {i().aim}
+                </span>
+                <Show when={i().until_ms}>
+                    <span class="swarm-initiative-by">{t("swarm.initiatives.untilDate", { date: day(i().until_ms) })}</span>
+                </Show>
+                <Show when={!paused() && i().finding === "slipped" && i().finding_why}>
+                    <span class="swarm-initiative-why">{i().finding_why}</span>
+                </Show>
                 <span class="swarm-initiative-buttons">
                     <Button density="compact" onClick={() => props.send({ id: i().id, state: paused() ? "active" : "paused" })}>
                         {t(paused() ? "swarm.initiatives.resume" : "swarm.initiatives.pause")}
