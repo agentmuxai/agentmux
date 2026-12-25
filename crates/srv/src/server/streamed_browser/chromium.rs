@@ -83,9 +83,7 @@ fn profile_dir() -> Option<PathBuf> {
     }
     // The directory srv itself keeps its databases in (`--wavedata` first), so two channels never share a profile.
     let data = crate::headless::data_dir()?;
-    let kept = kept_profile(data);
-    adopt_version_profile(data, &kept);
-    Some(kept)
+    Some(adopt_version_profile(data, &kept_profile(data), &in_use_here))
 }
 
 /// The profile folder of a server whose data directory is `data`. In `<channel>/versions/<version>/data` it is the
@@ -106,26 +104,83 @@ fn version_number(name: &str) -> Option<(u64, u64, u64)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-/// Moves a profile a version kept in its own data directory to `kept`, the newest version's, while `kept` does not
-/// exist. A move that fails is logged and nothing is removed.
-fn adopt_version_profile(data: &Path, kept: &Path) {
-    let Some(versions) = versions_dir(data) else { return };
+/// The profile folder this start uses, for a server whose data directory is `data` and whose kept profile is `kept`.
+/// While `kept` does not exist, the newest version's own profile is moved there. `kept` is not made until that has
+/// worked, so a later start tries again: after a move that fails, this run uses the earlier folder where it is; a folder
+/// a browser is using (`in_use`) is neither moved nor opened a second time, and this run has a folder that is not kept.
+fn adopt_version_profile(data: &Path, kept: &Path, in_use: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let Some(versions) = versions_dir(data) else { return kept.to_path_buf() };
     if kept.exists() {
-        return;
+        return kept.to_path_buf();
     }
-    let Ok(entries) = std::fs::read_dir(versions) else { return };
+    // Not a name a later start looks for.
+    let for_now = profile_under(data).with_file_name("profile-for-now");
+    let Ok(entries) = std::fs::read_dir(versions) else {
+        tracing::warn!("streamed browser: the earlier profiles could not be looked for");
+        return for_now;
+    };
     let newest = entries
         .flatten()
         .filter_map(|e| Some((version_number(e.file_name().to_str()?)?, profile_under(&e.path().join("data")))))
         .filter(|(_, profile)| profile.is_dir())
         .max_by_key(|(version, _)| *version);
-    let Some((_, old)) = newest else { return };
+    let Some((_, old)) = newest else { return kept.to_path_buf() };
+    if in_use(&old) {
+        tracing::warn!("streamed browser: the earlier profile is in use by another browser and was not moved");
+        return for_now;
+    }
     if let Some(parent) = kept.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     match std::fs::rename(&old, kept) {
-        Ok(()) => tracing::info!("streamed browser: the profile is now kept across updates"),
-        Err(e) => tracing::warn!(error = %e, "streamed browser: the earlier profile was not moved"),
+        Ok(()) => {
+            tracing::info!("streamed browser: the profile is now kept across updates");
+            kept.to_path_buf()
+        }
+        // Another start moved it first.
+        Err(_) if kept.exists() => kept.to_path_buf(),
+        Err(e) => {
+            tracing::warn!(error = %e, "streamed browser: the earlier profile was not moved and is used where it is");
+            old
+        }
+    }
+}
+
+#[cfg(unix)]
+fn in_use_here(profile: &Path) -> bool {
+    held_here(profile, this_host().as_deref(), &may_be_a_browser)
+}
+
+#[cfg(not(unix))]
+fn in_use_here(_profile: &Path) -> bool {
+    false
+}
+
+/// Whether a browser on this computer holds the lock of `profile`: the lock names this computer and a running process
+/// that is a browser (`browser`).
+#[cfg(unix)]
+fn held_here(profile: &Path, here: Option<&str>, browser: &dyn Fn(libc::pid_t) -> bool) -> bool {
+    let Ok(target) = std::fs::read_link(profile.join("SingletonLock")) else { return false };
+    let Some((host, pid)) = target.to_str().and_then(|t| t.rsplit_once('-')) else { return false };
+    if here.is_some_and(|here| here != host) {
+        return false;
+    }
+    let Ok(pid) = pid.parse::<libc::pid_t>() else { return false };
+    // SAFETY: signal 0 sends nothing, it only asks whether there is such a process.
+    let running = pid > 0 && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM));
+    running && browser(pid)
+}
+
+/// On Linux a browser's command line names its profile folder, so a number that an old lock holds and another program
+/// has since been given is told apart. A command line that cannot be read counts as a browser's.
+#[cfg(unix)]
+fn may_be_a_browser(pid: libc::pid_t) -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    match std::fs::read(format!("/proc/{pid}/cmdline")) {
+        Ok(line) => String::from_utf8_lossy(&line).contains("--user-data-dir="),
+        Err(_) => true,
     }
 }
 
@@ -514,12 +569,74 @@ mod tests {
         std::fs::create_dir_all(&new).unwrap();
         let kept = kept_profile(&new);
         assert_eq!(kept, profile_under(channel.path()));
-        adopt_version_profile(&new, &kept);
+        assert_eq!(adopt_version_profile(&new, &kept, &|_| false), kept);
         assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "0.60.10");
         // Once there is a kept profile, no version's replaces it.
-        adopt_version_profile(&new, &kept);
+        assert_eq!(adopt_version_profile(&new, &kept, &|_| false), kept);
         assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "0.60.10");
         assert!(profile_under(&data("0.60.9")).exists());
+    }
+
+    /// A channel with one earlier version's signed-in profile, and a newer version's data folder: the channel, the
+    /// earlier profile and the newer data folder.
+    fn channel_to_move() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let channel = tempfile::tempdir().unwrap();
+        let data = |version: &str| channel.path().join("versions").join(version).join("data");
+        let (old, new) = (profile_under(&data("0.60.9")), data("0.61.0"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("Cookies"), "signed in").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        (channel, old, new)
+    }
+
+    #[test]
+    fn a_profile_that_could_not_be_moved_is_used_where_it_is_and_taken_over_later() {
+        let (channel, old, new) = channel_to_move();
+        let kept = kept_profile(&new);
+        // A file where the kept profile's folder goes: the move fails.
+        std::fs::write(channel.path().join("streamed-browser"), "in the way").unwrap();
+        assert_eq!(adopt_version_profile(&new, &kept, &|_| false), old);
+        assert!(old.join("Cookies").is_file() && !kept.exists());
+        std::fs::remove_file(channel.path().join("streamed-browser")).unwrap();
+        assert_eq!(adopt_version_profile(&new, &kept, &|_| false), kept);
+        assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "signed in");
+    }
+
+    #[test]
+    fn a_profile_in_use_is_not_moved_and_not_opened_a_second_time() {
+        let (_channel, old, new) = channel_to_move();
+        let kept = kept_profile(&new);
+        let used = adopt_version_profile(&new, &kept, &|profile| profile == old);
+        assert!(used != old && used != kept, "{}", used.display());
+        assert!(old.join("Cookies").is_file() && !kept.exists());
+        // What that run made is not taken over: once the other browser has gone, the earlier profile is.
+        std::fs::create_dir_all(&used).unwrap();
+        assert_eq!(adopt_version_profile(&new, &kept, &|_| false), kept);
+        assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "signed in");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_running_browser_of_this_computer_holds_a_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("SingletonLock");
+        // This test's own process is one that runs; whether it counts as a browser is given to each look.
+        let (any, none) = (|_: libc::pid_t| true, |_: libc::pid_t| false);
+        assert!(!held_here(dir.path(), Some("here"), &any), "no lock");
+        std::os::unix::fs::symlink(format!("here-{}", std::process::id()), &lock).unwrap();
+        assert!(held_here(dir.path(), Some("here"), &any));
+        assert!(!held_here(dir.path(), Some("elsewhere"), &any));
+        assert!(!held_here(dir.path(), Some("here"), &none), "the number is another program's now");
+        std::fs::remove_file(&lock).unwrap();
+        // No process has this number.
+        std::os::unix::fs::symlink(format!("here-{}", libc::pid_t::MAX), &lock).unwrap();
+        assert!(!held_here(dir.path(), Some("here"), &any), "that browser has gone");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_with_no_profile_folder_on_its_command_line_is_no_browser() {
+        assert!(!may_be_a_browser(std::process::id() as libc::pid_t));
     }
 
     #[test]
