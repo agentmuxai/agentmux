@@ -101,10 +101,17 @@ impl Act<'_> {
         // First: a refused list changes nothing.
         let payload = req.payload.as_deref().map(crate::server::work_tasks::payload_text).transpose()?;
         let after = req.after.as_ref().map(|given| resolve_after(state, given)).transpose()?;
+        let done_when = crate::server::work_done::parse_done_when(req.done_when.as_deref())?;
         if let Some(after) = &after {
             if let Some(why) = store.work_deps_set(id, after).map_err(|e| e.to_string())? {
                 return Err(why);
             }
+        }
+        if let Some(points) = &done_when {
+            // The holder may edit its own task's points, and the card says it did.
+            let holds = !actor.is_operator
+                && (t.item.claimed_by.eq_ignore_ascii_case(&actor.name) || (!actor.uid.is_empty() && t.item.claimed_by_uid == actor.uid));
+            crate::server::work_done::set_points(state, id, points, (&actor.name, actor.kind()), holds)?;
         }
         store
             .work_task_edit(
@@ -279,15 +286,15 @@ impl Act<'_> {
         Ok(json!({ "ok": true }))
     }
 
-    // Take back a leader's acceptance (the spec's D5): Done to Review, for a week. What
+    // Take back an acceptance, whoever's it was: Done to Review, for a week. What
     // the acceptance set off (a started build, a merged PR) stays as it is.
     pub(super) fn reopen(&self) -> Result<Value, String> {
         let Act { state, actor, text, now, .. } = *self;
         let store = &state.work_store;
         let t = self.task()?;
-        let accepts = store.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
+        let accepts = store.work_recent_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
         if !accepts.contains_key(&t.item.id) {
-            return Err("only a task an agent accepted, in the last 7 days, can be reopened".into());
+            return Err("only a task accepted in the last 7 days can be reopened".into());
         }
         let m = store.work_reopen(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a done task can be reopened")?;
         record(state, &t.item.id, &actor.name, actor.kind(), "reopened", &m.from, &m.to, text);
