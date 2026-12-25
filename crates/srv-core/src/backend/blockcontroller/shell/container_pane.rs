@@ -9,6 +9,8 @@
 //! context the CLI would pick. If docker or the container is not there, the exec fails and says so in the
 //! terminal: it never falls back to a host shell. An explicit SSH or WSL connection on the shell wins over this.
 
+use std::ffi::OsString;
+
 use portable_pty::CommandBuilder;
 
 use crate::backend::container::acp_start::harness_argv;
@@ -50,11 +52,16 @@ fn exec_args(container: &str, carried: &[(&str, &str)]) -> Vec<String> {
     args
 }
 
+/// The `docker` to start.
+fn docker_program(_windows: bool, _path_var: &str) -> OsString {
+    "docker".into()
+}
+
 /// `docker exec` into `container`, run on a PTY like an SSH pane's `ssh`.
 pub(super) fn command(container: &str, block_id: &str, env: &std::collections::HashMap<String, String>) -> CommandBuilder {
     tracing::info!(block_id, container, "container shell spawn");
     let carried = carried_env(env);
-    let mut c = CommandBuilder::new("docker");
+    let mut c = CommandBuilder::new(docker_program(cfg!(windows), ""));
     c.args(exec_args(container, &carried));
     crate::backend::pane_env::sanitize_pty_command(&mut c);
     for (name, value) in carried {
@@ -108,6 +115,22 @@ mod tests {
         assert_eq!(container_for(&store, &shell_of(&container_pane)).as_deref(), Some("agentmux-a1"));
         assert_eq!(container_for(&store, &shell_of(&native_pane)), None);
         assert_eq!(container_for(&store, &block(&store, "tab:t1", meta(&[("view", "term")]))), None, "a pane in a tab is not a drawer shell");
+    }
+
+    /// Docker Desktop puts a shell script named `docker` in the folder that holds `docker.exe`. Windows cannot start the
+    /// script ("%1 is not a valid Win32 application"), so the drawer did not open.
+    #[test]
+    fn on_windows_the_exe_is_started_not_the_script_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["docker", "docker.exe"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&file, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755)).unwrap();
+        }
+        let path = dir.path().to_str().unwrap();
+        assert_eq!(docker_program(true, path), dir.path().join("docker.exe").into_os_string());
+        assert_eq!(docker_program(false, path), OsString::from("docker"), "elsewhere the bare name, as before");
     }
 
     #[test]
