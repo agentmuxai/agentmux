@@ -1376,7 +1376,8 @@
           "type": "integer",
           "minimum": 0,
           "description": "The most Dreams passes one connected assistant is offered in 24 hours. Unset: no limit. A pass past a limit goes to the next runner of the group. 0 offers none.",
-          "x-section": "Agents"
+          "x-section": "Agents",
+          "x-nodefault": "unset means no limit"
         },
         "dreams:never": {
           "type": "array",
