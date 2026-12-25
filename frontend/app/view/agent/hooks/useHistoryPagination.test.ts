@@ -44,6 +44,7 @@ const makeMockModel = (): AgentPaneModel & {
     const docEvents: any[] = [];
     const m: any = {
         blockId: "blk-1",
+        document: () => [],
         disposed: false,
         dispatchPane: (cmd: any) => {
             paneEvents.push(cmd);
@@ -76,7 +77,7 @@ afterEach(() => {
 });
 
 describe("useHistoryPagination — Option E agent-anchored snapshot read", () => {
-    it("reads from agent:session:read when definitionId is set and restores nodes", async () => {
+    it("reads from agent:session:read when definitionId is set, and draws none of a v1 snapshot's rows", async () => {
         const snapshot = {
             schemaVersion: 1,
             savedAt: "2026-05-23T00:00:00Z",
@@ -92,6 +93,7 @@ describe("useHistoryPagination — Option E agent-anchored snapshot read", () =>
             modts: Date.now() - 3_600_000, // 1h ago
         });
 
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockResolvedValue({ count: 0 });
         const model = makeMockModel();
 
         createRoot((d) => {
@@ -120,11 +122,9 @@ describe("useHistoryPagination — Option E agent-anchored snapshot read", () =>
         // when the agent-zone read succeeded.
         expect(RpcApi.BlockfileReadStateCommand).not.toHaveBeenCalled();
 
-        // HistoryRestored dispatched with snapshot nodes.
-        const restored = model.docEvents.find((e) => e.type === "HistoryRestored");
-        expect(restored).toBeTruthy();
-        expect(restored.nodes).toEqual(snapshot.nodes);
-        expect(restored.fromSnapshot).toBe(true);
+        // The transcript is read instead of the rows the snapshot embeds.
+        expect(RpcApi.BlockfileLineCountCommand).toHaveBeenCalled();
+        expect(model.docEvents.find((e) => e.type === "HistoryRestored")).toBeFalsy();
 
         // InitReady fired.
         expect(model.paneEvents.some((e) => e.type === "InitReady")).toBe(true);

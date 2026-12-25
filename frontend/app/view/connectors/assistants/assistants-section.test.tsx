@@ -38,6 +38,7 @@ vi.mock("@/app/element/link-failed", () => ({ sayIfNotOpened }));
 import { ACTIVITY_CACHE_MS, ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
+import { tokenExpiresOn } from "./assistants-token";
 import { resetUnshownTokens } from "./assistants-unshown";
 import { ASSISTANT_VENDORS, connectWay, vendorName } from "./assistants-vendors";
 
@@ -57,11 +58,12 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     wanted: [],
     public_only: false,
     public: false,
+    expires_at: null,
     answers: "here",
     answers_on: "",
     ...over,
 });
-const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief });
+const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, ended: [], brief });
 
 beforeEach(() => {
     resetUnshownTokens();
@@ -852,6 +854,23 @@ describe("the assistant brief", () => {
         expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
         expect(screen.queryByText(/The brief changed/)).toBeNull();
         expect(screen.queryByText("The workspace was offline.")).toBeNull();
+    });
+});
+
+describe("a connection made with a token", () => {
+    const day = 1_800_000_000;
+
+    it("says the day it ends", async () => {
+        list.mockResolvedValue(answer([row({ expires_at: day })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Ends on ${tokenExpiresOn(day)}.`)).toBeTruthy();
+    });
+
+    it("stays listed once it ran out, with no controls", async () => {
+        list.mockResolvedValue({ ...answer([]), ended: [{ id: "conn_Gone", name: "Grok on my phone", vendor: "grok", ended_at: day }] });
+        const { container } = render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`It ended on ${tokenExpiresOn(day)}. Connect it again to go on.`)).toBeTruthy();
+        expect(container.querySelector('[data-status="ended"] button')).toBeNull();
     });
 });
 

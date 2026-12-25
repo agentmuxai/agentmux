@@ -7,6 +7,7 @@ import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
+import { dropUnusableRouteFailure } from "../failure/unusable-route-row";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
 import {
@@ -268,6 +269,8 @@ function createModelPick(s: DropupState) {
         if (moved && (target || compactTarget || (value === BACK_VALUE && panel?.previous?.route))) s.props.onMovedToRoute?.();
         // The agent was moved on by hand: a card about the change srv undid no longer says where it is.
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
+        // A saved route that could not be used is put right by the pick: its failure goes now.
+        if (moved && s.props.blockId) await dropUnusableRouteFailure(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
         if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
     };

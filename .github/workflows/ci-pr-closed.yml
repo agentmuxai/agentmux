@@ -1,0 +1,23 @@
+# A closed or merged pull request's CI run no longer matters, and its macOS and Windows jobs hold runners that a release or
+# another pull request is waiting for. This run shares ci-pr.yml's concurrency group for that pull request, so starting it
+# cancels whatever is still queued or running there. It does nothing else. (scripts/workflow-ci-pr-closed.test.mjs holds the
+# two group names together.)
+name: CI (PR) — cancel the runs of a closed pull request
+
+on:
+  pull_request:
+    types: [closed]
+
+concurrency:
+  group: ci-pr-CI (PR) — compile tests + run-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: closed pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Any CI run still going for this pull request is cancelled."

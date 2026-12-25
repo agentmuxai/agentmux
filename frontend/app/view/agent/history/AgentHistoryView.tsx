@@ -141,6 +141,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
                     onLoadOlder={s.act.loadOlder}
+                    hasOlderHistory={() => s.historyOffset() > 0}
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
                     layoutView={s.layoutView}

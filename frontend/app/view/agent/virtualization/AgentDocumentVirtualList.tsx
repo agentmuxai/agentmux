@@ -297,6 +297,10 @@ function createListState(props: AgentDocumentVirtualListProps): ListState {
     return s;
 }
 
+/** Whether "Load earlier messages" is offered: the fill gave up short, and there is still something older. */
+const offersEarlier = (props: AgentDocumentVirtualListProps, s: ListState): boolean =>
+    s.fillStalled() && (props.hasOlderHistory?.() ?? true);
+
 // ── Follow state machine ────────────────────────────────────────────
 // The ResizeObservers below report each observation to it; OneWayFlow does the
 // pinning.
@@ -332,6 +336,12 @@ function useFollowController(props: AgentDocumentVirtualListProps, s: ListState)
         props.loadingOlder?.();
         untrack(() => s.follow?.checkFill());
     });
+    // The "Load earlier messages" box takes room above the rows, and no size observation says so: a following pane
+    // looks at the bottom again when it comes or goes.
+    createEffect(on(() => offersEarlier(props, s), () => {
+        s.oneWayFlow?.recheckSoon();
+        s.dispatchScrollMargin(); // the rows' offset in the scroller moved with it
+    }, { defer: true }));
 }
 
 function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): void {
@@ -697,9 +707,9 @@ function useViewportFeed(props: AgentDocumentVirtualListProps, s: ListState): vo
             const zoom = props.zoomFactor?.() ?? 1;
             dispatchLayoutIfRegistered(blockId, { type: "ZoomChanged", zoom });
         });
-        // scrollMargin = the virtualized container's offsetTop. Nothing renders above the container
-        // any more (the auth box moved to AgentAuthPanel, the loading-older banner is gone), so the
-        // header watchers are gone; re-read on every region reflow. It must stay in sync because
+        // scrollMargin = the virtualized container's offsetTop. Only the "Load earlier messages" box renders
+        // above the container (useFollowController reads the margin again when it comes or goes), so there are
+        // no header watchers; re-read on every region reflow. It must stay in sync because
         // row starts include it while the render path, windowing and scroll-to-node subtract the
         // live offsetTop.
         onMount(() => {
@@ -1372,7 +1382,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     const rows = useRowRendering(props, s);
 
     // Nothing renders above the rows, so a loading banner cannot push them down when a scroll-up
-    // page loads. The "Load earlier messages" button is a zero-height sticky box and takes no room.
+    // page loads. Only the "Load earlier messages" box does, while it is offered (useFollowController looks again).
     return (
         <div
             class="agent-document"
@@ -1382,14 +1392,16 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
             data-show-cover={rows.showCovered() || undefined}
             data-search-dim={searchPaint?.dim() || undefined}
         >
-            <Show when={s.fillStalled() && props.viewState.stickToBottom()}>
+            <Show when={offersEarlier(props, s)}>
                 <div class="agent-load-earlier">
                     <Button
                         tone="accent"
                         density="compact"
                         onClick={() => {
                             s.follow?.restartFill();
-                            s.fillOlder();
+                            // A following pane stays at the bottom; a reader scrolled up keeps their row.
+                            if (props.viewState.stickToBottom()) s.fillOlder();
+                            else s.loadOlderFrom(s.scrollRef.scrollTop); // perf:allow-layout-read — a click
                         }}
                     >
                         {t("agentDocumentList.loadEarlier")}

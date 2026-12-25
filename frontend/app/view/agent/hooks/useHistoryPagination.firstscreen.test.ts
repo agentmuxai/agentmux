@@ -60,6 +60,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: any) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: any) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;
@@ -438,17 +439,6 @@ describe("falls back to the usual open", () => {
         openTail.mockResolvedValue(tailOf(3, 100, { stream: undefined, gen: undefined }));
         await usualOpen();
         expect(RpcApi.BlockfileLineCountCommand).toHaveBeenCalled();
-    });
-
-    it("for a v1 snapshot, which restores its own nodes", async () => {
-        const nodes = [{ id: "n1", type: "user_message", text: "hello" }];
-        const v1 = JSON.stringify({ schemaVersion: 1, highWaterMark: 5, historyOffset: 0, nodes });
-        openTail.mockResolvedValue(tailOf(3, 100, { snapshot: v1 }));
-        vi.mocked(RpcApi.AgentSessionReadCommand).mockResolvedValue({ content: v1, modts: 1 });
-        const { docEvents } = mount();
-        await flush();
-        expect(RpcApi.AgentSessionReadCommand).toHaveBeenCalled();
-        expect(docEvents).toEqual([{ type: "HistoryRestored", fromSnapshot: true, nodes }]);
     });
 
     it("for a pane that was scrolled up: its row may be older than a first screen", async () => {

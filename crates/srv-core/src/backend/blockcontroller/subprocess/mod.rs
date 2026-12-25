@@ -80,6 +80,16 @@ pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";
 
 pub const BLOCK_CONTROLLER_SUBPROCESS: &str = "subprocess";
 
+/// Set on a turn that runs as its own process.
+const PER_TURN_VAR: &str = "AGENTMUX_PER_TURN";
+
+/// The turn's environment, saying its process tree lasts for this turn only: the agent's tools run in a process that
+/// ends with it, so they refuse what they could not keep running (a timer).
+fn one_turn(mut config: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
+    config.env_vars.insert(PER_TURN_VAR.to_string(), "1".to_string());
+    config
+}
+
 /// Configuration for spawning a subprocess turn.
 #[derive(Debug, Clone, Default)]
 pub struct SubprocessSpawnConfig {
@@ -153,6 +163,21 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
     is_compact
         && config.resume_strategy != "codex-exec"
         && config.record.as_ref().is_some_and(|r| r.origin.kind == crate::backend::blockcontroller::health::TriggerKind::System)
+}
+
+impl SubprocessController {
+    /// Drop the turns waiting to start that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut dropped = 0;
+        for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
+            let before = queue.len();
+            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            dropped += before - queue.len();
+        }
+        dropped
+    }
 }
 
 /// Where a message waiting for the running turn goes in the queue, and whether that is ahead of messages already
@@ -728,7 +753,7 @@ impl UserRecordSink {
         if !persists_user_record(&format) {
             // The CLI echoes the prompt itself: the echo is stored with this origin when it comes.
             if let (true, Some(record)) = (echoes_prompt(&format), self.record.as_ref()) {
-                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.clone());
+                crate::backend::transcript::origin_ledger::expect(&self.block_id, message, record.delivered(self.shown_by_pane));
             }
             return;
         }

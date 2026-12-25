@@ -15,6 +15,7 @@
  */
 
 import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
+import { hasSignInCheck } from "../providers/sign-in-check";
 import { trail } from "@/log/render-trail";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -593,7 +594,7 @@ function flushPendingControllerRefresh(opts: UseAgentCommandsOptions, s: Command
         }
         if (refreshed) {
             // A refreshed controller proves a login only for a provider that can check one (Muse cannot).
-            opts.notifyControllerHealthy((opts.provider()?.authCheckCommand?.length ?? 0) > 0);
+            opts.notifyControllerHealthy(hasSignInCheck(opts.provider()));
             // Clear only an "auth" failure: FailureCleared clears any
             // code, and an unrelated one (rate_limited, ...) is still
             // real. See failure/useAuthHealth.ts's declareAuthHealthy.
@@ -633,6 +634,7 @@ function buildCommandContext(opts: UseAgentCommandsOptions, s: CommandsState, wa
         block: opts.block,
         documentNodes: opts.documentNodes,
         log: opts.log,
+        showLog: () => opts.model.dispatchPane({ type: "DetailsExpand" }, "user"),
         setAuthUrl: opts.setAuthUrl,
         notifyControllerHealthy: opts.notifyControllerHealthy,
         // Auth failures only — see flushPendingControllerRefresh above.

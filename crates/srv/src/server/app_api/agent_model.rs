@@ -148,7 +148,7 @@ pub struct AgentPeerLabels {
 }
 
 /// The model and route an agent with `choice` runs on `harness`, or None when it has no choice or the saved one no longer
-/// validates (the launch falls back to the harness's own sign-in then, so the label must too).
+/// validates (the agent is then refused at its start, and runs no model until one is picked).
 fn peer_label(harness: &str, choice: Option<&Choice>) -> Option<String> {
     let choice = choice?;
     let (route, model) = catalog::validate(harness, &choice.route, &choice.model).ok()?;
@@ -179,6 +179,15 @@ fn agent_of_block(state: &AppState, block_id: &str) -> Result<AgentDefinition, S
 fn place(route: &str, model: &str) -> AgentModelPlace {
     let label = catalog::route(route).and_then(|r| r.model(model)).map_or_else(|| model.to_string(), |m| m.label.to_string());
     AgentModelPlace { route: route.to_string(), model: model.to_string(), label }
+}
+
+/// Where the panel says the agent is. A saved route that can't be read is still a route to it (one it can't name), so that
+/// picking a model of the harness's own takes it off.
+fn current_place(saved: &Result<Option<Choice>, String>) -> Option<AgentModelPlace> {
+    match saved {
+        Ok(choice) => choice.as_ref().map(|c| place(&c.route, &c.model)),
+        Err(_) => Some(place("unreadable", "")),
+    }
 }
 
 /// Why the model cannot be picked now, if it cannot.
@@ -290,7 +299,8 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
     let harness = state.id_store.resolve_effective_provider_id(&def);
     // The pane's count is a hint: the larger of the two is the one to go by. The switch counts exactly before it moves.
     let req = &AgentModelPanelReq { images: Some(req.images.unwrap_or(0).max(images_known(&def))), ..req.clone() };
-    let current = launch::choice_of(&state.mstore, &def.id);
+    let saved = launch::saved_choice(&state.mstore, &def.id);
+    let current = saved.clone().ok().flatten();
     let reaches = routes_reach_pane(state, &req.blockid, &harness);
     let routes = catalog::ROUTES
         .iter()
@@ -311,7 +321,7 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
         .collect();
     Ok(AgentModelPanel {
         harness,
-        current: current.map(|c| place(&c.route, &c.model)),
+        current: current_place(&saved),
         previous: switch::previous_of(&state.mstore, &def.id).map(|p| place(&p.route, &p.model)),
         routes,
     })
@@ -488,6 +498,12 @@ mod tests {
         let now = std::time::Instant::now();
         assert_eq!(logged("c", "b", now, Ok::<_, String>(3)), Ok(3));
         assert_eq!(logged::<u8>("c", "b", now, Err("no agent runs in block b".into())), Err("no agent runs in block b".to_string()));
+    }
+
+    #[test]
+    fn a_saved_route_that_cannot_be_read_is_still_one_to_the_panel() {
+        assert!(current_place(&Ok(None)).is_none());
+        assert!(current_place(&Err("expected value".into())).is_some_and(|p| !p.route.is_empty()));
     }
 
     #[test]

@@ -124,8 +124,10 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+const ROUTE_REFUSAL_MARKS: [&str; 7] = [
     "bedrock refused",
+    // The spawn gate's own (`SpawnGateError::ModelRouteUnusable`).
+    "model route can't be used",
     "this agent is not set to use that route",
     "this token is not for that model route",
     "this token is not for this container",

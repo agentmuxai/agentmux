@@ -42,6 +42,8 @@ pub mod persistent;
 pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
+mod queued_from;
+pub use queued_from::drop_queued_from;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;
@@ -892,7 +894,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<persistent::PersistentSubprocessController>()
     {
-        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false };
+        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
         held.delivered();
         return Ok(match outcome {
@@ -902,7 +904,7 @@ pub fn deliver_agent_message_from(
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
-        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
@@ -914,7 +916,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<app_server_controller::AppServerController>()
     {
-        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(AgentDelivery::Structured);
     }

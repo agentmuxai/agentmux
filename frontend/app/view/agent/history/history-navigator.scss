@@ -22,6 +22,7 @@
         color: var(--warning-text-color);
     }
 
+    // A select's own minimum is its longest option, which ran it off a narrow or zoomed pane.
     select {
         min-width: 0;
         max-width: min(28em, 100%);

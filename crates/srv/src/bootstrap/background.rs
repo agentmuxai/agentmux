@@ -178,6 +178,10 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
         let user_home = backend::base::get_home_dir();
         let home = user_home.join(".agentmux");
@@ -545,6 +549,9 @@ fn start_cloud_services(
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
+    // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
+    // is told.
+    crate::backend::sensitive_restart::start(mstore.clone(), broker.clone());
     // What the last quit stopped of the agents' background work, to tell them.
     crate::backend::background_work::init();
 }

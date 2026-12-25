@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { NodeStatusBadge } from "./drone-node-status";
@@ -35,11 +35,14 @@ import {
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { DroneChangedNotice } from "./drone-changed-notice";
+import { pollWhileVisible } from "@/app/view/warden-shared/warden-shared";
+import { DroneChangedNotice, DroneLeaveNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
+import { DroneRunAnswer } from "./drone-run-answer";
+import type { DroneRun } from "@/types/rpc/DroneRun";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
@@ -92,6 +95,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                         <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                             <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
                             <DroneChangedNotice model={m} />
+                            <DroneLeaveNotice model={m} />
                             <div class="drone-stage">
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
@@ -147,8 +151,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 <Button
                     class="drone-btn"
                     onClick={() => {
-                        m.newDrone();
-                        focusWhenRendered(() => nameEl, { select: true });
+                        m.newDrone(() => focusWhenRendered(() => nameEl, { select: true }));
                     }}
                 >
                     {t("drone.view.new")}
@@ -1419,8 +1422,23 @@ const AgentResultPanel = (p: {
 
 // ── Run panel ─────────────────────────────────────────────────────────
 
+// `interrupted`: a run cut off by a restart (srv: jobs, `DRONE_STATUS_INTERRUPTED`).
+const ENDED_RUN = new Set(["done", "failed", "cancelled", "interrupted"]);
+
+/** The run's status as its row says it: a step that waits for a free agent slot is not yet running. */
+function runStatus(run: DroneRun): string {
+    // srv marks such a step `pending`; no other step of a run that is going has that.
+    const waits = run.status === "running" && Object.values(run.block_states ?? {}).some((step) => step.status === "pending");
+    return waits ? t("drone.view.waitingForAgent") : run.status;
+}
+
 const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
+    // Only a run this pane started sends it events, so one that a trigger or an agent started, or that waited across
+    // a reopen, is read again until it has ended. A memo, so reading the list again does not restart the poll.
+    const unended = createMemo(() => m.shown() && m.runsAtom().some((r) => !ENDED_RUN.has(r.status)));
+    pollWhileVisible(() => void m.refreshRuns(untrack(() => m.draftAtom().id)), unended);
+    const runIds = createMemo(() => m.runsAtom().map((r) => r.id));
     // Bottom overlay drawer — only present when there's something to
     // show, so the empty canvas stays clean.
     return (
@@ -1439,23 +1457,32 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                         when={m.runsAtom().length > 0}
                         fallback={<div class="drone-runpanel-empty">{t("drone.view.noRuns")}</div>}
                     >
-                        <For each={m.runsAtom()}>
-                            {(r) => (
-                                <div
-                                    class="drone-runpanel-row"
-                                    classList={{
-                                        "drone-runpanel-row--ok": r.status === "done",
-                                        "drone-runpanel-row--err": r.status === "failed",
-                                    }}
-                                    onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r), e)}
-                                >
-                                    <span class="drone-runpanel-status">{r.status}</span>
-                                    <span class="drone-runpanel-id">{r.id.slice(0, 8)}</span>
-                                    <span class="drone-runpanel-output">
-                                        {r.error ? r.error : r.output}
-                                    </span>
-                                </div>
-                            )}
+                        {/* By id, so a row (and an answer half given in it) stays while the runs are read again. */}
+                        <For each={runIds()}>
+                            {(id) => {
+                                const r = createMemo((last: DroneRun) => m.runsAtom().find((run) => run.id === id) ?? last, m.runsAtom().find((run) => run.id === id)!);
+                                return (
+                                    <>
+                                        <div
+                                            class="drone-runpanel-row"
+                                            classList={{
+                                                "drone-runpanel-row--ok": r().status === "done",
+                                                "drone-runpanel-row--err": r().status === "failed",
+                                            }}
+                                            onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r()), e)}
+                                        >
+                                            <span class="drone-runpanel-status">{runStatus(r())}</span>
+                                            <span class="drone-runpanel-id">{id.slice(0, 8)}</span>
+                                            <span class="drone-runpanel-output">
+                                                {r().error ? r().error : r().output}
+                                            </span>
+                                        </div>
+                                        <Show when={r().status === "needs_attention"}>
+                                            <DroneRunAnswer runId={id} reason={r().error} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
+                                        </Show>
+                                    </>
+                                );
+                            }}
                         </For>
                     </Show>
                 </div>

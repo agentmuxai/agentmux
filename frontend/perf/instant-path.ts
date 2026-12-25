@@ -12,13 +12,16 @@
 /** The budgets, the front door's proposal: the result painted within this of the press; no frame longer than this after it. */
 export const INSTANT_FIRST_PAINT_MS = 100;
 export const INSTANT_WORST_FRAME_MS = 50;
+/** How long `afterPaint` waits for a frame before it runs anyway: Chromium draws none in a hidden or covered window. */
+const NO_FRAME_MS = 250;
 /** How long after the paint the frames are watched for the worst one. */
 const INSTANT_WATCH_MS = 300;
 
 /**
  * Runs `cb` after the next frame is drawn: a requestAnimationFrame (before the draw), then a task queued from it (after
- * it). Callbacks run in the order they were asked for, so a step that must follow another is asked for after it. Returns
- * what cancels it.
+ * it). Where no frame comes (a hidden window) a timer runs it after `NO_FRAME_MS`, so what waits on it is not held until
+ * the window is shown again. Callbacks run in the order they were asked for, so a step that must follow another is asked
+ * for after it. Returns what cancels it.
  */
 export function afterPaint(cb: () => void): () => void {
     if (typeof requestAnimationFrame === "undefined") {
@@ -29,25 +32,32 @@ export function afterPaint(cb: () => void): () => void {
     let live = true;
     let channel: MessageChannel | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const frame = requestAnimationFrame(() => {
-        if (!live) return;
-        if (typeof MessageChannel === "undefined") {
-            timer = setTimeout(() => live && cb(), 0);
-            return;
-        }
-        const ch = (channel = new MessageChannel());
-        ch.port1.onmessage = () => {
-            ch.port1.close();
-            if (live) cb();
-        };
-        ch.port2.postMessage(0);
-    });
-    return () => {
+    const cancel = (): void => {
         live = false;
         cancelAnimationFrame(frame);
+        clearTimeout(noFrame);
         clearTimeout(timer);
         channel?.port1.close();
     };
+    const run = (): void => {
+        if (!live) return;
+        cancel();
+        cb();
+    };
+    const noFrame = setTimeout(run, NO_FRAME_MS);
+    const frame = requestAnimationFrame(() => {
+        if (!live) return;
+        // A frame came: the callback follows it.
+        clearTimeout(noFrame);
+        if (typeof MessageChannel === "undefined") {
+            timer = setTimeout(run, 0);
+            return;
+        }
+        const ch = (channel = new MessageChannel());
+        ch.port1.onmessage = run;
+        ch.port2.postMessage(0);
+    });
+    return cancel;
 }
 
 /** One timed gesture, as the log line says it. */
