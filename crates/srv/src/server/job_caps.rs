@@ -31,6 +31,7 @@ use crate::backend::providers::resolve_provider_alias;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
+use crate::backend::storage::drone_types::DroneGraph;
 
 use super::app_api::agent_spawn::{self, RUN_ACCOUNT_META_KEY};
 use super::AppState;
@@ -74,6 +75,16 @@ fn agent_named(state: &AppState, who: &str) -> Option<AgentDefinition> {
         return Some(def);
     }
     state.mstore.agent_def_list().ok()?.into_iter().find(|d| d.slug.eq_ignore_ascii_case(who) || d.name.eq_ignore_ascii_case(who))
+}
+
+/// The one agent a drone's Message steps write to, by its id when it is known here; `""` when they write to several, or
+/// there is no such step.
+pub(crate) fn agent_messaged(state: &AppState, graph: &DroneGraph) -> String {
+    let steps = graph.nodes.iter().filter(|n| n.data["kind"] == action_kind::MESSAGE);
+    let written = steps.filter_map(|n| n.data["to"].as_str()).map(str::trim).filter(|to| !to.is_empty());
+    let mut agents = written.map(|to| agent_named(state, to).map_or_else(|| to.to_string(), |def| def.slug));
+    let Some(first) = agents.next() else { return String::new() };
+    if agents.all(|a| a.eq_ignore_ascii_case(&first)) { first } else { String::new() }
 }
 
 fn provider_of(state: &AppState, def: &AgentDefinition) -> String {

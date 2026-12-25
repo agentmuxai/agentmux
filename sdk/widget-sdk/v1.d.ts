@@ -209,7 +209,7 @@ export interface DroneInfo {
     action: "message" | "task" | "spawn" | "drone" | "cloud";
     /** The agent that made it; `null` when it is the user's. */
     owner: string | null;
-    /** The agent it messages. */
+    /** The agent it messages; `null` when it messages none, or more than one. */
     agent: string | null;
     trigger: { kind: "cron" | "every" | "once" | "manual"; cron: string | null; timezone: string | null; everySecs: number | null; onceAt: number | null };
     /** `paused_all`: the user paused every drone. `ended`: it reached its own limit. */

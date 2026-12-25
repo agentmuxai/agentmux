@@ -26,7 +26,7 @@ owner: string, owner_uid: string,
  */
 owner_block_id: string | null, 
 /**
- * The agent a cron job messages.
+ * The agent it messages; `""` when it messages none, or its drone messages more than one.
  */
 target: string, 
 /**

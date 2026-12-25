@@ -81,6 +81,45 @@ async fn a_schedule_with_no_name_is_called_after_its_drone_never_after_what_it_s
     assert!(!list.to_string().contains("PRIVATE"), "{list}");
 }
 
+/// A drone on a schedule (the trigger is `id`) with a Message step to each of `to`. Returns the drone's own id.
+fn drone(state: &AppState, id: &str, to: &[&str]) -> String {
+    let steps: Vec<Value> = to
+        .iter()
+        .enumerate()
+        .map(|(i, to)| json!({ "id": format!("tell{i}"), "data": { "kind": "message", "to": to, "body": "PRIVATE brief" } }))
+        .chain([json!({ "id": "out", "data": { "kind": "response", "body": "PRIVATE result" } })])
+        .collect();
+    let trigger = DroneTrigger { id: id.into(), name: id.into(), kind: "cron".into(), cron: "0 9 * * *".into(), tz: "UTC".into(), ..Default::default() };
+    let graph = serde_json::from_value(json!({ "nodes": steps, "edges": [] })).unwrap();
+    let drone = DroneDefinition { name: format!("Drone {id}"), graph, triggers: Some(vec![trigger]), ..Default::default() };
+    crate::server::drone_handlers::upsert_drone(state, drone).unwrap().id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drone_names_the_one_agent_its_steps_message_and_nothing_else_of_them() {
+    let state = state();
+    let mut helper: crate::backend::storage::AgentDefinition = serde_json::from_value(json!({
+        "id": "uid-helper", "slug": "helper", "name": "Helper", "icon": "robot", "provider": "claude", "description": "", "created_at": 1,
+    }))
+    .unwrap();
+    state.mstore.agent_def_insert(&mut helper).unwrap();
+    let by_hand = drone(&state, "one", &["helper"]);
+    finished(&state, &by_hand, infra::OK, None);
+    drone(&state, "same", &["Helper", "uid-helper"]);
+    drone(&state, "elsewhere", &["far-away"]);
+    drone(&state, "two", &["helper", "far-away"]);
+    drone(&state, "none", &[]);
+
+    let list = list_for_widget(&state).await.unwrap();
+
+    let agent = |id: &str| of(&list, id)["agent"].clone();
+    assert_eq!((agent("one"), agent(&by_hand)), (json!("helper"), json!("helper")), "its schedule and its runs by hand");
+    assert_eq!(agent("same"), "helper", "one agent, written two ways");
+    assert_eq!(agent("elsewhere"), "far-away", "an agent this computer doesn't know, as written");
+    assert_eq!((agent("two"), agent("none")), (Value::Null, Value::Null));
+    assert!(!list.to_string().contains("PRIVATE"), "{list}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cost_no_run_reported_and_a_run_that_never_was_are_null() {
     let state = state();

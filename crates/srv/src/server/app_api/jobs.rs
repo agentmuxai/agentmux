@@ -94,7 +94,7 @@ pub struct JobView {
     pub owner_uid: String,
     /// The owner's pane on this instance, when it runs here (Open owner).
     pub owner_block_id: Option<String>,
-    /// The agent a cron job messages.
+    /// The agent it messages; `""` when it messages none, or its drone messages more than one.
     pub target: String,
     /// The 5-field cron expression, read in `tz`; `""` unless the trigger is
     /// `cron` (a Drone graph is manual).
@@ -402,7 +402,7 @@ fn cron_view(job: &CronJob, l: Ledgered, paused_all: bool, owner_block_id: Optio
     }
 }
 
-fn drone_view(id: &str, name: &str, l: Ledgered) -> JobView {
+fn drone_view(id: &str, name: &str, target: String, l: Ledgered) -> JobView {
     JobView {
         id: id.to_string(),
         source: jobs::SOURCE_DRONE.to_string(),
@@ -411,7 +411,7 @@ fn drone_view(id: &str, name: &str, l: Ledgered) -> JobView {
         owner: String::new(),
         owner_uid: String::new(),
         owner_block_id: None,
-        target: String::new(),
+        target,
         expression: String::new(),
         trigger_kind: "manual".to_string(),
         tz: "UTC".to_string(),
@@ -536,6 +536,9 @@ pub(super) async fn list(state: &AppState) -> Result<JobsListResult, String> {
                 view.over_cap = ledger.over_cap_today(job).map(str::to_string);
                 (view.run_cap_usd, view.day_cap_usd) = (Some(eff.run_usd), Some(eff.day_usd));
                 view.cost_not_reported = job_caps::no_cost_provider(&st, job).is_some();
+                if let Some(drone) = drones.iter().find(|d| view.action.kind == "drone" && job.action["drone_id"] == d.id.as_str()) {
+                    view.target = job_caps::agent_messaged(&st, &drone.graph);
+                }
                 view.template = job.template.as_ref().map(|pin| from_template::pin_view(pin, &mut templates));
                 view
             })
@@ -545,7 +548,7 @@ pub(super) async fn list(state: &AppState) -> Result<JobsListResult, String> {
         for drone in drones {
             let l = ledgered(&ledger, &drone.id, midnight, week);
             if !l.recent.is_empty() {
-                views.push(drone_view(&drone.id, &drone.name, l));
+                views.push(drone_view(&drone.id, &drone.name, job_caps::agent_messaged(&st, &drone.graph), l));
             }
         }
         // Approved cloud templates: jobs that run elsewhere and report in.
