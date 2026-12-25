@@ -80,7 +80,7 @@ describe("a description by the page's system", () => {
         const words = () => [
             SETTINGS_SECTION_LABELS.notifications,
             destinationLabel({ view: "settings", place: "section", values: { section: "notifications" } }, t),
-            ERROR_CATALOG["AMX-LIFECYCLE-002"].retry!,
+            ERROR_CATALOG["AMX-LIFECYCLE-002"].retry as string,
             ...Object.values(NOTIFICATIONS_SETTINGS).flatMap((e) => [e.label, e.description ?? "", e.group ?? ""]),
         ];
         page.system = "darwin";
