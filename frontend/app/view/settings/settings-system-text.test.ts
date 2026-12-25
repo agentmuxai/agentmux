@@ -96,6 +96,17 @@ describe("a description by the page's system", () => {
         }
     });
 
+    it("names Focus and the notification center only where the desktop has them", () => {
+        const test = () => NOTIFICATIONS_SETTINGS.osTest.description!;
+        for (const system of ["win32", "darwin"]) {
+            page.system = system;
+            expect(test(), system).toMatch(/Focus .* notification center/);
+        }
+        page.system = "linux";
+        expect(test()).toContain("Do Not Disturb");
+        expect(test()).not.toMatch(/Focus|notification center/);
+    });
+
     it("mentions the Incognito tab on Windows only", () => {
         const profiles = () => BROWSER_SETTINGS.profiles.description!;
         expect(profiles()).toContain("Incognito");

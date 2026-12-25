@@ -1541,6 +1541,7 @@
     "settings.notifications.osPreview.description": "How much of an agent's question to show. Credentials and sensitive terms are always hidden.",
     "settings.notifications.osTest.label": "Send test notification",
     "settings.notifications.osTest.description": "Check that notifications reach your desktop (Focus / Do Not Disturb may hold it in the notification center).",
+    "settings.notifications.osTest.description.linux": "Check that notifications reach your desktop (Do Not Disturb may hold it back).",
     "accountAvailability.signInAgain": "Sign in again",
     "accountAvailability.noOtherAccount": "No other signed-in account to move them to",
     "accountAvailability.moveAgents": "Move these agents to another signed-in account",

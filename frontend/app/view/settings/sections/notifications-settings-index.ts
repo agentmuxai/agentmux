@@ -193,7 +193,7 @@ export const NOTIFICATIONS_SETTINGS = {
     osTest: settingEntry({
         id: "notifications.os_test",
         labelKey: "settings.notifications.osTest.label",
-        descriptionKey: "settings.notifications.osTest.description",
+        descriptionKey: () => keyForSystem(getPlatform(), "settings.notifications.osTest.description", { linux: "settings.notifications.osTest.description.linux" }),
         section: "notifications",
         groupKey: "settings.notifications.group.notifications",
         keywords: ["test toast", "try notification"],
