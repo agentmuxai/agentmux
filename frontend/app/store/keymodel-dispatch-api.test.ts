@@ -14,9 +14,11 @@ const h = vi.hoisted(() => ({
     reveal: vi.fn<(blockId: string) => Promise<boolean>>(),
     /** Why a reveal that returned false failed. */
     reason: "not-found",
+    /** The blocks of the showing tab whose Editor holds unsaved text. */
+    unsaved: [] as string[],
 }));
 vi.mock("@/app/store/global", () => ({
-    atoms: { modalOpen: () => false },
+    atoms: { modalOpen: () => false, activeTabId: () => "tab-1" },
     getApi: () => ({ listen: () => Promise.resolve(() => {}) }),
     getBlockComponentModel: () => null,
     setControlShiftDelayAtom: vi.fn(),
@@ -27,9 +29,18 @@ vi.mock("@/layout/index", () => ({
 vi.mock("@/app/util/reveal-block", () => ({
     revealBlock: async (id: string) => ((await h.reveal(id)) ? { ok: true } : { ok: false, reason: h.reason }),
 }));
+vi.mock("@/app/view/editor/editor-unsaved", () => ({
+    confirmClosingUnsaved: vi.fn(),
+    unsavedBlocks: (ids: string[]) => ids.filter((id) => h.unsaved.includes(id)),
+}));
+vi.mock("@/app/store/mos", () => ({
+    makeORef: (otype: string, oid: string) => `${otype}:${oid}`,
+    getObjectValue: (oref: string) => (oref === "tab:tab-1" ? { blockids: ["agent", "ed"] } : null),
+}));
 vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn(() => false) } }));
 
-import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, OPERATOR_PROMPT_OPEN, operatorPromptOpen } from "./keymodel-dispatch";
+import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, keyCommands, OPERATOR_PROMPT_OPEN, operatorPromptOpen } from "./keymodel-dispatch";
+import { keepUnsavedFromAgents } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** A pane element for `blockId` with a focusable input inside. */
 function pane(blockId: string): HTMLInputElement {
@@ -45,6 +56,7 @@ beforeEach(() => {
     h.inWindow.clear();
     h.reveal.mockReset();
     h.reason = "not-found";
+    h.unsaved = [];
     h.reveal.mockImplementation(async (id) => h.inWindow.has(id));
 });
 afterEach(() => {
@@ -108,6 +120,43 @@ describe("plan()", () => {
         pane("stuck");
         installShortcutApi();
         expect((await api().plan("ctrl+shift+code:Digit1", "stuck")).reason).toMatch(/didn't take keyboard focus/);
+    });
+});
+
+describe("unsaved Editor text", () => {
+    type Api = { run: (c: string, target?: string) => Promise<{ ran: boolean; reason?: string }>; plan: (k: string) => Promise<{ reason?: string; events?: unknown[] }>; list: () => { command: string; raw: string[] }[] };
+    const api = (): Api => (window as unknown as { __agentmux_shortcuts: Api }).__agentmux_shortcuts;
+    const close = vi.fn(() => true);
+    let unguard: () => void;
+    beforeEach(() => {
+        close.mockClear();
+        keyCommands.set("tab:close", close);
+        h.inWindow.add("agent");
+        installShortcutApi();
+        unguard = keepUnsavedFromAgents(() => "tab-1");
+    });
+    afterEach(() => {
+        keyCommands.delete("tab:close");
+        unguard();
+    });
+
+    const closeKey = (): string => api().list().find((s) => s.command === "tab:close")!.raw[0];
+
+    it("an agent does not close a tab that holds some, by the command", async () => {
+        h.unsaved = ["ed"];
+        const refused = await api().run("tab:close", "agent");
+        expect(refused.ran).toBe(false);
+        expect(refused.reason).toMatch(/^UNSAVED: ed /);
+        expect(close).not.toHaveBeenCalled();
+        h.unsaved = [];
+        expect(await api().run("tab:close", "agent")).toEqual({ ran: true });
+    });
+
+    it("nor by its keys", async () => {
+        h.unsaved = ["ed"];
+        expect((await api().plan(closeKey())).reason).toMatch(/^UNSAVED: ed /);
+        h.unsaved = [];
+        expect((await api().plan(closeKey())).events).toHaveLength(1);
     });
 });
 

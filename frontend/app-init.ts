@@ -1090,6 +1090,7 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/view/editor/editor-unsaved-reveal").then(({ keepUnsavedFromAgents }) => keepUnsavedFromAgents(() => atoms.activeTabId()));
     void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
 }
 

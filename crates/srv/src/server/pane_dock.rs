@@ -9,8 +9,9 @@
 use agentmux_common::api_types::PanePlaceRequest;
 
 use super::app_api::floater_place;
+use super::unsaved_editor::{self, Act};
 use super::*;
-use crate::backend::obj::{Block, Window};
+use crate::backend::obj::Block;
 use crate::backend::rpc_types::{CommandPaneOpenData, PaneOpenResult};
 use crate::backend::service::WebCallType;
 
@@ -35,28 +36,6 @@ pub(crate) fn split_code(split: &str) -> Option<u8> {
         "left" => Some(3),
         _ => None,
     }
-}
-
-/// What each window records of its panes whose Editor holds unsaved text (`editor-unsaved-publish.ts`).
-const UNSAVED_PANES_META: &str = "window:unsavedpanes";
-
-/// Why an agent may not move the Editor pane `block_id` out of its window, or none. Unsaved text lives only in that
-/// window's page, and the window that takes the pane builds the Editor again from what is saved. A window that has not
-/// said is taken to hold some.
-async fn unsaved_refusal(state: &AppState, block_id: &str) -> Option<(StatusCode, String)> {
-    let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
-    if crate::backend::obj::meta_get_string(&block.meta, "view", "") != "editor" {
-        return None;
-    }
-    let window = super::pane_place::window_of(state, block_id).await.and_then(|id| state.mstore.get::<Window>(&id).ok().flatten());
-    let text = match window.as_ref().and_then(|w| w.meta.get(UNSAVED_PANES_META)).and_then(|v| v.as_array()) {
-        None => format!("UNSAVED_UNKNOWN: no open window can say whether {block_id} holds unsaved text, so it stays where it is"),
-        Some(panes) if panes.iter().any(|p| p.as_str() == Some(block_id)) => format!(
-            "UNSAVED: {block_id} holds text that is not saved, and moving it would drop that text. Ask the person to save it, then try again"
-        ),
-        Some(_) => return None,
-    };
-    Some((StatusCode::CONFLICT, text))
 }
 
 fn service_call(method: &str, args: Vec<serde_json::Value>) -> WebCallType {
@@ -123,7 +102,7 @@ pub(crate) async fn dock_all(state: &AppState, agent_uid: &str, home_block: &str
         if src_tab == tgt_tab {
             continue;
         }
-        if let Some((_, why)) = unsaved_refusal(state, &pane).await {
+        if let Some((_, why)) = unsaved_editor::refusal(state, &pane, Act::Move).await {
             tracing::info!(pane = %pane, "agent stop: a floating pane stays floating: {why}");
             continue;
         }
@@ -166,7 +145,7 @@ pub(super) async fn dock(state: &AppState, agent: &str, req: &PanePlaceRequest) 
     if src_tab == tgt_tab {
         return refuse(StatusCode::CONFLICT, format!("NOT_FLOATING: {target} is already in your tab"));
     }
-    if let Some((status, text)) = unsaved_refusal(state, target).await {
+    if let Some((status, text)) = unsaved_editor::refusal(state, target, Act::Move).await {
         return refuse(status, text);
     }
     let beside = split.map(|c| (own, c));
@@ -223,7 +202,7 @@ pub(crate) async fn float_pane(
     let Some((src_tab, src_ws)) = home_of(state, target).await else {
         return Err((StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab")));
     };
-    if let Some(refusal) = unsaved_refusal(state, target).await {
+    if let Some(refusal) = unsaved_editor::refusal(state, target, Act::Move).await {
         return Err(refusal);
     }
     let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;

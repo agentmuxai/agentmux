@@ -2,4 +2,4 @@
 type: patch
 ---
 
-An agent's dock or float no longer drops unsaved Editor text: the pane stays where it is until the text is saved
+An agent no longer drops unsaved Editor text: it cannot dock, float or close a pane that holds some, or close the tab that pane is in, until the text is saved

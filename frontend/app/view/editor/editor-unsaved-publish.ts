@@ -4,7 +4,7 @@
 /**
  * Each window says on its own window record how many Editor files it holds unsaved: the text lives only in its page, so
  * another window that is about to remove it reads this first (window-close.ts). A record with no count means "not known".
- * It says which panes hold it too, so an agent's move of one of them is refused (srv `pane_dock.rs`).
+ * It says which panes hold it too, so an agent's move or close of one of them is refused (srv `unsaved_editor.rs`).
  * Text a reload kept for a pane not shown since counts too: that pane has no Editor to say so yet.
  */
 
