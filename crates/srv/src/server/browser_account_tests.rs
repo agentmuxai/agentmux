@@ -1008,6 +1008,37 @@ async fn a_form_that_returns_in_one_pane_leaves_the_question_another_panes_chang
     assert_eq!(up(&s).iter().map(|u| u.id.clone()).collect::<Vec<_>>(), [second.id]);
 }
 
+/// A change form sent by the person in `pane`, with nothing to say what came of it.
+fn unclear_change_in(s: &Setup, pane: &str, username: &str, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, pane, &s.site, text(username), text(password), false);
+    super::super::browser_change::landed(&s.state, pane, true, true);
+}
+
+#[tokio::test]
+async fn a_change_of_one_account_leaves_the_question_about_another_up() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    change_form(&s, "sam@example.com", "another");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the first new one");
+    let first = strip_of(&s)["id"].clone();
+    assert!(first.is_string(), "{}", strip_of(&s));
+    unclear_change_in(&s, &another_pane(&s), "sam@example.com", "the second new one");
+    assert_eq!(strip_of(&s)["id"], first, "{}", strip_of(&s));
+}
+
+#[tokio::test]
+async fn an_unclear_change_leaves_the_question_about_one_the_site_took() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    person_sends(&s, "", "the one the site took");
+    site_answers(&s, false, true);
+    let first = strip_of(&s)["id"].clone();
+    assert!(first.is_string(), "{}", strip_of(&s));
+    unclear_change_in(&s, &another_pane(&s), "alex@example.com", "the unclear one");
+    assert_eq!(strip_of(&s)["id"], first, "{}", strip_of(&s));
+}
+
 #[tokio::test]
 async fn only_the_newest_question_about_a_sites_password_is_up() {
     let s = setup(None).await;
