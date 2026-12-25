@@ -96,7 +96,6 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("USERPROFILE", HostOnly, "a host path: the image has its own home"),
     spec("HOMEDRIVE", HostOnly, "a host path: the image has its own home"),
     spec("HOMEPATH", HostOnly, "a host path: the image has its own home"),
-    spec("AGENTMUX_AGENT_MEMORY_LIMIT_MB", HostOnly, "the limit on a host agent's processes; a container has its own, which its build slot reads"),
     spec("TMPDIR", HostOnly, "a host temp folder"),
     spec("TEMP", HostOnly, "a host temp folder"),
     spec("TMP", HostOnly, "a host temp folder"),
@@ -175,7 +174,6 @@ mod tests {
         env.insert("AGENTMUX_AUTH_KEY".into(), "k".into());
         env.insert("AGENTMUX_BLOCKID".into(), "b".into());
         crate::backend::tool_store::prepend_agent_tools_path(&mut env);
-        crate::backend::process_tracker::registry::carry_memory_limit_env(&mut env);
         crate::backend::gh_guard::apply_gh_guard(&mut env);
         crate::backend::account_login_guard::strip_account_login(&mut env);
         // What the container side adds to or does with the same map.

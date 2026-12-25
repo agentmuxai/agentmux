@@ -160,8 +160,6 @@ pub async fn build_persistent_spawn_env(
 
 /// The switches of the agent's CLI that AgentMux sets through its environment, over the agent's own values.
 fn apply_cli_switches(env_vars: &mut std::collections::HashMap<String, String>, block_id: &str, block_meta: &crate::backend::obj::MetaMapType) {
-    // The build slot keeps a build inside this.
-    crate::backend::process_tracker::registry::carry_memory_limit_env(env_vars);
     // A host agent holds its own grant, not the instance key, which is the person's.
     crate::backend::host_grant::swap_key_for_spawn(env_vars, block_id, block_meta);
     // AgentMux agents message each other through jekt: the CLI's separate messaging is off by default.

@@ -40,17 +40,6 @@ build-slot.sh status                                       who holds the slot, w
 
 What counts as heavy and how agents behave around the slot (queue etiquette, not killing another agent's build) is the team's dev-host standard and is given to agents in their instructions; this spec covers what AgentMux does about it.
 
-### The job count stays inside the memory limit
-
-An agent's processes share a memory limit, and two large compiles at once can pass it, so a build could wait hours for the slot and then run out of memory. Before it queues or runs, also inside a held slot, the script sizes cargo's job count to the limit:
-
-- **The limit** is what AgentMux puts in the agent's environment (`AGENTMUX_AGENT_MEMORY_LIMIT_MB`, only where the limit is enforced), or the cgroup's `memory.max` in a container, whichever is lower. With neither, nothing changes.
-- **A job's memory** is `BUILD_SLOT_JOB_MEMORY_GB`, else the nearest `.build-slot` file above the project (`job_memory_gb`, and `check_job_memory_gb` for `check`, `clippy` and `doc`), else 2 GB. This repository says 16 and 12.
-- When cargo would run more jobs than the limit has room for, `CARGO_BUILD_JOBS` is set and a higher `-j` (to nextest, `--build-jobs`) is lowered. A count that is already low enough stays.
-- A `cargo` or `task` command with no room for one job is refused at once (exit 78), saying what to set.
-
-A `build.jobs` in a cargo configuration file is not read; the environment variable takes its place.
-
 ### Runs that are stopped, unwanted or hung
 
 - **Stopped:** when the script is gone without releasing its slot, its heartbeat subshell frees the slot within a few seconds instead of leaving it to look stale.

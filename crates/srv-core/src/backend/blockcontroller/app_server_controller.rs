@@ -180,7 +180,6 @@ impl AppServerController {
         // The workspace the "Your workspace" Operator Config entry points at.
         crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);
         crate::backend::spawn_env::workspaces::record_launch_workspace(&self.block_id, &env_vars);
-        crate::backend::process_tracker::registry::carry_memory_limit_env(&mut env_vars);
         crate::backend::gh_guard::apply_gh_guard(&mut env_vars);
         crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
         crate::backend::account_login_guard::strip_account_login(&mut env_vars);

@@ -313,21 +313,6 @@ pub fn track_spawned_agent(block_id: &str, pid: u32) {
     }
 }
 
-/// Put the memory limit an agent's processes will run under in its environment
-/// ([`ENV_AGENT_MEMORY_LIMIT_MB`](super::memory_limit::ENV_AGENT_MEMORY_LIMIT_MB)): the limit
-/// [`track_spawned_agent`] sets, or empty where none is enforced, so that a value inherited from
-/// another AgentMux is never used.
-pub fn carry_memory_limit_env(env_vars: &mut HashMap<String, String>) {
-    #[cfg(windows)]
-    let enforced = true;
-    #[cfg(target_os = "linux")]
-    let enforced = super::cgroup_linux::memory_limit_available();
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let enforced = false;
-    let limit = global().filter(|_| enforced).and_then(|r| r.agent_job_memory_limit());
-    env_vars.insert(super::memory_limit::ENV_AGENT_MEMORY_LIMIT_MB.to_string(), super::memory_limit::env_value(limit));
-}
-
 /// Where a process stands against the blocks handed one credential ([`AgentProcessRegistry::placement`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
