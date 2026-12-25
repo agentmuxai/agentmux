@@ -169,6 +169,7 @@ pub(crate) fn guard(floater: u32, previous: Option<u32>) {
     watched().push((floater, other));
     post_tick(floater, Arc::new(Mutex::new(Watch::new(other))), GUARD_TICKS, FIRST_TICK_MS);
 }
+
 /// How long the foreground is watched: this many checks, `TICK_MS` apart, the first after `FIRST_TICK_MS`.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 const GUARD_TICKS: u32 = 30;
