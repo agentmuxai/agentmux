@@ -299,6 +299,7 @@ impl SubprocessController {
         // function returns synchronously. This is required so the queue-drain
         // path inside the reader task can call `spawn_container_turn` without
         // needing the returned future to be `'static`.
+        crate::backend::turn_gate_asked::new_process(&self.block_id);
         tokio::spawn(steps::run_turn(turn, update_guard));
 
         Ok(())
@@ -360,8 +361,10 @@ impl SubprocessController {
             return;
         }
         stats.record_line(trimmed.len(), mstore, event_bus);
+        let mut stop_ungated = false;
 
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            stop_ungated = crate::backend::turn_gate_asked::observe(block_id, &parsed).is_some_and(|unasked| unasked.marked);
             // Capture session_id from provider init event.
             if let Some(sid) = parsed.get(session_id_field).and_then(|v| v.as_str()) {
                 let changed = SubprocessController::record_captured_session_id_inner(inner, sid);
@@ -432,6 +435,12 @@ impl SubprocessController {
                 global_output_zone,
                 crate::backend::transcript::origin_sig::WriterRuntime::Container,
             );
+            if stop_ungated {
+                crate::backend::transcript::append::append_output_line(broker, block_id, &crate::backend::turn_gate_asked::ended_line(), filestore.as_ref(), global_output_zone);
+            }
+        }
+        if stop_ungated {
+            crate::backend::turn_gate_asked::stop(block_id);
         }
     }
 }

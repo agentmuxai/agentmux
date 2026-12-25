@@ -441,6 +441,13 @@ impl StdoutReader {
         if self.ended_by_guard.is_some() {
             return None;
         }
+        // A tool that ran with no ask of the turn gate's hook ends a marked turn (`turn_gate_asked`).
+        if crate::backend::turn_gate_asked::observe(&self.block_id_read, parsed).is_some_and(|unasked| unasked.marked)
+            && loop_stop::interrupt_turn_of(&self.inner_read, self.my_generation_read)
+        {
+            self.ended_by_guard = Some(crate::backend::turn_gate_asked::ENDED.to_string());
+            return None;
+        }
         if let Some(stuck) = self.loop_guard.observe(parsed) {
             self.ended_by_guard = loop_stop::end_the_turn(&self.inner_read, self.my_generation_read, &self.block_id_read, self.mstore_read.as_ref(), &stuck);
         }

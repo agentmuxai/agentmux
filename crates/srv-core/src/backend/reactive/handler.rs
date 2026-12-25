@@ -894,6 +894,10 @@ impl Handler {
         // label — see `wrap_jekt_message`'s doc comment.
         let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
         let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
+        // An agent whose CLI runs tools without the gate's hook is given nothing that would mark it (`turn_gate_asked`).
+        if (requires_stop || sender.would_mark(&req)) && crate::backend::turn_gate_asked::is_ungated(&block_id) {
+            return deliver_steps::early_refusal(request_id, Some(block_id), crate::backend::turn_gate_asked::NOT_NOW.to_string(), now);
+        }
         let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
         // Legacy source-prefix format preserved for PTY controllers that don't

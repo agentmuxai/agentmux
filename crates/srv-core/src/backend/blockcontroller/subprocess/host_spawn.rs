@@ -186,6 +186,7 @@ impl SubprocessController {
         // Spawn
         // In the block's tracker before it runs (`spawn_tracked`), so every
         // descendant it spawns (bg bash, dev servers, watchers) is caught.
+        crate::backend::turn_gate_asked::new_process(&self.block_id);
         let spawned = crate::backend::process_tracker::registry::spawn_tracked(&self.block_id, &mut cmd, crate::backend::process_tracker::registry::Join::Agent);
         if spawned.is_err() {
             // The turn was marked active (and published) above; a spawn that
@@ -436,8 +437,10 @@ impl SubprocessController {
                         // so token_estimate stays consistent across controller types.
                         stats.record_line(line.len(), &mstore_read, &event_bus_read);
                         health_read.note_output();
+                        let mut stop_ungated = false;
 
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                            stop_ungated = crate::backend::turn_gate_asked::observe(&block_id_read, &parsed).is_some_and(|unasked| unasked.marked);
                             // Try to capture session/thread ID from the provider's init event.
                             // Claude: {"type":"system","subtype":"init","session_id":"..."}
                             // Gemini: {"type":"init","session_id":"..."}
@@ -466,6 +469,12 @@ impl SubprocessController {
                                 global_output_zone.as_deref(),
                                 crate::backend::transcript::origin_sig::WriterRuntime::Host,
                             );
+                            if stop_ungated {
+                                crate::backend::transcript::append::append_output_line(broker, &block_id_read, &crate::backend::turn_gate_asked::ended_line(), filestore_read.as_ref(), global_output_zone.as_deref());
+                            }
+                        }
+                        if stop_ungated {
+                            crate::backend::turn_gate_asked::stop(&block_id_read);
                         }
                     }
                 }

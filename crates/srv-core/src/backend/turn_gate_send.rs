@@ -235,6 +235,11 @@ impl Sender {
         Sender { block, marked }
     }
 
+    /// Whether the delivery of `req` from this sender marks the recipient with the sender's roots.
+    pub fn would_mark(&self, req: &InjectionRequest) -> bool {
+        self.marked && carries_work(req)
+    }
+
     /// The marker block of the message, with the field that says its sender needs the person when it does.
     pub fn wrap(&self, wrapped: String) -> String {
         if self.marked { with_sender_marked(wrapped) } else { wrapped }

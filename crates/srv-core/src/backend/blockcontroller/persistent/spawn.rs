@@ -33,6 +33,7 @@ impl PersistentSubprocessController {
         let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
         let mut config = config;
         config.cli_command = crate::backend::cli_saved_path::cli_for_start(&config.cli_command, pane);
+        crate::backend::turn_gate_asked::new_process(&self.block_id);
         let mut launch = self.start_child(&config, resume_retry_payload)?;
         let pipes = self.take_pipes(&config, &mut launch)?;
         let msg_rx = self.mark_running(&config, &mut launch, pipes.kill_tx);

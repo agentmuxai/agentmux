@@ -16,7 +16,7 @@ pub(super) fn interrupt_turn(inner: &Mutex<PersistentInner>) -> bool {
 
 /// The same, for the turn of one process: the interrupt goes out only if that process is still the current one. A
 /// replaced process's reader still sees frames for a moment, and `stdin_tx` already belongs to its successor.
-fn interrupt_turn_of(inner: &Mutex<PersistentInner>, generation: u64) -> bool {
+pub(super) fn interrupt_turn_of(inner: &Mutex<PersistentInner>, generation: u64) -> bool {
     let tx = {
         let g = inner.lock().unwrap();
         if g.spawn_generation != generation {

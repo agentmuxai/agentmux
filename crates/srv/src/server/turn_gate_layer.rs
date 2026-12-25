@@ -129,6 +129,9 @@ async fn run(mode: GateMode, state: &AppState, req: Request<Body>, next: Next) -
 #[derive(serde::Deserialize)]
 pub(crate) struct CheckRequest {
     tool: String,
+    /// The CLI's id of the call.
+    #[serde(default)]
+    id: String,
     /// The hook's identifier of the call's input, so an allow binds to that call and no other.
     #[serde(default)]
     digest: String,
@@ -145,6 +148,9 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     let enforcing = mode == GateMode::Enforce;
     let block_id = caller.as_deref().and_then(Caller::uid).and_then(|uid| super::availability_view::block_of_uid(state.reactive_handler, uid));
     let digest: String = req.digest.chars().take(128).collect();
+    if let Some(block_id) = block_id.as_deref() {
+        crate::backend::turn_gate_asked::asked(block_id, &req.id.chars().take(128).collect::<String>());
+    }
     let (refused, reason) = match block_id {
         Some(block_id) => (
             turn_gate::check_harness(mode, &block_id, &req.tool, &digest, &turn_gate_panel::clean_words(&req.summary), agentmux_common::time::now_ms_u64()),

@@ -79,12 +79,13 @@ fn ask_srv_written(payload: &str, enforcing: bool) -> Value {
 #[test]
 fn the_hook_asks_srv_with_the_agents_own_token_and_obeys_its_refusal() {
     let (handle, _guard) = with_srv(r#"{"verdict":"refuse","enforcing":true,"reason":"needs_person: wait"}"#, "gate-test-refused");
-    let out = ask_srv(r#"{"tool_name":"Write","tool_input":{"file_path":"/a","content":"x"}}"#);
+    let out = ask_srv(r#"{"tool_name":"Write","tool_use_id":"toolu_gate","tool_input":{"file_path":"/a","content":"x"}}"#);
     assert_eq!(denied(&out), Some("needs_person: wait"));
     let seen = handle.join().unwrap();
     assert!(seen.starts_with("POST /api/v1/agent/turn-gate/check"), "{seen}");
     assert!(seen.to_ascii_lowercase().contains("x-agent-token: agent-token"), "{seen}");
     assert!(seen.contains(r#""tool":"Write""#) && !seen.contains(r#""content""#), "what the call writes is never sent: {seen}");
+    assert!(seen.contains(r#""id":"toolu_gate""#), "the call is named: {seen}");
 }
 
 #[test]

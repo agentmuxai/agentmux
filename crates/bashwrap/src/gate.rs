@@ -38,6 +38,8 @@ struct PreToolUse {
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+    #[serde(default)]
+    tool_use_id: String,
 }
 
 /// What the hook is started with.
@@ -142,7 +144,7 @@ async fn decide(stdin_payload: &str, enforcing_by_command: bool) -> Value {
 async fn ask(call: &PreToolUse) -> Option<Answer> {
     let client = WpsClient::from_env()?;
     let token = std::env::var("AGENTMUX_AGENT_TOKEN").ok();
-    let body = json!({ "tool": call.tool_name, "digest": digest_of(&call.tool_name, &call.tool_input), "summary": summary_of(&call.tool_name, &call.tool_input) });
+    let body = json!({ "tool": call.tool_name, "id": call.tool_use_id, "digest": digest_of(&call.tool_name, &call.tool_input), "summary": summary_of(&call.tool_name, &call.tool_input) });
     let reply = client.post_json(CHECK_PATH, token.as_deref(), &body, ANSWER_WITHIN).await.ok()?;
     read_answer(&reply)
 }
