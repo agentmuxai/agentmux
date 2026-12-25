@@ -426,14 +426,15 @@ describe("chooseForms: the words worth a second line", () => {
     });
 });
 
-// The strip's own items, as measured in a browser (rounded as the strip rounds them), at every width.
+// The strip's own items, as a browser measured them in the app's face and sizes (rounded as the strip rounds them,
+// the readout with the fixed boxes of its figures), at every width.
 describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
-    const measured = { runtime: 141, auth: 129, ctx: 128, stats: 72, hostShell: 87, label: 42 };
-    const short = { auth: 19, ctx: 80, stats: 56, hostShell: 75, label: 15 };
-    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 18: 117, 15: 95, 12: 79, 9: 60, 7: 50 } };
-    const gap = 8;
+    const measured = { runtime: 172, auth: 144, ctx: 137, stats: 77, hostShell: 93, label: 42 };
+    const short = { auth: 18, ctx: 79, stats: 62, hostShell: 75, label: 14 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 18: 120, 15: 102, 12: 84, 9: 66, 7: 54 } };
+    const gap = 5;
     const items = (widths: Record<string, number>) => {
-        const folded = foldLabelWidth(widths, widths.label ?? 0, 6);
+        const folded = foldLabelWidth(widths, widths.label ?? 0, 5);
         return ["seat", "runtime", "auth", "ctx", "stats", "hostShell"].map((key) => ({ key, width: folded[key] ?? 0 }));
     };
     const strip = (seat: number, seatShort: number, available: number) => {
@@ -448,15 +449,18 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
     };
     /** The seat's tag, long ("Leader · product") and short, or one that has a single form. */
     const seats = [
-        ["a long role tag", 88, 46],
-        ["a short role tag", 46, 46],
+        ["a long role tag", 110, 50],
+        ["a short role tag", 50, 50],
     ] as const;
 
+    // The one exception: the NATIVE / CONTAINER tag's full word comes before the account's name (`keptWords`), so at
+    // the width where the word first fits, and the name no longer fits beside it, the name gives way.
     it.each(seats)("never shows a shorter name in a wider strip of as many lines, with %s", (_, seat, seatShort) => {
         let before = strip(seat, seatShort, 184);
         for (let available = 185; available <= 884; available++) {
             const now = strip(seat, seatShort, available);
-            if (now.lines.length === before.lines.length)
+            const tagReturns = before.keys.has("label") && !now.keys.has("label");
+            if (now.lines.length === before.lines.length && !tagReturns)
                 expect(now.account, `${available} px`).toBeGreaterThanOrEqual(before.account);
             before = now;
         }
@@ -464,7 +468,7 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
 
     it("keeps the readout on the context reading's line wherever the two fit one", () => {
         for (let available = 184; available <= 884; available++) {
-            const { lines } = strip(88, 46, available);
+            const { lines } = strip(110, 50, available);
             const line = lines.find((l) => [...l.left, ...l.right].includes("ctx"))!;
             expect([...line.left, ...line.right], `${available} px`).toContain("stats");
         }
@@ -472,7 +476,7 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
 
     it("cuts a long role tag before it cuts the account's name to a letter", () => {
         for (let available = 184; available <= 884; available++) {
-            const { keys, account } = strip(88, 46, available);
+            const { keys, account } = strip(110, 50, available);
             if (account === 1) expect(keys.has("seat"), `${available} px`).toBe(true);
         }
     });

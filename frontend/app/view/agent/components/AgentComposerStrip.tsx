@@ -38,7 +38,8 @@ import { lineCost, type StripLine } from "./composer-lines";
 import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./composer-lines-view";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
+import { FIGURE_CH, figureStyle, formatTokenFigure } from "@/util/figures";
+import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
@@ -253,8 +254,8 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
         const t = props.contextTokens;
         const w = props.contextWindow;
         if (t == null || t <= 0) return null;
-        if (w == null) return `${formatCompactNumber(t)} ctx`;
-        return `${formatCompactNumber(t)} / ${formatCompactNumber(w)}`;
+        if (w == null) return `${formatTokenFigure(t)} ctx`;
+        return `${formatTokenFigure(t)} / ${formatCompactNumber(w)}`;
     };
 
     // Tier 3 — explicit countdown, visible inline (not hover-gated) once
@@ -370,7 +371,7 @@ function authSlot(props: AgentComposerStripProps): Slot {
             // With room to spare it shows the address cut in the middle instead ("taylo…@mail.dev"), by the budget
             // the strip gives it; a switch pending ("a@x → b@y") has no middle form and keeps the letter.
             const shown = () => {
-                if (!compact()) return remaining() ? `${label()} · ${remaining()}` : label();
+                if (!compact()) return remaining() ? <CountdownLabel label={label()} left={remaining()!} /> : label();
                 if (props.authStatus === "unauthenticated") return "!";
                 const room = props.pendingAccountLabel ? undefined : budget?.();
                 return room === undefined ? accountInitial(label()) : fitChipLabel(labelWith((email) => email), room, props.providerId);
@@ -420,6 +421,31 @@ function authSlot(props: AgentComposerStripProps): Slot {
             );
         },
     };
+}
+
+/** The context reading, its used part in a box of fixed width ("9k / 1.0m" takes the room of "999k / 1.0m"). */
+function ctxLabel(text: string | null, short: boolean): JSX.Element {
+    if (text == null) return t("composerStrip.session");
+    const shown = short ? shortContextText(text) : text;
+    const end = shown.search(/[\s/]/);
+    return (
+        <span>
+            <span style={figureStyle(FIGURE_CH.tokens)}>{shown.slice(0, end)}</span>
+            {shown.slice(end)}
+        </span>
+    );
+}
+
+/** The widest the countdown to auto-compact shows. */
+const COUNTDOWN_CH = "~10.0k to auto-compact".length;
+
+/** The account with the time left before it switches. */
+function CountdownLabel(props: { label: string; left: string }): JSX.Element {
+    return (
+        <span>
+            {props.label} · <span style={figureStyle(FIGURE_CH.time)}>{props.left}</span>
+        </span>
+    );
 }
 
 function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
@@ -475,7 +501,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
                                 : compactionOnlyTitle(compactionHistoryOf(props))
                         }
-                        label={compact() ? shortContextText(d.ctxText() ?? t("composerStrip.session")) : (d.ctxText() ?? t("composerStrip.session"))}
+                        label={ctxLabel(d.ctxText(), compact())}
                     />
                     <Show when={!compact() && d.ctxCountdownText()}>
                         <span
@@ -483,7 +509,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                             classList={{ "agent-composer-strip-ctx-countdown--critical": d.ctxClass().endsWith("critical") }}
                             {...tip(t("composerStrip.countdownTip"))}
                         >
-                            {d.ctxCountdownText()}
+                            <span style={figureStyle(COUNTDOWN_CH)}>{d.ctxCountdownText()}</span>
                         </span>
                     </Show>
                     {compactBtn()}
@@ -738,8 +764,8 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
             const cut = key === "runtime" && keys.includes(SEAT_KEY) ? labelCutOff(el) * zoomRatio(refs) : 0;
             if (cut > 0) total = Math.min(total + cut, stripWidth() || Infinity);
             // Rounded up, never to the nearest: a width reported short makes the fit check optimistic, and the row's
-            // own CSS wrap then breaks a few px before the JS split does (composer-forms.ts `slotWidthBucket`).
-            widths[key] = slotWidthBucket(key, total);
+            // own CSS wrap then breaks a few px before the JS split does.
+            widths[key] = Math.ceil(total);
         }
         setSlotWidths(widths);
     });

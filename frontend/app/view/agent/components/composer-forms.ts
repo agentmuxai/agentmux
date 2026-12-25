@@ -50,18 +50,6 @@ export function foldLabelWidth(widths: Record<string, number>, labelWidth: numbe
     return { ...widths, [LABEL_KEY]: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
 }
 
-/** The slots whose text ticks while a turn runs: the context reading, and the CPU and memory figures. */
-const TICKING = new Set(["ctx", "stats"]);
-
-/**
- * A slot's measured width as the layout takes it, in whole pixels, never less than measured. A ticking slot goes up
- * to the next 8 px, so a figure gaining a few pixels can't flip the forms or the rows. The others change only when
- * what they say does, and rounding them too cost a pane room it had (#52347).
- */
-export function slotWidthBucket(key: string, px: number): number {
-    return TICKING.has(key) ? Math.ceil(px / 8) * 8 : Math.ceil(px);
-}
-
 /**
  * The keys that show their compact form. `full` holds every slot's width in its full form and `compact` the width
  * of those that have a compact form (a slot the strip hides measures 0 in `full` and takes no part). `rowCount`

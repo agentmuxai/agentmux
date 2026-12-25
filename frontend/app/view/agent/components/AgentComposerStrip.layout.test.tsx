@@ -207,18 +207,16 @@ describe("AgentComposerStrip — measured row layout", () => {
         expect(layout(container)).toEqual(TWO_ROWS);
     });
 
-    it("rounds the ticking context reading up to the next 8 px, so a figure gaining a few px changes nothing", () => {
+    it("takes the ticking context reading in whole pixels, with no spare room rounded in", () => {
         const { container } = renderStrip();
         widths.ctxReading = 83;
-        expect(narrowestOneRow(container)).toBe(514);
-        widths.ctxReading = 90;
-        expect(narrowestOneRow(container)).toBe(514);
-        widths.ctxReading = 91;
-        expect(narrowestOneRow(container)).toBe(522);
-        // Three width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
+        expect(narrowestOneRow(container)).toBe(507);
+        widths.ctxReading = 90.2;
+        expect(narrowestOneRow(container)).toBe(515);
+        // Two width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
     }, 20_000);
 
-    it("rounds a slot that doesn't tick up to a whole pixel only", () => {
+    it("rounds a slot up to a whole pixel", () => {
         const { container } = renderStrip();
         widths.auth = 96.2;
         expect(narrowestOneRow(container)).toBe(511);
@@ -227,7 +225,7 @@ describe("AgentComposerStrip — measured row layout", () => {
     it("adds the column gap between the children of a multi-child slot", () => {
         columnGap = "4px";
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(526);
+        expect(narrowestOneRow(container)).toBe(522);
     });
 
     it("scales the gaps by the strip's zoom (its rect over its layout width)", () => {
@@ -241,8 +239,8 @@ describe("AgentComposerStrip — measured row layout", () => {
         columnGap = "10px";
         outerWidth = 200;
         const { container } = renderStrip();
-        // 120 + 100 + (160 + 20 -> 184) + (110 + 20 -> 130) = 534, plus 3 gaps of 8 x 2.
-        expect(narrowestOneRow(container)).toBe(582);
+        // 120 + 100 + (160 + 20) + (110 + 20) = 530, plus 3 gaps of 8 x 2.
+        expect(narrowestOneRow(container)).toBe(578);
     });
 
     it("reads the gap between a row's children from --space-2, 8 px when it can't", () => {

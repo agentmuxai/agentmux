@@ -10,7 +10,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 
-import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, slotWidthBucket, type RankedSlot } from "./composer-forms";
+import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
@@ -45,13 +45,13 @@ function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measur
     for (const { key, budgets } of slots) {
         for (const budget of budgets ?? []) {
             const width = widthOf(`${key}:b${budget}`);
-            if (width > 0) (out.middle[key] ??= {})[budget] = slotWidthBucket(key, width);
+            if (width > 0) (out.middle[key] ??= {})[budget] = Math.ceil(width);
         }
         for (const form of ["full", "compact"] as const) {
             const el = root.querySelector(`[data-probe="${key}:${form}"]`);
             // 0 is no measurement (no layout engine, or the strip is not shown): the forms stay as they are.
             const width = el ? el.getBoundingClientRect().width : 0;
-            if (width > 0) out[form][key] = slotWidthBucket(key, width);
+            if (width > 0) out[form][key] = Math.ceil(width);
         }
     }
     return out;

@@ -5,11 +5,13 @@ import { describe, expect, it } from "vitest";
 
 import { DWELL_MS, SPARE_PX, bestLines, lineCost, linesFit, nextLines, type LineItem, type LinesInput, type LinesState, type StripLine } from "./composer-lines";
 
-const GAP = 6;
+const GAP = 5;
 
-/** Item widths as the strip measures them: a full form and the short one it takes when narrow. */
-const FULL: Record<string, number> = { runtime: 224, auth: 132, seat: 52, stats: 80, ctx: 152, hostShell: 196 };
-const SHORT: Record<string, number> = { runtime: 224, auth: 30, seat: 52, stats: 72, ctx: 88, hostShell: 144 };
+// The items as a browser measured them in the app's face and sizes, rounded up as the strip rounds them: a full form
+// and the short one an item takes when narrow. A leader's strip, the role tag being the longest; Shell has the
+// NATIVE tag in it, and the readout the fixed boxes of its figures.
+const FULL: Record<string, number> = { runtime: 172, auth: 144, seat: 110, stats: 77, ctx: 137, hostShell: 140 };
+const SHORT: Record<string, number> = { runtime: 172, auth: 18, seat: 50, stats: 62, ctx: 79, hostShell: 93 };
 
 const itemsOf = (widths: Record<string, number>, keys = Object.keys(widths)): LineItem[] => keys.map((key) => ({ key, width: widths[key] }));
 const keys = (line: StripLine): string[] => [...line.left, ...line.right];
@@ -57,7 +59,7 @@ describe("bestLines", () => {
     });
 
     it("puts the role on the bottom line with Shell when the model button needs a line of its own", () => {
-        expect(shape(bestLines(itemsOf(SHORT), 284, GAP))).toBe("auth|stats+ctx / runtime| / seat|hostShell");
+        expect(shape(bestLines(itemsOf(SHORT), 190, GAP))).toBe("auth|stats+ctx / runtime| / seat|hostShell");
     });
 
     it("keeps the model button on Shell's line where the two fit one", () => {
@@ -111,11 +113,11 @@ function strip(available: number) {
 }
 
 describe("nextLines", () => {
-    it("never adds a line while the same items can be rearranged in the lines there are", () => {
+    it("adds no line for a changed width while the same items can be rearranged in the lines there are", () => {
         for (let available = 200; available <= 900; available += 1) {
             const s = strip(available);
             let shown = s.step(SHORT).lines;
-            // The readout and the reading tick up and down by a character (8 px steps).
+            // Widths that change while the pane's does not (another reading, another account name).
             for (const [stats, ctx] of [[80, 88], [72, 96], [88, 96], [72, 88], [80, 104], [72, 88]]) {
                 const widths = { ...SHORT, stats, ctx };
                 const next = s.step(widths).lines;
