@@ -96,6 +96,7 @@ pub mod pending_background_pids;
 pub mod pin_seen;
 pub mod agent_mcp_flag;
 pub mod claude_project_settings;
+pub mod claude_own_settings;
 mod json_cut;
 pub mod mcp_config_file;
 pub mod folder_overlap;

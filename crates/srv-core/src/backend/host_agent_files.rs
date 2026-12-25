@@ -222,13 +222,18 @@ fn plain_in_quotes(path: &Path) -> bool {
     !path.to_string_lossy().chars().any(|c| matches!(c, '"' | '$' | '`' | '\n'))
 }
 
+/// The wrapper a host agent of `work_dir` is given by path: the one that ships with this install, when it is outside
+/// the folder and its path can be quoted.
+pub(crate) fn wrapper_for(work_dir: &str) -> Option<PathBuf> {
+    crate::backend::tool_store::bashwrap_path().filter(|path| plain_in_quotes(path) && crate::backend::mcp_folder_rule::is_outside(path, work_dir))
+}
+
 /// `settings` (the text of the settings AgentMux renders for an agent) as it is given to a host agent of
 /// `work_dir`: each of AgentMux's own hooks names the wrapper by the absolute path of the one that ships with
 /// this install, never by a bare name. Where none ships outside the folder, those hooks are taken out: no hook
 /// rather than a command found by name. Text that is not a JSON object is returned as it is.
 pub fn settings_with_hooks_by_path(settings: &str, work_dir: &str) -> String {
-    let wrapper = crate::backend::tool_store::bashwrap_path()
-        .filter(|path| plain_in_quotes(path) && crate::backend::mcp_folder_rule::is_outside(path, work_dir));
+    let wrapper = wrapper_for(work_dir);
     if wrapper.is_none() {
         tracing::warn!(work_dir, "no agentmux-bashwrap ships outside this folder: the agent's settings are written without AgentMux's hooks");
     }
