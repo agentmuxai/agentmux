@@ -12,7 +12,7 @@ use base64::Engine;
 use ring::rand::SystemRandom;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::{json, Value};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Where Google exchanges an assertion for a token. The only address a key's assertion is ever sent to.
 pub const TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
@@ -38,10 +38,11 @@ impl ServiceAccount {
     pub fn parse(json: &str) -> Result<Self, String> {
         let mut doc: Value = serde_json::from_str(json).map_err(|_| "it is not JSON".to_string())?;
         // The private key is moved out of the parsed document, so no copy of it stays in `doc` when it is dropped.
-        let mut pem = match doc.get_mut("private_key").map(Value::take) {
+        // Cleared when it goes out of scope, so a refusal below clears it too.
+        let pem = Zeroizing::new(match doc.get_mut("private_key").map(Value::take) {
             Some(Value::String(pem)) => pem,
             _ => String::new(),
-        };
+        });
         let text = |name: &str| doc.get(name).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
         if text("type") != "service_account" {
             return Err("it is not a service account key (its type must be service_account)".to_string());
@@ -58,9 +59,8 @@ impl ServiceAccount {
             return Err("its project id is not a Google Cloud project id".to_string());
         }
         withhold_pem(&pem);
-        let key = key_from_pem(pem.trim());
-        pem.zeroize();
-        Ok(Self { client_email, project_id, key_id, key: key? })
+        let key = key_from_pem(pem.trim())?;
+        Ok(Self { client_email, project_id, key_id, key })
     }
 
     /// The assertion to exchange for a token at `now` (seconds since 1970): a JWT for [`SCOPE`], signed RS256.

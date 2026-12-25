@@ -258,7 +258,7 @@ pub fn hooks_dir_for(env: &HashMap<String, String>, process: impl Fn(&str) -> Op
     let home = get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
-        .or_else(dirs::home_dir)
+        .or_else(agentmux_common::home::dir)
         .unwrap_or_default();
     let dir = gh_agent_hooks_dir(&get, &home, cfg!(windows));
     is_guard_hooks_dir(&dir).then_some(dir)

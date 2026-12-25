@@ -616,7 +616,7 @@ pub fn failure_words(run: &JobRun) -> String {
 
 /// The task's title: the job's name and how it failed.
 pub fn task_title(run: &JobRun) -> String {
-    format!("Job failed: {} ({})", one_line(&run.job_name), failure_words(run))
+    format!("Drone failed: {} ({})", one_line(&run.job_name), failure_words(run))
 }
 
 fn one_line(text: &str) -> String {

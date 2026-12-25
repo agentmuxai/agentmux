@@ -34,6 +34,9 @@ import { t } from "@/app/i18n/i18n";
 const [requests, setRequests] = createSignal<DesktopRequest[]>([]);
 const [grants, setGrants] = createSignal<DesktopGrantView[]>([]);
 
+/** Asks srv for its list again; set once the window follows it. */
+let askAgain: () => Promise<void> = async () => {};
+
 /** The requests waiting for the user, as srv last said. */
 export { requests as desktopRequests };
 /** The apps agents may drive right now, as srv last said. */
@@ -41,7 +44,13 @@ export { grants as desktopGrants };
 
 /** Sends the answer to srv through the host, the one way an approval can, and drops the request from the list. */
 async function decideRequest(r: DesktopRequest, choice: DesktopChoice): Promise<void> {
-    await getApi().approvals.decideDesktop!(r.id, choice);
+    try {
+        await getApi().approvals.decideDesktop!(r.id, choice);
+    } catch (e) {
+        // An answer that failed may be to a request srv no longer has: its list, asked again, closes what is left of it.
+        void askAgain();
+        throw e;
+    }
     setRequests((list) => list.filter((x) => x.id !== r.id));
 }
 
@@ -131,7 +140,7 @@ export function startDesktopRequests(): void {
             })
         )
     );
-    followSrvList({
+    askAgain = followSrvList({
         name: "desktop requests",
         subscribe: (onAnswer) => onMuxEvent(WpsEvent.AppDesktop, onAnswer),
         fetch: () => RpcApi.AppDesktopCommand(TabRpcClient),

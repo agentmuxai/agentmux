@@ -106,6 +106,7 @@ pub mod m0056_drone_triggers;
 pub mod m0057_schedule_creator_uid;
 pub mod m0058_person_trigger_creators;
 pub mod m0059_drone_grant_slugs;
+pub mod m0060_settings_missed_renames;
 pub mod backup;
 pub mod gate;
 pub mod prepare;
@@ -306,4 +307,5 @@ static REGISTRY: &[&(dyn Migration + Sync)] = &[
     &m0057_schedule_creator_uid::M0057ScheduleCreatorUid,
     &m0058_person_trigger_creators::M0058PersonTriggerCreators,
     &m0059_drone_grant_slugs::M0059DroneGrantSlugs,
+    &m0060_settings_missed_renames::M0060SettingsMissedRenames,
 ];

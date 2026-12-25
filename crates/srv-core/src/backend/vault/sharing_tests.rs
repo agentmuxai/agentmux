@@ -13,19 +13,23 @@ use agentmux_common::jekt_sign::generate_lan_keypair;
 
 use super::*;
 use crate::backend::storage::store::Store;
-use crate::backend::storage::vault::{VaultInfoRow, VaultRow};
+use crate::backend::storage::vault::{VaultActivityRow, VaultInfoRow, VaultRow};
+use crate::backend::storage::vault_versions::VaultVersionRow;
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
+use crate::backend::user_sync::members::{Change, Policy};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
-use crate::backend::user_sync::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::round::{still_names, sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::status;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sharing_rejoin;
+use crate::backend::vault::sharing_question;
 use crate::backend::vault::sharing_remove;
+use crate::backend::vault::sharing_review;
 use crate::backend::vault::sharing_stop;
 use crate::backend::vault::versions::KEPT_PREFIX;
 use crate::backend::vault::sync_pass::{self, Pass};
@@ -101,6 +105,12 @@ impl Machine {
         sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true, None).unwrap()
     }
 
+    /// A pass with no round since the last record was put off.
+    fn pass_before_a_round(&self, at: i64) -> Pass {
+        let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, false, None).unwrap()
+    }
+
     /// A pass that may write only for the collections in `verified` (a round has finished in them).
     fn pass_in(&self, at: i64, verified: &std::collections::BTreeSet<String>) -> Pass {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
@@ -165,7 +175,20 @@ impl Session for Mine<'_> {
 
 /// `asker` runs one round of `collection` with `host`.
 fn round(asker: &Machine, host: &Machine, collection: &str) -> Round {
-    sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource)
+    // As the loop asks: a round only with a computer the asker lists. One it has removed is only told that it was.
+    let listed = sharing_remove::machines(&asker.store.conn().lock().unwrap(), collection).iter().any(|m| m.id == host.id);
+    if !listed {
+        return tell(asker, host, collection);
+    }
+    let r = sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource);
+    // As the loop notes it, for what stopping may delete.
+    status::note_same(collection, &host.id, NOW, &r.ended);
+    r
+}
+
+/// The call the loop makes to a computer that `asker` has removed.
+fn tell(asker: &Machine, host: &Machine, collection: &str) -> Round {
+    tell_removed(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection)
 }
 
 /// `b` joins a Vault `a` offers, as the loop does: asks what is offered, joins, and takes the chain and the keys.
@@ -183,6 +206,9 @@ fn shared_work_on_a(a: &Machine) -> String {
     a.add_entry("entry-1", "Invoice provider key", WORK);
     a.share(WORK, "maple-laptop")
 }
+
+#[path = "sharing_rejoin_tests.rs"]
+mod rejoin;
 
 #[test]
 fn a_vault_turned_on_for_the_lan_appears_on_the_other_machine_with_no_agent_allowed_and_its_records_follow() {
@@ -339,8 +365,12 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
     a.store.vault_delete("entry-1").unwrap();
     assert_eq!(a.pass(NOW + 20).captured.tombstoned, 1);
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
-    assert_eq!(b.pass(NOW + 21).waiting, 1);
-    assert_eq!(b.pass(NOW + 22).taken, 1);
+    let put_off = b.pass_before_a_round(NOW + 21);
+    assert_eq!((put_off.waiting, put_off.put_off), (1, 1));
+    let again = b.pass_before_a_round(NOW + 22);
+    assert_eq!((again.taken, again.put_off), (0, 0), "no round since: it waits");
+    assert_eq!(b.label_in(&arrival.vault_id, &record).as_deref(), Some("Invoice provider key (live)"));
+    assert_eq!(b.pass(NOW + 23).taken, 1);
     assert_eq!(b.label_in(&arrival.vault_id, &record), None, "the entry is gone from b's Vault");
 }
 
@@ -374,7 +404,7 @@ fn identity(m: &Machine) -> Identity<'_> {
 
 /// Stop syncing on `m`, its Vault open.
 fn stop(m: &Machine, vault: &str, at: i64) -> Result<sharing_stop::Stopped, ShareError> {
-    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at)
+    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at, true)
 }
 
 #[test]
@@ -414,7 +444,7 @@ fn an_edit_not_yet_sent_is_kept_whatever_the_clocks_say() {
     row.updated_at = 2;
     b.store.vault_update(&row).unwrap();
 
-    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2);
+    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2, true);
     assert_eq!(locked, Err(ShareError::Locked), "what is only here cannot be told: nothing is stopped");
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some());
 
@@ -443,6 +473,119 @@ fn an_entry_with_a_later_record_not_yet_in_the_vault_is_kept() {
     let stopped = stop(&b, &arrival.vault_id, NOW + 4).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
     assert_eq!(b.store.vault_get(&mine.id).unwrap().unwrap().label, mine.label, "what b had is what it keeps");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_holds_a_value_a_conflict_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let (id, _) = held(&b, &on_b, "Invoice provider key").unwrap();
+    change_value(&a, "entry-1", "changed on a", NOW + 2);
+    a.pass(NOW + 2);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    // b changes the value before it takes a's record: the change is in no log, and the take keeps it beside a's.
+    change_value(&b, &id, "changed on b", NOW + 3);
+    let ring = b.step(false, |ctx| ctx.keys.ring(&collection));
+    let taker = crate::backend::vault::sync_take::Taker { machine: &b.id, store: &b.store, ring: &ring, key: &seal::test_key(), profiles: &Known(&[]) };
+    taker.take_arrived(&collection, NOW + 4).unwrap();
+    let kept = |id: &str| -> Vec<String> {
+        let row = b.store.vault_get(id).unwrap().unwrap();
+        b.store.vault_versions(id, row.created_at).unwrap().into_iter().filter(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()).map(|v| v.state).collect()
+    };
+    assert_eq!(held(&b, &on_b, "Invoice provider key").unwrap().1, "changed on a", "the entry is as a has it");
+    assert_eq!(kept(&id).len(), 1, "and b's own value is only kept here");
+
+    let stopped = stop(&b, &on_b, NOW + 5).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(kept(&id).len(), 1, "neither the entry nor the kept value is gone");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_has_a_value_only_this_machine_holds() {
+    use crate::backend::vault::versions;
+    let states = [versions::PENDING.to_string(), versions::SENT.to_string(), versions::INTERRUPTED.to_string(), versions::OVERTAKEN.to_string(), versions::failed_at(3), versions::PREVIOUS.to_string()];
+    for state in states {
+        let (a, b) = (machine(1), machine(2));
+        let collection = shared_work_on_a(&a);
+        a.pass(NOW);
+        let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+        assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+        assert_eq!(b.pass(NOW + 1).taken, 1);
+        let (id, _) = held(&b, &on_b, "Invoice provider key").unwrap();
+        let row = b.store.vault_get(&id).unwrap().unwrap();
+        let beside = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW, replaced_by: "you".into(), how: "password change".into(), state: state.clone() };
+        b.store.vault_version_add(&beside).unwrap();
+
+        let stopped = stop(&b, &on_b, NOW + 5).unwrap();
+        // A plain earlier value goes with the copy.
+        let (deleted, kept) = if state == versions::PREVIOUS { (1, 0) } else { (0, 1) };
+        assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(deleted), kept), "{state}");
+        assert_eq!(b.store.vault_get(&id).unwrap().is_some(), kept == 1, "{state}");
+    }
+}
+
+#[test]
+fn an_entry_that_cannot_be_opened_is_left_out_and_the_rest_is_shared() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.add_entry("entry-2", "Second key", WORK);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    let mut row = a.store.vault_get("entry-1").unwrap().unwrap();
+    row.sealed = vec![0; 16];
+    a.store.vault_update(&row).unwrap();
+    change_value(&a, "entry-2", "changed on a", NOW + 2);
+
+    let pass = a.pass(NOW + 2);
+    assert_eq!((pass.captured.written, pass.captured.tombstoned, pass.unreadable), (1, 0, 1));
+    let line = crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, false, NOW + 2).unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("unreadable", 1));
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 3);
+    b.pass(NOW + 4);
+    assert!(held(&b, &on_b, "Invoice provider key").is_some(), "what cannot be read here is not ended elsewhere");
+    assert_eq!(held(&b, &on_b, "Second key").unwrap().1, "changed on a");
+}
+
+#[test]
+fn two_passes_in_a_row_that_do_not_finish_are_not_in_sync() {
+    let a = machine(1);
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    // Nothing more can be written into the log.
+    a.store.conn().lock().unwrap().execute_batch("CREATE TRIGGER no_log BEFORE INSERT ON db_sync_log BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+    change_value(&a, "entry-1", "changed", NOW + 1);
+    let run = || sync_pass::run(&a.store, &identity(&a), &seal::test_key(), &Known(&[]), NOW + 1, true, None);
+    let state = || crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, false, NOW + 1).map(|l| l.state);
+    assert!(run().is_err());
+    assert_ne!(state().as_deref(), Some("stalled"), "one alone may pass");
+    assert!(run().is_err());
+    assert_eq!(state().as_deref(), Some("stalled"));
+    a.store.conn().lock().unwrap().execute_batch("DROP TRIGGER no_log").unwrap();
+    run().unwrap();
+    assert_ne!(state().as_deref(), Some("stalled"));
+}
+
+#[test]
+fn a_value_kept_after_an_entry_was_judged_keeps_it_from_being_deleted() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "Left as it was", WORK);
+    let key = seal::test_key();
+    let judged = sharing_stop::held_now(&a.store, vec!["entry-1".into()], &key, &Known(&[])).unwrap();
+    // Between the judging and the delete: the entry is as it was, and a conflict has kept a value beside it.
+    let row = a.store.vault_get("entry-1").unwrap().unwrap();
+    let version = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW, replaced_by: "b".into(), how: "synced".into(), state: format!("{KEPT_PREFIX}changed on b") };
+    a.store.vault_version_add(&version).unwrap();
+
+    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[])).unwrap(), (0, 1));
+    assert!(a.store.vault_get("entry-1").unwrap().is_some());
 }
 
 #[test]
@@ -553,6 +696,20 @@ fn an_entry_kept_on_stop_is_never_put_in_a_shared_vault() {
 }
 
 #[test]
+fn a_part_way_stop_taken_up_long_after_keeps_every_entry_left() {
+    let (a, b) = (machine(1), machine(2));
+    let on_b = arrived_with_two_entries(&a, &b);
+    let trigger = "BEFORE DELETE ON db_vault_entries WHEN old.label = 'Second key'";
+    b.store.conn().lock().unwrap().execute_batch(&format!("CREATE TRIGGER fails {trigger} BEGIN SELECT RAISE(ABORT, 'no'); END")).unwrap();
+    assert!(stop(&b, &on_b, NOW + 2).is_err());
+    b.store.conn().lock().unwrap().execute_batch("DROP TRIGGER fails").unwrap();
+
+    let stopped = stop(&b, &on_b, NOW + 3 + status::STALE_MS).unwrap();
+    assert_eq!(stopped.entries_deleted, Some(0));
+    assert!(held(&b, &on_b, "Second key").is_some(), "the others may not have it any more");
+}
+
+#[test]
 fn a_stop_that_failed_at_any_step_ends_as_one_that_did_not_when_asked_again() {
     // With an entry only b has the Vault stays with it; with none the Vault goes.
     for made_here in [true, false] {
@@ -588,6 +745,58 @@ fn a_stop_that_failed_at_any_step_ends_as_one_that_did_not_when_asked_again() {
 }
 
 #[test]
+fn stopping_on_two_computers_one_after_the_other_leaves_an_entry_made_on_one_of_them_on_both() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    // The computer that made the Vault is off from here.
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert_eq!(c.pass(NOW + 3).taken, 1);
+    // Each has said to the other what it holds.
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&b, &c, &collection).ended, Ended::Synced));
+
+    stop(&b, &on_b, NOW + 4).unwrap();
+    stop(&c, &on_c, NOW + 5).unwrap();
+    assert!(held(&b, &on_b, "Made here").is_some(), "b still has it");
+    assert!(held(&c, &on_c, "Made here").is_some(), "c still has it");
+    assert!(held(&c, &on_c, "Invoice provider key").is_none(), "what the computer that made the Vault wrote is a copy");
+}
+
+#[test]
+fn an_entry_written_by_the_computer_that_made_the_vault_is_kept_once_that_computer_is_removed() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    // Each asks the other, so c knows of the removal and has heard what b holds.
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&b, &c, &collection).ended, Ended::Synced));
+    c.pass(NOW + 3);
+
+    let stopped = stop(&c, &on_c, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert!(held(&c, &on_c, "Invoice provider key").is_some());
+}
+
+#[test]
+fn an_entry_deleted_on_another_computer_and_still_here_is_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    assert_eq!(a.pass(NOW + 2).captured.tombstoned, 1);
+    // The delete is in b's log and not yet in b's Vault.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+}
+
+#[test]
 fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     let (_a, b, c, collection, on_b, _) = three_in_work();
     b.add_entry("entry-new", "Made here", &on_b);
@@ -596,8 +805,6 @@ fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     for _ in 0..2 {
         assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     }
-    let said = crate::backend::user_sync::floor::held_by_peers(&b.store.conn().lock().unwrap(), &collection, std::slice::from_ref(&c.id)).unwrap();
-    assert!(said.get(&b.id).is_some_and(|seq| *seq > 0), "c has said it holds what b wrote: {said:?}");
     sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
 
     let stopped = stop(&b, &on_b, NOW + 4).unwrap();
@@ -945,6 +1152,454 @@ fn what_a_removed_machine_wrote_before_the_removal_stays_with_the_machines_that_
     assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"));
 }
 
+#[test]
+fn the_pane_does_not_say_in_sync_while_changes_wait_and_its_history_names_whose_clock_was_ahead() {
+    let (a, b, c, collection, _, _) = three_in_work();
+    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap();
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &Ended::Synced, 0);
+    status::note(&collection, &c.id, now, &Ended::Synced, 0);
+    for _ in 0..sync_capture::STUCK_AFTER {
+        sync_capture::retake_mark(&a.store, &collection, "a-record", None).unwrap();
+        sync_capture::retried(&a.store, &collection, "a-record").unwrap();
+    }
+    let line = listed(&a).sync.unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("waiting", 1));
+    sync_capture::retake_clear(&a.store, &collection, "a-record").unwrap();
+    assert_eq!(listed(&a).sync.unwrap().state, "in_sync");
+    status::refused(&collection, &b.id, &["skew".to_string()]);
+    assert_eq!(listed(&a).sync.unwrap().state, "clock");
+    status::refused(&collection, &b.id, &["fork".to_string()]);
+    assert_eq!(listed(&a).sync.unwrap().state, "refused");
+    status::forget(&collection);
+
+    for (whose, at) in [(&b.id, now), (&a.id, now + 1), (&b.id, now + 2)] {
+        note_clock(&a.store.conn().lock().unwrap(), &collection, whose, at).unwrap();
+    }
+    let history = listed(&a).history.unwrap();
+    let mut clocks: Vec<(&str, i64)> = history.iter().filter(|l| l.kind.starts_with("clock")).map(|l| (l.kind.as_str(), l.at)).collect();
+    clocks.sort();
+    assert_eq!(clocks, vec![("clock", now + 2), ("clockHere", now + 1)], "one line for each machine, at the last time");
+    assert!(history.iter().find(|l| l.kind == "clock").is_some_and(|l| !l.machine.is_empty()), "and the other one is named");
+}
+
+/// A moment longer ago than removals are kept for, and then some.
+const LONG_AGO: i64 = NOW - 91 * 86_400_000;
+
+/// `m`'s last round of `collection` ended long ago.
+fn was_away(m: &Machine, collection: &str) {
+    let changed = m.store.conn().lock().unwrap().execute("UPDATE db_sync_contact SET at_ms = ?2 WHERE collection = ?1", rusqlite::params![collection, LONG_AGO]).unwrap();
+    assert_eq!(changed, 1, "a round that finished was noted");
+}
+
+/// b holds a's entry; then a deletes it and lets the removal go, as it does once it is old enough. The entry's record, the
+/// Vault's id on b, and the collection.
+fn b_misses_a_removal(a: &Machine, b: &Machine) -> (String, String, String) {
+    let collection = shared_work_on_a(a);
+    a.pass(NOW);
+    let on_b = b_joins(a, b, "maple-laptop").vault_id;
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    a.pass(NOW + 2);
+    let gone = crate::backend::user_sync::floor::compact(&a.store.conn().lock().unwrap(), &collection, &[], NOW + 91 * 86_400_000).unwrap();
+    assert!(gone > 0, "a let the removal go");
+    (record, on_b, collection)
+}
+
+fn waiting(m: &Machine, vault: &str) -> (Vec<String>, Option<String>) {
+    let shared = vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    (shared.only_here.unwrap_or_default().into_iter().map(|l| l.label).collect(), shared.sync.map(|l| l.state))
+}
+
+#[test]
+fn a_machine_back_after_the_horizon_lists_what_the_others_no_longer_have_and_sends_nothing_until_answered() {
+    let (a, b) = (machine(1), machine(2));
+    let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+    // Changed and added on b while it was away.
+    b_edits(&b, &on_b, &record, "changed while away", NOW + 3);
+    b.add_entry("entry-2", "Added while away", &on_b);
+    b.pass(NOW + 4);
+    was_away(&b, &collection);
+
+    // a asks b first: b has not looked yet, so it gives nothing.
+    assert_eq!(round(&a, &b, &collection).pulled, 0);
+
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert_eq!(r.pushed, 0, "{r:?}");
+    assert_eq!(waiting(&b, &on_b), (vec!["changed while away".to_string()], Some("review".to_string())), "what b added itself is not asked about");
+    let asked = round(&a, &b, &collection);
+    assert_eq!(asked.pulled, 0, "nothing is given while the answer is waited for");
+    assert_eq!((asked.peer_asks, asked.behind), (true, 0), "a is told why, and does not count itself behind: {asked:?}");
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &asked.ended, asked.behind);
+    status::asking(&collection, &b.id);
+    let line = vaults::list_for(&a.store, Some(&a.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap().sync.unwrap();
+    assert_eq!(line.state, "peer_review");
+    assert!(line.machine.is_some_and(|name| !name.is_empty()), "and the other one is named");
+    status::forget(&collection);
+    a.pass(NOW + 5);
+    assert!(a.store.vault_list().unwrap().is_empty(), "nothing came back by itself");
+}
+
+#[test]
+fn an_entry_that_is_kept_reaches_the_others_again_and_one_that_is_deleted_goes_here() {
+    for keep in [true, false] {
+        let (a, b) = (machine(1), machine(2));
+        let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+        was_away(&b, &collection);
+        round(&b, &a, &collection);
+        let id = b.store.vault_entry_of_link(&record).unwrap().unwrap();
+        if keep {
+            sharing_review::keep(&b.store, &identity(&b), &seal::test_key(), &on_b, &id, NOW + 3).unwrap();
+        } else {
+            sharing_review::delete(&b.store, &identity(&b), &on_b, &id, NOW + 3).unwrap();
+        }
+        assert_eq!(waiting(&b, &on_b).0, Vec::<String>::new());
+        b.pass(NOW + 4);
+        let r = round(&b, &a, &collection);
+        assert!(matches!(r.ended, Ended::Synced) && r.refused.is_empty(), "{r:?}");
+        a.pass(NOW + 5);
+        assert_eq!(a.store.vault_list().unwrap().len(), usize::from(keep), "keep: {keep}");
+        assert_eq!(b.store.vault_list().unwrap().len(), usize::from(keep), "keep: {keep}");
+    }
+}
+
+#[test]
+fn an_entry_that_waits_and_is_deleted_or_moved_out_in_the_list_no_longer_holds_the_vault() {
+    for moved in [false, true] {
+        let (a, b) = (machine(1), machine(2));
+        let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+        was_away(&b, &collection);
+        round(&b, &a, &collection);
+        let id = b.store.vault_entry_of_link(&record).unwrap().unwrap();
+        if moved {
+            b.add_vault("vault-cccccccccccc", "Private");
+            vaults::move_entry(&b.store, &id, "vault-cccccccccccc").unwrap();
+            assert!(sharing_review::delete(&b.store, &identity(&b), &on_b, &id, NOW + 3).is_err(), "the card does not delete what was moved");
+        } else {
+            crate::backend::vault::delete(&b.store, &id).unwrap();
+        }
+        let (card, line) = waiting(&b, &on_b);
+        assert_eq!(card, Vec::<String>::new(), "moved: {moved}");
+        assert_ne!(line.as_deref(), Some("review"), "moved: {moved}");
+        b.pass(NOW + 4);
+        assert!(!crate::backend::user_sync::away::holds(&b.store.conn().lock().unwrap(), &collection, NOW + 4).unwrap(), "moved: {moved}");
+        b.add_entry("entry-2", "Added after", &on_b);
+        b.pass(NOW + 5);
+        assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+        a.pass(NOW + 6);
+        assert_eq!(a.store.vault_list().unwrap().len(), 1, "the Vault sends again; moved: {moved}");
+        assert_eq!(b.store.vault_list().unwrap().len(), 1 + usize::from(moved), "moved: {moved}");
+    }
+}
+
+#[test]
+fn a_machine_away_that_missed_nothing_is_asked_nothing() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    round(&b, &a, &collection);
+    b.pass(NOW + 1);
+    b.add_entry("entry-2", "Added while away", &on_b);
+    b.pass(NOW + 2);
+    was_away(&b, &collection);
+    let r = round(&b, &a, &collection);
+    assert_eq!(waiting(&b, &on_b).0, Vec::<String>::new(), "{r:?}");
+    a.pass(NOW + 3);
+    assert_eq!(a.store.vault_list().unwrap().len(), 2, "what b added reaches a");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_waits_for_an_answer() {
+    let (a, b) = (machine(1), machine(2));
+    let (_, on_b, collection) = b_misses_a_removal(&a, &b);
+    was_away(&b, &collection);
+    round(&b, &a, &collection);
+    let stopped = stop(&b, &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+}
+
+#[test]
+fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settled() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    let on_d = b_joins(&a, &d, "maple-laptop").vault_id;
+    let key = seal::test_key();
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Synced));
+    d.pass(NOW + 1);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    // b removes c and d learns it; a changes the policy apart, for the same place, and d learns that too.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 2).unwrap();
+    assert!(matches!(round(&d, &b, &collection).ended, Ended::Synced));
+    a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
+    // Every member that knows the removal lost its place waits until it is signed again, the signer of it or not.
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Paused));
+    let (had_a, had_c) = (a.records(&collection), c.records(&collection));
+
+    d.add_entry("entry-2", "Mail login", &on_d);
+    let line = d.store.vault_activity_add(&VaultActivityRow { at: NOW, entry_id: "entry-2".into(), entry_label: "Mail login".into(), actor: "you".into(), action: "revealed".into(), ..Default::default() }).unwrap();
+    d.store.vault_grant_add("entry-2", "https://mail.example.com", NOW, 1).unwrap();
+    let written = d.pass(NOW + 10).captured;
+    assert_eq!((written.written, written.lines, written.grants), (1, 1, 1));
+    assert!(matches!(round(&a, &d, &collection).ended, Ended::Paused));
+    assert!(matches!(round(&c, &d, &collection).ended, Ended::Paused));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    assert_eq!((a.records(&collection), c.records(&collection)), (had_a, had_c), "none of the three is sent");
+
+    // The machine that signed the removal signs it again, and all three go to the machines that are left.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&a, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&d, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&a, &d, &collection).ended, Ended::Synced));
+    a.pass(NOW + 20);
+    let link = crate::backend::vault::link_ids(&d.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
+    let conn = a.store.conn().lock().unwrap();
+    for record in [crate::backend::vault::sync_activity::record_id(&d.id, line.seq), crate::backend::vault::sync_grant::record_id(&link, "https://mail.example.com")] {
+        assert!(log::current(&conn, &collection, &record).unwrap().is_some(), "{record}");
+    }
+}
+
+#[test]
+fn a_removed_machine_that_another_lets_back_in_is_said_with_the_history_of_it() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    let key = seal::test_key();
+    // a and b each remove c, neither having heard of the other's removal, and a lets c back in on top of its own.
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &c.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 3).unwrap();
+    a.step(false, |ctx| {
+        let member = ctx.chains[&collection].subject_of(&c.id).unwrap().clone();
+        ops::change(ctx, &collection, Change::Add { member }).map(drop)
+    })
+    .unwrap();
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    b.pass(NOW + 4);
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let said = listed(&b, &on_b).let_back.unwrap_or_default();
+    assert_eq!(said.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), [c.id.as_str()]);
+    assert!(listed(&a, WORK).let_back.is_none(), "a's own removal was not passed over");
+    let noted = |m: &Machine, vault: &str| listed(m, vault).history.unwrap_or_default().iter().filter(|l| l.kind == "letBack").count();
+    assert_eq!(noted(&b, &on_b), 1);
+
+    // Removed again from there: the line goes, the history of it stays.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 5).unwrap();
+    assert!(listed(&b, &on_b).let_back.is_none());
+    assert_eq!(noted(&b, &on_b), 1);
+}
+
+#[test]
+fn while_members_have_removed_each_other_the_pane_says_paused_and_a_removal_that_does_not_take_says_so() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    let key = seal::test_key();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
+
+    // What the pane lists.
+    let shown = vaults::list_for(&c.store, Some(&c.id)).unwrap().into_iter().find(|v| v.id == on_c).unwrap().sharing.unwrap();
+    assert_eq!(shown.sync.map(|line| line.state).as_deref(), Some("paused"));
+
+    // a hears what b did, and its person presses Remove again.
+    let _ = round(&a, &c, &collection);
+    let _ = round(&c, &a, &collection);
+    let again = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 4);
+    let still = sharing_remove::machines(&a.store.conn().lock().unwrap(), &collection).iter().any(|m| m.id == b.id);
+    assert_eq!(again.is_err(), still, "it says it removed b only when b is out: {again:?}");
+}
+
+/// The shared Vault as the pane of `m` lists it.
+fn shown(m: &Machine, vault: &str) -> vaults::VaultSharing {
+    vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap()
+}
+
+/// The person on `m` picks the choice of its open question that takes out exactly `out`.
+fn say(m: &Machine, vault: &str, out: &[&Machine], at: i64) -> Result<(), ShareError> {
+    let question = shown(m, vault).question.expect("a question");
+    let mut out: Vec<String> = out.iter().map(|x| x.id.clone()).collect();
+    out.sort();
+    sharing_question::answer(&m.store, &identity(m), &seal::test_key(), vault, &question.asked, &out, at)
+}
+
+/// `m` has put `gone` out on another's word, so the loop's call to it is the one that tells a removed computer. That call
+/// ends as synced and brings `gone`'s own removal: `m` is asked.
+fn takes_its_removal_on_the_call(m: &Machine, vault: &str, gone: &Machine, collection: &str) {
+    let r = round(m, gone, collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert!(shown(m, vault).question.is_some(), "a person is asked: {r:?}");
+    assert!(r.entries_taken > 0, "what was learned is counted, so the pane hears of it: {r:?}");
+}
+
+/// `a` and `b` have each removed the other before hearing of it, and `c` has heard both.
+fn two_removed_each_other() -> (Machine, Machine, Machine, String, String, String) {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
+    (a, b, c, collection, on_b, on_c)
+}
+
+#[test]
+fn the_question_names_both_computers_and_only_one_of_its_answers_is_taken() {
+    let (a, b, c, _, _, on_c) = two_removed_each_other();
+    let question = shown(&c, &on_c).question.expect("c is asked");
+    let mut both = vec![a.id.clone(), b.id.clone()];
+    both.sort();
+    assert_eq!(question.computers.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), both);
+    assert_eq!(question.choices.iter().map(|x| x.out.len()).collect::<Vec<_>>(), [1, 1], "either leaves");
+
+    let other = sharing_question::answer(&c.store, &identity(&c), &seal::test_key(), &on_c, &question.asked, &both, NOW + 4);
+    assert_eq!(other, Err(ShareError::NoQuestion), "not one of the answers offered");
+    say(&c, &on_c, &[&b], NOW + 5).unwrap();
+    assert!(shown(&c, &on_c).question.is_none());
+    assert_eq!(shown(&c, &on_c).answered.expect("others still to answer").waiting.len(), 1);
+}
+
+#[test]
+fn once_answered_here_nothing_the_computer_put_out_signs_pauses_the_vault_again() {
+    let (a, b, c, collection, on_b, on_c) = two_removed_each_other();
+    say(&c, &on_c, &[&b], NOW + 4).unwrap();
+    // b has not heard. It goes on removing: the others, whatever it dates them.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 5).unwrap();
+    let _ = round(&c, &b, &collection);
+    let _ = round(&b, &c, &collection);
+    assert!(shown(&c, &on_c).question.is_none(), "c is not asked again");
+    assert!(shown(&c, &on_c).machines.iter().all(|m| m.id != b.id), "b stays out");
+
+    // a answers for itself, and the two go on syncing while b keeps at it.
+    let _ = round(&c, &a, &collection);
+    say(&a, WORK, &[&b], NOW + 6).unwrap();
+    let _ = round(&c, &a, &collection);
+    let _ = round(&c, &b, &collection);
+    let _ = round(&a, &b, &collection);
+    c.add_entry("entry-2", "Mail login", &on_c);
+    c.pass(NOW + 10);
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    a.pass(NOW + 11);
+    let link = crate::backend::vault::link_ids(&c.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
+    assert!(shown(&a, WORK).question.is_none() && shown(&c, &on_c).question.is_none());
+}
+
+#[test]
+fn answering_differently_on_two_computers_shows_each_the_other_as_left() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+    let _ = round(&b, &a, &collection);
+    let _ = round(&a, &b, &collection);
+
+    say(&a, WORK, &[&b], NOW + 4).unwrap();
+    say(&b, &on_b, &[&a], NOW + 5).unwrap();
+    let _ = round(&a, &b, &collection);
+    let _ = round(&b, &a, &collection);
+
+    assert!(shown(&a, WORK).machines.iter().all(|m| m.id != b.id), "a shows b as left");
+    assert!(shown(&b, &on_b).machines.iter().all(|m| m.id != a.id), "b shows a as left");
+    assert!(shown(&a, WORK).question.is_none() && shown(&b, &on_b).question.is_none());
+    let out: Vec<String> = shown(&a, WORK).history.unwrap_or_default().into_iter().filter(|l| l.kind == "removed").map(|l| l.machine).collect();
+    let once: std::collections::BTreeSet<&String> = out.iter().collect();
+    assert_eq!(out.len(), once.len(), "each computer put out is said once: {out:?}");
+}
+
+/// A round of `m`'s with each of `peers` has just finished, as the loop notes it, and left nothing behind.
+fn reached(collection: &str, peers: &[&Machine]) {
+    for peer in peers {
+        status::note(collection, &peer.id, agentmux_common::time::now_ms(), &Ended::Synced, 0);
+    }
+}
+
+fn line_of(m: &Machine, vault: &str) -> String {
+    shown(m, vault).sync.expect("a line").state
+}
+
+#[test]
+fn a_vault_is_not_in_sync_until_every_computer_in_it_has_been_reached() {
+    let (a, b, c, collection, _, on_c) = three_in_work();
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&c, &on_c), "not_reached");
+    reached(&collection, &[&b]);
+    assert_eq!(line_of(&c, &on_c), "in_sync");
+}
+
+#[test]
+fn a_vault_with_a_change_not_applied_or_writes_held_here_is_not_in_sync() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&b, &on_b), "in_sync");
+
+    // Tried once and not taken.
+    b.store.conn().lock().unwrap().execute("INSERT INTO db_sync_vault_retries (vault, record, tries) VALUES (?1, 'r', 1)", [&collection]).unwrap();
+    assert_eq!(line_of(&b, &on_b), "waiting");
+    b.store.conn().lock().unwrap().execute("DELETE FROM db_sync_vault_retries", []).unwrap();
+
+    // Held after a restore.
+    log::hold(&b.store.conn().lock().unwrap(), &collection, NOW + 2, 99).unwrap();
+    assert_eq!(line_of(&b, &on_b), "holding");
+}
+
+#[test]
+fn a_change_a_removal_left_to_be_written_again_is_not_in_sync() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 3).unwrap();
+    // b hears of the removal from a, before a round of its own writes the change again.
+    let _ = round(&a, &b, &collection);
+    reached(&collection, &[&a]);
+    assert_eq!(line_of(&b, &on_b), "unsent");
+}
+
+#[test]
+fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    let key = seal::test_key();
+    // a and b remove each other apart; c takes b's first, then learns of a's.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
+    takes_its_removal_on_the_call(&c, &on_c, &a, &collection);
+    c.add_entry("entry-2", "Mail login", &on_c);
+    c.pass(NOW + 10);
+    let had = a.records(&collection);
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    assert_eq!(a.records(&collection), had, "nothing goes out before a person answers");
+
+    let out = std::collections::BTreeSet::from([b.id.clone()]);
+    let asked = c.step(false, |ctx| ctx.chains[&collection].verdict(&collection, ctx.me.id).questions[0].asked.clone());
+    c.step(false, |ctx| ops::answer(ctx, &collection, &asked, &out).map(drop)).unwrap();
+    // c's answer ends the quarrel of two. a is still asked about what b did to it.
+    let _ = round(&c, &a, &collection);
+    a.step(false, |ctx| ops::answer(ctx, &collection, &out, &out).map(drop)).unwrap();
+    let r = round(&c, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    c.pass(NOW + 11);
+    let r = round(&c, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    a.pass(NOW + 12);
+    let link = crate::backend::vault::link_ids(&c.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
+}
+
 const SITE: &str = "https://billing.example.com";
 const AGENT_KEY: &str = "signin:agent-x|profile-y|https://billing.example.com";
 const EDITED: &str = "sk_test_invented_value_0002";
@@ -1063,4 +1718,310 @@ fn a_delete_made_after_an_edit_is_taken_wins_on_every_machine() {
     b.pass(NOW + 12);
     b.pass(NOW + 13);
     assert!(held(&b, &on_b, "Invoice provider key").is_none());
+}
+
+#[test]
+fn a_machine_let_in_by_a_change_that_lost_can_be_refused_and_is_not_asked_about_again() {
+    let (a, b, _c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    let key = seal::test_key();
+    // b lets d in while a changes the policy, apart, for the same place.
+    let on_d = b_joins(&b, &d, "birch-desktop").vault_id;
+    a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let asked = listed(&a, WORK).joins;
+    assert_eq!(asked.iter().map(|j| (j.machine.clone(), j.left_out)).collect::<Vec<_>>(), vec![(d.id.clone(), true)], "offered to the person again");
+
+    let had = a.step(false, |ctx| ctx.keys.held(&collection));
+    let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &d.id, NOW + 5).unwrap();
+    assert!(had.iter().all(|e| *e < refused.epoch), "a key d was never given: {had:?} and {}", refused.epoch);
+    assert!(listed(&a, WORK).joins.is_empty());
+    assert!(a.step(true, |ctx| ops::approve(ctx, &collection, &d.id)).is_err(), "no longer on offer");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(listed(&b, &on_b).joins.is_empty(), "nor on the person's other computers");
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Removed { .. }));
+    assert!(listed(&d, &on_d).removed);
+}
+
+/// `a` changes the policy until one more entry fits in the chain of `collection`, and the two of taking a machine in and
+/// out do not.
+fn fill_the_chain(a: &Machine, collection: &str) {
+    for i in 0.. {
+        if a.step(false, |ctx| ctx.chains[collection].entries.len()) + 1 >= ops::MAX_ENTRIES {
+            break;
+        }
+        let policy = if i % 2 == 0 { Policy::Approve } else { Policy::AutoProven };
+        a.step(false, |ctx| ops::change(ctx, collection, Change::SetPolicy { policy }).map(drop)).unwrap();
+    }
+}
+
+#[test]
+fn a_vault_whose_list_of_machine_changes_is_full_says_so() {
+    let (a, b, _c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    b_joins(&b, &d, "birch-desktop");
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &d.id, NOW + 2).unwrap();
+    // a's changes take the place of b's, and leave no room to let d in and out again.
+    fill_the_chain(&a, &collection);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.add_entry("entry-2", "Mail login", &on_b);
+    b.pass(NOW + 10);
+    let listed = vaults::list_for(&b.store, Some(&b.id)).unwrap().into_iter().find(|v| v.id == on_b).unwrap();
+    assert_eq!(listed.sharing.unwrap().sync.expect("the pane says it").state, "full");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced), "the rest goes on");
+}
+
+#[test]
+fn refusing_a_machine_where_the_list_is_full_says_why_it_cannot_be_done() {
+    let (a, b, _c, collection, _, _) = three_in_work();
+    let d = machine(4);
+    b_joins(&b, &d, "birch-desktop");
+    fill_the_chain(&a, &collection);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &d.id, NOW + 11);
+    assert!(refused.is_err_and(|e| e.to_string().contains("full")));
+}
+
+#[test]
+fn a_vault_with_no_key_for_its_change_waits_alone() {
+    use crate::backend::user_sync::keys::{KeyStore, SqlKeys};
+    let a = machine(1);
+    let work = shared_work_on_a(&a);
+    a.add_vault("home", "Home");
+    a.add_entry("entry-home", "Home key", "home");
+    let home = a.share("home", "maple-laptop");
+    a.pass(NOW);
+    SqlKeys(&a.store.conn().lock().unwrap()).forget(&work, 0);
+    change_value(&a, "entry-1", "changed", NOW + 1);
+    change_value(&a, "entry-home", "changed too", NOW + 1);
+
+    let pass = a.pass(NOW + 1);
+    assert_eq!(pass.captured.written, 1, "the other Vault goes on");
+    let state = |collection: &str| crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), collection, false, NOW + 1).map(|l| l.state);
+    assert_eq!(state(&work).as_deref(), Some("stalled"));
+    assert_ne!(state(&home).as_deref(), Some("stalled"));
+}
+
+#[test]
+fn two_computers_alone_that_removed_each_other_apart_are_both_asked() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+
+    // Neither lists the other, so the call that tells a removed computer is the only one the loop makes between them.
+    let _ = tell(&a, &b, &collection);
+    let _ = tell(&b, &a, &collection);
+    assert!(shown(&a, WORK).question.is_some(), "a is asked");
+    assert!(shown(&b, &on_b).question.is_some(), "b is asked");
+}
+
+#[test]
+fn the_removal_call_gives_a_removed_computer_its_own_removal_and_a_stranger_nothing() {
+    let (a, b, c, collection, _, _) = three_in_work();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    let ask = MembersReq { collection: collection.clone(), have_n: 0, offered: Vec::new(), beside: Vec::new(), own_removal: true };
+
+    let told = a.step(true, |ctx| ops::members(ctx, &b.id, &ask)).unwrap();
+    assert_eq!(told.entries.iter().map(|e| e.change.puts_out()).collect::<Vec<_>>(), [vec![b.id.as_str()]], "its removal and nothing else");
+    assert!(told.beside.is_empty() && told.taken.is_empty());
+    assert!(a.step(true, |ctx| ops::members(ctx, &c.id, &ask)).unwrap().entries.is_empty(), "a member has nothing to be told");
+
+    let stranger = machine(9);
+    assert_eq!(a.step(true, |ctx| ops::members(ctx, &stranger.id, &ask)), Err(OpError::NotMember));
+    assert!(a.step(true, |ctx| ops::hello(ctx, &stranger.id, std::slice::from_ref(&collection))).unwrap().is_empty());
+}
+
+/// What the loop does between each two of `computers`, a few times over.
+fn all_hear(computers: &[(Machine, String)], collection: &str) {
+    for _ in 0..3 {
+        for (x, _) in computers {
+            for (y, _) in computers.iter().filter(|(y, _)| y.id != x.id) {
+                let _ = round(x, y, collection);
+            }
+        }
+    }
+}
+
+/// Two computers that removed each other apart, each with the Vault's id there.
+fn two_apart_asked() -> Vec<(Machine, String)> {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 3).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+/// Three computers: `b` removed both others, and `a`, not having heard, removed `b`.
+fn one_removed_both_others() -> Vec<(Machine, String)> {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 4).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b), (c, on_c)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+/// `a` removed `b`, and `b`, not having heard, removed `c`.
+fn removed_one_that_had_removed_another() -> Vec<(Machine, String)> {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 2).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b), (c, on_c)];
+    all_hear(&computers, &collection);
+    computers
+}
+
+#[test]
+fn an_answer_names_a_computer_that_is_already_out() {
+    let computers = removed_one_that_had_removed_another();
+    let (a, on_a) = &computers[0];
+    let question = shown(a, on_a).question.expect("a is asked");
+    let mut named: Vec<usize> = question.choices.iter().map(|c| c.names.len()).collect();
+    named.sort();
+    assert_eq!(named, [1, 2], "b stays out, alone or with c: {:?}", question.choices);
+}
+
+/// Presses each answer each computer of `setup` offers, on a fresh set of them each time.
+fn every_offered_answer_is_taken(setup: fn() -> Vec<(Machine, String)>) {
+    let mut pressed = 0;
+    for computer in 0..setup().len() {
+        for choice in 0.. {
+            let computers = setup();
+            let (m, vault) = &computers[computer];
+            let Some(question) = shown(m, vault).question else { break };
+            let Some(out) = question.choices.get(choice).map(|c| c.out.clone()) else { break };
+            assert!(!out.contains(&m.id), "computer {computer}: taking itself out is no answer to give there");
+            let taken = sharing_question::answer(&m.store, &identity(m), &seal::test_key(), vault, &question.asked, &out, NOW + 10);
+            assert_eq!(taken, Ok(()), "computer {computer}, choice {choice}");
+            assert!(shown(m, vault).question.is_none(), "computer {computer}, choice {choice} leaves it asked");
+            pressed += 1;
+        }
+    }
+    assert!(pressed > 1);
+}
+
+#[test]
+fn every_answer_two_computers_are_offered_is_taken() {
+    every_offered_answer_is_taken(two_apart_asked);
+}
+
+#[test]
+fn every_answer_three_computers_are_offered_is_taken_when_one_removed_both_others() {
+    every_offered_answer_is_taken(one_removed_both_others);
+}
+
+#[test]
+fn once_answered_with_two_computers_the_one_answered_out_is_named_as_maybe_still_asking() {
+    let computers = two_apart_asked();
+    let ((a, on_a), (b, on_b)) = (&computers[0], &computers[1]);
+    let collection = get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    say(a, on_a, &[b], NOW + 4).unwrap();
+    let may_ask = shown(a, on_a).answered.expect("something left to say").may_ask.expect("b may still ask");
+    assert!(!may_ask.maker, "a made the Vault, b did not");
+    // b hears a's answer and goes on asking its own person, who takes it out by stopping there.
+    all_hear(&computers, &collection);
+    assert!(shown(b, on_b).question.is_some(), "b still asks");
+    sharing_stop::stop(&b.store, &identity(b), Some(&seal::test_key()), &Known(&[]), on_b, NOW + 10, true).unwrap();
+    assert!(vaults::list_for(&b.store, Some(&b.id)).unwrap().iter().all(|v| v.sharing.is_none()), "nothing is shared on b, nor asked");
+    assert!(shown(a, on_a).question.is_none());
+}
+
+#[test]
+fn an_entry_is_kept_when_the_computer_that_made_the_vault_was_not_reached_lately() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+
+    let stopped = stop(&b, &on_b, NOW + 20 * 60_000).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_stop_asks_the_maker_and_keeps_everything_when_it_no_longer_shares() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let asks = || still_names(&mut Link { asker: b.id.clone(), host: &a }, &collection);
+    assert!(asks(), "a maker that shares names it");
+    stop(&a, WORK, NOW + 2).unwrap();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    // No round in between.
+    let shares = asks();
+    assert!(!shares);
+    let said = sharing_stop::preview(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 3, shares).unwrap();
+    assert_eq!(said, (1, 1), "the count says so");
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), Some(&seal::test_key()), &Known(&[]), &on_b, NOW + 3, shares).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_computer_removed_long_before_does_not_hide_that_the_other_may_still_ask() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 2).unwrap();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 3).unwrap();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &a.id, NOW + 4).unwrap();
+    let computers = vec![(a, WORK.to_string()), (b, on_b)];
+    all_hear(&computers, &collection);
+    let ((a, on_a), (b, _)) = (&computers[0], &computers[1]);
+    say(a, on_a, &[b], NOW + 5).unwrap();
+    assert!(shown(a, on_a).answered.expect("something left to say").may_ask.is_some(), "b may still ask");
+}
+
+#[test]
+fn what_the_computer_that_made_the_vault_wrote_stays_after_it_stopped_and_deleted_it() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    stop(&a, WORK, NOW + 2).unwrap();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    // b asks once more, as the loop would, and is not answered as a member.
+    assert!(!matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1), "it may be the last copy");
+}
+
+#[test]
+fn a_vault_this_computer_is_alone_in_does_not_say_in_sync() {
+    let computers = two_apart_asked();
+    let ((a, on_a), (b, _)) = (&computers[0], &computers[1]);
+    let collection = get(&a.store.conn().lock().unwrap(), on_a).unwrap().expect("shared").collection;
+    status::note(&collection, &b.id, agentmux_common::time::now_ms(), &Ended::Paused, 0);
+    say(a, on_a, &[b], NOW + 4).unwrap();
+    assert_ne!(shown(a, on_a).sync.map(|line| line.state).as_deref(), Some("in_sync"));
+}
+
+#[test]
+fn remove_pressed_again_after_something_was_written_says_it_did_not_take() {
+    let (a, b, c, collection, _, _) = two_removed_each_other();
+    // a hears what b did, and writes something before its person presses Remove again.
+    let _ = round(&a, &c, &collection);
+    a.add_entry("entry-2", "Mail login", WORK);
+    a.pass(NOW + 4);
+    let again = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 5);
+    assert_eq!(again.map(|_| ()), Err(ShareError::NotTaken));
 }
