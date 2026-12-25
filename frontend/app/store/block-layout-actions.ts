@@ -12,6 +12,7 @@ import {
     newLayoutNode,
 } from "@/layout/index";
 import { peekLayoutModelForTab } from "@/layout/lib/layoutModelHooks";
+import { effectiveStack } from "@/layout/lib/stackMembers";
 import {
     LayoutTreeReplaceNodeAction,
     LayoutTreeSplitHorizontalAction,
@@ -111,6 +112,12 @@ function layoutHolding(blockId: string) {
     const home = peekLayoutModelForTab(pane.tabId);
     const homeNodeId = home?.getNodeByBlockId(blockId)?.id;
     return home && homeNodeId != null ? { layoutModel: home, nodeId: homeNodeId, tabId: pane.tabId } : null;
+}
+
+/** Every tab of the pane that holds `blockId`: replacing that pane takes them all off the screen. */
+export function tabsOfPane(blockId: string): string[] {
+    const data = layoutHolding(blockId)?.layoutModel.getNodeByBlockId(blockId)?.data;
+    return data ? effectiveStack(data) : [blockId];
 }
 
 export async function replaceBlock(blockId: string, blockDef: BlockDef, focus: boolean): Promise<string> {

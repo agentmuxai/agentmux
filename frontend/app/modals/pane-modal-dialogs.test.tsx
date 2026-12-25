@@ -60,7 +60,7 @@ const dialogs: { name: string; open: (blockId: string, onGone: () => void, answe
         name: "Replace this pane",
         title: "Replace this pane with Shortcuts?",
         open: (blockId, onGone, answer) =>
-            openPaneModal(blockId, ReplacePaneConfirm, { onConfirm: answer }, { source: "replace-pane", waits: false, operatorOnly: false, onGone }),
+            openPaneModal(blockId, ReplacePaneConfirm, { blockId, onConfirm: answer }, { source: "replace-pane", waits: false, operatorOnly: false, onGone }),
     },
 ];
 

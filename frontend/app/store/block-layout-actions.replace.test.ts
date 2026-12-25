@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     log: [] as string[],
     pinned: null as null | { blockId: string; tabId: string; members: string[] },
+    stack: undefined as string[] | undefined,
 }));
 
 const model = (name: string, blocks: string[]) => ({
-    getNodeByBlockId: (id: string) => (blocks.includes(id) ? { id: `node-${id}` } : undefined),
+    getNodeByBlockId: (id: string) =>
+        blocks.includes(id) ? { id: `node-${id}`, data: { blockId: id, blockStack: h.stack } } : undefined,
     treeReducer: (a: { targetNodeId: string }) => h.log.push(`replace ${name} ${a.targetNodeId}`),
 });
 const showing = model("showing", ["in-tab"]);
@@ -43,11 +45,12 @@ vi.mock("./services", () => ({
     },
 }));
 
-import { replaceBlock } from "./block-layout-actions";
+import { replaceBlock, tabsOfPane } from "./block-layout-actions";
 
 beforeEach(() => {
     vi.useFakeTimers();
     h.log.length = 0;
+    h.stack = undefined;
     h.pinned = { blockId: "pinned", tabId: "t1", members: ["pinned"] };
 });
 afterEach(() => vi.useRealTimers());
@@ -62,6 +65,13 @@ describe("replaceBlock", () => {
         await expect(run("gone")).rejects.toThrow("gone");
         await vi.advanceTimersByTimeAsync(400);
         expect(h.log).toEqual([]);
+    });
+
+    it("says which tabs a replaced pane takes with it, in the showing tab or the pinned one", () => {
+        expect(tabsOfPane("in-tab")).toEqual(["in-tab"]);
+        h.stack = ["pinned", "editor"];
+        expect(tabsOfPane("pinned")).toEqual(["pinned", "editor"]);
+        expect(tabsOfPane("gone")).toEqual(["gone"]);
     });
 
     it("replaces a pane of the showing tab", async () => {
