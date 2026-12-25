@@ -648,8 +648,9 @@ pub async fn shut_down(
     lan_discovery: &backend::lan::discovery::LanDiscoveryController,
 ) {
     arm_shutdown_deadline();
-    // This host's other LAN channels stop listing this one as a sibling.
-    lan_discovery.withdraw_instance_record();
+    // This host's other LAN channels stop listing this one as a sibling, and the daemon stops: while it
+    // runs, the runtime cannot end (`close_for_exit`).
+    lan_discovery.close_for_exit();
     backend::instance_registry::withdraw();
     crate::headless::withdraw_port_file();
     tracing::info!("shutdown: left the LAN, the instance registry and the port file");

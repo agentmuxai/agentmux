@@ -27,6 +27,7 @@ use crate::backend::eventbus::EventBus;
 pub mod agent_lookup;
 pub mod agent_names;
 pub mod events;
+mod exit;
 pub mod facts;
 mod key_lookup;
 pub mod lan_instances;
@@ -1428,6 +1429,8 @@ pub struct LanDiscoveryController {
     /// The last diagnosis found macOS's Local Network switch to be what stops the announce. Set when the watchdog rebuilds on that
     /// finding, cleared when the host is announced again or LAN goes off; published with the health.
     blocked_by_os: std::sync::atomic::AtomicBool,
+    /// Set by `close_for_exit`: no daemon starts after it.
+    closed: std::sync::atomic::AtomicBool,
     instance_id: String,
     hostname: String,
     version: String,
@@ -1576,6 +1579,7 @@ impl LanDiscoveryController {
             slot: Arc::new(RwLock::new(None)),
             desired: std::sync::atomic::AtomicBool::new(false),
             blocked_by_os: std::sync::atomic::AtomicBool::new(false),
+            closed: Default::default(),
             instance_id,
             hostname,
             version,
@@ -1700,6 +1704,7 @@ impl LanDiscoveryController {
     /// daemon construction + service register/unregister are local socket ops).
     pub fn apply(&self, enabled: bool) {
         let mut slot = self.slot.write();
+        let enabled = enabled && !self.closed.load(std::sync::atomic::Ordering::SeqCst);
         self.desired.store(enabled, std::sync::atomic::Ordering::SeqCst);
         let is_running = slot.is_some();
         match (enabled, is_running) {
@@ -1745,15 +1750,6 @@ impl LanDiscoveryController {
         // A started daemon registers on the real multicast group: a test that asked for LAN was listed as a fake peer by the AgentMux installed on the same machine.
         if cfg!(any(test, feature = "test-support")) { return Err("no mDNS daemon in a test build".to_string()); }
         LanDiscovery::start(self.instance_id.clone(), self.hostname.clone(), self.version.clone(), self.port, self.auth_key.clone(), self.event_bus.clone())
-    }
-
-    /// Remove this instance's `lan_instances` record on clean process exit,
-    /// when `LanDiscovery`'s own `Drop` may never run (its tasks hold `Arc`s).
-    /// Leaves mDNS and the sockets alone; the process is going away.
-    pub fn withdraw_instance_record(&self) {
-        if let Some(d) = self.slot.read().as_ref() {
-            d.withdraw_instance_record();
-        }
     }
 
     /// Should a daemon be running right now, per the last `apply`?
