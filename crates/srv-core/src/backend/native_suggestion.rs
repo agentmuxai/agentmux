@@ -156,13 +156,11 @@ pub fn at_start(block_id: &str) -> Option<String> {
 }
 
 /// A message was written to the CLI: the line to write after it, if the switch must change (the CLI reads it when
-/// the turn ends). A message that only joins a running turn changes nothing unless it is the person's.
-pub fn input_written(block_id: &str, by_person: bool, starts_turn: bool) -> Option<String> {
+/// the turn ends). Another sender's message takes the turn also when it only joins one of the person's: the
+/// suggestion would then follow the answer to it.
+pub fn input_written(block_id: &str, by_person: bool) -> Option<String> {
     let mut panes = lock(&PANES);
     let pane = panes.get_mut(block_id)?;
-    if !by_person && !starts_turn {
-        return None;
-    }
     pane.turn = if by_person { Turn::Awaited } else { Turn::Ours };
     CHANGED.notify_waiters();
     let changed = pane.on != by_person;
@@ -282,30 +280,20 @@ mod tests {
     #[test]
     fn it_is_on_only_for_a_turn_the_person_typed() {
         started("b-on");
+        assert_eq!(switched(input_written("b-on", false)), None, "off already");
+        assert_eq!(switched(input_written("b-on", true)), Some(String::new()));
+        assert_eq!(switched(input_written("b-on", true)), None, "on already");
         assert_eq!(
-            switched(input_written("b-on", false, true)),
-            None,
-            "off already"
-        );
-        assert_eq!(
-            switched(input_written("b-on", true, true)),
-            Some(String::new())
-        );
-        assert_eq!(
-            switched(input_written("b-on", false, false)),
-            None,
-            "another's message joining the turn changes nothing"
-        );
-        assert_eq!(
-            switched(input_written("b-on", false, true)),
-            Some("false".into())
+            switched(input_written("b-on", false)),
+            Some("false".into()),
+            "another's message takes the turn"
         );
     }
 
     #[test]
     fn it_goes_off_with_the_turns_result() {
         started("b-off");
-        input_written("b-off", true, true);
+        input_written("b-off", true);
         assert_eq!(
             switched(observe("b-off", &frame("assistant"))),
             None,
@@ -326,7 +314,7 @@ mod tests {
     async fn the_pane_is_given_the_clis_suggestion_once_or_told_to_make_its_own() {
         started("b-take");
         assert_eq!(for_last_turn("b-take").await, None);
-        input_written("b-take", true, true);
+        input_written("b-take", true);
         observe("b-take", &frame("result"));
         observe(
             "b-take",
@@ -337,7 +325,7 @@ mod tests {
             Some(Some("run the tests".into()))
         );
         assert_eq!(for_last_turn("b-take").await, None, "given out once");
-        input_written("b-take", false, true);
+        input_written("b-take", false);
         assert_eq!(for_last_turn("b-take").await, None);
         assert_eq!(for_last_turn("no-such-pane").await, None);
     }
@@ -364,18 +352,17 @@ mod tests {
             spawned("b-1", CLI, &none, &args).is_empty(),
             "their settings' env would be replaced"
         );
-        assert_eq!(input_written("b-1", true, true), None);
+        assert_eq!(input_written("b-1", true), None);
         assert_eq!(at_start("b-1"), None);
     }
 
     #[test]
     fn a_cli_that_refuses_the_switch_is_not_switched_again() {
         started("b-refused");
-        let line: Value =
-            serde_json::from_str(&input_written("b-refused", true, true).unwrap()).unwrap();
+        let line: Value = serde_json::from_str(&input_written("b-refused", true).unwrap()).unwrap();
         let refused = json!({ "type": "control_response", "response": { "subtype": "error", "request_id": line["request_id"] } });
         observe("b-refused", &refused);
-        assert_eq!(input_written("b-refused", false, true), None);
+        assert_eq!(input_written("b-refused", false), None);
     }
 
     #[test]

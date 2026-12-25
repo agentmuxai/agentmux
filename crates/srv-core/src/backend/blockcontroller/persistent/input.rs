@@ -926,7 +926,7 @@ impl PersistentSubprocessController {
     fn mark_written_locked(&self, inner: &PersistentInner, origin: Option<crate::backend::blockcontroller::health::TurnInput>) -> bool {
         let by_person = origin.as_ref().is_some_and(|i| i.origin() == crate::backend::blockcontroller::health::TurnOrigin::User);
         let was_active = self.mark_turn_active_locked_from(origin);
-        let line = crate::backend::native_suggestion::input_written(&self.block_id, by_person, !was_active);
+        let line = crate::backend::native_suggestion::input_written(&self.block_id, by_person);
         if let (Some(line), Some(tx)) = (line, inner.stdin_tx.as_ref()) {
             let _ = tx.try_send(line);
         }
