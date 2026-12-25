@@ -2527,7 +2527,7 @@
     "swarm.filter.count": "{{shown}} of {{total}}",
     "swarm.filter.noMatch": "No agents match “{{query}}”",
     "shellSignIn.opening": "Opening the Shell drawer to sign in inside this agent's container…",
-    "shellSignIn.started": "Finish the sign-in in the Shell drawer below. It serves every container agent on this account on this computer.",
+    "shellSignIn.started": "Finish the sign-in in the Shell drawer below; it serves every container agent on this account on this computer. If your message comes back to the box afterwards, press Enter to send it.",
     "shellSignIn.notTyped": "Nothing was typed: the Shell drawer isn't at an empty prompt. If a sign-in is already running there, finish it; otherwise run {{command}} there. If it shows a Docker error, the agent's container isn't running: send the agent a message to start it, then try again.",
     "shellDrawerMenu.pasteTooLarge": "Paste too large for the shell",
     "shellDrawerMenu.pasteTooLargeDetail": "The clipboard is {{size}}; the shell accepts up to {{max}}. Save it to a file and reference it from the shell instead.",

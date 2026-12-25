@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({ agentMode: "container" as string | undefined, dispatched: [] as unknown[] }));
@@ -18,7 +19,8 @@ const COMMAND = "claude auth login";
 /** A terminal showing `lines`, the cursor on the last one. */
 const terminal = (...lines: string[]) => ({
     buffer: {
-        active: { baseY: 0, cursorY: lines.length - 1, getLine: (y: number) => ({ translateToString: () => lines[y].trimEnd() }) },
+        // As xterm gives a row: a space the program printed stays.
+        active: { baseY: 0, cursorY: lines.length - 1, getLine: (y: number) => ({ translateToString: () => lines[y] }) },
     },
 });
 
@@ -39,20 +41,41 @@ describe("what the drawer's screen shows", () => {
     it("is blank with no terminal", () => {
         expect(shellScreen(undefined)).toBe("blank");
     });
+
+    it("reads bash's prompt in a real terminal: new, after a command, after Ctrl+C, after Enter, after clear", async () => {
+        const term = new Terminal({ allowProposedApi: true, cols: 80, rows: 12 });
+        const prompt = "\x1b[?2004h\x1b[01;32magent@9f2c\x1b[00m:\x1b[01;34m/workspace\x1b[00m$ ";
+        const after = async (data: string) => {
+            await new Promise<void>((resolve) => term.write(data, resolve));
+            return shellScreen(term);
+        };
+        expect(await after(prompt)).toBe("prompt");
+        expect(await after("ls\r\nnotes.txt\r\n" + prompt)).toBe("prompt");
+        expect(await after("\r\n" + prompt)).toBe("prompt");
+        expect(await after("claude auth login\r\nPaste code here if prompted > ")).toBe("busy");
+        expect(await after("^C\r\n" + prompt)).toBe("prompt");
+        expect(await after("\x1b[H\x1b[2J\x1b[3J" + prompt)).toBe("prompt");
+        expect(await after("echo half a comm")).toBe("busy");
+        term.dispose();
+    });
 });
 
 describe("whose sign-in is run from the Shell drawer", () => {
     const claude = { containerShellSignIn: COMMAND } as never;
 
     it("is a container agent's, for a harness that says so", () => {
-        expect(shellSignInCommand("b", claude)).toBe(COMMAND);
-        expect(shellSignInCommand("b", {} as never)).toBeUndefined();
-        expect(shellSignInCommand("b", undefined)).toBeUndefined();
+        expect(shellSignInCommand("b", claude, false)).toBe(COMMAND);
+        expect(shellSignInCommand("b", {} as never, false)).toBeUndefined();
+        expect(shellSignInCommand("b", undefined, false)).toBeUndefined();
+    });
+
+    it("is not one with no account yet: there is no container to sign in", () => {
+        expect(shellSignInCommand("b", claude, true)).toBeUndefined();
     });
 
     it("is never a host agent's", () => {
         hub.agentMode = "host";
-        expect(shellSignInCommand("b", claude)).toBeUndefined();
+        expect(shellSignInCommand("b", claude, false)).toBeUndefined();
     });
 });
 

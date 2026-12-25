@@ -605,6 +605,19 @@ describe("the pane's own login", () => {
         });
     });
 
+    it("a container Claude agent with no account yet signs one in as before: there is no container to run it in", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(status.canRetry()).toBe(true);
+            await status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it("opens the login window for the pane's provider", async () => {
         await inRoot(async () => {
             const { status } = mk();

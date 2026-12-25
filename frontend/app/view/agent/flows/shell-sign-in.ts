@@ -6,6 +6,10 @@
  * computer's login, so the pane's sign-in buttons and `/login` don't run it. They open the agent's Shell drawer, whose
  * shell runs in the container, and type the command there.
  *
+ * Nothing here sends a message. One the server refused is kept there and runs once the container is signed in
+ * (`subprocess/unsent.rs`); one the pane refused comes back to the box (`failure/useKeptSendReturn.ts`), so the
+ * notice speaks of that without promising either.
+ *
  * The command is typed only at an empty shell prompt. A sign-in already waiting for its code, or any other program,
  * shows no prompt, so nothing is typed into it. The check looks at the shape of the last line on screen and keeps
  * nothing: AgentMux never reads or types the sign-in itself.
@@ -54,7 +58,8 @@ export function shellScreen(terminal: ScreenSource | undefined): ShellScreen {
     if (!terminal) return "blank";
     const buf = terminal.buffer.active;
     for (let y = buf.baseY + buf.cursorY; y >= 0; y--) {
-        const line = buf.getLine(y)?.translateToString(true) ?? "";
+        // A prompt bash printed keeps its trailing space in the row.
+        const line = (buf.getLine(y)?.translateToString(true) ?? "").trimEnd();
         // The pane writes its own `[system]` lines into this terminal, below a prompt that is still waiting.
         if (line === "" || line.startsWith("[system] ")) continue;
         return EMPTY_PROMPT.test(line) ? "prompt" : "busy";
@@ -62,9 +67,11 @@ export function shellScreen(terminal: ScreenSource | undefined): ShellScreen {
     return "blank";
 }
 
-/** The command that signs this pane's agent in from its Shell drawer; undefined for every other pane. */
-export function shellSignInCommand(blockId: string, provider: ProviderDefinition | undefined): string | undefined {
-    if (!provider?.containerShellSignIn) return undefined;
+/** The command that signs this pane's agent in from its Shell drawer; undefined for every other pane. Also undefined
+ *  for a container agent with no account yet (`noAccount`: its launch stopped at "sign in"): it has no container to
+ *  sign in, and the pane's own sign-in is what links it an account. */
+export function shellSignInCommand(blockId: string, provider: ProviderDefinition | undefined, noAccount: boolean): string | undefined {
+    if (!provider?.containerShellSignIn || noAccount) return undefined;
     const mode = getBlockMetaKeyAtom(blockId, "agentMode")();
     return isContainerAgentMode(mode) ? provider.containerShellSignIn : undefined;
 }

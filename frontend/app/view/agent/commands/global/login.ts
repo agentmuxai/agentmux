@@ -93,7 +93,7 @@ export const loginCommand: SlashCommand = {
     // (login-window.ts).
     handler: (ctx) => {
         // A container agent that signs in from its own shell (Claude) never runs this computer's login.
-        const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider());
+        const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider(), ctx.canRetry());
         if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
         void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
         return Promise.resolve<SlashResult>({ kind: "ok" });
