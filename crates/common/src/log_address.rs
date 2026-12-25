@@ -135,14 +135,18 @@ fn is_host(host: &str) -> bool {
 
 /// A word with at most one address in it, with the quotes and punctuation around it left where they are.
 fn trim_one(word: &str) -> String {
-    let start = match word.find("://") {
+    let opened = word.len() - word.trim_start_matches(OPEN).len();
+    // An address written without `://` may carry another one in its query: it starts where it does, not at that one.
+    let head = &word[..word.find(['?', '#']).unwrap_or(word.len())];
+    let own = (!head.contains("://")).then(|| web_start(head).or_else(|| holds_password(&head[opened.min(head.len())..]).then_some(opened))).flatten();
+    let start = match own.map_or_else(|| word.find("://"), |_| None) {
         // Back over the scheme, so that `page=https://…` keeps its `page=`.
         Some(i) => word[..i]
             .char_indices()
             .rev()
             .find(|(_, c)| !(c.is_ascii_alphanumeric() || "+.-:".contains(*c)))
             .map_or(0, |(j, c)| j + c.len_utf8()),
-        None => web_start(word).unwrap_or_else(|| word.len() - word.trim_start_matches(OPEN).len()),
+        None => own.or_else(|| web_start(word)).unwrap_or(opened),
     };
     let (before, rest) = word.split_at(start);
     if !looks_like_an_address(rest) {
@@ -228,6 +232,11 @@ mod tests {
             ("https:/u:s3cret@a.example,https://b.example", "https://a.example/,https://b.example"),
             ("https://b.example;https:u:s3cret@a.example/p", "https://b.example;https://a.example/p"),
             ("https://a.example/p?next=x,https://u:s3cret@b.example", "https://a.example/p"),
+            // Another address in the query of one written without `://`.
+            ("Open https:/u:s3cret@a.example/p?r=https://x.example now", "Open https://a.example/p now"),
+            ("page=https:u:s3cret@a.example/p?r=https://x.example", "page=https://a.example/p"),
+            ("(u:s3cret@a.example/p?r=https://x.example/q?s3cret).", "(a.example/p)."),
+            ("https:/a.example/p?r=https://u:s3cret@b.example", "https:/a.example/p"),
         ] {
             assert_eq!(trim_addresses(text), kept, "{text}");
         }
