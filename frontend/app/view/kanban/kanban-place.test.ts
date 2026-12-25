@@ -7,6 +7,11 @@ import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mos", () => ({ getObjectValue: () => undefined, makeORef: (t: string, id: string) => `${t}:${id}` }));
+const h = vi.hoisted(() => ({ moves: [] as string[] }));
+vi.mock("@/app/store/pane-history", async (orig) => ({
+    ...(await orig<typeof import("@/app/store/pane-history")>()),
+    recordPlaceMove: (blockId: string) => h.moves.push(blockId),
+}));
 
 import { placeSourceOf, resetPlaceSourcesForTests } from "@/app/store/place-sources";
 import { withKanbanPlace } from "./kanban-place";
@@ -28,14 +33,16 @@ function mount(loaded: unknown) {
         selectedSlug: () => selected,
         selectBoard: (slug: string) => void ((selected = slug), calls.push(`board:${slug}`)),
         setOpenId: (id: string | null) => void calls.push(`open:${id}`),
+        openById: (id: string) => void calls.push(`openById:${id}`),
         openTask: () => null,
         model: { everything: () => loaded },
     } as unknown as KanbanSectionState;
+    let state!: KanbanSectionState;
     const dispose = createRoot((d) => {
-        withKanbanPlace(base, { placeBlockId: "K" } as SectionProps);
+        state = withKanbanPlace(base, { placeBlockId: "K" } as SectionProps);
         return d;
     });
-    return { calls, dispose };
+    return { calls, dispose, state };
 }
 
 afterEach(() => resetPlaceSourcesForTests());
@@ -49,12 +56,12 @@ describe("the Kanban's place restore", () => {
         dispose();
     });
 
-    it("says the place is gone for a task that is on no board, and shows the plain board", () => {
+    it("opens an unlisted task (it may be an older finished one) and shows the plain board when none is named", () => {
         const { calls, dispose } = mount(everything);
-        expect(placeSourceOf("K")?.restore({ board: "main", task: "deleted" })).toBe(false);
-        expect(calls).toEqual([]);
+        expect(placeSourceOf("K")?.restore({ board: "main", task: "deleted" })).toBe(true);
+        expect(calls).toEqual(["open:deleted"]);
         expect(placeSourceOf("K")?.restore({ board: "work" })).toBe(true);
-        expect(calls).toEqual(["board:work", "open:null"]);
+        expect(calls).toEqual(["open:deleted", "board:work", "open:null"]);
         dispose();
     });
 
@@ -62,6 +69,21 @@ describe("the Kanban's place restore", () => {
         const { calls, dispose } = mount(null);
         expect(placeSourceOf("K")?.restore({ board: "main", task: "t2" })).toBe(true);
         expect(calls).toEqual(["open:t2"]);
+        dispose();
+    });
+});
+
+describe("the Kanban's place clicks", () => {
+    it("routes card opens and drawer opens through the error-clearing opener, and still closes", () => {
+        const { calls, dispose, state } = mount(everything);
+        h.moves.length = 0;
+        state.open({ id: "t1" } as never);
+        expect(h.moves).toEqual(["K"]);
+        state.openById("t2");
+        expect(h.moves).toEqual(["K", "K"]);
+        state.setOpenId(null);
+        expect(h.moves).toEqual(["K", "K", "K"]);
+        expect(calls).toEqual(["openById:t1", "openById:t2", "open:null"]);
         dispose();
     });
 });

@@ -14,6 +14,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::backend::agent_folders;
+
 use super::domains::{Domain, DomainState, SessionRef};
 use super::parsers;
 use super::secrets;
@@ -272,6 +274,14 @@ fn proposed(
         sessions: domain.sessions.clone(),
         private: domain.private,
         included: !general,
+    }
+}
+
+/// A proposal kept from an earlier version names new folders under that version's data: name where they are made now.
+pub fn place_new_folders(team: &mut TeamState, moved_in: &Path) {
+    for agent in team.agents.iter_mut().filter(|a| !a.workspace_exists) {
+        let place = agent_folders::current_place(Path::new(&agent.workspace), moved_in);
+        agent.workspace = place.to_string_lossy().into_owned();
     }
 }
 

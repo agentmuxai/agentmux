@@ -57,6 +57,8 @@ pub struct ExecutionScope {
     /// A background poll's call: with a Vault credential it may use only what the person already granted ("Always"),
     /// and never asks (`server::drone_vault::Asking::Never`).
     pub never_ask: bool,
+    /// The run was started by another drone's Drone block: a step on this computer does not run in it.
+    pub called: bool,
 }
 
 impl ExecutionScope {

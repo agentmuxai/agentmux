@@ -332,6 +332,81 @@
     padding: var(--space-1-5) var(--space-2) 0;
 }
 
+.dream-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    // Refresh keeps its own width; the column would otherwise stretch it across the pane.
+    > .ui-button {
+        align-self: flex-start;
+    }
+}
+
+.dream-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.dream-group-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.dream-group .ui-pill {
+    flex-shrink: 0;
+}
+
+.dream-group-name {
+    font-weight: 600;
+}
+
+.dream-group-agents,
+.dream-group-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+/* The agents that dream under the group read at full strength; one that does not is muted and says where it is. It is
+   italic too: in a light theme the two text colours are too close to tell apart on their own. */
+.dream-group-agent:not(.is-away) {
+    color: var(--main-text-color);
+}
+
+.dream-group-agent.is-away {
+    font-style: italic;
+}
+
+.dream-group-runners {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--text-sm);
+
+    ol {
+        margin: 0;
+        padding-left: 18px;
+    }
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+}
+
+.dream-group-runners-title {
+    color: var(--secondary-text-color);
+}
+
 .dreams-restore-file p {
     font-size: var(--text-xs);
     margin: var(--space-1-5) 0 var(--space-1);
