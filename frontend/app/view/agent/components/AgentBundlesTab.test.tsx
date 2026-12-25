@@ -80,6 +80,15 @@ describe("AgentBundlesTab", () => {
         expect(options).toEqual(["Code Reviewer"]);
     });
 
+    it("can't be edited when the agent's list didn't load: a pick would replace all of its sets", async () => {
+        getAgentBundles.mockRejectedValue(new Error("timed out"));
+        render(() => <AgentBundlesTab agentId="agent-1" />);
+        await waitFor(() => expect(screen.getByText(/timed out/)).toBeTruthy());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect((screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement).disabled).toBe(true);
+    });
+
     it("saves the list on each change", async () => {
         render(() => <AgentBundlesTab agentId="agent-1" />);
         await ready(["Release Notes Writer"]);

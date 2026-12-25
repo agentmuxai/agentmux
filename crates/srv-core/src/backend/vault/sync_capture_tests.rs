@@ -142,6 +142,16 @@ fn an_entry_that_is_deleted_ends_its_record_once() {
 }
 
 #[test]
+fn a_deleted_entry_leaves_no_tag_waiting_to_be_sent() {
+    let mut a = machine("a", 1);
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
+    a.capture(VAULT, NOW);
+    kinds::note_merged_tag(&a.store.conn().lock().unwrap(), VAULT, "entry-1", "master", false).unwrap();
+    a.store.vault_delete("entry-1").unwrap();
+    assert!(kinds::merged_tags(&a.store.conn().lock().unwrap(), VAULT, "entry-1").unwrap().is_empty());
+}
+
+#[test]
 fn what_is_in_another_vault_or_stays_on_this_machine_is_not_written() {
     let mut a = machine("a", 1);
     a.store.vault_insert(&row("elsewhere", "Other Vault key", "vault-b", "{}")).unwrap();
@@ -330,7 +340,7 @@ fn cleaning_up_an_archived_entry_ends_nothing_for_the_other_machines() {
 fn the_cleanup_forgets_what_was_written_even_with_no_history_line_for_it() {
     let (mut a, entry, grant) = shared_entry();
     a.archive_long_ago("entry-1");
-    assert_eq!(a.store.vault_purge_archived(NOW).unwrap().len(), 1);
+    assert_eq!(a.store.vault_purge_archived(NOW, |_| false).unwrap().len(), 1);
     assert_eq!(a.capture(VAULT, NOW + 10).tombstoned, 0);
     assert!(!a.ended(&entry) && !a.ended(&grant));
 }
@@ -413,6 +423,42 @@ fn a_line_of_an_entry_that_stays_on_this_machine_is_not_written_even_after_it_wa
     let line = a.store.vault_activity_add(&made("entry-1", "Invoice provider key", "revealed")).unwrap();
     assert_eq!(a.capture(VAULT, NOW + 10), Captured::default());
     assert!(a.line_record(VAULT, line.seq).is_none());
+}
+
+#[test]
+fn the_delete_line_of_an_entry_is_written_though_a_capture_ran_before_it_was_made() {
+    let mut a = machine("a", 1);
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
+    a.capture(VAULT, NOW);
+    // A delete takes the entry first and writes its line after: a capture can run between the two.
+    a.store.vault_delete("entry-1").unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 10), Captured { tombstoned: 1, ..Captured::default() });
+    let line = a.store.vault_activity_add(&made("entry-1", "Invoice provider key", "deleted")).unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 20), Captured { lines: 1, ..Captured::default() });
+    assert!(a.line_record(VAULT, line.seq).is_some());
+    // A later entry of the same id in another Vault keeps its lines to itself.
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", "vault-b", "{}")).unwrap();
+    let other = a.store.vault_activity_add(&made("entry-1", "Invoice provider key", "revealed")).unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 30), Captured::default());
+    assert!(a.line_record(VAULT, other.seq).is_none());
+}
+
+#[test]
+fn a_grant_read_before_its_entry_was_deleted_and_made_again_is_not_given_to_the_new_one() {
+    let (mut a, _, _) = shared_entry();
+    // A capture reads the grants before the entries. The entry is deleted and made again between the two reads.
+    let read = kinds::read(&a.store, VAULT).unwrap();
+    a.store.vault_delete("entry-1").unwrap();
+    let mut again = row("entry-1", "Invoice provider key", VAULT, "{}");
+    again.created_at = 2;
+    a.store.vault_insert(&again).unwrap();
+    let mut prepared = prepare(&a.store, VAULT, &key(), &Known(&[])).unwrap();
+    prepared.more = read;
+    {
+        let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
+        write_prepared(&a.store.conn().lock().unwrap(), &mut signer, &a.ring, &prepared, NOW + 10).unwrap();
+    }
+    assert!(grant_record(&a, VAULT, "entry-1", "https://billing.example.com").is_none(), "nothing gives the new entry the site");
 }
 
 #[test]
