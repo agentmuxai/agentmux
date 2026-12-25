@@ -285,7 +285,7 @@ impl TmuxClient {
             _ => "",
         };
         self.note(&format!(
-            "Could not log in to {} ({why}). Press to try again.",
+            "Could not log in to {} ({why}). Press Enter to try again.",
             self.conn
         ))
         .await;
@@ -315,7 +315,7 @@ impl TmuxClient {
                 .unwrap_or("")
                 .trim();
             return Some(format!(
-                "Could not log in to {} ({why}). Press to try again.",
+                "Could not log in to {} ({why}). Press Enter to try again.",
                 self.conn
             ));
         }

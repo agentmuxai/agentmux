@@ -220,7 +220,7 @@ const STALLED_AFTER: Duration = Duration::from_secs(35);
 
 /// What a pane says when its session was opened somewhere else, or detached by hand.
 pub(super) fn let_go_note(conn: &str) -> String {
-    format!("This session was opened somewhere else, or detached, so this pane let it go. It still runs on {conn}. Press to open it here again.")
+    format!("This session was opened somewhere else, or detached, so this pane let it go. It still runs on {conn}. Press Enter to open it here again.")
 }
 
 /// How the pane leaves its session.
@@ -822,7 +822,7 @@ impl Run {
                             .find(|l| login_refused(l))
                             .unwrap_or("")
                             .trim();
-                        let line = format!("Could not log in to {} ({why}). Press to try again.", self.conn);
+                        let line = format!("Could not log in to {} ({why}). Press Enter to try again.", self.conn);
                         return self.wait_for_user(&line, &mut leave_rx, stopped, true).await;
                     }
                     // The user disconnected this host (Remotes, or the pane's

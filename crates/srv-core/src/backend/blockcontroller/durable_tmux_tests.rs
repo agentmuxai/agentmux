@@ -220,7 +220,7 @@ async fn a_cancelled_password_is_not_asked_again() {
             session_over: false
         }
     );
-    let line = format!("Could not log in to {conn} (user@amx-cancelled-password.invalid: Permission denied (publickey,password).). Press to try again.");
+    let line = format!("Could not log in to {conn} (user@amx-cancelled-password.invalid: Permission denied (publickey,password).). Press Enter to try again.");
     let noted = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if term_of(&state, &block).contains(&line) {
