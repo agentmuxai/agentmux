@@ -350,12 +350,24 @@ pub(crate) fn drop_change_question(state: &AppState, block_id: &str) -> bool {
     was_up
 }
 
-/// Takes down the questions about a password change of `origin` in `profile`, in every pane: a newer change is the one
-/// to ask about.
-pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str) {
+/// Whether two changes may be of one account. A form that named none may be of any.
+pub(crate) fn same_account(a: &str, b: &str) -> bool {
+    a.is_empty() || b.is_empty() || a == b
+}
+
+/// Whether a question is up, in any pane, about a change the site took of `username`'s password on `origin`.
+pub(crate) fn took_change_asked(profile: &str, origin: &str, username: &str) -> bool {
+    OFFERS.lock().held.values().any(|h| h.ask && h.profile == profile && h.origin == origin && same_account(&h.username, username))
+}
+
+/// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
+/// of that account is the one to ask about.
+pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str) {
     let dropped: Vec<(String, String)> = {
         let mut offers = OFFERS.lock();
-        let of_site = |h: &Held| (h.ask || (h.unconfirmed && h.made.is_none())) && h.profile == profile && h.origin == origin;
+        let of_site = |h: &Held| {
+            (h.ask || (h.unconfirmed && h.made.is_none())) && h.profile == profile && h.origin == origin && same_account(&h.username, username)
+        };
         let panes: Vec<String> = offers.held.iter().filter(|(_, h)| of_site(h)).map(|(pane, _)| pane.clone()).collect();
         panes.into_iter().filter_map(|pane| offers.held.remove(&pane).map(|h| (pane, h.id))).collect()
     };
