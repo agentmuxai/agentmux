@@ -696,7 +696,22 @@ async fn a_change_with_no_user_name_touches_neither_of_several_sign_ins() {
     change_form(&s, "alex@example.com", "the first");
     change_form(&s, "sam@example.com", "the second");
     takes_unnamed(&s, "the new one");
-    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the first"), pair("sam@example.com", "the second")]);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the first"), pair("sam@example.com", "the second")], "no third entry");
+    assert!(strip_of(&s).is_null(), "and nothing says it was saved");
+}
+
+#[tokio::test]
+async fn an_unclear_change_with_no_user_name_asks_nothing_when_there_are_several_sign_ins() {
+    // A yes to the question would have had no account to write to but a new one.
+    for (form, ok) in [(false, false), (true, true)] {
+        let s = setup(None).await;
+        change_form(&s, "alex@example.com", "the first");
+        change_form(&s, "sam@example.com", "the second");
+        person_sends(&s, "", "the new one");
+        site_answers(&s, form, ok);
+        assert!(strip_of(&s).is_null(), "form {form}, ok {ok}: {}", strip_of(&s));
+        assert_eq!(accounts(&s), [pair("alex@example.com", "the first"), pair("sam@example.com", "the second")]);
+    }
 }
 
 #[tokio::test]
@@ -746,7 +761,8 @@ async fn a_sign_up_that_was_sent_is_another_account_for_a_change() {
     let made = signed_up(&s, true).await;
     change_form(&s, "sam@example.com", "the one that works");
     takes_unnamed(&s, "the new one");
-    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", &made), pair("sam@example.com", "the one that works")]);
+    assert_eq!(accounts(&s), [pair("alex@example.com", &made), pair("sam@example.com", "the one that works")]);
+    assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
 }
 
 #[tokio::test]
@@ -762,7 +778,8 @@ async fn a_sign_in_that_lists_the_site_is_another_account_for_a_change() {
     let change = crate::backend::vault::EntryChange { id, label: row.label.clone(), fields, tags: Vec::new(), parts: Default::default(), clear: Vec::new() };
     crate::backend::vault::update(&s.state.identity_store, change).unwrap();
     takes_unnamed(&s, "the new one");
-    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the one that works")]);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works")]);
+    assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
 }
 
 /// A change form sent while an agent's input is reaching the pane, and the site takes it.
@@ -888,7 +905,8 @@ async fn a_sign_in_shared_with_the_driving_agent_is_another_account_for_a_change
     let shared = signins::save(&s.state.identity_store, &at("personal"), "sam@example.com", "another").unwrap();
     crate::backend::vault::shares::add(&s.state.identity_store, &shared, &uid).unwrap();
     takes_unnamed(&s, "the new one");
-    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the one that works"), pair("sam@example.com", "another")]);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works"), pair("sam@example.com", "another")]);
+    assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
 }
 
 /// The questions up for this test's agent.

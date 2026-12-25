@@ -266,12 +266,12 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         found => found.flatten(),
     };
     // No name is filled in for what an agent typed: the question it leads to resolves the account.
-    let mut filled = false;
+    let (mut filled, mut unclear) = (false, false);
     if username.is_empty() && agent.is_none() {
         let uid = super::browser_owner::owner_of(block_id).and_then(|a| super::browser_signin::own_uid(state, &a, &space.profile));
-        match changes::sole_user(&state.identity_store, &space, uid.as_deref()) {
-            Ok(Some(user)) if !user.is_empty() => (username, filled) = (Zeroizing::new(user), true),
-            Ok(_) => {}
+        match changes::unnamed(&state.identity_store, &space, uid.as_deref()) {
+            Ok(changes::Unnamed::Of(user)) if !user.is_empty() => (username, filled) = (Zeroizing::new(user), true),
+            Ok(found) => unclear = found == changes::Unnamed::Unclear,
             Err(e) => tracing::warn!(error = %e, "[change] couldn't read the saved sign-ins"),
         }
     }
@@ -281,6 +281,11 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         give_up(state, block_id);
     }
     super::browser_signup::give_up(state, block_id);
+    // Keeping it, or asking to, could only add an account that isn't one. The next sign-in with the new password says
+    // whose it is, and offers the update then.
+    if unclear {
+        return tracing::info!(block_id, "[change] a password change named no account, and the site has several sign-ins: nothing kept");
+    }
     let change = match agent {
         Some(agent) => Of::Agent { username, agent },
         None => Of::Person { username, filled, saved: None },

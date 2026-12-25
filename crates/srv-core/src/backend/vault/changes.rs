@@ -52,10 +52,19 @@ pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Res
     }
 }
 
-/// The user name to take for a password change whose form names nobody: that of the only sign-in a tab of this profile
-/// could be offered for the site (its own, one that lists the site, one shared with `own_uid`, one a sign-up sent), when
-/// a save would write to that one. `None` otherwise, as there is no telling which.
-pub fn sole_user(store: &Store, s: &Space, own_uid: Option<&str>) -> Result<Option<String>, String> {
+/// Whose a password change is when its form names nobody, going by the sign-ins a tab of this profile could be offered
+/// for the site (its own, ones that list the site, ones shared with `own_uid`, ones a sign-up sent).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// There is none: the change is kept as a sign-in of its own.
+    New,
+    /// There is one, and a save would write to it: its user name.
+    Of(String),
+    /// There are several, or one a save would not write to: there is no telling which.
+    Unclear,
+}
+
+pub fn unnamed(store: &Store, s: &Space, own_uid: Option<&str>) -> Result<Unnamed, String> {
     let origins = [s.origin.clone()];
     let never_sent = |r: &VaultRow| signins::tags_of(r).iter().any(|t| t == super::signups::UNCONFIRMED);
     let held: Vec<VaultRow> = signins::held(store, s)?.into_iter().filter(|r| !never_sent(r)).collect();
@@ -65,8 +74,9 @@ pub fn sole_user(store: &Store, s: &Space, own_uid: Option<&str>) -> Result<Opti
         all.extend(signins::shared_with(store, &origins, uid)?.into_iter().map(|found| found.0));
     }
     Ok(match (all.len(), held.as_slice()) {
-        (1, [only]) => Some(signins::fields_of(only).get(signins::USERNAME).cloned().unwrap_or_default()),
-        _ => None,
+        (0, _) => Unnamed::New,
+        (1, [only]) => Unnamed::Of(signins::fields_of(only).get(signins::USERNAME).cloned().unwrap_or_default()),
+        _ => Unnamed::Unclear,
     })
 }
 
