@@ -658,6 +658,10 @@ async function initAppInner() {
     });
     // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
     void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    // And another window about to close this one, so that what its panes hold is not lost.
+    void import("@/app/window/held-before-close").then(({ answerCloses }) =>
+        answerCloses(new URLSearchParams(window.location.search).get("windowLabel") ?? "main")
+    );
 
     // Use Promise.race to add a timeout fallback for fonts.ready
 

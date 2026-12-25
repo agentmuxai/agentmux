@@ -317,7 +317,7 @@ function windowLifecycleApi() {
             // window (its server-side default of "main" would close the wrong
             // window from any non-main window).
             const resolved = label ?? new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
-            await invokeCommand("close_window", { label: resolved });
+            await closeSettled("close_window", resolved);
         },
         closeRequestSeen: async (seq: number) => {
             const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
@@ -598,7 +598,7 @@ function crossWindowDragApi() {
             await invokeCommand("hide_floater", { label, show: true });
         },
         closeWindowByLabel: async (label: string) => {
-            await invokeCommand("close_window_by_label", { label });
+            await closeSettled("close_window_by_label", label);
         },
         startTabDragTracking: async (args) => {
             await invokeCommand("start_tab_drag_tracking", args);
@@ -659,6 +659,26 @@ function dragHelperApi() {
 /**
  * Build the AppApi-compatible shim backed by CEF IPC.
  */
+/**
+ * Close a window with `command`. Whichever page asks, what that window's panes hold as "Queued" is dealt with first
+ * (window/held-before-close.ts): a window closed from elsewhere gets no say of its own.
+ */
+async function closeSettled(command: string, label: string): Promise<void> {
+    let stays = () => {};
+    try {
+        const { settleBeforeClosing } = await import("@/app/window/held-before-close");
+        stays = await settleBeforeClosing(label, new URLSearchParams(window.location.search).get("windowLabel") ?? "main");
+    } catch (e) {
+        console.warn("[cef-api] couldn't settle a window's held messages; closing it", e);
+    }
+    try {
+        await invokeCommand(command, { label });
+    } catch (e) {
+        stays();
+        throw e;
+    }
+}
+
 export function buildCefApi(): AppApi {
     if (!cachedValues) {
         throw new Error("initCefApi() must be called before buildCefApi()");
