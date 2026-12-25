@@ -19,21 +19,14 @@ fn starting_settings(paths: &DataPaths, args: &setup::SetupArgs) -> Result<(sett
     // on the machine.
     let never_ran = settings::first_run_applies(data_home_override().is_some(), !ran);
     let damaged = settings::is_damaged(&paths.instance_dir);
-    let start = settings::read_for_setup(&paths.instance_dir, never_ran, args.secret_store, || store_to_start_from(paths, args))?;
     let files_hold = std::fs::read_dir(&secrets).is_ok_and(|mut entries| entries.next().is_some());
+    let start = settings::read_for_setup(&paths.instance_dir, never_ran, args.secret_store, || {
+        settings::store_to_start_from(files_hold, data_home_override().is_some(), || settings::first_run_store(args.srv_bin.as_deref()))
+    })?;
     match settings::store_unknown(damaged, ran, files_hold, args.secret_store, setup::asks(args), start.0.secret_store) {
         Some(why) => Err(why),
         None => Ok(start),
     }
-}
-
-/// The store setup starts from when the kept settings give none: files where secrets are already kept in files, so a damaged
-/// settings file can't move this server to a store that lacks them; else what this machine has.
-fn store_to_start_from(paths: &DataPaths, args: &setup::SetupArgs) -> (settings::SecretStore, Option<String>) {
-    if std::fs::read_dir(paths.state_dir.join("secrets")).is_ok_and(|mut entries| entries.next().is_some()) {
-        return (settings::SecretStore::File, None);
-    }
-    settings::first_run_store(args.srv_bin.as_deref())
 }
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {

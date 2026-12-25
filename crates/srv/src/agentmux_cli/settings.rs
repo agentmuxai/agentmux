@@ -133,6 +133,16 @@ pub fn read_for_setup(channel_dir: &Path, never_ran: bool, named: Option<SecretS
     }
 }
 
+/// The store setup starts from when the kept settings give none. Files where secrets are already kept in files, so a damaged
+/// settings file can't move this server to a store that lacks them; files too for a server kept apart in a folder of its own
+/// (`--home`), since the keychain is the person's, one for every server on the machine. Else what `find` finds.
+pub fn store_to_start_from(files_hold: bool, home_override: bool, find: impl FnOnce() -> (SecretStore, Option<String>)) -> (SecretStore, Option<String>) {
+    if files_hold || home_override {
+        return (SecretStore::File, None);
+    }
+    find()
+}
+
 /// Is there a settings file here that does not read?
 pub fn is_damaged(channel_dir: &Path) -> bool {
     std::fs::read(settings_path(channel_dir)).is_ok() && read(channel_dir).is_err()
@@ -144,7 +154,7 @@ pub fn is_damaged(channel_dir: &Path) -> bool {
 pub fn store_unknown(damaged: bool, ran: bool, files_hold: bool, named: Option<SecretStore>, asking: bool, found: SecretStore) -> Option<String> {
     let guessed = damaged && ran && !files_hold && named.is_none() && !asking && found == SecretStore::File;
     guessed.then(|| {
-        "where this server kept its secrets can't be told: its settings file did not read, and no keychain answered. Run setup again with --secret-store keychain or --secret-store file.".to_string()
+        "where this server kept its secrets can't be told: its settings file did not read. Run setup again with --secret-store keychain or --secret-store file.".to_string()
     })
 }
 
@@ -260,6 +270,15 @@ mod tests {
         assert_eq!(store_unknown(false, true, false, None, false, SecretStore::File), None);
         std::fs::write(settings_path(dir.path()), "{}").unwrap();
         assert!(!is_damaged(dir.path()));
+    }
+
+    #[test]
+    fn a_server_in_a_folder_of_its_own_does_not_start_from_the_keychain() {
+        for (files_hold, home) in [(false, true), (true, false), (true, true)] {
+            let found = store_to_start_from(files_hold, home, || panic!("nothing is probed"));
+            assert_eq!(found, (SecretStore::File, None), "files_hold={files_hold} home={home}");
+        }
+        assert_eq!(store_to_start_from(false, false, || (SecretStore::Keychain, None)), (SecretStore::Keychain, None));
     }
 
     #[test]
