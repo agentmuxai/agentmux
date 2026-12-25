@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The strip's measured layout, pinned before the component is split: the real
- * widths its observers report decide how many rows there are, which slots
- * share a row, where the stats zone sits and what a measurement is rounded
- * to. jsdom has no layout, so a fake ResizeObserver delivers the strip width
- * and `getBoundingClientRect` answers from a table of widths per element.
- * Row-layout maths itself is in composer-row-layout.test.ts; the unmeasured
+ * The strip's measured layout through the component: the real widths its
+ * observers report decide how many lines there are, which slots share one,
+ * what stays put and what a measurement is rounded to. jsdom has no layout,
+ * so a fake ResizeObserver delivers the strip width and
+ * `getBoundingClientRect` answers from a table of widths per element.
+ * The line arithmetic itself is in composer-lines.test.ts; the unmeasured
  * fallback and the slots' content are in AgentComposerStrip.test.tsx.
  */
 
