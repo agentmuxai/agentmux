@@ -968,6 +968,7 @@ div.drone-trigger-tile {
         color: var(--accent-color);
     }
     &--waiting,
+    &--waiting-for-slot,
     &--pending,
     &--skipped {
         color: var(--secondary-text-color);
