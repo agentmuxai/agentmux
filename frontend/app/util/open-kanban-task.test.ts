@@ -17,6 +17,14 @@ const PERSON = { kind: "person", via: "click" };
 beforeEach(() => openTask.mockClear());
 
 describe("openKanbanTask", () => {
+    it("passes a refusal on, to a task link and to a recognised task", async () => {
+        const refused = { outcome: "refused", label: "", reason: { code: "rate_limited", text: "Too many links at once." } };
+        openTask.mockResolvedValueOnce(refused).mockResolvedValueOnce(refused);
+        await expect(openTaskLink(12)).resolves.toBe("Too many links at once.");
+        const result = await openTaskEntity({ kind: "task", number: 3 } as Parameters<typeof openTaskEntity>[0], {});
+        expect(result).toEqual({ ok: false, reason: "Too many links at once." });
+    });
+
     it("is a person's click on the task, on the board it names or the default one", async () => {
         await openKanbanTask({ number: 12 });
         expect(openTask).toHaveBeenLastCalledWith({ number: 12 }, { source: PERSON });

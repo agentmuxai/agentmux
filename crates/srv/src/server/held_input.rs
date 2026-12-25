@@ -31,8 +31,9 @@ use crate::backend::rpc_types::AttachmentRef;
 use crate::backend::storage::store::Store;
 use crate::persist_subscriber::parked::PARKED_META_KEY;
 
-/// The block meta a pane keeps its held messages in (`useOfflineInput.ts`).
-pub(crate) const HELD_INPUT_META_KEY: &str = "agent:held_input";
+/// The block meta a pane keeps its held messages in (`useOfflineInput.ts`). Only the person's window and srv
+/// set it (`storage::person_text`).
+pub(crate) const HELD_INPUT_META_KEY: &str = crate::backend::storage::person_text::HELD_INPUT;
 const EVERY: Duration = Duration::from_secs(20);
 /// After a failed send a block is left alone this long.
 const BACKOFF: Duration = Duration::from_secs(60);
@@ -43,14 +44,33 @@ fn backoff() -> &'static Mutex<HashMap<String, Instant>> {
     MAP.get_or_init(Default::default)
 }
 
-/// The held list of a block, if it is the agent's own: `agentId` is the agent the messages were typed to.
+/// The held list of a block, if it is the agent's own (`agentId` is the agent the messages were typed to) and
+/// was stored by the person's window.
 fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>> {
-    let held = meta.get(HELD_INPUT_META_KEY)?;
+    let held = meta.get(HELD_INPUT_META_KEY).filter(|held| crate::backend::storage::person_text::is_proven(held))?;
     let own = held.get("agentId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     if meta.get("agentId").and_then(Value::as_str) != Some(own) {
         return None;
     }
     held.get("messages")?.as_array().filter(|m| !m.is_empty())
+}
+
+/// What is held for this block's agent, oldest first, as (text, whether it has files): Shut down puts the texts back in
+/// the message box, as the block goes.
+pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<(String, bool)> {
+    let typed = |m: &Value| {
+        let files = m.get("attachments").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        (m.get("text").and_then(Value::as_str).unwrap_or_default().to_string(), files)
+    };
+    held_messages(meta).into_iter().flatten().map(typed).collect()
+}
+
+/// The held list is no longer needed: its texts are in the message box.
+pub(crate) fn forget_held(state: &AppState, block_id: &str) {
+    if let Err(e) = state.mstore.set_person_text(block_id, HELD_INPUT_META_KEY, None) {
+        tracing::warn!(block_id, error = %e, "held input: couldn't drop what went to the message box");
+    }
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 fn is_parked(meta: &HashMap<String, Value>) -> bool {
@@ -98,7 +118,7 @@ fn edit_held(store: &Store, block_id: &str, require_parked: bool, edit: impl FnO
             if messages.is_empty() {
                 block.meta.remove(HELD_INPUT_META_KEY);
             }
-            tx.update(&mut block)?;
+            tx.update_person_text(&mut block)?;
             Ok(true)
         })
         .map_err(|e| e.to_string())
@@ -241,6 +261,10 @@ async fn pass(state: &AppState) {
 /// Start looking for parked blocks with input to send: every [`EVERY`], and when an agent registers, so
 /// the input held for an agent that was stopped goes out as it starts.
 pub(crate) fn install(state: &AppState) {
+    // Held text stored without the mark of the person's window may have gone: before any window reads it, it says so.
+    if let Err(e) = state.mstore.quarantine_person_text() {
+        tracing::warn!(error = %e, "held input: couldn't mark what was stored before");
+    }
     let state = state.clone();
     tokio::spawn(async move {
         loop {

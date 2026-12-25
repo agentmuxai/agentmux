@@ -239,11 +239,11 @@ async fn an_agent_that_has_used_its_days_cap_is_refused_with_a_402_before_anythi
 
     let used = crate::agents::types::TokenCounts { input: 10, ..Default::default() };
     let cap = crate::backend::model_gateway::cap::DEFAULT_AGENT_CAP_USD;
-    spend::record("gw-capped", "openrouter", model, &used, Some(cap - 1.0), agentmux_common::time::now_ms());
+    spend::record("gw-capped", "gw-capped", "openrouter", model, &used, Some(cap - 1.0), agentmux_common::time::now_ms());
     let (status, _) = call(&state, Some(&token), uri, body.clone()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "$1 under the default cap: let through, as far as the missing key");
 
-    spend::record("gw-capped", "openrouter", model, &used, Some(1.0), agentmux_common::time::now_ms());
+    spend::record("gw-capped", "gw-capped", "openrouter", model, &used, Some(1.0), agentmux_common::time::now_ms());
     let (status, answer) = call(&state, Some(&token), uri, body.clone()).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{answer}");
     assert!(answer.contains(&format!("spend cap: this agent has used ${cap:.0}.")), "the harness is told why: {answer}");
@@ -253,4 +253,90 @@ async fn an_agent_that_has_used_its_days_cap_is_refused_with_a_402_before_anythi
     crate::backend::model_gateway::cap::set_agent_cap(&state.mstore, &uid, Some(cap * 2.0)).unwrap();
     let (status, _) = call(&state, Some(&token), uri, body).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// A turn's `result` frame reports what the gateway counted: the session total is kept under the definition's id, which is what
+/// a pane names its agent by, not under the agent's short name. Under the short name the frame read $0 and a job's per-run cap
+/// never fired.
+#[tokio::test]
+async fn a_route_agents_result_frame_carries_what_the_gateway_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone()).await);
+    let (token, uid) = agent_on_route(&state, "gw-result", true);
+
+    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": "hi" }] });
+    let (status, answer) = call(&state, Some(&token), "/api/v1/model/openrouter/v1/chat/completions", body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // What the pane's reader does with the harness's own figure, asking by the pane's `agentId`.
+    let line = r#"{"type":"result","total_cost_usd":9.0,"cost_usd":9.0}"#;
+    let frame: Value = serde_json::from_str(&spend::rewrite_result_total(line, &uid, true).expect("a route agent's frame is rewritten")).unwrap();
+    assert!((frame["total_cost_usd"].as_f64().unwrap() - 0.004).abs() < 1e-12, "{frame}");
+    assert!((spend::session_usd(&uid).unwrap_or(0.0) - 0.004).abs() < 1e-12);
+}
+
+/// A stand-in upstream that sends five parts of a Chat Completions stream and then nothing more: the answer never ends.
+async fn unending_upstream() -> String {
+    async fn chat() -> impl IntoResponse {
+        let parts = (0..5).map(|_| {
+            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(
+                b"data: {\"model\":\"deepseek/deepseek-v4.1-flash-1017\",\"choices\":[{\"delta\":{\"content\":\"some words of the answer \"}}]}\n\n",
+            ))
+        });
+        let body = Body::from_stream(futures_util::StreamExt::chain(futures_util::stream::iter(parts), futures_util::stream::pending()));
+        ([(header::CONTENT_TYPE, "text/event-stream")], body)
+    }
+    let app = axum::Router::new().route("/v1/chat/completions", post(chat));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+/// An answer the person stops (or a dropped connection) was still generated and charged: with no count from the provider it is
+/// estimated from what was sent and what was read, and counted as a request.
+#[tokio::test]
+async fn an_interrupted_chat_answer_still_counts_toward_the_day() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(unending_upstream().await);
+    let (token, _) = agent_on_route(&state, "gw-stopped", true);
+    stopped_answer(&state, &token, "a question ".repeat(100)).await;
+
+    let used = spend::today("gw-stopped", agentmux_common::time::now_ms());
+    assert_eq!(used.requests, 1, "{used:?}");
+    assert!(used.cost_usd > 0.0, "{used:?}");
+    assert!(used.tokens.input >= 200 && used.tokens.output >= 20, "estimated from the request and the text read: {used:?}");
+}
+
+/// The estimate of a stopped answer's input stays within what the model can take: a request can be far more bytes (images)
+/// than tokens.
+#[tokio::test]
+async fn an_estimated_input_count_stays_within_the_models_context() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(unending_upstream().await);
+    let (token, _) = agent_on_route(&state, "gw-large", true);
+    let context = catalog::validate("claude", "openrouter", "").unwrap().1.context;
+    stopped_answer(&state, &token, "a".repeat((context as usize + 1000) * 4)).await;
+
+    let used = spend::today("gw-large", agentmux_common::time::now_ms());
+    assert_eq!(used.tokens.input, u64::from(context), "{used:?}");
+}
+
+/// Sends a streaming question of `content`, reads the five parts `unending_upstream` sends, and stops listening.
+async fn stopped_answer(state: &AppState, token: &str, content: String) {
+    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": content }] });
+    let req = Request::builder().method(Method::POST).uri("/api/v1/model/openrouter/v1/chat/completions").header("authorization", format!("Bearer {token}"));
+    let resp = build_router(state.clone()).oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut stream = resp.into_body().into_data_stream();
+    let mut read = 0;
+    while read < 5 {
+        let chunk = futures_util::StreamExt::next(&mut stream).await.unwrap().unwrap();
+        read += String::from_utf8_lossy(&chunk).matches("data:").count();
+    }
+    drop(stream);
 }

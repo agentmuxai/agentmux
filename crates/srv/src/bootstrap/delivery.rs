@@ -131,6 +131,10 @@ pub fn install_agent_turn_delivery(state: &AppState) {
             // It is also simply redundant here: this block was resolved BY a
             // `resolve_target` lookup in that handler's registry, so the agent
             // is registered by construction. Do not "simplify" this to Register.
+            //
+            // It also never waits for another spawn's sign-in renewal
+            // (`token_warmup::without_waiting`): under this lock that wait
+            // stopped every delivery and registration.
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
                 return Err(
                     "no tokio runtime available to start an agent turn".to_string(),
@@ -157,30 +161,101 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 "reactive delivery: starting agent turn (no PTY fallback)"
             );
             let started = tokio::task::block_in_place(|| {
-                handle.block_on(crate::server::agent_handlers::run_agent_turn(
+                handle.block_on(crate::identity::token_warmup::without_waiting(crate::server::agent_handlers::run_agent_turn(
                     &deps,
                     block_id_owned.clone(),
-                    message,
+                    message.clone(),
                     None,
                     crate::server::agent_handlers::TurnRegistration::Skip,
                     // Reactive delivery: a jekt, cron, nudge, loop, or AgentMux's own note.
-                    from,
+                    from.clone(),
                     Vec::new(),
-                ))
+                )))
             });
-            match started {
-                Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
-                Ok(()) => Ok(reactive::SenderDelivery::Delivered),
-                Err(e) => {
-                    tracing::error!(
-                        block_id = %block_id_owned,
-                        error = %e,
-                        "reactive delivery: agent turn failed to start"
-                    );
-                    Err(e)
-                }
-            }
+            answer_for_start(started, queued_behind_turn, &handle, deps, block_id_owned, message, from)
         }));
+}
+
+/// What a delivery answers for the turn it started, or could not start. AgentMux's own note refused for a sign-in
+/// renewal is kept here, as most of its senders do not send it again.
+fn answer_for_start(
+    started: Result<(), String>,
+    queued_behind_turn: bool,
+    handle: &tokio::runtime::Handle,
+    deps: crate::server::agent_handlers::AgentTurnDeps,
+    block_id: String,
+    message: String,
+    from: backend::message_origin::MessageOrigin,
+) -> Result<reactive::SenderDelivery, String> {
+    match started {
+        Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
+        Ok(()) => Ok(reactive::SenderDelivery::Delivered),
+        Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
+            // A message already held for the agent was there first, so the note goes behind it rather than starting
+            // ahead of it.
+            if message_held_for(&deps, &block_id) {
+                reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &message);
+            } else {
+                start_after_sign_in(handle, deps, block_id, message, from);
+            }
+            Ok(reactive::SenderDelivery::Deferred)
+        }
+        Err(e) if reactive::is_sign_in_renewing(&e) => {
+            tracing::info!(block_id = %block_id, "reactive delivery: not started yet: {e}");
+            Err(e)
+        }
+        Err(e) => {
+            tracing::error!(
+                block_id = %block_id,
+                error = %e,
+                "reactive delivery: agent turn failed to start"
+            );
+            Err(e)
+        }
+    }
+}
+
+/// Whether a message waits, held, for the agent of `block_id`, that the replay will send by itself. One held for a cold
+/// session or by quota mode waits for a turn, so a note put behind it would wait too.
+fn message_held_for(deps: &crate::server::agent_handlers::AgentTurnDeps, block_id: &str) -> bool {
+    let Ok(Some(block)) = deps.mstore.get::<backend::obj::Block>(block_id) else {
+        return false;
+    };
+    let uid = backend::obj::meta_get_string(&block.meta, "agentId", "");
+    if uid.is_empty() {
+        return false;
+    }
+    let now = agentmux_common::time::now_ms();
+    let by_itself = backend::storage::jekt_held::ReplayGate { now_ms: now, warm: false, quota_open: false, active_at_ms: 0 };
+    let held = deps.mstore.jekt_held_ready_for(&uid, backend::storage::jekt_held::HELD_PER_TARGET as usize, &by_itself);
+    held.is_ok_and(|rows| rows.iter().any(|row| row.sender_expires_at_ms.is_none_or(|at| at > now)))
+}
+
+/// Starts a note's turn from a task of its own, where it can wait for the sign-in without the handler's lock. A start
+/// that fails then keeps the note for the agent's next turn.
+fn start_after_sign_in(
+    handle: &tokio::runtime::Handle,
+    deps: crate::server::agent_handlers::AgentTurnDeps,
+    block_id: String,
+    note: String,
+    from: backend::message_origin::MessageOrigin,
+) {
+    handle.spawn(async move {
+        let started = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            note.clone(),
+            None,
+            crate::server::agent_handlers::TurnRegistration::Skip,
+            from,
+            Vec::new(),
+        )
+        .await;
+        if let Err(e) = started {
+            tracing::warn!(block_id = %block_id, error = %e, "reactive delivery: note not started after the sign-in wait, kept for the next turn");
+            reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &note);
+        }
+    });
 }
 
 /// What the Supervisor, which lives in the core, needs from the server layer: a route model for its judge, and the start of

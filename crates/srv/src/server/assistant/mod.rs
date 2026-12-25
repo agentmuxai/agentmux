@@ -28,6 +28,9 @@ mod outbound_scan;
 mod public_mark;
 mod pull;
 mod roster;
+#[cfg(test)]
+mod answer_tests;
+pub(crate) use write::{answered, holds_task};
 mod write;
 #[cfg(test)]
 mod tests;

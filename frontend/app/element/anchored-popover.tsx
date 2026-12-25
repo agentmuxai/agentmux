@@ -67,7 +67,8 @@ interface AnchoredPopoverProps {
     motion?: EnterKind;
     /** Keep the panel hidden until its first placement, so it never shows at the corner (implied by `motion`). */
     hideUntilPlaced?: boolean;
-    /** Forward keys to the panel while a native browser pane has focus. Default: when `onDismiss` is given. */
+    /** Forward keys to the panel while a native browser pane has focus. Default: when `onDismiss` is given. `false`
+     *  says the panel never takes the keyboard: over a pane, the page keeps it, and the mouse outside the panel. */
     overlayKeys?: boolean;
     /** Once, when the panel is first shown in place. With `motion` that is after its first placement, not at mount. */
     onShown?: () => void;
@@ -184,6 +185,9 @@ function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement 
         if (e.key !== "Escape") return;
         // Esc in a field inside the panel belongs to the field (e.g. cancel a rename).
         if (isEditable(e.target) && shell()?.contains(e.target as Node)) return;
+        // Or to a question open inside it (ConfirmPanel): the innermost open thing, whose Escape cancels it alone.
+        const asking = e.target instanceof Element ? e.target.closest("[data-takes-escape]") : null;
+        if (asking && shell()?.contains(asking)) return;
         e.stopPropagation();
         props.onDismiss?.("escape");
     };
@@ -230,8 +234,8 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     let frame: number | undefined;
     let disposed = false;
     const stopScope = usePaneScope(props, () => shell);
-    // A dismissible popover takes Escape; a passive one (a tooltip) does not.
-    usePaneOverlay(() => shell, { keys: props.overlayKeys ?? !!props.onDismiss });
+    // A dismissible popover takes Escape; one that says it takes no keys tells the host too, or macOS takes the page's.
+    usePaneOverlay(() => shell, { keys: props.overlayKeys ?? !!props.onDismiss, passive: props.overlayKeys === false });
 
     const registerShell = (el: HTMLDivElement) => {
         shell = el;

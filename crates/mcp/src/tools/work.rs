@@ -149,13 +149,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         "kind": arguments.get("kind").and_then(|v| v.as_str()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
-        // Group membership is resolved server-side-of-this-call by the
-        // caller in the general design; the MCP path has no cheap way
-        // to know this agent's groups yet, so it claims only untargeted
-        // and self-targeted work. Group-targeted claiming arrives with
-        // the group lookup, not before — better to under-claim than to
-        // silently ignore a group restriction.
-        "groups": [],
+        // Group membership is resolved by srv from this agent's registered block, never sent by the caller.
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work claim request failed: {e}"))?;
@@ -255,15 +249,16 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
     // Carry forward why a PREVIOUS holder handed this back (Codex P2 on
     // PR #2902). WorkRelease's description promises the next claimant
     // sees the reason; dropping it here broke that promise and let
-    // agents re-hit a known blocker with no warning. `attempt > 1` is
-    // exactly "someone has held this before me".
+    // agents re-hit a known blocker with no warning. A hand-back gives the
+    // attempt back, so the next claim can be attempt 1 again: any non-empty
+    // result is the previous holder's reason.
     let prior = item.get("result").and_then(|x| x.as_str()).unwrap_or("");
-    let handback = if attempt > 1 && !prior.is_empty() {
+    let handback = if !prior.is_empty() {
+        let which = if attempt > 1 { format!(" (attempt {} of this item)", attempt - 1) } else { String::new() };
         format!(
-            "\n\nNOTE — a previous agent held this and handed it back \
-             (attempt {} of this item). Their reason: {prior}\n\
-             Read that before repeating their approach.",
-            attempt - 1
+            "\n\nNOTE — a previous agent held this and handed it back{which}. \
+             Their reason: {prior}\n\
+             Read that before repeating their approach."
         )
     } else {
         String::new()
@@ -319,6 +314,7 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "note": str_arg("note"),
         "checklist": arguments.get("checklist").filter(|c| c.is_array()),
         "pr_url": links.get("pr").and_then(|v| v.as_str()),
+        "unpr": links.get("unpr").and_then(|v| v.as_str()),
         "branch": links.get("branch").and_then(|v| v.as_str()),
         "doc": links.get("doc").and_then(|v| v.as_str()),
         "text": text,
@@ -565,6 +561,17 @@ fn refuse_unused_fields(tool: &str, arguments: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What a cancel took with the task, each by its number: what waited on a cancelled spec, and what waited on those.
+fn taken_with(v: &Value) -> String {
+    [("cancelled", " Cancelled with it: "), ("held", " Put on hold: ")]
+        .iter()
+        .filter_map(|(key, said)| {
+            let tasks: Vec<&str> = v.get(*key)?.as_array()?.iter().filter_map(Value::as_str).collect();
+            (!tasks.is_empty()).then(|| format!("{said}{}.", tasks.join(", ")))
+        })
+        .collect()
+}
+
 /// The Kanban's other moves, made by this agent (`POST /agentmux/work/act`).
 async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
@@ -628,7 +635,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
     }
-    Ok(format!("Task {}: {action} done.", shown_id(id)))
+    Ok(format!("Task {}: {action} done.{}", shown_id(id), taken_with(&v)))
 }
 
 async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -1319,6 +1326,16 @@ mod tests {
         assert!(rest.contains("PP"));
         let without = claimed_text(&v, &item, "i1", 1, "");
         assert!(without.contains("release for this task.\n\nTitle: TT"), "{without}");
+    }
+
+    #[test]
+    fn a_claim_shows_a_hand_back_reason_even_when_the_next_claim_is_attempt_one() {
+        let v = serde_json::json!({ "num": 12 });
+        let item = serde_json::json!({ "title": "TT", "payload": "PP", "result": "needs the web repo" });
+        let text = claimed_text(&v, &item, "i1", 1, "");
+        assert!(text.contains("needs the web repo"), "{text}");
+        assert!(text.contains("previous agent held this and handed it back"), "{text}");
+        assert!(!text.contains("attempt 0"), "{text}");
     }
 
     #[test]

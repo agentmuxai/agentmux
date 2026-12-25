@@ -20,6 +20,7 @@ import { showRefusal } from "@/app/deeplinks/refusal-notice";
 import { placeLinkOf, placeParts, placeWords } from "@/app/deeplinks/place-markup";
 import { destinationLabel } from "@/app/deeplinks/registry";
 import { t } from "@/app/i18n/i18n";
+import { linkIconClass } from "@/app/links/link-icon";
 import type { Params } from "@/app/i18n/translate";
 import { tip } from "./tip";
 import "./PlaceLink.scss";
@@ -38,8 +39,10 @@ interface PlaceLinkProps {
     class?: string;
 }
 
+/** The same words for a place, written with `>` or with `›`. */
 function sameWords(a: string, b: string): boolean {
-    return a.trim().toLowerCase() === b.trim().toLowerCase();
+    const plain = (s: string) => s.trim().toLowerCase().replace(/\s*[>›]\s*/g, "›");
+    return plain(a) === plain(b);
 }
 
 // Bidirectional overrides, zero-width and other control characters: never shown in a link's words (G8).
@@ -84,7 +87,8 @@ export function PlaceLink(props: PlaceLinkProps): JSX.Element {
                 <>
                     <a
                         href={l().canonical}
-                        class={["place-link", props.class].filter(Boolean).join(" ")}
+                        // An icon in an agent's words only; the app's own sentences keep theirs as written.
+                        class={["place-link", props.class, props.form === "agent" && linkIconClass(l().canonical)].filter(Boolean).join(" ")}
                         data-place={l().canonical}
                         {...tip(label())}
                         onClick={onClick}

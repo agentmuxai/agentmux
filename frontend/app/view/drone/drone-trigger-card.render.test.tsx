@@ -107,6 +107,26 @@ describe("the When-to-run card", () => {
         expect(texts).toContain("Delete");
     });
 
+    it("says, beside a new time, that a trigger which is off stays off until Resume", () => {
+        const line = "This trigger is off. Save the drone, then press Resume on it to run at this time.";
+        const once = { kind: "once", cron: "", tz: "", at: Date.now() - 60_000 };
+        const { container } = mount([
+            trigger({ id: "o", name: "Reminder", ...once, enabled: false, paused_reason: "once fired" }),
+            trigger({ id: "n", name: "Later", ...once, at: Date.now() + 3_600_000 }),
+        ]);
+        const open = (name: string) => fireEvent.click(tileNamed(container, name).querySelector(".drone-trigger-tile-main")!);
+        const at = () => container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
+
+        open("Reminder");
+        expect(container.textContent).not.toContain(line);
+        fireEvent.input(at(), { target: { value: "2099-01-01T09:00" } });
+        expect(container.textContent).toContain(line);
+
+        open("Later");
+        fireEvent.input(at(), { target: { value: "2099-01-01T09:00" } });
+        expect(container.textContent).not.toContain(line);
+    });
+
     it("gives each tile its kind's icon, and the by-hand tile a hand", () => {
         const { container } = mount([
             trigger({ id: "a", name: "Nightly" }),
@@ -191,7 +211,9 @@ describe("the When-to-run card", () => {
         const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
         fireEvent.click(tileNamed(container, "Nightly").querySelector(".drone-trigger-tile-main")!);
         await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        // The draft has a trigger nobody saved, so New asks first.
         model!.newDrone();
+        await model!.answerLeave("discard");
         await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeNull());
         expect(model!.triggersAtom()).toHaveLength(0);
 
@@ -224,6 +246,41 @@ describe("the When-to-run card", () => {
         await waitFor(() => expect(jobsAct).toHaveBeenCalledWith({ action: "pause", job_id: "a" }));
         await waitFor(() => expect(tileNamed(container, "Nightly").textContent).toContain("Paused by you"));
         expect(tileNamed(container, "Nightly").textContent).toContain("Resume");
+    });
+
+    it("says why srv refused a Resume", async () => {
+        jobsAct.mockRejectedValue(new Error("the drone's Agent step names no agent it may run as"));
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() =>
+            expect(container.querySelector(".drone-trigger-note-error")?.textContent).toBe(
+                "That didn't happen: the drone's Agent step names no agent it may run as"
+            )
+        );
+    });
+
+    it("asks before a Resume that lets the drone change things outside, and resumes on yes", async () => {
+        jobsAct.mockResolvedValueOnce({
+            ok: false,
+            run_id: null,
+            outcome: null,
+            error: "Turning this drone on lets it change things outside AgentMux. Check what it will do, then confirm",
+            needs_confirmation: "turn_on",
+            lines: ["merge: sends POST https://api.example.com/merge"],
+        } as any);
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).not.toBeNull());
+        const panel = container.querySelector(".ui-confirm-panel")!;
+        expect(panel.textContent).toContain("merge: sends POST https://api.example.com/merge");
+        expect(jobsAct).toHaveBeenCalledTimes(1);
+        fireEvent.click([...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Turn it on")!);
+        await waitFor(() => expect(jobsAct).toHaveBeenLastCalledWith({ action: "resume", job_id: "a", confirm_turn_on: true }));
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).toBeNull());
     });
 
     it("deletes a trigger from the draft", async () => {

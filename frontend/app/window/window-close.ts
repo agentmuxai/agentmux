@@ -20,6 +20,7 @@ import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { forgetUnsavedTextForClose } from "@/app/view/editor/editor-unsaved-text";
+import { confirmFloatingUnsaved } from "./floating-unsaved";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -115,6 +116,12 @@ function notifyError(title: string, err: unknown): void {
     });
 }
 
+/** Whether AgentMux goes on with no window, by the host's own word (the launcher's decision, not the setting): its
+ *  floating panes then stay, with their text. */
+function runsWithNoWindow(): boolean {
+    return (getApi().getAboutModalDetails() as { keepsRunning?: boolean } | undefined)?.keepsRunning === true;
+}
+
 /** Set while the agents are being asked for, before a confirmation opens. */
 let asking = false;
 
@@ -148,6 +155,9 @@ async function leave(close: () => Promise<unknown>): Promise<void> {
 export async function requestCloseWindow(): Promise<void> {
     // Unsaved Editor text is asked about first, in the Editor that holds it.
     if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
+    // The floating panes go when the last window's close quits AgentMux: each with unsaved text is asked too.
+    const quits = openWindowEntriesAtom().length <= 1 && !runsWithNoWindow();
+    if (quits && !(await confirmFloatingUnsaved(unsavedIn))) return;
     const windowId = atoms.muxWindow()?.oid;
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;

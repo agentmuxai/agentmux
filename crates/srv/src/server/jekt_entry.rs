@@ -58,10 +58,11 @@ pub(super) fn bus_fallback_allowed(req: &InjectionRequest, resp: &InjectionRespo
 /// Delivers a message a chat bridge (Slack, Discord, Telegram, WhatsApp)
 /// received, with its transcript-request fields resolved against this
 /// channel's store first. `raw_text` is the sender's own text, before the
-/// bridge's `[Platform @user]: ` envelope in `req.message`.
+/// bridge's `[Platform @user]: ` envelope in `req.message`. A bridge only logs a refusal, so one that passes keeps the
+/// message (`bridge_wait`).
 pub(crate) fn inject_from_bridge(mut req: InjectionRequest, raw_text: &str) -> InjectionResponse {
     resolve_bridge_fields(crate::backend::identity_spawn::row_store(), &mut req, raw_text);
-    crate::backend::reactive::handler::get_global_handler().inject_message(req)
+    super::bridge_wait::inject_or_keep(crate::backend::reactive::handler::get_global_handler(), req)
 }
 
 /// Resolves the transcript-request fields of a bridge request from the raw

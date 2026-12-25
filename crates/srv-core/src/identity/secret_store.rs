@@ -57,7 +57,10 @@
 //! result is just discarded — nothing acts on a stale read. At most one
 //! read per account is in flight ([`SharedReads`]): a retry while one is
 //! still waiting on a dialog joins it rather than queueing another dialog
-//! behind it.
+//! behind it, and once it has run out of time for one caller the next ones
+//! don't wait for it again: srv's start reads one key in several passes.
+//! On Linux a service that answers nothing at all is found out before the
+//! call, reads and writes alike (`answers`).
 //!
 //! `put`/`delete` deliberately do NOT use this timeout (reagent + Codex,
 //! PR #2679 round 2): the same "detached thread keeps running after the
@@ -140,6 +143,8 @@ struct PendingRead {
     /// `None` until the read finishes; `Err(())` if it panicked.
     result: Mutex<Option<Result<ReadResult, ()>>>,
     done: Condvar,
+    /// A caller has waited its whole time for this read: the next ones take what is there and don't wait.
+    overdue: AtomicBool,
 }
 
 impl SharedReads {
@@ -203,13 +208,17 @@ impl SharedReads {
                 }
             }
         };
+        let timeout = if pending.overdue.load(Ordering::Acquire) { Duration::ZERO } else { timeout };
         let result = lock(&pending.result);
         let (result, _) = pending
             .done
             .wait_timeout_while(result, timeout, |r| r.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         match result.as_ref() {
-            None => Err(RunOutcome::TimedOut),
+            None => {
+                pending.overdue.store(true, Ordering::Release);
+                Err(RunOutcome::TimedOut)
+            }
             Some(Err(())) => Err(RunOutcome::WorkerPanicked),
             Some(Ok(answer)) => Ok(answer.clone()),
         }
@@ -255,6 +264,10 @@ fn shared_reads() -> &'static SharedReads {
 /// The stores name an entry the way keyring 2 did (service and user; on Windows
 /// the target `user.service`), so what it stored is found.
 fn credential_store() -> Result<(), String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if stand_in::install() {
+        return Ok(());
+    }
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     if INSTALLED.load(Ordering::Acquire) && !cfg!(target_os = "linux") {
         return Ok(());
@@ -263,6 +276,8 @@ fn credential_store() -> Result<(), String> {
     let store = apple_native_keyring_store::keychain::Store::new();
     #[cfg(windows)]
     let store = windows_native_keyring_store::Store::new();
+    #[cfg(target_os = "linux")]
+    answers::check()?;
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -954,7 +969,11 @@ pub mod file {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod answers;
 mod other_channel;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod stand_in;
 pub(crate) use other_channel::read_in_channel;
 mod writes;
 
@@ -962,6 +981,8 @@ mod writes;
 mod lock_tests;
 #[cfg(test)]
 mod runtime_tests;
+#[cfg(test)]
+mod shared_reads_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1038,11 +1059,12 @@ mod tests {
     /// Against the real login keychain: an `agentmux` entry that trusts no
     /// app (as one saved by an older srv looks to this build) is reported as
     /// NEEDS_CONSENT at once, with no dialog, and a write replaces it with one
-    /// this build can read. `cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
+    /// this build can read. `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "uses the real login keychain"]
     fn needs_consent_live_against_the_login_keychain() {
+        stand_in::only_with_the_real_keychain();
         let id = format!("test-needs-consent-{}", uuid::Uuid::new_v4().simple());
         let account = crate::identity::keychain_names::keychain_account(&id);
         let added = std::process::Command::new("/usr/bin/security")
@@ -1323,164 +1345,5 @@ mod tests {
     #[test]
     fn account_key_is_namespaced() {
         assert_eq!(account_key("abc123"), "acct:abc123");
-    }
-
-    const SHORT: Duration = Duration::from_millis(50);
-    const LONG: Duration = Duration::from_secs(10);
-
-    /// A fake platform read: counts how often it's called, and each call
-    /// blocks until `open`, like a read held by an unanswered dialog.
-    struct Gate {
-        calls: std::sync::atomic::AtomicUsize,
-        open: Mutex<bool>,
-        opened: Condvar,
-    }
-
-    impl Gate {
-        fn new() -> Arc<Self> {
-            Arc::new(Self { calls: Default::default(), open: Mutex::new(false), opened: Condvar::new() })
-        }
-        fn read(self: &Arc<Self>, value: &'static str) -> impl FnOnce() -> ReadResult + Send + 'static {
-            let gate = self.clone();
-            move || {
-                gate.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(gate.opened.wait_while(lock(&gate.open), |open| !*open).unwrap());
-                Ok(Some(Zeroizing::new(value.to_string())))
-            }
-        }
-        fn open(&self) {
-            *lock(&self.open) = true;
-            self.opened.notify_all();
-        }
-        fn calls(&self) -> usize {
-            self.calls.load(std::sync::atomic::Ordering::SeqCst)
-        }
-    }
-
-    fn secret(value: &str) -> ReadResult {
-        Ok(Some(Zeroizing::new(value.to_string())))
-    }
-
-    #[test]
-    fn a_read_that_finishes_in_time_returns_its_value() {
-        let reads = SharedReads::new();
-        assert_eq!(reads.read("a", LONG, || secret("v")), Ok(secret("v")));
-        assert_eq!(reads.read("b", LONG, || Ok(None)), Ok(Ok(None)));
-    }
-
-    #[test]
-    fn retries_behind_an_unanswered_read_share_it_instead_of_queueing_more() {
-        // 2026-10-08: once-a-minute retries behind one open dialog queued a
-        // read each, and every Deny showed the next one's dialog.
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        for _ in 0..5 {
-            assert_eq!(reads.read("muxbus", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        }
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 1, "each retry started its own platform read");
-        gate.open();
-    }
-
-    #[test]
-    fn callers_that_join_a_read_all_get_its_answer() {
-        let reads = Arc::new(SharedReads::new());
-        let gate = Gate::new();
-        let waiters: Vec<_> = (0..3)
-            .map(|_| {
-                let (reads, read) = (reads.clone(), gate.read("secret"));
-                std::thread::spawn(move || reads.read("acct", LONG, read))
-            })
-            .collect();
-        std::thread::sleep(Duration::from_millis(300)); // all three are waiting
-        gate.open();
-        for waiter in waiters {
-            assert_eq!(waiter.join().unwrap(), Ok(secret("secret")));
-        }
-        assert_eq!(gate.calls(), 1);
-    }
-
-    #[test]
-    fn a_read_after_the_answer_reads_again() {
-        // No caching: a later read must see a later value.
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        gate.open();
-        assert_eq!(reads.read("acct", LONG, gate.read("v")), Ok(secret("v")));
-        assert_eq!(reads.read("acct", LONG, gate.read("v")), Ok(secret("v")));
-        assert_eq!(gate.calls(), 2);
-    }
-
-    #[test]
-    fn accounts_are_read_separately() {
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        assert_eq!(reads.read("a", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        assert_eq!(reads.read("b", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 2);
-        gate.open();
-    }
-
-    #[test]
-    fn after_forget_the_next_read_starts_its_own_and_later_ones_share_that() {
-        let reads = SharedReads::new();
-        let (old, new) = (Gate::new(), Gate::new());
-        assert_eq!(reads.read("acct", SHORT, old.read("before")), Err(RunOutcome::TimedOut));
-        reads.forget("acct"); // a write happened
-        assert_eq!(reads.read("acct", SHORT, new.read("after")), Err(RunOutcome::TimedOut));
-        // The old read finishing must not drop the new one from the map.
-        old.open();
-        std::thread::sleep(SHORT);
-        assert_eq!(reads.read("acct", SHORT, new.read("after")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!((old.calls(), new.calls()), (1, 1));
-        new.open();
-    }
-
-    #[test]
-    fn only_a_write_that_succeeded_stops_sharing_the_waiting_read() {
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        // A failed write changed nothing: retries keep joining the waiting read.
-        let _ = reads.after_write("acct", Err::<(), _>("keychain write failed".to_string()));
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 1, "a failed write let a retry start a second read");
-        // A write that succeeded did: the next read starts its own.
-        let _ = reads.after_write("acct", Ok(()));
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 2);
-        gate.open();
-    }
-
-    #[test]
-    fn a_read_whose_thread_cannot_start_fails_and_does_not_block_the_next() {
-        let reads = SharedReads::new();
-        let refuse = |_: Box<dyn FnOnce() + Send>| Err(std::io::Error::other("no threads left"));
-        let failed = reads.read_with("acct", LONG, || Ok(None), refuse).unwrap();
-        assert!(failed.unwrap_err().contains("no threads left"));
-        // Not left waiting on a read that never started.
-        assert_eq!(reads.read("acct", LONG, || secret("v")), Ok(secret("v")));
-    }
-
-    #[test]
-    fn a_panicking_read_is_reported_as_such_and_the_next_read_tries_again() {
-        // A panic must not be reported as "timed out": it failed at once,
-        // not after the full deadline.
-        let reads = SharedReads::new();
-        assert_eq!(
-            reads.read("acct", LONG, || panic!("simulated worker panic")),
-            Err(RunOutcome::WorkerPanicked)
-        );
-        assert_eq!(reads.read("acct", LONG, || Ok(None)), Ok(Ok(None)));
-    }
-
-    #[test]
-    fn run_outcome_message_distinguishes_timeout_from_panic() {
-        assert!(run_outcome_message("read", RunOutcome::TimedOut).contains("timed out"));
-        assert!(run_outcome_message("read", RunOutcome::WorkerPanicked).contains("panicked"));
     }
 }

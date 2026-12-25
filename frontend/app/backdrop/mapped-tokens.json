@@ -14,6 +14,7 @@
     "ink": {
         "--main-text-color": "--ink-text",
         "--secondary-text-color": "--ink-muted",
+        "--placeholder-text-color": "--ink-muted",
         "--tertiary-text-color": "--ink-faint",
         "--border-color": "--ink-border",
         "--menu-edge-color": "--ink-border",

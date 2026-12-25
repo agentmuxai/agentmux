@@ -13,6 +13,7 @@ import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, S
 import { t } from "@/app/i18n/i18n";
 import { accountSignInOffered } from "@/app/store/server-caps";
 import "@/app/view/identity/identity-view.scss";
+import type { AssistantEnded } from "@/types/rpc/AssistantEnded";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
@@ -29,6 +30,7 @@ import {
     waitingForAssistant,
     type AssistantsModel,
 } from "./assistants-model";
+import { tokenExpiresOn } from "./assistants-token";
 import { tokenUnshown, unshownTokenIds } from "./assistants-unshown";
 import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
@@ -190,6 +192,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                     <span class="assistants-meta">{used()}</span>
                 </Show>
             </div>
+            <Show when={props.row.expires_at}>
+                {(at) => <p class="assistants-note">{t("connectors.assistants.endsOn", { when: tokenExpiresOn(at()) })}</p>}
+            </Show>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
             <Show when={props.row.answers !== ""}>
@@ -272,6 +277,21 @@ function DesktopOnly(): JSX.Element {
     );
 }
 
+/** A connection that ran out: what it was and the day, so the person knows why it stopped. */
+function EndedRow(props: { row: AssistantEnded }): JSX.Element {
+    return (
+        <li class="assistants-row" data-assistant={props.row.id} data-status="ended">
+            <div class="assistants-head">
+                <StatusDot tone="warn" label={t("connectors.assistants.status.ended")} />
+                <span class="assistants-name">{props.row.name}</span>
+                <span class="assistants-vendor" data-vendor={props.row.vendor}>{vendorName(props.row.vendor)}</span>
+                <Pill tone="warn">{t("connectors.assistants.status.ended")}</Pill>
+            </div>
+            <p class="assistants-note">{t("connectors.assistants.endedOn", { when: tokenExpiresOn(props.row.ended_at) })}</p>
+        </li>
+    );
+}
+
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
     return (
         <Show when={accountSignInOffered()} fallback={<DesktopOnly />}>
@@ -345,6 +365,11 @@ function AssistantsList(props: { visible: () => boolean }): JSX.Element {
                                 >
                                     <ul class="assistants-list">
                                         <For each={rows()}>{(row) => <Row row={row} m={m} visible={props.visible} />}</For>
+                                    </ul>
+                                </Show>
+                                <Show when={list().ended.length > 0}>
+                                    <ul class="assistants-list">
+                                        <For each={list().ended}>{(row) => <EndedRow row={row} />}</For>
                                     </ul>
                                 </Show>
                                 <Show when={connecting() === null}>
