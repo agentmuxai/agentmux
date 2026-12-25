@@ -336,7 +336,7 @@ fn asked_by_pane<'a>(provider: &str, meta_model: Option<&'a str>) -> Option<&'a 
 /// The model and effort: the one group every row carries (short, as `model_label` and `model_source`).
 pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let def = ctx.defs.iter().find(|d| d.id == a.uid);
-    let event: Option<AgentRuntimeEvent> = a.block_id.and_then(crate::backend::agent_runtime_latest::get);
+    let mut event: Option<AgentRuntimeEvent> = a.block_id.and_then(crate::backend::agent_runtime_latest::get);
     let reading = a.block_id.and_then(crate::backend::context_reading::get);
     let choice = def.and_then(|d| crate::backend::model_gateway::launch::choice_of(&ctx.state.mstore, &d.id));
     let route = choice.as_ref().and_then(|c| {
@@ -349,16 +349,22 @@ pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let meta_model = meta_runtime.and_then(|r| r.get("model")).and_then(Value::as_str).or_else(|| meta.and_then(|m| m.get("agent:model")).and_then(Value::as_str));
     // What the pane runs, which a bundle can set apart from the definition's own provider.
     let pane_provider = meta.and_then(|m| m.get("agentProvider")).and_then(Value::as_str).filter(|p| !p.is_empty());
-    let meta_model = asked_by_pane(pane_provider.unwrap_or(a.provider), meta_model);
+    let provider = pane_provider.unwrap_or(a.provider);
+    let meta_model = asked_by_pane(provider, meta_model);
     let definition_model = def.and_then(|d| {
         let argv: Vec<String> = d.provider_flags.split_whitespace().map(str::to_string).collect();
         spawn_runtime_from_args(&argv).model
     });
+    let claude = crate::backend::providers::resolve_provider_alias(provider) == "claude";
+    let meta_model = match meta.filter(|_| claude).and_then(crate::backend::agent_runtime::own_server) {
+        Some(server) => model::asked_of_own_server(&server, definition_model.as_deref(), meta_model, event.as_mut()),
+        None => meta_model.map(str::to_string),
+    };
     model::resolve(&model::Inputs {
         event: event.as_ref(),
         observed: reading.as_ref().and_then(|r| r.model.as_deref()),
         route,
-        meta_model,
+        meta_model: meta_model.as_deref(),
         meta_effort: meta_runtime.and_then(|r| r.get("effort")).and_then(Value::as_str),
         definition_model: definition_model.as_deref(),
         running: a.state != "stopped" && a.state != "error",
