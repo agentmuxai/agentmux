@@ -411,7 +411,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.config_watcher),
     );
     // The version folders and unpacked portables an upgrade leaves behind are listed daily, and cleared on a host that turns it on.
-    backend::old_versions_service::install(Arc::clone(&state.config_watcher), crate::server::external_host::host().is_some());
+    backend::old_versions_service::install(Arc::clone(&state.config_watcher), Arc::clone(&state.mstore), crate::server::external_host::host().is_some());
     install_turn_outcome_notes(state);
 }
 
@@ -505,6 +505,13 @@ pub fn announce_ready(
     );
 
     crate::boot_timing::log_summary();
+
+    // A Headless's copy of the previous version's data is its own once this version has served for a while.
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
+        let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
+    });
 
     // After ESTART, off the boot path: drop sagas that finished cleanly over
     // 30 days ago, so sagas.db stops growing.

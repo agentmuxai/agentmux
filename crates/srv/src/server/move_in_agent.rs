@@ -379,6 +379,9 @@ pub(crate) async fn handle_move_in_action(
 }
 
 async fn inventory_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody) -> Response {
+    if let Some(entry) = crate::backend::move_in::never_read::unreadable(&body.exclusions) {
+        return fail(StatusCode::BAD_REQUEST, &format!("never read: {entry:?} can't be read as a pattern; use a path, or *, ** and ?"));
+    }
     let consent = plan::Consent {
         model: body.model,
         tools: body.tools.clone(),

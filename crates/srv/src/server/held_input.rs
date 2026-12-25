@@ -31,8 +31,9 @@ use crate::backend::rpc_types::AttachmentRef;
 use crate::backend::storage::store::Store;
 use crate::persist_subscriber::parked::PARKED_META_KEY;
 
-/// The block meta a pane keeps its held messages in (`useOfflineInput.ts`).
-pub(crate) const HELD_INPUT_META_KEY: &str = "agent:held_input";
+/// The block meta a pane keeps its held messages in (`useOfflineInput.ts`). Only the person's window and srv
+/// set it (`storage::person_text`).
+pub(crate) const HELD_INPUT_META_KEY: &str = crate::backend::storage::person_text::HELD_INPUT;
 const EVERY: Duration = Duration::from_secs(20);
 /// After a failed send a block is left alone this long.
 const BACKOFF: Duration = Duration::from_secs(60);
@@ -43,9 +44,10 @@ fn backoff() -> &'static Mutex<HashMap<String, Instant>> {
     MAP.get_or_init(Default::default)
 }
 
-/// The held list of a block, if it is the agent's own: `agentId` is the agent the messages were typed to.
+/// The held list of a block, if it is the agent's own (`agentId` is the agent the messages were typed to) and
+/// was stored by the person's window.
 fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>> {
-    let held = meta.get(HELD_INPUT_META_KEY)?;
+    let held = meta.get(HELD_INPUT_META_KEY).filter(|held| crate::backend::storage::person_text::is_proven(held))?;
     let own = held.get("agentId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     if meta.get("agentId").and_then(Value::as_str) != Some(own) {
         return None;
@@ -98,7 +100,7 @@ fn edit_held(store: &Store, block_id: &str, require_parked: bool, edit: impl FnO
             if messages.is_empty() {
                 block.meta.remove(HELD_INPUT_META_KEY);
             }
-            tx.update(&mut block)?;
+            tx.update_person_text(&mut block)?;
             Ok(true)
         })
         .map_err(|e| e.to_string())
@@ -241,6 +243,10 @@ async fn pass(state: &AppState) {
 /// Start looking for parked blocks with input to send: every [`EVERY`], and when an agent registers, so
 /// the input held for an agent that was stopped goes out as it starts.
 pub(crate) fn install(state: &AppState) {
+    // Held text stored without the mark of the person's window may have gone: before any window reads it, it says so.
+    if let Err(e) = state.mstore.quarantine_person_text() {
+        tracing::warn!(error = %e, "held input: couldn't mark what was stored before");
+    }
     let state = state.clone();
     tokio::spawn(async move {
         loop {

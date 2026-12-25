@@ -82,6 +82,19 @@ async fn a_turn_gives_the_cli_the_message_on_stdin_captures_its_session_and_ends
 }
 
 #[tokio::test]
+async fn words_the_cli_never_echoed_stop_waiting_when_its_turn_ends() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::transcript::origin_ledger;
+    let dir = scratch("unechoed");
+    let ctrl = controller("turn-unechoed");
+    origin_ledger::expect("turn-unechoed", "never echoed", RecordOrigin::new(MessageOrigin::user()));
+    ctrl.spawn_turn(config(&stub(&dir, "sid-u", 0), "hi")).unwrap();
+    wait_done(&ctrl).await;
+    assert!(origin_ledger::take("turn-unechoed", "never echoed").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_nonzero_exit_is_recorded_and_the_turn_still_ends_done() {
     let dir = scratch("exit");
     let ctrl = controller("turn-exit");

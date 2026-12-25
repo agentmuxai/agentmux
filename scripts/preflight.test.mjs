@@ -2,6 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,17 @@ describe("preflight gates", () => {
     });
 
     it("names scripts that exist", () => {
-        for (const g of GATES) expect(() => readFileSync(join(repo, g.cmd[1]))).not.toThrow();
+        for (const g of [...GATES, ...HEAVY_GATES]) expect(() => readFileSync(join(repo, g.cmd[1])), g.id).not.toThrow();
+    });
+
+    it("type-checks with the compiler and the arguments CI uses", () => {
+        const { cmd } = HEAVY_GATES.find((g) => g.id === "tsc");
+        const ci = readFileSync(join(repo, ".github/workflows/ci-pr.yml"), "utf8").match(/^\s*run: npx tsc (.+?)\s*$/m);
+        expect(cmd.slice(2).join(" ")).toBe(ci[1]);
+        const version = (argv, shell) => spawnSync(argv[0], [...argv.slice(1), "--version"], { cwd: repo, encoding: "utf8", shell }).stdout.trim();
+        const ours = version(cmd.slice(0, 2), false);
+        expect(ours).toMatch(/^Version \d/);
+        expect(ours).toBe(version(["npx", "--no-install", "tsc"], true));
     });
 });
 

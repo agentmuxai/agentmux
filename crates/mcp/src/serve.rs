@@ -76,6 +76,9 @@ const DEFAULT_DEADLINE: Duration = Duration::from_secs(5 * 60);
 /// A window call (capture, look, click) takes seconds; a hung target window
 /// makes the OS call wait for it forever.
 const UI_DEADLINE: Duration = Duration::from_secs(90);
+/// What a Terminal call may wait for before its command's own wait begins: the person's answer to a Vault card or to
+/// a new SSH host, which srv gives this long.
+const TERMINAL_ASK_WAIT: Duration = Duration::from_secs(120);
 
 /// How long `tool` may run with `arguments` before the loop answers for it.
 /// The tools that wait on purpose (a shell, the user, a spawned agent) get
@@ -87,7 +90,13 @@ pub(crate) fn call_deadline(tool: &str, arguments: &Value) -> Duration {
         "UI" => UI_DEADLINE,
         // Waits on a pattern, the exit of a command or quiet, for `timeout_ms`.
         "Terminal" => {
-            secs(150).max(Duration::from_millis(wait_ms("timeout_ms").unwrap_or(0)) + secs(60))
+            let wait = secs(150).max(Duration::from_millis(wait_ms("timeout_ms").unwrap_or(0)) + secs(60));
+            let may_ask = ["secrets", "secret_files", "stdin_secret", "capture", "connection"];
+            if may_ask.iter().any(|key| arguments.get(*key).is_some()) {
+                wait + TERMINAL_ASK_WAIT
+            } else {
+                wait
+            }
         }
         // A fill or click can wait for a page or the user to sign in.
         "Browser" | "Vault" | "Widget" => MAX_DEADLINE,
@@ -98,6 +107,8 @@ pub(crate) fn call_deadline(tool: &str, arguments: &Value) -> Duration {
         "Desktop" => secs(180),
         // A Gmail send waits for the person, asked directly or through `Google call`.
         "Gmail" | "Google" => crate::tools::google_tool::GMAIL_WAIT + secs(60),
+        // A large history takes a while to import, and the run makes agents and a team after it.
+        "MoveIn" => crate::tools::MOVE_IN_WAIT + secs(60),
         _ => DEFAULT_DEADLINE,
     };
     d.min(MAX_DEADLINE)

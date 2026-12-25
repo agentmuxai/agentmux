@@ -256,6 +256,10 @@ fn prune_old_screenshots(dir: &std::path::Path) {
     }
 }
 
+/// How long the host may take over a picture. The whole of a heavy page is laid out again and scanned for secrets,
+/// which the shared client's 10 s cuts off part way. The MCP client waits a little longer.
+const SCREENSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// `POST /api/v1/ui/screenshot` — backs the `UIScreenshot` MCP tool.
 /// Captures a PNG clipped to the caller's own pane, writes it to
 /// `<mux_data_dir>/tmp/ui-screenshots/<uuid>.png`, and returns both the
@@ -274,7 +278,8 @@ pub(crate) async fn handle_ui_screenshot(
         Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
     };
 
-    let host_resp = match proxy_to_host(&state, &host, "screenshot", json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region, "canvas": req.canvas, "scale": req.scale })).await {
+    let asked = json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region, "canvas": req.canvas, "scale": req.scale });
+    let host_resp = match proxy_to_host_timeout(&state, &host, "screenshot", asked, Some(SCREENSHOT_WAIT)).await {
         Ok(v) => v,
         Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
     };
