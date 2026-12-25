@@ -516,8 +516,10 @@ pub struct AppState {
     /// then drains this map and runs `destroy()` — by that point the
     /// Browser is fully torn down and Chromium has drained the queued
     /// tasks that referenced its View, so destroy can't race anything.
+    ///
+    /// Each with the window it is in: that window's close waits for it (`ui_tasks::close_after_panes`).
     pub pending_overlay_destroy:
-        Mutex<std::collections::HashMap<String, cef::OverlayController>>,
+        Mutex<std::collections::HashMap<String, (String, cef::OverlayController)>>,
 
     /// macOS only — NSWindow windowNumber for each live browser-pane overlay,
     /// keyed by pane label.  Populated by `SetPaneBoundsViewsTask` after it
