@@ -51,6 +51,7 @@ import * as MOS from "@/store/mos";
 import { isFloaterHeaderMovePress } from "./floater-header-press";
 import { closeFloaterAfterRedock, closeFloaterIfEmpty, tabIsEmpty } from "./floater-close";
 import { holdRedock, redockInProgress } from "./floating-redock-guard";
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { dockFloaterPanes } from "./floater-drop";
 import { floaterPaneBlockId, floaterPanes, floaterViews } from "./floater-panes";
 import { createFloaterEdgeHold } from "./floater-edge-hold";
@@ -1102,6 +1103,8 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
     // The pointer was on none of the window's landing guides, so the window holds no drop: the pane floats on
     // where it was released.
     if (ghost.block_id === undefined) return;
+    // The window that takes the pane builds it again from what is saved, so an Editor with unsaved text is asked first.
+    if (!(await askBeforeMoving(blocksOfTab(sourceTabId))) || s.cleaned) return;
     try {
         await dockFloaterPanes(
             panes,
