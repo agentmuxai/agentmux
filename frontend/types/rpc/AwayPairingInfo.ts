@@ -20,4 +20,12 @@ ended_here: boolean,
 /**
  * The device id to allow again, when the person stopped this browser's viewing.
  */
-stopped_device: string | null, };
+stopped_device: string | null, 
+/**
+ * No check code can come for this pairing any more: disconnect it and pair again.
+ */
+pair_again: boolean, 
+/**
+ * This computer ended the pairing because another key turned up for it. Kept until the person dismisses it.
+ */
+stopped_for_safety: boolean, };

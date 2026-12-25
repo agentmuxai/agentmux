@@ -32,6 +32,10 @@ pub struct AwayPairingInfo {
     pub ended_here: bool,
     /// The device id to allow again, when the person stopped this browser's viewing.
     pub stopped_device: Option<String>,
+    /// No check code can come for this pairing any more: disconnect it and pair again.
+    pub pair_again: bool,
+    /// This computer ended the pairing because another key turned up for it. Kept until the person dismisses it.
+    pub stopped_for_safety: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

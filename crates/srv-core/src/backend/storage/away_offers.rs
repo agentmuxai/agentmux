@@ -68,6 +68,30 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// This computer ended this pairing because another key turned up for it: kept so the person is told. Only for an offer made here.
+    pub fn away_stopped_put(&self, pairing_id: &str, stopped_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO db_away_stopped (pairing_id, stopped_ms) SELECT pairing_id, ?2 FROM db_away_offers WHERE pairing_id = ?1",
+            params![pairing_id, stopped_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Whether this pairing was ended for safety and the person has not dismissed it.
+    pub fn away_stopped(&self, pairing_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_away_stopped WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
+        Ok(n > 0)
+    }
+
+    /// The person dismissed it. The pairing stays ended.
+    pub fn away_stopped_clear(&self, pairing_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM db_away_stopped WHERE pairing_id = ?1", params![pairing_id])?;
+        Ok(())
+    }
+
     /// The person compared the check codes and says they match: this pairing is for the browser key `jkt`. Only for an offer this
     /// computer made and the person has not disconnected, and only once: a pairing already confirmed for another key stays as it was.
     /// Returns whether the pairing is confirmed for this key.
@@ -265,6 +289,23 @@ mod tests {
         assert_eq!(store.away_commit_sweep(1_000).unwrap(), 2, "the two that were never shown (the dropped one is already gone)");
         assert_eq!(store.away_commit_nonce(&shown).unwrap().is_some(), true);
         assert_eq!(store.away_commit_nonce(&old).unwrap(), None);
+    }
+
+    #[test]
+    fn a_pairing_stopped_for_safety_is_remembered_until_dismissed_and_stays_ended() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "s".repeat(32);
+        // Not an offer made here: nothing is written.
+        store.away_stopped_put(&id, 1).unwrap();
+        assert!(!store.away_stopped(&id).unwrap());
+        store.away_offer_insert(&id, 1).unwrap();
+        store.away_offer_end(&id, 2).unwrap();
+        store.away_stopped_put(&id, 2).unwrap();
+        store.away_stopped_put(&id, 3).unwrap();
+        assert!(store.away_stopped(&id).unwrap());
+        store.away_stopped_clear(&id).unwrap();
+        assert!(!store.away_stopped(&id).unwrap());
+        assert!(!store.away_offer_live(&id).unwrap());
     }
 
     #[test]

@@ -46,6 +46,9 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
     }
 }
 
+/** Whether a pairing still waits for its check code and can get one: only then is the list read again for it. */
+const awaitsCode = (p: AwayPairingInfo): boolean => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code && !p.pair_again && !p.stopped_for_safety;
+
 /** The slower read while some pairing waits for the browser's key: `sync` starts it when one does and ends it when none does; `stop` ends it. */
 function createWaitingWatch(read: () => Promise<void>, anyWaiting: () => boolean) {
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -93,6 +96,8 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     const [code, setCode] = createSignal<AwayCode | null>(null);
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
     const [error, setError] = createSignal<string | null>(null);
+    // Why the last read of the list failed. Apart from a gesture's error: it is said with the setting off too, and goes with the next answer.
+    const [listError, setListError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
     // Milliseconds left on the code on screen; ticks each second.
     const [left, setLeft] = createSignal(0);
@@ -102,7 +107,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     // The slower read while a pairing waits for the browser's key: apart from the code's own timers, so a new code does not end it.
     const waiting = createWaitingWatch(
         () => refresh(),
-        () => allowed() && pairings().some((p) => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code),
+        () => allowed() && pairings().some(awaitsCode),
     );
 
     const stopTimers = () => {
@@ -124,7 +129,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     let asked = 0;
     let shown = 0;
 
-    /** Reads the browsers paired from this computer. A failure is shown while the setting is on; the list stays as it was. */
+    /** Reads the browsers paired from this computer. A failure is said, so the list is never silently empty; the list stays as it was. */
     const refresh = async (): Promise<void> => {
         const started = generation;
         const mine = ++asked;
@@ -134,10 +139,12 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
             if (stale()) return;
             shown = mine;
-            setPairings(out.pairings.filter((p) => !p.revoked));
+            setListError(null);
+            // A disconnected pairing goes from the list, but one stopped for safety stays until the person has seen why.
+            setPairings(out.pairings.filter((p) => !p.revoked || p.stopped_for_safety));
             waiting.sync();
         } catch (e) {
-            if (!stale() && allowed()) setError(refusalText(e));
+            if (!stale()) setListError(refusalText(e));
         }
     };
 
@@ -181,9 +188,10 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         clearCode();
         waiting.stop();
         setError(null);
+        setListError(null);
     };
 
-    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
+    return { code, left, pairings, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
 }
 
 /** What `createAwayPanel` returns. */

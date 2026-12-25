@@ -330,6 +330,65 @@ describe("AgentMux Away in the host popover", () => {
         await waitFor(() => expect(screen.queryByTestId("away-allow-viewing")).not.toBeInTheDocument());
     });
 
+    it("says the list could not be read, with the switch off too", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => {
+            throw new Error("UNAVAILABLE: sign in to AgentMux Cloud to use AgentMux Away");
+        });
+        render(() => <AwayRows />);
+        const error = await screen.findByTestId("away-list-error");
+        expect(error).toHaveTextContent("Could not read the list of paired browsers: sign in to AgentMux Cloud");
+        expect(error).not.toHaveTextContent("UNAVAILABLE");
+        // Read again with an answer: the message goes.
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+        setSettings({ "away:allow": true });
+        await waitFor(() => expect(screen.queryByTestId("away-list-error")).not.toBeInTheDocument());
+    });
+
+    it("keeps a pairing stopped for safety listed, says why, and Dismiss clears it", async () => {
+        const id = "q".repeat(32);
+        const stopped = { ...pairing(id, 1_700_000_000_000, true), stopped_for_safety: true };
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [stopped] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const row = await screen.findByTestId("away-paired");
+        expect(row).toHaveTextContent("Stopped for safety: another key turned up");
+        expect(row).not.toHaveTextContent("Disconnecting");
+        expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+        const dismiss = screen.getByTestId("away-disconnect");
+        expect(dismiss).toHaveTextContent("Dismiss");
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+        fireEvent.click(dismiss);
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
+        await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+    });
+
+    it("keeps Disconnect on a pairing stopped for safety that the cloud has not ended yet", async () => {
+        const stopped = { ...pairing("r".repeat(32), 1_700_000_000_000), ended_here: true, stopped_for_safety: true };
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [stopped] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        expect(await screen.findByTestId("away-paired")).toHaveTextContent("Stopped for safety: another key turned up");
+        expect(screen.getByTestId("away-disconnect")).toHaveTextContent("Disconnect");
+    });
+
+    it("says to pair again for a pairing that can't finish, and stops reading for it", async () => {
+        const id = "t".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...pairing(id, 1_700_000_000_000), pair_again: true }] }));
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            expect(await screen.findByTestId("away-pair-again")).toHaveTextContent("This pairing can't finish. Disconnect it and pair again.");
+            expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+            expect(screen.getByTestId("away-disconnect")).toBeInTheDocument();
+            const n = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(n);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("shows why the switch failed under it", async () => {
         rpc.SetConfigCommand.mockImplementationOnce(async () => {
             throw new Error("FORBIDDEN: only the person at this computer can change this");

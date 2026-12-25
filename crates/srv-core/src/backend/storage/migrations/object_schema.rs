@@ -756,6 +756,11 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             pairing_id TEXT PRIMARY KEY,
             ended_ms   INTEGER NOT NULL
         );
+        -- The ones this computer ended because another key turned up. Kept until the person dismisses the row that says so.
+        CREATE TABLE IF NOT EXISTS db_away_stopped (
+            pairing_id TEXT PRIMARY KEY,
+            stopped_ms INTEGER NOT NULL
+        );
         -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
         -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
         CREATE TABLE IF NOT EXISTS db_away_confirmed (
