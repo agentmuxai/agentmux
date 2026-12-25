@@ -362,6 +362,14 @@ pub(crate) fn took_change_asked(state: &AppState, profile: &str, origin: &str, u
     OFFERS.lock().held.iter().any(|(pane, h)| h.ask && h.profile == profile && h.origin == origin && same_account(&h.username, username) && there(pane))
 }
 
+/// Whether pane `block_id` holds an offer that a question about a password change of `username` on `origin` must not
+/// replace: anything but an earlier unconfirmed change of that account.
+pub(crate) fn holds_another(block_id: &str, origin: &str, username: &str) -> bool {
+    OFFERS.lock().held.get(block_id).is_some_and(|h| {
+        !(h.unconfirmed && h.made.is_none() && h.origin == origin && same_account(&h.username, username))
+    })
+}
+
 /// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
 /// of that account is the one to ask about.
 pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str) {
