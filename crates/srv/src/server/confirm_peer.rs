@@ -57,13 +57,20 @@ pub(super) use on_this_mac;
 pub(crate) const UNKNOWN_TEXT: &str = concat!("this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` in their own terminal here, or opens the printed address and code in their own browser", on_this_mac!());
 
 /// What is told when an ssh session was not taken because of an ssh connection from this computer to itself.
-pub(crate) const SSH_FROM_HERE_TEXT: &str = "an ssh connection from this computer to itself is open, or that could not be checked, so this ssh session was not taken as the person's: close that connection, or use an AgentMux terminal pane";
+macro_rules! ssh_from_here {
+    () => {
+        "an ssh connection from this computer to itself is open, or that could not be checked, so this ssh session was not taken as the person's: "
+    };
+}
+pub(crate) const SSH_FROM_HERE_TEXT: &str = concat!(ssh_from_here!(), "close that connection, or use an AgentMux terminal pane");
+/// For a sign-in's confirm, which the browser answers too: before the first sign-in there may be no pane to use.
+pub(crate) const SSH_FROM_HERE_CONFIRM_TEXT: &str = concat!(ssh_from_here!(), "the person closes that connection, uses an AgentMux terminal pane, or opens the printed address and code in their own browser");
 
 /// The text of a confirm that was not taken.
 pub(crate) fn refusal_text(how: &ConfirmHow) -> &'static str {
     match how {
         ConfirmHow::Refused(_) => REFUSED_TEXT,
-        ConfirmHow::SshFromHere => SSH_FROM_HERE_TEXT,
+        ConfirmHow::SshFromHere => SSH_FROM_HERE_CONFIRM_TEXT,
         _ => UNKNOWN_TEXT,
     }
 }

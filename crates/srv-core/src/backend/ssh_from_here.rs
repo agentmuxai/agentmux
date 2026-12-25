@@ -1,10 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Whether this computer has an ssh connection to itself open: a connection on an ssh server's port whose other end is one of
-//! this computer's own addresses. It is read each time it is asked, from the system's table of connections (Linux:
-//! `/proc/net/tcp` and `tcp6`; macOS: `netstat`). The table names no session, so any such connection counts, and what can't
-//! be read counts as one.
+//! Whether this computer has an ssh connection to itself open: a TCP connection on an ssh server's port whose other end is
+//! this computer, or on Linux a connection to a unix socket an ssh server listens on. This computer is its own addresses,
+//! and on Linux the subnets of its virtual bridges, where its containers and guests are. It is read each time it is asked,
+//! from the system's tables (Linux: `/proc/net/tcp`, `tcp6` and `unix`; macOS: `netstat`). The tables name no session, so
+//! any such connection counts, and what can't be read counts as one.
 //!
 //! The ports are what an ssh server is set up to listen on: 22, its configuration, its socket units and its command line.
 //! Where a configuration is there and can't be read, every port root listens on counts.
@@ -30,6 +31,10 @@ pub struct Machine {
     pub ssh_ports: BTreeSet<u16>,
     /// The addresses of its own interfaces. Loopback counts whether or not it is among them.
     pub addresses: Vec<IpAddr>,
+    /// An address and netmask of each of its virtual bridges (Linux).
+    pub bridges: Vec<(IpAddr, IpAddr)>,
+    /// Something is connected to a unix socket an ssh server listens on (Linux).
+    pub unix_ssh: bool,
 }
 
 /// Whether an ssh connection from this computer to itself is open, or that can't be told.
@@ -40,12 +45,60 @@ pub fn open() -> bool {
 /// [`open`], for what was read of a computer: `None` when it could not be read.
 pub fn open_on(machine: Option<&Machine>) -> bool {
     let Some(m) = machine else { return true };
+    if m.unix_ssh {
+        return true;
+    }
     let here = |ip: IpAddr| {
         let ip = ip.to_canonical();
-        ip.is_loopback() || ip.is_unspecified() || m.addresses.iter().any(|own| own.to_canonical() == ip)
+        ip.is_loopback()
+            || ip.is_unspecified()
+            || m.addresses.iter().any(|own| own.to_canonical() == ip)
+            || m.bridges.iter().any(|(own, mask)| same_subnet(ip, *own, *mask))
     };
     let ssh = |c: &Connection| m.ssh_ports.contains(&c.local_port) || m.ssh_ports.contains(&c.remote_port);
     m.connections.iter().any(|c| ssh(c) && c.remote.is_none_or(here))
+}
+
+/// Whether `ip` is in the subnet of `own` under `mask`. A mask of nothing takes in nothing.
+fn same_subnet(ip: IpAddr, own: IpAddr, mask: IpAddr) -> bool {
+    match (ip, own, mask) {
+        (IpAddr::V4(ip), IpAddr::V4(own), IpAddr::V4(mask)) => {
+            let mask = u32::from(mask);
+            mask != 0 && u32::from(ip) & mask == u32::from(own) & mask
+        }
+        (IpAddr::V6(ip), IpAddr::V6(own), IpAddr::V6(mask)) => {
+            let mask = u128::from(mask);
+            mask != 0 && u128::from(ip) & mask == u128::from(own) & mask
+        }
+        _ => false,
+    }
+}
+
+/// Whether an interface of this name is a bridge that containers or guests of this computer sit behind.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn is_virtual_bridge(name: &str) -> bool {
+    ["docker", "br-", "podman", "cni", "virbr", "lxc"].iter().any(|start| name.starts_with(start))
+}
+
+/// The unix sockets an ssh server may listen on besides those its socket units name: systemd's own, from version 256.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SSH_SOCKETS: [&str; 2] = ["/run/ssh-unix-local/socket", "/run/host/unix-export/ssh"];
+
+/// Whether the text of `/proc/net/unix` has a connected socket on one of `paths`: what a server accepted shows the path it
+/// listens on. `None` for a text that can't be read.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn connected_to(text: &str, paths: &BTreeSet<String>) -> Option<bool> {
+    let mut lines = text.lines();
+    lines.next().filter(|header| header.starts_with("Num"))?;
+    let mut found = false;
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        let mut fields = line.split_whitespace();
+        // Num, RefCount, Protocol, Flags, Type, St, Inode, then the path where there is one.
+        let state = fields.nth(5)?;
+        fields.next()?;
+        found |= state == "03" && fields.next().is_some_and(|path| paths.contains(path));
+    }
+    Some(found)
 }
 
 #[cfg(target_os = "linux")]
@@ -62,20 +115,36 @@ fn read() -> Option<Machine> {
         Err(_) => return None,
     }
     let mut ssh_ports = BTreeSet::from([22]);
+    let mut sockets: BTreeSet<String> = SSH_SOCKETS.map(String::from).into();
     let mut all_read = read_config(Path::new("/etc/ssh/sshd_config"), Path::new("/etc/ssh"), 0, &mut ssh_ports);
+    let mut units = vec!["/run/systemd/generator/sshd-*.socket".to_string()];
     for root in ["/etc", "/run", "/usr/lib", "/lib"] {
         for unit in ["ssh.socket", "sshd.socket"] {
-            all_read &= read_socket_unit(&format!("{root}/systemd/system/{unit}"), &mut ssh_ports);
-            all_read &= read_socket_unit(&format!("{root}/systemd/system/{unit}.d/*.conf"), &mut ssh_ports);
-            all_read &= read_socket_unit(&format!("/run/systemd/generator/{unit}.d/*.conf"), &mut ssh_ports);
+            units.push(format!("{root}/systemd/system/{unit}"));
+            units.push(format!("{root}/systemd/system/{unit}.d/*.conf"));
+            units.push(format!("/run/systemd/generator/{unit}.d/*.conf"));
         }
+    }
+    for unit in &units {
+        all_read &= read_socket_unit(unit, &mut ssh_ports, &mut sockets);
     }
     all_read &= read_dropbear(&mut ssh_ports);
     all_read &= read_command_lines(&mut ssh_ports);
     if !all_read {
         ssh_ports.extend(root_listens);
     }
-    Some(Machine { connections, ssh_ports, addresses: own_addresses()? })
+    let unix_ssh = connected_to(&std::fs::read_to_string("/proc/net/unix").ok()?, &sockets)?;
+    let interfaces = if_addrs::get_if_addrs().ok()?;
+    let addresses = interfaces.iter().map(|i| i.ip()).collect();
+    let bridges = interfaces
+        .iter()
+        .filter(|i| is_virtual_bridge(&i.name))
+        .map(|i| match &i.addr {
+            if_addrs::IfAddr::V4(a) => (IpAddr::V4(a.ip), IpAddr::V4(a.netmask)),
+            if_addrs::IfAddr::V6(a) => (IpAddr::V6(a.ip), IpAddr::V6(a.netmask)),
+        })
+        .collect();
+    Some(Machine { connections, ssh_ports, addresses, bridges, unix_ssh })
 }
 
 #[cfg(target_os = "macos")]
@@ -92,17 +161,13 @@ fn read() -> Option<Machine> {
     if !read_config(Path::new("/etc/ssh/sshd_config"), Path::new("/etc/ssh"), 0, &mut ssh_ports) {
         return None;
     }
-    Some(Machine { connections, ssh_ports, addresses: own_addresses()? })
+    let addresses = if_addrs::get_if_addrs().ok()?.iter().map(|i| i.ip()).collect();
+    Some(Machine { connections, ssh_ports, addresses, ..Machine::default() })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read() -> Option<Machine> {
     None
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn own_addresses() -> Option<Vec<IpAddr>> {
-    Some(if_addrs::get_if_addrs().ok()?.iter().map(|i| i.ip()).collect())
 }
 
 /// The connections in the text of `/proc/net/tcp` or `tcp6`, and the ports root listens on there. `None` for a text with a row
@@ -225,14 +290,22 @@ fn read_config(path: &Path, base: &Path, depth: u8, ports: &mut BTreeSet<u16>) -
     all
 }
 
-/// Adds the ports of the socket units at `pattern`.
+/// Adds the ports and unix sockets of the socket units at `pattern`.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-fn read_socket_unit(pattern: &str, ports: &mut BTreeSet<u16>) -> bool {
+fn read_socket_unit(pattern: &str, ports: &mut BTreeSet<u16>, sockets: &mut BTreeSet<String>) -> bool {
     let Some(found) = files(pattern) else { return false };
     let mut all = true;
     for path in found {
         match text_of(&path) {
-            Some(text) => ports.extend(text.iter().flat_map(|t| t.lines()).filter_map(|l| port_of(l.trim().strip_prefix("ListenStream=")?.trim()))),
+            Some(text) => {
+                for value in text.iter().flat_map(|t| t.lines()).filter_map(|l| Some(l.trim().strip_prefix("ListenStream=")?.trim())) {
+                    if value.starts_with(['/', '@']) {
+                        sockets.insert(value.to_string());
+                    } else {
+                        ports.extend(port_of(value));
+                    }
+                }
+            }
             None => all = false,
         }
     }

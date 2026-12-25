@@ -10,7 +10,7 @@ fn connection(local_port: u16, remote: &str, remote_port: u16) -> Connection {
 /// A computer with one LAN address of each family, whose ssh server listens on 22 and 2222.
 fn machine(connections: Vec<Connection>) -> Machine {
     let addresses = ["198.51.100.5", "2001:db8::5"].iter().map(|a| a.parse().unwrap()).collect();
-    Machine { connections, ssh_ports: BTreeSet::from([22, 2222]), addresses }
+    Machine { connections, ssh_ports: BTreeSet::from([22, 2222]), addresses, ..Machine::default() }
 }
 
 #[test]
@@ -29,6 +29,42 @@ fn a_connection_to_or_from_elsewhere_is_not() {
     assert!(!open_on(Some(&machine(elsewhere))));
     assert!(!open_on(Some(&machine(vec![connection(8080, "127.0.0.1", 50000)]))), "not an ssh server's port");
     assert!(!open_on(Some(&machine(Vec::new()))));
+}
+
+#[test]
+fn a_virtual_bridge_is_part_of_this_computer() {
+    let address = |a: &str| a.parse::<IpAddr>().unwrap();
+    let with_bridge = |remote: &str| Machine {
+        bridges: vec![(address("198.51.100.1"), address("255.255.255.0")), (address("2001:db8:1::1"), address("ffff:ffff:ffff:ffff::"))],
+        ..machine(vec![connection(22, remote, 50000)])
+    };
+    for guest in ["198.51.100.2", "::ffff:198.51.100.2", "2001:db8:1::2"] {
+        assert!(open_on(Some(&with_bridge(guest))), "{guest}");
+    }
+    for elsewhere in ["192.0.2.9", "2001:db8:2::2"] {
+        assert!(!open_on(Some(&with_bridge(elsewhere))), "{elsewhere}");
+    }
+    assert!(!same_subnet(address("192.0.2.9"), address("198.51.100.1"), address("0.0.0.0")), "a mask of nothing");
+    for name in ["docker0", "br-4f2a9c", "podman1", "cni0", "virbr0", "lxcbr0"] {
+        assert!(is_virtual_bridge(name), "{name}");
+    }
+    for name in ["eth0", "enp3s0", "br0", "wlan0", "lo"] {
+        assert!(!is_virtual_bridge(name), "{name}");
+    }
+}
+
+#[test]
+fn a_connection_to_an_ssh_servers_unix_socket_is_one_from_here() {
+    let header = "Num       RefCount Protocol Flags    Type St Inode Path\n";
+    let row = |flags: &str, state: &str, path: &str| format!("0000000000000000: 00000002 00000000 {flags} 0001 {state} 4242 {path}\n");
+    let paths = BTreeSet::from(["/run/ssh-unix-local/socket".to_string()]);
+    let listening = [header.to_string(), row("00010000", "01", "/run/ssh-unix-local/socket"), row("00000000", "03", "/run/other"), row("00000000", "03", "")].concat();
+    assert_eq!(connected_to(&listening, &paths), Some(false));
+    let accepted = format!("{listening}{}", row("00000000", "03", "/run/ssh-unix-local/socket"));
+    assert_eq!(connected_to(&accepted, &paths), Some(true));
+    assert_eq!(connected_to("", &paths), None);
+    assert_eq!(connected_to(&format!("{header}garbage\n"), &paths), None);
+    assert!(open_on(Some(&Machine { unix_ssh: true, ..machine(Vec::new()) })));
 }
 
 #[test]
@@ -80,10 +116,12 @@ fn reads_the_ports_an_ssh_server_is_set_up_with() {
     let main = "# Port 1\nInclude sshd_config.d/*.conf\nport 2222\nListenAddress 0.0.0.0:2200\nListenAddress ::\nListenAddress [::]:2201\n";
     std::fs::write(dir.path().join("sshd_config"), main).unwrap();
     std::fs::write(dir.path().join("sshd_config.d/10-more.conf"), "Port=\"2022\"\n").unwrap();
-    std::fs::write(dir.path().join("ssh.socket"), "[Socket]\nListenStream=\nListenStream=[::]:2300\n").unwrap();
+    std::fs::write(dir.path().join("ssh.socket"), "[Socket]\nListenStream=\nListenStream=[::]:2300\nListenStream=/run/sshd.sock\n").unwrap();
     let mut ports = BTreeSet::new();
     assert!(read_config(&dir.path().join("sshd_config"), dir.path(), 0, &mut ports));
-    assert!(read_socket_unit(dir.path().join("ssh.socket").to_str().unwrap(), &mut ports));
+    let mut sockets = BTreeSet::new();
+    assert!(read_socket_unit(dir.path().join("ssh.socket").to_str().unwrap(), &mut ports, &mut sockets));
+    assert_eq!(sockets, BTreeSet::from(["/run/sshd.sock".to_string()]));
     assert!(read_arguments("sshd: /usr/sbin/sshd -D -p 2400 -p2401 [listener]", &mut ports));
     assert_eq!(ports, BTreeSet::from([2022, 2200, 2201, 2222, 2300, 2400, 2401]));
     assert!(read_config(&dir.path().join("none"), dir.path(), 0, &mut ports), "nothing there is nothing to read");

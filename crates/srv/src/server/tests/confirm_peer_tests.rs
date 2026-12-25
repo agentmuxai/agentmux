@@ -289,7 +289,7 @@ fn an_ssh_session_is_unknown_while_an_ssh_connection_from_this_computer_is_open(
     let machine = |remote: &str| Machine {
         connections: vec![Connection { local_port: 22, remote: remote.parse().ok(), remote_port: 50000 }],
         ssh_ports: [22].into(),
-        addresses: Vec::new(),
+        ..Machine::default()
     };
     let proved = |read: Option<&Machine>| unless_from_here(Proof::Ssh, false, || open_on(read));
     // Both ends here.
@@ -302,5 +302,7 @@ fn an_ssh_session_is_unknown_while_an_ssh_connection_from_this_computer_is_open(
     assert_eq!(unless_from_here(Proof::Login, true, || true), ConfirmHow::SshFromHere);
     assert_eq!(unless_from_here(Proof::Login, false, || true), ConfirmHow::Outside(Proof::Login));
     assert!(!ConfirmHow::SshFromHere.is_taken());
-    assert_eq!(refusal_text(&ConfirmHow::SshFromHere), SSH_FROM_HERE_TEXT);
+    // A sign-in's confirm can also be answered in the browser.
+    assert_eq!(refusal_text(&ConfirmHow::SshFromHere), SSH_FROM_HERE_CONFIRM_TEXT);
+    assert!(SSH_FROM_HERE_CONFIRM_TEXT.contains("printed address") && !SSH_FROM_HERE_TEXT.contains("printed address"));
 }
