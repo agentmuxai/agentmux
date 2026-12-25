@@ -979,6 +979,35 @@ async fn an_agents_question_goes_when_the_form_returns() {
     assert_eq!(password_of(&s, &saved), "the one that works");
 }
 
+/// Another browser pane of the same sign-ins, driven by the same agent.
+fn another_pane(s: &Setup) -> String {
+    let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("view".into(), json!("browser"));
+    s.state.mstore.insert(&mut block).unwrap();
+    crate::server::browser_owner::record(&block.oid, &s.auth.agent_id);
+    block.oid
+}
+
+#[tokio::test]
+async fn a_form_that_returns_in_one_pane_leaves_the_question_another_panes_change_put_up() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    crate::server::browser_owner::record(&s.block, &s.auth.agent_id);
+    let other = another_pane(&s);
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    let typed_in = |pane: &str, password: &str| {
+        super::super::browser_change::sent(&s.state, pane, &s.site, text(""), text(password), true);
+        super::super::browser_change::form_gone(&s.state, pane);
+    };
+    typed_in(&s.block, "typed in the first");
+    let first = first_up(&s).await;
+    typed_in(&other, "typed in the second");
+    let second = first_up(&s).await;
+    assert_ne!(second.id, first.id);
+    form_returns(&s);
+    assert_eq!(up(&s).iter().map(|u| u.id.clone()).collect::<Vec<_>>(), [second.id]);
+}
+
 #[tokio::test]
 async fn only_the_newest_question_about_a_sites_password_is_up() {
     let s = setup(None).await;
