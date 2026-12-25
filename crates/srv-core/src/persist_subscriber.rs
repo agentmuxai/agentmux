@@ -695,6 +695,14 @@ fn set_if_new<V: PartialEq>(field: &mut V, value: V) -> bool {
     changed
 }
 
+/// The blocks a queued layout action of `tab_id` names: a change to them is still on its way to a window. `None` when
+/// the tab's layout row could not be read.
+pub(crate) fn queued_layout_blocks(mstore: &Store, tab_id: &str) -> Option<std::collections::HashSet<String>> {
+    let layout_id = layout_of(mstore, tab_id).ok()??;
+    let layout = mstore.get::<crate::backend::obj::LayoutState>(&layout_id).ok()??;
+    Some(layout_queue::without_stale(layout.pendingbackendactions).unwrap_or_default().into_iter().map(|a| a.blockid).collect())
+}
+
 /// The id of a tab's layout row: none for a tab that is gone or has no layout. A tab keeps the one it was made with.
 fn layout_of(mstore: &Store, tab_id: &str) -> Result<Option<String>, crate::backend::storage::StoreError> {
     Ok(mstore.get::<Tab>(tab_id)?.map(|tab| tab.layoutstate).filter(|id| !id.is_empty()))
