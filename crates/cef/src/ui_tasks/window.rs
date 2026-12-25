@@ -623,6 +623,7 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     // last-close (or a later reconcile) fires.
     crate::launcher_ipc::begin_drain(state, reason);
     tracing::warn!(target: "wrr", "[wrr] quit_state=Draining (drain mode)");
+    super::drain_floaters::close_floaters(state);
 
     // Phase H.2.b — reducer-aware iteration with fallback + drift logging.
     // Collect ALL background-only browsers: tab pool (window-pool-*)
@@ -643,9 +644,7 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     let pool_browsers: Vec<cef::Browser> = state
         .list_browsers()
         .into_iter()
-        .filter(|(label, _)| {
-            tab_pool_labels.contains(label) || label.starts_with("floating-pool-")
-        })
+        .filter(|(label, _)| tab_pool_labels.contains(label) || label.starts_with("floating-pool-"))
         .map(|(_, b)| b)
         .collect();
     tracing::warn!(
