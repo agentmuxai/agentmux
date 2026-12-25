@@ -666,7 +666,10 @@
 // A tab with unsaved edits whose file changed on disk: the question sits under the tab strip.
 .editor-disk-conflict,
 .editor-unsaved {
-    flex: 0 0 auto;
+    // In a pane too short for the question it scrolls, so no button is out of reach.
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     // At a narrow pane the buttons go below the text.
     flex-wrap: wrap;
