@@ -37,6 +37,8 @@ mod launcher_ipc;
 // below — this module deliberately mixes OS-agnostic pure logic (unit tested on
 // any host) with target_os = "linux"-gated OS interaction (gated within the file). See its own doc comment.
 mod linux_sandbox;
+#[cfg(target_os = "linux")]
+mod no_key_layout;
 mod startup_error;
 mod logging;
 mod parent_process;

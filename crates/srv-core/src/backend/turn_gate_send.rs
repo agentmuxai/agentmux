@@ -72,7 +72,9 @@ struct State {
 }
 
 struct FiledTask {
-    /// Empty once one of them is the root of a pane that is gone.
+    /// The block of the agent that filed or assigned it.
+    filer: String,
+    /// The filer alone once one of them is the root of a pane that is gone; none when the filer's pane is gone too.
     roots: Vec<String>,
     /// How far the message that marked the filer was proven.
     trust: String,
@@ -145,17 +147,18 @@ pub fn note_task(task_id: &str, filer: &str, from: &str, at_ms: u64) {
     with_state(|s| {
         s.tasks.retain(|_, t| at_ms.saturating_sub(t.at_ms) < TASK_KEEP_MS);
         if s.tasks.len() < MAX_TASKS {
-            s.tasks.insert(task_id.to_string(), FiledTask { roots, trust, from: from.to_string(), at_ms });
+            s.tasks.insert(task_id.to_string(), FiledTask { filer: filer.to_string(), roots, trust, from: from.to_string(), at_ms });
         }
     });
 }
 
-/// The blocks in `gone` held marks and no longer exist: a task filed with one of them among its roots marks whoever it
-/// reaches as their own, as a message carried from one does.
+/// The blocks in `gone` held marks and no longer exist. A task filed with one of them among its roots now stands on the
+/// agent that filed it, as a message carried from one becomes its receiver's own: it carries while that agent stands as a
+/// root, so the person's answer there ends it. When the filer's pane is gone too, it marks whoever it reaches as their own.
 pub fn roots_gone(gone: &[String]) {
     with_state(|s| {
         for task in s.tasks.values_mut().filter(|t| t.roots.iter().any(|root| gone.contains(root))) {
-            task.roots.clear();
+            task.roots = if gone.contains(&task.filer) { Vec::new() } else { vec![task.filer.clone()] };
         }
     });
 }
@@ -166,7 +169,7 @@ pub fn task_reached(task_id: &str, block_id: &str, by_block: Option<&str>, by_na
     let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.roots.clone(), t.from.clone(), t.trust.clone())));
     let started = by_block.map(turn_gate::roots_of).unwrap_or_default();
     let (mut roots, from) = match filed {
-        // Filed from a root whose pane is gone ([`roots_gone`]): it can be answered only where it arrives.
+        // A root's pane and the filer's are both gone ([`roots_gone`]): it can be answered only where it arrives.
         Some((roots, from, trust)) if roots.is_empty() => return turn_gate::mark(block_id, &from, &trust, task_id, at_ms),
         Some((roots, ..)) if !started.is_empty() => ([started, roots].concat(), by_name.to_string()),
         Some((roots, from, _)) => (roots, from),

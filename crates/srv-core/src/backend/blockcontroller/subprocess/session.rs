@@ -112,8 +112,50 @@ impl SubprocessController {
 impl SubprocessController {
     /// This turn's process was just spawned, resuming the session `resumed`.
     pub(super) fn note_turn_spawned(&self, resumed: Option<&str>) {
-        self.health_monitor.note_turn_spawned(resumed, harness_price_unknown(&self.mstore, &self.block_id));
+        note_turn_start(&self.mstore, &self.block_id, &self.health_monitor, resumed);
     }
+}
+
+/// Starts the count of one turn's own process, host or container. On a model route its dollars are what the gateway is
+/// charged while it runs, counted from zero for this turn and put on its `result` line ([`route_result_line`]).
+pub(super) fn note_turn_start(
+    mstore: &Option<std::sync::Arc<crate::backend::storage::store::Store>>,
+    block_id: &str,
+    health: &super::TurnActivityTracker,
+    resumed: Option<&str>,
+) {
+    match route_agent(mstore, block_id) {
+        Some(agent) => {
+            crate::backend::model_gateway::spend::reset_session(&agent);
+            // Nothing of the session's earlier turns is in the gateway's figure, so all of it is this turn's.
+            health.note_turn_spawned(None, false);
+        }
+        None => health.note_turn_spawned(resumed, harness_price_unknown(mstore, block_id)),
+    }
+}
+
+/// The agent of the pane `block_id`, when the pane is on a model route.
+fn route_agent(mstore: &Option<std::sync::Arc<crate::backend::storage::store::Store>>, block_id: &str) -> Option<String> {
+    let store = mstore.as_ref()?;
+    let block = store.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    if !crate::backend::model_gateway::launch::pane_on_route(&block.meta) {
+        return None;
+    }
+    crate::identity::resolver::block_agent_id(store, block_id)
+}
+
+/// `line`, when it is the `result` of a turn on a model route, with the gateway's charge in place of the CLI's figure,
+/// which prices a model it does not know as one of its own.
+pub(super) fn route_result_line(
+    mstore: &Option<std::sync::Arc<crate::backend::storage::store::Store>>,
+    block_id: &str,
+    line: &str,
+) -> Option<String> {
+    if !line.contains("\"result\"") {
+        return None;
+    }
+    let agent = route_agent(mstore, block_id)?;
+    crate::backend::model_gateway::spend::rewrite_result_total(line, &agent, true)
 }
 
 /// Whether the dollars the harness of the pane `block_id` reports are not what its calls cost: the pane is on a model

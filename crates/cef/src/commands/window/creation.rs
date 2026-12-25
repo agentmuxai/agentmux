@@ -475,6 +475,7 @@ pub(crate) fn open_window_with_kind(
 ) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window")?;
+    let explicit_rect = super::restored::as_placed(explicit_rect);
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());

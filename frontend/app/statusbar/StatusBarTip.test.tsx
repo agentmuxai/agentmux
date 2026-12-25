@@ -21,6 +21,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { autoUpdate } from "@floating-ui/dom";
 import { StatusBarTip } from "./StatusBarTip";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 
 vi.mock("@floating-ui/dom", () => ({
     autoUpdate: vi.fn(() => vi.fn()),
@@ -128,6 +129,35 @@ describe("StatusBarTip", () => {
         await tick();
         flushFrames();
         expect(autoUpdate).toHaveBeenCalledTimes(2);
+    });
+
+    it("goes when a menu opens, and stays away until the pointer has left the item", async () => {
+        const anchor = mountTip();
+        const inner = anchor.appendChild(document.createElement("i"));
+        const shown = () => document.querySelector(".status-bar-tip-balloon") !== null;
+        fireEvent.mouseOver(anchor);
+        await tick();
+        expect(shown()).toBe(true);
+        setOpenMenuAt(() => {});
+        expect(shown()).toBe(false);
+        fireEvent.mouseOver(inner);
+        expect(shown()).toBe(false);
+        setOpenMenuAt(null);
+        fireEvent.mouseOver(inner);
+        expect(shown()).toBe(false);
+        fireEvent.mouseOut(anchor, { relatedTarget: document.body });
+        fireEvent.mouseOver(anchor);
+        await tick();
+        expect(shown()).toBe(true);
+    });
+
+    it("does not show while a menu is open", async () => {
+        const anchor = mountTip();
+        setOpenMenuAt(() => {});
+        fireEvent.mouseOver(anchor);
+        await tick();
+        expect(document.querySelector(".status-bar-tip-balloon")).toBeNull();
+        setOpenMenuAt(null);
     });
 
     // The regression. Dismissing inside the same frame the balloon mounted in
