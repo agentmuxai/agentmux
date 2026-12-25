@@ -23,7 +23,7 @@
         {"name": "attachments", "answer": "adopted", "why": "files attached to conversations, moved over by old_versions.rs"},
         {"name": ".gitignore", "answer": "left", "why": "written by every start"},
         {"name": "agent-roots.json", "answer": "left", "why": "the processes of running agents"},
-        {"name": "agents", "answer": "left", "why": "which agents run now"},
+        {"name": "agents", "answer": "kept", "why": "which agents run now, and in moved-in/ the working folders Move in made there before 0.60.96"},
         {"name": "agy-vertex", "answer": "left", "why": "credentials files of one launch, removed at the next start"},
         {"name": "ambient-calls", "answer": "left", "why": "an empty working folder for calls no agent makes"},
         {"name": "authkey.dev", "answer": "left", "why": "a development build's key, written each start"},
