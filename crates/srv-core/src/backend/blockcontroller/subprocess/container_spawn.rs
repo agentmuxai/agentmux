@@ -435,12 +435,9 @@ impl SubprocessController {
                 global_output_zone,
                 crate::backend::transcript::origin_sig::WriterRuntime::Container,
             );
-            if stop_ungated {
-                crate::backend::transcript::append::append_output_line(broker, block_id, &crate::backend::turn_gate_asked::ended_line(), filestore.as_ref(), global_output_zone);
-            }
         }
         if stop_ungated {
-            crate::backend::turn_gate_asked::stop(block_id);
+            crate::backend::turn_gate_asked::end_turn(block_id, broker.as_deref(), filestore.as_ref(), global_output_zone);
         }
     }
 }

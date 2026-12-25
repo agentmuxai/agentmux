@@ -267,6 +267,16 @@ pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str
 }
 
 impl Handler {
+    /// Who sends `req`; refused when it would mark an agent whose CLI runs tools without the turn gate's hook
+    /// (`turn_gate_asked`), which is given no such message until it is restarted.
+    pub(super) fn sender_of(&self, req: &InjectionRequest, block_id: &str, requires_stop: bool, request_id: &str, now: u64) -> Result<crate::backend::turn_gate_send::Sender, InjectionResponse> {
+        let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid);
+        if (requires_stop || sender.would_mark(req)) && crate::backend::turn_gate_asked::is_ungated(block_id) {
+            return Err(early_refusal(request_id.to_string(), Some(block_id.to_string()), crate::backend::turn_gate_asked::NOT_NOW.to_string(), now));
+        }
+        Ok(sender)
+    }
+
     /// See `display_identity_confirmer`'s field doc comment.
     pub fn set_display_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
         self.display_identity_confirmer = Some(confirmer);

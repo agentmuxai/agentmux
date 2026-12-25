@@ -69,13 +69,13 @@ pub fn is_ungated(block_id: &str) -> bool {
     super::turn_gate::enforcing() && with_pane(block_id, |pane| pane.ungated)
 }
 
-/// The line that ends a turn's output where the controller has no result of its own to put the reason in.
-pub fn ended_line() -> String {
-    serde_json::json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": format!("Stopped by AgentMux: {ENDED}.") }).to_string()
-}
-
-/// Stop the CLI of the agent in `block_id`, off the reader's task.
-pub fn stop(block_id: &str) {
+/// End the turn of the agent in `block_id` where the controller runs one CLI per turn: say why in its output, and stop
+/// the CLI off the reader's task.
+pub fn end_turn(block_id: &str, broker: Option<&crate::backend::mps::Broker>, filestore: Option<&std::sync::Arc<crate::backend::storage::filestore::FileStore>>, zone: Option<&str>) {
+    if let Some(broker) = broker {
+        let line = serde_json::json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": format!("Stopped by AgentMux: {ENDED}.") }).to_string();
+        crate::backend::transcript::append::append_output_line(broker, block_id, &line, filestore, zone);
+    }
     let block_id = block_id.to_string();
     std::thread::spawn(move || {
         if let Err(e) = crate::backend::blockcontroller::stop_block_controller(&block_id) {

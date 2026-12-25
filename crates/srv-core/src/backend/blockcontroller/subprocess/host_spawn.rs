@@ -186,7 +186,6 @@ impl SubprocessController {
         // Spawn
         // In the block's tracker before it runs (`spawn_tracked`), so every
         // descendant it spawns (bg bash, dev servers, watchers) is caught.
-        crate::backend::turn_gate_asked::new_process(&self.block_id);
         let spawned = crate::backend::process_tracker::registry::spawn_tracked(&self.block_id, &mut cmd, crate::backend::process_tracker::registry::Join::Agent);
         if spawned.is_err() {
             // The turn was marked active (and published) above; a spawn that
@@ -396,6 +395,7 @@ impl SubprocessController {
         last_result_frame_read: FrameSlot,
         last_inband_error_read: FrameSlot,
     ) -> tokio::task::JoinHandle<()> {
+        crate::backend::turn_gate_asked::new_process(&self.block_id);
         let block_id_read = self.block_id.clone();
         let broker_read = self.broker.clone();
         let inner_read = Arc::clone(&self.inner);
@@ -469,12 +469,9 @@ impl SubprocessController {
                                 global_output_zone.as_deref(),
                                 crate::backend::transcript::origin_sig::WriterRuntime::Host,
                             );
-                            if stop_ungated {
-                                crate::backend::transcript::append::append_output_line(broker, &block_id_read, &crate::backend::turn_gate_asked::ended_line(), filestore_read.as_ref(), global_output_zone.as_deref());
-                            }
                         }
                         if stop_ungated {
-                            crate::backend::turn_gate_asked::stop(&block_id_read);
+                            crate::backend::turn_gate_asked::end_turn(&block_id_read, broker_read.as_deref(), filestore_read.as_ref(), global_output_zone.as_deref());
                         }
                     }
                 }
