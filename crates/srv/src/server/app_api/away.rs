@@ -515,6 +515,11 @@ fn ended_answer(store: &Store, pairing_id: &str, why: Ended, status: u16) -> Res
             tracing::info!("away: the person disconnected a paired browser");
             Ok(())
         }
+        // Dismissing one stopped for safety: the cloud no longer knows the browser, so nothing is left to end and the row can go.
+        404 if why == Ended::Disconnected && store.away_stopped(pairing_id).unwrap_or(false) => store.away_stopped_clear(pairing_id).map_err(|e| {
+            tracing::warn!(error = %e, "away: could not clear a dismissed pairing");
+            "UNAVAILABLE: this computer could not clear that browser from the list; try again".to_string()
+        }),
         404 => Err("NOT_FOUND: that browser is no longer paired".to_string()),
         _ => Err("UNAVAILABLE: AgentMux Cloud did not end the pairing; the browser is still paired".to_string()),
     }
