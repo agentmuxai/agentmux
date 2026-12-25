@@ -96,7 +96,6 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     const [code, setCode] = createSignal<AwayCode | null>(null);
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
     const [error, setError] = createSignal<string | null>(null);
-    // Why the last read of the list failed. Apart from a gesture's error: it is said with the setting off too, and goes with the next answer.
     const [listError, setListError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
     // Milliseconds left on the code on screen; ticks each second.

@@ -1038,7 +1038,8 @@ mod tests {
         let held = |p: RelayPairing| holding(p, key.public(), &shown);
         assert_eq!(code_for(&store, &key, &held(listed(&id, &jkt, &nonce))).as_deref(), Some(expected.as_str()));
         // Another key held as this computer's: no code.
-        assert_eq!(code_for(&store, &key, &holding(listed(&id, &jkt, &nonce), &[4u8; 65], &shown)), None);
+        let other = ComputerKey::from_seed(&new_nonce().unwrap()).unwrap();
+        assert_eq!(code_for(&store, &key, &holding(listed(&id, &jkt, &nonce), other.public(), &shown)), None);
         // The cloud now reports another browser key or nonce: no code, so nothing can be confirmed for it.
         let changed = URL_SAFE_NO_PAD.encode(new_nonce().unwrap());
         assert_eq!(code_for(&store, &key, &held(listed(&id, &jkt, &changed))), None);
@@ -1076,10 +1077,13 @@ mod tests {
     async fn another_key_held_as_this_computers_ends_the_pairing_and_says_why() {
         let state = crate::server::tests::test_state();
         let key = ComputerKey::from_seed(&new_nonce().unwrap()).unwrap();
+        // Another computer's key and a nonce, as the cloud might hold them in this one's place.
+        let other = ComputerKey::from_seed(&new_nonce().unwrap()).unwrap();
+        let theirs = new_nonce().unwrap();
         // Also for a pairing the cloud already calls revoked.
         for (id, revoked) in [("i".repeat(32), false), ("j".repeat(32), true)] {
             made_here(&state.mstore, &id);
-            let mut answer = [holding(listed(&id, &"t".repeat(43), &URL_SAFE_NO_PAD.encode(new_nonce().unwrap())), &[4u8; 65], &[7u8; NONCE_LEN])];
+            let mut answer = [holding(listed(&id, &"t".repeat(43), &URL_SAFE_NO_PAD.encode(new_nonce().unwrap())), other.public(), &theirs)];
             answer[0].revoked = revoked;
             show_to_browsers(&state, "me", &key, &mut answer).await;
             assert!(!state.mstore.away_offer_live(&id).unwrap());
