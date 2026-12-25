@@ -32,7 +32,7 @@ import { isBangCommand, parseBangCommand } from "../bang-command";
 import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
+import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -1121,8 +1121,8 @@ async function postToBackend(
         });
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
-        // This pane is the agent's live one: a message kept from an earlier refusal is stale.
-        forgetRefusedSend(opts.blockId);
+        // This message got through, so one still kept from an earlier refusal is another: it goes back to the composer.
+        void restoreRefusedSend(opts.blockId);
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here

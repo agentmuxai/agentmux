@@ -14,22 +14,18 @@ const signInRow = { data: { code: "auth", title: "t", detail: "", retryable: tru
 
 /** A pane that reads as signed out, with the sign-in row showing. */
 function mount() {
-    const [canRetry, setCanRetry] = createSignal(true);
     const [loginWaiting, setLoginWaiting] = createSignal(false);
     const [state, setState] = createStore<{ failure: PaneFailure | null; turnPhase: TurnPhase }>({
         failure: signInRow,
         turnPhase: { kind: "Idle" },
     });
     const dispose = createRoot((dispose) => {
-        useKeptSendReturn({ blockId: BLOCK, canRetry, loginWaiting, paneModel: { state } as never });
+        useKeptSendReturn({ blockId: BLOCK, loginWaiting, paneModel: { state } as never });
         return dispose;
     });
-    /** A sign-in made somewhere else: the pane reads signed in and its row goes, with no Retry and no Dismiss. */
-    const signedInElsewhere = () => {
-        setCanRetry(false);
-        setState("failure", null);
-    };
-    return { dispose, setState, setCanRetry, setLoginWaiting, signedInElsewhere };
+    /** A sign-in made somewhere else: the row goes, with no Retry and no Dismiss. */
+    const signedInElsewhere = () => setState("failure", null);
+    return { dispose, setState, setLoginWaiting, signedInElsewhere };
 }
 
 const keep = (text: string) => rememberRefusedSend(BLOCK, { text, attachments: [] });
@@ -79,7 +75,6 @@ describe("useKeptSendReturn", () => {
     it("waits while a row, a login or a send can still deal with the message", async () => {
         keep("held");
         const pane = mount();
-        pane.setCanRetry(false);
         pane.setState("failure", { data: { code: "spawn_failure" }, at: 2 } as PaneFailure);
         await wait();
         pane.setLoginWaiting(true);

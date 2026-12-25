@@ -66,7 +66,7 @@ export function useFailureHandling(p: {
     useSyntheticAuthRow({ canRetry: status.canRetry, paneModel });
 
     // A refused message whose sign-in row went away with no Retry or Dismiss (failure/useKeptSendReturn.ts).
-    useKeptSendReturn({ blockId: model.blockId, canRetry: status.canRetry, loginWaiting: status.loginWaiting, paneModel });
+    useKeptSendReturn({ blockId: model.blockId, loginWaiting: status.loginWaiting, paneModel });
 
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
