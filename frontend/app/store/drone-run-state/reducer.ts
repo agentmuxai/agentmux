@@ -227,6 +227,15 @@ function onBackfilledFromRow(state: DroneRunState, command: Cmd<"BackfilledFromR
     };
 }
 
+function onSeededFromRow(state: DroneRunState, command: Cmd<"SeededFromRow">): ReducerResult {
+    if (state.runId !== command.runId || state.status !== "running") return { state, events: [] };
+    const unheard = command.blocks.filter((b) => !state.blockStatus[b.blockId]);
+    if (unheard.length === 0) return { state, events: [] };
+    const blockStatus = { ...state.blockStatus };
+    for (const b of unheard) blockStatus[b.blockId] = b.status;
+    return { state: { ...state, blockStatus }, events: [] };
+}
+
 function onReset(state: DroneRunState): ReducerResult {
     return {
         state: { ...initialState(), closed: state.closed },
@@ -255,6 +264,7 @@ const HANDLERS: Handlers = {
     BlockError: onBlockError,
     RunDone: onRunDone,
     RunFailed: onRunFailed,
+    SeededFromRow: onSeededFromRow,
     BackfilledFromRow: onBackfilledFromRow,
     Reset: onReset,
     Disposed: onDisposed,

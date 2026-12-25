@@ -154,6 +154,12 @@ export type DroneRunCommand =
      */
     | { type: "RunFailed"; error: string }
     /**
+     * The server saves a step's state before it sends the event, and the client only listens once the run call has
+     * answered, so the first steps' events are lost. Their state, read from the run's row just after subscribing, fills
+     * in the steps nothing has been heard about; a live event always wins.
+     */
+    | { type: "SeededFromRow"; runId: string; blocks: { blockId: string; status: "running" | "waiting-for-slot" }[] }
+    /**
      * Race recovery for ultra-fast drones: when the run finished
      * before this client subscribed, the events fired into the void
      * but the backend persisted final block states in the

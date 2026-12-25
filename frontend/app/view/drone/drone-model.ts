@@ -904,6 +904,7 @@ export class DroneViewModel {
             // (Phase 1.5 PR 3, #830).
             await this.refreshRuns(id);
             if (this.disposed) return;
+            this.seedFromRunningRow(r.run_id);
             // Race recovery: ultra-fast drones can finish + persist
             // their final row before we subscribe (codex P2 on #843).
             // Dispatched as `BackfilledFromRow`, the reducer treats
@@ -1050,6 +1051,20 @@ export class DroneViewModel {
             },
             "system",
         );
+    }
+
+    /** Show on the canvas the steps that started before we subscribed: their events went to no one, the row has them. */
+    private seedFromRunningRow(runId: string): void {
+        const row = this.runsAtom().find((r) => r.id === runId);
+        if (!row || this.terminalRow(runId)) return;
+        const blocks: { blockId: string; status: "running" | "waiting-for-slot" }[] = [];
+        for (const [blockId, step] of Object.entries(row.block_states ?? {})) {
+            // srv marks a step that waits for an agent slot `pending`. A run that is waiting or needs attention may hold
+            // a step at its Wait or Approval under `running`, so those are left to their own events.
+            if (step.status === "pending") blocks.push({ blockId, status: "waiting-for-slot" });
+            else if (step.status === "running" && row.status === "running") blocks.push({ blockId, status: "running" });
+        }
+        if (blocks.length > 0) this.dispatchIfAlive({ type: "SeededFromRow", runId, blocks }, "system");
     }
 
     private terminalRow(runId: string): DroneRun | undefined {

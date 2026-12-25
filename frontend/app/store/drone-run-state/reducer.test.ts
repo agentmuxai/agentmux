@@ -118,6 +118,29 @@ describe("drone-run-state reducer", () => {
         });
     });
 
+    describe("SeededFromRow", () => {
+        const started = update(initialState(), { type: "RunStarted", runId: "r1", droneId: "wf1" }).state;
+        const seed = {
+            type: "SeededFromRow" as const,
+            runId: "r1",
+            blocks: [
+                { blockId: "a", status: "running" as const },
+                { blockId: "b", status: "waiting-for-slot" as const },
+            ],
+        };
+
+        it("fills in only the steps no event has spoken of", () => {
+            const heard = update(started, { type: "BlockDone", blockId: "a", output: null }).state;
+            expect(update(heard, seed).state.blockStatus).toEqual({ a: "done", b: "waiting-for-slot" });
+        });
+
+        it("is dropped for another run and for one that has ended", () => {
+            expect(update(started, { ...seed, runId: "r0" }).state).toBe(started);
+            const ended = update(started, { type: "RunDone", output: "" }).state;
+            expect(update(ended, seed).state).toBe(ended);
+        });
+    });
+
     describe("BackfilledFromRow", () => {
         it("populates blockResults from done + error rows; skips others", () => {
             const r = update(initialState(), {
