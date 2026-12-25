@@ -454,7 +454,7 @@ function UseSubject(props: { use: UseRequest; answer: UseAnswerState }): JSX.Ele
 /** The question and its answers, laid out by `Body` and `Actions`: the Vault pane's item, or the card in the
  *  agent's pane. A typed value's field never takes the focus: a question does not pull it from where the
  *  person is typing (spec §4.4). */
-export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }> }): JSX.Element {
+export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }>; warnedAbove?: boolean }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     const held = holdOnActivity(u);
@@ -466,7 +466,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                     fallback={
                         <>
                             {/* What a no costs comes first: in a narrow pane the rest can be below the fold. */}
-                            <Show when={u.agent_typed}>
+                            <Show when={u.agent_typed && !props.warnedAbove}>
                                 <p>{t("vault.use.typed.warning")}</p>
                             </Show>
                             <UseDeadline use={u} />

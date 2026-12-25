@@ -263,6 +263,17 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Save?");
     });
 
+    it("says what not saving costs once, above the question", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const warnings = screen.getAllByText("If you don't save it, the password in your Vault for this site may stop working.");
+        expect(warnings).toHaveLength(1);
+        const title = document.querySelector(".vault-request-card-title")!;
+        expect(warnings[0].compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {
         requests = [request()];
         await refreshVault();

@@ -63,10 +63,14 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
         <section class="vault-request-card" data-prompt-class={promptClassOf("vault.use")} aria-label={title}>
             {/* Saving a password the agent already changed allows nothing: its buttons answer "Save?". */}
             <PromptHeader class={promptClassOf("vault.use")} label={props.use.agent_typed ? t("vault.use.typed.header") : undefined} />
+            {/* What a no costs comes before the question: in a short, zoomed pane the question alone can fill the card. */}
+            <Show when={props.use.agent_typed}>
+                <p class="vault-request-card-warning">{t("vault.use.typed.warning")}</p>
+            </Show>
             <h3 class="vault-request-card-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h3>
-            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} />
+            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} warnedAbove />
             <DenyAll agent={props.use.agent} />
         </section>
     );
