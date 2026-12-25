@@ -7,7 +7,7 @@
 // The CEF host API bridge (successor of the old Tauri API bridge). Must be loaded before
 // the React app bootstraps.
 
-import { invokeCommand, listenEvent } from "@/app/platform/ipc";
+import { invokeCommand, invokeSaveFile, listenEvent } from "@/app/platform/ipc";
 import { invokeLaneOnly } from "@/app/platform/ipc-query";
 import type { HostKey } from "@/app/keybindings/host-keys";
 import type { MenuKey } from "@/app/keybindings/menu-keys";
@@ -227,6 +227,9 @@ function fileApi() {
         },
         showImportWorkspaceDialog: () => {
             return invokeCommand<string | null>("show_open_layout_dialog", { kind: "workspace" });
+        },
+        saveFile: (name: string, data: Uint8Array) => {
+            return invokeSaveFile(name, data, new URLSearchParams(window.location.search).get("windowLabel") ?? "main");
         },
         onQuicklook: (filePath: string) => {
             invokeCommand("quicklook", { filePath }).catch(console.error);
