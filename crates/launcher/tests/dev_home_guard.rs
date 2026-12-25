@@ -6,6 +6,9 @@
 //! build folder can have any name, and outside such a folder the launcher starts as an installed
 //! AgentMux, on the person's own home.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

@@ -264,6 +264,10 @@ fn lookup_first(state: &AppState, space: &Space) -> WebReturnType {
                 answer["shared"] = serde_json::json!(true);
                 answer["agent"] = serde_json::json!(agent);
             }
+            if let Some(site) = found.saved_site {
+                answer["extra_site"] = serde_json::json!(true);
+                answer["saved_site"] = serde_json::json!(site);
+            }
             WebReturnType::success(answer)
         }
         Ok(None) => WebReturnType::success(serde_json::json!({ "found": false })),
@@ -442,6 +446,9 @@ struct OfferArgs {
     #[serde(default)]
     username: String,
     password: Option<String>,
+    /// For a password change: an agent's input was reaching the page when it was sent.
+    #[serde(default)]
+    agent: bool,
 }
 
 /// A sign-in a page in pane `block_id` sent: held for "Save to Vault?"
@@ -604,7 +611,7 @@ fn handle_change_sent(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(_) => return WebReturnType::error("credential.ChangeSent: bad arguments"),
     };
     let Some(password) = args.password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new) else { return WebReturnType::success_empty() };
-    crate::server::browser_change::sent(state, &args.block_id, &args.origin, zeroize::Zeroizing::new(args.username), password);
+    crate::server::browser_change::sent(state, &args.block_id, &args.origin, zeroize::Zeroizing::new(args.username), password, args.agent);
     WebReturnType::success_empty()
 }
 

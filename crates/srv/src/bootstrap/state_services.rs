@@ -478,6 +478,8 @@ fn install_turn_outcome_notes(state: &AppState) {
     crate::server::quiet_remote::install(state.clone());
     // And a waiting message is told to such a lead, which may answer it (`server::lead_remote`).
     crate::server::lead_remote::install(state.clone());
+    // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).
+    crate::server::work_done::install(state.clone());
     backend::sender_failure_note::install(Arc::clone(&state.broker), Arc::clone(&state.mstore));
 }
 

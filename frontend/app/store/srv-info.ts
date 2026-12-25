@@ -98,6 +98,11 @@ export function srvPlatform(): NodeJS.Platform {
     return srvPlatformSaid() ?? getPlatform();
 }
 
+/** The system srv has said it runs on, or null: for text, which names no system until then (`system-words.ts`). */
+export function knownSrvPlatform(): NodeJS.Platform | null {
+    return srvPlatformSaid();
+}
+
 /** Whether what srv runs, runs on Windows (`srvPlatform`). */
 export function srvOnWindows(): boolean {
     return srvPlatform() === "win32";

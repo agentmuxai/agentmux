@@ -10,6 +10,8 @@
 import type { ParsedDeepLink } from "./parse";
 import { DEEPLINK_REGISTRY } from "./registry.generated";
 import type { DeepLinkPlace, DeepLinkRegistry, DeepLinkView } from "./registry-types";
+import { ownLabelKey } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 
 export const DEEPLINKS: DeepLinkRegistry = DEEPLINK_REGISTRY;
 
@@ -53,6 +55,6 @@ export function destinationLabel(link: Pick<ParsedDeepLink, "view" | "place" | "
     const view = deepLinkView(link.view);
     if (!view) return link.view;
     const placeKey = placeLabelKey(link);
-    const words = [translate(view.labelKey), ...(placeKey ? [translate(placeKey)] : [])];
+    const words = [translate(view.labelKey), ...(placeKey ? [translate(ownLabelKey(getPlatform(), placeKey))] : [])];
     return words.join(` ${DEEPLINKS.separator} `);
 }
