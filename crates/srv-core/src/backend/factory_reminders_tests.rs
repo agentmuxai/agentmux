@@ -43,6 +43,7 @@ fn a_leader_is_reminded_only_while_someone_under_it_is_free() {
     let both = claim(&crew(), "l", "build", true, &[]).unwrap();
     assert!(both.starts_with("Reminder: Ren, Sol answer to you and hold no task"), "{both}");
     assert_eq!(claim(&crew(), "l", "build", true, &["w", "s"]), None);
+    assert_eq!(claim(&crew(), "l", "build", true, &["Ren", "sol"]), None, "a claim recorded by name");
 }
 
 #[test]
@@ -66,7 +67,23 @@ fn a_worker_filing_for_someone_else_is_told_who_its_lead_is() {
 
 fn message(defs: &[AgentDefinition], from: &str, to: &str, answers: bool, heard: &[(&str, &str)]) -> Option<String> {
     let heard: Vec<(String, String)> = heard.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    message_line(defs, &Sent { from, to, answers, heard: &heard })
+    message_line(defs, &Sent { from, to, answers, heard: &|| heard.clone() })
+}
+
+#[test]
+fn who_wrote_lately_is_looked_up_only_when_a_reminder_would_be_given() {
+    let asked = std::cell::Cell::new(0);
+    let heard = || {
+        asked.set(asked.get() + 1);
+        Vec::new()
+    };
+    let send = |from, to, answers| message_line(&crew(), &Sent { from, to, answers, heard: &heard });
+    for (from, to, answers) in [("l", "Fay", false), ("w", "Ada", false), ("w", "Sol", false), ("w", "Fay", true)] {
+        assert_eq!(send(from, to, answers), None);
+    }
+    assert_eq!(asked.get(), 0);
+    assert!(send("w", "Fay", false).is_some());
+    assert_eq!(asked.get(), 1);
 }
 
 #[test]

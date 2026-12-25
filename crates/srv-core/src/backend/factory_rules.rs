@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, primary_lead, steward_holder};
+use crate::backend::agent_seat::{all_leads, apply_effective_seats, is_remote_lead, is_steward, primary_lead, steward_holder};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
@@ -35,31 +35,13 @@ struct Rules {
     roles: BTreeMap<String, String>,
     /// For an agent with no seat that no one answers to.
     no_seat: String,
-    /// Added after the role's part for the agent that looks after this computer ([`is_the_steward`]).
+    /// Added after the role's part for the agent that looks after this computer ([`is_steward`]).
     steward: String,
 }
 
 fn rules() -> Option<&'static Rules> {
     static RULES: OnceLock<Option<Rules>> = OnceLock::new();
     RULES.get_or_init(|| serde_json::from_str(SHIPPED).ok()).as_ref()
-}
-
-/// Whether the agent is told it is this computer's steward: it holds the duty (`holder`, from [`steward_holder`]), or,
-/// while nobody does, its seat says so in so many words ([`named_steward`]).
-fn is_the_steward(holder: Option<&str>, id: &str, seat: &AgentSeat) -> bool {
-    match holder {
-        Some(holder) => holder == id,
-        None => named_steward(seat),
-    }
-}
-
-/// Whether a seat says in so many words that its agent is the steward: the word itself in its qualifier or area. A
-/// longer word ("stewards", for who leads them) is not it, since a wrong match here tells an agent what it is.
-fn named_steward(seat: &AgentSeat) -> bool {
-    [seat.qualifier.as_deref(), seat.area.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(|text| text.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("steward")))
 }
 
 /// The factory rules for agent `agent_id`, ready for its startup file; `""` while no agent has been given a seat, or
@@ -121,7 +103,7 @@ fn block_from(defs: &[AgentDefinition], holder: Option<&str>, agent_id: &str, wi
     match seat {
         Some(seat) => {
             parts.extend(rules.roles.get(&seat.role).map(String::as_str));
-            if is_the_steward(holder, &def.id, seat) {
+            if is_steward(holder, &def.id, seat) {
                 parts.push(rules.steward.as_str());
             }
         }

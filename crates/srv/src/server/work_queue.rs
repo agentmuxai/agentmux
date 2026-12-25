@@ -429,8 +429,9 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
 fn claim_reminder(state: &AppState, item: &WorkItem, starts_after_something: bool) -> Option<String> {
     use crate::backend::storage::work_queue::work_state;
     let agent = if item.claimed_by_uid.is_empty() { &item.claimed_by } else { &item.claimed_by_uid };
-    let held = state.work_store.work_queue_list(work_state::CLAIMED, 500).unwrap_or_default();
-    let busy = held.into_iter().filter(|i| i.id != item.id).map(|i| i.claimed_by_uid).collect();
+    // A task waiting on an answer is still its holder's.
+    let held = [work_state::CLAIMED, work_state::BLOCKED].into_iter().flat_map(|s| state.work_store.work_queue_list(s, 500).unwrap_or_default());
+    let busy = held.filter(|i| i.id != item.id).map(|i| if i.claimed_by_uid.is_empty() { i.claimed_by } else { i.claimed_by_uid }).collect();
     let claim = crate::backend::factory_reminders::Claim { agent, kind: &item.kind, starts_after_something, busy: &busy };
     crate::backend::factory_reminders::on_claim(&state.mstore, &claim)
 }

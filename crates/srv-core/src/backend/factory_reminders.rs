@@ -27,7 +27,7 @@ pub struct Claim<'a> {
     pub kind: &'a str,
     /// Whether the task starts after another: its spec, or what else had to be done first.
     pub starts_after_something: bool,
-    /// The UIDs of the agents that hold a task.
+    /// The agents that hold another task, each by the UID or the name its claim was recorded with.
     pub busy: &'a HashSet<String>,
 }
 
@@ -47,8 +47,8 @@ pub struct Sent<'a> {
     pub to: &'a str,
     /// Whether it says which message it answers.
     pub answers: bool,
-    /// Who has written to whom lately, as `(from, to)`.
-    pub heard: &'a [(String, String)],
+    /// Who has written to whom lately, as `(from, to)`; asked only when a reminder would otherwise be given.
+    pub heard: &'a dyn Fn() -> Vec<(String, String)>,
 }
 
 pub fn on_message(mstore: &Store, sent: &Sent<'_>) -> Option<String> {
@@ -112,7 +112,8 @@ fn claim_line(defs: &[AgentDefinition], claim: &Claim<'_>) -> Option<String> {
             }
         }
         "leader" => {
-            let free: Vec<_> = reports(defs, me).into_iter().filter(|d| !claim.busy.contains(&d.id)).collect();
+            let busy: HashSet<&str> = claim.busy.iter().filter_map(|who| find(defs, who)).map(|d| d.id.as_str()).collect();
+            let free: Vec<_> = reports(defs, me).into_iter().filter(|d| !busy.contains(d.id.as_str())).collect();
             if !free.is_empty() {
                 let (answer, hold) = if free.len() == 1 { ("answers", "holds") } else { ("answer", "hold") };
                 lines.push(format!("{} {answer} to you and {hold} no task: hand this on, unless that costs more than doing it.", names(&free)));
@@ -147,7 +148,7 @@ fn filing_line(defs: &[AgentDefinition], filer: &str, target: &str) -> Option<St
 }
 
 /// Nothing for an answer: whoever wrote first is answered where they are, and an agent told off for it stops answering.
-fn message_line(defs: &[AgentDefinition], sent: &Sent<'_>) -> Option<String> {
+pub(crate) fn message_line(defs: &[AgentDefinition], sent: &Sent<'_>) -> Option<String> {
     let me = find(defs, sent.from)?;
     if sent.answers || !matches!(role(me), "worker" | "specialist") {
         return None;
@@ -155,13 +156,16 @@ fn message_line(defs: &[AgentDefinition], sent: &Sent<'_>) -> Option<String> {
     let seat = me.seat.as_ref()?;
     let lead = find(defs, primary_lead(seat)?)?;
     let to = find(defs, sent.to)?;
-    let is = |who: &str, def: &AgentDefinition| find(defs, who).is_some_and(|d| d.id == def.id);
-    if sent.heard.iter().any(|(from, at)| is(from, to) && is(at, me)) {
-        return None;
-    }
     // Past the lead: to someone who leads, and isn't one of this agent's leads.
     let past = matches!(role(to), "foreman" | "leader") && to.id != me.id && !all_leads(seat).any(|l| l == to.id);
-    past.then(|| format!("Reminder: your lead is {}. Work and questions go through them.", quote_in_system_note(&lead.name)))
+    if !past {
+        return None;
+    }
+    let is = |who: &str, def: &AgentDefinition| find(defs, who).is_some_and(|d| d.id == def.id);
+    if (sent.heard)().iter().any(|(from, at)| is(from, to) && is(at, me)) {
+        return None;
+    }
+    Some(format!("Reminder: your lead is {}. Work and questions go through them.", quote_in_system_note(&lead.name)))
 }
 
 #[cfg(test)]
