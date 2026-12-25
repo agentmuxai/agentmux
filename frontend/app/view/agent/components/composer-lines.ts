@@ -226,17 +226,22 @@ const PAIRS: readonly (readonly string[])[] = [["runtime", SHELL], ["stats", "ct
  *  - half a line for each item wider than the strip, by how much of the strip it overruns (the line count does not
  *    change when such an item goes short);
  *  - a quarter line for each pair (the model button and Shell, the readout and the context reading) that fits one
- *    line but would take a line more to keep there, so the others shorten to keep them together.
+ *    line but can't be kept there, both pairs counted together, without a line more, so the others shorten.
  */
 export function lineCost(items: LineItem[], available: number, gap: number): number {
     const fewestOf = (widths: number[]) => fewestLines(widths.sort((a, b) => b - a), available, gap);
     const fewest = fewestOf(items.map((i) => i.width));
     const overrun = items.reduce((sum, i) => sum + (available > 0 ? Math.min(1, Math.max(0, i.width - available) / available) : 0), 0);
-    const parted = PAIRS.filter((pair) => {
-        const both = items.filter((i) => pair.includes(i.key));
-        const together = both.reduce((sum, i) => sum + i.width, gap);
-        if (both.length < 2 || together > available + SLACK_PX) return false;
-        return fewestOf([together, ...items.filter((i) => !pair.includes(i.key)).map((i) => i.width)]) > fewest;
-    });
-    return fewest + overrun / 2 + parted.length / 4;
+    const joined = (pair: readonly string[]) =>
+        items.filter((i) => pair.includes(i.key)).reduce((sum, i) => sum + i.width, gap);
+    const fitting = PAIRS.filter(
+        (pair) => pair.every((k) => items.some((i) => i.key === k)) && joined(pair) <= available + SLACK_PX
+    );
+    // Whether these pairs can all be on a line each without a line more.
+    const keeps = (pairs: typeof fitting) => {
+        const rest = items.filter((i) => !pairs.some((p) => p.includes(i.key)));
+        return fewestOf([...pairs.map(joined), ...rest.map((i) => i.width)]) === fewest;
+    };
+    const kept = keeps(fitting) ? fitting.length : fitting.some((pair) => keeps([pair])) ? 1 : 0;
+    return fewest + overrun / 2 + (fitting.length - kept) / 4;
 }

@@ -89,6 +89,11 @@ describe("lineCost", () => {
         expect(cost({ runtime: 94, hostShell: 40, auth: 100, ctx: 100 }, 200)).toBe(2.25);
         expect(cost({ runtime: 94, hostShell: 40, auth: 100, ctx: 94 }, 200)).toBe(2);
     });
+
+    it("counts the two pairs together: each fitting in the lines there are is not enough", () => {
+        // Either pair alone leaves two lines; both at once take three.
+        expect(cost({ runtime: 90, hostShell: 40, auth: 100, stats: 50, ctx: 90 }, 200)).toBe(2.25);
+    });
 });
 
 /** A strip at one width, fed one set of widths after another. */

@@ -172,14 +172,16 @@ export function chooseForms(
 ): { keys: Set<string>; budget: number | undefined } {
     if (!((full[SEAT_KEY] ?? 0) > 0)) return chooseRest(order, full, compact, rowCount, ranked);
     // The seat is fitted into what the others leave: they take the forms they would have without it. Only where it
-    // would then cost a line do they make room for it, and only where that saves the line.
+    // would then cost a line are they chosen again beside its short form: that saves the line, or keeps them from
+    // shortening for a line count the seat takes away anyway.
     const without = { ...full, [SEAT_KEY]: 0 };
     const spare = chooseRest(order, without, compact, rowCount, ranked);
     const fitted = withSeat(spare, full, compact, rowCount, ranked);
     const alone = Math.ceil(rowCount(applied(spare, without, compact, ranked)) - 1e-9);
     if (Math.ceil(fitted.rows - 1e-9) <= alone) return fitted.forms;
-    const made = withSeat(chooseRest(order, full, compact, rowCount, ranked), full, compact, rowCount, ranked);
-    return Math.ceil(made.rows - 1e-9) < Math.ceil(fitted.rows - 1e-9) ? made.forms : fitted.forms;
+    const beside = { ...full, [SEAT_KEY]: compact[SEAT_KEY] ?? full[SEAT_KEY] };
+    const made = withSeat(chooseRest(order, beside, compact, rowCount, ranked), full, compact, rowCount, ranked);
+    return Math.ceil(made.rows - 1e-9) <= Math.ceil(fitted.rows - 1e-9) ? made.forms : fitted.forms;
 }
 
 type Forms = { keys: Set<string>; budget: number | undefined };

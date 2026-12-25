@@ -15,7 +15,7 @@ import {
     middleTruncate,
     shortContextText,
 } from "./composer-forms";
-import { lineCost } from "./composer-lines";
+import { bestLines, lineCost } from "./composer-lines";
 
 // The strip at about 420 px: the runtime trigger, the account, the context reading with Compact, and Shell.
 const FULL = { runtime: 168, auth: 152, ctx: 256, hostShell: 72 };
@@ -423,5 +423,57 @@ describe("chooseForms: the words worth a second line", () => {
         // 524 in lines of 250 is three lines; "A" and "N" make 448, two.
         const chosen = at(250);
         expect(chosen.keys.has("label") || chosen.budget === undefined).toBe(true);
+    });
+});
+
+// The strip's own items, as measured in a browser (rounded as the strip rounds them), at every width.
+describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
+    const measured = { runtime: 141, auth: 129, ctx: 128, stats: 72, hostShell: 87, label: 42 };
+    const short = { auth: 19, ctx: 80, stats: 56, hostShell: 75, label: 15 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 18: 117, 15: 95, 12: 79, 9: 60, 7: 50 } };
+    const gap = 8;
+    const items = (widths: Record<string, number>) => {
+        const folded = foldLabelWidth(widths, widths.label ?? 0, 6);
+        return ["seat", "runtime", "auth", "ctx", "stats", "hostShell"].map((key) => ({ key, width: folded[key] ?? 0 }));
+    };
+    const strip = (seat: number, seatShort: number, available: number) => {
+        const full: Record<string, number> = { ...measured, seat };
+        const compact: Record<string, number> = { ...short, seat: seatShort };
+        const forms = chooseForms(COMPACT_ORDER, full, compact, (w) => lineCost(items(w), available, gap), ranked);
+        const widths = { ...full };
+        for (const k of forms.keys) widths[k] = compact[k];
+        if (forms.budget !== undefined && forms.keys.has("auth")) widths.auth = ranked.middle[forms.budget as 9];
+        const account = forms.keys.has("auth") ? (forms.budget ?? 1) : Infinity;
+        return { keys: forms.keys, account, lines: bestLines(items(widths), available, gap) };
+    };
+    /** The seat's tag, long ("Leader · product") and short, or one that has a single form. */
+    const seats = [
+        ["a long role tag", 88, 46],
+        ["a short role tag", 46, 46],
+    ] as const;
+
+    it.each(seats)("never shows a shorter name in a wider strip of as many lines, with %s", (_, seat, seatShort) => {
+        let before = strip(seat, seatShort, 184);
+        for (let available = 185; available <= 884; available++) {
+            const now = strip(seat, seatShort, available);
+            if (now.lines.length === before.lines.length)
+                expect(now.account, `${available} px`).toBeGreaterThanOrEqual(before.account);
+            before = now;
+        }
+    });
+
+    it("keeps the readout on the context reading's line wherever the two fit one", () => {
+        for (let available = 184; available <= 884; available++) {
+            const { lines } = strip(88, 46, available);
+            const line = lines.find((l) => [...l.left, ...l.right].includes("ctx"))!;
+            expect([...line.left, ...line.right], `${available} px`).toContain("stats");
+        }
+    });
+
+    it("cuts a long role tag before it cuts the account's name to a letter", () => {
+        for (let available = 184; available <= 884; available++) {
+            const { keys, account } = strip(88, 46, available);
+            if (account === 1) expect(keys.has("seat"), `${available} px`).toBe(true);
+        }
     });
 });
