@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use super::*;
-use crate::agents::failure::{classify, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
+use crate::agents::failure::{classify, leads_with_route_refusal, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
 
 /// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
 /// is used up, or that the agent is not signed in. Any other error is `None`.
@@ -32,10 +32,11 @@ const REPLY_KEPT: usize = 600;
 
 /// The failure a whole turn's reply amounts to when it is the gateway turning the agent's request away (a token that is not the
 /// agent's: Hermes sent a placeholder). A harness may show it as an ordinary reply, the turn ending as an answered one, and
-/// the pane would read as idle and well. Only a short reply is taken for it: a long one is the agent talking.
+/// the pane would read as idle and well. Only a short reply that opens with the refusal is taken for it: a long one, or one that
+/// quotes the words further in, is the agent talking.
 fn reply_failure(reply: &str) -> Option<AgentFailure> {
     let reply = reply.trim();
-    if reply.is_empty() || reply.len() > REPLY_KEPT {
+    if reply.len() > REPLY_KEPT || !leads_with_route_refusal(reply) {
         return None;
     }
     let failure = classify(None, None, reply, None);

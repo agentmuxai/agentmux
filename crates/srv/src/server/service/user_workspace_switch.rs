@@ -242,7 +242,7 @@ async fn switch_now(state: &AppState, target_id: &str, window_id: &str) -> Resul
     let st = state.clone();
     tokio::spawn(async move {
         for ws in leaving {
-            super::session_closed::keep_workspace(&st, ws, json!({}), true, left.as_deref()).await;
+            super::session_closed::keep_workspace(&st, ws, json!({}), true, left.as_deref(), None).await;
         }
         drop(guard);
     });

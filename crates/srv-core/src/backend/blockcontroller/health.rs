@@ -397,6 +397,14 @@ pub fn ledger_transition(before: Option<&TurnLedger>, after: Option<&TurnLedger>
     None
 }
 
+/// [`ledger_transition`]'s words, for an exit AgentMux itself brought about.
+fn turn_log_words(what: &'static str, by_agentmux: bool) -> &'static str {
+    match what {
+        "ended: the process exited" if by_agentmux => "ended: AgentMux stopped the process",
+        _ => what,
+    }
+}
+
 /// A settling ledger as it reads once its window lapsed with no next pass:
 /// ended at its last pass. `None` for a ledger that isn't settling. Same `seq`:
 /// it is the same state, only now known to be over.
@@ -467,6 +475,8 @@ struct TurnActivityTrackerInner {
     next_turn: Option<TurnProvenance>,
     /// The user-facing turn this block is in, or last was in.
     ledger: Option<TurnLedger>,
+    /// AgentMux itself is stopping the process: the lines its exit logs say so.
+    stopped_by_agentmux: bool,
     /// Input was written while the current pass ran: the CLI may answer it
     /// in a pass of its own straight after this one (J2).
     input_during_pass: bool,
@@ -688,6 +698,7 @@ impl TurnActivityTracker {
                 provenance: None,
                 next_turn: None,
                 ledger: None,
+                stopped_by_agentmux: false,
                 input_during_pass: false,
                 cli_wake_pending: false,
                 continuation_expected: false,
@@ -727,8 +738,10 @@ impl TurnActivityTracker {
             return;
         }
         let _order = self.publish_order.lock().unwrap();
+        let by_agentmux = inner.stopped_by_agentmux;
         drop(inner);
         if let (Some(what), Some(l)) = (ledger_transition(before.as_ref(), after.as_ref()), after.as_ref()) {
+            let what = turn_log_words(what, by_agentmux);
             tracing::info!(
                 block_id = %self.block_id,
                 turn_id = l.turn_id,
@@ -1017,6 +1030,11 @@ impl TurnActivityTracker {
         inner.pending_join = None;
         inner.next_turn_trigger = None;
         inner.pending_task_trigger = None;
+        let by_agentmux = inner.stopped_by_agentmux;
+        if let Some(l) = inner.ledger.as_mut() {
+            // A turn whose settle window had run out was over: the exit, perhaps an hour later, is not how it ended.
+            l.close_if_lapsed(now);
+        }
         if let Some(l) = inner.ledger.as_mut().filter(|l| l.ended_at_ms.is_none()) {
             if l.active {
                 l.last_pass_ended_at_ms = Some(now);
@@ -1028,7 +1046,17 @@ impl TurnActivityTracker {
         }
         let after = inner.stamp(&before);
         self.publish_in_order(inner, before, after);
-        tracing::info!(block_id = %self.block_id, exit_code, "[health] turn_active flip (process exited)");
+        if by_agentmux {
+            self.inner.lock().unwrap().stopped_by_agentmux = false;
+            tracing::info!(block_id = %self.block_id, exit_code, "[health] turn_active flip (AgentMux stopped the process)");
+        } else {
+            tracing::info!(block_id = %self.block_id, exit_code, "[health] turn_active flip (process exited)");
+        }
+    }
+
+    /// AgentMux is about to stop this process itself (`true`), or could not (`false`).
+    pub fn note_agentmux_stop(&self, stopping: bool) {
+        self.inner.lock().unwrap().stopped_by_agentmux = stopping;
     }
 
     /// Whether there's an active turn in progress.

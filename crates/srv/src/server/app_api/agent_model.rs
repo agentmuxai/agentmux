@@ -109,7 +109,7 @@ pub struct AgentModelSwitchReq {
     #[serde(default)]
     pub model: String,
     /// Restart the agent's panes (at the end of a turn in progress). The caller that goes on to change the
-    /// harness's own model itself leaves it out, so there is one restart and not two.
+    /// harness's own model itself leaves it out, so there is one restart and not two; a fresh switch wins over it.
     #[serde(default = "yes")]
     pub restart: bool,
     /// Start a new session on the new model instead of resuming the conversation: each pane ends its session when its
@@ -336,21 +336,34 @@ fn refuse_unreadable(harness: &str, route: &str, model: &str, images: u32) -> Re
     }
 }
 
-/// What a fresh session on a model change needs, checked before anything is changed: a handoff within the limit, and every
-/// pane of the agent able to start a fresh session (the test `Agents fresh` applies to its own pane).
-pub(crate) fn check_fresh(state: &AppState, def_id: &str, handoff: &str) -> Result<(), String> {
+/// What a fresh session on a model change needs, checked before the route changes: a handoff within the limit, and every
+/// pane of the agent able to start a fresh session (the test `Agents fresh` applies to its own pane). `model_saved` says
+/// the harness's own model was already saved to the pane's runtime by the picker, so a refusal says so.
+pub(crate) fn check_fresh(state: &AppState, def_id: &str, handoff: &str, model_saved: bool) -> Result<(), String> {
     if handoff.chars().count() > super::agent_context::HANDOFF_MAX_CHARS {
         return Err(format!("the handoff is over {} characters: shorten it, with the next step in it", super::agent_context::HANDOFF_MAX_CHARS));
     }
     for block in crate::server::account_episodes::panes_of(state, def_id) {
-        super::agent_context::fresh_refusal(state, &block.oid).map_err(fresh_refused)?;
+        super::agent_context::fresh_refusal(state, &block.oid).map_err(|why| fresh_refused(why, model_saved))?;
     }
     Ok(())
 }
 
-/// What a refused fresh session says: why, and what to do instead.
-fn fresh_refused(why: &str) -> String {
-    format!("a fresh session is not possible for this agent ({why}), so this model change was not made: change it without fresh to resume the conversation, or compact it first")
+/// What a refused fresh session says: why, and what to do instead. A harness's own model is already saved to the pane's
+/// runtime before `agent.model.switch` asks for the fresh session, so say that instead of saying the model was not changed.
+fn fresh_refused(why: &str, model_saved: bool) -> String {
+    if model_saved {
+        format!("the model is saved, but a fresh session is not possible for this agent ({why}): change it without fresh to resume the conversation, or compact it first")
+    } else {
+        format!("a fresh session is not possible for this agent ({why}), so this model change was not made: change it without fresh to resume the conversation, or compact it first")
+    }
+}
+
+/// Whether a fresh switch's model was already saved to the pane's runtime by the picker: only the harness's own model
+/// (an empty route with a model named) is saved before `agent.model.switch` asks for the fresh session. Going Back to
+/// the harness's own sign-in sends an empty route and model, so nothing was saved first.
+fn fresh_model_saved(route: &str, model: &str) -> bool {
+    route.is_empty() && !model.trim().is_empty()
 }
 
 /// Starts the fresh sessions of a model change. A running pane ends its session when its turn ends and starts the new one
@@ -382,7 +395,11 @@ pub(crate) fn start_fresh_panes(state: &AppState, def_id: &str, message: &str) -
 /// Where the agent is moved to, as its first message says it: the model's name and its route, or the harness's own sign-in.
 pub(crate) fn place_label(harness: &str, route: &str, model: &str) -> String {
     if route.is_empty() {
-        return "the harness's own sign-in".to_string();
+        let model = model.trim();
+        if model.is_empty() {
+            return "the harness's own sign-in".to_string();
+        }
+        return format!("{model} on the harness's own sign-in");
     }
     match catalog::validate(harness, route, model) {
         Ok((r, m)) => format!("{} on {}", m.label, r.label),
@@ -406,18 +423,22 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
         }
     }
     let handoff = req.handoff.as_deref().map(str::trim).unwrap_or_default();
-    // Before anything changes: a fresh session that can't be started must not leave the model moved behind it.
+    // Before anything changes: a fresh session that can't be started must not leave the model moved behind it. A
+    // harness's own model (an empty route with a model named) is the pane runtime setting, saved by the picker before
+    // it asks for the fresh session; Back to the harness's own sign-in sends no model and saved nothing first.
     if req.fresh {
-        check_fresh(state, &def.id, handoff)?;
+        let model_saved = fresh_model_saved(route, &req.model);
+        check_fresh(state, &def.id, handoff, model_saved)?;
     }
     let moved = switch::move_to(&state.mstore, &def.id, &harness, target, |r| route_key::present(&state.identity_store, r.key_label))?;
-    if !moved.changed() || (!req.restart && !req.fresh) {
+    // A fresh session is started when asked for, also on the model the agent already has.
+    if !req.fresh && (!moved.changed() || !req.restart) {
         return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed: Vec::new(), fresh: 0 });
     }
     if req.fresh {
-        let message = super::agent_context::switch_message(&place_label(&harness, route, req.model.trim()), handoff);
+        let message = super::agent_context::switch_message(&harness, &place_label(&harness, route, req.model.trim()), handoff);
         let (fresh, failed) = start_fresh_panes(state, &def.id, &message);
-        return Ok(AgentModelSwitchResult { changed: true, restarted: 0, failed, fresh });
+        return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed, fresh });
     }
     let (restarted, failed) = restart_panes(state, &def.id);
     Ok(AgentModelSwitchResult { changed: true, restarted, failed, fresh: 0 })
@@ -588,11 +609,11 @@ mod tests {
 
     #[test]
     fn the_fresh_sessions_first_message_names_the_move_and_carries_the_handoff() {
-        let said = super::super::agent_context::switch_message("DeepSeek V4.1 Flash on OpenRouter", "Task 31427 is yours; the next step is the card.");
+        let said = super::super::agent_context::switch_message("claude", "DeepSeek V4.1 Flash on OpenRouter", "Task 31427 is yours; the next step is the card.");
         assert!(said.starts_with("[AgentMux] You were moved to DeepSeek V4.1 Flash on OpenRouter and this is a fresh session"), "{said}");
         assert!(said.contains("Agents search_history"), "it says where the earlier conversation is: {said}");
         assert!(said.ends_with("Task 31427 is yours; the next step is the card."), "{said}");
-        let none = super::super::agent_context::switch_message("x", "  ");
+        let none = super::super::agent_context::switch_message("claude", "x", "  ");
         assert!(none.contains("Tasks list"), "with no handoff it says where to look: {none}");
     }
 
@@ -602,5 +623,30 @@ mod tests {
         let flash = place_label("claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017");
         assert!(flash.contains("Flash") && flash.contains(" on "), "{flash}");
         assert_eq!(place_label("claude", "nowhere", "m"), "nowhere m", "a place that does not validate is named as given");
+    }
+
+    #[test]
+    fn a_place_on_the_harness_own_sign_in_names_the_model_when_given() {
+        assert_eq!(place_label("claude", "", "haiku"), "haiku on the harness's own sign-in");
+        assert_eq!(place_label("claude", "", "  haiku  "), "haiku on the harness's own sign-in");
+        assert_eq!(place_label("claude", "", ""), "the harness's own sign-in");
+    }
+
+    #[test]
+    fn a_refused_fresh_session_says_whether_the_model_was_saved() {
+        let saved = fresh_refused("the pane can't start a new session", true);
+        assert!(saved.starts_with("the model is saved, but a fresh session is not possible"), "{saved}");
+        assert!(!saved.contains("not made"), "{saved}");
+        let not_saved = fresh_refused("the pane can't start a new session", false);
+        assert!(not_saved.contains("this model change was not made"), "{not_saved}");
+    }
+
+    #[test]
+    fn a_fresh_harness_model_is_saved_only_with_an_empty_route_and_a_model_named() {
+        assert!(fresh_model_saved("", "haiku"));
+        assert!(fresh_model_saved("", "  haiku  "));
+        assert!(!fresh_model_saved("", ""), "Back to the harness's own sign-in saved no model first");
+        assert!(!fresh_model_saved("", "   "));
+        assert!(!fresh_model_saved("openrouter", "haiku"));
     }
 }

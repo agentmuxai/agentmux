@@ -47,17 +47,16 @@ pub(super) async fn restore_request(state: &AppState, args: &[serde_json::Value]
     // re-check `Client.windowids` server-side too, so a stray/duplicate/
     // misused call with `restoreIfAvailable: true` mid-session (when other
     // windows are legitimately still open) can't resurrect the last snapshot
-    // into a spurious extra workspace.
-    let windowids_empty = || {
-        store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()).map(|c| c.windowids.is_empty()).unwrap_or(true)
-    };
+    // into a spurious extra workspace. A floating pane's window doesn't count:
+    // it stays open after the window it was torn from has closed.
+    let no_main_window = || !super::super::session_windows::lists_a_main_window(store);
     let wants_restore: bool = service::get_arg(args, 3).unwrap_or(false);
-    let mut client_windowids_empty = windowids_empty();
+    let mut no_window_left = no_main_window();
     // Held until this window is registered, so the next opener sees it.
     let mut _election = None;
     if wants_restore {
         let elected = RESTORE_ELECTION.lock().await;
-        client_windowids_empty = windowids_empty();
+        no_window_left = no_main_window();
         let restored_at = store
             .get_all::<Client>()
             .ok()
@@ -73,14 +72,14 @@ pub(super) async fn restore_request(state: &AppState, args: &[serde_json::Value]
         // before that close does (the host sends it on its own thread): wait
         // briefly for it, rather than open the default panes and lose the
         // window it closed (#5363).
-        if !client_windowids_empty && !just_restored {
+        if !no_window_left && !just_restored {
             let deadline = std::time::Instant::now() + RESTORE_WAITS_FOR_CLOSE;
-            while !client_windowids_empty && std::time::Instant::now() < deadline {
+            while !no_window_left && std::time::Instant::now() < deadline {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                client_windowids_empty = windowids_empty();
+                no_window_left = no_main_window();
             }
         }
-        if client_windowids_empty {
+        if no_window_left {
             super::super::session_windows::set_client_meta(
                 store,
                 RESTORED_AT_META_KEY,
@@ -89,7 +88,7 @@ pub(super) async fn restore_request(state: &AppState, args: &[serde_json::Value]
         }
         _election = Some(elected);
     }
-    let restore_if_available: bool = wants_restore && client_windowids_empty;
+    let restore_if_available: bool = wants_restore && no_window_left;
     RestoreRequest { restore_if_available, _election }
 }
 

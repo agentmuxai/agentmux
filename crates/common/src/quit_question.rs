@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The question asked before a quit that would stop agents in the middle of a turn.
+//! The question asked before a quit that would stop agents in the middle of a turn, or lose unsaved edits.
 //!
 //! Quitting stops every agent. A window's own close warns first (`frontend/app/window/window-close.ts`);
 //! a quit that comes from outside a window does not pass a page. So whoever starts such a quit asks
@@ -39,6 +39,8 @@ pub struct Question {
     pub working: Vec<String>,
     /// How many agents the quit stops.
     pub agents: u64,
+    /// Editor files with unsaved edits, which the quit loses.
+    pub unsaved: u64,
 }
 
 /// srv's answer as a question to put, or `None` when it says not to ask or says nothing usable.
@@ -49,11 +51,12 @@ fn parse(json: &str) -> Option<Question> {
     }
     let working: Vec<String> =
         answer.get("working")?.as_array()?.iter().filter_map(|n| n.as_str()).map(str::to_string).collect();
-    if working.is_empty() {
+    let unsaved = answer.get("unsaved").and_then(|n| n.as_u64()).unwrap_or(0);
+    if working.is_empty() && unsaved == 0 {
         return None;
     }
     let agents = answer.get("agents").and_then(|n| n.as_u64()).unwrap_or(0).max(working.len() as u64);
-    Some(Question { working, agents })
+    Some(Question { working, agents, unsaved })
 }
 
 /// The JSON object in an HTTP response with status 200, whatever the body's framing.
@@ -93,11 +96,21 @@ fn names_line(names: &[String]) -> String {
 
 /// The dialog's text.
 pub fn text(q: &Question) -> String {
+    let unsaved = match q.unsaved {
+        0 => None,
+        1 => Some("1 file has unsaved changes".to_string()),
+        n => Some(format!("{n} files have unsaved changes")),
+    };
+    if q.working.is_empty() {
+        let unsaved = unsaved.unwrap_or_default();
+        return format!("{unsaved}. Quit AgentMux?\n\nQuitting loses what isn't saved.");
+    }
     let verb = if q.working.len() == 1 { "is" } else { "are" };
     let agents = if q.agents == 1 { "1 agent".to_string() } else { format!("{} agents", q.agents) };
+    let lost = unsaved.map(|u| format!(" {u}, which quitting loses.")).unwrap_or_default();
     format!(
         "{} {verb} working. Quit AgentMux?\n\n\
-         This stops {agents}. Your windows open again at the next launch.",
+         This stops {agents}. Your windows open again at the next launch.{lost}",
         names_line(&q.working)
     )
 }
@@ -215,11 +228,16 @@ mod tests {
     fn srvs_answer_is_a_question_only_when_it_says_to_ask_and_names_someone() {
         assert_eq!(
             parse(r#"{"ask":true,"working":["Korp","Loap"],"agents":5}"#),
-            Some(Question { working: names(&["Korp", "Loap"]), agents: 5 })
+            Some(Question { working: names(&["Korp", "Loap"]), agents: 5, unsaved: 0 })
         );
         assert_eq!(parse(r#"{"ask":false,"working":["Korp"],"agents":1}"#), None, "the warning is off");
         assert_eq!(parse(r#"{"ask":false,"working":[],"agents":3}"#), None, "nobody is mid-turn");
         assert_eq!(parse(r#"{"ask":true,"working":[],"agents":3}"#), None);
+        assert_eq!(
+            parse(r#"{"ask":true,"working":[],"agents":3,"unsaved":2}"#),
+            Some(Question { working: vec![], agents: 3, unsaved: 2 }),
+            "unsaved files are asked about with nobody working"
+        );
         assert_eq!(parse(r#"{"error":"not found"}"#), None, "a srv without the question");
         assert_eq!(parse("not json"), None);
         // A count that is missing or too small never says fewer agents than are named.
@@ -240,9 +258,13 @@ mod tests {
 
     #[test]
     fn the_text_names_who_is_working_and_how_many_agents_stop() {
-        let one = text(&Question { working: names(&["Korp"]), agents: 1 });
+        let files = text(&Question { working: vec![], agents: 3, unsaved: 1 });
+        assert_eq!(files, "1 file has unsaved changes. Quit AgentMux?\n\nQuitting loses what isn't saved.");
+        let both = text(&Question { working: names(&["Korp"]), agents: 1, unsaved: 2 });
+        assert!(both.ends_with("at the next launch. 2 files have unsaved changes, which quitting loses."), "{both}");
+        let one = text(&Question { working: names(&["Korp"]), agents: 1, unsaved: 0 });
         assert!(one.starts_with("Korp is working. Quit AgentMux?\n\nThis stops 1 agent. "), "{one}");
-        let two = text(&Question { working: names(&["Korp", "Loap"]), agents: 5 });
+        let two = text(&Question { working: names(&["Korp", "Loap"]), agents: 5, unsaved: 0 });
         assert!(two.starts_with("Korp and Loap are working. Quit AgentMux?\n\nThis stops 5 agents. "), "{two}");
         assert_eq!(names_line(&names(&["A", "B", "C"])), "A, B and C");
         assert_eq!(names_line(&names(&["A", "B", "C", "D", "E", "F"])), "A, B, C, D and 2 more");
@@ -250,7 +272,7 @@ mod tests {
 
     #[test]
     fn only_an_explicit_keep_running_stops_the_quit() {
-        let q = Question { working: names(&["Korp"]), agents: 2 };
+        let q = Question { working: names(&["Korp"]), agents: 2, unsaved: 0 };
         assert!(goes_ahead(None, |_| panic!("nothing to ask: no dialog")), "srv gave no question");
         assert!(goes_ahead(Some(&q), |_| Some(true)));
         assert!(!goes_ahead(Some(&q), |_| Some(false)));
@@ -311,7 +333,7 @@ mod tests {
             let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             request
         });
-        assert_eq!(ask_srv(&endpoint, "the-key"), Some(Question { working: names(&["Korp"]), agents: 2 }));
+        assert_eq!(ask_srv(&endpoint, "the-key"), Some(Question { working: names(&["Korp"]), agents: 2, unsaved: 0 }));
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /agentmux/quit-question HTTP/1.1\r\n"), "{request}");
         assert!(request.contains("X-AuthKey: the-key\r\n"), "{request}");

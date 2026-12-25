@@ -1122,7 +1122,7 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "default": 30,
-          "description": "Days an attachment's files are kept after last use. Images that were never sent are removed after 7 days (or this, if shorter). Default 30.",
+          "description": "A file that was never sent is removed after 7 days, or after this many days if that is fewer. A file that was sent is not removed by age. Default 30.",
           "x-section": "Attachments"
         },
         "app:showtray": {
@@ -2230,8 +2230,8 @@
         },
         "oldversions:clean": {
           "type": "boolean",
-          "default": false,
-          "description": "Removes the version folders an upgrade leaves behind, once a day. Off: it only writes what it would remove to the log. A hosted workspace removes by default.",
+          "default": true,
+          "description": "Removes the version folders an upgrade leaves behind, once a day. Set it to false to keep them: what would be removed is then only written to the log.",
           "x-section": "Disk cleanup"
         },
         "oldversions:keep_previous": {
@@ -2424,8 +2424,9 @@
           "x-section": "Agents"
         },
         "agy:vertex:confirmed_project": {
-          "type": "string",
-          "description": "The Google Cloud project ID the person confirmed for local billing guardrails.",
+          "type": ["string", "array"],
+          "items": { "type": "string" },
+          "description": "The Google Cloud project IDs the person confirmed for local billing guardrails: a list, or the one ID an earlier version wrote.",
           "x-section": "Agents",
           "x-nodefault": "unset until the person confirms a connected project"
         },

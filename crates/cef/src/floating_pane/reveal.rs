@@ -45,6 +45,13 @@ pub(crate) fn set_cloak(hwnd: isize, on: bool) -> bool {
     hr == 0
 }
 
+/// What a cold floater needs before it is first shown: cloaked until its page paints and, when an agent opened it, a
+/// watch that gives the foreground back if creating the browser takes it.
+pub(crate) fn before_first_show(label: &str, hwnd: isize) {
+    crate::ui_tasks::floater_focus::keep_foreground(label, hwnd as usize as u32);
+    cloak_until_painted(label, hwnd);
+}
+
 /// Cloak `hwnd` until `label`'s page paints. Call on the UI thread, before
 /// the window is first shown.
 pub(crate) fn cloak_until_painted(label: &str, hwnd: isize) {

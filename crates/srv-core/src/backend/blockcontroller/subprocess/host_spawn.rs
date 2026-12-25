@@ -756,6 +756,7 @@ impl TurnEnd {
         let inband_error_frame = last_inband_error.lock().unwrap().clone();
         let inband_is_api_error = inband_error_frame.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
+            super::session_missing::drop_missing(&self.inner, &self.block_id, &self.mstore, &self.event_bus, &stderr_tail.lock().unwrap());
             let tail = stderr_tail.lock().unwrap().join("\n");
             // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = inband_error_frame.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();

@@ -19,6 +19,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, t
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
+import { GoogleDeleteLosses } from "./delete-google-losses";
 import { AccountUsageField } from "@/app/view/account-usage/account-usage";
 import type { Account, IdentityViewModel } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
@@ -574,6 +575,9 @@ function useDeleteAccountCopy(model: IdentityViewModel, account: Account): { tit
                 <p>{t("accountsTab.delete.forgets")}</p>
                 <Show when={usedBy().length > 0}>
                     <p>{t("accountsTab.delete.usedBy", { count: usedBy().length, agents: usedBy().join(", ") })}</p>
+                </Show>
+                <Show when={account.provider === "google"}>
+                    <GoogleDeleteLosses accountId={account.id} />
                 </Show>
                 <Show when={keepsHistory}>
                     <p>{t("accountsTab.delete.historyKept")}</p>

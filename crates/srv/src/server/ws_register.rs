@@ -45,7 +45,7 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_background_tasks(engine, &state);
     register_background_task_list(engine, &state);
     register_agent_questions(engine, &state);
-    register_feature_handlers(engine, &state);
+    register_feature_handlers(engine, &state, &conn_id);
     register_event_history_and_settings(engine, &state);
     register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
@@ -1010,7 +1010,7 @@ fn agent_cancel(cmd: CommandAgentCancelData) -> Result<(), String> {
 }
 
 /// The features that register their own commands: agent input, shells, files, LSP, CLI, widgets, tools.
-fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
+fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
     // Agent input/stop + subprocess spawn handlers
     super::agent_handlers::register_agent_input_handlers(engine, &state);
 
@@ -1028,7 +1028,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     super::fs_handlers::register_fs_handlers(engine, &state);
 
     // LSP handlers (lspstart, lspsend, lspstop)
-    super::lsp_handlers::register_lsp_handlers(engine, &state);
+    super::lsp_handlers::register_lsp_handlers(engine, &state, conn_id);
 
     // CLI handlers (resolvecli, checkcliauth, runclilogin), then widget packages (widgets.*)
     super::cli_handlers::register_cli_handlers(engine, &state);

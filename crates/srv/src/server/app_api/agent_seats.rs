@@ -220,6 +220,11 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
                 s.qualifier.as_deref().map(|q| format!(" / {q}")).unwrap_or_default(),
                 s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
             ) + &also_leads_note(&s.also_leads, &p.also_leads_before)
+                + match p.steward {
+                    Some(true) => "; made this computer's steward",
+                    Some(false) => "; no longer this computer's steward",
+                    None => "",
+                }
         }
         None if itself => "cleared its own seat".to_string() + &also_leads_note(&[], &p.also_leads_before),
         None => format!("cleared the seat of {} ({})", p.name, p.agent_id) + &also_leads_note(&[], &p.also_leads_before),
