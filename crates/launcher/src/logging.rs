@@ -130,11 +130,18 @@ fn rotate_if_oversized(path: &std::path::Path) {
 /// Kept to avoid a dirs dep cycle from log() — log() is called from
 /// data_dir::resolve_paths via failure paths, and we want it to work
 /// even if `dirs` itself is mid-failure.
+#[cfg(not(test))]
 pub(crate) fn dirs_fallback_home() -> std::path::PathBuf {
     std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
+}
+
+/// Tests that log write into a home of their own.
+#[cfg(test)]
+fn dirs_fallback_home() -> std::path::PathBuf {
+    agentmux_common::home::name_a_temp_one_for_tests()
 }
 
 #[cfg(test)]
@@ -150,6 +157,13 @@ mod tests {
 
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_test_that_logs_writes_into_a_home_of_its_own() {
+        log("a line of a test");
+        assert!(log_path().is_file());
+        assert!(log_path().starts_with(std::env::temp_dir()), "{}", log_path().display());
+    }
 
     #[test]
     fn rotate_if_oversized_is_a_noop_below_the_cap() {

@@ -751,6 +751,10 @@ declare global {
          *  `~/.agentmux/shared/workspaces/`. Resolves to the chosen absolute
          *  path, or null if cancelled. Reads nothing itself. */
         showImportWorkspaceDialog(): Promise<string | null>;
+        /** Asks where to save `data` with the native "save file" dialog, `name` suggested, and writes it there once.
+         *  Resolves to true once the file is written and to false when the person cancels; rejects when it can't be
+         *  written. Never says where. Only on a host with `nativeDialogs`. */
+        saveFile?(name: string, data: Uint8Array): Promise<boolean>;
         captureScreenshot(rect: { x: number; y: number; width: number; height: number }): Promise<string>;
         openAgent: (agentId: string) => Promise<void>;
         setProviderAuth: (provider: string, token: string) => Promise<void>;

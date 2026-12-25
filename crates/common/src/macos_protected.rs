@@ -109,7 +109,7 @@ pub fn protected_place(path: &Path) -> Option<ProtectedPlace> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let home = dirs::home_dir()?;
+    let home = crate::home::dir()?;
     protected_place_in(path, &home)
 }
 

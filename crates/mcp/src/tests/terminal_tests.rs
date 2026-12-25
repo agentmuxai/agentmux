@@ -248,6 +248,15 @@ fn a_prompt_is_recognised_per_shell() {
     assert!(at_prompt("user@host:~/x$ ", ShellFamily::Posix));
     assert!(at_prompt("# ", ShellFamily::Posix));
     assert!(at_prompt("~/x ❯", ShellFamily::Posix));
+    assert!(at_prompt("out\n➜  agentmux", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main)", ShellFamily::Posix));
+    assert!(at_prompt("➜  ~ ", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main) ✗", ShellFamily::Posix));
+    // A command typed at that prompt and still running is not a prompt.
+    assert!(!at_prompt("➜  agentmux sleep 10", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux ./build.sh", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux git:(main) make", ShellFamily::Posix));
+    assert!(!at_prompt("➜ ", ShellFamily::Posix));
     assert!(!at_prompt("Compiling crate", ShellFamily::Posix));
     assert!(!at_prompt("", ShellFamily::Posix));
 }
