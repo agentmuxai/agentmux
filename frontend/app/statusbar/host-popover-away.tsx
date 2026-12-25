@@ -10,9 +10,9 @@
 import { settingsAtom } from "@/store/global";
 import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import type { AwayPairingInfo } from "@/types/rpc/AwayPairingInfo";
-import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed, type AwayPanel } from "./host-popover-away-state";
+import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed, SETTLE_MS, type AwayPanel } from "./host-popover-away-state";
 
 /** Whether the person turned AgentMux Away on. Absent means off. */
 const awayAllowed = (): boolean => settingsAtom()?.[AWAY_SETTING] === true;
@@ -33,6 +33,15 @@ const halves = (code: string): [string, string] => {
  * the popover, not a modal. Until the person confirms, the browser is not let in.
  */
 function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.Element {
+    // "It matches" can be pressed once this code has been here, in this place, for `SETTLE_MS`.
+    const [settled, setSettled] = createSignal(false);
+    createEffect(
+        on([() => props.pairing.check_code, props.away.places], () => {
+            setSettled(false);
+            const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+            onCleanup(() => clearTimeout(timer));
+        }),
+    );
     return (
         <div
             class="status-bar-popover-row"
@@ -58,7 +67,7 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                         </span>
                         {/* They wrap rather than scroll sideways when the popover is too narrow for both (about 245 px). */}
                         <div data-testid="away-check-buttons" style={{ display: "flex", "flex-wrap": "wrap", gap: "4px 12px" }}>
-                            <Button variant="link" data-testid="away-matches" style={HIT} onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
+                            <Button variant="link" data-testid="away-matches" style={HIT} disabled={!settled()} onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
                                 {t("statusBar.hostPanel.awayMatches")}
                             </Button>
                             <Button variant="link" data-testid="away-no-match" style={HIT} onClick={() => props.away.noMatch(props.pairing.pairing_id)}>

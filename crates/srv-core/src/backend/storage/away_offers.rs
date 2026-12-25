@@ -34,9 +34,29 @@ impl Store {
     /// Start an offer the person just asked for: its pairing id and the nonce it is committed to, in one step. Returns the earlier
     /// pairings it ended, or `None` when the id is not a new one (nothing is written then).
     pub fn away_offer_start(&self, pairing_id: &str, nonce: &[u8], now_ms: i64) -> Result<Option<Vec<String>>, StoreError> {
-        self.away_offer_insert(pairing_id, now_ms)?;
-        self.away_commit_put(pairing_id, nonce, now_ms)?;
-        Ok(Some(Vec::new()))
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let earlier: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT pairing_id FROM db_away_offers WHERE pairing_id <> ?1
+                 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)
+                 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_confirmed)",
+            )?;
+            let rows = stmt.query_map(params![pairing_id], |row| row.get(0))?;
+            let ids = rows.collect::<Result<Vec<String>, rusqlite::Error>>()?;
+            ids
+        };
+        for id in &earlier {
+            tx.execute("INSERT OR IGNORE INTO db_away_ended (pairing_id, ended_ms) VALUES (?1, ?2)", params![id, now_ms])?;
+            tx.execute("DELETE FROM db_away_commit WHERE pairing_id = ?1", params![id])?;
+        }
+        tx.execute("INSERT OR IGNORE INTO db_away_offers (pairing_id, created_ms) VALUES (?1, ?2)", params![pairing_id, now_ms])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_away_commit (pairing_id, nonce, created_ms) VALUES (?1, ?2, ?3)",
+            params![pairing_id, nonce, now_ms],
+        )?;
+        tx.commit()?;
+        Ok(Some(earlier))
     }
 
     /// Whether this computer made an offer with this pairing id.
@@ -113,16 +133,19 @@ impl Store {
     /// computer made and the person has not disconnected, and only once: a pairing already confirmed for another key stays as it was.
     /// Returns whether the pairing is confirmed for this key.
     pub fn away_confirm(&self, pairing_id: &str, jkt: &str, confirmed_ms: i64) -> Result<bool, StoreError> {
-        if !self.away_offer_live(pairing_id)? {
-            return Ok(false);
-        }
         let conn = self.conn.lock().unwrap();
+        // One statement, so an offer that a newer one ends at this moment is not confirmed after it.
         conn.execute(
-            "INSERT OR IGNORE INTO db_away_confirmed (pairing_id, jkt, confirmed_ms) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO db_away_confirmed (pairing_id, jkt, confirmed_ms) SELECT pairing_id, ?2, ?3 FROM db_away_offers
+             WHERE pairing_id = ?1 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)",
             params![pairing_id, jkt, confirmed_ms],
         )?;
-        let stored: String = conn.query_row("SELECT jkt FROM db_away_confirmed WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
-        Ok(stored == jkt)
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_away_confirmed WHERE pairing_id = ?1 AND jkt = ?2 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)",
+            params![pairing_id, jkt],
+            |row| row.get(0),
+        )?;
+        Ok(n > 0)
     }
 
     /// The browser key this pairing was confirmed for, if the person confirmed one.

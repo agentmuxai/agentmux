@@ -10,7 +10,8 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AwayPairingInfo } from "@/types/rpc/AwayPairingInfo";
-import { createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 
 /** The setting that turns AgentMux Away on for this computer. Absent means off. */
 export const AWAY_SETTING = "away:allow";
@@ -54,6 +55,14 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
  * comes, or the browser ends it (a confirmed one too). One that can't finish, or was stopped for safety, only waits for the person.
  */
 const isLive = (p: AwayPairingInfo): boolean => !p.revoked && !p.ended_here && !p.pair_again && !p.stopped_for_safety;
+
+/** The list as it came, but with the rows already on screen in the order they have there, and new ones after them. */
+function inPlace(onScreen: AwayPairingInfo[], next: AwayPairingInfo[]): AwayPairingInfo[] {
+    const byId = new Map(next.map((p) => [p.pairing_id, p]));
+    const kept = onScreen.flatMap((p) => byId.get(p.pairing_id) ?? []);
+    const had = new Set(kept.map((p) => p.pairing_id));
+    return [...kept, ...next.filter((p) => !had.has(p.pairing_id))];
+}
 
 /** One read of the list after `WAITING_MS`. Starting it again, or stopping it, drops the one not yet made. */
 function createLaterRead(read: () => void) {
@@ -102,7 +111,11 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
  * screen; `generation` changes when AgentMux Away is turned off or the block goes away.
  */
 function createPairedList(allowed: () => boolean, codeShows: () => boolean, generation: () => number) {
-    const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
+    // Kept by pairing id: a row is the same one from read to read, and only what changed in it is drawn again.
+    const [list, setList] = createStore<{ rows: AwayPairingInfo[] }>({ rows: [] });
+    const pairings = () => list.rows;
+    // Which rows there are, in order: changes only when one comes, goes or moves.
+    const places = createMemo(() => pairings().map((p) => p.pairing_id).join(" "));
     const [listError, setListError] = createSignal<string | null>(null);
     const later = createLaterRead(() => void refresh());
 
@@ -132,7 +145,10 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
             shown = mine;
             setListError(null);
             // A disconnected pairing goes from the list, but one stopped for safety stays until the person has seen why.
-            setPairings(out.pairings.filter((p) => !p.revoked || p.stopped_for_safety));
+            const next = out.pairings.filter((p) => !p.revoked || p.stopped_for_safety).map((p) => ({ ...p }));
+            // While a code is on screen no row changes place.
+            const held = codeShows() || pairings().some((p) => p.check_code && !p.confirmed);
+            setList("rows", reconcile(held ? inPlace(pairings(), next) : next, { key: "pairing_id" }));
         } catch (e) {
             if (stale()) return;
             setListError(refusalText(e));
@@ -140,7 +156,7 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
         readWhileLive();
     };
 
-    return { pairings, listError, setListError, refresh, stopReading: later.stop };
+    return { pairings, places, listError, setListError, refresh, stopReading: later.stop };
 }
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
@@ -162,7 +178,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
-    const { pairings, listError, setListError, refresh, stopReading } = createPairedList(
+    const { pairings, places, listError, setListError, refresh, stopReading } = createPairedList(
         allowed,
         () => code() !== null,
         () => generation,
@@ -201,6 +217,8 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
                 Math.max(0, out.expires_at - now())
             );
             watch = setInterval(() => void refresh(), WATCH_MS);
+            // The new code ended any earlier unfinished pairing: its row says so now, not at the next read.
+            void refresh();
         } catch (e) {
             if (started === generation) setError(refusalText(e));
         } finally {
@@ -219,7 +237,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         setListError(null);
     };
 
-    return { code, left, pairings, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
+    return { code, left, pairings, places, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
 }
 
 /** What `createAwayPanel` returns. */

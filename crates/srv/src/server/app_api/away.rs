@@ -242,11 +242,29 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     let made: OfferAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not make a code".to_string())?;
     // Kept before the code is shown: a browser is admitted only on a pairing id this computer made.
     let now = agentmux_common::time::now_ms();
-    state.mstore.away_offer_start(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?;
+    // It also ends every earlier pairing the person has not confirmed: only the newest can be compared and confirmed.
+    let earlier = state.mstore.away_offer_start(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?.unwrap_or_default();
+    tell_ended(state, earlier);
     // The nonces of codes nobody claimed in time go.
     let _ = state.mstore.away_commit_sweep(now - COMMIT_KEEP_MS);
     tracing::info!("away: the person made a pairing code");
     Ok(AwayOfferResult { code: made.code, expires_at: made.expires_at })
+}
+
+/// Tells the cloud of the pairings a new offer ended. They are ended here already, so nothing waits for it; one it does not take
+/// stays listed as not yet disconnected, with its Disconnect.
+fn tell_ended(state: &AppState, ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        for id in ids {
+            if let Err(e) = send_revoke(&state, &id).await {
+                tracing::debug!("away: a pairing ended by a newer one was not sent on: {e}");
+            }
+        }
+    });
 }
 
 /// The account's pairings as the cloud lists them.
@@ -489,6 +507,9 @@ async fn confirm_listed(state: &AppState, key: &ComputerKey, mine: &str, listed:
             tracing::info!("away: the person confirmed a paired browser's check code");
             Ok(())
         }
+        Ok(false) if !state.mstore.away_offer_live(pairing_id).unwrap_or(false) => {
+            Err("NOT_FOUND: that pairing was ended; compare the code of the newest one".to_string())
+        }
         Ok(false) => Err("FORBIDDEN: that pairing is already confirmed for another browser key".to_string()),
         Err(e) => {
             tracing::warn!(error = %e, "away: could not record a confirmation");
@@ -540,6 +561,12 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
         tracing::warn!(error = %e, "away: could not record a disconnect");
         return Err("UNAVAILABLE: this computer could not record the disconnect; its views were ended, try again".to_string());
     }
+    let status = send_revoke(state, pairing_id).await?;
+    ended_answer(&state.mstore, pairing_id, why, status)
+}
+
+/// Asks the cloud to end a pairing. Answers its HTTP status.
+async fn send_revoke(state: &AppState, pairing_id: &str) -> Result<u16, String> {
     let (base, token) = cloud(state).await?;
     let res = state
         .http_client
@@ -550,7 +577,7 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
         .send()
         .await
         .map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer; the browser is still paired".to_string())?;
-    ended_answer(&state.mstore, pairing_id, why, res.status().as_u16())
+    Ok(res.status().as_u16())
 }
 
 /// What the cloud's answer to ending a pairing comes to.
