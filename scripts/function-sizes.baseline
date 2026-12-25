@@ -157,7 +157,6 @@
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
 127 crates/srv-core/src/backend/layout_file.rs::view_from_block
-113 crates/srv-core/src/backend/lsp/supervisor.rs::LspSupervisor::start
 114 crates/srv-core/src/backend/memory/adopt.rs::adopt_under_lease
 159 crates/srv-core/src/backend/memory/reconcile.rs::reconcile_file
 126 crates/srv-core/src/backend/name_resolution.rs::resolve_name_to_uid
@@ -208,7 +207,6 @@
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
-104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 196 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
@@ -254,7 +252,7 @@
 104 frontend/app/util/submenu-hover.ts::createHoverCore
 104 frontend/app/view/accounts/GoogleServicesSection.tsx::GoogleServicesSection
 123 frontend/app/view/agent/buildRuntimeArgs.ts::buildRuntimeArgs
-140 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
+124 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
 107 frontend/app/view/agent/commands/global/login.ts::runLogin
 116 frontend/app/view/agent/components/AgentDocumentView.tsx::AgentDocumentView
 119 frontend/app/view/agent/components/AgentSessionNotices.tsx::AgentSessionNotices

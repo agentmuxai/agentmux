@@ -172,7 +172,7 @@ async fn a_merge_closes_a_task_only_with_its_points_met() {
     let t = task(&app.1, num);
     app.1.work_store.work_submit(&t.item.id, "a1", "", attempt, "r", 8000).unwrap();
     let pr = crate::backend::kanban::prs::PrRef { repo: "o/r".into(), number: 41 };
-    assert!(!crate::backend::kanban::prs::close_merged(&app.1.work_store, &t.item.id, &pr, 9000));
+    assert!(!crate::backend::kanban::prs::close_merged(&app.1.work_store, &t.item.id, &pr, 9000, 9000));
     assert_eq!(task(&app.1, num).item.state, "review");
 }
 

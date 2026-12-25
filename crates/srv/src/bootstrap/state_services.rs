@@ -337,6 +337,8 @@ pub fn publish_instance_record(state: &AppState) {
 /// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
 /// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
@@ -541,6 +543,9 @@ pub fn announce_ready(
     // A Headless's copy of the previous version's data is its own once this version has served for a while.
     let data_dir = crate::backend::base::get_mux_data_dir();
     tokio::spawn(async move {
+        // A Move in request answered in another version since this one last ran is not offered here again.
+        let here = data_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || crate::backend::move_in::vault_store::take_settled_elsewhere(&here)).await;
         tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
         let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
     });

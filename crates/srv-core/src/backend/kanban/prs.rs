@@ -310,11 +310,18 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
     true
 }
 
-/// A task's PR merged: accept it, if it is still in Review. Returns whether
-/// it moved (another srv on this computer may have got there first).
-pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+/// A task's PR merged at `merged_ms`: accept it, if it is still in Review and nobody has brought it back since that
+/// merge. Returns whether it moved (another srv on this computer may have got there first).
+pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
     // A reopened task waits for someone's accept, whatever its pull request does.
     if identity.work_reopened(work_id).unwrap_or(true) {
+        return false;
+    }
+    // Reopened or sent back after the merge: that is newer word on the task than the merge is.
+    let brought_back = identity
+        .work_events(work_id, 200)
+        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms));
+    if brought_back {
         return false;
     }
     // A task that says what done means closes on a merge only when that is met (`work_done.rs`).
@@ -329,6 +336,17 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) ->
         }
         _ => false,
     }
+}
+
+/// A merge srv has seen: noted on the task, and the task accepted when closing on merge is on, which frees what waited
+/// on it like an accept by hand. Whether the board changed.
+fn take_merge(identity: &Store, mstore: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, close: bool, now_ms: i64) -> bool {
+    let noted = identity.work_pr_merged(work_id, merged_ms, now_ms).unwrap_or(false);
+    let closed = close && close_merged(identity, work_id, pr, merged_ms, now_ms);
+    if closed {
+        crate::backend::kanban::notify_unlocked(identity, mstore, work_id);
+    }
+    closed || noted
 }
 
 /// Whether closing on merge is on (`kanban:closeonmerge`, default on).
@@ -472,13 +490,12 @@ pub async fn run_merge_loop() {
                         .unwrap_or(false);
                     }
                     if state == Some(PrState::Merged) {
-                        let identity = ctx.identity.clone();
+                        let (identity, mstore) = (ctx.identity.clone(), ctx.mstore.clone());
                         let (id, pr) = (id.clone(), pr.clone());
                         let when = merged_at(&v).unwrap_or_else(agentmux_common::time::now_ms);
                         changed |= tokio::task::spawn_blocking(move || {
-                            let noted = identity.work_pr_merged(&id, when, agentmux_common::time::now_ms()).unwrap_or(false);
                             let at = agentmux_common::time::now_ms();
-                            (close_on_merge && close_merged(&identity, &id, &pr, at)) || noted
+                            take_merge(&identity, &mstore, &id, &pr, when, close_on_merge, at)
                         })
                         .await
                         .unwrap_or(false);

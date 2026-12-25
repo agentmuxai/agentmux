@@ -1173,7 +1173,7 @@ mod tests {
 
         // A reopened task waits for someone's accept: a merge does not close it.
         let pr = crate::backend::kanban::prs::PrRef { repo: "o/r".into(), number: 41 };
-        assert!(!crate::backend::kanban::prs::close_merged(&state.identity_store, &id, &pr, now_ms()));
+        assert!(!crate::backend::kanban::prs::close_merged(&state.identity_store, &id, &pr, now_ms() + 1000, now_ms()));
         assert_eq!(task_of(&state, &id).await["state"], "review");
 
         // Their own Accept can be reopened too, and no card says an agent accepted it.
