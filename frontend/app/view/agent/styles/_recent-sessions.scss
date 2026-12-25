@@ -502,7 +502,9 @@
     }
 
     .agent-view .agent-recent-sessions-icon {
-        display: none;
+        // DualProviderLogo carries its own inline `display: inline-flex`, so hiding the logo column needs the
+        // stronger rule.
+        display: none !important;
     }
 
     .agent-view .agent-recent-sessions-body {

@@ -341,12 +341,13 @@ for (const p of document.querySelectorAll("[data-case]")) {
   const picker = p.querySelector(".agent-picker");
   const pane = p.getBoundingClientRect();
   const over = [...picker.querySelectorAll("*")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > pane.right + 0.5 || r.left < pane.left - 0.5); }).slice(0, 8).map((el) => ({ tag: el.tagName, cls: String(el.className), text: (el.textContent || "").slice(0, 30), left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right }));
-  out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, over };
+  const visibleIcons = [...picker.querySelectorAll(".agent-recent-sessions-icon")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length;
+  out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, over, visibleIcons };
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
 `;
         const html = `<!doctype html><meta charset="utf-8"><style>${NARROW_TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE_NARROW}})</script>`;
-        const r = await measureInBrowser<Record<string, { scrollWidth: number; clientWidth: number; over: unknown[] }>>(BROWSER!, html, {
+        const r = await measureInBrowser<Record<string, { scrollWidth: number; clientWidth: number; over: unknown[]; visibleIcons: number }>>(BROWSER!, html, {
             width: 800,
             height: 1600,
         });
@@ -354,6 +355,7 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
             const m = r[`w${w}z2`];
             expect(m.scrollWidth, `w${w}: ${JSON.stringify(m.over)}`).toBeLessThanOrEqual(m.clientWidth + 0.5);
             expect(m.over, `w${w}`).toEqual([]);
+            expect(m.visibleIcons, `w${w}: the logo column is hidden`).toBe(0);
         }
         cleanup();
     }, 90_000);
