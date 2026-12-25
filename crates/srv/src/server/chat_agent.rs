@@ -47,6 +47,10 @@ const ACTIONS: &[&str] = &["list", "read", "post", "react", "mark_read", "member
 
 static RATE: LazyLock<Mutex<PostRate>> = LazyLock::new(Default::default);
 
+/// The most reactions, and apart from them the most read marks, one agent makes in a minute.
+const MARKS_PER_MINUTE: usize = 30;
+static MARK_RATE: LazyLock<Mutex<PostRate>> = LazyLock::new(Default::default);
+
 pub(crate) async fn handle_chat(
     State(state): State<AppState>,
     caller: Option<axum::Extension<Caller>>,
@@ -142,6 +146,12 @@ fn act(state: &AppState, me: &ChatPrincipal, action: &str, body: &Value, now_ms:
     let h = ChatHandle::new(state);
     let conversation = text(body, "conversation");
     let needs_conversation = || if conversation.is_empty() { Err(format!("INVALID_ARG: {action} needs a conversation (its id, from list)")) } else { Ok(conversation.clone()) };
+    // A reaction and a read mark are cheap to call in a loop, and each one is told to every window.
+    if matches!(action, "react" | "mark_read") {
+        if let Err(retry) = MARK_RATE.lock().unwrap_or_else(|e| e.into_inner()).allow_at_most(&me.id, action, MARKS_PER_MINUTE, now_ms) {
+            return Err(format!("RATE_LIMITED: at most {MARKS_PER_MINUTE} {action} calls a minute; try again in {retry} s"));
+        }
+    }
     match action {
         "list" => list(state, me),
         "read" => read(&h, me, body, needs_conversation()?),
