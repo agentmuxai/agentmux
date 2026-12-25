@@ -62,14 +62,10 @@ pub fn is_remote_lead(lead: &str) -> bool {
     lead.contains('@')
 }
 
-/// Whether a seat names its agent this computer's steward in words: the word itself in its qualifier or the line about
-/// what it owns. A longer word ("stewards", for who leads them) is not it, since a wrong match tells an agent what it
-/// is. It counts only while no agent holds the duty ([`is_steward`]).
+/// Whether a seat names its agent this computer's steward in words: in its qualifier or the line about what it owns. It
+/// counts only while no agent holds the duty ([`is_steward`]).
 pub fn seat_says_steward(seat: &AgentSeat) -> bool {
-    [seat.qualifier.as_deref(), seat.area.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(|text| text.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("steward")))
+    [seat.qualifier.as_deref(), seat.area.as_deref()].into_iter().flatten().any(|t| t.to_ascii_lowercase().contains("steward"))
 }
 
 /// Whether `role` is one a seat may name.
@@ -267,6 +263,22 @@ pub fn leads_the_roster(role: &str) -> bool {
     [LEADER_ROLE, FOREMAN_ROLE, SUPER_ROLE].contains(&role)
 }
 
+/// Whether the agent `uid` (`None`: an agent on another machine) may give an agent whose role is `current` the role
+/// `new_role`. A leader's role and the foreman's are given only by the super agent or this computer's foreman, and by
+/// the person in their own window. A role already held, or a lower one, is not checked here.
+pub fn may_give_rank(mstore: &Store, defs: &[AgentDefinition], uid: Option<&str>, current: Option<&str>, new_role: &str) -> Result<(), String> {
+    let (raises, what) = match new_role {
+        FOREMAN_ROLE => (current != Some(FOREMAN_ROLE), "the foreman"),
+        LEADER_ROLE => (!matches!(current, Some(LEADER_ROLE | FOREMAN_ROLE)), "a leader"),
+        _ => (false, ""),
+    };
+    let ranks = || uid.is_some() && (super_holder(mstore, defs).as_deref() == uid || foreman_holder(mstore, defs).as_deref() == uid);
+    if !raises || ranks() {
+        return Ok(());
+    }
+    Err(format!("only the person, the super agent or the foreman makes an agent {what}: ask one of them"))
+}
+
 /// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
 /// leads (`also_leads`, which assign and unblock its work and are given nothing more), or neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +347,8 @@ pub enum SeatCaller<'a> {
 
 /// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
 ///
-/// - An agent may set its own seat, but not give itself the leader or the foreman role.
+/// - An agent may set its own seat.
+/// - Only the super agent or the foreman makes an agent, itself included, a leader or the foreman ([`may_give_rank`]).
 /// - Another agent's seat is changed only by its current lead, by a leader, the foreman or the super agent. (A person's own window sets
 ///   seats through `agent.setSeat`, which does not come here.)
 /// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
@@ -369,15 +382,11 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
     if holder.as_deref() == Some(target_id) && !itself {
         return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
     }
+    if let Some(new_role) = new_role {
+        let current = effective_seat_by_id(mstore, target_id).map(|s| s.role);
+        may_give_rank(mstore, defs, caller_uid, current.as_deref(), new_role)?;
+    }
     if itself {
-        let was = mstore.agent_seat_get(target_id).map(|s| s.role);
-        let had = |r: &str| was.as_deref() == Some(r);
-        if new_role == Some(LEADER_ROLE) && !had(LEADER_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
-            return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
-        }
-        if new_role == Some(FOREMAN_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
-            return Err("an agent does not make itself the foreman: ask a leader, the super agent or the person".to_string());
-        }
         return Ok(());
     }
     // Only the primary lead changes a seat: a further lead assigns work and nothing more.

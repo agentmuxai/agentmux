@@ -108,21 +108,8 @@ to **Bo**"), since they assign its work too. Who answers to an agent is read fro
 
 > You have no seat. Work for whoever asks you, the operator first. Don't lead others or hand out work.
 
-### 3.10 Steward: added to whatever else an agent is
-
-The one agent that looks after a computer: the one holding the steward duty, or, while nobody holds it, one whose
-seat's qualifier or area has the word "steward". It holds a role too, so this part is added after that role's part.
-*This text is proposed and not yet approved.*
-
-> You look after one computer.
-> - Keep it healthy: disk space, updates, and its agents running.
-> - Do housekeeping without asking, then say what you did.
-> - Settle who uses it for heavy work, and when.
-> - Look before you delete. Ask first about anything that is another agent's or that the operator might want.
-
 **Length is part of the design.** The common part is under 1,000 characters and no role's part is over 600, so an
-agent carries at most about 1,600 with its seat line (roughly 400 tokens). A steward adds its part to that, and a
-role's part and the steward's together stay under 900. A test fails the build when a limit is passed.
+agent carries at most about 1,600 with its seat line (roughly 400 tokens). A test fails the build when a limit is passed.
 
 ## 4. How the rules reach an agent and stay
 
@@ -231,8 +218,7 @@ built-in line they had removed comes back, and the new workspace rule says which
 ### 6.5 What is held and what is only told
 
 **Held:** the text of the AgentMux rules, and that every agent is given it. The refusals in section 5 stay as they are.
-**Told:** that AgentMux rules win is a sentence a model reads; nothing makes it obey. An agent can edit the copy of its
-startup file on disk until AgentMux writes it again.
+**Told:** which rules win over which is said to the agent in its startup text.
 
 ### 6.6 Length
 
