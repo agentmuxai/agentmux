@@ -242,6 +242,7 @@ pub(crate) mod factory_waiting;
 pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(in crate::server) mod jobs_widget;
 pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
@@ -330,6 +331,9 @@ mod memory_error_kind_tests;
 #[cfg(test)]
 #[path = "tests/global_memory_error_kind_tests.rs"]
 mod global_memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_stamp_tests.rs"]
+mod global_memory_stamp_tests;
 #[cfg(test)]
 #[path = "tests/owner_error_kind_tests.rs"]
 mod owner_error_kind_tests;

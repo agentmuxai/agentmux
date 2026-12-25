@@ -300,7 +300,7 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
         // its own window's kind, so this write-through is host-only.
         if let Some(meta) = state.window_meta(label) {
             let kind_str = match meta.kind {
-                crate::state::WindowKind::FullInstance => "full_instance",
+                crate::state::WindowKind::FullInstance | crate::state::WindowKind::FloatingPane => "full_instance",
                 crate::state::WindowKind::Subwindow => "subwindow",
             };
             // `parent_instance_id` is a window LABEL (see `WindowMeta`'s doc

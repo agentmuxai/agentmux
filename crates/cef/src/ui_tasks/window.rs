@@ -620,8 +620,9 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     // → no new pool browsers added → browsers map can actually
     // drain. BeginDrain is idempotent — safe if a duplicate
     // last-close (or a later reconcile) fires.
-    state.host_dispatch(crate::reducer::HostCommand::BeginDrain { reason });
+    crate::launcher_ipc::begin_drain(state, reason);
     tracing::warn!(target: "wrr", "[wrr] quit_state=Draining (drain mode)");
+    super::drain_floaters::close_floaters(state);
 
     // Phase H.2.b — reducer-aware iteration with fallback + drift logging.
     // Collect ALL background-only browsers: tab pool (window-pool-*)
@@ -642,9 +643,7 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     let pool_browsers: Vec<cef::Browser> = state
         .list_browsers()
         .into_iter()
-        .filter(|(label, _)| {
-            tab_pool_labels.contains(label) || label.starts_with("floating-pool-")
-        })
+        .filter(|(label, _)| tab_pool_labels.contains(label) || label.starts_with("floating-pool-"))
         .map(|(_, b)| b)
         .collect();
     tracing::warn!(
