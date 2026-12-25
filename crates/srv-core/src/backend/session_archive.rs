@@ -38,10 +38,12 @@ pub const META_SESSION_ARCHIVED_AT: &str = "session:archived_at";
 pub const META_SESSION_ARCHIVED_BYTES: &str = "session:archived_bytes";
 /// Absolute path to the `.jsonl.gz` archive file.
 pub const META_SESSION_ARCHIVE_PATH: &str = "session:archive_path";
-/// `true` beside [`META_SESSION_ARCHIVED_AT`] when the sweep archived the session: it had only been left alone for a while, and
-/// nobody ended the conversation. Absent for an archive somebody asked for (every "start fresh" is one), and for one from
-/// before this key.
+/// Beside [`META_SESSION_ARCHIVED_AT`]: `true` when the sweep archived the session (it had only been left alone for a while, and
+/// nobody ended the conversation), `false` for an archive somebody asked for (every "start fresh" is one). Absent for one from
+/// before this key ([`archived_idle`] tells those apart).
 pub const META_SESSION_ARCHIVED_IDLE: &str = "session:archived_idle";
+/// The sweep archives a session with no activity for this many days.
+pub const INACTIVE_DAYS: u64 = 7;
 
 /// Whether the block's conversation was ended by an archive: its next session starts without it. One that the sweep archived
 /// goes on where it was.
@@ -49,15 +51,20 @@ pub fn ended_by_archive(meta: &MetaMapType) -> bool {
     meta.get(META_SESSION_ARCHIVED_AT).and_then(|v| v.as_i64()).is_some_and(|v| v > 0) && !archived_idle(meta)
 }
 
-/// Whether the mark on the block is the sweep's.
+/// Whether the sweep archived the session. An archive from before [`META_SESSION_ARCHIVED_IDLE`] is the sweep's when the
+/// session had been left alone for [`INACTIVE_DAYS`] by then: the sweep runs every hour, so hardly anybody was there before it.
 pub fn archived_idle(meta: &MetaMapType) -> bool {
-    meta.get(META_SESSION_ARCHIVED_IDLE).and_then(|v| v.as_bool()).unwrap_or(false)
+    let ms = |key: &str| meta.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
+    meta.get(META_SESSION_ARCHIVED_IDLE).and_then(|v| v.as_bool()).unwrap_or_else(|| {
+        let (archived, active) = (ms(META_SESSION_ARCHIVED_AT), ms(META_SESSION_LAST_ACTIVITY_MS));
+        archived > 0 && active > 0 && archived - active >= INACTIVE_DAYS as i64 * 86_400_000
+    })
 }
 
-/// Write [`META_SESSION_ARCHIVED_IDLE`] on the block: `true`, or nothing.
+/// Write [`META_SESSION_ARCHIVED_IDLE`] on the block.
 fn set_archived_idle(mstore: &Arc<Store>, block_id: &str, idle: bool) -> Result<(), String> {
     let mut meta = MetaMapType::new();
-    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), if idle { serde_json::Value::Bool(true) } else { serde_json::Value::Null });
+    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Bool(idle));
     crate::backend::wcore::object_meta::update_object_meta(mstore, &format!("block:{block_id}"), &meta).map_err(|e| format!("update_object_meta: {e}"))
 }
 
@@ -208,7 +215,7 @@ pub fn archive_session_output_with(
         META_SESSION_ARCHIVE_PATH.to_string(),
         serde_json::json!(archive_path.to_string_lossy().as_ref()),
     );
-    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Null);
+    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Bool(false));
 
     let oref_str = format!("block:{}", block_id);
     if let Err(e) = crate::backend::wcore::object_meta::update_object_meta(mstore, &oref_str, &meta) {
@@ -723,6 +730,30 @@ mod tests {
         set_archived_idle(&r.mstore, &r.block_id, true).unwrap();
         clear_archive_marker(&r.mstore, &r.block_id).unwrap();
         assert!(!archived_idle(&meta()) && !ended_by_archive(&meta()));
+    }
+
+    /// Archives from before the mark said whose they were: the sweep's are told by how long the session had been left alone.
+    #[test]
+    fn an_archive_from_an_older_version_is_the_sweeps_when_the_session_had_been_left_alone_for_a_week() {
+        const DAY: i64 = 86_400_000;
+        let archived = 1_790_000_000_000i64;
+        let meta = |idle_for: Option<i64>, mark: Option<bool>| {
+            let mut meta = MetaMapType::new();
+            meta.insert(META_SESSION_ARCHIVED_AT.to_string(), serde_json::json!(archived));
+            if let Some(ms) = idle_for {
+                meta.insert(META_SESSION_LAST_ACTIVITY_MS.to_string(), serde_json::json!(archived - ms));
+            }
+            if let Some(mark) = mark {
+                meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::json!(mark));
+            }
+            meta
+        };
+        assert!(!ended_by_archive(&meta(Some(7 * DAY), None)), "the sweep's: nobody ended the conversation");
+        assert!(ended_by_archive(&meta(Some(7 * DAY - 1), None)), "too early for the sweep: somebody asked for it");
+        assert!(ended_by_archive(&meta(None, None)), "nothing says how long it was left alone");
+        assert!(ended_by_archive(&meta(Some(30 * DAY), Some(false))), "what the mark says counts first");
+        assert!(!ended_by_archive(&meta(Some(DAY), Some(true))));
+        assert!(!archived_idle(&MetaMapType::new()), "not archived at all");
     }
 
     #[test]
