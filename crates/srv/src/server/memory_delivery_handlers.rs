@@ -614,7 +614,7 @@ fn startup_files(launch: &LaunchDirs) -> Vec<crate::backend::startup_files::Star
     if launch.workspace_only {
         return crate::backend::startup_files::workspace_startup_files(&launch.cwd);
     }
-    let home = dirs::home_dir();
+    let home = agentmux_common::home::dir();
     crate::backend::startup_files::host_startup_files(&launch.cwd, &launch.agent, launch.config_dir.as_deref(), home.as_deref())
 }
 

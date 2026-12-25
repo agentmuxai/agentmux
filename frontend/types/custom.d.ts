@@ -180,6 +180,10 @@ declare global {
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
         /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
         decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
+        /** Answer a pack's question: install exactly the version (`hash`) and signer the person was shown, or cancel. */
+        decidePack(id: string, question: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** Remove an installed pack, keeping or deleting what its panes saved. */
+        removePack(id: string, deleteData: boolean): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -531,8 +535,11 @@ declare global {
 
     /** A window opened at a user's click, to be pointed at a URL later (`AppApi.reserveExternalWindow`). */
     type ExternalWindow = {
-        /** Shows `url` (http or https) in the window, cut off from this page first. */
-        navigate(url: string): void;
+        /**
+         * Shows `url` (http or https) in the window, cut off from this page first. A promise when the host can't tell
+         * yet whether the window opened: it rejects if it did not.
+         */
+        navigate(url: string): void | Promise<void>;
         /** Closes it, when the URL never came. */
         close(): void;
     };
@@ -725,11 +732,19 @@ declare global {
          *  or null if the user cancelled. See
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */
         showOpenFileDialog(): Promise<string | null>;
+        /** Native "choose a folder" dialog: the folder's path, or null when cancelled. */
+        showOpenFolderDialog(title?: string): Promise<string | null>;
         /** Native "open file" dialog filtered to `.abf` (Armory Bundle
          *  Format) files. Resolves to the chosen absolute path, or null if
          *  the user cancelled. See
          *  docs/specs/SPEC_ABF_IMPORT_UI_PHASE3_2026_08_02.md §4 Step 1. */
         showOpenBundleDialog(): Promise<string | null>;
+        /** Native "save file" dialog for a file the page holds, with
+         *  `defaultName` suggested. AgentMux's own windows have no download
+         *  handler, so saving asks here and srv writes the file. Resolves to
+         *  the chosen absolute path, or null if cancelled. Writes nothing
+         *  itself. */
+        showSaveFileDialog(defaultName: string): Promise<string | null>;
         /** Native "save file" dialog for an exported workspace
          *  (`*.agentmux-workspace.json`), opening in
          *  `~/.agentmux/shared/workspaces/` with `<defaultName>` suggested.
@@ -742,6 +757,10 @@ declare global {
          *  `~/.agentmux/shared/workspaces/`. Resolves to the chosen absolute
          *  path, or null if cancelled. Reads nothing itself. */
         showImportWorkspaceDialog(): Promise<string | null>;
+        /** Asks where to save `data` with the native "save file" dialog, `name` suggested, and writes it there once.
+         *  Resolves to true once the file is written and to false when the person cancels; rejects when it can't be
+         *  written. Never says where. Only on a host with `nativeDialogs`. */
+        saveFile?(name: string, data: Uint8Array): Promise<boolean>;
         captureScreenshot(rect: { x: number; y: number; width: number; height: number }): Promise<string>;
         openAgent: (agentId: string) => Promise<void>;
         setProviderAuth: (provider: string, token: string) => Promise<void>;

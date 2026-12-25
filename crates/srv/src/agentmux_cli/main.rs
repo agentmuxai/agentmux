@@ -294,7 +294,7 @@ fn dispatch(cli: Cli) -> i32 {
         Err(e) => return fail(&e),
     };
     match cli.command {
-        Cmd::Run(args) => cmd_run(&paths, &args),
+        Cmd::Run(args) => cmd_run(&paths, &args, "agentmux setup --port <port>"),
         Cmd::Start(args) => cmd_start(&paths, &args),
         Cmd::Stop { force } => cmd_stop(&paths, force),
         Cmd::Restart(args) => cmd_restart(&paths, args, in_a_pane),
@@ -582,7 +582,7 @@ fn cmd_version(channel: &str, json: bool) -> i32 {
     0
 }
 
-fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
+fn cmd_run(paths: &DataPaths, args: &ServerArgs, choose_port: &str) -> i32 {
     if let Err(e) = ensure_channel_dirs(paths) {
         return fail(&e);
     }
@@ -622,6 +622,10 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
         launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
     }
     state::clear_blocked(&paths.instance_dir);
+    // Before the record is written: whoever waits on it would take the other program's answer for this server's.
+    if !doctor::ports_free(port) {
+        return fail(&winsvc_plan::port_taken(port, choose_port));
+    }
     let record = ServerState {
         pid: std::process::id(),
         version: VERSION.to_string(),
@@ -861,7 +865,7 @@ fn wait_gone(pid: u32, limit: Duration) -> bool {
 }
 
 fn user_home() -> Result<PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| "cannot find your home folder".to_string())
+    agentmux_common::home::dir().ok_or_else(|| "cannot find your home folder".to_string())
 }
 
 /// The person's home folder, when this channel has a login service that starts the server on this run's folder. A service
@@ -922,7 +926,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         key_mode: doctor::mode_of(&key_file),
         port,
         answering: record.as_ref().is_some_and(|s| process::health_ok(s.web_port)),
-        port_free: record.is_none().then(|| doctor::ports_free(port)),
+        port_free: doctor::port_free_for(port, record.as_ref().map(|s| [s.web_port, s.ws_port])),
         running: record,
         tools: ["node", "npm", "git"].into_iter().map(|t| (t, doctor::on_path(t))).collect(),
         missing_libs: doctor::missing_libs(),
@@ -1396,6 +1400,27 @@ mod tests {
         });
     }
 
+    /// Another server answering on the port must not count for the one just started, which has ended (#51459).
+    #[test]
+    fn a_start_whose_server_has_ended_is_not_running_however_the_port_answers() {
+        use std::io::{Read, Write};
+        with_channel(|paths| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let _ = stream.read(&mut [0u8; 512]);
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+                }
+            });
+            // A program that ends at once, standing for a server that could not take the port.
+            let mut child = Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            child.wait().unwrap();
+            state::write(&paths.instance_dir, &ServerState { web_port: port, ..record(child.id()) }).unwrap();
+            assert_eq!(status::wait_for_server(paths, Some(child)), 3);
+        });
+    }
+
     #[test]
     fn update_and_uninstall_parse_and_remove_data_is_never_the_default() {
         match Cli::try_parse_from(["agentmux", "update"]).unwrap().command {
@@ -1446,3 +1471,8 @@ mod tests {
         assert_eq!(path_with_dir(None, existing(&["/usr/bin"])).to_string_lossy(), "/usr/bin");
     }
 }
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!(agentmux_remote::CHECKOUT_DIR, agentmux_procstats::CHECKOUT_DIR);

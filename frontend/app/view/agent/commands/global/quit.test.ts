@@ -26,6 +26,7 @@ vi.mock("@/app/view/agent/shutdown/shutdown-log", () => ({
     endShutdownLog: (id: string) => endShutdownLog(id),
 }));
 
+import { onSrvInfo } from "@/app/store/srv-info";
 import { resetAgentInputHistoryForTests, saveAgentDraft } from "../../agent-input-history";
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../../failure/refused-send";
 import { getComposerDraft, setComposerDraft } from "../../reload-persistence";
@@ -95,6 +96,17 @@ describe("quit notice", () => {
         const m = quitNoticeMessage(summary({ survivors: ["node.exe (pid 4242)"] }));
         expect(m).toContain("1 process is still running (node.exe (pid 4242))");
         expect(quitNoticeMessage(summary({ survivors: [] }))).not.toContain("still running");
+    });
+
+    it("says how to end a survivor in the words of the server's system, and none before it has said", () => {
+        const advice = (platform?: string) => {
+            onSrvInfo({ version: "1", platform });
+            return quitNoticeMessage(summary({ survivors: ["node (pid 4242)"] }));
+        };
+        expect(advice()).toContain("); end it yourself.");
+        expect(advice("win32")).toContain("end it from Task Manager.");
+        expect(advice("darwin")).toContain("end it from Activity Monitor or `kill`.");
+        expect(advice("linux")).toContain("end it with `kill`.");
     });
 
     it("names Docker containers from the agent's folder that were left running", () => {

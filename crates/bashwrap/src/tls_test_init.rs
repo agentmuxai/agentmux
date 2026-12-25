@@ -9,3 +9,10 @@
 fn install_ring_provider_for_tests() {
     agentmux_common::tls_provider::install_ring_provider();
 }
+
+/// The tests run commands, which save the folder they end in under the home. In the person's own that is the saved folder of the agent
+/// that runs the tests.
+#[ctor::ctor(unsafe)]
+fn use_an_own_home() {
+    agentmux_common::home::name_a_temp_one_for_tests();
+}

@@ -18,7 +18,8 @@ fn plan(ops: &[DreamOp], files: &HashMap<String, String>, revert: bool) -> Plan 
     if revert {
         plan_revert(ops, &heads)
     } else {
-        plan_apply(ops, &heads)
+        // These cases are an apply run again: what is already as a step leaves it, this dream did.
+        plan_apply(ops, &heads, &|_| true)
     }
 }
 
@@ -239,7 +240,7 @@ fn taking_back_a_stopped_apply_undoes_only_what_it_had_done() {
     // The merge wrote its file and stopped; the file it merges away was edited since. The add was not reached.
     let unfinished = [merge("o2", "m.md", "M", "m2.md", "M2", "MM"), add("o3", "c.md", "C")];
     let files = disk(&[("a.md", "A2"), ("m.md", "MM"), ("m2.md", "M2, edited")]);
-    let got = steps(plan_take_back(&noted, &unfinished, &|f| files.get(f).map(|t| content_hash(t))));
+    let got = steps(plan_take_back(&noted, &unfinished, &|f| files.get(f).map(|t| content_hash(t)), &|_| true));
     let named: Vec<(&str, &Change)> = got.iter().map(|s| (s.file.as_str(), &s.change)).collect();
     assert_eq!(named, [("a.md", &Change::Write("A".into())), ("m.md", &Change::Write("M".into()))]);
 }
@@ -248,5 +249,15 @@ fn taking_back_a_stopped_apply_undoes_only_what_it_had_done() {
 fn taking_back_is_stale_when_a_file_the_apply_wrote_was_edited_since() {
     let noted = [applied(rewrite("o1", "a.md", "A", "A2"))];
     let files = disk(&[("a.md", "A2 and more")]);
-    assert_eq!(plan_take_back(&noted, &[], &|f| files.get(f).map(|t| content_hash(t))), Plan::Stale(vec!["a.md".into()]));
+    assert_eq!(plan_take_back(&noted, &[], &|f| files.get(f).map(|t| content_hash(t)), &|_| true), Plan::Stale(vec!["a.md".into()]));
+}
+
+#[test]
+fn a_file_with_the_proposed_text_that_the_dream_did_not_write_is_not_counted_as_done() {
+    let ops = [add("o1", "c.md", "C")];
+    let files = disk(&[("c.md", "C")]);
+    let heads = |f: &str| files.get(f).map(|t| content_hash(t));
+    assert_eq!(plan_apply(&ops, &heads, &|_| false), Plan::Stale(vec!["c.md".into()]));
+    // Taking back a stopped apply leaves it where it is.
+    assert_eq!(plan_take_back(&[], &ops, &heads, &|_| false), Plan::Ready(vec![]));
 }

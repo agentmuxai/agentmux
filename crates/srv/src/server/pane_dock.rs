@@ -43,6 +43,7 @@ fn service_call(method: &str, args: Vec<serde_json::Value>) -> WebCallType {
 
 /// Redock the floating pane `target` (in `src`, a tab and its workspace) into `tgt`: beside `beside`'s pane on its
 /// side code, or, with none, where it was torn from when that place can still be found. The pane is no floater after.
+/// This is an agent's move, not the person's, so the layout's focus stays where it is.
 async fn redock_into(
     state: &AppState,
     target: &str,
@@ -50,7 +51,7 @@ async fn redock_into(
     tgt: (&str, &str),
     beside: Option<(&str, u8)>,
 ) -> Result<serde_json::Value, String> {
-    // [block, source tab, source workspace, target tab, target workspace, beside block, side, as tab, members, active, to origin]
+    // [block, source tab, source workspace, target tab, target workspace, beside block, side, as tab, members, active, to origin, quiet]
     let call = service_call(
         "RedockFloatingPane",
         vec![
@@ -65,6 +66,7 @@ async fn redock_into(
             json!(null),
             json!(null),
             json!(beside.is_none()),
+            json!(true),
         ],
     );
     let ret = crate::server::service::handle_redock_floating_pane(state, &call).await;
