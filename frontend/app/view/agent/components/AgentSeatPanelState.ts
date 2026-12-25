@@ -13,6 +13,7 @@ import type { SelectOption } from "@/app/element/ui";
 import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
+import type { SeatInput } from "@/types/rpc/SeatInput";
 import { SEAT_ROLES, type SeatRole } from "../../../agent-model/seat-format";
 import { sortByLastUsed } from "../agent-recency";
 import { useAgentList } from "../use-agent-list";
@@ -90,6 +91,26 @@ function createAlsoLeads(form: SeatForm, agentId: string, people: () => AgentDef
     return { alsoOptions, setAlsoLead, addAlsoLead, removeAlsoLead };
 }
 
+/**
+ * What a save sends: the form's seat, or null when no role is chosen. The further leads and the steward duty go only
+ * when they changed: absent leaves them as they are, so an edit of another field never touches them.
+ */
+function seatToSave(form: SeatForm, listed: AgentSeat | undefined, stewardHeld: boolean): SeatInput | null {
+    const role = form.role();
+    if (role === "") return null;
+    const also = form.alsoLeads().filter((id) => id !== "" && id !== form.lead());
+    const alsoChanged = JSON.stringify(also) !== JSON.stringify(listed?.also_leads ?? []);
+    const stewardChanged = form.steward() !== stewardHeld;
+    return {
+        role,
+        qualifier: form.qualifier().trim(),
+        lead: form.lead(),
+        area: form.area().trim(),
+        ...(alsoChanged ? { also_leads: also } : {}),
+        ...(stewardChanged ? { steward: form.steward() } : {}),
+    };
+}
+
 export interface AgentSeatPanelProps {
     agentId: string;
     agentName: string;
@@ -109,8 +130,8 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     const seat = createMemo<AgentSeat | undefined>(() => self()?.seat);
 
     const form = props.form ?? createSeatForm();
-    const { role, setRole, qualifier, setQualifier, lead, setLead, alsoLeads, setAlsoLeads, area, setArea } = form;
-    const { steward, setSteward, setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
+    const { role, setRole, setQualifier, lead, setLead, setAlsoLeads, setArea } = form;
+    const { setSteward, setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
     const [importing, setImporting] = createSignal(false);
 
     // Fill the form from the seat as listed, and again whenever that seat
@@ -161,23 +182,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setSaved(null);
         setBusy(kind);
         try {
-            const r = role();
-            // The list goes only when it changed: absent leaves it as it is, so an edit of another field never touches it.
-            const also = alsoLeads().filter((id) => id !== "" && id !== lead());
-            const alsoChanged = JSON.stringify(also) !== JSON.stringify(seat()?.also_leads ?? []);
-            // The duty too: an edit of another field must not give it or take it.
-            const stewardChanged = steward() !== (self()?.steward === true);
-            const input =
-                kind === "clear" || r === ""
-                    ? null
-                    : {
-                          role: r,
-                          qualifier: qualifier().trim(),
-                          lead: lead(),
-                          area: area().trim(),
-                          ...(alsoChanged ? { also_leads: also } : {}),
-                          ...(stewardChanged ? { steward: steward() } : {}),
-                      };
+            const input = kind === "clear" ? null : seatToSave(form, seat(), self()?.steward === true);
             const move = input !== null && foremanNow() !== undefined;
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input, ...(move ? { move_foreman: true } : {}) });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
