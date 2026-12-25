@@ -27,7 +27,7 @@ struct AcpStdoutReader {
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
     /// What the brakes have seen of this process's output.
-    watch: Mutex<Brakes>,
+    watch: Arc<Mutex<Brakes>>,
 }
 
 /// The agent's context size, in tokens, at which its leader is told how much each call now reads. Once per level and process.
@@ -46,6 +46,16 @@ struct Brakes {
     reply: String,
     /// How many times this turn was sent again because the provider said it was busy (`acp_busy`); 0 once a turn works.
     busy_attempts: usize,
+    /// This turn was moved to the fallback model: it is not moved again, so its ladder is started again once at most.
+    busy_moved: bool,
+}
+
+impl Brakes {
+    /// The turn's busy ladder is over: the next one has all its waits and may move the model.
+    fn end_busy_turn(&mut self) {
+        self.busy_attempts = 0;
+        self.busy_moved = false;
+    }
 }
 
 /// What one line of output turned out to be, for how it is written to the pane.
@@ -867,8 +877,9 @@ impl AcpStdoutReader {
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(loaded);
-        self.answer_option_switch(json);
+        // Its options first: whoever waits for a switch then sees the model the answer shows.
         self.observe_harness_options(json, session.as_deref());
+        self.answer_option_switch(json);
         if let Some(sid_owned) = session {
             {
                 let sid = sid_owned.as_str();
