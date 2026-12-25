@@ -1008,3 +1008,38 @@ fn only_so_many_records_dated_ahead_are_kept_aside() {
     let kept: i64 = a.conn.query_row("SELECT COUNT(*) FROM db_sync_aside", [], |row| row.get(0)).unwrap();
     assert_eq!(kept, aside::MAX_ASIDE_RECORDS);
 }
+
+#[test]
+fn a_peer_whose_longer_list_does_not_join_is_asked_once() {
+    let (mut a, mut b, c) = three("kanban");
+    ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    // It says its list is longer and sends an entry that loses to this machine's own, however often it is asked.
+    struct Longer<'a> {
+        inner: Link<'a>,
+        entry: Entry,
+        asks: usize,
+    }
+    impl PeerCalls for Longer<'_> {
+        fn hello(&mut self, c: &[String]) -> Result<Vec<Held>, CallError> {
+            self.inner.hello(c)
+        }
+        fn members(&mut self, _: &MembersReq) -> Result<MembersAns, CallError> {
+            self.asks += 1;
+            Ok(MembersAns { entries: vec![self.entry.clone()], n: 9, taken: vec![], beside: vec![] })
+        }
+        fn keys(&mut self, r: &KeysReq) -> Result<KeysAns, CallError> {
+            self.inner.keys(r)
+        }
+        fn pull(&mut self, r: &PullReq) -> Result<PullAns, CallError> {
+            self.inner.pull(r)
+        }
+        fn push(&mut self, r: &PushReq) -> Result<PushAns, CallError> {
+            self.inner.push(r)
+        }
+    }
+    let mut peer = Longer { inner: link(&a, &mut b), entry: remove, asks: 0 };
+    let r = sync_collection(&mut Mine(&mut a), &mut peer, C, &NewestWins);
+    assert_eq!(peer.asks, 1, "{r:?}");
+}

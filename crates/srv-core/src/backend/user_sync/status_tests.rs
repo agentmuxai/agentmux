@@ -73,7 +73,6 @@ fn a_machine_that_did_not_answer_is_only_noted_when_none_did() {
 fn a_round_that_says_nothing_of_the_machines_is_not_noted_and_an_old_line_is_not_shown() {
     let c = "status-3";
     note(c, "a", NOW, &Ended::NotActive, 0);
-    note(c, "a", NOW, &Ended::NotAMemberThere, 0);
     note(c, "a", NOW, &Ended::Failed("store".into()), 0);
     refused(c, "a", &["skew".to_string()]);
     assert_eq!(line(c, NOW + 1), None);
@@ -122,4 +121,36 @@ fn a_round_that_waited_for_a_person_reached_nobody() {
     let collection = "collection-paused-round";
     note(collection, "machine-b", 1_000, &Ended::Paused, 0);
     assert!(reached(collection, 1_000).is_empty());
+}
+
+#[test]
+fn a_computer_that_no_longer_shares_is_said_so_until_a_later_round() {
+    let c = "status-left-out";
+    note(c, "a", NOW, &Ended::Synced, 0);
+    note(c, "a", NOW + 1, &Ended::NotAMemberThere, 0);
+    let said = Some(Line::NotListed { peer: "a".to_string(), at_ms: NOW + 1 });
+    assert_eq!(line(c, NOW + 2), said);
+    assert_eq!(line(c, NOW + 6 * 60 * 60 * 1000), said, "it is asked again only hours later");
+    assert!(reached(c, NOW + 2).is_empty(), "it is not one that was reached");
+    note(c, "b", NOW + 3, &Ended::Synced, 0);
+    assert!(matches!(line(c, NOW + 4), Some(Line::NotListed { .. })), "another in sync does not hide it");
+    note(c, "a", NOW + 5, &Ended::Synced, 0);
+    assert_eq!(line(c, NOW + 6), Some(Line::InSync { at_ms: NOW + 5 }));
+    forget(c);
+}
+
+#[test]
+fn what_the_pane_is_told_changes_when_a_computer_stops_answering_and_not_with_the_time() {
+    let c = "status-told";
+    note(c, "a", NOW, &Ended::Synced, 0);
+    assert!(changed_since_told(c, NOW + 1), "the first word");
+    note(c, "a", NOW + 10, &Ended::Synced, 0);
+    assert!(!changed_since_told(c, NOW + 11), "only later");
+    note(c, "a", NOW + 20, &Ended::Unreachable("no route".into()), 0);
+    assert!(changed_since_told(c, NOW + 21));
+    assert!(!changed_since_told(c, NOW + 22));
+    note(c, "a", NOW + 30, &Ended::Synced, 0);
+    assert!(changed_since_told(c, NOW + 31), "it answers again");
+    assert!(changed_since_told(c, NOW + 31 + STALE_MS), "an old line is taken down");
+    forget(c);
 }

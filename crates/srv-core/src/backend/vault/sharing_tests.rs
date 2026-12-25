@@ -696,6 +696,20 @@ fn an_entry_kept_on_stop_is_never_put_in_a_shared_vault() {
 }
 
 #[test]
+fn a_part_way_stop_taken_up_long_after_keeps_every_entry_left() {
+    let (a, b) = (machine(1), machine(2));
+    let on_b = arrived_with_two_entries(&a, &b);
+    let trigger = "BEFORE DELETE ON db_vault_entries WHEN old.label = 'Second key'";
+    b.store.conn().lock().unwrap().execute_batch(&format!("CREATE TRIGGER fails {trigger} BEGIN SELECT RAISE(ABORT, 'no'); END")).unwrap();
+    assert!(stop(&b, &on_b, NOW + 2).is_err());
+    b.store.conn().lock().unwrap().execute_batch("DROP TRIGGER fails").unwrap();
+
+    let stopped = stop(&b, &on_b, NOW + 3 + status::STALE_MS).unwrap();
+    assert_eq!(stopped.entries_deleted, Some(0));
+    assert!(held(&b, &on_b, "Second key").is_some(), "the others may not have it any more");
+}
+
+#[test]
 fn a_stop_that_failed_at_any_step_ends_as_one_that_did_not_when_asked_again() {
     // With an entry only b has the Vault stays with it; with none the Vault goes.
     for made_here in [true, false] {
@@ -1496,6 +1510,9 @@ fn answering_differently_on_two_computers_shows_each_the_other_as_left() {
     assert!(shown(&a, WORK).machines.iter().all(|m| m.id != b.id), "a shows b as left");
     assert!(shown(&b, &on_b).machines.iter().all(|m| m.id != a.id), "b shows a as left");
     assert!(shown(&a, WORK).question.is_none() && shown(&b, &on_b).question.is_none());
+    let out: Vec<String> = shown(&a, WORK).history.unwrap_or_default().into_iter().filter(|l| l.kind == "removed").map(|l| l.machine).collect();
+    let once: std::collections::BTreeSet<&String> = out.iter().collect();
+    assert_eq!(out.len(), once.len(), "each computer put out is said once: {out:?}");
 }
 
 /// A round of `m`'s with each of `peers` has just finished, as the loop notes it, and left nothing behind.

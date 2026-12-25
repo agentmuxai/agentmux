@@ -288,6 +288,16 @@ describe("the machines in a shared Vault", () => {
         expect(screen.getByText("Mail login")).toBeTruthy();
     });
 
+    it("counts one entry it could read as one", async () => {
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 1, held: [{ id: "e1", label: "Mail login" }] });
+        setVaults([two]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+        const buttons = screen.getAllByRole("button", { name: "Remove" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await waitFor(() => expect(screen.getByText(/It keeps the 1 entry it could read here/)).toBeTruthy());
+    });
+
     const stuck = { state: "unshared", behind: 1, at: 0, machine: "studio-pc", stuck_id: "3fa91c27d0aa", stuck_name: "studio-pc" };
 
     it("offers to remove or keep a machine nobody can remove again, and keeps it only when the person confirms", async () => {
@@ -415,6 +425,7 @@ describe("how this computer stands with the others", () => {
             [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
             [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop holds entries back until something is settled there\.$/],
             [{ state: "peer_review", behind: 0, at }, /^Not in sync: A machine holds entries back/],
+            [{ state: "not_listed", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop doesn't share this Vault with this computer now\.$/],
             [{ state: "unshared", behind: 2, at, machine: "maple-laptop" }, /^Not in sync: 2 changes made here wait, because removing maple-laptop didn't go through\./],
         ] as const) {
             setVaults([withSharing({ sync })]);
@@ -425,6 +436,19 @@ describe("how this computer stands with the others", () => {
         setVaults([withSharing({})]);
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(document.querySelector(".vault-sync-line")).toBeNull();
+    });
+
+    it("goes on counting how long ago it was checked", () => {
+        vi.useFakeTimers();
+        try {
+            setVaults([withSharing({ sync: { state: "in_sync", behind: 0, at: Date.now() - 2 * 60_000 } as never })]);
+            render(() => <VaultSharingSection vaultId="vault-w" />);
+            expect(document.querySelector(".vault-sync-line")?.textContent).toContain("2 min ago");
+            vi.advanceTimersByTime(14 * 60_000);
+            expect(document.querySelector(".vault-sync-line")?.textContent).toContain("16 min ago");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("says how many of its own earlier changes it is missing and who shows them, with the way out, and says nothing when it is not held", () => {
