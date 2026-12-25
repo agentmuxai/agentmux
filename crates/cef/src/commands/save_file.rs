@@ -69,14 +69,24 @@ struct SaveQuery {
     window: String,
 }
 
-/// The window the dialog belongs to. Only Windows needs one: there a dialog with no owner went behind the app's
-/// window at the next click in it, and Save looked broken.
+/// What a second Save is told while the dialog is open. The dialog does not stay in front everywhere (see
+/// [`owner_of`]), so it says where to look.
+const ALREADY_OPEN: &str = "a Save dialog is already open, perhaps behind this window";
+
+/// The window the dialog belongs to: with no owner it went behind the app's window at the next click in it, and Save
+/// looked broken. None on macOS, whose panel sits above the app's windows, and on native Wayland, where the dialog's
+/// process cannot name a window of ours.
 #[cfg(target_os = "windows")]
 fn owner_of(state: &AppState, label: &str) -> Option<isize> {
     state.window_hwnd(label)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn owner_of(state: &Arc<AppState>, label: &str) -> Option<isize> {
+    crate::ui_tasks::x11_window_id_blocking(state, label).and_then(|xid| isize::try_from(xid).ok())
+}
+
+#[cfg(target_os = "macos")]
 fn owner_of(_state: &AppState, _label: &str) -> Option<isize> {
     None
 }
@@ -101,9 +111,9 @@ async fn handle(
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a saved file is limited to 25 MB");
     };
     let data_dir = state.version_data_dir.lock().clone();
-    let owner = owner_of(&state, &query.window);
     let done = tokio::task::spawn_blocking(move || {
-        let Some(_one) = OneDialog::open() else { return Err("a Save dialog is already open".to_string()) };
+        let Some(_one) = OneDialog::open() else { return Err(ALREADY_OPEN.to_string()) };
+        let owner = owner_of(&state, &query.window);
         ask_and_write(&query.name, &data, data_dir.as_deref(), owner)
     })
     .await

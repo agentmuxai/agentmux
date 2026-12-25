@@ -51,8 +51,8 @@ pub(crate) struct DialogSpec {
     /// The folder the dialog starts in.
     pub dir: Option<PathBuf>,
     pub filters: Vec<Filter>,
-    /// The window the dialog belongs to (its HWND), so that it stays in front of it and that window waits for it.
-    /// Windows only, and never part of the helper's arguments.
+    /// The window the dialog belongs to, so that it stays in front of it: its HWND on Windows, its X11 id on Linux.
+    /// None on macOS, and on native Wayland, where only the program that owns a window can name it to another.
     pub owner: Option<isize>,
 }
 
@@ -76,8 +76,8 @@ impl DialogSpec {
         self
     }
 
-    pub(crate) fn owner(mut self, hwnd: Option<isize>) -> Self {
-        self.owner = hwnd;
+    pub(crate) fn owner(mut self, window: Option<isize>) -> Self {
+        self.owner = window;
         self
     }
 
@@ -92,6 +92,9 @@ impl DialogSpec {
         }
         if let Some(dir) = &self.dir {
             args.push(format!("--dir={}", dir.to_string_lossy()));
+        }
+        if let Some(owner) = self.owner {
+            args.push(format!("--owner={owner}"));
         }
         for f in &self.filters {
             args.push(format!("--filter={}{FILTER_SEP}{}", f.label, f.extensions.join(",")));
@@ -123,6 +126,7 @@ impl DialogSpec {
                 "title" => spec.title = value.to_string(),
                 "name" => spec.file_name = Some(value.to_string()),
                 "dir" => spec.dir = Some(PathBuf::from(value)),
+                "owner" => spec.owner = Some(value.parse().map_err(|_| "an owner that is not a window's number")?),
                 "filter" => {
                     let (label, exts) = value.split_once(FILTER_SEP).ok_or("a filter with no extensions part")?;
                     let extensions = exts.split(',').filter(|e| !e.is_empty()).map(str::to_string).collect();
@@ -178,6 +182,7 @@ mod tests {
         let spec = DialogSpec::new(Kind::Save, "Save as")
             .file_name("a b=c --d.txt")
             .dir(abs("My Folder"))
+            .owner(Some(0x0260_0003))
             .filter("Vault, \"files\"", &["vault", "kdbx"])
             .filter("All files", &["*"]);
         let back = DialogSpec::from_args(spec.to_args()).unwrap();
@@ -202,6 +207,7 @@ mod tests {
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "--bogus=1".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=sideways".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "loose".to_string()]).is_err());
+        assert!(DialogSpec::from_args(["--kind=save".to_string(), "--owner=0x12".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "--filter=no-separator".to_string()]).is_err());
     }
 

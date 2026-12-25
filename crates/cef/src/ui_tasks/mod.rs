@@ -31,6 +31,8 @@ mod main_focus;
 pub(crate) mod focus;
 #[cfg(any(target_os = "linux", test))]
 mod linux_activate;
+#[cfg(target_os = "linux")]
+mod x11_window_id;
 #[cfg(not(target_os = "windows"))]
 mod window_maximized;
 mod drag;
@@ -56,6 +58,8 @@ pub use window::*;
 #[cfg(not(target_os = "windows"))]
 pub use hide_window::post_window_shown;
 pub use page_fade::post_page_fade;
+#[cfg(target_os = "linux")]
+pub(crate) use x11_window_id::x11_window_id_blocking;
 #[cfg(not(target_os = "windows"))]
 pub use window_maximized::*;
 pub use drag::*;

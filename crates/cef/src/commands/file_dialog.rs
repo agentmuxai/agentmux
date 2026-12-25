@@ -77,7 +77,7 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
         if let Some(dir) = spec.dir.as_ref().filter(|d| d.is_dir()) {
             dialog = dialog.set_directory(dir);
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         if let Some(owner) = spec.owner.and_then(owner::Owner::of) {
             dialog = dialog.set_parent(&owner);
         }
@@ -94,6 +94,56 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
         Ok(Some(path)) => Outcome::Chosen(path),
         Ok(None) => Outcome::Cancelled,
         Err(_) => Outcome::Failed("the file window stopped before it answered".into()),
+    }
+}
+
+/// The X11 window a dialog belongs to, as `rfd` takes it: the desktop portal gets its number. (`rfd` hands `zenity`
+/// none; the helper's `WINDOWID` does, see `file_dialog_helper`.)
+#[cfg(target_os = "linux")]
+mod owner {
+    use raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle, XlibDisplayHandle,
+        XlibWindowHandle,
+    };
+
+    pub(super) struct Owner(u32);
+
+    impl Owner {
+        /// None for a number that is no X11 window id: the dialog then opens with no owner rather than not at all.
+        pub(super) fn of(xid: isize) -> Option<Self> {
+            u32::try_from(xid).ok().filter(|xid| *xid != 0).map(Self)
+        }
+    }
+
+    impl HasWindowHandle for Owner {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            // SAFETY: a window's id is a plain number here, only ever written into the portal's request.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Xlib(XlibWindowHandle::new(self.0.into()))) })
+        }
+    }
+
+    impl HasDisplayHandle for Owner {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            // SAFETY: no display is given: an X11 window's id needs none.
+            Ok(unsafe { DisplayHandle::borrow_raw(RawDisplayHandle::Xlib(XlibDisplayHandle::new(None, 0))) })
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_window_id_reaches_the_dialog_as_it_is_and_no_window_owns_none() {
+            let owner = Owner::of(0x0260_0003).unwrap();
+            match owner.window_handle().unwrap().as_raw() {
+                RawWindowHandle::Xlib(handle) => assert_eq!(handle.window, 0x0260_0003),
+                other => panic!("not an X11 window: {other:?}"),
+            }
+            assert!(owner.display_handle().is_ok());
+            assert!(Owner::of(0).is_none());
+            assert!(Owner::of(-1).is_none());
+        }
     }
 }
 

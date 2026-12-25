@@ -57,6 +57,10 @@ const ENV_KEPT: &[&str] = &[
     "GDK_BACKEND",
 ];
 
+/// The dialog's owner for `zenity`, which `rfd` runs when the portal refuses and gives no owner: version 3 reads it
+/// here and stays in front of that window. Version 4 takes no owner at all.
+const ZENITY_OWNER_ENV: &str = "WINDOWID";
+
 /// Whether the helper keeps the variable `name` of the host's environment: the list above and the locale settings.
 fn keeps_env(name: &str) -> bool {
     ENV_KEPT.contains(&name) || name.starts_with("LC_")
@@ -74,6 +78,9 @@ pub(crate) fn run(spec: &DialogSpec) -> Outcome {
         if name.to_str().is_some_and(keeps_env) {
             cmd.env(name, value);
         }
+    }
+    if let Some(owner) = spec.owner {
+        cmd.env(ZENITY_OWNER_ENV, owner.to_string());
     }
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -176,7 +183,7 @@ mod tests {
         for name in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "HOME", "LC_ALL", "LC_TIME", "LD_LIBRARY_PATH"] {
             assert!(keeps_env(name), "{name} is kept");
         }
-        for name in ["AGENTMUX_AUTH_KEY", "AGENTMUX_IPC_TOKEN", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "AGENTMUX_AGENT_ID", "RUST_LOG", "LD_PRELOAD"] {
+        for name in ["AGENTMUX_AUTH_KEY", "AGENTMUX_IPC_TOKEN", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "AGENTMUX_AGENT_ID", "RUST_LOG", "LD_PRELOAD", ZENITY_OWNER_ENV] {
             assert!(!keeps_env(name), "{name} is not kept");
         }
     }
