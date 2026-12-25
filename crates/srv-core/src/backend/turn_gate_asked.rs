@@ -4,7 +4,8 @@
 //! That the turn gate's hook is running in an agent's process, while the gate enforces. The hook asks srv before each of
 //! the CLI's own gated tools and names the call; the CLI's stream names the calls it made. A gated call that ran and was
 //! never asked about means the process has no gate: its pane says so once, a marked turn is stopped, and the agent is
-//! given no message that would mark it until a new process of its CLI starts.
+//! given no message that would mark it while that stands, which for a CLI run a turn at a time is longer than the turn
+//! ([`Runs`]). It is kept in memory only: after this server starts again it is found at the next such call.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Once};
@@ -26,8 +27,23 @@ const NO_ANSWER: &str = "AgentMux did not answer; retry";
 /// The most ids of asked calls kept for one pane.
 const MOST_ASKED: usize = 4096;
 
+/// How the CLI of an agent's pane is run, which says how long a process found with no gate stays so.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Runs {
+    /// One process that stays up: a new one starts clean.
+    #[default]
+    Persistent,
+    /// On this computer, one process a turn: it stays so until a later turn asks about a call by name.
+    HostTurns,
+    /// In the container of this id, one process a turn: it stays so while the container is that one.
+    ContainerTurns(String),
+}
+
 #[derive(Default)]
 struct Pane {
+    runs: Runs,
+    /// A call of this process ran with no ask.
+    found_now: bool,
     asked: HashSet<String>,
     asked_in_order: VecDeque<String>,
     /// Gated calls seen in the stream whose result has not come.
@@ -54,6 +70,10 @@ pub fn asked(block_id: &str, id: &str) {
         return;
     }
     with_pane(block_id, |pane| {
+        // A later turn of a host agent that asks by name has the hook.
+        if pane.runs == Runs::HostTurns && !pane.found_now {
+            pane.ungated = false;
+        }
         if pane.asked.insert(id.to_string()) {
             pane.asked_in_order.push_back(id.to_string());
             if pane.asked_in_order.len() > MOST_ASKED {
@@ -65,14 +85,16 @@ pub fn asked(block_id: &str, id: &str) {
     });
 }
 
-/// A new process of the CLI starts for the agent in `block_id`: what was seen of the one before is forgotten.
-pub fn new_process(block_id: &str) {
-    if let Some(panes) = PANES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        panes.remove(block_id);
-    }
+/// A new process of the CLI starts for the agent in `block_id`, run as `runs` says: what was seen of the one before is
+/// forgotten, but that it had no gate is kept from one turn to the next of a CLI run a turn at a time.
+pub fn new_process(block_id: &str, runs: Runs) {
+    with_pane(block_id, |pane| {
+        let ungated = pane.ungated && runs != Runs::Persistent && pane.runs == runs;
+        *pane = Pane { runs, ungated, ..Pane::default() };
+    });
 }
 
-/// Whether the process of the agent in `block_id` was seen to run a gated call without asking.
+/// Whether the agent in `block_id` was seen to run a gated call without asking, and that still stands.
 pub fn is_ungated(block_id: &str) -> bool {
     super::turn_gate::enforcing() && with_pane(block_id, |pane| pane.ungated)
 }
@@ -116,7 +138,7 @@ pub fn observe(block_id: &str, frame: &Value, in_container: bool, broker: Option
     Some(Unasked { tool, marked })
 }
 
-/// The tool of the first call in `frame` that ran with no ask, and whether it is the first one seen of this process.
+/// The tool of the first call in `frame` that ran with no ask, and whether it is news: the first since none stood.
 /// Calls of subagents are in the same stream.
 fn unasked(block_id: &str, frame: &Value) -> Option<(String, bool)> {
     let kind = frame.get("type").and_then(Value::as_str)?;
@@ -140,6 +162,7 @@ fn unasked(block_id: &str, frame: &Value) -> Option<(String, bool)> {
                 if refused_before_it_ran || pane.asked.contains(&id) {
                     return None;
                 }
+                pane.found_now = true;
                 let first = !std::mem::replace(&mut pane.ungated, true);
                 Some((tool, first))
             })

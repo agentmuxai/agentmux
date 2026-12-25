@@ -299,7 +299,6 @@ impl SubprocessController {
         // function returns synchronously. This is required so the queue-drain
         // path inside the reader task can call `spawn_container_turn` without
         // needing the returned future to be `'static`.
-        crate::backend::turn_gate_asked::new_process(&self.block_id);
         tokio::spawn(steps::run_turn(turn, update_guard));
 
         Ok(())

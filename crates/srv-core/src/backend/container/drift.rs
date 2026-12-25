@@ -70,6 +70,11 @@ impl ContainerManager {
         version_of(labels.as_ref().and_then(|l| l.get(VERSION_LABEL)).map(String::as_str), &image_ref)
     }
 
+    /// The id of the container of that name now, which a recreate changes.
+    pub async fn container_id(&self, container_name: &str) -> Option<String> {
+        self.inner.docker.inspect_container(container_name, None).await.ok()?.id
+    }
+
     /// Removes the container so the next turn creates it again from the current image. The
     /// per-agent volumes (CLI, Claude home) and the bind-mounted workspace and memory stay;
     /// whatever else was installed inside the container is gone.

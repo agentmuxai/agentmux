@@ -395,7 +395,7 @@ impl SubprocessController {
         last_result_frame_read: FrameSlot,
         last_inband_error_read: FrameSlot,
     ) -> tokio::task::JoinHandle<()> {
-        crate::backend::turn_gate_asked::new_process(&self.block_id);
+        crate::backend::turn_gate_asked::new_process(&self.block_id, crate::backend::turn_gate_asked::Runs::HostTurns);
         let block_id_read = self.block_id.clone();
         let broker_read = self.broker.clone();
         let inner_read = Arc::clone(&self.inner);

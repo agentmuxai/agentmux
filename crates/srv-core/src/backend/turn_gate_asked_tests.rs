@@ -12,6 +12,16 @@ fn answers(id: &str, is_error: bool, content: Value) -> Value {
     json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": content }] } })
 }
 
+/// A call that ran: `None` when it was asked about, else whether it is news.
+fn ran(pane: &str, id: &str) -> Option<bool> {
+    unasked(pane, &calls(id, "Bash"));
+    unasked(pane, &answers(id, false, json!("ok"))).map(|(_, first)| first)
+}
+
+fn stands(pane: &str) -> bool {
+    with_pane(pane, |p| p.ungated)
+}
+
 /// The tool `frame` shows to have run with no ask.
 fn told(pane: &str, frame: &Value) -> Option<String> {
     unasked(pane, frame).map(|(tool, _)| tool)
@@ -26,9 +36,9 @@ fn a_gated_call_that_was_asked_about_passes_and_one_that_was_not_is_told_of() {
 
     assert_eq!(unasked(pane, &calls("t2", "Write")), None);
     assert_eq!(told(pane, &answers("t2", false, json!("written"))).as_deref(), Some("Write"));
-    assert!(with_pane(pane, |p| p.ungated));
-    new_process(pane);
-    assert!(!with_pane(pane, |p| p.ungated), "a new process is judged by what it does");
+    assert!(stands(pane));
+    new_process(pane, Runs::Persistent);
+    assert!(!stands(pane), "a new process is judged by what it does");
 }
 
 #[test]
@@ -74,12 +84,42 @@ fn an_ask_that_names_no_call_accounts_for_none() {
 #[test]
 fn only_the_first_call_with_no_ask_of_a_process_is_news_for_its_pane() {
     let pane = "asked-test-5";
-    let ran = |id: &str| {
-        unasked(pane, &calls(id, "Bash"));
-        unasked(pane, &answers(id, false, json!("ok"))).map(|(_, first)| first)
-    };
-    assert_eq!(ran("t1"), Some(true));
-    assert_eq!(ran("t2"), Some(false));
-    new_process(pane);
-    assert_eq!(ran("t3"), Some(true), "a new process is told of again");
+    assert_eq!(ran(pane, "t1"), Some(true));
+    assert_eq!(ran(pane, "t2"), Some(false));
+    new_process(pane, Runs::Persistent);
+    assert_eq!(ran(pane, "t3"), Some(true), "a new process is told of again");
+}
+
+#[test]
+fn a_container_agent_stays_without_a_gate_until_its_container_is_another() {
+    let pane = "asked-test-6";
+    let first = || Runs::ContainerTurns("first".to_string());
+    new_process(pane, first());
+    assert_eq!(ran(pane, "t1"), Some(true));
+    new_process(pane, first());
+    assert!(stands(pane), "a second turn of the same container");
+    asked(pane, "t2");
+    assert!(stands(pane), "an ask does not clear it there");
+    assert_eq!(ran(pane, "t3"), Some(false), "no second line");
+    new_process(pane, Runs::ContainerTurns("second".to_string()));
+    assert!(!stands(pane), "a new container is judged by what it does");
+    assert_eq!(ran(pane, "t4"), Some(true));
+}
+
+#[test]
+fn a_host_agent_run_a_turn_at_a_time_stays_without_a_gate_until_a_later_turn_asks_by_name() {
+    let pane = "asked-test-7";
+    new_process(pane, Runs::HostTurns);
+    assert_eq!(ran(pane, "t1"), Some(true));
+    asked(pane, "t2");
+    assert!(stands(pane), "an ask of the turn it was found in");
+    new_process(pane, Runs::HostTurns);
+    assert!(stands(pane), "a new turn alone");
+    asked(pane, "");
+    assert!(stands(pane), "an ask that names no call");
+    assert_eq!(ran(pane, "t3"), Some(false), "no second line");
+    new_process(pane, Runs::HostTurns);
+    asked(pane, "t4");
+    assert!(!stands(pane));
+    assert_eq!(ran(pane, "t5"), Some(true), "found again, and told of again");
 }

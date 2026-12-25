@@ -92,6 +92,19 @@ pub(super) struct Read {
     alive: bool,
 }
 
+impl Turn {
+    /// The turn gate's record of a process with no gate lasts as long as the container it was found in
+    /// (`turn_gate_asked`), so it is told which one this turn runs in.
+    async fn tell_the_gate_its_container(&mut self) {
+        if !crate::backend::turn_gate::enforcing() {
+            return;
+        }
+        if let Some(id) = self.cm.container_id(&self.container_name).await {
+            crate::backend::turn_gate_asked::new_process(&self.block_id, crate::backend::turn_gate_asked::Runs::ContainerTurns(id));
+        }
+    }
+}
+
 /// Run one container turn to its end.
 pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwLockReadGuard<()>) {
     let _update_guard = update_guard;
@@ -131,6 +144,9 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     // What the kernel has killed for memory in this container so far: a rise by the end of the turn says why
     // something in it died (SPEC_CONTAINER_AGENT_RESOURCE_LIMITS_2026_10_29.md §5).
     let oom_before = if startup_failed { None } else { turn.cm.oom_kill_count(&turn.container_name).await };
+    if !startup_failed {
+        turn.tell_the_gate_its_container().await;
+    }
     let exec_session = match turn.open_exec(startup_failed, &mut prompt_path_for_kill).await {
         Ok(s) => s,
         Err(e) => {
