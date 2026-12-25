@@ -1149,14 +1149,7 @@ unsafe extern "system" fn floating_pane_wndproc(
 unsafe fn size_frontend_browser(hwnd: *mut std::ffi::c_void) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    // Walk the sibling Z-order from topmost (GW_CHILD) to the
-    // bottom-most direct child = the frontend browser.
-    let mut frontend = GetWindow(hwnd, GW_CHILD);
-    let mut next = frontend;
-    while !next.is_null() {
-        frontend = next;
-        next = GetWindow(next, GW_HWNDNEXT);
-    }
+    let frontend = reveal::frontend_child(hwnd);
     if !frontend.is_null() {
         let mut rc = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
         if GetClientRect(hwnd, &mut rc) != 0 {
