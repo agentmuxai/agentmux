@@ -573,6 +573,12 @@ describe("a spend cap on a harness whose requests nothing can refuse", () => {
         expect(d.secondaries).not.toContain("reset_spend");
     });
 
+    it("offers no Details on a spend card, which has nothing to put there", () => {
+        for (const routeId of ["dsh", "openrouter"]) expect(stopped(routeId).secondaries).not.toContain("details");
+        const route = resolveUnavailable(facts({ spend: { at: NOW, scope: "route", spent: 100, cap: 100, route: "OpenRouter" } }))!;
+        expect(route.secondaries).toEqual(["dismiss"]);
+    });
+
     it("leaves a route through the gateway as it is: its requests are refused, and the day can be reset", () => {
         const d = stopped("openrouter");
         expect(d.sentence).toContain("its requests are refused");

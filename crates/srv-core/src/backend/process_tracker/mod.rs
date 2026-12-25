@@ -223,6 +223,12 @@ pub trait TrackerHandle: Send + Sync {
         self.list_members().into_iter().map(|p| p.pid).collect()
     }
 
+    /// [`member_pids`](Self::member_pids) from a read made no earlier than `asked`, for a decision about one process that may
+    /// have started a moment ago. A tracker that asks the system each time answers with that.
+    fn member_pids_since(&self, _asked: std::time::Instant) -> Vec<u32> {
+        self.member_pids()
+    }
+
     /// Whether this tree holds any process of `chain` (a process and its ancestors) because of how it was started: the tree's
     /// roots and what descends from them, or the kernel's own grouping, never what a process's environment says. A tracker
     /// that also counts processes carrying the block's environment tag answers differently from

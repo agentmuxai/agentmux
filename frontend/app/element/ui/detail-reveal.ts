@@ -32,3 +32,20 @@ export function revealDetail(detail: HTMLElement, card: HTMLElement): void {
     const delta = Math.min(d.bottom - s.bottom, card.getBoundingClientRect().top - s.top);
     if (delta > 0) scroller.scrollTop += delta / zoom;
 }
+
+/**
+ * As revealDetail, and also back up to a question that opened above the view: it was asked by a button further down
+ * (in the card's details), so the person would otherwise see nothing happen. The card it hangs under comes too when
+ * both fit; otherwise the question's top, where its title is.
+ */
+export function revealQuestion(question: HTMLElement, card: HTMLElement): void {
+    const scroller = findScrollParent(question);
+    if (!scroller) return;
+    const q = question.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    if (q.top >= s.top) return revealDetail(question, card);
+    const c = card.getBoundingClientRect();
+    const zoom = scroller.offsetHeight > 0 ? s.height / scroller.offsetHeight : 1;
+    const top = q.bottom - c.top <= s.height ? c.top : q.top;
+    scroller.scrollTop += (top - s.top) / zoom;
+}
