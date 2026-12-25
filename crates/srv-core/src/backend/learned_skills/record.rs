@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Who a learned skill reaches.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/", rename = "LearnedSkillScope")]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// The agent that did the task: what a task review writes.
@@ -18,7 +19,8 @@ pub enum Scope {
 }
 
 /// Where a learned skill stands. `Pinned` is the person's switch: no pass may then touch it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/", rename = "LearnedSkillState")]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     #[default]

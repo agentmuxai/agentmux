@@ -13,6 +13,7 @@
 
 import { createResource, createSignal, onCleanup, For, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import type { AppSkillHere } from "@/types/rpc/AppSkillHere";
+import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -26,6 +27,7 @@ import { SkillImportPanel, SkillImportResult } from "./skill-import";
 import { SkillMatrix } from "./skill-matrix";
 import { AppFilterRow, SkillAppDetail } from "./skill-app";
 import { SkillBrowse } from "./skill-browse";
+import { SkillLearnedDetail, SkillLearnedList } from "./skill-learned";
 import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type AppFilter } from "./skill-app-model";
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
@@ -102,6 +104,8 @@ interface ManagerState {
     setFilter: Setter<AppFilter>;
     /** Where each installed App skill's application is on this computer, by skill id; empty until srv answers. */
     appHere: Accessor<Record<string, AppSkillHere>>;
+    /** The skills learned from finished tasks; empty until srv answers. */
+    learned: Accessor<LearnedSkillItem[]>;
 }
 
 function createManagerState(): ManagerState {
@@ -120,7 +124,13 @@ function createManagerState(): ManagerState {
         async () => Object.fromEntries((await RpcApi.AppSkillsHereCommand(TabRpcClient, {})).items.map((h) => [h.skill_id, h])),
     );
     const appHere = () => (here.error ? {} : (here() ?? {}));
-    return { model, importing, setImporting, showMatrix, setShowMatrix, showBrowse, setShowBrowse, filter, setFilter, appHere };
+    // Read again with the catalog too: an archive or a restore refreshes it.
+    const [learnedList] = createResource(
+        () => model.revisionAtom(),
+        async () => (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [],
+    );
+    const learned = () => (learnedList.error ? [] : (learnedList.latest ?? []));
+    return { model, importing, setImporting, showMatrix, setShowMatrix, showBrowse, setShowBrowse, filter, setFilter, appHere, learned };
 }
 
 const inDetail = (m: ManagerState) =>
@@ -206,7 +216,18 @@ function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element
 
 function SkillList(p: { m: ManagerState }): JSX.Element {
     const model = p.m.model;
-    const shown = () => filterSkills(model.skillsAtom(), p.m.filter());
+    // A learned skill has its own section below, so it isn't listed twice.
+    const learnedIds = () => new Set(p.m.learned().map((item) => item.id));
+    const shown = () => filterSkills(model.skillsAtom(), p.m.filter()).filter((skill) => !learnedIds().has(skill.id));
+    const learned = () => (p.m.filter() === "app" ? [] : p.m.learned());
+    const openLearned = (id: string) => {
+        const skill = model.skillsAtom().find((s) => s.id === id);
+        if (!skill) return;
+        p.m.setImporting(null);
+        p.m.setShowMatrix(false);
+        p.m.setShowBrowse(false);
+        model.handleSelect(skill);
+    };
     return (
         <div class="agent-primitive-modal-list ui-density-compact">
             <div class="primitive-card-actions">
@@ -248,7 +269,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <AppFilterRow value={p.m.filter()} onChange={p.m.setFilter} />
             </div>
             <Show
-                when={shown().length > 0}
+                when={shown().length > 0 || learned().length > 0}
                 fallback={
                     <div class="agent-primitive-modal-list-empty">
                         {p.m.filter() === "app" ? t("skill.manager.emptyApp") : t("skill.manager.empty")}
@@ -262,6 +283,9 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                         keyOf={(skill) => skill.id}
                         renderCard={(skill) => <SkillCard m={p.m} skill={skill} />}
                     />
+                    <Show when={learned().length > 0}>
+                        <SkillLearnedList items={learned()} agents={model.agentsAtom()} onOpen={openLearned} />
+                    </Show>
                 </div>
             </Show>
         </div>
@@ -345,6 +369,9 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
             <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
+            <Show when={p.m.learned().find((item) => item.id === skill().id)}>
+                {(item) => <SkillLearnedDetail model={model} item={item()} />}
+            </Show>
             <SkillReach model={model} skill={skill()} />
             <SkillBoundAgents model={model} skill={skill()} />
             <Show when={skill().source}>

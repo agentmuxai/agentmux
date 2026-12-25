@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::error::StoreError;
+use super::skills::Skill;
 use super::store::Store;
 use crate::backend::learned_skills::record::{Record, Scope, State};
 
@@ -57,6 +58,18 @@ impl Store {
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         Ok(rows.into_iter().filter_map(|(id, json)| Some((id, serde_json::from_str(&json).ok()?))).collect())
+    }
+
+    /// Every learned skill with its record, by name. A record whose skill is gone is left out.
+    pub fn learned_skill_list(&self) -> Result<Vec<(Skill, Record)>, StoreError> {
+        let mut out = Vec::new();
+        for (id, record) in self.learned_skill_map()? {
+            if let Some(skill) = self.skill_get(&id)? {
+                out.push((skill, record));
+            }
+        }
+        out.sort_by(|a, b| a.0.name.cmp(&b.0.name).then_with(|| a.0.id.cmp(&b.0.id)));
+        Ok(out)
     }
 
     /// The ids of the archived skills: no agent is given one.
@@ -109,7 +122,6 @@ impl Store {
 #[cfg(test)]
 mod learned_tests {
     use super::*;
-    use crate::backend::storage::skills::Skill;
 
     fn stores() -> (Store, Store) {
         let mstore = Store::open_in_memory().unwrap();
@@ -165,6 +177,21 @@ mod learned_tests {
         c.learned_skill_note_use("a1", "no-such-skill", 30).unwrap();
         let record = c.learned_skill_get("fix-ci").unwrap().unwrap();
         assert_eq!((record.use_count, record.last_used_ms), (2, Some(20)));
+    }
+
+    #[test]
+    fn the_list_has_the_learned_skills_by_name_archived_ones_too() {
+        let (_, c) = stores();
+        skill(&c, "write-docs");
+        skill(&c, "fix-ci");
+        skill(&c, "by-hand");
+        c.learned_skill_put("write-docs", &learned("a1", Scope::Agent)).unwrap();
+        c.learned_skill_put("fix-ci", &learned("a2", Scope::Workspace)).unwrap();
+        c.learned_skill_put("gone", &learned("a1", Scope::Agent)).unwrap();
+        c.learned_skill_set_archived("write-docs", true, 7).unwrap();
+        let listed = c.learned_skill_list().unwrap();
+        let names: Vec<(&str, State)> = listed.iter().map(|(s, r)| (s.name.as_str(), r.state)).collect();
+        assert_eq!(names, vec![("fix-ci", State::Active), ("write-docs", State::Archived)]);
     }
 
     #[test]
