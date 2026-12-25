@@ -223,6 +223,8 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
 /// ([`SETTING_STOP_KEEPS_BACKGROUND`]). Errors with `NOT_RUNNING` when the
 /// block has no controller, as `agent.stop` always has.
 pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
+    // Said before the run ends, so the turn end it causes is never judged or continued.
+    crate::backend::user_stop::note_user_stop(block_id);
     let report = end_run(state, block_id, graceful, stop_background).await?;
     // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
     use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};

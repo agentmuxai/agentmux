@@ -210,7 +210,7 @@ fn register_object_meta(engine: &Arc<WshRpcEngine>, state: &AppState) {
 fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let event_bus = state.event_bus.clone();
-    let cmd: CommandSetMetaData =
+    let mut cmd: CommandSetMetaData =
         serde_json::from_value(data).map_err(|e| format!("setmeta: {e}"))?;
     let oref_str = cmd.oref.to_string();
     refuse_agent_meta_write(&mstore, ctx, &oref_str, &cmd.meta)?;
@@ -222,6 +222,14 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
     // this is now suppressed unless RUST_LOG=debug is set.
     tracing::debug!(oref = %oref_str, keys = ?meta_keys, "SetMeta");
     crate::server::browser_owner::guard_client_meta_write(&oref_str, &cmd.meta)?;
+    // The window launching an agent into a pane, or taking it out: the Supervisor's settings go with their agent.
+    if ctx.agent_id.is_empty() {
+        let held = oref_str.strip_prefix("block:").and_then(|id| mstore.get::<Block>(id).ok().flatten());
+        if let Some(block) = held {
+            let also = crate::backend::supervisor::control::carried_settings(&block.meta, &cmd.meta);
+            cmd.meta.extend(also);
+        }
+    }
     // Text kept to be sent as the person's is stored only for the person's window.
     let (theirs, rest): (MetaMapType, MetaMapType) = cmd.meta.clone().into_iter().partition(|(key, _)| person_text::is_key(key));
     if !theirs.is_empty() {
@@ -272,13 +280,17 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
-/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`].
+/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
+/// `supervisor:*` key: the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
     }
     if meta.get(crate::server::browser_owner::OWNER_META_KEY).is_some_and(serde_json::Value::is_null) {
         return Err("FORBIDDEN: Take over a browser pane is the person's act; an agent that is done with a pane closes it or leaves it".to_string());
+    }
+    if meta.keys().any(|key| key.starts_with("supervisor:")) {
+        return Err("FORBIDDEN: a pane's supervisor settings are not written with setmeta; use the Supervisor tool, or ask the person".to_string());
     }
     super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)?;
     if let Some(key) = meta.keys().find(|key| !AGENT_PANE_KEYS.contains(&key.as_str())) {

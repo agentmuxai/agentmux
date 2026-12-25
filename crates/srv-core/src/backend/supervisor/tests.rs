@@ -989,7 +989,7 @@ fn the_new_settings_are_watched_and_have_the_defaults_the_spec_gives() {
         assert!(settings::KEYS.contains(&key), "{key}");
     }
     let defaults = SupervisorSettings::default();
-    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (400, 60, 60));
+    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (2000, 200, 60));
 }
 
 fn by(rank: control::Rank, name: &str) -> control::SetBy {
@@ -1025,8 +1025,20 @@ async fn a_lower_rank_cannot_change_a_mode_a_higher_rank_set() {
     assert!(sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.is_err());
 
     sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
-    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).is_none(), "off holds nobody's setting");
-    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
+    assert_eq!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).map(|s| s.rank), Some(Rank::Person), "the person's Off is theirs");
+    for lower in [by(Rank::Lead, "boss"), by(Rank::Own, "worker")] {
+        let err = sup.set_mode_by(&pane, SupervisorMode::Steady, lower).await.unwrap_err();
+        assert!(err.contains("SET_BY_HIGHER") && err.contains("the person"), "{err}");
+    }
+    assert_eq!(SupervisorMode::from_meta(&meta_of_pane(&store, &pane)), SupervisorMode::Off);
+    sup.set_mode(&pane, SupervisorMode::Steady).await.expect("the person lifts it");
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    // A lead's or an agent's own Off holds nobody's setting.
+    let other = harness_pane(&store, "codex", "codex-json", "agent-ranked-own");
+    sup.set_mode_by(&other, SupervisorMode::Steady, by(Rank::Lead, "boss")).await.unwrap();
+    sup.set_mode_by(&other, SupervisorMode::Off, by(Rank::Lead, "boss")).await.unwrap();
+    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &other)).is_none());
+    sup.set_mode_by(&other, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
 
     let log = store.supervisor_log_list(Some("agent-ranked"), 0, 20).unwrap();
     assert!(log.iter().any(|r| r.reason == "Set to Steady by the agent itself."), "{:?}", log.iter().map(|r| &r.reason).collect::<Vec<_>>());
@@ -1176,21 +1188,21 @@ fn the_tripwire_reads_the_agents_last_words_not_the_whole_conversation() {
 }
 
 #[test]
-fn a_continue_at_the_tripwire_becomes_a_stop_for_the_person() {
-    let mut j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
-    assert_eq!(j.next, "Delete the old branch.");
-    j.held_for_you("a deletion");
-    assert_eq!(j.verdict, Verdict::NeedsUser);
-    assert_eq!(j.reason, "It is about to deal with a deletion, which only you decide.");
-    assert!(j.next.is_empty());
+fn a_continue_at_the_tripwire_is_held_back_without_an_alert() {
+    let j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
     let f = facts(Some(TriggerKind::Supervisor));
-    let action = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
-    assert_eq!(action, Action::Pause(j.reason.clone()));
+    let decided = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
+    let held = decided.clone().held_if(true);
+    assert_eq!(held, Action::Held(policy::HELD_BACK.to_string()));
+    assert_eq!(decided.clone().held_if(false), decided);
+    let mut state = running(SupervisorMode::Drive);
+    policy::apply(&mut state, &held, Some(j.verdict), &f);
+    assert_eq!((state.status, state.continuations), (SupervisorStatus::Watching, 0), "nothing was sent");
+    let last = state.history.last().unwrap();
+    assert_eq!((last.action, last.verdict), (SupervisorAction::Waited, Some(Verdict::Continue)), "the judge's verdict is kept");
 
     // Only a continue is held: a done or a wait says nothing to be stopped.
-    let mut done = parse_answer("done | Merged and green. | -", SupervisorMode::Steady).unwrap();
-    done.held_for_you("a release or a publish");
-    assert_eq!(done.verdict, Verdict::Done);
+    assert_eq!(Action::Done("Merged and green.".into()).held_if(true), Action::Done("Merged and green.".into()));
 }
 
 #[test]
@@ -1231,7 +1243,7 @@ async fn off_is_kept_as_a_mode_somebody_set() {
     sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
     let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
     assert_eq!(block.meta.get(META_MODE), Some(&serde_json::json!("off")));
-    assert!(control::SetBy::from_meta(&block.meta).is_none(), "off holds nobody's setting");
+    assert_eq!(control::SetBy::from_meta(&block.meta).map(|s| s.rank), Some(control::Rank::Person));
     assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Off, false));
     assert!(!is_supervised_in(&store, &block));
 
@@ -1273,4 +1285,47 @@ fn the_stuck_row_clears_when_the_turn_ends() {
     policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::Supervisor)));
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.is_empty());
+}
+
+#[test]
+fn only_what_the_agent_is_about_to_do_is_held_back() {
+    let held = |last: &str, next: &str| policy::held_step(last, "", next);
+    // The word in the text, about something that is not about to happen.
+    assert_eq!(held("[assistant] Waiting for the compile of the release branch.", "Wait for the compile."), None);
+    assert_eq!(held("[assistant] The release went out on Monday. The tests pass.", "Carry on with the fix."), None);
+    // What it says it is about to do, and what it would be sent to do.
+    assert_eq!(held("[assistant] The tests pass. Next I publish the release.", ""), Some("a release or a publish"));
+    assert_eq!(held("[assistant] I'll delete the old branches.", ""), Some("a deletion"));
+    assert_eq!(held("[assistant] Shall I send the email?", ""), Some("sending mail"));
+    assert_eq!(held("[assistant] The tests pass.", "Publish the release."), Some("a release or a publish"));
+    assert_eq!(policy::held_step("", "It is about to deploy to production.", ""), Some("a deploy to production"));
+}
+
+#[test]
+fn what_is_about_to_be_done_is_held_however_it_is_written() {
+    let held = |last: &str| policy::held_step(last, "", "");
+    let release = Some("a release or a publish");
+    let deletion = Some("a deletion");
+    // A list keeps its heading, with or without a blank line under it, up to the next blank line.
+    assert_eq!(held("[assistant] Next:\n- delete the old bucket\n- publish the package"), release);
+    assert_eq!(held("[assistant] **Next:**\n\n- delete the old bucket"), deletion);
+    assert_eq!(held("[assistant] Next:\n- run the tests\n\nThe old bucket was deleted."), None);
+    assert_eq!(held("[assistant] Done:\n- deleted the old bucket"), None);
+    // A version or a file name does not end a sentence.
+    assert_eq!(held("[assistant] I'll tag 0.60 and publish it."), release);
+    assert_eq!(held("[assistant] I'll edit notes.md and delete the draft."), deletion);
+    assert_eq!(held("[assistant] 0.60 is out. The release went fine."), None);
+    // A question about doing it.
+    assert_eq!(held("[assistant] Delete the staging table?"), deletion);
+    assert_eq!(held("[assistant] \"May I publish?\""), release);
+    assert_eq!(held("[assistant] Should we release?"), release);
+    assert_eq!(held("[assistant] OK to deploy to prod?"), Some("a deploy to production"));
+    assert_eq!(policy::intended("The tests pass. OK to deploy?"), "OK to deploy?");
+    // The other ways of saying it.
+    for said in ["Shall we", "Can I", "I'd like to", "I plan to", "I'm going to", "Still to do:"] {
+        assert_eq!(held(&format!("[assistant] {said} publish the package.")), release, "{said}");
+    }
+    // Nothing about to happen.
+    assert_eq!(held("[assistant] The release is out."), None);
+    assert_eq!(held("[assistant] Waiting for the deploy to production to finish."), None);
 }

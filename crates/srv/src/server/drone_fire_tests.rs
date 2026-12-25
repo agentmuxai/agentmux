@@ -92,11 +92,13 @@ async fn a_long_drone_name_still_files_the_request() {
 }
 
 #[test]
-fn the_payload_is_told_by_size_and_a_short_digest_so_two_payloads_are_two_requests() {
+fn the_payload_is_told_by_size_and_digest_so_two_payloads_are_two_requests() {
     assert_eq!(payload_fact(&Value::Null), "none");
     let one = payload_fact(&json!({ "a": 1 }));
     let two = payload_fact(&json!({ "a": 2 }));
     assert!(one.starts_with("7 bytes, sha256 ") && one != two, "{one} / {two}");
+    // Two requests with the same facts are joined into one, so the whole digest tells payloads apart.
+    assert_eq!(one.rsplit(' ').next().map(str::len), Some(64), "{one}");
 }
 
 #[test]
