@@ -89,7 +89,7 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         ["success", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
         ["auth_failed", false, { agentReady: true, authStatus: "unauthenticated", canRetry: true }],
         ["error", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
-        ["fatal", false, { agentReady: false, authStatus: "unknown", canRetry: false }],
+        ["fatal", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
     ] as const)("MountFinished(%s, confirmed=%s)", (result, authConfirmed, expected) => {
         const { state, events } = run([{ type: "MountStarted" }, { type: "MountFinished", result, authConfirmed }]);
         expect(state).toMatchObject({ ...expected, mountRunning: true });

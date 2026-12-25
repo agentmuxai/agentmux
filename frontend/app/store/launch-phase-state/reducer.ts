@@ -187,10 +187,11 @@ function onMountFinished(state: LaunchPhaseState, command: Cmd<"MountFinished">)
                 next = { ...state, canRetry: true, agentReady: true, authStatus: "unauthenticated" };
             }
             break;
+        // `agentReady` false reads as still launching ("Working…"), so every ending sets it. After a fatal one
+        // (no CLI, no container runtime) a message goes to the backend, which says what is wrong.
         case "error":
-            next = { ...state, agentReady: true };
-            break;
         case "fatal":
+            next = { ...state, agentReady: true };
             break;
     }
     return { state: next, events: [{ type: "mount-finished", result: command.result }] };

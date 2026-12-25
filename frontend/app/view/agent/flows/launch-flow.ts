@@ -156,7 +156,7 @@ export const RUNTIME_CHECK_RETRY_MS = 2000;
 /**
  * Whether the container runtime is up, for a container agent's launch (`containerRuntimeMissing` acts on it). A probe that got no answer is not a "no": a
  * restart that re-creates the containers keeps the daemon busy for longer than the probe's timeout, and a "no" there
- * ended the launch as fatal, which leaves the pane on a "Working…" row that never clears. So an unanswered probe is
+ * would end as fatal the launch of a container agent that was only slow to answer. So an unanswered probe is
  * asked again, and after the last attempt it is `unknown`, which the launch goes on from (the backend starts the
  * container with the first message and says so if it cannot). Only the daemon's own "not available" is `missing`.
  */
