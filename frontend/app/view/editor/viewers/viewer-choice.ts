@@ -18,7 +18,7 @@ export type ViewerId = "text" | "large" | "table" | "image" | "media" | "pdf" | 
 /** readeditorfile's cap: a larger text file isn't loaded into CodeMirror. */
 export const TEXT_MAX_BYTES = 10_000_000;
 
-const VIEWER_IDS: readonly ViewerId[] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
+export const VIEWER_IDS: readonly ViewerId[] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
 
 export const VIEWER_LABELS: Record<ViewerId, { label: string; icon: string }> = {
     text: { get label() { return t("infoCard.kind.text"); }, icon: "file-lines" },
