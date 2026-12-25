@@ -374,6 +374,11 @@ fn conversation_zones(fs: &FileStore, def: &str) -> Vec<String> {
     archives.into_iter().map(|(_, z)| z).chain([format!("agent:{def}:current")]).collect()
 }
 
+/// Whether a session of `provider` is imported as its whole file, not as the line records History reads.
+pub(crate) fn imports_whole(provider: &str) -> bool {
+    [Harness::Claude, Harness::Codex].into_iter().any(|h| h.provider() == provider && h.proof() == Proof::Whole)
+}
+
 /// Where what the store lacks is imported: a zone of the agent's own, not its transcript zone, so a new conversation
 /// (which clears that) never erases it.
 pub(crate) fn provider_zone(uid: &str) -> Option<String> {

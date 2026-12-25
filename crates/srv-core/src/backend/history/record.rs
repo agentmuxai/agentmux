@@ -234,8 +234,12 @@ impl AgentRecords {
 
         // The segment log (#3676) names every session a spawn ran since it
         // shipped, even one whose output never reached the record.
+        let mut whole = std::collections::HashSet::new();
         for segment in crate::backend::continuity_segments::segments(store, uid) {
             let Some(sid) = segment.start.provider_session_id else { continue };
+            if crate::backend::provider_sessions::imports_whole(&segment.start.provider) {
+                whole.insert(sid.clone());
+            }
             by_id.entry(sid.clone()).or_insert_with(|| {
                 order.push(sid.clone());
                 RecordSession {
@@ -253,7 +257,7 @@ impl AgentRecords {
         let position: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         let mut sessions: Vec<RecordSession> = by_id.into_values().collect();
         if let Some(provider) = crate::backend::provider_sessions::provider_zone(uid) {
-            for session in &mut sessions {
+            for session in sessions.iter_mut().filter(|s| !whole.contains(&s.session_id)) {
                 let sid = &session.session_id;
                 let file = crate::backend::transcript::provider_end::import_name(sid, &format!("{sid}.jsonl"));
                 if matches!(store.stat(&provider, &file), Ok(Some(_))) {
@@ -692,6 +696,38 @@ mod tests {
         let (sessions, _) = records.sessions_of(UID);
         let texts: Vec<String> = records.read(&sessions[0]).unwrap().0.into_iter().map(|m| m.content).collect();
         assert_eq!(texts, vec!["in the record", "cut off by a crash"]);
+    }
+
+    /// A Codex rollout is imported whole, and none of its lines is a message History reads: nothing to load for it.
+    #[test]
+    fn a_session_imported_as_a_whole_file_is_not_read_as_messages() {
+        let fs = store();
+        let start = crate::backend::continuity_segments::Start {
+            segment_id: String::new(),
+            agent_uid: UID.into(),
+            definition_id: Some(UID.into()),
+            provider: "codex".into(),
+            config_dir: None,
+            provider_session_id: Some("thread-1".into()),
+            cwd: "/work/a".into(),
+            channel: "test".into(),
+            agentmux_version: "0.0.0".into(),
+            block_id: "b".into(),
+            zone: None,
+            byte_start: None,
+            started_at_ms: 1_000,
+            continuity_rung: crate::backend::continuity_segments::Rung::Fresh,
+            predecessor_segment_id: None,
+            lease_epoch: None,
+            identity_key: None,
+            forked_from: None,
+        };
+        crate::backend::continuity_segments::record_start(&fs, start).unwrap();
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/thread-1/thread-1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let (sessions, _) = AgentRecords::new(Some(fs)).sessions_of(UID);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].imported, None);
     }
 
     /// Sessions come from the `session_id` each line carries; the message a
