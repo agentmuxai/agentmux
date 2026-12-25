@@ -1013,6 +1013,29 @@ fn a_file_that_looks_clean_but_ends_in_a_fragment_is_not_recorded_as_clean_to_it
 }
 
 #[test]
+fn a_kept_file_with_a_long_unfinished_reply_is_measured_again_when_the_reply_finishes() {
+    let text_of_reply = "a long answer ".repeat(300);
+    let mut lines = clean_turns(20);
+    lines.push(user("the last question"));
+    lines.extend(fragments("last", &text_of_reply));
+    let fs = store(&lines);
+    // `max_tail: 0`: the unfinished reply is too long to be left as the live window, so the measure plans it too.
+    let opts = Options { max_tail: 0, busy_swap_max: 100, ..quick() };
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Kept);
+    assert_eq!(text(&fs, "output"), join(&lines), "not a byte changed");
+    let d = done(&fs);
+    assert_eq!(d["bytes_after"], join(&lines).len() as i64, "the fragments are before the boundary");
+    assert_eq!(d["pending_fragments"], 6, "so they are recorded as pending: {d}");
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact, "nothing was appended");
+    // The reply finishes: its fragments are now worth a rewrite, and the pass sees them.
+    fs.append_lines(ZONE, "output", join(&[assistant("last", &text_of_reply), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("\"stream_event\""));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+}
+
+#[test]
 fn a_file_with_little_to_drop_in_its_last_turn_is_kept_whole() {
     let mut lines = clean_turns(200);
     lines.extend(old_turn(1));

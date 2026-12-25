@@ -76,7 +76,9 @@ pub(super) fn measure(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &At
 impl Build<'_> {
     /// The done record of a file left as it stands (generation `gen`, `size` bytes): no map, as no position moves.
     /// It is compact up to `pos`, the end of what was planned, so the next pass looks at everything after it. What a
-    /// rewrite would have dropped before it stays, so nothing is pending there.
+    /// rewrite would have dropped before it stays. A long reply that has not finished is planned too, so `pos` can be
+    /// past its fragments: they are recorded as pending, as a swap records them, and the whole file is measured again
+    /// once it changes.
     fn kept_record(&self, gen: &str, size: i64) -> Vec<u8> {
         let done = json!({
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
@@ -85,7 +87,8 @@ impl Build<'_> {
             "lines_before": self.old_lines, "lines_after": self.old_lines,
             "stamps_at": self.stamps_from(),
             "dropped_fragments": 0, "interrupted_lines": 0, "coalesced_chunks": 0,
-            "unproven_fragments": 0, "pending_fragments": 0, "orphan_fragments": 0,
+            "unproven_fragments": 0, "orphan_fragments": 0,
+            "pending_fragments": self.report.stats.pending_fragments,
             "kept": true,
             "would_drop_fragments": self.report.stats.dropped_fragments,
             "ok": true,
