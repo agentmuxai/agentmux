@@ -22,8 +22,28 @@ describe("readToolResult (SPEC_AGENT_PANE_TOOL_RESULT_UNLOADING_2026_10_01 §3.4
         expect(node.resultSource).toEqual({ stream: "b:blk", gen: "g1", line: 41 });
         const readLine = vi.fn().mockResolvedValue({ lines: [toolResult], stream: "b:blk", gen: "g1" });
         const result = await readToolResult({ ...node, result: undefined }, "claude-stream-json", readLine);
-        expect(readLine).toHaveBeenCalledWith(41);
+        expect(readLine).toHaveBeenCalledWith(41, "g1");
         expect(result).toEqual(node.result);
+    });
+
+    /** The server's answer to `expect_gen` of a generation that is gone: no lines, and where the line after the range is now. */
+    const rewritten = (offset?: number) => ({ lines: [], stream: "b:blk", gen: "g2", gen_mismatch: true, offset });
+
+    it("finds the line where it is now, after a pass joined pieces and started a new generation", async () => {
+        const node = parsedTool();
+        // Three lines above it were joined: line 41 is line 38 now, so the line after it is 39.
+        const readLine = vi.fn(async (line: number, gen: string) =>
+            gen !== "g2" ? rewritten(39) : { lines: [line === 38 ? toolResult : toolUse], stream: "b:blk", gen: "g2" },
+        );
+        const result = await readToolResult({ ...node, result: undefined }, "claude-stream-json", readLine);
+        expect(result).toEqual(node.result);
+        expect(readLine.mock.calls).toEqual([[41, "g1"], [38, "g2"]]);
+    });
+
+    it("returns null when the server can't say where the line went", async () => {
+        const readLine = vi.fn().mockResolvedValue(rewritten(undefined));
+        expect(await readToolResult(parsedTool(), "claude-stream-json", readLine)).toBeNull();
+        expect(readLine).toHaveBeenCalledTimes(1);
     });
 
     it("returns null when the stream or generation moved on", async () => {

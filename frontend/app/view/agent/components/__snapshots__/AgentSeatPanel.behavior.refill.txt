@@ -9,6 +9,8 @@
           <div data-stand="Select" data-value="leader">
             <span data-option="" data-disabled="true">
               "Choose a role…"
+            <span data-option="foreman" data-disabled="false">
+              "Foreman"
             <span data-option="leader" data-disabled="false">
               "Leader"
             <span data-option="worker" data-disabled="false">
@@ -16,7 +18,7 @@
             <span data-option="specialist" data-disabled="false">
               "Specialist"
             <span data-option="platform_tester" data-disabled="false">
-              "Platform tester"
+              "Tester"
             <span data-option="analyst" data-disabled="false">
               "Analyst"
             <span data-option="super" data-disabled="false">
@@ -58,6 +60,8 @@
           <div data-stand="Select" data-value="leader">
             <span data-option="" data-disabled="true">
               "Choose a role…"
+            <span data-option="foreman" data-disabled="false">
+              "Foreman"
             <span data-option="leader" data-disabled="false">
               "Leader"
             <span data-option="worker" data-disabled="false">
@@ -65,7 +69,7 @@
             <span data-option="specialist" data-disabled="false">
               "Specialist"
             <span data-option="platform_tester" data-disabled="false">
-              "Platform tester"
+              "Tester"
             <span data-option="analyst" data-disabled="false">
               "Analyst"
             <span data-option="super" data-disabled="false">
@@ -109,6 +113,8 @@ form: role=leader qualifier=kept filledFrom=true
           <div data-stand="Select" data-value="leader">
             <span data-option="" data-disabled="true">
               "Choose a role…"
+            <span data-option="foreman" data-disabled="false">
+              "Foreman"
             <span data-option="leader" data-disabled="false">
               "Leader"
             <span data-option="worker" data-disabled="false">
@@ -116,7 +122,7 @@ form: role=leader qualifier=kept filledFrom=true
             <span data-option="specialist" data-disabled="false">
               "Specialist"
             <span data-option="platform_tester" data-disabled="false">
-              "Platform tester"
+              "Tester"
             <span data-option="analyst" data-disabled="false">
               "Analyst"
             <span data-option="super" data-disabled="false">

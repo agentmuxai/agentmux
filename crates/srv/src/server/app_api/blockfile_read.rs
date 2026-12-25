@@ -26,12 +26,26 @@ pub(super) fn mismatch(stream: &str, gen: Option<String>) -> BlockfileReadRangeR
     BlockfileReadRangeResult { stream: Some(stream.to_string()), gen, gen_mismatch: Some(true), ..Default::default() }
 }
 
+/// Where the lines of a read came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinesFrom {
+    /// The file, as stored: who wrote a line is what its signature proves.
+    File,
+    /// The broker's events, whose lines were checked when they were published.
+    Events,
+}
+
 impl RangeRead<'_> {
     /// Vets, trims and stamps the lines read, given `output`'s generation after the read.
-    pub(super) fn finish(&self, mut result: BlockfileReadRangeResult, gen_after: Option<String>) -> BlockfileReadRangeResult {
+    pub(super) fn finish(&self, mut result: BlockfileReadRangeResult, from: LinesFrom, gen_after: Option<String>) -> BlockfileReadRangeResult {
+        use crate::backend::transcript::attribution::{attribute_published, vet_for_viewer};
         let cmd = self.cmd;
         if let Some(owner) = &self.owner {
-            crate::backend::transcript::attribution::vet_for_viewer(self.stores.0, self.stores.1, owner, &mut result.lines);
+            let check = match from {
+                LinesFrom::File => vet_for_viewer,
+                LinesFrom::Events => attribute_published,
+            };
+            check(self.stores.0, self.stores.1, owner, &mut result.lines);
         }
         if let Some(turns) = cmd.tail_turns.filter(|t| *t > 0) {
             trim_to_last_turns(&mut result, self.offset as u64, turns as usize);

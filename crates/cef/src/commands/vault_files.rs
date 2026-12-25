@@ -108,8 +108,10 @@ pub async fn export(state: &Arc<AppState>, args: &Value) -> Result<Value, String
 
 /// The unencrypted CSV or JSON export, in two steps so the person sees where the file will go
 /// before anything is written (spec §8.3): with no `pick_id`, ask where to save and answer with the
-/// place; with the `pick_id` and `confirmed`, have the OS confirm the person (as Reveal does) and
-/// then have srv write the file. `cancel` forgets the place.
+/// place; with the `pick_id` and `confirmed`, write it. Where the system has a prompt (Windows,
+/// macOS) it confirms the person here; elsewhere the pane has already asked (`vault_confirm_begin`
+/// and `vault_confirm_answer`). Either way srv writes only against the pass that confirming made.
+/// `cancel` forgets the place.
 async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let format = if args.get("format").and_then(Value::as_str) == Some("json") { "json" } else { "csv" };
     let wanted = args.get("pick_id").and_then(Value::as_str).unwrap_or("");
@@ -118,10 +120,6 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
         return Ok(json!({ "cancelled": true }));
     }
     if wanted.is_empty() {
-        // Checked first, so the person isn't taken through the steps to a refusal.
-        if !super::vault::CAN_CONFIRM {
-            return Err("Exporting the Vault unencrypted needs this computer to confirm it is you first, and it can't yet on this system. Export a .vault file instead.".into());
-        }
         let name = suggested_name(args.get("default_name").and_then(Value::as_str).unwrap_or(""), format);
         let spec = DialogSpec::new(Kind::Save, "Export the Vault, unencrypted")
             .file_name(name)
@@ -146,9 +144,11 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
         Some((id, path)) if id == wanted => path,
         _ => return Err("choose where to save the file again".into()),
     };
-    super::vault::confirmed("Export every secret in the AgentMux Vault, unencrypted".to_string()).await?;
-    // The pass for this one export: srv writes the file only against it.
-    super::vault_confirm::grant(state, "", "", "exported").await?;
+    if super::vault::CAN_CONFIRM {
+        super::vault::confirmed("Export every secret in the AgentMux Vault, unencrypted".to_string()).await?;
+        // The pass for this one export: srv writes the file only against it.
+        super::vault_confirm::grant(state, "", "", "exported").await?;
+    }
     // One export per choice of place.
     *PLAIN_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     tracing::info!("[vault] unencrypted export to a file the person chose");

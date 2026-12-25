@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserSpawnOptions, stopBrowserTree, trackBrowserProcess } from "./layout-browser-process";
 
 export interface DrivenPage {
     /** Evaluate an expression in the page and return its value. */
@@ -46,8 +47,9 @@ export async function driveInBrowser<T>(
             `--window-size=${size.width},${size.height}`,
             pathToFileURL(file).href,
         ],
-        { stdio: ["ignore", "ignore", "pipe"] }
+        browserSpawnOptions()
     );
+    trackBrowserProcess(child);
     try {
         const port = await debuggingPort(child);
         const ws = await openPageSocket(port);
@@ -59,11 +61,14 @@ export async function driveInBrowser<T>(
             ws.close();
         }
     } finally {
-        if (child.exitCode === null) child.kill("SIGKILL");
         try {
-            rmSync(dir, { recursive: true, force: true });
-        } catch {
-            // the profile can still be locked for a moment on Windows
+            await stopBrowserTree(child);
+        } finally {
+            try {
+                rmSync(dir, { recursive: true, force: true });
+            } catch {
+                // the profile can still be locked for a moment on Windows
+            }
         }
     }
 }

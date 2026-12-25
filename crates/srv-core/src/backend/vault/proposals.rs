@@ -109,6 +109,7 @@ pub fn accept_shown(store: &Store, id: &str, field: &str, shown_at: Option<i64>)
     validate(kind, &row.label, &fields, &signins::tags_of(&row), &Parts::default())?;
     let was = (row.sealed.clone(), row.fields.clone());
     let kept = DetailsKept {
+        id: 0,
         entry_id: row.id.clone(),
         entry_created_at: row.created_at,
         label: row.label.clone(),

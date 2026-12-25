@@ -310,7 +310,7 @@ class TermViewModel {
         this.unregisterCommands = registerPaneCommandRunner(
             blockId,
             (command) => (command === "term:paste" ? this.agentPaste() : this.runTermCommand(command)),
-            async (command) => (command === "term:paste" ? this.pasteRefusal() : undefined)
+            async (command) => (command === "term:paste" ? this.pasteKeyRefusal() : undefined)
         );
     }
 
@@ -330,7 +330,7 @@ class TermViewModel {
     }
 
     paste(text: string) {
-        this.termRef.current?.terminal?.paste(text);
+        this.termRef.current?.paste(text);
     }
 
     multiInputHandler(data: string) {
@@ -403,6 +403,15 @@ class TermViewModel {
             }
         }
         const shellProcStatus = this.shellProcStatus();
+        // Enter is Retry's key: the terminal keeps Tab, so the button is out of the keyboard's reach. Only with no
+        // shell running, so nothing typed is taken from one.
+        const term = this.termRef.current;
+        const startFailed = term?.startWatch?.problem?.kind === "failed";
+        if (startFailed && shellProcStatus != "running" && keyutil.checkKeyPressed(muxEvent, "Enter")) {
+            void term.resyncController("retry");
+            event.preventDefault();
+            return false;
+        }
         if (shellProcStatus == "done" && keyutil.checkKeyPressed(muxEvent, "Enter")) {
             this.forceRestartController();
             return false;
@@ -454,10 +463,21 @@ class TermViewModel {
             : undefined;
     }
 
+    /** Why an agent may not press the paste key: the key pastes as the person's does, into every terminal. */
+    async pasteKeyRefusal(): Promise<string | undefined> {
+        if (this.termRef.current?.multiInputCallback) {
+            return "multi-input is on, so the paste key would paste into every terminal; UI's command action with term:paste pastes into this one only";
+        }
+        return this.pasteRefusal();
+    }
+
     async agentPaste(): Promise<RunResult> {
         const why = await this.pasteRefusal();
         if (why) return { ran: false, reason: `term:paste: ${why}` };
-        return this.runTermCommand("term:paste") ? { ran: true } : { ran: false, reason: "term:paste didn't apply" };
+        clipboardReadText()
+            .then((text) => this.termRef.current?.pasteHere(text))
+            .catch((e) => console.log("clipboard read failed", e));
+        return { ran: true };
     }
 
     /** The terminal's own commands, run by its keys and by MuxAPI's RunCommand. */
@@ -471,7 +491,7 @@ class TermViewModel {
             case "term:paste":
                 clipboardReadText()
                     .then((text) => {
-                        this.termRef.current?.terminal.paste(text);
+                        this.termRef.current?.paste(text);
                     })
                     .catch((e) => console.log("clipboard read failed", e));
                 return true;
@@ -489,12 +509,16 @@ class TermViewModel {
             rows: this.termRef.current?.terminal?.rows,
             cols: this.termRef.current?.terminal?.cols,
         };
-        const prtn = RpcApi.ControllerResyncCommand(TabRpcClient, {
-            tabid: atoms.staticTabId(),
-            blockid: this.blockId,
-            forcerestart: true,
-            rtopts: { termsize: termsize },
-        });
+        const send = () =>
+            RpcApi.ControllerResyncCommand(TabRpcClient, {
+                tabid: atoms.staticTabId(),
+                blockid: this.blockId,
+                forcerestart: true,
+                rtopts: { termsize: termsize },
+            });
+        // Through the terminal's start watch, so a restart from here replaces or clears its start notice too.
+        const watch = this.termRef.current?.startWatch;
+        const prtn = watch ? watch.run(send) : send();
         prtn.catch((e) => console.log("error controller resync (force restart)", e));
     }
 }

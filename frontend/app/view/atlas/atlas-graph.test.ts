@@ -165,10 +165,11 @@ describe("further leads", () => {
     });
 
     it("places nothing for them: the layout is the same with and without the further lines", async () => {
-        const { layoutAtlas } = await import("./atlas-layout");
+        const { fitMap } = await import("./atlas-layout");
         const g = buildAtlasGraph([machine("a")], [agent("qa", "a"), agent("steward", "a"), tester([lead("steward")])]);
         expect(g.alsoEdges).toHaveLength(1);
-        expect(layoutAtlas(g)).toEqual(layoutAtlas({ ...g, alsoEdges: [] }));
+        const pane = { w: 900, h: 400 };
+        expect(fitMap(g, "machine", pane)).toEqual(fitMap({ ...g, alsoEdges: [] }, "machine", pane));
     });
 
     it("draws a further lead on another machine, across regions, by name", () => {

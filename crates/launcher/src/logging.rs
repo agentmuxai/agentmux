@@ -10,12 +10,31 @@
 const MAX_LOG_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ROTATED_FILES: u32 = 3;
 
+/// Where [`log`] writes, and where a person is pointed when a start fails.
+pub(crate) fn log_path() -> std::path::PathBuf {
+    dirs_fallback_home().join(".agentmux").join("logs").join("agentmux-launcher.log")
+}
+
+/// The end of a message that points at the log, when there is one: a start that fails early may not have made it.
+pub(crate) fn log_note() -> String {
+    log_note_for(&log_path())
+}
+
+pub(crate) fn log_note_for(path: &std::path::Path) -> String {
+    if path.is_file() {
+        format!("\n\nThe log is at:\n{}", path.display())
+    } else {
+        String::new()
+    }
+}
+
 /// Append a timestamped line to ~/.agentmux/logs/agentmux-launcher.log.
 /// Best-effort — silently no-ops if the log dir doesn't exist yet.
 pub(crate) fn log(msg: &str) {
-    let log_dir = dirs_fallback_home().join(".agentmux").join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let path = log_dir.join("agentmux-launcher.log");
+    let path = log_path();
+    if let Some(log_dir) = path.parent() {
+        let _ = std::fs::create_dir_all(log_dir);
+    }
     rotate_if_oversized(&path);
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -120,6 +139,15 @@ pub(crate) fn dirs_fallback_home() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_is_named_only_when_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        assert_eq!(super::log_note_for(&log), "");
+        std::fs::write(&log, "line").unwrap();
+        assert!(super::log_note_for(&log).contains("agentmux-launcher.log"));
+    }
+
     use super::*;
     use tempfile::tempdir;
 
