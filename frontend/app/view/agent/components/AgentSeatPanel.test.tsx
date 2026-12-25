@@ -78,6 +78,33 @@ describe("AgentSeatPanel", () => {
         expect(await screen.findByText("Seat saved.")).toBeInTheDocument();
     });
 
+    it("offers to move the foreman, and one answer saves it", async () => {
+        listAgents.mockResolvedValue([
+            def("uid-x", "AgentX", { role: "leader", set_at_ms: 5 }),
+            def("uid-c", "Camper", { role: "foreman", set_at_ms: 5 }),
+        ]);
+        setSeat.mockResolvedValue({ seat: null });
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(roleSelect().value).toBe("leader"));
+        fireEvent.change(roleSelect(), { target: { value: "foreman" } });
+        expect(screen.getByText("Camper is the foreman now. Move it to AgentX?")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+        // Cancel puts the role back.
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(roleSelect().value).toBe("leader");
+        expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+
+        fireEvent.change(roleSelect(), { target: { value: "foreman" } });
+        fireEvent.click(screen.getByRole("button", { name: "Move" }));
+        await waitFor(() =>
+            expect(setSeat).toHaveBeenCalledWith(
+                {},
+                { agent_id: "uid-x", seat: { role: "foreman", qualifier: "", lead: "", area: "" }, move_foreman: true }
+            )
+        );
+    });
+
     it("clears a seat", async () => {
         listAgents.mockResolvedValue(AGENTS({ role: "specialist", set_at_ms: 5 }));
         setSeat.mockResolvedValue({ seat: null });

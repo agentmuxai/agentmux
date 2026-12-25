@@ -143,6 +143,14 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
 
     const also = createAlsoLeads(form, props.agentId, people);
 
+    /** The agent that is the foreman now, when this form would name another: saving then moves the role. */
+    const foremanNow = createMemo(() =>
+        role() === "foreman" && seat()?.role !== "foreman"
+            ? people().find((a) => a.id !== props.agentId && a.seat?.role === "foreman")
+            : undefined
+    );
+    const keepForeman = () => setRole(seat()?.role ?? "");
+
     const run = async (kind: "save" | "clear"): Promise<void> => {
         setError(null);
         setSaved(null);
@@ -156,7 +164,8 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
                 kind === "clear" || r === ""
                     ? null
                     : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim(), ...(alsoChanged ? { also_leads: also } : {}) };
-            await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
+            const move = input !== null && foremanNow() !== undefined;
+            await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input, ...(move ? { move_foreman: true } : {}) });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
             const text = seatErrorText(e);
@@ -177,6 +186,8 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setImporting,
         roleOptions,
         leadOptions,
+        foremanNow,
+        keepForeman,
         ...also,
         run,
     };

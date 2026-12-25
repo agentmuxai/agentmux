@@ -1037,6 +1037,8 @@ declare global {
         "app:locale"?: string;
         /** The first-run factory offer: absent or "unseen" shows it; "dismissed", "chosen" and "done" hide it. */
         "factory:offer"?: string;
+        /** The one-time foreman offer in an agent pane: "answered" hides it. */
+        "agent:foremanoffer"?: string;
         "widget:*"?: boolean;
         "widget:icononly"?: boolean;
         /** Pinned widget-bar icons, in order: a built-in's short name (`agent` for `defwidget@agent`), or an installed package widget's full key (`ext@<id>/<pane>`). */

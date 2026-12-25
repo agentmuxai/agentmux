@@ -1645,6 +1645,9 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
+    // agent:foremanoffer: Whether the one-time "make this agent your foreman?" offer in an
+    // agent pane has been answered. "answered" hides it for good; absent, it is offered once an
+    // agent could be the foreman.
     // agy:vertex:confirmed_project: The Google Cloud project IDs the person confirmed for local
     // billing guardrails: a list, or the one ID an earlier version wrote.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity

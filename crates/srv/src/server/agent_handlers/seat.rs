@@ -295,18 +295,36 @@ pub(super) fn set_seat(mstore: &Store, cmd: CommandAgentSetSeatData) -> Result<A
     // instances, so two writes can't each pass the cycle check (#5378).
     let _seats = mstore.agent_seat_lock().map_err(|e| format!("agent.setSeat: {e}"))?;
     let defs = mstore.agent_def_list().map_err(|e| format!("agent.setSeat: {e}"))?;
-    let change = SeatChange { agent_id: cmd.agent_id, seat: cmd.seat };
+    let change = SeatChange { agent_id: cmd.agent_id.trim().to_string(), seat: cmd.seat };
+    let agent_id = change.agent_id.clone();
+    // The old foreman steps down first, so there are never two while the seats are written.
+    let step_down = cmd.move_foreman.unwrap_or(false).then(|| foreman_steps_down(mstore, &defs, &change)).flatten();
+    let changes: Vec<SeatChange> = step_down.into_iter().chain([change]).collect();
     // A lead on another machine, set through MuxAPI, stays when the operator edits the seat's other fields:
     // the window sends the stored lead back. A new one is set with `Agents set_seat`, which checks the LAN.
-    let kept_remote: Vec<String> = defs
+    let kept_remote: Vec<String> = changes
         .iter()
-        .find(|d| d.id == change.agent_id.trim())
-        .and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d))
-        .map(|s| s.lead.into_iter().chain(s.also_leads).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead)).collect())
-        .unwrap_or_default();
-    let planned = plan_seats(mstore, &defs, std::slice::from_ref(&change), "agent.setSeat: ", &kept_remote)?;
+        .filter_map(|c| defs.iter().find(|d| d.id == c.agent_id))
+        .filter_map(|d| crate::backend::agent_seat::effective_seat(mstore, d))
+        .flat_map(|s| s.lead.into_iter().chain(s.also_leads))
+        .filter(|lead| crate::backend::agent_seat::is_remote_lead(lead))
+        .collect();
+    let planned = plan_seats(mstore, &defs, &changes, "agent.setSeat: ", &kept_remote)?;
     write_seats(mstore, &planned, &SeatActor::Operator)?;
-    Ok(AgentSetSeatResult { seat: planned.into_iter().next().and_then(|p| p.seat) })
+    Ok(AgentSetSeatResult { seat: planned.into_iter().find(|p| p.agent_id == agent_id).and_then(|p| p.seat) })
+}
+
+/// The change that makes room when `change` names a new foreman: the present one keeps the rest of its seat and becomes a
+/// leader. `None` when `change` names no foreman, or nobody else is it.
+fn foreman_steps_down(mstore: &Store, defs: &[AgentDefinition], change: &SeatChange) -> Option<SeatChange> {
+    use crate::backend::agent_seat::{foreman_holder, FOREMAN_ROLE, LEADER_ROLE};
+    if !change.seat.as_ref().is_some_and(|s| s.role.trim() == FOREMAN_ROLE) {
+        return None;
+    }
+    let holder = foreman_holder(mstore, defs).filter(|h| *h != change.agent_id)?;
+    let was = mstore.agent_seat_get(&holder)?;
+    let seat = SeatInput { role: LEADER_ROLE.to_string(), qualifier: was.qualifier, lead: was.lead, also_leads: None, area: was.area, lane: was.lane };
+    Some(SeatChange { agent_id: holder, seat: Some(seat) })
 }
 
 #[cfg(test)]

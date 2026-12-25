@@ -22,7 +22,7 @@ vi.mock("@/app/notification/ended-asks", () => ({ endedAsks: () => [] }));
 vi.mock("@/app/notification/waiting-for-you", () => ({ waitingApps: () => [] }));
 vi.mock("@/app/view/vault/vault-store", () => ({ vaultUses: () => [], vaultRequests: () => [] }));
 
-import { ForemanStrip, ForemanStripFor } from "./ForemanStrip";
+import { ForemanStrip, ForemanPanelsFor } from "./ForemanStrip";
 
 afterEach(() => {
     cleanup();
@@ -125,12 +125,12 @@ describe("ForemanStrip", () => {
     });
 });
 
-describe("ForemanStripFor", () => {
+describe("ForemanPanelsFor", () => {
     const block = (seat: unknown) => () => ({ meta: { "agent:seat": seat } }) as unknown as Block;
 
     it("is drawn in the foreman's pane only, and follows the seat", () => {
         const [seat, setSeat] = createSignal<unknown>({ role: "leader" });
-        const { container } = render(() => <ForemanStripFor blockId="mine" block={() => block(seat())()} />);
+        const { container } = render(() => <ForemanPanelsFor blockId="mine" block={() => block(seat())()} />);
         expect(container.querySelector(".agent-foreman-strip")).toBeNull();
         setSeat({ role: "foreman" });
         expect(container.querySelector(".agent-foreman-strip")).not.toBeNull();
@@ -139,7 +139,7 @@ describe("ForemanStripFor", () => {
     });
 
     it("is not drawn over another computer's agent", () => {
-        const { container } = render(() => <ForemanStripFor blockId="mine" block={block({ role: "foreman" })} remote />);
+        const { container } = render(() => <ForemanPanelsFor blockId="mine" block={block({ role: "foreman" })} remote />);
         expect(container.querySelector(".agent-foreman-strip")).toBeNull();
     });
 });

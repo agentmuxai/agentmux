@@ -1,0 +1,39 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The one-time foreman offer (ForemanOffer.tsx): a row of its own under the pane's header. The question and the buttons
+// share a line, and wrap onto two in a narrow pane.
+.agent-view {
+    .agent-foreman-offer {
+        // In `.agent-view`, like the rows above it: the chrome's zoom applies as it is.
+        zoom: var(--zoomfactor);
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-1) var(--space-2);
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--text-sm);
+        background: var(--main-bg-color);
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .agent-foreman-offer-question {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-weight: 600;
+    }
+
+    .agent-foreman-offer-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1);
+    }
+
+    .agent-foreman-offer-error {
+        flex-basis: 100%;
+        margin: 0;
+        color: var(--error-color);
+    }
+}

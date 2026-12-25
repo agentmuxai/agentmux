@@ -278,6 +278,7 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     let edit = |lead: &str| CommandAgentSetSeatData {
         agent_id: "a-1".into(),
         seat: Some(SeatInput { role: "specialist".into(), qualifier: Some("Area54".into()), lead: Some(lead.into()), also_leads: None, area: Some("builds".into()), lane: None }),
+        move_foreman: None,
     };
     let result = set_seat(&h.state.mstore, edit("AgentY@narko")).expect("the stored remote lead comes back unchanged");
     assert_eq!(result.seat.unwrap().lead.as_deref(), Some("AgentY@narko"));
@@ -348,6 +349,30 @@ async fn a_second_foreman_is_refused_and_told_who_holds_it() {
     set(&h, "a-1", "leader");
     set(&h, "a-2", "foreman");
     assert_eq!(h.state.mstore.agent_seat_get("a-2").unwrap().role, "foreman");
+}
+
+/// The Seat panel's "move it": one save names the new foreman and makes the old one a leader, keeping the rest of its
+/// seat. Without the flag the second foreman is still refused.
+#[tokio::test]
+async fn the_operator_moves_the_foreman_in_one_save() {
+    let h = harness(None);
+    h.agent("a-1", "AgentY");
+    h.agent("a-2", "AgentX");
+    set(&h, "a-1", "foreman");
+    let cmd = |move_foreman| CommandAgentSetSeatData {
+        agent_id: "a-2".into(),
+        seat: Some(SeatInput { role: "foreman".into(), ..Default::default() }),
+        move_foreman,
+    };
+    let err = set_seat(&h.state.mstore, cmd(None)).unwrap_err();
+    assert!(err.contains("AgentY is already the foreman"), "{err}");
+
+    let result = set_seat(&h.state.mstore, cmd(Some(true))).unwrap();
+    assert_eq!(result.seat.unwrap().role, "foreman", "the answer is the asked agent's seat");
+    let old = h.state.mstore.agent_seat_get("a-1").unwrap();
+    assert_eq!((old.role.as_str(), old.qualifier.as_deref()), ("leader", Some("q")));
+    let defs = h.state.mstore.agent_def_list().unwrap();
+    assert_eq!(crate::backend::agent_seat::foreman_holder(&h.state.mstore, &defs).as_deref(), Some("a-2"));
 }
 
 #[tokio::test]

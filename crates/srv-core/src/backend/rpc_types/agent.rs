@@ -510,6 +510,10 @@ pub struct CommandAgentSetSeatData {
     /// The agent's uid (`AgentDefinition.id`).
     pub agent_id: String,
     pub seat: Option<SeatInput>,
+    /// With a `foreman` seat: the present foreman becomes a leader in the same save, instead of the change being refused.
+    #[serde(default)]
+    #[ts(optional)]
+    pub move_foreman: Option<bool>,
 }
 
 /// A seat as the operator enters it; srv validates it and stamps

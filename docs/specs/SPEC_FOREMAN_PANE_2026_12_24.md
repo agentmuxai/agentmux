@@ -1,6 +1,6 @@
 # Spec: the foreman's pane
 
-**Status:** active. Approved, D1 to D4 as recommended; steps 1 and 2 of section 7 are built. The role itself is #11309.
+**Status:** active. Approved, D1 to D4 as recommended; steps 1 to 3 of section 7 are built. The role itself is #11309.
 **Builds on:** the foreman role (part 1), and `SPEC_ATTENTION_TOAST_WITH_LINK_TO_AGENT_2026_11_02.md`.
 
 Pictures (mocks, not the app): [dark](SPEC_FOREMAN_PANE_2026_12_24_dark.png),
@@ -54,6 +54,10 @@ a panel inside the first agent's pane asks: "Make <name> your foreman?" with **M
 **An install that already has a leader you talk to.** Nothing changes by itself. If exactly one leader has
 no lead above it, the same panel appears once in that leader's pane. Otherwise you choose in **Seat…**, or
 tell an agent to do it.
+
+**Which agent is asked about.** Never while there is a foreman, and never with one agent. It is the one
+leader with no lead above it; or, with exactly two agents and no seat between them, the older one. A worker
+an agent spawned doesn't count. Either button ends the offer for good (the `agent:foremanoffer` setting).
 
 **Changing the foreman.** In the new agent's **Seat…**, choosing Foreman while there is one offers
 "<name> is the foreman now. Move it to <this agent>?" One save changes both seats; the old one becomes a

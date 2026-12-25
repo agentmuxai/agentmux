@@ -1890,6 +1890,12 @@
           "x-section": "Kanban",
           "minimum": 0
         },
+        "agent:foremanoffer": {
+          "type": "string",
+          "description": "Whether the one-time \"make this agent your foreman?\" offer in an agent pane has been answered. \"answered\" hides it for good; absent, it is offered once an agent could be the foreman.",
+          "x-section": "Agents",
+          "x-nodefault": "absent offers it once"
+        },
         "factory:offer": {
           "type": "string",
           "description": "Whether the one-time factory offer has been answered. Absent or \"unseen\" shows the card. \"dismissed\" (with or without the release it was dismissed at), \"chosen\" and \"done\" hide it, and a later release does not show it again. The Factory pane and the command palette keep the same types available.",

@@ -23,6 +23,7 @@ import { useSummary, type SummaryStatusProps } from "@/app/statusbar/use-summary
 import { waitedFor } from "@/app/statusbar/waited-for";
 import { getApi } from "@/app/store/global";
 
+import { ForemanOfferFor } from "./ForemanOffer";
 import "./ForemanStrip.scss";
 
 /** How many rows show before "+N more". */
@@ -182,13 +183,17 @@ export function ForemanStrip(props: ForemanStripProps): JSX.Element {
 }
 
 /**
- * The strip, in the foreman's pane only: the seat is on the pane's meta, so it comes and goes with the seat. Not in a pane
- * over another computer's agent (`remote`): the list is of what waits on this computer.
+ * What a pane shows about the foreman: the strip in the foreman's pane, and the one-time offer in the pane of the agent
+ * that could be it. The seat is on the pane's meta, so both come and go with it. Neither is in a pane over another
+ * computer's agent (`remote`): the list is of what waits on this computer.
  */
-export function ForemanStripFor(props: { blockId: string; block: Accessor<Block | undefined | null>; remote?: boolean }): JSX.Element {
+export function ForemanPanelsFor(props: { blockId: string; block: Accessor<Block | undefined | null>; remote?: boolean }): JSX.Element {
     return (
-        <Show when={!props.remote && readSeatMeta(props.block()?.meta)?.role === "foreman"}>
-            <ForemanStrip blockId={props.blockId} />
-        </Show>
+        <>
+            <Show when={!props.remote && readSeatMeta(props.block()?.meta)?.role === "foreman"}>
+                <ForemanStrip blockId={props.blockId} />
+            </Show>
+            <ForemanOfferFor meta={props.block()?.meta} remote={props.remote} />
+        </>
     );
 }

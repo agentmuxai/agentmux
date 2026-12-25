@@ -5,7 +5,7 @@
 
 import { Index, Show, type JSX } from "solid-js";
 
-import { Button, Field, Select, TextInput } from "@/app/element/ui";
+import { Button, ConfirmPanel, Field, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { MAX_ALSO_LEADS, MAX_AREA_CHARS, MAX_QUALIFIER_CHARS, type SeatRole } from "../../../agent-model/seat-format";
 import type { AgentSeatState } from "./AgentSeatPanelState";
@@ -99,6 +99,22 @@ function SeatActions(props: { s: AgentSeatState }): JSX.Element {
     );
 }
 
+/** In place of Save while another agent is the foreman: one answer changes both seats. */
+function MoveForeman(props: { s: AgentSeatState; holder: string }): JSX.Element {
+    const s = props.s;
+    return (
+        <ConfirmPanel
+            title={t("seatPanel.moveForeman", { holder: props.holder, name: s.self()?.name ?? "" })}
+            confirmLabel={t("seatPanel.moveForemanConfirm")}
+            cancelLabel={t("seatPanel.moveForemanCancel")}
+            onConfirm={() => s.run("save")}
+            onCancel={s.keepForeman}
+        >
+            {t("seatPanel.moveForemanBody", { holder: props.holder })}
+        </ConfirmPanel>
+    );
+}
+
 /** The form for an agent that is listed: the seat's state, the fields, what srv answered, and the buttons. */
 export function SeatEditor(props: { s: AgentSeatState }): JSX.Element {
     const s = props.s;
@@ -123,7 +139,9 @@ export function SeatEditor(props: { s: AgentSeatState }): JSX.Element {
                     {s.form.saved()}
                 </p>
             </Show>
-            <SeatActions s={s} />
+            <Show when={s.foremanNow()?.name} keyed fallback={<SeatActions s={s} />}>
+                {(holder) => <MoveForeman s={s} holder={holder} />}
+            </Show>
         </>
     );
 }
