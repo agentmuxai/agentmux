@@ -246,7 +246,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("RegisterDevServer", &["call"]),
     ("Schedule", &["create", "run_now", "delete", "pause", "resume"]),
     ("Tasks", &["accept", "send_back", "cancel", "take_back", "reassign", "reopen", "retry", "start", "move", "answer", "edit", "board_edit", "board_delete"]),
-    ("Memory", &["write", "remove", "revert"]),
+    ("Memory", &["write", "remove", "revert", "dream_all"]),
     ("Stop", &["agents", "pane"]),
     ("Widget", &["install"]),
     ("Vault", &["share", "show", "rotate", "update", "import", "import_batch", "add_code"]),
