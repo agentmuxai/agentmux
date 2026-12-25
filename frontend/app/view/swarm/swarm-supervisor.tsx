@@ -29,6 +29,7 @@ import {
 import { t } from "@/app/i18n/i18n";
 import { accountLabel, loadAccounts, subscribeAccountChanges } from "@/app/view/identity/identity-model";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
+import { looksPausedLine } from "./swarm-initiatives";
 import type { SupervisorDecision } from "@/types/rpc/SupervisorDecision";
 import type { SupervisorMode } from "@/types/rpc/SupervisorMode";
 import type { SupervisorState } from "@/types/rpc/SupervisorState";
@@ -121,7 +122,7 @@ export function SupervisorChip(props: {
     const aimsTitle = () => {
         const a = aims();
         if (!a || !on()) return "";
-        const paused = a.paused ? `\n${t("swarm.initiatives.looksPaused", { why: a.paused })}` : "";
+        const paused = a.paused ? `\n${looksPausedLine(a.paused)}` : "";
         const what = a.slipped || a.stopped ? `${t("swarm.initiatives.title")}: ${aimsWords()}` : aimsWords();
         return `\n${what}${paused}`;
     };

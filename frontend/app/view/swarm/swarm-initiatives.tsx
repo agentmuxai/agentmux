@@ -51,6 +51,16 @@ export function initiativeStanding(i: SupervisorInitiative): string {
     return t("swarm.initiatives.slipped", { time: when(i.finding_at_ms) });
 }
 
+/** srv's words for the day's cap (`PAUSED_DAY` in `watcher/initiatives.rs`). */
+const DAY_CAP = "24 looks today";
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The line that says why there are no looks. The day's count starts again at midnight UTC, said in the person's time. */
+export function looksPausedLine(why: string): string {
+    if (why !== DAY_CAP) return t("swarm.initiatives.looksPaused", { why });
+    return t("swarm.initiatives.looksPausedDay", { time: clock((Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS) });
+}
+
 /** A date field's value for a time, in the person's zone, and the end of that day for a value. */
 const dateValue = (ms: number) => {
     if (!ms) return "";
@@ -136,14 +146,14 @@ function Row(props: { initiative: SupervisorInitiative; send: (change: Sent) => 
                 <span class="swarm-initiative-standing" data-finding={i().finding}>
                     {initiativeStanding(i())}
                 </span>
+                <Show when={!paused() && i().finding === "slipped" && i().finding_why}>
+                    <span class="swarm-initiative-why">{i().finding_why}</span>
+                </Show>
                 <span class="swarm-initiative-aim" {...tip(i().aim)}>
                     {i().aim}
                 </span>
                 <Show when={i().until_ms}>
                     <span class="swarm-initiative-by">{t("swarm.initiatives.untilDate", { date: day(i().until_ms) })}</span>
-                </Show>
-                <Show when={!paused() && i().finding === "slipped" && i().finding_why}>
-                    <span class="swarm-initiative-why">{i().finding_why}</span>
                 </Show>
                 <span class="swarm-initiative-buttons">
                     <Button density="compact" onClick={() => props.send({ id: i().id, state: paused() ? "active" : "paused" })}>
@@ -267,7 +277,7 @@ export function InitiativesPanel(props: {
             </Show>
             <Show when={silent()}>{(why) => <div class="swarm-initiatives-note">{why()}</div>}</Show>
             <Show when={list()?.paused}>
-                {(why) => <div class="swarm-initiatives-note">{t("swarm.initiatives.looksPaused", { why: why() })}</div>}
+                {(why) => <div class="swarm-initiatives-note">{looksPausedLine(why())}</div>}
             </Show>
             <Show when={list() && items().length === 0 && editing() !== "new"}>
                 <div class="swarm-initiatives-note">{t("swarm.initiatives.none")}</div>

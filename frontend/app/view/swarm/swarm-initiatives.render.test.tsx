@@ -23,7 +23,7 @@ vi.mock("@/app/store/global", async (original) => ({
     settingsAtom: () => ({ "supervisor:enabled": true }),
 }));
 
-import { initiativeSetBy, initiativeStanding, InitiativesPanel } from "./swarm-initiatives";
+import { initiativeSetBy, initiativeStanding, InitiativesPanel, looksPausedLine } from "./swarm-initiatives";
 import { SupervisorChip } from "./swarm-supervisor";
 
 const initiative = (over: Partial<SupervisorInitiative> = {}): SupervisorInitiative => ({
@@ -247,6 +247,11 @@ describe("what is old and what is paused", () => {
         const long = new Date(2026, 0, 5, 9, 40).getTime();
         expect(initiativeStanding(initiative({ finding: "on_course", finding_at_ms: long }))).toMatch(/on course .*5.*9:40|on course .*Jan.*40/);
         expect(initiativeStanding(initiative({ finding: "on_course", finding_at_ms: Date.now() }))).not.toContain("Jan");
+    });
+
+    it("says the day's cap is the limit, and until when", () => {
+        expect(looksPausedLine("24 looks today")).toMatch(/^Looks paused until .*\d.*: 24 a day is the most$/);
+        expect(looksPausedLine("no judge can be used")).toBe("Looks paused: no judge can be used");
     });
 
     it("says on the chip that all are paused, or that looks are", () => {
