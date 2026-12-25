@@ -241,6 +241,13 @@ impl Peers {
         self.load().into_iter().filter(|p| p.computer).collect()
     }
 
+    /// [`Peers::computers`] for a caller that decides something by a computer's absence: a list that can't be read is an error,
+    /// because it says nothing about who is paired.
+    pub fn try_computers(&self) -> Result<Vec<Peer>, String> {
+        let _g = self.lock.lock().unwrap();
+        Ok(self.load_checked().map_err(|why| Self::unreadable(&why))?.into_iter().filter(|p| p.computer).collect())
+    }
+
     /// Where its secrets are kept.
     pub(crate) fn tokens(&self) -> &dyn Tokens {
         self.tokens.as_ref()
@@ -596,13 +603,14 @@ mod tests {
             channel: String::new(),
         };
         // Missing means nothing paired yet, and the first pairing is saved.
-        assert!(peers.list().is_empty());
+        assert!(peers.list().is_empty() && peers.try_computers().unwrap().is_empty());
         peers.put(peer("p1")).unwrap();
         // The file is damaged: every change is refused, the bytes stay, and the list shows none rather than guessing.
         let path = dir.path().join(FILE);
         std::fs::write(&path, b"[ {\"id\": \"p1\", not json").unwrap();
         let before = std::fs::read(&path).unwrap();
         assert!(peers.put(peer("p2")).unwrap_err().contains("could not be read"));
+        assert!(peers.try_computers().unwrap_err().contains("could not be read"), "who is paired is not known");
         assert!(peers.forget("p1").unwrap_err().contains("could not be read"));
         peers.moved_to("p1", "198.51.100.30", 47901);
         assert_eq!(std::fs::read(&path).unwrap(), before, "the original bytes survive every call");

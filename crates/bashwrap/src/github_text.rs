@@ -170,12 +170,15 @@ fn push_field(out: &mut Vec<(String, Source)>, flag: &str, field: &str) {
 
 /// The credentials in `text`, a line at a time.
 fn scan_text(place: &str, text: &str, hits: &mut Vec<Hit>) {
+    let mut open_key = crate::secret_scan::OpenKey::default();
     for (n, line) in text.lines().enumerate() {
-        if hits.len() >= MAX_HITS {
-            return;
-        }
-        if let Some(category) = credential_in(line) {
-            let hit = Hit { place: place.to_string(), line: n as u32 + 1, category };
+        let n = n as u32 + 1;
+        let split_key = open_key.next(n, line).map(|marker_at| (marker_at, "private key"));
+        for (line, category) in split_key.into_iter().chain(credential_in(line).map(|category| (n, category))) {
+            if hits.len() >= MAX_HITS {
+                return;
+            }
+            let hit = Hit { place: place.to_string(), line, category };
             if !hits.contains(&hit) {
                 hits.push(hit);
             }

@@ -255,7 +255,7 @@ pub(crate) async fn handle_host_browser_permission(
     if agent.is_empty() || site.is_empty() {
         return answered("deny");
     }
-    if super::browser_site_permissions::allowed(&agent, &site, &kinds) {
+    if super::browser_site_permissions::allowed(&state, &agent, &site, &kinds) {
         record(&agent, &target, "permission", &message, "allowed", "you allowed it on this site in Settings");
         if super::browser_site_permissions::first_use(&agent, &target, &site, &kinds) {
             audit_standing_allow(&state, &agent, &site, &kinds, &message, true);

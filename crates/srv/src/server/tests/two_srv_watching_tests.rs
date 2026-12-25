@@ -76,3 +76,13 @@ async fn a_stopped_device_reads_and_sends_nothing_but_hello_until_allowed_again(
     stop_watching_impl(&host.state, &device.device_id, true).unwrap();
     assert_eq!(viewer.get(&device, &history).await.unwrap().status().as_u16(), 200, "allowed again");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_list_that_cannot_be_read_is_never_answered_as_unpaired() {
+    let host = start_host();
+    let viewer = start_viewer(&host);
+    let device = viewer.pair(&host, "Pixel").await.unwrap();
+    host.state.mstore.conn().lock().unwrap().execute("DROP TABLE db_viewer_devices", []).unwrap();
+    let resp = viewer.get(&device, "/agentmux/viewer/agents").await.unwrap();
+    assert_eq!(resp.status().as_u16(), 503);
+}

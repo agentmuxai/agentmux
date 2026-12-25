@@ -3,7 +3,7 @@
     ["crates/bashwrap/src/bash_wrap.rs", "bash.as_os_str(", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/gh_shim.rs", "bash", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/gh_shim.rs", "real", 1, "no-window: calls no_window()/creation_flags in this file", null],
-    ["crates/bashwrap/src/git_hooks.rs", "\"git\"", 4, "no-window: calls no_window()/creation_flags in this file", null],
+    ["crates/bashwrap/src/git_hooks.rs", "\"git\"", 5, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/git_hooks.rs", "\"sh\"", 2, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/git_hooks.rs", "&own", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/git_hooks.rs", "path", 1, "no-window: calls no_window()/creation_flags in this file", null],

@@ -31,6 +31,8 @@ mod identity;
 #[cfg(test)]
 mod identity_register_tests;
 #[cfg(test)]
+mod forget_tests;
+#[cfg(test)]
 mod template_create_tests;
 #[cfg(test)]
 mod template_copy_tests;
@@ -153,6 +155,23 @@ pub(crate) fn purge_identity_store_rows(
             agent_id, caller, error = %e,
             "identity-store rows left behind for deleted agent"
         ),
+    }
+}
+
+/// The person's answers about the agent `uid` go with it: "Always" on a site, what a site may use, and the
+/// sharing of it with other people, so a later agent of the same name gets none of them. Best-effort, like
+/// [`purge_identity_store_rows`].
+pub(crate) fn forget_permissions_of(state: &AppState, uid: &str, slug: &str, name: &str) {
+    if let Err(e) = crate::server::browser_standing::forget_agent(state, uid, slug) {
+        tracing::warn!(agent_id = uid, error = %e, "standing grants of a deleted agent left in place");
+    }
+    if let Err(e) = crate::server::browser_site_permissions::forget_agent(state, uid, slug) {
+        tracing::warn!(agent_id = uid, error = %e, "site permissions of a deleted agent left in place");
+    }
+    if let Some(wan) = crate::server::lan_pairing::wan(state) {
+        if let Err(e) = wan.lan_shares_forget_agent(crate::server::lan_gate::people::SHARE_AGENT, uid, &[slug, name]) {
+            tracing::warn!(agent_id = uid, error = %e, "a deleted agent left shared with another person");
+        }
     }
 }
 

@@ -141,7 +141,7 @@ fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, inco
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool, profile: &str) -> Result<bool, (Ended, StatusCode, How, String)> {
     let space = signins::Space { profile: profile.to_string(), origin: origin.to_string(), realm: String::new(), proxy: false };
     let saved = !incognito && signins::any_sent(&state.identity_store, &space);
-    if !incognito && !saved && super::browser_site_permissions::may_make_accounts(agent, origin) {
+    if !incognito && !saved && super::browser_site_permissions::may_make_accounts(state, agent, origin) {
         return Ok(false);
     }
     let headline = format!("{agent} wants to create an account on {origin}");

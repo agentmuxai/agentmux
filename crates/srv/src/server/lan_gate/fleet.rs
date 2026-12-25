@@ -7,19 +7,23 @@
 //! - an install of my own fleet (`account`, `paired-own`, `legacy`) reads the whole feed;
 //! - a device paired with this machine through the viewer pairing, which sends its viewer token, reads the minimal feed (names, where each
 //!   runs and each one's state);
+//! - a paired device whose viewing this machine's person stopped, or a computer while other computers aren't let in, is told that, with
+//!   the reason the viewer's own routes give; it is never told it is not paired, which would make it forget the pairing;
 //! - another person's machine is told nothing is shared with it yet, until sharing filters the answer;
 //! - anyone else (an unpaired install, a request with no envelope that is not a paired device) is refused once the grace of section 10 has
 //!   ended. Until then it reads the minimal feed and the first such request of the day is logged with the reason, so a machine that
 //!   still needs pairing or an upgrade can be found while it keeps working.
 
-use axum::http::{header, HeaderMap};
+use axum::http::{header, HeaderMap, StatusCode};
 
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 
 use super::classify::{grace_open, Classified};
 use super::layer::{forbidden, FleetView};
 use crate::backend::lan::gate::{PeerState, NOT_PAIRED};
 use crate::backend::reactive::types::LanOrigin;
+use crate::backend::viewer::FeedRefused;
 use crate::server::AppState;
 
 /// What the feed's caller is, as far as this route can tell.
@@ -31,6 +35,12 @@ pub(crate) enum Caller {
     PairedDevice,
     /// Another person's paired machine.
     PairedPerson,
+    /// A paired computer while this machine's person doesn't let other computers watch.
+    ShutOut,
+    /// A paired device whose viewing this machine's person stopped; it stays paired.
+    Stopped,
+    /// A device token that could not be looked up now.
+    Unread,
     /// Anyone else; the sentence is why, for the person on the sending machine.
     Unproven(String),
 }
@@ -44,6 +54,12 @@ pub(crate) enum Answer {
     Excused { why: String },
     /// Not answered, with the sentence.
     Refuse(String),
+    /// Not answered while this machine's person has stopped the device's viewing.
+    Stopped,
+    /// Not answered while other computers aren't let in.
+    ComputersOff,
+    /// Not answered now; the same request may be answered later.
+    TryAgain,
 }
 
 /// The rule, as a function of who asks and whether the grace still runs.
@@ -52,6 +68,9 @@ pub(crate) fn decide(caller: &Caller, grace_open: bool) -> Answer {
         Caller::OwnFleet => Answer::View { minimal: false },
         Caller::PairedDevice => Answer::View { minimal: true },
         Caller::PairedPerson => Answer::Refuse("nothing is shared with this machine yet".to_string()),
+        Caller::ShutOut => Answer::ComputersOff,
+        Caller::Stopped => Answer::Stopped,
+        Caller::Unread => Answer::TryAgain,
         Caller::Unproven(why) if grace_open => Answer::Excused { why: why.clone() },
         Caller::Unproven(why) if why.is_empty() => Answer::Refuse(NOT_PAIRED.to_string()),
         Caller::Unproven(why) => Answer::Refuse(format!("{NOT_PAIRED}: {why}")),
@@ -74,22 +93,19 @@ pub(crate) fn caller_of(classified: &Classified, trusted_origin: bool, device: b
     Caller::Unproven(classified.why.clone())
 }
 
-/// Whether the request carries the viewer token of a device paired with this machine that has not been stopped.
-pub(crate) fn paired_device(state: &AppState, headers: &HeaderMap) -> bool {
-    paired_token(state, headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()))
-}
-
-/// [`paired_device`] for the value of the `Authorization` header.
-fn paired_token(state: &AppState, authorization: Option<&str>) -> bool {
+/// The caller the viewer token in `authorization` makes: a device paired with this machine, told apart when its
+/// viewing is stopped or it is a computer that is not let in now (`http_viewer_computers::device_admitted`, as the
+/// viewer's own routes ask). `None` for anything else.
+fn token_caller(state: &AppState, authorization: Option<&str>) -> Option<Caller> {
     let Some(token) = authorization
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
         .filter(|t| t.starts_with(crate::backend::viewer::pairing::TOKEN_PREFIX))
     else {
-        return false;
+        return None;
     };
     let hash = crate::backend::viewer::pairing::token_hash(token);
-    let Ok(devices) = state.mstore.viewer_device_token_hashes() else { return false };
+    let Ok(devices) = state.mstore.viewer_device_token_hashes() else { return Some(Caller::Unread) };
     let mut found = None;
     // Every stored hash is compared, so the time taken does not say which one matched.
     for (id, stored) in devices {
@@ -97,7 +113,11 @@ fn paired_token(state: &AppState, authorization: Option<&str>) -> bool {
             found = Some(id);
         }
     }
-    found.is_some_and(|id| !state.viewer.viewing_stopped(&id))
+    let id = found?;
+    if state.viewer.viewing_stopped(&id) {
+        return Some(Caller::Stopped);
+    }
+    Some(if crate::server::http_viewer_computers::device_admitted(state, &id) { Caller::PairedDevice } else { Caller::ShutOut })
 }
 
 /// The view of the feed this request gets, or the refusal. `classified` is what the gate made of the request's origin.
@@ -105,8 +125,10 @@ pub(crate) fn view_for(state: &AppState, origin: &LanOrigin, classified: &Classi
     let now = agentmux_common::time::now_secs();
     let trusted_origin = matches!(origin, LanOrigin::Install(_) | LanOrigin::OldHost);
     let mut caller = caller_of(classified, trusted_origin, false);
-    if matches!(caller, Caller::Unproven(_)) && paired_device(state, headers) {
-        caller = Caller::PairedDevice;
+    if matches!(caller, Caller::Unproven(_)) {
+        if let Some(device) = token_caller(state, headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())) {
+            caller = device;
+        }
     }
     let grace = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).is_some_and(|w| grace_open(&w, now));
     let install = if let LanOrigin::Install(id) = origin { id.as_str() } else { "" };
@@ -118,6 +140,12 @@ pub(crate) fn view_for(state: &AppState, origin: &LanOrigin, classified: &Classi
             Ok(FleetView { minimal: true })
         }
         Answer::Refuse(why) => Err(forbidden(install, &why)),
+        Answer::Stopped => Err(crate::server::http_viewer::feed_refused(FeedRefused::Stopped)),
+        Answer::ComputersOff => Err(crate::server::http_viewer_computers::refused()),
+        Answer::TryAgain => {
+            let body = serde_json::json!({ "error": "the paired device could not be read; try again" });
+            Err((StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response())
+        }
     }
 }
 
@@ -151,10 +179,12 @@ pub(crate) async fn admitted(state: &AppState, recheck: &Recheck) -> bool {
     };
     let trusted_origin = matches!(recheck.origin, LanOrigin::Install(_) | LanOrigin::OldHost);
     let mut caller = caller_of(&classified, trusted_origin, false);
-    if matches!(caller, Caller::Unproven(_)) && paired_token(state, recheck.authorization.as_deref()) {
-        caller = Caller::PairedDevice;
+    if matches!(caller, Caller::Unproven(_)) {
+        if let Some(device) = token_caller(state, recheck.authorization.as_deref()) {
+            caller = device;
+        }
     }
-    !matches!(decide(&caller, grace), Answer::Refuse(_))
+    matches!(decide(&caller, grace), Answer::View { .. } | Answer::Excused { .. })
 }
 
 /// How often an open event stream asks again whether its caller would still be answered.
@@ -242,6 +272,14 @@ mod tests {
     fn another_persons_machine_is_told_nothing_is_shared_whatever_the_grace() {
         for grace in [true, false] {
             assert_eq!(decide(&Caller::PairedPerson, grace), Answer::Refuse("nothing is shared with this machine yet".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_computer_that_is_not_let_in_is_refused_in_the_grace_too() {
+        for grace in [true, false] {
+            assert_eq!(decide(&Caller::ShutOut, grace), Answer::ComputersOff);
+            assert_eq!(decide(&Caller::Stopped, grace), Answer::Stopped);
         }
     }
 
