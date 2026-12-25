@@ -175,23 +175,17 @@ function Row(props: { initiative: SupervisorInitiative; send: (change: Sent) => 
     );
 }
 
-export function InitiativesPanel(props: {
-    blockId: string;
-    meta: Record<string, unknown> | undefined;
-    onClose: () => void;
-}): JSX.Element {
+/** The agent's initiatives as srv has them, read again when the pane's summary of them moves, and the changes sent. */
+function useInitiatives(pane: { blockId: string; meta: Record<string, unknown> | undefined }) {
     const [list, setList] = createSignal<SupervisorInitiatives | null>(null);
     /** Why the last change was refused; a list read in the background says nothing about it. */
     const [error, setError] = createSignal<string | null>(null);
     const [unread, setUnread] = createSignal<string | null>(null);
-    /** The initiative being edited, "new" for one being added, null for neither. */
-    const [editing, setEditing] = createSignal<string | null>(null);
-
     // Without the code srv starts its reasons with.
     const words = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^[A-Z][A-Z_]+: /, "");
     const load = async () => {
         try {
-            setList(await RpcApi.SupervisorInitiativesCommand(TabRpcClient, { block_id: props.blockId }));
+            setList(await RpcApi.SupervisorInitiativesCommand(TabRpcClient, { block_id: pane.blockId }));
             setUnread(null);
         } catch (e) {
             setUnread(words(e));
@@ -199,13 +193,13 @@ export function InitiativesPanel(props: {
     };
     // srv writes a summary to the pane when a look or a change moves something: the list is read again then, and not
     // for the rest of the pane's meta, which changes all the time.
-    const moved = createMemo(() => `${props.blockId} ${JSON.stringify(props.meta?.["supervisor:aims"] ?? null)}`);
+    const moved = createMemo(() => `${pane.blockId} ${JSON.stringify(pane.meta?.["supervisor:aims"] ?? null)}`);
     createEffect(on(moved, () => void load()));
 
     /** Send a change; why it was refused, or null when it was taken. */
     const attempt = async (change: Sent) => {
         try {
-            setList(await RpcApi.SupervisorSaveInitiativeCommand(TabRpcClient, { block_id: props.blockId, ...change }));
+            setList(await RpcApi.SupervisorSaveInitiativeCommand(TabRpcClient, { block_id: pane.blockId, ...change }));
             setError(null);
             return null;
         } catch (e) {
@@ -218,6 +212,18 @@ export function InitiativesPanel(props: {
         if (why !== null) setError(why);
         return why === null;
     };
+    return { list, attempt, send, why: () => error() ?? unread() };
+}
+
+export function InitiativesPanel(props: {
+    blockId: string;
+    meta: Record<string, unknown> | undefined;
+    onClose: () => void;
+}): JSX.Element {
+    const { list, attempt, send, why } = useInitiatives(props);
+    /** The initiative being edited, "new" for one being added, null for neither. */
+    const [editing, setEditing] = createSignal<string | null>(null);
+
     /** The form says its own refusal, beside Save. */
     const save = async (id: string | undefined, w: Words) => {
         const why = await attempt({ id, ...w });
@@ -252,7 +258,7 @@ export function InitiativesPanel(props: {
                 <span class="swarm-initiatives-title">{t("swarm.initiatives.title")}</span>
                 <CloseButton size="sm" onClick={() => props.onClose()} />
             </div>
-            <Show when={error() ?? unread()}>
+            <Show when={why()}>
                 {(why) => (
                     <div class="swarm-initiatives-error" role="alert">
                         {why()}
