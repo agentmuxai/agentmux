@@ -7,14 +7,20 @@
 //!
 //! The Claude runner does not need the supervised agent to be a Claude agent: for any other harness the call runs on the
 //! sign-in of a Claude agent that is signed in on this computer, as an ambient call does (`ambient::cli`).
+//! Which of them may read a given agent's conversation is `judge_rules`'s.
 
+use std::sync::{Arc, OnceLock};
+
+use crate::agents::failure::FailureClass;
 use crate::ambient::call::CliTarget;
+use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
 use crate::backend::local_models::LocalModel;
 use crate::backend::obj::{self, Block, MetaMapType};
 use crate::backend::storage::store::Store;
 
+use super::judge_rules::{self, Barred, Judge};
 use super::remote;
-use super::settings::{JudgeChoice, JudgeSettings};
+use super::settings::{self, JudgeChoice, JudgeSettings};
 
 /// The runners' names in the decision log.
 pub const CLAUDE_HAIKU: &str = "claude-haiku";
@@ -23,6 +29,9 @@ pub const LOCAL_MODEL: &str = "local-model";
 
 /// What the pane says when no runner can judge it.
 pub const NO_JUDGE: &str = "No judge is available: sign in a Claude agent, or name a route model or a local model in the Supervisor's settings (supervisor:judge).";
+
+/// How every sentence that says why a rule kept a judge from an agent starts.
+pub const NOT_JUDGED: &str = "Not judged: ";
 
 /// What one judgement asks.
 pub enum Ask {
@@ -39,62 +48,180 @@ pub struct JudgeTarget {
     /// Whose sign-in a CLI judge runs on, for the logs: [`OWN_SIGN_IN`], or the donor agent's id. Empty for a model
     /// route or a local model.
     pub account: String,
+    /// The config folder a CLI judge signs in from (empty for the default one, and for no CLI).
+    pub sign_in: String,
+    /// The Connectors account of that sign-in, as the pane it comes from recorded it (`agent:run_account`); empty when it
+    /// recorded none. An id: the screen names it, so its label is in no state, message or API answer.
+    pub account_id: String,
+}
+
+/// Why nothing judges a pane: the sentence it shows, and, when the switch is all that keeps Claude from it, the account
+/// that would read its conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Refused {
+    pub why: String,
+    pub account_id: String,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused { why, account_id: String::new() }
+    }
+}
+
+/// What a person sees for an account id, registered by the server layer, which holds the accounts. For the decision log
+/// alone: a name goes in no state, message or API answer.
+pub type AccountNamer = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+static ACCOUNT_NAMER: OnceLock<AccountNamer> = OnceLock::new();
+
+/// Register the namer. Later calls change nothing.
+pub fn set_account_namer(namer: AccountNamer) {
+    let _ = ACCOUNT_NAMER.set(namer);
+}
+
+pub(super) fn account_name(account_id: &str) -> Option<String> {
+    if account_id.is_empty() {
+        return None;
+    }
+    ACCOUNT_NAMER.get().and_then(|namer| namer(account_id))
 }
 
 /// [`JudgeTarget::account`] for a Claude pane judged on its own sign-in.
 pub const OWN_SIGN_IN: &str = "its own sign-in";
 
-/// The runner to judge `block`'s turn with, as `supervisor:judge` says; `None` when there is none: the Supervisor then has
-/// no judge and does nothing.
-pub async fn target_for(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
+/// The runner to judge `block`'s turn with, as `supervisor:judge` says, among those that may read its conversation
+/// (`judge_rules`). `Err` says why not: there is none, or a rule keeps every one there is from this agent.
+pub async fn target_for(mstore: &Store, block: &Block) -> Result<JudgeTarget, Refused> {
     let chosen = JudgeSettings::current();
-    match chosen.choice {
-        JudgeChoice::Claude => claude_target(mstore, block).await,
-        JudgeChoice::Route => route_target(&chosen),
-        JudgeChoice::Local => local_target(&chosen, false).await,
-        JudgeChoice::Auto => {
-            // A pane on a model server of its own is not judged through the Claude CLI under `auto`: its own CLI would only
-            // refuse (`ambient_env`), and a Claude sign-in is not its conversation's place. The route model or the local
-            // model the settings name still can judge it. `supervisor:judge` set to `claude` keeps the own target, whose
-            // call says why it cannot run.
-            if !kept_off_anthropic(block) {
-                if let Some(target) = claude_target(mstore, block).await {
-                    return Some(target);
+    let kinds: &[Kind] = match chosen.choice {
+        JudgeChoice::Claude => &[Kind::Claude],
+        JudgeChoice::Route => &[Kind::Route],
+        JudgeChoice::Local => &[Kind::Local],
+        JudgeChoice::Auto => &[Kind::Claude, Kind::Route, Kind::Local],
+    };
+    let allowed = Allowed::of(mstore, block, &chosen);
+    let mut barred = Vec::new();
+    for &kind in kinds {
+        // A route nobody named is no judge, so no rule has anything to say about it.
+        if kind == Kind::Route && chosen.route.is_empty() {
+            continue;
+        }
+        match allowed.check(kind) {
+            Ok(()) => {
+                if let Some(target) = target_of(kind, mstore, block, &chosen).await {
+                    return Ok(target);
                 }
             }
-            match route_target(&chosen) {
-                Some(target) => Some(target),
-                None => local_target(&chosen, true).await,
+            // Claude waits for the person's leave: say so only when there is a sign-in it would be, and name it.
+            Err(Barred::NotAllowedYet) => {
+                if let Some(target) = claude_target(mstore, block).await {
+                    barred.push((Barred::NotAllowedYet, target.account, target.account_id));
+                }
             }
+            Err(why) => barred.push((why, String::new(), String::new())),
         }
+    }
+    Err(refusal(&barred))
+}
+
+/// The three kinds of judge, in the order `auto` tries them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Claude,
+    Route,
+    Local,
+}
+
+async fn target_of(kind: Kind, mstore: &Store, block: &Block, chosen: &JudgeSettings) -> Option<JudgeTarget> {
+    match kind {
+        Kind::Claude => claude_target(mstore, block).await,
+        Kind::Route => route_target(chosen),
+        Kind::Local => local_target(chosen, chosen.choice == JudgeChoice::Auto).await,
+    }
+}
+
+/// `judge_rules` for one pane under the settings in force.
+struct Allowed<'a> {
+    agent: judge_rules::Judged,
+    chosen: &'a JudgeSettings,
+    levels: std::collections::HashMap<String, serde_json::Value>,
+}
+
+impl<'a> Allowed<'a> {
+    fn of(mstore: &Store, block: &Block, chosen: &'a JudgeSettings) -> Self {
+        let levels = settings::live_extra();
+        Allowed { agent: judge_rules::judged_of(mstore, block, &levels), chosen, levels }
+    }
+
+    fn check(&self, kind: Kind) -> Result<(), Barred> {
+        let judge = match kind {
+            Kind::Claude => Judge::Claude,
+            Kind::Route => Judge::Route(&self.chosen.route),
+            Kind::Local => Judge::Local,
+        };
+        judge_rules::check(&self.agent, judge, self.chosen.choice, self.chosen.others, &self.levels)
+    }
+}
+
+/// What a pane nothing may judge says: what the person can do about it first.
+fn refusal(barred: &[(Barred, String, String)]) -> Refused {
+    if let Some((_, account, account_id)) = barred.iter().find(|(why, ..)| *why == Barred::NotAllowedYet) {
+        let why = format!(
+            "{NOT_JUDGED}this agent is not on Claude, and Claude ({}) would read the end of its conversation. To allow that, turn on \"Let Claude judge agents on other providers\" in Settings > Supervisor.",
+            sign_in_of(account)
+        );
+        return Refused { why, account_id: account_id.clone() };
+    }
+    if barred.iter().any(|(why, ..)| *why == Barred::OwnServer) {
+        return format!("{NOT_JUDGED}this agent is on a model server of its own, so only a local judge reads it. Name one in Settings > Supervisor.").into();
+    }
+    if barred.iter().any(|(why, ..)| *why == Barred::LessTrusted) {
+        return format!("{NOT_JUDGED}the judge there is has a lower privacy level than this agent. Choose another in Settings > Supervisor.").into();
+    }
+    NO_JUDGE.to_string().into()
+}
+
+pub(super) fn sign_in_of(account: &str) -> String {
+    if account == OWN_SIGN_IN {
+        account.to_string()
+    } else {
+        format!("{account}'s sign-in")
+    }
+}
+
+/// Who judged, in words for the pane and the log: the model and, for a Claude judge, whose sign-in ran it.
+pub(super) fn judged_words(model: &str, account: &str) -> String {
+    if account.is_empty() {
+        model.to_string()
+    } else {
+        format!("{model} on {}", sign_in_of(account))
     }
 }
 
 /// Claude's small model through the CLI: the pane's own when it is a Claude agent on a Claude account that can run, else a
 /// signed-in Claude agent's on this computer.
 async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
-    let own = obj::meta_get_string(&block.meta, "agentProvider", "") == "claude";
-    // A pane pointed at a model server of its own is never judged on a Claude sign-in instead (its conversation was kept off
-    // Anthropic on purpose): its own target stands, and its call says why it cannot run.
-    if own && crate::ambient::cli::has_own_model_server(&block.meta) {
-        return Some(cli_target(CliTarget::from_meta(&block.meta)?, OWN_SIGN_IN.to_string()));
-    }
-    // A pane on a model route has no live Claude account of its own: what its config folder still holds is the sign-in it had
-    // before it moved, which is expired or another person's, and a call on it only fails. A donor's account judges it, else
-    // the route model the settings name.
-    // Nor does a pane in a container run its own CLI on this computer, as a donor never is one (`pick_donor`).
-    let in_container = crate::backend::container::container_of_meta(&block.meta).is_some();
-    if own && !crate::ambient::cli::on_model_route(&block.meta) && !in_container && !own_account_unavailable(mstore, block) {
+    if has_own_sign_in(block) && !own_account_unavailable(mstore, block) && !sign_in_failed(&sign_in_key(&block.meta)) {
         let cli = CliTarget::from_meta(&block.meta)?;
-        return Some(cli_target(cli, OWN_SIGN_IN.to_string()));
+        return Some(cli_target(cli, OWN_SIGN_IN.to_string(), &block.meta));
     }
     donor_target(mstore, Some(&block.oid)).await
 }
 
-/// Whether the pane is a Claude agent pointed at a model server of its own: its conversation was kept off Anthropic on
-/// purpose, so no Claude sign-in judges it, and its own CLI cannot make the call.
-fn kept_off_anthropic(block: &Block) -> bool {
-    obj::meta_get_string(&block.meta, "agentProvider", "") == "claude" && crate::ambient::cli::has_own_model_server(&block.meta)
+/// Whether `block` is a Claude agent whose own sign-in runs both its turns and a judge call here. A pane on a model route
+/// or a server of its own has no live Claude account of its own: what its config folder still holds is the sign-in it had
+/// before it moved, which is expired or another person's, and a call on it only fails. Nor does a pane in a container run
+/// its own CLI on this computer, as a donor never is one (`pick_donor`). A donor's account judges those.
+fn has_own_sign_in(block: &Block) -> bool {
+    obj::meta_get_string(&block.meta, "agentProvider", "") == "claude"
+        && !crate::ambient::cli::recovery_skips(&block.meta)
+        && crate::backend::container::container_of_meta(&block.meta).is_none()
+}
+
+/// Why the sign-in `block`'s turns run on could not be used when a judge call last tried it ([`note_failure`]).
+pub(super) fn own_sign_in_failure(block: &Block) -> Option<Unusable> {
+    has_own_sign_in(block).then(|| sign_in_failure(&sign_in_key(&block.meta))).flatten()
 }
 
 /// Whether the pane's own Claude account is out of quota or signed out, so a call on it would only be refused.
@@ -102,15 +229,101 @@ fn own_account_unavailable(mstore: &Store, block: &Block) -> bool {
     crate::backend::agent_state::unavailable_of_block(mstore, None, &block.oid, agentmux_common::time::now_ms_u64()).is_some()
 }
 
-fn cli_target(cli: CliTarget, account: String) -> JudgeTarget {
-    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model: crate::ambient::cli::AMBIENT_MODEL.to_string(), account }
+fn cli_target(cli: CliTarget, account: String, meta: &MetaMapType) -> JudgeTarget {
+    let (model, sign_in) = (crate::ambient::cli::AMBIENT_MODEL.to_string(), sign_in_key(meta));
+    let account_id = obj::meta_get_string(meta, RUN_ACCOUNT_META_KEY, "");
+    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model, account, sign_in, account_id }
+}
+
+/// How long a sign-in that failed is left alone: long enough not to fail every look, short enough to be tried again when
+/// nothing says it works before then ([`sign_in_confirmed`], [`turn_finished`]).
+const FAILED_SIGN_IN_MS: u64 = 30 * 60 * 1000;
+
+/// What a judge call said is wrong with a sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unusable {
+    /// The CLI no longer takes it.
+    SignIn,
+    /// Its account is at a usage limit.
+    Limit,
+}
+
+/// A sign-in that failed, and until when it is left alone.
+struct FailedSignIn {
+    /// Its config folder.
+    key: String,
+    /// The Connectors account of the pane it failed on; empty when that recorded none.
+    account_id: String,
+    until_ms: u64,
+    why: Unusable,
+}
+
+static FAILED_SIGN_INS: std::sync::Mutex<Vec<FailedSignIn>> = std::sync::Mutex::new(Vec::new());
+
+fn failed_sign_ins() -> std::sync::MutexGuard<'static, Vec<FailedSignIn>> {
+    FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn sign_in_key(meta: &MetaMapType) -> String {
+    crate::backend::blockcontroller::cmd_env_of(meta).remove("CLAUDE_CONFIG_DIR").unwrap_or_default()
+}
+
+fn sign_in_failure(key: &str) -> Option<Unusable> {
+    let now = agentmux_common::time::now_ms_u64();
+    failed_sign_ins().iter().find(|f| f.key == key && f.until_ms > now).map(|f| f.why)
+}
+
+fn sign_in_failed(key: &str) -> bool {
+    sign_in_failure(key).is_some()
+}
+
+/// A judge call failed: when the CLI said its sign-in no longer works, or that its account is at a usage limit, that
+/// sign-in is left alone for a while.
+pub fn note_failure(target: &JudgeTarget, why: &str) {
+    const SAYS_SIGN_IN: [&str; 5] = ["failed to authenticate", "oauth session expired", "oauth token has expired", "please run /login", "authentication_error"];
+    // A retry that a daily cap or the hourly budget refused says nothing about the sign-in.
+    if !matches!(target.ask, Ask::Cli(_)) || super::caps::is_refusal(why) {
+        return;
+    }
+    // The limit first: a refusal for a plan's quota can come worded as a sign-in failure.
+    let said = why.to_ascii_lowercase();
+    let unusable = if crate::agents::failure::classify(None, None, why, None).code == FailureClass::UsageLimit {
+        Unusable::Limit
+    } else if SAYS_SIGN_IN.iter().any(|s| said.contains(s)) {
+        Unusable::SignIn
+    } else {
+        return;
+    };
+    let now = agentmux_common::time::now_ms_u64();
+    let mut failed = failed_sign_ins();
+    failed.retain(|f| f.until_ms > now && f.key != target.sign_in);
+    failed.push(FailedSignIn { key: target.sign_in.clone(), account_id: target.account_id.clone(), until_ms: now + FAILED_SIGN_IN_MS, why: unusable });
+    tracing::warn!(account = %target.account, why = ?unusable, "supervisor: a judge sign-in failed; it is left alone for a while");
+}
+
+/// `account_id` was just proven good (a sign-in completed, or a check of it passed): its sign-ins are tried again.
+pub fn sign_in_confirmed(account_id: &str) {
+    if !account_id.is_empty() {
+        failed_sign_ins().retain(|f| f.account_id != account_id);
+    }
+}
+
+/// A turn of `block`'s finished. Unless a sign-in or usage-limit failure is stored for it, the sign-in it ran on works.
+pub(super) fn turn_finished(block: &Block) {
+    use FailureClass::{AccountRefused, Auth, UsageLimit};
+    let refused = crate::backend::agent_state::failure_of_block(block).is_some_and(|f| matches!(f.code, Auth | AccountRefused | UsageLimit));
+    if has_own_sign_in(block) && !refused {
+        let key = sign_in_key(&block.meta);
+        failed_sign_ins().retain(|f| f.key != key);
+    }
 }
 
 /// Another signed-in Claude agent's sign-in on this computer (never `exclude`'s own pane), when there is one.
 async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarget> {
     let blocks = mstore.get_all::<Block>().ok()?;
     let now_ms = agentmux_common::time::now_ms_u64();
-    let donor = pick_donor(blocks.iter().map(|b| (b.oid.as_str(), &b.meta)), |id| {
+    let usable = blocks.iter().filter(|b| !sign_in_failed(&sign_in_key(&b.meta)));
+    let donor = pick_donor(usable.map(|b| (b.oid.as_str(), &b.meta)), |id| {
         exclude == Some(id) || crate::backend::agent_state::unavailable_of_block(mstore, None, id, now_ms).is_some()
     })?;
     let mut target = CliTarget::from_meta(donor)?;
@@ -119,30 +332,39 @@ async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarg
         target.cli_path = path;
     }
     let who = obj::meta_get_string(donor, "agentId", "");
-    Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }))
+    Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }, donor))
 }
 
 /// Where the second try of a judgement goes when the first, through the Claude CLI, failed (a sign-in that expired, a stale
 /// saved environment, a refused token: it would fail again): on the pane's own sign-in, a donor's; then, as `auto` orders them,
-/// the route model or a model server the settings name. `None` when the first try was not through the CLI, the pane is on a
-/// model server of its own, or there is no other runner.
+/// the route model or a model server the settings name. Each only where `judge_rules` allows it, as at the first try. `None`
+/// when the first try was not through the CLI or there is no other runner.
 pub async fn retry_target(mstore: &Store, block: &Block, failed: &JudgeTarget) -> Option<JudgeTarget> {
-    if !matches!(failed.ask, Ask::Cli(_)) || crate::ambient::cli::has_own_model_server(&block.meta) {
+    if !matches!(failed.ask, Ask::Cli(_)) {
         return None;
     }
-    if failed.account == OWN_SIGN_IN && !crate::ambient::cli::on_model_route(&block.meta) {
+    let chosen = JudgeSettings::current();
+    let allowed = Allowed::of(mstore, block, &chosen);
+    // Another agent's sign-in: after the pane's own, or after one that no longer works.
+    if (failed.account == OWN_SIGN_IN || sign_in_failed(&failed.sign_in)) && allowed.check(Kind::Claude).is_ok() {
         if let Some(donor) = donor_target(mstore, Some(&block.oid)).await {
             return Some(donor);
         }
     }
-    let chosen = JudgeSettings::current();
     if chosen.choice != JudgeChoice::Auto {
         return None;
     }
-    match route_target(&chosen) {
-        Some(target) => Some(target),
-        None => local_target(&chosen, true).await,
+    for kind in [Kind::Route, Kind::Local] {
+        if kind == Kind::Route && chosen.route.is_empty() {
+            continue;
+        }
+        if allowed.check(kind).is_ok() {
+            if let Some(target) = target_of(kind, mstore, block, &chosen).await {
+                return Some(target);
+            }
+        }
     }
+    None
 }
 
 /// The route model the settings name, when the route can be asked it now.
@@ -156,7 +378,8 @@ fn route_target_with(chosen: &JudgeSettings, ready: impl Fn(&str, &str) -> bool)
     if route.is_empty() || model.is_empty() || !ready(route, model) {
         return None;
     }
-    Some(JudgeTarget { ask: Ask::Route { route: route.to_string(), model: model.to_string() }, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new() })
+    let ask = Ask::Route { route: route.to_string(), model: model.to_string() };
+    Some(JudgeTarget { ask, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new(), sign_in: String::new(), account_id: String::new() })
 }
 
 /// The model server the settings name, else (not under `auto`, which uses only one the person named) the first model found
@@ -176,7 +399,7 @@ fn local_target_with(chosen: &JudgeSettings, found: &[LocalModel], own: &[String
         let pick = found.iter().find(|m| chosen.model.is_empty() || m.id == chosen.model)?;
         (pick.base_url.clone(), pick.id.clone())
     };
-    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new() })
+    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new(), sign_in: String::new(), account_id: String::new() })
 }
 
 /// The Claude agent whose sign-in a judgement of another harness's agent runs on: a native Claude agent on its own
@@ -236,13 +459,32 @@ mod tests {
         block
     }
 
+    /// Spec D7a rule 3: the account is named, so a target says whose sign-in runs it, the pane's own or a donor's, and a
+    /// refusal says whose would read the conversation.
+    #[tokio::test]
+    async fn the_target_and_the_refusal_name_the_account_whose_sign_in_runs() {
+        let store = Store::open_in_memory().unwrap();
+        let mut own = pane(&store, "p-own", "kimo", "claude-kimo");
+        own.meta.insert("agent:run_account".into(), json!("acct-kimo"));
+        settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
+        assert_eq!(target_for(&store, &own).await.ok().expect("its own").account_id, "acct-kimo");
+        let mut donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        donor.meta.insert("agent:run_account".into(), json!("acct-loap"));
+        store.update(&mut donor).unwrap();
+        let mut codex = pane(&store, "p-codex", "deke", "codex");
+        codex.meta.insert("agentProvider".into(), json!("codex"));
+        assert_eq!(target_for(&store, &codex).await.err().expect("not yet").account_id, "acct-loap");
+        settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Auto, "", "", "") });
+        assert_eq!(target_for(&store, &codex).await.ok().expect("allowed").account_id, "acct-loap");
+    }
+
     /// A call on the pane's own sign-in that failed is tried again on another Claude agent's, never on the pane's own.
     #[tokio::test]
     async fn a_failed_own_sign_in_is_retried_on_another_agents() {
         let store = Store::open_in_memory().unwrap();
         let own = pane(&store, "p-own", "loap", "claude-own");
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
-        let failed = cli_target(CliTarget::from_meta(&own.meta).unwrap(), OWN_SIGN_IN.to_string());
+        let failed = cli_target(CliTarget::from_meta(&own.meta).unwrap(), OWN_SIGN_IN.to_string(), &own.meta);
         let retry = retry_target(&store, &own, &failed).await.expect("another Claude agent can judge");
         assert_eq!(retry.account, "loap-3");
         assert!(matches!(retry.ask, Ask::Cli(_)));
@@ -254,7 +496,7 @@ mod tests {
         let own = pane(&store, "p-own", "loap", "claude-own");
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
         // Already on a donor, and no route or local model named: nothing else to ask.
-        let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string());
+        let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string(), &own.meta);
         assert!(retry_target(&store, &own, &on_donor).await.is_none());
         // A route model or a local model is asked again as it was.
         let route = route_target_with(&settings(JudgeChoice::Route, "openrouter", "small", ""), |_, _| true).unwrap();
@@ -262,7 +504,7 @@ mod tests {
         // No other Claude agent: nothing to retry on.
         let alone_store = Store::open_in_memory().unwrap();
         let alone = pane(&alone_store, "p-alone", "loap", "claude-own");
-        let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string());
+        let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string(), &alone.meta);
         assert!(retry_target(&alone_store, &alone, &failed).await.is_none(), "the pane's own account is never the second try");
     }
 
@@ -284,20 +526,64 @@ mod tests {
         assert_eq!(claude_target(&store, &plain).await.unwrap().account, OWN_SIGN_IN);
     }
 
-    /// Under `auto`, a Claude pane on a model server of its own (`ANTHROPIC_BASE_URL`) is not judged through its own CLI, which
-    /// would only be refused: with no route model or local model named there is no judge, and nothing else is tried on its
-    /// conversation. A pane on the person's own sign-in still is judged on it.
+    /// Under `auto`, a Claude pane on a model server of its own (`ANTHROPIC_BASE_URL`) is read by no Claude sign-in, on the
+    /// first try or the retry: with no local model named there is no judge, and the pane says why. A person who chose Claude
+    /// as the judge and turned the switch on has it judged on another agent's sign-in.
     #[tokio::test]
-    async fn under_auto_a_pane_on_its_own_model_server_skips_its_own_cli() {
+    async fn a_pane_on_its_own_model_server_is_judged_by_claude_only_when_the_person_chose_it() {
         let store = Store::open_in_memory().unwrap();
         let mut served = pane(&store, "p-served", "deke", "claude-deke");
         served.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
-        assert!(kept_off_anthropic(&served));
-        assert!(target_for(&store, &served).await.is_none(), "no donor judges it, and no route or local model is named");
+        settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
+        let why = target_for(&store, &served).await.err().expect("no judge").why;
+        assert!(why.starts_with(NOT_JUDGED) && why.contains("model server of its own"), "{why}");
+        let failed = cli_target(CliTarget::from_meta(&served.meta).unwrap(), "loap-3".to_string(), &served.meta);
+        assert!(retry_target(&store, &served, &failed).await.is_none());
+        settings::set_judge_for_test(settings(JudgeChoice::Claude, "", "", ""));
+        let why = target_for(&store, &served).await.err().expect("chosen, with the switch off").why;
+        assert!(why.contains("Let Claude judge agents on other providers"), "{why}");
+        settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Claude, "", "", "") });
+        assert_eq!(target_for(&store, &served).await.ok().expect("chosen").account, "loap-3");
         let plain = pane(&store, "p-plain", "kimo", "claude-kimo");
-        assert!(!kept_off_anthropic(&plain));
-        assert_eq!(target_for(&store, &plain).await.expect("its own sign-in").account, OWN_SIGN_IN);
+        settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
+        assert_eq!(target_for(&store, &plain).await.ok().expect("its own sign-in").account, OWN_SIGN_IN);
+    }
+
+    /// An agent that is not on Claude is read by a Claude sign-in only once the person allows it.
+    #[tokio::test]
+    async fn claude_judges_another_vendors_agent_only_once_allowed() {
+        let store = Store::open_in_memory().unwrap();
+        let mut codex = pane(&store, "p-codex", "deke", "codex");
+        codex.meta.insert("agentProvider".into(), json!("codex"));
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
+        let why = target_for(&store, &codex).await.err().expect("not yet").why;
+        assert!(why.starts_with(NOT_JUDGED) && why.contains("loap-3's sign-in"), "{why}");
+        assert!(why.contains("Let Claude judge agents on other providers"), "it names the switch: {why}");
+        settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Auto, "", "", "") });
+        assert_eq!(target_for(&store, &codex).await.ok().expect("allowed").account, "loap-3");
+    }
+
+    /// A sign-in the CLI says no longer works is left alone: the retry goes to another agent's, and so does the next look.
+    #[tokio::test]
+    async fn a_sign_in_that_failed_is_not_picked_again_for_a_while() {
+        let store = Store::open_in_memory().unwrap();
+        let on = |id: &str, agent: &str, dir: &str| {
+            let mut block = pane(&store, id, agent, "claude");
+            block.meta.insert("cmd:env".into(), json!({ "CLAUDE_CONFIG_DIR": dir }));
+            store.update(&mut block).unwrap();
+            block
+        };
+        let asking = on("p-z", "deke", "C:/accounts/expired-asking");
+        let _dead = on("p-a", "loap", "C:/accounts/expired-donor");
+        let _live = on("p-b", "kimo", "C:/accounts/live");
+        let first = donor_target(&store, Some("p-z")).await.expect("the first by pane id");
+        assert_eq!(first.account, "loap");
+        note_failure(&first, "ambient CLI exited with status 1 | stderr: Failed to authenticate: OAuth session expired");
+        let next = retry_target(&store, &asking, &first).await.expect("another sign-in");
+        assert_eq!(next.account, "kimo");
+        assert_eq!(donor_target(&store, Some("p-z")).await.expect("the next look").account, "kimo");
     }
 
     /// A pane in a container does not run its own CLI on this computer for the judge: a donor's sign-in judges it.
@@ -319,7 +605,7 @@ mod tests {
     }
 
     fn settings(choice: JudgeChoice, route: &str, model: &str, local: &str) -> JudgeSettings {
-        JudgeSettings { choice, route: route.into(), model: model.into(), local: local.into() }
+        JudgeSettings { choice, route: route.into(), model: model.into(), local: local.into(), others: false }
     }
 
     fn found(id: &str, base: &str) -> LocalModel {

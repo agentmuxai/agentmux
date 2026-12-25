@@ -91,7 +91,8 @@ vi.mock("@/app/element/anchored-popover", () => ({
 }));
 
 import { Tooltip } from "./tooltip";
-import { resetTooltipTiming } from "./tooltip-timing";
+import { closeOpenTips, resetTooltipTiming } from "./tooltip-timing";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 
 const SNAP = (name: string) => `./__snapshots__/tooltip.behavior.${name}.txt`;
 const snapshot = (name: string) => expect(T.join("\n") + "\n").toMatchFileSnapshot(SNAP(name));
@@ -391,5 +392,23 @@ describe("Tooltip, pinned as a whole", () => {
         look("removed while open");
         await wait(500);
         await snapshot("several");
+    });
+});
+
+describe("Tooltip with a pane's menu open", () => {
+    afterEach(() => setOpenMenuAt(null));
+    const shown = () => (document.body.textContent ?? "").includes("a content");
+
+    it("goes when the menu opens, and does not come back while it is open", async () => {
+        const a = mount("a", { immediate: true });
+        await hover(a);
+        expect(shown()).toBe(true);
+        setOpenMenuAt(() => {});
+        closeOpenTips();
+        await settle();
+        expect(shown()).toBe(false);
+        await leave(a);
+        await hover(a, 200);
+        expect(shown()).toBe(false);
     });
 });

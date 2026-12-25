@@ -191,6 +191,10 @@
             "method": "SensitiveDecideCommand"
         },
         {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
+        },
+        {
             "command": "agent.notice.decide",
             "method": "AgentNoticeDecideCommand"
         },
@@ -2040,6 +2044,10 @@
         {
             "command": "history.agent_sessions",
             "method": "HistoryAgentSessionsCommand"
+        },
+        {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
         },
         {
             "command": "audit.query",

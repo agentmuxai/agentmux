@@ -42,6 +42,7 @@ use super::reducer_helpers::{dispatch_to_reducer, seed_layout_via_reducer};
 
 pub(crate) use crate::backend::session_snapshot::{load_last_session_snapshot, save_last_session_snapshot, SNAPSHOT_META_KEY};
 pub(crate) use crate::backend::layout_file::{placeholder, placeholder_idx};
+use crate::backend::layout_file::{hex_color, tab_color};
 
 /// Read the given workspace's tabs/blocks/layout directly from the store and
 /// build a durable, block-id-independent snapshot (real block ids are
@@ -110,6 +111,7 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
         }
         tabs.push(json!({
             "name": tab.name,
+            "color": tab_color(&tab),
             "blocks": blocks,
             "rootnode": rootnode,
             "focusednodeid": focusednodeid,
@@ -137,7 +139,7 @@ pub(crate) fn snapshot_empty_workspace(store: &Store, workspace_id: &str) -> Opt
         if !tab.blockids.is_empty() {
             return None;
         }
-        tabs.push(json!({ "name": tab.name, "blocks": [] }));
+        tabs.push(json!({ "name": tab.name, "color": tab_color(&tab), "blocks": [] }));
     }
     if tabs.is_empty() {
         return None;
@@ -170,29 +172,25 @@ fn placeholderize(node: &mut LayoutNode, idx_by_block_id: &HashMap<String, usize
     }
 }
 
-/// Replace every leaf's positional placeholder with the corresponding freshly
-/// created block id, in place. A placeholder with no matching entry (should
-/// not happen — `new_ids` is built 1:1 from the same snapshot's `blocks`
-/// array — but tolerated defensively) is left as-is; such a leaf simply won't
-/// resolve to a real block and the frontend already handles unknown block ids
-/// in a layout leaf as an empty pane, matching how a manually-crafted or
-/// corrupted layout degrades today.
-fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[String]) {
+/// Replace every leaf's positional placeholder with the freshly created block id of that position, in place.
+/// `new_ids` has one slot per saved block; a placeholder whose slot is `None` (that pane did not come back) is left,
+/// for [`drop_unrestored`] to take out.
+fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[Option<String>]) {
     if let Some(data) = node.data.as_mut() {
         if let Some(idx) = placeholder_idx(&data.block_id) {
-            if let Some(real) = new_ids.get(idx) {
+            if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                 data.block_id = real.clone();
             }
         }
         for id in data.block_stack.iter_mut() {
             if let Some(idx) = placeholder_idx(id) {
-                if let Some(real) = new_ids.get(idx) {
+                if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                     *id = real.clone();
                 }
             }
         }
         if let Some(idx) = placeholder_idx(&data.active_block_id) {
-            if let Some(real) = new_ids.get(idx) {
+            if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                 data.active_block_id = real.clone();
             }
         }
@@ -200,6 +198,47 @@ fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[String]) {
     for child in node.children.iter_mut() {
         resolve_placeholders(child, new_ids);
     }
+}
+
+/// Take the panes that did not come back (the placeholders [`resolve_placeholders`] left) out of `node`: a pane tab
+/// leaves its stack, and a leaf with none left leaves the tree. `false` when nothing of `node` is left.
+fn drop_unrestored(node: &mut LayoutNode) -> bool {
+    let Some(data) = node.data.as_mut() else {
+        node.children.retain_mut(drop_unrestored);
+        return !node.children.is_empty();
+    };
+    // Where the visible tab stood among those that came back: the tab now there is shown, else the one before it.
+    let at = data.block_stack.iter().take_while(|id| **id != data.block_id).filter(|id| placeholder_idx(id).is_none()).count();
+    data.block_stack.retain(|id| placeholder_idx(id).is_none());
+    if placeholder_idx(&data.block_id).is_some() {
+        let Some(next) = crate::backend::layout::next_visible_member(&data.block_stack, at, |_| true) else { return false };
+        data.block_id = next.clone();
+        data.active_block_id = next;
+    }
+    true
+}
+
+/// `tab`'s tree with the panes that came back in their places, and its focused and magnified leaf. `None` when the
+/// tab has no tree, or nothing of it can be kept.
+fn placed_layout(tab: &ReplayTab, slots: &[Option<String>]) -> Option<(LayoutNode, String, String)> {
+    let mut tree = tab.rootnode.clone()?;
+    resolve_placeholders(&mut tree, slots);
+    let whole = slots.iter().all(Option::is_some);
+    if !whole {
+        if !drop_unrestored(&mut tree) {
+            return None;
+        }
+        if let Err(e) = crate::backend::layout::balance_node(&mut tree) {
+            tracing::warn!(error = %e, "restore: the layout without a missing pane is not valid");
+            return None;
+        }
+    }
+    let kept = |id: &str| {
+        let there = whole || crate::backend::layout::find_node_by_id(&tree, id).is_some();
+        if there { id.to_string() } else { String::new() }
+    };
+    let (focused, magnified) = (kept(&tab.focused), kept(&tab.magnified));
+    Some((tree, focused, magnified))
 }
 
 
@@ -404,6 +443,7 @@ fn current_workspace_id(store: &Store) -> Option<String> {
 /// those blocks by position (`placeholder(i)` ↔ `blocks[i]`).
 pub(crate) struct ReplayTab {
     pub name: String,
+    pub color: Option<String>,
     pub blocks: Vec<Value>,
     pub rootnode: Option<LayoutNode>,
     pub focused: String,
@@ -420,6 +460,17 @@ pub(crate) struct ReplayedTab {
     pub block_ids: Vec<String>,
 }
 
+/// Give a rebuilt tab its colour back. A failure is logged and the tab stays without one.
+async fn set_tab_color(state: &AppState, tab_id: &str, color: &str, log_ctx: &str) -> Vec<Event> {
+    let command = Command::UpdateTabMeta { tab_id: tab_id.to_string(), meta_patch: json!({ "tab:color": color }) };
+    let events = dispatch_to_reducer(state, command).await;
+    if find_error(&events).is_some() || apply_and_publish(state, &events).await.is_err() {
+        tracing::warn!(tab_id = %tab_id, "{log_ctx}: the tab's colour couldn't be set");
+        return Vec::new();
+    }
+    events
+}
+
 /// The person's stored text of a saved pane, as it comes back: a new block has none, so a restored one is given
 /// it again, not to be sent by itself.
 fn held_to_keep(tab: &ReplayTab, meta: &Value) -> Vec<(&'static str, Value)> {
@@ -432,6 +483,21 @@ fn keep_held_text(state: &AppState, block_id: &str, kept: Vec<(&str, Value)>, lo
             tracing::warn!(error = %e, "{log_ctx}: held text of a restored pane was not kept");
         }
     }
+}
+
+/// A saved pane's meta as a new pane takes it: not an agent's, not a popup of a pane that no longer has this id, no
+/// banner from before. A worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md §3.5): the mark names the leader's
+/// definition, which a restore keeps, and dropping it would let the worker fork and free its leader's place.
+fn as_new_pane(saved: &Value) -> Value {
+    let mut meta = saved.clone();
+    if let Some(obj) = meta.as_object_mut() {
+        for key in crate::server::browser_owner::srv_only_keys() {
+            if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
+                obj.remove(key);
+            }
+        }
+    }
+    meta
 }
 
 /// Rebuild `tabs` inside an existing workspace: per tab `CreateTab`, each
@@ -481,23 +547,15 @@ pub(crate) async fn replay_tabs(
             continue;
         };
         all_events.extend(tab_events);
+        if let Some(color) = &tab.color {
+            all_events.extend(set_tab_color(state, &tab_id, color, log_ctx).await);
+        }
 
         let mut new_block_ids: Vec<String> = Vec::new();
-        for meta in &tab.blocks {
-            // A replayed pane is a new pane: not an agent's, not a popup of
-            // a pane that no longer has this id, no banner from before. A
-            // worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md
-            // §3.5): the mark names the leader's definition, which a restore
-            // keeps, and dropping it would let the worker fork and free its
-            // leader's place.
-            let mut meta = meta.clone();
-            if let Some(obj) = meta.as_object_mut() {
-                for key in crate::server::browser_owner::srv_only_keys() {
-                    if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
-                        obj.remove(key);
-                    }
-                }
-            }
+        // By saved position: a pane that does not come back leaves a gap, so the rest keep their own places.
+        let mut slots: Vec<Option<String>> = vec![None; tab.blocks.len()];
+        for (at, meta) in tab.blocks.iter().enumerate() {
+            let mut meta = as_new_pane(meta);
             if !crate::server::browser_identity::refresh_for_replay(&mut meta, &mut fresh_jars, jars_available, profiles.as_ref()) {
                 continue;
             }
@@ -520,6 +578,7 @@ pub(crate) async fn replay_tabs(
                 _ => None,
             }) {
                 keep_held_text(state, &block_id, kept, log_ctx);
+                slots[at] = Some(block_id.clone());
                 new_block_ids.push(block_id);
             }
             all_events.extend(blk_events);
@@ -530,12 +589,8 @@ pub(crate) async fn replay_tabs(
             continue;
         }
 
-        if let Some(mut tree) = tab.rootnode.clone() {
-            resolve_placeholders(&mut tree, &new_block_ids);
-            if let Err(e) =
-                seed_layout_via_reducer(state, &tab_id, tree, tab.focused.clone(), tab.magnified.clone())
-                    .await
-            {
+        if let Some((tree, focused, magnified)) = placed_layout(tab, &slots) {
+            if let Err(e) = seed_layout_via_reducer(state, &tab_id, tree, focused, magnified).await {
                 tracing::warn!(tab_id = %tab_id, error = %e, "{log_ctx}: layout write failed — tab restored blank");
             }
         }
@@ -645,6 +700,7 @@ pub(crate) fn replay_tabs_of(snapshot: &Value) -> Vec<ReplayTab> {
         .iter()
         .map(|tab_json| ReplayTab {
             name: tab_json.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            color: tab_json.get("color").and_then(|v| v.as_str()).and_then(hex_color),
             blocks: tab_json
                 .get("blocks")
                 .and_then(|v| v.as_array())
@@ -780,6 +836,34 @@ mod tests {
         let blocks = tabs[0]["blocks"].as_array().unwrap();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["meta"]["agent:name"], "test-agent");
+    }
+
+    #[tokio::test]
+    async fn a_tabs_colour_is_in_the_snapshot_and_on_the_rebuilt_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, _block_id) = seed_workspace_tab_block(&state, "w", "mytab", json!({ "view": "agent" })).await;
+        let patch = json!({ "tab:color": "#3b82f6" });
+        dispatch_apply(&state, Command::UpdateTabMeta { tab_id, meta_patch: patch }).await;
+
+        let snap = snapshot_workspace(&state.mstore, &ws_id).expect("snapshot should be produced");
+        assert_eq!(snap["tabs"][0]["color"], "#3b82f6");
+
+        save_last_session_snapshot(&state.mstore, snap);
+        let (new_ws_id, _events) = restore_last_session(&state).await.unwrap().expect("restore should recreate the tab");
+        let workspace = state.mstore.get::<Workspace>(&new_ws_id).unwrap().unwrap();
+        let tab = state.mstore.get::<Tab>(&workspace.tabids[0]).unwrap().unwrap();
+        assert_eq!(tab.meta.get("tab:color").and_then(|v| v.as_str()), Some("#3b82f6"));
+    }
+
+    #[test]
+    fn a_saved_colour_that_is_not_a_hex_colour_is_dropped() {
+        let snap = json!({ "tabs": [
+            { "name": "a", "color": "url(https://example.invalid/x)", "blocks": [] },
+            { "name": "b", "color": "#fff", "blocks": [] },
+        ] });
+        let tabs = replay_tabs_of(&snap);
+        assert_eq!(tabs[0].color, None);
+        assert_eq!(tabs[1].color.as_deref(), Some("#fff"));
     }
 
     #[tokio::test]
@@ -1328,5 +1412,72 @@ mod tests {
         // Sanity: prove the two windows really do disagree, so a bug that
         // silently ignored windowids order couldn't pass by accident.
         assert_ne!(live_window_id, dead_window.oid);
+    }
+
+    #[test]
+    fn a_missing_visible_tab_gives_way_to_its_right_hand_neighbour() {
+        let missing = placeholder(2);
+        let mut pane = LayoutNode {
+            id: "p".into(),
+            data: Some(agentmux_common::LayoutNodeData {
+                block_id: missing.clone(),
+                active_block_id: missing.clone(),
+                block_stack: vec![placeholder(0), "b".into(), missing, "d".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(drop_unrestored(&mut pane));
+        let data = pane.data.unwrap();
+        assert_eq!((data.block_id.as_str(), data.active_block_id.as_str()), ("d", "d"));
+    }
+
+    /// A pane that can't be recreated (a browser profile that is gone) leaves the layout: the panes saved after it
+    /// keep their own places, and a magnify that named it is dropped.
+    #[tokio::test]
+    async fn a_pane_that_cannot_come_back_does_not_shift_the_panes_after_it() {
+        let state = test_state();
+        let ws_id = seed_workspace(&state, "w").await;
+        let leaf = |id: &str, at: usize| LayoutNode {
+            id: id.into(),
+            size: 10.0,
+            data: Some(agentmux_common::LayoutNodeData { block_id: placeholder(at), ..Default::default() }),
+            ..Default::default()
+        };
+        let tab = ReplayTab {
+            name: "t".into(),
+            color: None,
+            keep_held: false,
+            blocks: vec![
+                json!({"view": "term"}),
+                json!({"view": "browser", "browser:identity": "profile:no-such-profile"}),
+                json!({"view": "sysinfo"}),
+            ],
+            rootnode: Some(LayoutNode {
+                id: "root".into(),
+                flex_direction: agentmux_common::FlexDirection::Row,
+                size: 10.0,
+                children: vec![leaf("a", 0), leaf("b", 1), leaf("c", 2)],
+                ..Default::default()
+            }),
+            focused: "c".into(),
+            magnified: "b".into(),
+        };
+
+        let (_events, replayed) = replay_tabs(&state, &ws_id, &[tab], "test").await;
+
+        let came_back = replayed[0].as_ref().expect("the tab comes back");
+        assert_eq!(came_back.block_ids.len(), 2, "precondition: one pane was left out");
+        let tab = state.mstore.get::<Tab>(&came_back.tab_id).unwrap().unwrap();
+        let layout = state.mstore.get::<LayoutState>(&tab.layoutstate).unwrap().unwrap();
+        let root = layout.rootnode.expect("the layout is written");
+        let leaves: Vec<(String, String)> = root
+            .children
+            .iter()
+            .map(|c| (c.id.clone(), c.data.as_ref().map(|d| d.block_id.clone()).unwrap_or_default()))
+            .collect();
+        let expected = vec![("a".to_string(), came_back.block_ids[0].clone()), ("c".to_string(), came_back.block_ids[1].clone())];
+        assert_eq!(leaves, expected, "the third pane holds the third pane's new block");
+        assert_eq!((layout.focusednodeid.as_str(), layout.magnifiednodeid.as_str()), ("c", ""));
     }
 }

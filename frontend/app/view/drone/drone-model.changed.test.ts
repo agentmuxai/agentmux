@@ -159,6 +159,38 @@ describe("a drone saved by someone else while it is open", () => {
         expect(model.changedAtom()).toMatchObject({ by: "opaz", reloaded: false });
     });
 
+    it("leaves the answer about unsaved edits as it was when an agent re-saves the drone unchanged", async () => {
+        await saveElsewhere({ ...drone("Mine"), updated_at: 2 }, "r2");
+        model.showCards();
+        expect(model.leavingAtom()).toBe(false);
+        await model.openDrone("d1");
+        model.setName("Mine, renamed");
+        await saveElsewhere({ ...drone("Mine"), updated_at: 3 }, "r3");
+        expect(model.changedAtom()).toBeNull();
+        model.showCards();
+        expect(model.leavingAtom()).toBe(true);
+    });
+
+    it("has nothing unsaved after showing an agent's change in a pane with no edits", async () => {
+        await saveElsewhere(drone("Theirs", 3), "r2");
+        model.showCards();
+        expect(model.leavingAtom()).toBe(false);
+        expect(model.screenAtom()).toBe("cards");
+    });
+
+    it("still has unsaved edits under an agent's change, until theirs is taken", async () => {
+        model.setName("Mine, renamed");
+        await saveElsewhere(drone("Theirs", 3), "r2");
+        model.keepMine();
+        model.showCards();
+        expect(model.leavingAtom()).toBe(true);
+        await model.answerLeave("stay");
+        await saveElsewhere(drone("Theirs again", 2), "r3");
+        model.reloadChanged();
+        model.showCards();
+        expect(model.leavingAtom()).toBe(false);
+    });
+
     it("saves again, unasked, when an agent re-saved the same trigger", async () => {
         model.dispose();
         const trigger = {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { HistoryParser, parseHistoryLines } from "./parseHistoryLines";
+import { HistoryParser, parseHistoryLines, parseHistoryLinesInSlices } from "./parseHistoryLines";
 import { ClaudeCodeStreamParser } from "./stream-parser";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1202,5 +1202,39 @@ describe("parseHistoryLines — a reply the store kept only as complete lines", 
         const { nodes } = parseHistoryLines(lines, "claude-stream-json");
         const texts = nodes.filter((n) => n.type === "markdown").map((n) => (n as { content: string }).content);
         expect(texts).toEqual(["Go ahead. A few things to watch."]);
+    });
+});
+
+// The shape a slow-ws-handler line named at window start: a blockfile:read_range answer of thousands of lines.
+describe("parseHistoryLinesInSlices", () => {
+    const say = (i: number) =>
+        JSON.stringify({ type: "assistant", message: { id: `m${i}`, role: "assistant", content: [{ type: "text", text: `line ${i}` }] } });
+    const use = (i: number) =>
+        JSON.stringify({ type: "assistant", message: { id: `u${i}`, role: "assistant", content: [{ type: "tool_use", id: `t${i}`, name: "Bash", input: { command: "ls" } }] } });
+    const result = (i: number) =>
+        JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `t${i}`, content: "out" }] } });
+    const lines = Array.from({ length: 400 }, (_, i) => [say(i), use(i), result(i)]).flat();
+    const stamps = lines.map((_, i) => 1_700_000_000_000 + i);
+    const opts = { idFirstLine: 5000, idGen: "g1", source: { stream: "s", gen: "g1", firstLine: 5000 } };
+
+    it("yields between runs of lines, and gives the nodes of one pass", async () => {
+        let now = 0;
+        let yields = 0;
+        const clock = { now: () => (now += 10), yieldNow: async () => void yields++ };
+
+        const sliced = await parseHistoryLinesInSlices(lines, "claude-stream-json", "me", stamps, opts, clock);
+
+        expect(yields).toBe(Math.ceil(lines.length / 200) - 1);
+        expect(sliced).toEqual(parseHistoryLines(lines, "claude-stream-json", "me", stamps, opts));
+    });
+
+    it("doesn't yield for a read that parses at once", async () => {
+        let yields = 0;
+        const clock = { now: () => 0, yieldNow: async () => void yields++ };
+
+        const sliced = await parseHistoryLinesInSlices(lines, "claude-stream-json", "me", stamps, opts, clock);
+
+        expect(yields).toBe(0);
+        expect(sliced.nodes).toHaveLength(parseHistoryLines(lines, "claude-stream-json", "me", stamps, opts).nodes.length);
     });
 });

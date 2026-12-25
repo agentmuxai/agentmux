@@ -679,6 +679,12 @@ async fn a_stop_during_container_startup_cancels_it_and_ends_the_turn() {
 }
 
 #[test]
+fn a_turn_says_it_is_its_own_process() {
+    let config = one_turn(SubprocessSpawnConfig::default());
+    assert_eq!(config.env_vars.get(PER_TURN_VAR).map(String::as_str), Some("1"));
+}
+
+#[test]
 fn a_waiting_turn_from_a_removed_person_is_dropped_and_no_other() {
     use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
     let ctrl = SubprocessController::new("tab-1".to_string(), "block-people".to_string(), None, None, None, None, None, std::sync::Arc::from("test-boot"));

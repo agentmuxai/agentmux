@@ -104,7 +104,6 @@ export function DreamGroupsPanel(): JSX.Element {
     onMount(load);
     return (
         <div class="dream-groups">
-            <p class="dreams-control-note">{t("memory.dreams.groups.explainer")}</p>
             <Show when={error()}>
                 <Notice tone="danger">{error()}</Notice>
             </Show>

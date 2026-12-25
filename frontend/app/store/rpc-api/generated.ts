@@ -353,6 +353,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandSensitiveSeenData } from "@/types/rpc/CommandSensitiveSeenData";
 import type { CommandSentFilesCleanUpData } from "@/types/rpc/CommandSentFilesCleanUpData";
 import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
@@ -498,6 +499,8 @@ import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
 import type { HistoryAgents } from "@/types/rpc/HistoryAgents";
 import type { HistoryAgentsReq } from "@/types/rpc/HistoryAgentsReq";
+import type { HistoryEntryLocation } from "@/types/rpc/HistoryEntryLocation";
+import type { HistoryEntryLocationReq } from "@/types/rpc/HistoryEntryLocationReq";
 import type { HistoryLocateReq } from "@/types/rpc/HistoryLocateReq";
 import type { HistoryLocation } from "@/types/rpc/HistoryLocation";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
@@ -1093,6 +1096,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SensitiveDecideResult> {
     return client.rpcCall("sensitive.decide", data, opts);
+  },
+  // command "sensitive.seen"
+  SensitiveSeenCommand(client: RpcClient, data: CommandSensitiveSeenData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("sensitive.seen", data, opts);
   },
   // command "agent.notice.decide"
   AgentNoticeDecideCommand(
@@ -3641,6 +3648,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<HistoryAgentSessions> {
     return client.rpcCall("history.agent_sessions", data, opts);
+  },
+  // command "history.entry_location"
+  HistoryEntryLocationCommand(
+    client: RpcClient,
+    data: HistoryEntryLocationReq,
+    opts?: RpcOpts
+  ): Promise<HistoryEntryLocation> {
+    return client.rpcCall("history.entry_location", data, opts);
   },
   // command "audit.query"
   AuditQueryCommand(client: RpcClient, data: AuditQueryReq, opts?: RpcOpts): Promise<AuditQueryResult> {
