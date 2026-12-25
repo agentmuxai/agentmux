@@ -52,7 +52,7 @@ pub(super) async fn forward_inject_to_peer(
         return ForwardOutcome::Refused(lan_v2::refusal(req, &why));
     }
     // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
+    if let Some(refusal) = super::lan_gate::forward_refusal(state, forwarded_req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
