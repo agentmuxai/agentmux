@@ -25,6 +25,9 @@ export const WAITING_MS = 10_000;
 /** How long "It matches" waits after a check code appears or changes, or a row moves, so a click is for what the person has read. */
 export const SETTLE_MS = 1000;
 
+/** How many more times the list is read for a disconnected pairing that is still in it. */
+const ENDING_READS = 2;
+
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
 export type AwayCode = { code: string; expiresAt: number };
 
@@ -79,7 +82,7 @@ function createLaterRead(read: () => void) {
 }
 
 /** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
-function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>) {
+function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>, expectEnding: () => void) {
     const act = async (call: () => Promise<unknown>): Promise<void> => {
         setError(null);
         try {
@@ -91,8 +94,10 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
     };
 
     /** "Disconnect": ends one pairing. `mismatch` says the codes did not match, which srv logs as such. */
-    const disconnect = (pairingId: string, mismatch?: boolean) =>
-        act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
+    const disconnect = (pairingId: string, mismatch?: boolean) => {
+        expectEnding();
+        return act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
+    };
 
     /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
     const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
@@ -123,14 +128,22 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
     // before a Disconnect cannot put the browser back.
     let asked = 0;
     let shown = 0;
+    let endingReads = ENDING_READS;
 
     /**
      * Nothing here is told when a browser sends its key or ends its pairing: the list is read again while one is live. With a
-     * code on screen the watch is already reading it, and with AgentMux Away off nothing is read again.
+     * code on screen the watch is already reading it, and with AgentMux Away off nothing is read again. A disconnected pairing
+     * that is still in the list is read for a few times more, so its row goes by itself when the list catches up.
      */
     const readWhileLive = () => {
-        if (allowed() && !codeShows() && pairings().some(isLive)) later.start();
-        else later.stop();
+        if (!allowed() || codeShows()) return later.stop();
+        if (pairings().some(isLive)) return later.start();
+        if (endingReads === 0 || !pairings().some((p) => p.ended_here)) return later.stop();
+        endingReads--;
+        later.start();
+    };
+    const expectEnding = () => {
+        endingReads = ENDING_READS;
     };
 
     /** Reads the browsers paired from this computer. A failure is said, so the list is never silently empty; the list stays as it was. */
@@ -156,7 +169,7 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
         readWhileLive();
     };
 
-    return { pairings, places, listError, setListError, refresh, stopReading: later.stop };
+    return { pairings, places, listError, setListError, refresh, expectEnding, stopReading: later.stop };
 }
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
@@ -178,7 +191,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
-    const { pairings, places, listError, setListError, refresh, stopReading } = createPairedList(
+    const { pairings, places, listError, setListError, refresh, expectEnding, stopReading } = createPairedList(
         allowed,
         () => code() !== null,
         () => generation,
@@ -226,7 +239,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         }
     };
 
-    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh);
+    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh, expectEnding);
 
     /** AgentMux Away is off: no code and no polling. The paired browsers stay listed, to be disconnected. */
     const turnedOff = () => {
