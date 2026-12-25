@@ -152,7 +152,7 @@
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
 113 crates/srv-core/src/backend/history/index.rs::search_candidates
-201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
+195 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta

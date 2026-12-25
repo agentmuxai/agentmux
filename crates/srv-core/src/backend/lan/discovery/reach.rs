@@ -1,0 +1,157 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which of this machine's interfaces are announced to other machines, and which of a peer's
+//! addresses a call to it uses.
+//!
+//! A peer announces on each of its interfaces with that interface's own address, and some of those
+//! can't be reached from anywhere else: a container bridge, a virtual network, an interface that is
+//! down. So this machine leaves its own such interfaces out, and a call to a peer is not tied to the
+//! one address the peer happens to be listed at.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use mdns_sd::{IfKind, ServiceDaemon};
+
+use super::one_per_instance::address_rank;
+
+/// The addresses each peer has announced, by its instance id.
+static ANNOUNCED: LazyLock<Mutex<HashMap<String, BTreeSet<IpAddr>>>> = LazyLock::new(Default::default);
+/// How many addresses are kept for one peer.
+const KEPT_PER_PEER: usize = 8;
+
+/// Whether another machine can't reach this one on the interface `name`: a container or virtual
+/// bridge, or one that is down. A bridge the person made themselves (`br0`) is not one of these.
+pub(super) fn not_for_peers(name: &str, down: bool) -> bool {
+    let docker_network = name.strip_prefix("br-").is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    down || docker_network || ["docker", "veth", "virbr"].iter().any(|p| name.starts_with(p))
+}
+
+/// Whether the system says `name` is down. Read on Linux only, where an interface keeps its addresses while down.
+fn is_down(name: &str) -> bool {
+    cfg!(target_os = "linux") && std::fs::read_to_string(format!("/sys/class/net/{name}/operstate")).is_ok_and(|s| s.trim() == "down")
+}
+
+/// Whether this machine's interface `name` is left out of what is announced.
+pub(super) fn left_out(name: &str) -> bool {
+    not_for_peers(name, is_down(name))
+}
+
+/// The mDNS daemon, announcing nothing where no other machine can reach us. Set before anything is registered.
+pub(super) fn daemon() -> Result<ServiceDaemon, String> {
+    let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon failed: {e}"))?;
+    let names: BTreeSet<String> = if_addrs::get_if_addrs().unwrap_or_default().into_iter().map(|i| i.name).collect();
+    for name in names.into_iter().filter(|n| left_out(n)) {
+        if let Err(e) = daemon.disable_interface(IfKind::Name(name.clone())) {
+            tracing::warn!(interface = %name, "mDNS: could not leave the interface out: {e}");
+        }
+    }
+    Ok(daemon)
+}
+
+/// The address a peer is listed at after an announcement that carried `addresses`: an IPv4 one if it has one.
+/// All of them are kept, for a later call to fall back on.
+pub(super) fn listed_address(instance_id: &str, addresses: &HashSet<IpAddr>) -> String {
+    note_announced(instance_id, addresses.iter().copied());
+    let first = addresses.iter().find(|a| a.is_ipv4()).or_else(|| addresses.iter().next());
+    first.map(|a| a.to_string()).unwrap_or_default()
+}
+
+fn note_announced(instance_id: &str, addresses: impl IntoIterator<Item = IpAddr>) {
+    if instance_id.is_empty() {
+        return;
+    }
+    let mut all = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
+    let known = all.entry(instance_id.to_string()).or_default();
+    for address in addresses {
+        if known.len() >= KEPT_PER_PEER && !known.contains(&address) {
+            known.pop_first();
+        }
+        known.insert(address);
+    }
+}
+
+/// The addresses to try for a peer listed at `listed`, best first: routable IPv4, then routable IPv6, and among
+/// equals the listed one. A link-local address is left out when there is any other: an announcement does not say
+/// which interface it belongs to, so it can't be dialled.
+pub(super) fn candidates(listed: &str, announced: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
+    let mut out: Vec<String> = vec![listed.to_string()];
+    out.extend(announced.into_iter().filter(|a| !a.is_loopback()).map(|a| a.to_string()).filter(|a| a != listed));
+    out.sort_by_key(|a| (address_rank(a), a != listed));
+    if out.iter().any(|a| address_rank(a) < 2) {
+        out.retain(|a| address_rank(a) < 2);
+    }
+    out
+}
+
+/// The first of `addresses` that takes a connection on `port` within `wait`, else the first.
+async fn first_that_answers(addresses: Vec<String>, port: u16, wait: Duration) -> String {
+    if addresses.len() > 1 {
+        for address in &addresses {
+            let Ok(ip) = address.parse::<IpAddr>() else { continue };
+            if matches!(tokio::time::timeout(wait, tokio::net::TcpStream::connect(SocketAddr::new(ip, port))).await, Ok(Ok(_))) {
+                return address.clone();
+            }
+        }
+    }
+    addresses.into_iter().next().unwrap_or_default()
+}
+
+/// The address to call the peer at: the listed one, or another it has announced when that one does not answer.
+/// Nothing is sent to find out, so a message still goes once.
+pub async fn address_to_call(instance_id: &str, listed: &str, port: u16) -> String {
+    let announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).get(instance_id).cloned().unwrap_or_default();
+    first_that_answers(candidates(listed, announced), port, Duration::from_secs(2)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn container_virtual_and_down_interfaces_are_not_announced() {
+        for name in ["docker0", "br-0f3a9c2b1d4e", "veth1a2b3c", "virbr0"] {
+            assert!(not_for_peers(name, false), "{name}");
+        }
+        assert!(not_for_peers("eth0", true), "down");
+        for name in ["eth0", "en0", "wlan0", "br0", "br-lan", "Ethernet", "tailscale0"] {
+            assert!(!not_for_peers(name, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_link_local_address_is_tried_only_when_it_is_all_there_is() {
+        let got = candidates("fe80::1", [ip("fe80::1"), ip("192.0.2.7"), ip("127.0.0.1")]);
+        assert_eq!(got, ["192.0.2.7"]);
+        assert_eq!(candidates("fe80::1", [ip("fe80::2")]), ["fe80::1", "fe80::2"]);
+        assert_eq!(candidates("198.51.100.4", [ip("192.0.2.7"), ip("2001:db8::1")]), ["198.51.100.4", "192.0.2.7", "2001:db8::1"]);
+    }
+
+    #[test]
+    fn what_a_peer_announced_is_kept_and_bounded() {
+        for n in 1..=20 {
+            note_announced("reach-test-peer", [ip(&format!("192.0.2.{n}"))]);
+        }
+        note_announced("", [ip("192.0.2.1")]);
+        let all = ANNOUNCED.lock().unwrap();
+        assert_eq!(all["reach-test-peer"].len(), KEPT_PER_PEER);
+        assert!(!all.contains_key(""));
+    }
+
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_gives_way_to_one_that_does() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tried = vec!["192.0.2.1".to_string(), "127.0.0.1".to_string()];
+        assert_eq!(first_that_answers(tried, port, Duration::from_millis(500)).await, "127.0.0.1");
+        let none = vec!["192.0.2.1".to_string(), "192.0.2.2".to_string()];
+        assert_eq!(first_that_answers(none, port, Duration::from_millis(100)).await, "192.0.2.1", "the listed one, so its failure is what is said");
+    }
+}

@@ -32,6 +32,7 @@ mod key_lookup;
 pub mod lan_instances;
 pub mod one_per_instance;
 mod probe_version;
+pub mod reach;
 mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
@@ -500,7 +501,7 @@ impl LanDiscovery {
         auth_key: String,
         event_bus: Arc<EventBus>,
     ) -> Result<Arc<Self>, String> {
-        let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon failed: {e}"))?;
+        let daemon = reach::daemon()?;
         // Taken before `register` so the registration's own announcement is not
         // missed. Not fatal if unavailable: health then stays `Pending` and the
         // watchdog never acts, which is the pre-existing behaviour.
@@ -1158,13 +1159,7 @@ impl LanDiscovery {
 
                 let now = agentmux_common::time::now_secs_u64();
 
-                let address = info
-                    .get_addresses()
-                    .iter()
-                    .find(|a| matches!(a, IpAddr::V4(_)))
-                    .or_else(|| info.get_addresses().iter().next())
-                    .map(|a| a.to_string())
-                    .unwrap_or_default();
+                let address = reach::listed_address(&peer_id, info.get_addresses());
 
                 let hostname = info
                     .get_property_val_str("hostname")
@@ -1300,6 +1295,7 @@ impl LanDiscovery {
         let local = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
+            .filter(|i| !reach::left_out(&i.name))
             .map(|i| (i.name.clone(), i.ip()));
         let expected = mdns_health::expected_by_interface(local);
         let announced = self.announced_v4.lock().clone();
