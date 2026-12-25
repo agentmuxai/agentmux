@@ -133,6 +133,11 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!((made.name.as_str(), made.provider.as_str()), ("Wanderer", "claude"));
     assert!(made.shell.is_empty() && made.environment.is_empty(), "nothing a computer decides is taken");
     assert_eq!(made.working_directory, crate::backend::storage::agents::default_agent_working_dir("Wanderer"), "its folder is named, so its memory is written to it");
+    // Shaped like the fallback, but its own: a launch there leaves automatic memory on.
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("agents").join("wanderer");
+    let files = crate::server::picker_config::launch_files(&w.state.mstore, &w.state.id_store, &w.state.identity_store, &id, None, &folder.to_string_lossy()).unwrap();
+    assert!(!files.iter().any(|f| f.content.contains("autoMemoryEnabled")), "automatic memory stays on");
 
     let current = zone_text(&w.state, &format!("agent:{id}:current"));
     assert!(current.contains("fix the build") && current.contains("on it"), "{current}");

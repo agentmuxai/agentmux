@@ -54,7 +54,7 @@ const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// srv has closed every agent, up to `SRV_EXIT_WAIT`, via
 /// `upgrade::quiesce_srv`).
 pub(crate) const QUITTING_INSTANCE_WAIT: std::time::Duration =
-    std::time::Duration::from_secs(agentmux_common::process::SRV_EXIT_WAIT.as_secs() + 5);
+    std::time::Duration::from_secs(if cfg!(test) { 2 } else { agentmux_common::process::SRV_EXIT_WAIT.as_secs() + 5 });
 
 /// What [`await_running_instance`] ended with.
 pub(crate) enum Handoff<T> {
@@ -231,6 +231,15 @@ fn forward_host_body(
     }
 }
 
+/// The box for a running instance that never answered. Why it did not is in the log.
+pub(crate) fn not_responding_words(data_dir: &std::path::Path) -> String {
+    format!(
+        "AgentMux appears to already be running but isn't responding.\n\nData folder: {}\n\nClose any leftover AgentMux \
+         processes and try again.",
+        data_dir.display()
+    )
+}
+
 /// User-facing message for an actual second-instance collision (not a
 /// bind-failure, not a stale socket — a real running launcher answered our
 /// connect probe). Shared by both call sites in
@@ -337,6 +346,14 @@ fn claim_after_quit(socket_path: &str) -> Option<tokio::net::UnixListener> {
     crate::ipc::server::bind_first_unix_socket(socket_path).ok()
 }
 
+/// `install_gate::end_the_start` from under the recovery lock, which is let go first: a second launch would wait on it,
+/// with nothing shown, for as long as the box is up.
+#[cfg(not(target_os = "windows"))]
+fn end_unlocked(lock: std::fs::File, code: i32, what: &str) -> ! {
+    drop(lock);
+    crate::install_gate::end_the_start(code, what)
+}
+
 /// Bind the launcher's IPC socket with single-instance enforcement +
 /// crash-safe stale-socket recovery, serialized across concurrent
 /// launchers via `flock(2)`.
@@ -400,7 +417,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* probe below */ }
         Err(e) => {
-            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
+            end_unlocked(lock_file, 2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
         }
     }
 
@@ -439,11 +456,9 @@ pub(crate) fn bind_socket_with_recovery(
                         log(&format!("open_new_window forward failed: {}", e.reason()));
                         // As on Windows: a running instance that published its port and never answers is said. One that has
                         // not published it yet is starting, and will open its own window.
-                        if let ForwardError::Fatal(reason) | ForwardError::Unanswered(reason) = &e {
-                            crate::install_gate::end_the_start(0, &format!(
-                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {reason}\n\nClose any leftover AgentMux processes and try again.",
-                                data_dir.display()
-                            ));
+                        // Nothing was opened, so not a success: 2, as on Windows.
+                        if matches!(e, ForwardError::Fatal(_) | ForwardError::Unanswered(_)) {
+                            end_unlocked(lock_file, 2, &not_responding_words(data_dir));
                         }
                     }
                 }
@@ -492,12 +507,12 @@ pub(crate) fn bind_socket_with_recovery(
                     std::process::exit(0);
                 }
                 Err(retry_e) => {
-                    crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), retry_e));
+                    end_unlocked(lock_file, 2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), retry_e));
                 }
             }
         }
         Err(other) => {
-            crate::install_gate::end_the_start(0, &format!(
+            end_unlocked(lock_file, 2, &format!(
                 "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {}\nError: {other}\n\nClose any leftover AgentMux processes and try again.", crate::ipc::socket_file_named(dir_hash, "")
             ));
         }
@@ -530,6 +545,45 @@ mod tests {
         let (shown, start_window_closed) = crate::install_gate::box_probe::shown_by(test, &[]);
         assert!(shown.contains("could not bind IPC socket"), "{shown}");
         assert!(start_window_closed);
+    }
+
+    /// A second launch waits on the recovery lock with nothing shown, so no box is left up while it is held.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_box_for_an_instance_that_does_not_answer_is_shown_without_the_recovery_lock() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::install_gate::box_probe::inside() {
+            let dir = std::path::PathBuf::from(std::env::var_os("AGENTMUX_TEST_DIR").unwrap());
+            let socket = dir.join("launcher.sock");
+            // A running launcher whose host published a port that nothing listens on.
+            let _running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            std::fs::write(dir.join("ipc-port-hash"), format!("{closed}:token")).unwrap();
+            super::bind_socket_with_recovery(socket.to_str().unwrap(), &dir, "hash", "stable");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // The dialog program says whether the lock was free while its box was up.
+        for name in ["zenity", "kdialog", "notify-send"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" >> \"$d/shown\"\nif flock -n \"$d/launcher.sock.lock\" true; then echo free; else echo held; fi >> \"$d/lock\"\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let test = concat!(module_path!(), "::the_box_for_an_instance_that_does_not_answer_is_shown_without_the_recovery_lock");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test.split_once("::").unwrap().1, "--exact"])
+            .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
+            .env("AGENTMUX_TEST_DIR", dir.path())
+            .env("HOME", dir.path())
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .status()
+            .unwrap();
+        let shown = std::fs::read_to_string(dir.path().join("shown")).unwrap_or_default();
+        assert!(shown.contains("isn't responding"), "{shown}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("lock")).unwrap_or_default(), "free\n");
+        // Plain words, and a start that opened nothing does not end as a success.
+        assert!(shown.contains("Data folder") && !shown.contains("Data dir") && !shown.contains("os error"), "{shown}");
+        assert_eq!(status.code(), Some(2));
     }
 
     /// A data folder whose host port file points at `server`.

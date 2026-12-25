@@ -57,6 +57,9 @@ pub const TEARDOWN_GRACE: Duration = Duration::from_secs(30);
 /// intervals — the spec's stated verification envelope.
 pub const TEARDOWN_REQUIRED_MISSES: u32 = 2;
 
+/// The launcher's exit code after a teardown, distinct so a wedged host is unambiguous in a log or an exit code.
+pub const EXIT_CODE: i32 = 86;
+
 #[derive(Debug, Default)]
 pub struct TeardownBackstop {
     /// `Some(t0)` = armed since `t0`. Re-arming while armed keeps the

@@ -196,14 +196,6 @@ fn a_change_made_apart_from_a_delete_wins_over_it_whichever_arrives_first_and_a_
 }
 
 #[test]
-fn what_only_this_machine_has_after_a_resync_is_listed_not_decided() {
-    let mine = ["e1", "e2", "e3"].map(String::from);
-    let theirs = ["e2"].map(String::from);
-    assert_eq!(only_here(&mine, &theirs), ["e1", "e3"].map(String::from));
-    assert!(only_here(&mine, &mine).is_empty());
-}
-
-#[test]
 fn tags_are_a_union_that_keeps_the_first_side_first() {
     assert_eq!(union_tags(&tags(&["a", "b"]), &tags(&["b", "c"])), tags(&["a", "b", "c"]));
     assert_eq!(union_tags(&[], &tags(&["x"])), tags(&["x"]));

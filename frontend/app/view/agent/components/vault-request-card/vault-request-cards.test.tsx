@@ -272,6 +272,22 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Your turn");
     });
 
+    it("tells two requests with one name apart by the site and user name given, on the card and in the list", async () => {
+        const login = (id: string, username: string) => request({ id, kind: "login", label: "Shop login", fields: { site: "https://shop.example", username } });
+        requests = [login("req-1", "ann@example.com"), login("req-2", "bob@example.com")];
+        await refreshVault();
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        const region = await screen.findByRole("region", { name: "Agents' requests" });
+        const rows = [...region.querySelectorAll("[data-request]")].map((e) => e.textContent ?? "");
+        expect(rows[0]).toContain("ann@example.com");
+        expect(rows[0]).toContain("https://shop.example");
+        expect(rows[1]).toContain("bob@example.com");
+        list.unmount();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".vault-request-card")?.textContent).toContain("ann@example.com");
+    });
+
     it("denies all from an agent waiting on more than one, uses and asks for entries alike, whatever the agent's case", async () => {
         uses = [use(), use({ id: "use-2", entry_label: "Stripe key" })];
         requests = [request({ agent: "builder" })];
