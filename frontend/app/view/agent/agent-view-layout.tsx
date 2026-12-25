@@ -139,10 +139,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
                 {/* Who on another computer or a phone is watching or driving this agent: a row of its own, above
                     the band, which nothing can hide (BeingViewedStrip.tsx). */}
                 <BeingViewedStrip blockId={model.blockId} isContainer={found.meta.isContainer} />
-                {/* The foreman's pane lists what needs you on this computer (components/ForemanStrip.tsx). */}
-                <Show when={!feed.remote}>
-                    <ForemanStripFor blockId={model.blockId} block={found.block} />
-                </Show>
+                <ForemanStripFor blockId={model.blockId} block={found.block} remote={!!feed.remote} />
                 {/* The top band: what the pane puts across its top (the find bar). Above the row, so the Messages
                     panel, which lies over the conversation, never covers it. */}
                 <AgentTopBand blockId={model.blockId} />

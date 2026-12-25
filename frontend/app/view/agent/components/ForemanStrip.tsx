@@ -181,10 +181,13 @@ export function ForemanStrip(props: ForemanStripProps): JSX.Element {
     );
 }
 
-/** The strip, in the foreman's pane only: the seat is on the pane's meta, so it comes and goes with the seat. */
-export function ForemanStripFor(props: { blockId: string; block: Accessor<Block | undefined | null> }): JSX.Element {
+/**
+ * The strip, in the foreman's pane only: the seat is on the pane's meta, so it comes and goes with the seat. Not in a pane
+ * over another computer's agent (`remote`): the list is of what waits on this computer.
+ */
+export function ForemanStripFor(props: { blockId: string; block: Accessor<Block | undefined | null>; remote?: boolean }): JSX.Element {
     return (
-        <Show when={readSeatMeta(props.block()?.meta)?.role === "foreman"}>
+        <Show when={!props.remote && readSeatMeta(props.block()?.meta)?.role === "foreman"}>
             <ForemanStrip blockId={props.blockId} />
         </Show>
     );

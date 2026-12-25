@@ -137,4 +137,9 @@ describe("ForemanStripFor", () => {
         setSeat(undefined);
         expect(container.querySelector(".agent-foreman-strip")).toBeNull();
     });
+
+    it("is not drawn over another computer's agent", () => {
+        const { container } = render(() => <ForemanStripFor blockId="mine" block={block({ role: "foreman" })} remote />);
+        expect(container.querySelector(".agent-foreman-strip")).toBeNull();
+    });
 });

@@ -1,6 +1,6 @@
 # Spec: the foreman's pane
 
-**Status:** approved, D1 to D4 as recommended. Steps 1 and 2 of section 7 are built.
+**Status:** active. Approved, D1 to D4 as recommended; steps 1 and 2 of section 7 are built. The role itself is #11309.
 **Builds on:** the foreman role (part 1), and `SPEC_ATTENTION_TOAST_WITH_LINK_TO_AGENT_2026_11_02.md`.
 
 Pictures (mocks, not the app): [dark](SPEC_FOREMAN_PANE_2026_12_24_dark.png),
