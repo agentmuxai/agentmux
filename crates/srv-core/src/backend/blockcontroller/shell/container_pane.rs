@@ -110,7 +110,17 @@ mod tests {
     fn the_shell_is_an_interactive_exec_in_the_workspace_mount() {
         let args = exec_args("agentmux-x", &[]);
         assert_eq!(&args[..4], ["exec", "-it", "-w", "/workspace"]);
-        assert_eq!(&args[args.len() - 2..], ["agentmux-x", "bash"], "the container, then the shell, last");
+        assert_eq!(args.last().map(String::as_str), Some("bash"), "an interactive bash, last");
+    }
+
+    /// `docker exec` gives the image's own `PATH` alone, and the CLIs are not on it: `claude auth login`, which the
+    /// pane asks for, was not found.
+    #[test]
+    fn the_shell_finds_the_installed_clis_after_the_images_own_path() {
+        let args = exec_args("agentmux-x", &[]);
+        let script = format!(r#"PATH="$PATH:{}"; export PATH; exec "$@""#, crate::backend::container::cli::cli_path_dirs());
+        let from_container: Vec<&str> = args.iter().map(String::as_str).skip_while(|a| *a != "agentmux-x").collect();
+        assert_eq!(from_container, ["agentmux-x", "sh", "-c", script.as_str(), "agentmux-harness", "bash"]);
     }
 
     #[test]
@@ -120,6 +130,6 @@ mod tests {
         let args = exec_args("agentmux-x", &carried);
         assert!(args.iter().any(|a| a == "AGENTMUX_AGENT_ID"), "{args:?}");
         assert!(!args.iter().any(|a| a.contains("a1") || a.contains("s3cret")), "no value in argv: {args:?}");
-        assert_eq!(&args[args.len() - 2..], ["agentmux-x", "bash"]);
+        assert_eq!(args.last().map(String::as_str), Some("bash"));
     }
 }
