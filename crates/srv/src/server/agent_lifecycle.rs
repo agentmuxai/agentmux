@@ -182,9 +182,12 @@ pub(crate) fn running_agent_ids(state: &AppState) -> std::collections::HashSet<S
 }
 
 /// Why this agent is not stopped even when idle: it holds a claimed Kanban task, has a message held
-/// for it, or holds the build slot. `None`: nothing keeps it.
+/// for it, holds the build slot, or waits on a background command it started. `None`: nothing keeps it.
 pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
-    exempt_agent(state, &live.agent_id, &live.uid)
+    exempt_agent(state, &live.agent_id, &live.uid).or_else(|| {
+        let now = agentmux_common::time::now_ms();
+        crate::backend::background_set::awaits_a_command(&state.mstore, &live.block_id, now).then_some("waits on a background command")
+    })
 }
 
 /// [`exempt`] for the agent `uid`, whose slug (else its id) is `agent_id`: what a Kanban claim and
@@ -256,6 +259,14 @@ fn tell_leader_of_stop(state: &AppState, victim: &Live, started: &str, why: &str
     }
 }
 
+/// Tell the stopped agent's lead that the idle sweep stopped it. A note that waits for the lead's next turn: a stop for
+/// idleness is ordinary, and not worth a turn of its own.
+fn tell_leader_of_idle_stop(state: &AppState, victim: &Live) {
+    let name = state.mstore.agent_def_get(&victim.uid).ok().flatten().map(|d| d.name).unwrap_or_else(|| victim.agent_id.clone());
+    let note = format!("Your agent {name} was stopped after sitting idle with no view. A message to it starts it again.");
+    crate::backend::worker_notes::tell_leader_held(&state.mstore, &victim.uid, &note, &format!("idle-stop:{}", victim.uid));
+}
+
 /// One idle sweep: stop each agent with no view that has been idle past its window and that nothing
 /// keeps running. Returns how many were stopped.
 pub(crate) async fn sweep_once(state: &AppState) -> usize {
@@ -267,6 +278,7 @@ pub(crate) async fn sweep_once(state: &AppState) -> usize {
     let mut stopped = 0;
     for live in live_agents(state) {
         if live.idle_expired(now, default_ms) && exempt(state, &live).is_none() && stop(state, &live, "idle with no view").await {
+            tell_leader_of_idle_stop(state, &live);
             stopped += 1;
         }
     }

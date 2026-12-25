@@ -13,6 +13,7 @@ import { isAuthFailure, isStopping, workingFromPhase } from "@/app/store/agent-p
 import { signInStateOf, type SignInState } from "@/app/store/agent-sign-in";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { createMemo, onMount } from "solid-js";
+import { takeDownForSrvTurn } from "./failure/srv-turn-began";
 import type { AgentViewModel } from "./agent-model";
 import type { PaneLate } from "./agent-view-late";
 import type { PaneFoundation } from "./agent-view-foundation";
@@ -67,6 +68,9 @@ export function useTurnAndLaunch(p: {
         reconcile: (active) =>
             paneModel.dispatchPane({ type: "ReconcileTurnActive", at: Date.now(), active }, "system"),
         onTurnEnded: () => void late.commands.flushPendingControllerRefresh(),
+        // A turn srv starts itself (a new agent's first turn, another agent's message) never goes through the pane's
+        // send, whose TurnStart takes an old failure down: take it down here too.
+        onTurnBegan: () => takeDownForSrvTurn(model.blockId, paneModel),
     });
     const { turnJustEndedAtom, reconcileTurnActive } = turnConfirmation;
 

@@ -38,7 +38,7 @@ async fn limited_agent(state: &AppState, others: Vec<IdentityAccount>) -> String
 }
 
 /// A usage limit moves the agent to a signed-in account with quota, clears the limit it had, and
-/// leaves one note for the agent's next turn; a signed-out account and a marked one are never chosen.
+/// starts the turn of the pane the limit cut off; a signed-out account and a marked one are never chosen.
 #[tokio::test]
 async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
     let state = test_state();
@@ -52,9 +52,9 @@ async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
 
     assert_eq!(linked_account(&state, "ag"), ["b"]);
     assert_eq!(stored_failure(&state, &block), None, "the limit of the old account is cleared with the move");
-    let notes = held_for(&block);
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].starts_with("[AgentMux] ") && notes[0].contains("b@x.com") && notes[0].contains("usage limit"), "{notes:?}");
+    assert!(held_for(&block).is_empty(), "its note is the turn it starts, not a held line");
+    let note = login_expiry::resume_note("b@x.com", false);
+    assert!(note.contains("usage limit") && note.contains("b@x.com") && note.contains("check git status and your PR first"), "{note}");
     cleanup(&[&block]);
 }
 
@@ -134,7 +134,8 @@ async fn a_busy_agent_is_moved_when_its_turn_ends() {
     register_stub(&working, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
     switch::apply_pending(&state);
     assert_eq!(linked_account(&state, "ag"), ["b"]);
-    assert_eq!(held_for(&limited).len(), 1, "the note comes with the move that lands");
+    assert!(held_for(&limited).is_empty(), "the pane the limit cut off gets its note as a turn");
+    assert_eq!(held_for(&working).len(), 1, "the note comes with the move that lands");
     cleanup(&[&limited, &working]);
 }
 
@@ -240,6 +241,31 @@ async fn a_failover_records_where_the_agent_moved_on_its_pane() {
     assert_eq!(moved["by"], "failover");
     assert!(moved["at"].as_u64().is_some(), "when, in ms");
     cleanup(&[&block]);
+}
+/// A move queued under a turn is looked at again when the turn ends: the limit that asked for it may be gone by then.
+#[tokio::test]
+async fn a_queued_failover_is_dropped_once_the_old_account_can_run_again() {
+    let state = test_state();
+    for a in [mail("a-lifts", "valid", "a@x.com"), mail("b", "valid", "b@x.com")] {
+        state.id_store.identity_upsert(&a).unwrap();
+    }
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "a-lifts", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let limited = pane(&state, &tab, "ag", "Ag", "a-lifts", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
+    let working = pane(&state, &tab, "ag", "Ag", "a-lifts", None, true).await;
+
+    failover::run(&state, &scan(&state, now()));
+    assert_eq!(pending_of(&state, &limited), Some(json!("b")));
+
+    // The limit lifts before the turn ends.
+    crate::backend::blockcontroller::core::persist_last_failure(&limited, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));
+    register_stub(&working, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
+    switch::apply_pending(&state);
+    assert_eq!(linked_account(&state, "ag"), ["a-lifts"], "the old account can run it again");
+    assert!(!failover::recently_left("a-lifts", agentmux_common::time::now_ms_u64()), "and others may move to it");
+    assert_eq!(pending_of(&state, &limited), None);
+    cleanup(&[&limited, &working]);
 }
 
 /// A check finds an agent out of quota; before the failover reaches it, the person moves it to another account. The move

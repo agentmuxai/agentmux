@@ -1,33 +1,43 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { keyForSystem } from "@/app/store/system-words";
+import { getApi } from "@/util/app-api";
+import { getPlatform, isWindows } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
+
+/** macOS has a menu bar where Windows and Linux have a system tray. */
+export const trayWords = (base: string) => () => keyForSystem(getPlatform(), base, { darwin: `${base}.darwin` });
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const NOTIFICATIONS_SETTINGS = {
     showTray: settingEntry({
         id: "notifications.show_tray",
-        labelKey: "settings.notifications.showTray.label",
-        descriptionKey: "settings.notifications.showTray.description",
+        labelKey: trayWords("settings.notifications.showTray.label"),
+        descriptionKey: () =>
+            keyForSystem(getPlatform(), "settings.notifications.showTray.description", {
+                win32: "settings.notifications.showTray.description.win32",
+                darwin: "settings.notifications.showTray.description.darwin",
+            }),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["system tray", "tray icon", "menu bar", "notification area", "app:showtray"],
     }),
     runInBackground: settingEntry({
         id: "notifications.run_in_background",
         labelKey: "settings.notifications.runInBackground.label",
-        descriptionKey: "settings.notifications.runInBackground.description",
+        descriptionKey: trayWords("settings.notifications.runInBackground.description"),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["background", "minimize to tray", "close to tray", "keep running", "app:runinbackground"],
     }),
     autostart: settingEntry({
         id: "notifications.autostart",
         labelKey: "settings.notifications.autostart.label",
-        descriptionKey: "settings.notifications.autostart.description",
+        descriptionKey: trayWords("settings.notifications.autostart.description"),
         section: "notifications",
-        groupKey: "settings.notifications.group.systemTray",
+        groupKey: trayWords("settings.notifications.group.systemTray"),
         keywords: ["auto start", "autostart", "launch at login", "startup", "run at boot", "login items", "app:startatlogin"],
     }),
     osEnabled: settingEntry({
@@ -107,7 +117,7 @@ export const NOTIFICATIONS_SETTINGS = {
         labelKey: "settings.notifications.osJobFailed.label",
         descriptionKey: "settings.notifications.osJobFailed.description",
         section: "notifications",
-        keywords: ["job", "cron", "schedule", "failed", "incident", "notify:os:jobfailed"],
+        keywords: ["drone", "job", "cron", "schedule", "failed", "incident", "notify:os:jobfailed"],
     }),
     osVaultExpiring: settingEntry({
         id: "notifications.os_vault_expiring",
@@ -119,7 +129,7 @@ export const NOTIFICATIONS_SETTINGS = {
     pauseAllowAttention: settingEntry({
         id: "notifications.pause_allow_attention",
         labelKey: "settings.notifications.pauseAllowAttention.label",
-        descriptionKey: "settings.notifications.pauseAllowAttention.description",
+        descriptionKey: trayWords("settings.notifications.pauseAllowAttention.description"),
         section: "notifications",
         groupKey: "settings.notifications.group.notifications",
         keywords: ["pause", "snooze", "do not disturb", "notify:pause:allowattention"],
@@ -130,6 +140,8 @@ export const NOTIFICATIONS_SETTINGS = {
         descriptionKey: "settings.notifications.taskbarAttention.description",
         section: "notifications",
         keywords: ["taskbar", "badge", "flash", "overlay", "notify:taskbar:attention"],
+        // The dot is drawn on the Windows app's taskbar button; a browser tab has no button of its own to badge.
+        when: () => isWindows() && typeof getApi()?.systemNotifications?.state !== "function",
     }),
     quietHours: settingEntry({
         id: "notifications.quiet_hours",
@@ -181,7 +193,7 @@ export const NOTIFICATIONS_SETTINGS = {
     osTest: settingEntry({
         id: "notifications.os_test",
         labelKey: "settings.notifications.osTest.label",
-        descriptionKey: "settings.notifications.osTest.description",
+        descriptionKey: () => keyForSystem(getPlatform(), "settings.notifications.osTest.description", { linux: "settings.notifications.osTest.description.linux" }),
         section: "notifications",
         groupKey: "settings.notifications.group.notifications",
         keywords: ["test toast", "try notification"],
