@@ -109,8 +109,13 @@ function unavailableResult(): SlashResult {
 
 /** Never report success for a login that didn't complete
  *  (retro-agent-auth-relogin-noop-2026-07-01 §5.1). */
-function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed"): SlashResult {
+function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged"): SlashResult {
     switch (stage) {
+        case "unchanged":
+            return {
+                kind: "error",
+                message: t("slashCmd.login.noNewSignIn"),
+            };
         case "terminal-closed":
             return {
                 kind: "error",

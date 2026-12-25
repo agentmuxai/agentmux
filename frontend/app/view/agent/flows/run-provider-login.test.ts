@@ -602,6 +602,50 @@ describe("runProviderLogin", () => {
         expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
     });
 
+    const reconnectAgy = () =>
+        runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+
+    it("an agy reconnect whose pane is closed with the old sign-in still there says nothing new was made (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand.mockReset().mockResolvedValue({ authenticated: true, sign_in_stamp: "old" });
+        hub.getObject.mockRejectedValue(new Error("block not found")); // the person closed the pane
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-unchanged");
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("an agy reconnect whose starting sign-in could not be read takes the first answer as it, not as success", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockRejectedValueOnce(new Error("timeout")) // the read before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(4);
+    });
+
     it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
         const outcome = await runProviderLogin({
             provider: agy,

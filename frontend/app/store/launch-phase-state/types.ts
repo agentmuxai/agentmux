@@ -113,7 +113,7 @@ export type LoginStep =
  *  that couldn't be found (the hook supplies the text). */
 export type LoginFailure =
     | { kind: "save-failed" }
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged" }
     | { kind: "not-stored"; why: NotStoredWhy }
     | { kind: "unavailable" }
     | { kind: "error"; message: string };

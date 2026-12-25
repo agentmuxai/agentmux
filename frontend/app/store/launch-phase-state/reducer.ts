@@ -11,6 +11,7 @@
 
 import type { LaunchPhase } from "@/app/agent-model/launch-phase";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
+import { t } from "@/app/i18n/i18n";
 import { pickHandler } from "@/util/handler-map";
 
 import {
@@ -64,6 +65,8 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                   )
                 : view("Couldn't open the Sign in pane for login.", false);
         case "not-detected":
+            // A reconnect that wrote nothing: trying again would not be a different sign-in.
+            if (failure.stage === "unchanged") return view(t("login.noNewSignIn"), true);
             if (via === "terminal") {
                 // A terminal login has no link stages.
                 if (failure.stage === "terminal-closed") return view(TERMINAL_CLOSED_NOTICE, true);

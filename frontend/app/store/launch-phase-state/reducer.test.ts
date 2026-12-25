@@ -345,6 +345,8 @@ describe("launch-phase-state: failures and timeouts", () => {
         ["relogin", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
         ["terminal", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
         ["terminal", { kind: "unavailable" }, /^Couldn't open the Sign in pane for login\.$/],
+        ["relogin", { kind: "not-detected", stage: "unchanged" }, /^No new sign-in was made\. This account keeps the one it had\.$/],
+        ["terminal", { kind: "not-detected", stage: "unchanged" }, /^No new sign-in was made/],
         ["terminal", { kind: "save-failed" }, /couldn't save the account record/],
         ["terminal", { kind: "error", message: "Terminal login failed: boom" }, /^Terminal login failed: boom$/],
     ] as const)("%s %j → notice", (via, failure, notice) => {
