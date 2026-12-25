@@ -9,7 +9,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::session_closed::closed_entries;
-use super::session_windows::settle_floating_windows;
+use super::session_restore::handle_save_session_snapshot;
+use super::session_windows::{settle_floating_windows, snapshot_session};
+use super::user_workspace::{adopt_current, prepare_at_startup, save_now, Saved};
 use super::window::handle_window_service;
 use super::window_create::handle_create_window;
 use crate::backend::obj::{Block, Client, Tab, Window, Workspace};
@@ -230,4 +232,62 @@ async fn a_cold_start_keeps_a_floating_row_when_there_is_nothing_else_to_show() 
 
     settle_floating_windows(&state.mstore);
     assert_eq!(client(&state).windowids, vec![pane.oid.clone()]);
+}
+
+/// The panes of `workspace_id`, by view.
+fn views_of(state: &AppState, workspace_id: &str) -> Vec<String> {
+    let ws = state.mstore.get::<Workspace>(workspace_id).unwrap().unwrap();
+    ws.pinnedtabids
+        .iter()
+        .chain(ws.tabids.iter())
+        .filter_map(|id| state.mstore.get::<Tab>(id).unwrap())
+        .flat_map(|tab| tab.blockids)
+        .filter_map(|id| state.mstore.get::<Block>(&id).unwrap())
+        .filter_map(|block| block.meta.get("view").and_then(|v| v.as_str()).map(str::to_string))
+        .collect()
+}
+
+/// srv can outlive the main window's close by some seconds while a pane floats, and the workspace saver is due a second
+/// after that close; an OS shutdown flushes too. Neither makes the floating pane the session: the next start brings the
+/// main window's panes back, whether they were the default ones (deleted at the close) or not (kept).
+#[tokio::test]
+async fn a_save_with_only_a_floating_pane_left_keeps_the_main_windows_panes() {
+    for (view, by_flush) in [("sysinfo", false), ("files", false), ("sysinfo", true), ("files", true)] {
+        let state = test_state();
+        let decided = prepare_at_startup(&state.mstore, None);
+        adopt_current(&state.mstore, decided);
+        let bootstrap = client(&state).windowids[0].clone();
+        close(&state, &bootstrap).await;
+        let main = labelled_window(&state, "real", "main").await;
+        set_view(&state, &main.workspaceid, view);
+        floating(&state, "floated").await;
+
+        close(&state, &main.oid).await;
+        // A later record has a later time, which a start prefers.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        if by_flush {
+            let flushed = handle_save_session_snapshot(&state, &call("SaveSessionSnapshot", vec![])).await;
+            assert!(flushed.success, "nothing to save is not a failure: {:?}", flushed.error);
+        } else {
+            assert_eq!(save_now(&state.mstore), Saved::NoWindow, "done, not retried ({view})");
+        }
+
+        settle_floating_windows(&state.mstore);
+        let cold_start = call("CreateWindow", vec![Value::Null, json!(""), json!("main"), json!(true)]);
+        let ret = handle_create_window(&state, &cold_start).await;
+        let back: Window = serde_json::from_value(ret.data.unwrap()).unwrap();
+        assert_eq!(views_of(&state, &back.workspaceid), [view], "flush: {by_flush}");
+    }
+}
+
+#[tokio::test]
+async fn a_floating_pane_beside_a_main_window_is_saved_as_before() {
+    let state = test_state();
+    let bootstrap = client(&state).windowids[0].clone();
+    close(&state, &bootstrap).await;
+    window(&state, "real").await;
+    floating(&state, "floated").await;
+
+    let record = snapshot_session(&state.mstore, false).expect("a main window is a session");
+    assert_eq!(record["windows"].as_array().unwrap().len(), 2);
 }

@@ -241,9 +241,10 @@ pub(crate) fn open_workspace_ids(store: &Store) -> std::collections::HashSet<Str
         .collect()
 }
 
-/// Whether any live window has a workspace to capture.
+/// Whether any live window has a session to capture. Floating panes alone are none: the close of the last main window
+/// saved it, and a record made from what still floats would be newer, so the next start would open that instead.
 pub(crate) fn has_live_window(store: &Store) -> bool {
-    !live_windows(store).is_empty()
+    live_windows(store).iter().any(|(w, _)| !is_floating_window(store, w))
 }
 
 /// The whole session: every live window's workspace and placement, the main
@@ -262,6 +263,10 @@ pub(crate) fn snapshot_session(store: &Store, for_quit: bool) -> Option<Value> {
 /// as before: a host that cannot say never costs a session its windows.
 pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&std::collections::HashSet<String>>) -> Option<Value> {
     let all = live_windows(store);
+    // Floating panes alone are no session ([`has_live_window`]): no record, so the main window's stands.
+    if !all.is_empty() && all.iter().all(|(w, _)| is_floating_window(store, w)) {
+        return None;
+    }
     let window_ids: Vec<String> = all.iter().map(|(w, _)| w.oid.clone()).collect();
     let mut left_out: Vec<String> = Vec::new();
     let live = match open {
