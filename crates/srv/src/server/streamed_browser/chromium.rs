@@ -76,10 +76,57 @@ pub fn use_profile_root(dir: PathBuf) {
     let _ = HOST_PROFILE.set(profile_under(&dir));
 }
 
-/// The profile folder: under srv's data directory, never a desktop profile.
+/// The profile folder: under srv's data directory or its channel's, never a desktop profile.
 fn profile_dir() -> Option<PathBuf> {
-    // The directory srv itself keeps its databases in (`--wavedata` first), so two servers never share a profile.
-    HOST_PROFILE.get().cloned().or_else(|| crate::headless::data_dir().map(profile_under))
+    if let Some(dir) = HOST_PROFILE.get() {
+        return Some(dir.clone());
+    }
+    // The directory srv itself keeps its databases in (`--wavedata` first), so two channels never share a profile.
+    let data = crate::headless::data_dir()?;
+    let kept = kept_profile(data);
+    adopt_version_profile(data, &kept);
+    Some(kept)
+}
+
+/// The profile folder of a server whose data directory is `data`. In `<channel>/versions/<version>/data` it is the
+/// channel's, so an update keeps the sites signed in; in any other layout it is under `data`.
+fn kept_profile(data: &Path) -> PathBuf {
+    profile_under(versions_dir(data).and_then(Path::parent).unwrap_or(data))
+}
+
+/// The `versions` folder holding `data`, when `data` is one version's data directory.
+fn versions_dir(data: &Path) -> Option<&Path> {
+    let versions = data.parent()?.parent()?;
+    (data.file_name()? == "data" && versions.file_name()? == "versions").then_some(versions)
+}
+
+/// `0.60.96-beta.1` as `(0, 60, 96)`.
+fn version_number(name: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = name.split(['-', '+']).next()?.split('.').map(|p| p.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// Moves a profile a version kept in its own data directory to `kept`, the newest version's, while `kept` does not
+/// exist. A move that fails is logged and nothing is removed.
+fn adopt_version_profile(data: &Path, kept: &Path) {
+    let Some(versions) = versions_dir(data) else { return };
+    if kept.exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(versions) else { return };
+    let newest = entries
+        .flatten()
+        .filter_map(|e| Some((version_number(e.file_name().to_str()?)?, profile_under(&e.path().join("data")))))
+        .filter(|(_, profile)| profile.is_dir())
+        .max_by_key(|(version, _)| *version);
+    let Some((_, old)) = newest else { return };
+    if let Some(parent) = kept.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(&old, kept) {
+        Ok(()) => tracing::info!("streamed browser: the profile is now kept across updates"),
+        Err(e) => tracing::warn!(error = %e, "streamed browser: the earlier profile was not moved"),
+    }
 }
 
 /// Removes the lock a browser on another computer left in `profile`. The profile can be on a disk that outlives the
@@ -453,6 +500,32 @@ mod tests {
     fn the_profile_is_under_the_data_folder_and_nowhere_else() {
         // The path is built from the data folder only: no home directory, no desktop profile.
         assert_eq!(profile_under(Path::new("/srv/amx/data")), PathBuf::from("/srv/amx/data/streamed-browser/profile"));
+    }
+
+    #[test]
+    fn an_update_keeps_the_profile_of_the_version_before() {
+        let channel = tempfile::tempdir().unwrap();
+        let data = |version: &str| channel.path().join("versions").join(version).join("data");
+        for version in ["0.60.9", "0.60.10"] {
+            std::fs::create_dir_all(profile_under(&data(version))).unwrap();
+            std::fs::write(profile_under(&data(version)).join("Cookies"), version).unwrap();
+        }
+        let new = data("0.61.0");
+        std::fs::create_dir_all(&new).unwrap();
+        let kept = kept_profile(&new);
+        assert_eq!(kept, profile_under(channel.path()));
+        adopt_version_profile(&new, &kept);
+        assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "0.60.10");
+        // Once there is a kept profile, no version's replaces it.
+        adopt_version_profile(&new, &kept);
+        assert_eq!(std::fs::read_to_string(kept.join("Cookies")).unwrap(), "0.60.10");
+        assert!(profile_under(&data("0.60.9")).exists());
+    }
+
+    #[test]
+    fn a_data_folder_that_is_no_versions_keeps_its_own_profile() {
+        let data = Path::new("/srv/amx/data");
+        assert_eq!(kept_profile(data), profile_under(data));
     }
 
     #[cfg(unix)]
