@@ -745,9 +745,7 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        if let Some(gate) = &inner.turn_gate {
-                            gate.hold();
-                        }
+                        inner.hold_turn_gate();
                         let prompt = inner.peek_joined_with_queue(&message);
                         if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
                             return self.reject_prompt(inner, prompt_id, message, error);

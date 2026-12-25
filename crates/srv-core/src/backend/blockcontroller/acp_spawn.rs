@@ -1059,9 +1059,7 @@ impl AcpStdoutReader {
         }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
-        if let Some(gate) = &inner.turn_gate {
-            gate.hold();
-        }
+        inner.hold_turn_gate();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
         let req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -1218,9 +1216,7 @@ fn flush_held_prompt(
     // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
     // pane as idle and force-restart the controller while this prompt is genuinely in flight.
     health.mark_turn_active_returning_was_active();
-    if let Some(gate) = &inner.turn_gate {
-        gate.hold();
-    }
+    inner.hold_turn_gate();
     if let Some(broker) = broker {
         let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
         super::super::publish_controller_status(broker, &status);

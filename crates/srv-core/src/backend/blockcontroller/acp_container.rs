@@ -237,6 +237,15 @@ impl ContainerTurnGate {
     }
 }
 
+impl AcpInner {
+    /// Holds the container's update gate for the turn just marked active; nothing to hold off a container.
+    pub(super) fn hold_turn_gate(&self) {
+        if let Some(gate) = &self.turn_gate {
+            gate.hold();
+        }
+    }
+}
+
 /// How a harness in a container ended, for the pane.
 pub(super) struct HarnessEnd<'a> {
     pub code: i32,
