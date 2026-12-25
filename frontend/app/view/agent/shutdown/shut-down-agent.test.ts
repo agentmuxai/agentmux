@@ -9,6 +9,7 @@ const openPaneModal = vi.hoisted(() => vi.fn());
 const pushNotification = vi.hoisted(() => vi.fn());
 const beginShutdownLog = vi.hoisted(() => vi.fn());
 const endShutdownLog = vi.hoisted(() => vi.fn());
+const returnUnsent = vi.hoisted(() => vi.fn(async (_blockId: string) => 0));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -21,6 +22,7 @@ vi.mock("@/app/store/pane-requests", () => ({ openPaneModal }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification }));
 vi.mock("./shutdown-log", () => ({ beginShutdownLog, endShutdownLog }));
 vi.mock("./shutdown-confirm", () => ({ ShutdownConfirm: () => null }));
+vi.mock("./return-unsent", () => ({ returnUnsentBeforeShutdown: returnUnsent }));
 
 import { needsConfirm, requestShutdown, shutdownConfirmText, type ShutdownPreview } from "./shut-down-agent";
 
@@ -118,5 +120,33 @@ describe("requestShutdown", () => {
         shutdownAgent.mockResolvedValue(summary({ status: "already_quitting" }));
         await requestShutdown("blk-1", "Korp");
         expect(pushNotification).not.toHaveBeenCalled();
+    });
+});
+
+describe("what was typed and not sent", () => {
+    beforeEach(() => {
+        shutdownAgent.mockReset().mockResolvedValue(summary());
+        shutdownPreview.mockReset().mockResolvedValue(idle);
+        pushNotification.mockReset();
+        returnUnsent.mockReset().mockResolvedValue(0);
+    });
+    const notice = () => pushNotification.mock.calls.at(-1)![0].message as string;
+
+    it("is in the message box before srv is asked to shut down, and the notice says so", async () => {
+        returnUnsent.mockResolvedValue(2);
+        await requestShutdown("block-1", "Korp");
+        expect(returnUnsent).toHaveBeenCalledWith("block-1");
+        expect(returnUnsent.mock.invocationCallOrder[0]).toBeLessThan(shutdownAgent.mock.invocationCallOrder[0]);
+        expect(notice()).toContain("in this agent's message box");
+    });
+
+    it("is named in the notice when only srv had it, and not named when there was none", async () => {
+        shutdownAgent.mockResolvedValue(summary({ returned_typed: 1 }));
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).toContain("in this agent's message box");
+
+        shutdownAgent.mockResolvedValue(summary());
+        await requestShutdown("block-1", "Korp");
+        expect(notice()).not.toContain("message box");
     });
 });

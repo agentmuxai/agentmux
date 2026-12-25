@@ -717,3 +717,33 @@ fn a_waiting_turn_from_a_removed_person_is_dropped_and_no_other() {
     let inner = ctrl.inner.lock().unwrap();
     assert_eq!(inner.pending_messages.iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
 }
+
+#[test]
+fn shut_down_takes_the_persons_waiting_messages_from_every_queue_in_the_order_sent() {
+    use crate::backend::reactive::sanitize::user_turn_message;
+    let ctrl = SubprocessController::new(
+        "tab-1".to_string(),
+        "block-typed".to_string(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        std::sync::Arc::from("test-boot"),
+    );
+    let queued = |message: String| SubprocessSpawnConfig { message, ..Default::default() };
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.held_after_stop.push_back(queued(user_turn_message("held by a stop")));
+        inner.pending_messages.push_back(queued(user_turn_message("kept")));
+        inner.pending_messages.push_back(queued("another agent's".to_string()));
+        inner.queued_for_replacement.push_back(queued(user_turn_message("for the replacement")));
+        inner.unsent_first = true;
+    }
+
+    assert_eq!(ctrl.take_waiting_typed(), ["held by a stop", "kept", "for the replacement"]);
+
+    let inner = ctrl.inner.lock().unwrap();
+    assert_eq!(inner.pending_messages.len(), 1, "what another agent sent stays");
+    assert!(inner.held_after_stop.is_empty() && inner.queued_for_replacement.is_empty());
+}

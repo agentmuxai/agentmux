@@ -28,6 +28,7 @@ import { useAgentCommands } from "./useAgentCommands";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
+import { takeUnsent } from "../shutdown/return-unsent";
 
 const BLOCK_ID = "block-recall-waiting";
 
@@ -181,6 +182,25 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
             expect(await first).toEqual({ text: "once" });
             expect(await second).toBeNull();
             expect(hub.withdraw).toHaveBeenCalledTimes(1);
+            dispose();
+        });
+    });
+});
+
+describe("Shut down takes back what the pane still holds", () => {
+    it("hands over the person's held messages in the order typed, and leaves AgentMux's own", async () => {
+        const taken = vi.fn();
+        const model = workingPane();
+        await createRoot(async (dispose) => {
+            const commands = commandsFor(model);
+            await commands.sendMessage("first", true, null, [], false);
+            await commands.sendMessage("the start-up document", true, null, [], true);
+            await commands.sendMessage("second", true, null, [], false);
+
+            taken(await takeUnsent(BLOCK_ID));
+
+            expect(taken).toHaveBeenCalledWith(["first", "second"]);
+            expect(await takeUnsent(BLOCK_ID)).toEqual([]);
             dispose();
         });
     });
