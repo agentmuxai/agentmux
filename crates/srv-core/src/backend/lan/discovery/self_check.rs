@@ -131,12 +131,12 @@ mod tests {
 
     #[test]
     fn only_our_own_name_can_be_us() {
-        let ours = "agentmux-cornelia-29703._agentmux._tcp.local.";
-        assert!(names_another_computer("agentmux-starpower-29703._agentmux._tcp.local.", ours));
+        let ours = "agentmux-studio-mac-29703._agentmux._tcp.local.";
+        assert!(names_another_computer("agentmux-kitchen-mac-29703._agentmux._tcp.local.", ours));
         assert!(!names_another_computer(ours, ours));
-        assert!(!names_another_computer("agentmux-Cornelia-29703._agentmux._tcp.local.", ours), "DNS names ignore case");
-        assert!(!names_another_computer("agentmux-cornelia-29703 (2)._agentmux._tcp.local.", ours), "renamed on a conflict");
-        assert!(!names_another_computer("agentmux-starpower-29703._agentmux._tcp.local.", ""), "no name of our own");
+        assert!(!names_another_computer("agentmux-Studio-Mac-29703._agentmux._tcp.local.", ours), "DNS names ignore case");
+        assert!(!names_another_computer("agentmux-studio-mac-29703 (2)._agentmux._tcp.local.", ours), "renamed on a conflict");
+        assert!(!names_another_computer("agentmux-kitchen-mac-29703._agentmux._tcp.local.", ""), "no name of our own");
     }
 
     #[test]
