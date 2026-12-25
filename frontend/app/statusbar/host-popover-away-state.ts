@@ -82,7 +82,7 @@ function createLaterRead(read: () => void) {
 }
 
 /** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
-function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>, expectEnding: () => void) {
+function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>, expectEnding: () => void, ended: (pairingId: string) => void) {
     const act = async (call: () => Promise<unknown>): Promise<void> => {
         setError(null);
         try {
@@ -96,7 +96,10 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
     /** "Disconnect": ends one pairing. `mismatch` says the codes did not match, which srv logs as such. */
     const disconnect = (pairingId: string, mismatch?: boolean) => {
         expectEnding();
-        return act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
+        return act(async () => {
+            await RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId });
+            ended(pairingId);
+        });
     };
 
     /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
@@ -156,11 +159,14 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
             if (stale()) return;
             shown = mine;
-            setListError(null);
+            const unread = out.list_error;
+            setListError(unread ? refusalText(unread) : null);
             // A disconnected pairing goes from the list, but one stopped for safety stays until the person has seen why.
             const next = out.pairings.filter((p) => !p.revoked || p.stopped_for_safety).map((p) => ({ ...p }));
+            // The cloud's list could not be read: only the stopped ones came, and the other rows stay as they were.
+            if (unread) next.push(...pairings().filter((p) => !p.stopped_for_safety && !next.some((n) => n.pairing_id === p.pairing_id)).map((p) => ({ ...p })));
             // While a code is on screen no row changes place.
-            const held = codeShows() || pairings().some((p) => p.check_code && !p.confirmed);
+            const held = !!unread || codeShows() || pairings().some((p) => p.check_code && !p.confirmed);
             setList("rows", reconcile(held ? inPlace(pairings(), next) : next, { key: "pairing_id" }));
         } catch (e) {
             if (stale()) return;
@@ -169,7 +175,10 @@ function createPairedList(allowed: () => boolean, codeShows: () => boolean, gene
         readWhileLive();
     };
 
-    return { pairings, places, listError, setListError, refresh, expectEnding, stopReading: later.stop };
+    /** The person dismissed a pairing stopped for safety: its row goes now, also when the list can't be read again. */
+    const dismissed = (pairingId: string) => setList("rows", (rows) => rows.filter((p) => p.pairing_id !== pairingId || !p.stopped_for_safety));
+
+    return { pairings, places, dismissed, listError, setListError, refresh, expectEnding, stopReading: later.stop };
 }
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
@@ -191,7 +200,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
-    const { pairings, places, listError, setListError, refresh, expectEnding, stopReading } = createPairedList(
+    const { pairings, places, dismissed, listError, setListError, refresh, expectEnding, stopReading } = createPairedList(
         allowed,
         () => code() !== null,
         () => generation,
@@ -239,7 +248,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         }
     };
 
-    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh, expectEnding);
+    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh, expectEnding, dismissed);
 
     /** AgentMux Away is off: no code and no polling. The paired browsers stay listed, to be disconnected. */
     const turnedOff = () => {

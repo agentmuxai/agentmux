@@ -42,6 +42,9 @@ pub struct AwayPairingInfo {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AwayPairingsResult {
     pub pairings: Vec<AwayPairingInfo>,
+    /// Why the cloud's list could not be read. `pairings` then holds only the ones stopped for safety, which this computer keeps itself.
+    #[serde(default)]
+    pub list_error: Option<String>,
 }
 
 /// `away.revoke`: end one pairing for good. `mismatch` says the person ended it because the check codes did not match.

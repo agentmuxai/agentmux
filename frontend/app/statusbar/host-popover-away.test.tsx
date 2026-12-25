@@ -370,6 +370,51 @@ describe("AgentMux Away in the host popover", () => {
         await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
     });
 
+    it("shows a pairing stopped for safety next to the reason the list could not be read, and keeps the other rows", async () => {
+        const [paired, stopped] = ["1".repeat(32), "2".repeat(32)];
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(paired, 2_000, false, { confirmed: true })], list_error: null }));
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getAllByTestId("away-paired")).toHaveLength(1);
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({
+                pairings: [{ ...pairing(stopped, 1_000, true), stopped_for_safety: true }],
+                list_error: "UNAVAILABLE: AgentMux Cloud did not answer",
+            }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            const rows = screen.getAllByTestId("away-paired");
+            expect(rows).toHaveLength(2);
+            expect(rows[1]).toHaveTextContent("Stopped for safety");
+            expect(screen.getByTestId("away-list-error")).toHaveTextContent("Could not read the list of paired browsers: AgentMux Cloud did not answer");
+            // Read again: the message goes.
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(paired, 2_000, false, { confirmed: true })], list_error: null }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            expect(screen.queryByTestId("away-list-error")).not.toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("takes a dismissed pairing off the list although the list can't be read, and it stays gone", async () => {
+        const stopped = { ...pairing("3".repeat(32), 1_000, true), stopped_for_safety: true };
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [stopped], list_error: "UNAVAILABLE: AgentMux Cloud did not answer" }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const dismiss = await screen.findByTestId("away-disconnect");
+        rpc.AwayPairingsCommand.mockImplementation(async () => {
+            throw new Error("UNAVAILABLE: AgentMux Cloud did not answer");
+        });
+        fireEvent.click(dismiss);
+        await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+        const n = rpc.AwayPairingsCommand.mock.calls.length;
+        setSettings({});
+        await waitFor(() => expect(rpc.AwayPairingsCommand.mock.calls.length).toBeGreaterThan(n));
+        await waitFor(() => expect(screen.getByTestId("away-list-error")).toBeInTheDocument());
+        expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
+    });
+
     it("keeps Disconnect on a pairing stopped for safety that the cloud has not ended yet", async () => {
         const stopped = { ...pairing("r".repeat(32), 1_700_000_000_000), ended_here: true, stopped_for_safety: true };
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [stopped] }));

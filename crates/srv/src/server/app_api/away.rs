@@ -323,8 +323,27 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let allowed = away_allowed(state);
     // Off and never used: the cloud is not asked.
     if !allowed && !state.mstore.away_offer_any().unwrap_or(true) {
-        return Ok(AwayPairingsResult { pairings: Vec::new() });
+        return Ok(AwayPairingsResult { pairings: Vec::new(), list_error: None });
     }
+    let read = read_pairings(state, allowed).await;
+    // Asked after the read, which can stop one.
+    let stopped = state.mstore.away_stopped_list().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "away: could not read which pairings were stopped for safety");
+        Vec::new()
+    });
+    let (own, list_error) = match read {
+        Ok(own) => (own, None),
+        Err(e) if stopped.is_empty() => return Err(e),
+        // The list can't be read: the stopped ones are this computer's own to say.
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut pairings = with_stopped(own, stopped);
+    pairings.iter_mut().for_each(|p| mark_local(state, p));
+    Ok(AwayPairingsResult { pairings, list_error })
+}
+
+/// This computer's own pairings as the cloud lists them, after showing its key to the browsers that sent theirs.
+async fn read_pairings(state: &AppState, allowed: bool) -> Result<Vec<AwayPairingInfo>, String> {
     let computer = computer_id()?;
     let mut listed = fetch_pairings(state).await?;
     let store = state.mstore.clone();
@@ -341,10 +360,7 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let confirmed = |id: &str| store.away_confirmed_jkt(id).ok().flatten().is_some();
     let now = agentmux_common::time::now_ms();
     let stuck = |p: &RelayPairing| cannot_go_on(&store, p, now);
-    let own = own_pairings(listed, &computer, &made_here, &code_of, &confirmed, &stuck);
-    let mut pairings = with_stopped(own, store.away_stopped_list().unwrap_or_default());
-    pairings.iter_mut().for_each(|p| mark_local(state, p));
-    Ok(AwayPairingsResult { pairings })
+    Ok(own_pairings(listed, &computer, &made_here, &code_of, &confirmed, &stuck))
 }
 
 /// Whether the cloud's answer to a reveal says another write got there first (a 409: its values for the pairing are not this computer's).
@@ -594,8 +610,15 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
         tracing::warn!(error = %e, "away: could not record a disconnect");
         return Err("UNAVAILABLE: this computer could not record the disconnect; its views were ended, try again".to_string());
     }
-    let status = send_revoke(state, pairing_id).await?;
-    ended_answer(&state.mstore, pairing_id, why, status)
+    // The person's own Dismiss of one stopped for safety is them having seen why: it is cleared here first, whatever the cloud says.
+    let dismissed = why == Ended::Disconnected && state.mstore.away_stopped(pairing_id).unwrap_or(false);
+    if dismissed {
+        state.mstore.away_stopped_clear(pairing_id).map_err(|e| {
+            tracing::warn!(error = %e, "away: could not clear a dismissed pairing");
+            "UNAVAILABLE: this computer could not clear that browser from the list; try again".to_string()
+        })?;
+    }
+    ended_answer(dismissed, send_revoke(state, pairing_id).await)
 }
 
 /// Asks the cloud to end a pairing. Answers its HTTP status.
@@ -613,24 +636,21 @@ async fn send_revoke(state: &AppState, pairing_id: &str) -> Result<u16, String> 
     Ok(res.status().as_u16())
 }
 
-/// What the cloud's answer to ending a pairing comes to.
-fn ended_answer(store: &Store, pairing_id: &str, why: Ended, status: u16) -> Result<(), String> {
-    match status {
-        200..=299 => {
-            // The person's own Disconnect of one stopped for safety is them having seen why.
-            if why == Ended::Disconnected {
-                let _ = store.away_stopped_clear(pairing_id);
-            }
+/// What the cloud's answer to ending a pairing (its HTTP status, or why there is none) comes to. A dismissed one is done with here
+/// whatever it is; if the cloud still lists it, its row says that it is not confirmed.
+fn ended_answer(dismissed: bool, answer: Result<u16, String>) -> Result<(), String> {
+    match answer {
+        Ok(200..=299) => {
             tracing::info!("away: the person disconnected a paired browser");
             Ok(())
         }
-        // Dismissing one stopped for safety: the cloud no longer knows the browser, so nothing is left to end and the row can go.
-        404 if why == Ended::Disconnected && store.away_stopped(pairing_id).unwrap_or(false) => store.away_stopped_clear(pairing_id).map_err(|e| {
-            tracing::warn!(error = %e, "away: could not clear a dismissed pairing");
-            "UNAVAILABLE: this computer could not clear that browser from the list; try again".to_string()
-        }),
-        404 => Err("NOT_FOUND: that browser is no longer paired".to_string()),
-        _ => Err("UNAVAILABLE: AgentMux Cloud did not end the pairing; the browser is still paired".to_string()),
+        _ if dismissed => {
+            tracing::info!("away: the person dismissed a stopped pairing; AgentMux Cloud did not confirm that it ended");
+            Ok(())
+        }
+        Ok(404) => Err("NOT_FOUND: that browser is no longer paired".to_string()),
+        Ok(_) => Err("UNAVAILABLE: AgentMux Cloud did not end the pairing; the browser is still paired".to_string()),
+        Err(e) => Err(e),
     }
 }
 
@@ -1211,9 +1231,10 @@ mod tests {
             let mut rows = own_pairings(answer.into(), "me", &|_| true, &|_| None, &|_| false, &|_| true);
             mark_local(&state, &mut rows[0]);
             assert!(rows[0].stopped_for_safety && !rows[0].pair_again);
-            // A Disconnect the cloud does not take (no sign-in here) leaves the row saying why.
-            assert!(revoke(&state, &id, false).await.is_err());
-            assert!(state.mstore.away_stopped(&id).unwrap());
+            // Dismissed: it goes here, although the cloud does not take it (no sign-in here), and stays ended.
+            assert_eq!(revoke(&state, &id, false).await, Ok(()));
+            assert!(!state.mstore.away_stopped(&id).unwrap());
+            assert!(!state.mstore.away_offer_live(&id).unwrap());
         }
     }
 
@@ -1304,30 +1325,43 @@ mod tests {
         assert_ne!(confirm(&state, &id, "0000").await, Err(OFF.to_string()));
     }
 
+    #[tokio::test]
+    async fn a_stopped_pairing_is_listed_with_the_error_when_the_list_cannot_be_read_and_goes_once_dismissed() {
+        // The test srv has no cloud sign-in, so its list can never be read and no Disconnect is taken.
+        let state = crate::server::tests::test_state();
+        let (id, other) = ("8".repeat(32), "9".repeat(32));
+        state.mstore.away_offer_insert(&other, 4).unwrap();
+        state.mstore.away_offer_insert(&id, 5).unwrap();
+        state.mstore.away_offer_end(&id, 6).unwrap();
+        state.mstore.away_stopped_put(&id, 6).unwrap();
+        for on in [true, false] {
+            set_allowed(&state, on);
+            let got = pairings(&state).await.unwrap();
+            assert_eq!(got.pairings.iter().map(|r| r.pairing_id.as_str()).collect::<Vec<_>>(), vec![id.as_str()]);
+            assert!(got.pairings[0].stopped_for_safety && got.pairings[0].revoked);
+            assert!(got.list_error.is_some());
+        }
+        assert_eq!(revoke(&state, &id, false).await, Ok(()));
+        assert!(!state.mstore.away_stopped(&id).unwrap());
+        assert!(state.mstore.away_offer_ended(&id).unwrap());
+        // Nothing stopped is left: the error alone.
+        assert!(pairings(&state).await.is_err());
+        // A pairing that was not stopped still says that its Disconnect was not taken.
+        assert!(revoke(&state, &other, false).await.is_err());
+    }
+
     #[test]
     fn dismissing_a_stopped_pairing_clears_it_when_the_cloud_no_longer_knows_the_browser() {
-        let store = Store::open_in_memory().unwrap();
-        let stopped = |id: &str| {
-            made_here(&store, id);
-            store.away_offer_end(id, 2).unwrap();
-            store.away_stopped_put(id, 2).unwrap();
-        };
-        let id = "k".repeat(32);
-        stopped(&id);
-        // The cloud failing is not an answer, and only the person's own Dismiss says they have seen why: the row stays.
-        assert!(ended_answer(&store, &id, Ended::Disconnected, 503).unwrap_err().starts_with("UNAVAILABLE"));
-        for why in [Ended::OtherKey, Ended::NoMatch] {
-            assert!(ended_answer(&store, &id, why, 404).unwrap_err().starts_with("NOT_FOUND"), "{why:?}");
+        let no_answer = || Err("UNAVAILABLE: AgentMux Cloud did not answer".to_string());
+        // Dismissed: whatever the cloud says, there is nothing more to tell the person.
+        for answer in [Ok(200), Ok(404), Ok(503), no_answer()] {
+            assert_eq!(ended_answer(true, answer), Ok(()));
         }
-        assert!(store.away_stopped(&id).unwrap());
-        // Dismissed: cleared, with nothing to tell the person, and still ended here.
-        assert_eq!(ended_answer(&store, &id, Ended::Disconnected, 404), Ok(()));
-        assert!(!store.away_stopped(&id).unwrap());
-        assert!(!store.away_offer_live(&id).unwrap());
-        // An ordinary Disconnect of a browser the cloud does not know still says so.
-        let plain = "l".repeat(32);
-        made_here(&store, &plain);
-        assert!(ended_answer(&store, &plain, Ended::Disconnected, 404).unwrap_err().starts_with("NOT_FOUND"));
+        // An ordinary Disconnect says what happened.
+        assert_eq!(ended_answer(false, Ok(204)), Ok(()));
+        assert!(ended_answer(false, Ok(404)).unwrap_err().starts_with("NOT_FOUND"));
+        assert!(ended_answer(false, Ok(503)).unwrap_err().starts_with("UNAVAILABLE"));
+        assert_eq!(ended_answer(false, no_answer()).unwrap_err(), no_answer().unwrap_err());
     }
 
     #[test]
