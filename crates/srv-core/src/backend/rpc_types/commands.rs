@@ -87,6 +87,18 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
+/// The Secure Lobby: requests from people not accepted, the contacts and the blocked (the window only).
+pub const COMMAND_CONTACTS_VIEW: &str = "contacts.view";
+/// Accept a waiting request (the window only).
+pub const COMMAND_CONTACTS_ACCEPT: &str = "contacts.accept";
+/// Set a waiting request aside (the window only).
+pub const COMMAND_CONTACTS_IGNORE: &str = "contacts.ignore";
+/// Drop everything from a sender from now on (the window only).
+pub const COMMAND_CONTACTS_BLOCK: &str = "contacts.block";
+/// Undo a block (the window only).
+pub const COMMAND_CONTACTS_UNBLOCK: &str = "contacts.unblock";
+/// Take a contact back (the window only).
+pub const COMMAND_CONTACTS_REVOKE: &str = "contacts.revoke";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
