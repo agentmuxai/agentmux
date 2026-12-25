@@ -62,7 +62,7 @@ interface MenuPositionRequest {
     alignToAnchorSide?: boolean;
     /**
      * With `containWithin`: when there is no room below the anchor but more above, open above it (a row near the bottom of a pane).
-     * Off by default: above a pane's bar is its header.
+     * Such a panel never slides over its anchor. Off by default: above a pane's bar is its header.
      */
     flipAbove?: boolean;
 }
@@ -473,7 +473,8 @@ async function computeContainedPosition(
                 crossAxis: request.offsetCrossAxis ?? 0,
                 alignmentAxis: request.offsetAlignmentAxis,
             }),
-            ...(request.flipAbove ? [flip({ boundary: viewport, padding: 0, crossAxis: false, fallbackStrategy: "bestFit" })] : []),
+            // By the pane's edges, as the rest: a panel that fits the window below a row but not the pane opens above.
+            ...(request.flipAbove ? [flip({ boundary: { ...boundary } as DOMRect, padding: 0, crossAxis: false, fallbackStrategy: "bestFit" })] : []),
             shift({ boundary: { ...boundary } as DOMRect, padding: 0 }),
             size({
                 boundary: { ...boundary } as DOMRect,
@@ -485,7 +486,8 @@ async function computeContainedPosition(
             }),
         ],
     });
-    // Opening below with too little room there: use the container's height, not the sliver under the anchor.
+    // Opening below with too little room there: use the container's height, not the sliver under the anchor. A panel
+    // that may flip stays off its anchor instead, capped on the side with more room.
     let y = computed.y;
     let height: number | undefined;
     // Above the anchor it is held by its bottom edge, at the height its room leaves it.
@@ -495,7 +497,7 @@ async function computeContainedPosition(
         // A window or pane made shorter can leave the anchor under its bottom edge: the menu stays inside all the same.
         y = Math.min(y + judged - height, boundary.bottom - height);
     }
-    if (computed.placement.startsWith("bottom") && menu.height > 0 && !fitsBelowAnchor(boundary, anchorRect, menu, gutter)) {
+    if (!request.flipAbove && computed.placement.startsWith("bottom") && menu.height > 0 && !fitsBelowAnchor(boundary, anchorRect, menu, gutter)) {
         const fit = slideUpInside(boundary, anchorRect, menu, gutter);
         y = fit.top;
         maxHeight = fit.maxHeight;

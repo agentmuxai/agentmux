@@ -5,8 +5,8 @@
 // Details button, or the button takes keyboard focus, and is pinned by a click or Enter
 // (docs/specs/SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05.md §4.2).
 // WCAG 1.4.13: it stays while the pointer is over the trigger or the panel, goes about 100 ms after the pointer has left both, and
-// Esc always closes it. It holds buttons, so it is a non-modal dialog, not a tooltip (APG). Only one is open at a time, and never with
-// a tooltip (tooltip-timing.ts). It never shows a value.
+// Esc always closes it. It holds buttons, so it is a non-modal dialog, not a tooltip (APG). Only one is open at a time; a tooltip
+// (tooltip-timing.ts) doesn't close one that is pinned or has the focus or the pointer in it. It never shows a value.
 
 import { createContext, createEffect, createSignal, createUniqueId, onCleanup, Show, useContext, type JSX } from "solid-js";
 
