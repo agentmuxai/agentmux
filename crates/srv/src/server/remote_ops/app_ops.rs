@@ -110,6 +110,10 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
             map.insert("lan_firewall".into(), entry);
         }
         map.insert("muxbus".into(), muxbus_summary());
+        // Linux with the OS keyring locked: saved sign-ins are not read until the person unlocks it.
+        if crate::identity::linux_keyring::refuse_while_locked().is_err() {
+            map.insert("keyring".into(), json!("locked"));
+        }
         map.insert("disk".into(), disk.unwrap_or(Value::Null));
         map.insert("disk_encryption".into(), json!(disk_encryption.as_str()));
         map.insert("agents".into(), agents);
