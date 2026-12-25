@@ -35,7 +35,7 @@ const OUR_COMMANDS: [&str; 5] = [
 const OUR_SESSIONSTART: &str = "agentmux-bashwrap sessionstart --part ";
 /// The allow entry an earlier AgentMux wrote.
 const OUR_OLD_ALLOW: &str = "Bash(agentmux-bashwrap *)";
-pub(crate) const MERGED_PREFIX: &str = "claude-settings-merged-";
+const MERGED_PREFIX: &str = "claude-settings-merged-";
 const PROJECT_SETTINGS: &str = ".claude/settings.json";
 /// The key that switches every hook off, the turn gate's among them.
 const HOOKS_OFF: &str = "disableAllHooks";
@@ -259,16 +259,22 @@ fn gate_kept_with(gate: &[Value], ours: &Path) -> String {
 /// could not be given the gate's hook. That is an agent in a folder a container agent can write where no wrapper ships
 /// outside the folder, and an agent whose own `--settings` can't be read, which would stand in place of AgentMux's.
 pub fn turn_refusal(meta: &crate::backend::obj::MetaMapType) -> Option<String> {
-    turn_refusal_if(crate::backend::turn_gate::enforcing(), meta, &|folder| crate::backend::host_agent_files::wrapper_for(folder).is_some())
+    use crate::backend::host_agent_files::{dir_of, wrapper_for};
+    turn_refusal_if(crate::backend::turn_gate::enforcing(), meta, &|folder| wrapper_for(folder).is_some(), &|folder, agent| dir_of(folder, agent).is_some())
 }
 
-fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, ships_a_wrapper: &dyn Fn(&str) -> bool) -> Option<String> {
+/// `ships_a_wrapper` and `has_a_place` answer for a folder a container agent can write: a wrapper to name by path, and a
+/// folder of AgentMux's own for the agent's settings.
+fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, ships_a_wrapper: &dyn Fn(&str) -> bool, has_a_place: &dyn Fn(&str, &str) -> bool) -> Option<String> {
     use crate::backend::runtime_adapter::RuntimeKind;
     if !enforcing {
         return None;
     }
     // Such a folder keeps nothing of the agent's own `--settings`, and its turn has the gate's hook only by path.
     if let Some(folder) = crate::backend::mcp_folder_rule::folder_of(meta) {
+        if !has_a_place(&folder, &crate::backend::mcp_config_file::agent_of(meta)) {
+            return Some(NO_PLACE_FOR_SETTINGS.to_string());
+        }
         return (!ships_a_wrapper(&folder)).then(|| NO_GATE_PROGRAM.to_string());
     }
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
@@ -287,6 +293,9 @@ fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, shi
         "This agent's turn was not started. Its own --settings ({shown}) can't be read, so it can't be merged with AgentMux's, and the turn gate is on enforce. Fix it, or take --settings out of the agent's flags."
     ))
 }
+
+/// What a person is told when AgentMux has nowhere to keep the settings of an agent in such a folder.
+const NO_PLACE_FOR_SETTINGS: &str = "This agent's turn was not started. The turn gate is on enforce, and AgentMux has no folder of its own for this agent's settings, so its hook can't be given to the turn. Check that AgentMux can write its data folder, or give the agent a folder that no container agent can write.";
 
 /// What a person is told when no wrapper ships outside an agent's folder and the turn gate enforces.
 const NO_GATE_PROGRAM: &str = "This agent's turn was not started. The turn gate is on enforce, and AgentMux's hook program (agentmux-bashwrap) is not installed outside this agent's folder, so nothing could check what its tools do. Repair or reinstall AgentMux, or give the agent a folder that no container agent can write.";
@@ -542,7 +551,7 @@ mod tests {
                 meta.insert("agentProvider".to_string(), json!("claude"));
                 meta.insert("cmd:cwd".to_string(), json!(work_dir));
                 meta.insert("cmd:args".to_string(), json!(["-p", "--settings", own]));
-                turn_refusal_if(enforcing, &meta, &|_| true)
+                turn_refusal_if(enforcing, &meta, &|_| true, &|_, _| true)
             };
             let why = refusal(true, "mine.json").expect("a missing file");
             assert!(why.contains("--settings") && why.contains("mine.json"), "{why}");
@@ -578,10 +587,12 @@ mod tests {
             let mut meta = crate::backend::obj::MetaMapType::default();
             meta.insert("agentProvider".to_string(), json!("claude"));
             meta.insert("cmd:cwd".to_string(), json!(work_dir));
-            let why = turn_refusal_if(true, &meta, &|_| false).expect("nothing would check its tools");
+            let why = turn_refusal_if(true, &meta, &|_| false, &|_, _| true).expect("nothing would check its tools");
             assert!(why.contains("agentmux-bashwrap") && why.contains("enforce"), "{why}");
-            assert_eq!(turn_refusal_if(true, &meta, &|_| true), None);
-            assert_eq!(turn_refusal_if(false, &meta, &|_| false), None, "shadow and off start it as before");
+            let why = turn_refusal_if(true, &meta, &|_| true, &|_, _| false).expect("nowhere to keep its settings");
+            assert!(why.contains("settings") && why.contains("enforce"), "{why}");
+            assert_eq!(turn_refusal_if(true, &meta, &|_| true, &|_, _| true), None);
+            assert_eq!(turn_refusal_if(false, &meta, &|_| false, &|_, _| false), None, "shadow and off start it as before");
         });
     }
 

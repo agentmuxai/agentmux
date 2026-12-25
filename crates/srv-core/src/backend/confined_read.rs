@@ -11,7 +11,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The most a confined read returns: startup files are text a person wrote.
-const MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
 
 /// The text of the file at `path`. With a `confine` folder (canonical), only if the file that was opened is a
 /// regular file inside it; without one, a plain read.

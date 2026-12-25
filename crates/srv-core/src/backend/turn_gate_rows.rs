@@ -214,27 +214,36 @@ pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
     serde_json::json!({ "matcher": harness_matcher(), "hooks": [hook] })
 }
 
-/// A Claude turn in a container is given the gate's hook on its own command line while the gate is on `enforce`: the container's
-/// `.claude/settings.json` is written once, when the agent opens, and the agent can edit it in an unmarked turn, so the file alone
-/// does not keep the hook there for the marked one. Claude runs a hook that two sources name once, so the file's entry is not doubled.
-/// The command line also says hooks are on, which a settings file cannot then undo.
-/// A turn that already names `--settings` is left as it is.
+/// A Claude turn is given the gate's hook on its own command line while the gate is on `enforce`: the agent can edit the
+/// `.claude/settings.json` it reads (a container's is written once, when the agent opens), so the file alone does not keep the hook
+/// there for a marked turn. Claude runs a hook that two sources name once, so the file's entry is not doubled. The command line also
+/// says hooks are on, which a settings file cannot then undo.
+/// A turn that already names `--settings` is left as it is, and so is a host agent in a folder a container agent can write: there
+/// the hook goes by the wrapper's path (`agent_mcp_flag`).
 pub fn with_hook_flag(meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
     with_hook_flag_if(super::turn_gate::enforcing(), meta, args)
 }
 
 fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, mut args: Vec<String>) -> Vec<String> {
     let provider = super::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(meta, "agentProvider", ""));
-    if !enforcing || args.is_empty() || provider != "claude" || !super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
+    if !enforcing || args.is_empty() || provider != "claude" {
         return args;
     }
     if super::agent_runtime::flag_value(&args, &["--settings"]).is_some() || args.iter().any(|a| a.starts_with("--settings=")) {
         return args;
     }
+    if super::mcp_folder_rule::folder_of(meta).is_some() {
+        return args;
+    }
     args.push("--settings".to_string());
     // Its own files may turn every hook off; what the command line says is read above them.
-    args.push(serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
+    args.push(gate_settings());
     args
+}
+
+/// The settings [`with_hook_flag`] names on the command line.
+pub(crate) fn gate_settings() -> String {
+    serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string()
 }
 
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.

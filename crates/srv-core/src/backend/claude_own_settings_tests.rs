@@ -92,7 +92,13 @@ fn a_container_agents_own_settings_go_by_the_path_the_container_sees() {
             assert!(!copy.replace('\\', "/").contains(&host) && copy.contains("\"agentmux-bashwrap gate --enforcing\""), "{copy}");
         }
         let on_this_computer = mine.to_string_lossy().into_owned();
-        for named in ["/home/agent/other.json", "~/mine.json", "../outside.json", "/workspacemine.json", on_this_computer.as_str()] {
+        // Too big to be read, and a folder.
+        std::fs::write(home.join("big.json"), format!("{OWN}{}", " ".repeat(1024 * 1024))).unwrap();
+        std::fs::create_dir(home.join("folder.json")).unwrap();
+        // The name of a copy is not trusted: nothing is mounted there for an AgentMux folder.
+        let named_as_a_copy = "/home/agent/.agentmux/mcp/claude-settings-merged-anything.json";
+        let leading_out = "/home/agent/.agentmux/mcp/claude-settings-merged-/../../..";
+        for named in ["/home/agent/other.json", "~/mine.json", "../outside.json", "/workspacemine.json", on_this_computer.as_str(), "big.json", "folder.json", named_as_a_copy, leading_out] {
             let meta = pane("container", &home, named);
             let why = refusal_if(true, &meta).expect(named);
             assert!(why.contains(named) && why.contains("/workspace"), "{why}");
@@ -114,10 +120,29 @@ fn a_container_agent_in_a_persons_project_is_given_a_copy_from_the_folder_it_can
         let config = crate::backend::mcp_config_file::relocated_path(&work_dir, "").expect("a person's project keeps it outside");
         crate::backend::mcp_config_file::write_relocated(&config, "{}").unwrap();
         let shown = given(&meta, "mine.json");
+        for named in ["/home/agent/.agentmux/mcp/claude-settings-merged-anything.json", "/home/agent/.agentmux/mcp/claude-settings-merged-/../../.."] {
+            let meta = pane("container", project.path(), named);
+            assert!(refusal_if(true, &meta).is_some(), "{named}");
+            assert_eq!(with_gate_if(true, &meta, flags(named)), flags(named));
+        }
         let name = shown.strip_prefix("/home/agent/.agentmux/mcp/").expect("the mounted folder");
         assert_gated(&std::fs::read_to_string(config.parent().unwrap().join(name)).unwrap());
         assert!(!project.path().join(".claude").exists(), "nothing is written into the person's project");
         assert_untouched(&meta, "mine.json", &mine);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_a_containers_folder_does_not_hold_the_turn() {
+    let data = tempfile::tempdir().unwrap();
+    let home = data.path().join("agents").join("aria");
+    std::fs::create_dir_all(&home).unwrap();
+    let pipe = std::ffi::CString::new(home.join("mine.json").to_str().unwrap()).unwrap();
+    // SAFETY: a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    with_data_home(data.path(), || {
+        assert!(refusal_if(true, &pane("container", &home, "mine.json")).is_some());
     });
 }
 

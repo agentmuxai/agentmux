@@ -11,7 +11,7 @@
 //! A host agent in a person's project has its settings merged with AgentMux's (`claude_project_settings`); a folder a
 //! container agent can write keeps nothing of the agent's own `--settings` (`agent_mcp_flag`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -58,11 +58,6 @@ fn prepared(enforcing: bool, meta: &MetaMapType, args: &[String]) -> Option<Resu
     {
         return None;
     }
-    // Already the copy in the folder a container can only read.
-    let given_before = named.strip_prefix(CONTAINER_MCP_CONFIG_DIR).is_some_and(|rest| rest.trim_start_matches('/').starts_with(project::MERGED_PREFIX));
-    if container && given_before {
-        return None;
-    }
     if named.trim_start().starts_with('{') {
         // Inline JSON is not repeated: it can hold the agent's environment values.
         return Some(parsed(named).and_then(with_the_gate).ok_or_else(|| refusal("the JSON given inline", "it can't be read as settings", "Fix it")));
@@ -96,42 +91,58 @@ fn on_host(named: &str, work_dir: &str, agent: &str) -> Result<String, String> {
         .ok_or_else(|| refusal(named, "AgentMux could not write the copy it would give the agent", "Check that the disk has room"))
 }
 
-/// The file and the copy both go by the path the container sees. The folder is the agent's to write, so nothing is read
-/// or written through a link that leaves it (`workdir_fs`).
+/// The file and the copy both go by the path the container sees. The folder is the agent's to write, so what is read
+/// is a regular file that is in it when opened, under the size limit, and nothing is written through a link that leaves it.
 fn in_container(named: &str, work_dir: &str, agent: &str) -> Result<String, String> {
     let unreadable = || {
         let why = format!("AgentMux can't read it as a settings file in the agent's folder, which the container sees as {CONTAINER_WORKSPACE_DIR}");
         refusal(named, &why, &format!("Put the file there and name it by its path under {CONTAINER_WORKSPACE_DIR}"))
     };
-    let rel = match named.strip_prefix(CONTAINER_WORKSPACE_DIR) {
-        Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/'),
-        _ if named.starts_with('/') || named.starts_with('~') => return Err(unreadable()),
-        _ => named,
-    };
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
     let folder = crate::backend::workdir_fs::Workdir::open(Path::new(&expanded)).map_err(|_| unreadable())?;
-    let text = folder
-        .resolve(rel)
-        .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| parsed(&text))
-        .and_then(with_the_gate)
-        .ok_or_else(unreadable)?;
+    // A person's project keeps the agent's MCP config outside it, and that folder is mounted in the container, read-only.
+    let config = crate::backend::mcp_config_file::relocated_path(work_dir, agent);
+    let mounted = config.as_deref().filter(|config| config.is_file()).and_then(Path::parent);
+
+    let (inside, file): (PathBuf, PathBuf) = match named.strip_prefix(CONTAINER_MCP_CONFIG_DIR).and_then(|rest| rest.strip_prefix('/')) {
+        // The copy a turn was given before: a plain file name in that folder, and only where it is mounted.
+        Some(name) => {
+            let dir = mounted.filter(|_| is_plain_name(name)).ok_or_else(unreadable)?;
+            (dir.to_path_buf(), dir.join(name))
+        }
+        None => {
+            let rel = match named.strip_prefix(CONTAINER_WORKSPACE_DIR) {
+                Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/'),
+                _ if named.starts_with('/') || named.starts_with('~') => return Err(unreadable()),
+                _ => named,
+            };
+            (PathBuf::from(&expanded), folder.resolve(rel).map_err(|_| unreadable())?)
+        }
+    };
+    let text = read_confined(&file, &inside).and_then(|text| parsed(&text)).and_then(with_the_gate).ok_or_else(unreadable)?;
 
     let unwritten = || refusal(named, "AgentMux has nowhere to write the copy it would give the container", "Start the agent again");
-    match crate::backend::mcp_config_file::relocated_path(work_dir, agent) {
-        // A person's project: the folder of the agent's MCP config is mounted in the container, read-only.
-        Some(config) => {
-            let path = config.is_file().then(|| config.parent()).flatten().and_then(|dir| project::write_named(dir, &text)).ok_or_else(unwritten)?;
-            let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(unwritten)?;
-            Ok(format!("{CONTAINER_MCP_CONFIG_DIR}/{name}"))
-        }
-        // AgentMux's own folder.
-        None => {
-            folder.write(IN_WORKSPACE, text.as_bytes(), false).map_err(|_| unwritten())?;
-            Ok(format!("{CONTAINER_WORKSPACE_DIR}/{IN_WORKSPACE}"))
-        }
+    // A person's project: the copy goes to the mounted folder.
+    if config.is_some() {
+        let path = mounted.and_then(|dir| project::write_named(dir, &text)).ok_or_else(unwritten)?;
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(unwritten)?;
+        return Ok(format!("{CONTAINER_MCP_CONFIG_DIR}/{name}"));
     }
+    // AgentMux's own folder.
+    folder.write(IN_WORKSPACE, text.as_bytes(), false).map_err(|_| unwritten())?;
+    Ok(format!("{CONTAINER_WORKSPACE_DIR}/{IN_WORKSPACE}"))
+}
+
+/// A file's name with nothing that would lead anywhere else.
+fn is_plain_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':'])
+}
+
+/// The text of `file`, when what opens is a regular file in `inside` and under the size limit.
+fn read_confined(file: &Path, inside: &Path) -> Option<String> {
+    use crate::backend::confined_read::{read_to_string_within, MAX_BYTES};
+    let inside = std::fs::canonicalize(inside).ok()?;
+    read_to_string_within(file, Some(&inside)).filter(|text| (text.len() as u64) < MAX_BYTES)
 }
 
 #[cfg(test)]
