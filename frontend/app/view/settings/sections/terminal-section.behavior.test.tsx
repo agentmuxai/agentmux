@@ -76,6 +76,7 @@ vi.mock("../settings-controls", async (orig) => {
 });
 
 import * as globalStore from "@/app/store/global";
+import { setPlatform } from "@/util/platformutil";
 import { TerminalSection } from "./terminal-section";
 
 const setSettings = (globalStore as any).__setSettings as (v: unknown) => void;
@@ -239,5 +240,19 @@ describe("TerminalSection, pinned", () => {
         trigger("helper_install", "ask");
         await flush();
         await snapshot("selects");
+    });
+});
+
+describe("TerminalSection by the page's system", () => {
+    afterEach(() => setPlatform("darwin"));
+
+    it("draws Option as Meta on macOS only", async () => {
+        for (const [system, there] of [["darwin", true], ["win32", false], ["linux", false]] as const) {
+            setPlatform(system);
+            mount();
+            await flush();
+            expect(!!row("mac_option_is_meta"), system).toBe(there);
+            cleanup();
+        }
     });
 });

@@ -24,10 +24,24 @@ const dlog = debugLog("wave:ws");
 
 const WarnWebSocketSendSize = 1024 * 1024; // 1MB
 const MaxWebSocketSendSize = 5 * 1024 * 1024; // 5MB
+// A save carries the whole file. The Editor opens files up to 10 MB (srv's MAX_EDITOR_FILE_BYTES) and JSON escaping makes
+// them longer, so a save gets more room, still under the 16 MB frame srv takes (axum's default).
+const MaxEditorSaveSendSize = 15 * 1024 * 1024;
+
+/** The most bytes this window sends in one message of this kind. */
+function maxSendSize(data: WSCommandType): number {
+    const command = data.wscommand === "rpc" ? (data as WSRpcCommand).message?.command : undefined;
+    return command === "writeeditorfile" ? MaxEditorSaveSendSize : MaxWebSocketSendSize;
+}
 const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
 const StableConnTime = 2000;
+/** The app's own window stops after this many tries: its host reconnects it when the server is back (`changeEndpoint`).
+ *  So does a hidden browser tab, which starts again when the person comes back to it. */
+const MaxReconnects = 20;
+/** The least time between two tries of a page in a browser, whatever asks for them. */
+const BrowserMinRetryMs = 1000;
 // No frame at all from srv for this long means the stream is wedged (a window that stopped reading
 // its socket, a srv write stuck behind it): srv pings every 10 s and answers this window's 5 s
 // pings, so silence this long is not a quiet moment. Two minutes also rides out a long main-thread
@@ -77,6 +91,13 @@ type WSAuthOpts = {
     windowLabel?: string;
 };
 
+type WSControlOpts = {
+    /** A page in a browser: no host restarts its connection, so it never stops trying while it is in view (once a minute at
+     *  the longest), and tries at once when the network comes back or the person returns to the tab. A tab left hidden stops
+     *  after `MaxReconnects`: nobody is looking, so it does not come back to a server by itself hours later. */
+    inBrowser?: boolean;
+};
+
 class WSControl {
     wsConn: WebSocket;
     open: boolean;
@@ -110,13 +131,22 @@ class WSControl {
     /** The ticket the next connection is opened with (`connectWithTicket`). */
     pendingTicket: string | null = null;
     gettingTicket: boolean = false;
+    readonly inBrowser: boolean;
+    /** The next try, while one is waiting for its time. */
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly onOnline = () => this.retryNow();
+    private readonly onVisibility = () => {
+        if (document.visibilityState === "visible") this.retryNow();
+    };
 
     constructor(
         baseHostPort: string,
         tabId: string,
         messageCallback: WSEventCallback,
-        wsAuthOpts?: WSAuthOpts
+        wsAuthOpts?: WSAuthOpts,
+        opts: WSControlOpts = {}
     ) {
+        this.inBrowser = opts.inBrowser === true;
         this.baseHostPort = baseHostPort;
         this.messageCallback = messageCallback;
         this.tabId = tabId;
@@ -125,12 +155,55 @@ class WSControl {
         setInterval(this.sendPing.bind(this), 5000);
         // A proof that failed at once (not only one that timed out) and landed on a retry: what was sent unproven was refused.
         this.stopListeningForProof = onOperatorProofAfterFailure(() => this.subscribeAgainOnProof(operatorProofOutcome()));
+        if (this.inBrowser) {
+            window.addEventListener("online", this.onOnline);
+            document.addEventListener("visibilitychange", this.onVisibility);
+        }
     }
 
     shutdown() {
         this.stopListeningForProof?.();
+        if (this.inBrowser) {
+            window.removeEventListener("online", this.onOnline);
+            document.removeEventListener("visibilitychange", this.onVisibility);
+        }
         this.noReconnect = true;
         this.wsConn.close();
+    }
+
+    /** This page has had its tries: only the app's own window and a hidden browser tab have a limit. */
+    private outOfTries(): boolean {
+        const limited = !this.inBrowser || document.visibilityState === "hidden";
+        return limited && this.reconnectTimes > MaxReconnects;
+    }
+
+    /**
+     * There is a reason to think the server can be reached again: starts the waits over and, in place of the try that is
+     * waiting for its time, tries now. A try already under way goes on alone; if it fails, the next one follows shortly.
+     * Only for a page in a browser; a hidden one uses up the tries it has left.
+     */
+    retryNow() {
+        if (!this.inBrowser || this.noReconnect || this.open || this.outOfTries()) {
+            return;
+        }
+        if (document.visibilityState !== "hidden") {
+            this.reconnectTimes = 0;
+        }
+        if (this.opening || this.gettingTicket) {
+            return;
+        }
+        this.scheduleRetry(Math.max(0, this.lastReconnectTime + BrowserMinRetryMs - Date.now()));
+    }
+
+    /** Try again in `ms`. One try waits at a time in a browser: a new one takes the place of the last. */
+    private scheduleRetry(ms: number) {
+        if (this.inBrowser && this.retryTimer != null) {
+            clearTimeout(this.retryTimer);
+        }
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            void this.connectWithTicket(String(this.reconnectTimes));
+        }, ms);
     }
 
     /// Update the base endpoint and reconnect.  Called after a backend restart
@@ -239,7 +312,7 @@ class WSControl {
             return;
         }
         this.reconnectTimes++;
-        if (this.reconnectTimes > 20) {
+        if (this.outOfTries()) {
             dlog("cannot connect, giving up");
             return;
         }
@@ -249,14 +322,13 @@ class WSControl {
             timeout = timeoutArr[this.reconnectTimes];
         }
         if (Date.now() - this.lastReconnectTime < 500) {
-            timeout = 1;
+            // A try that failed at once. A browser that is offline fails every one like that: its waits still grow.
+            timeout = this.inBrowser ? Math.max(timeout, BrowserMinRetryMs / 1000) : 1;
         }
         if (timeout > 0) {
             dlog(`sleeping ${timeout}s`);
         }
-        setTimeout(() => {
-            void this.connectWithTicket(String(this.reconnectTimes));
-        }, timeout * 1000);
+        this.scheduleRetry(timeout * 1000);
     }
 
     onclose(event: CloseEvent) {
@@ -423,7 +495,7 @@ class WSControl {
         }
         const msg = JSON.stringify(data);
         const byteSize = new Blob([msg]).size;
-        if (byteSize > MaxWebSocketSendSize) {
+        if (byteSize > maxSendSize(data)) {
             console.log("ws message too large", byteSize, data.wscommand, msg.substring(0, 100));
             this.failOversized(data);
             return;
@@ -463,13 +535,19 @@ function reconnectWS(newBaseHostPort: string) {
     globalWS?.changeEndpoint(newBaseHostPort);
 }
 
+/** The server was seen answering while the connection is down: a page in a browser tries now (`retryNow`). */
+function retryWS() {
+    globalWS?.retryNow();
+}
+
 function initGlobalWS(
     baseHostPort: string,
     tabId: string,
     messageCallback: WSEventCallback,
-    wsAuthOpts?: WSAuthOpts
+    wsAuthOpts?: WSAuthOpts,
+    opts?: WSControlOpts
 ) {
-    globalWS = new WSControl(baseHostPort, tabId, messageCallback, wsAuthOpts);
+    globalWS = new WSControl(baseHostPort, tabId, messageCallback, wsAuthOpts, opts);
 }
 
 function sendRawRpcMessage(msg: RpcMessage) {
@@ -489,6 +567,7 @@ export {
     globalWS,
     initGlobalWS,
     reconnectWS,
+    retryWS,
     sendRawRpcMessage,
     sendWSCommand,
 };

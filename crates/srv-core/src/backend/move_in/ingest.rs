@@ -47,7 +47,7 @@ const FREE_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(test)]
 thread_local! {
     /// How many sources this test thread parsed; lets the parse-once test count reads.
-    static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    pub(crate) static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
 }
 
 /// The zone a tool's imported sessions are kept in.
@@ -108,6 +108,10 @@ pub struct Entry {
     /// written before this field existed.
     #[serde(default)]
     pub source_session_id: String,
+    /// The hash a scan gives the session as the source holds it, which ongoing mode compares; `content_hash`
+    /// is of the stored lines. Empty in checkpoints written before this field existed.
+    #[serde(default)]
+    pub source_hash: String,
 }
 
 /// A plan's import record: what is already in the store, so a re-run does not read the sources again for
@@ -118,11 +122,15 @@ pub struct CheckpointBook {
     pub version: u32,
     pub plan_id: String,
     pub entries: Vec<Entry>,
+    /// Earlier copies of sessions that changed in place. They stay in the store, since a tool can shorten its
+    /// own history, and undo takes them back with the current ones.
+    #[serde(default)]
+    pub replaced: Vec<Entry>,
 }
 
 impl Default for CheckpointBook {
     fn default() -> Self {
-        CheckpointBook { version: 1, plan_id: String::new(), entries: Vec::new() }
+        CheckpointBook { version: 1, plan_id: String::new(), entries: Vec::new(), replaced: Vec::new() }
     }
 }
 
@@ -140,14 +148,36 @@ impl CheckpointBook {
     }
 
     fn record(&mut self, entry: Entry) {
-        self.entries.retain(|e| !(e.tool == entry.tool && e.session_id == entry.session_id));
+        let (old, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| e.tool == entry.tool && e.session_id == entry.session_id);
+        self.entries = kept;
+        self.replaced.extend(old);
+        // A session that went back to an earlier version is that copy again, not a replaced one.
+        self.replaced.retain(|e| !(e.zone == entry.zone && e.name == entry.name));
         self.entries.push(entry);
     }
 
+    /// Every copy this plan wrote: each session's current one and the ones it replaced.
+    pub fn stored(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().chain(&self.replaced)
+    }
+
+    fn current(&mut self, tool: &str, session_id: &str) -> Option<&mut Entry> {
+        self.entries.iter_mut().rev().find(|e| e.tool == tool && e.session_id == session_id)
+    }
+
     fn grew(&mut self, tool: &str, session_id: &str, hash: &str, bytes: u64) {
-        if let Some(entry) = self.entries.iter_mut().rev().find(|e| e.tool == tool && e.session_id == session_id) {
+        if let Some(entry) = self.current(tool, session_id) {
             entry.content_hash = hash.to_string();
             entry.bytes = bytes;
+        }
+    }
+
+    /// Note what the source held when its stored copy was last found to be up to date.
+    fn read_as(&mut self, tool: &str, session_id: &str, source_hash: &str) {
+        if let Some(entry) = self.current(tool, session_id) {
+            entry.source_hash = source_hash.to_string();
         }
     }
 }
@@ -300,9 +330,11 @@ fn ingest_session(
         tracing::warn!(tool = %row.tool, session = %row.session_id, error = %e, "move-in: the withheld value could not be added to the Vault list");
     }
     let hash = hex(&bytes);
+    let source_hash = session.content_hash();
     let sid = safe_sid(&session.session_id, &hash);
     let zone = zone_of(&row.tool);
     if checkpoint.has(&row.tool, &sid, &hash) {
+        checkpoint.read_as(&row.tool, &sid, &source_hash);
         return Ok(Outcome::Skipped);
     }
     let store = FsZone { fs, zone: zone.as_str() };
@@ -319,6 +351,7 @@ fn ingest_session(
                 return Err("the appended copy did not read back the same".to_string());
             }
             checkpoint.grew(&row.tool, &sid, &hash, now.len() as u64);
+            checkpoint.read_as(&row.tool, &sid, &source_hash);
             return Ok(Outcome::Appended(tail.len() as u64));
         }
     }
@@ -334,11 +367,11 @@ fn ingest_session(
             name,
             bytes: bytes.len() as u64,
             source_session_id: session.session_id.clone(),
+            source_hash,
         });
         return Ok(Outcome::Skipped);
     }
-    put(fs, &zone, &name, &bytes)?;
-    checkpoint.record(Entry {
+    let entry = Entry {
         tool: row.tool.clone(),
         session_id: sid,
         content_hash: hash,
@@ -346,7 +379,12 @@ fn ingest_session(
         name,
         bytes: bytes.len() as u64,
         source_session_id: session.session_id.clone(),
-    });
+        source_hash,
+    };
+    // Noted before it is written: the checkpoint is saved only every few sessions.
+    note_writing(&plan::plan_dir(data_dir, plan_id), &entry)?;
+    put(fs, &entry.zone, &entry.name, &bytes)?;
+    checkpoint.record(entry);
     Ok(Outcome::Imported(bytes.len() as u64))
 }
 
@@ -463,9 +501,43 @@ pub fn read_checkpoint(data_dir: &Path, plan_id: &str) -> Result<CheckpointBook,
     Ok(book)
 }
 
-/// Write a plan's checkpoint (used by undo to drop the sessions it removed).
+/// Write a plan's checkpoint (used by undo to drop the sessions it removed). The notes of files begun go with
+/// them: undo's manifest holds every name by then.
 pub fn write_checkpoint(data_dir: &Path, book: &CheckpointBook) -> Result<(), String> {
-    save(&plan::plan_dir(data_dir, &book.plan_id), book)
+    let dir = plan::plan_dir(data_dir, &book.plan_id);
+    save(&dir, book)?;
+    match std::fs::remove_file(dir.join(WRITING)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("the import's notes could not be removed: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// The files a plan's imports began, one entry a line: what the checkpoint may not have been saved with when a
+/// run ended early.
+const WRITING: &str = "writing.jsonl";
+
+fn note_writing(dir: &Path, entry: &Entry) -> Result<(), String> {
+    use std::io::Write;
+    let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(WRITING)))
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .map_err(|e| format!("the import could not be noted: {e}"))
+}
+
+/// Every file a plan's imports wrote or began: the checkpoint's (the replaced copies among them), and those noted
+/// before a write that no saved checkpoint has. A line cut short by a crash is passed over: its file was not begun.
+pub fn written(data_dir: &Path, plan_id: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = read_checkpoint(data_dir, plan_id).unwrap_or_default().stored().cloned().collect();
+    let mut names: std::collections::HashSet<(String, String)> =
+        entries.iter().map(|e| (e.zone.clone(), e.name.clone())).collect();
+    let notes = std::fs::read_to_string(plan::plan_dir(data_dir, plan_id).join(WRITING)).unwrap_or_default();
+    for entry in notes.lines().filter_map(|line| serde_json::from_str::<Entry>(line).ok()) {
+        if names.insert((entry.zone.clone(), entry.name.clone())) {
+            entries.push(entry);
+        }
+    }
+    entries
 }
 
 /// The plan's checkpoint, or an empty book when this is its first run.
@@ -531,6 +603,24 @@ mod tests {
     }
 
     #[test]
+    fn undo_knows_the_files_of_a_run_that_ended_before_the_checkpoint_was_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        run(&fs, &inv, &data).unwrap();
+        // As a crash leaves it: the file is in the store and no checkpoint was saved.
+        std::fs::remove_file(plan::plan_dir(&data, &inv.plan_id).join(CHECKPOINT)).unwrap();
+
+        let manifest = super::super::manifest::build(&data, &inv.plan_id, 1);
+        assert_eq!(manifest.imported.len(), 1, "{:?}", manifest.imported);
+
+        let empty = CheckpointBook { plan_id: inv.plan_id.clone(), ..Default::default() };
+        write_checkpoint(&data, &empty).unwrap();
+        assert!(written(&data, &inv.plan_id).is_empty(), "undone: nothing left to name");
+    }
+
+    #[test]
     fn a_session_is_written_into_its_tools_zone_and_reads_back() {
         let home = tempfile::tempdir().unwrap();
         let inv = scanned(home.path());
@@ -561,6 +651,32 @@ mod tests {
         assert_eq!((again.imported, again.skipped, again.appended), (0, 1, 0));
         let (_, second) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
         assert_eq!(first, second, "the stored file is unchanged");
+    }
+
+    #[test]
+    fn a_session_that_changed_in_place_keeps_both_copies_on_record_for_undo() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        run(&fs, &inv, &data).unwrap();
+        let (first, _) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
+        let source = home.path().join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        std::fs::write(&source, CLAUDE.replace("why is it slow?", "why is it so slow?")).unwrap();
+        run(&fs, &inv, &data).unwrap();
+
+        let manifest = super::super::manifest::build(&data, &inv.plan_id, 1);
+        let names: Vec<&str> = manifest.imported.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&first.as_str()), "undo names the older copy too: {names:?}");
+
+        // Back to what it was: the older copy is the current one again, and is named once.
+        std::fs::write(&source, CLAUDE).unwrap();
+        run(&fs, &inv, &data).unwrap();
+        let book = read_checkpoint(&data, &inv.plan_id).unwrap();
+        assert_eq!(book.entries.len(), 1);
+        assert_eq!(book.entries[0].name, first);
+        assert_eq!(book.stored().count(), 2);
     }
 
     #[test]
@@ -663,6 +779,7 @@ mod tests {
             name: old_name.clone(),
             bytes: old.len() as u64,
             source_session_id: "s1".to_string(),
+            source_hash: String::new(),
         });
         std::fs::create_dir_all(&dir).unwrap();
         save(&dir, &book).unwrap();

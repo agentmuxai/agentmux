@@ -123,16 +123,18 @@ interface AgentCreateFormProps {
 }
 
 /**
- * The submit error as the form shows it. The server's duplicate-name refusal
- * reaches us prefixed with its RPC name (`agentdefcreatefromtemplate: an agent
- * named "X" already exists`); say it in words instead, with the name as typed.
- * Every other error passes through unchanged.
+ * The submit error as the form shows it. The server's refusals reach us prefixed with its method name
+ * (`agentdefcreatefromtemplate: …`), which is dropped. The two name refusals are said in words, with the name as typed.
  */
 function friendlySubmitError(message: string, typedName: string): string {
-    if (/an agent named .* already exists/.test(message)) {
+    const said = message.replace(/^agentdefcreatefromtemplate: /, "");
+    if (/an agent named .* already exists/.test(said)) {
         return t("agentCreate.duplicateName", { name: typedName });
     }
-    return message;
+    if (/ still addresses another agent$/.test(said)) {
+        return t("agentCreate.formerName", { name: typedName });
+    }
+    return said;
 }
 
 

@@ -601,6 +601,12 @@ impl Store {
         Ok(conn.execute("UPDATE db_vaults SET name = ?2, agents = ?3, agent_ids = ?4 WHERE id = ?1", params![id, name, agents, agent_ids])? > 0)
     }
 
+    /// Renames a Vault, leaving who may use it as stored. False if there is no such Vault.
+    pub fn vault_rename(&self, id: &str, name: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_vaults SET name = ?2 WHERE id = ?1", params![id, name])? > 0)
+    }
+
     /// Removes an empty Vault. False if it still holds entries or there is no such Vault.
     pub fn vault_remove(&self, id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -1043,7 +1049,7 @@ mod tests {
 
 impl Store {
     /// Runs `sql` on the identity store: how a test stands in for someone editing the database by hand.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn vault_run_sql_for_tests(&self, sql: &str) {
         self.conn.lock().unwrap().execute_batch(sql).unwrap();
     }

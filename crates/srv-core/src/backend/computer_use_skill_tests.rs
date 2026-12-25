@@ -383,10 +383,11 @@ fn the_files_follow_the_same_folder_name_as_skill_md_when_two_skills_share_a_nam
 }
 
 #[test]
-fn the_only_files_a_prompt_skill_or_an_empty_one_gets_are_none() {
+fn the_only_files_a_slash_command_or_an_empty_skill_gets_are_none() {
     let (c, _) = installed();
     let mut prompt = agent_skill("s1", "acme-word");
     prompt.skill_type = "prompt".into();
+    prompt.trigger = "acme-word".into();
     let mut empty = agent_skill("s1", "acme-word");
     empty.content = String::new();
     assert!(sibling_files(&[prompt], &c).is_empty());

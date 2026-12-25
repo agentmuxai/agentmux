@@ -74,7 +74,7 @@ fn run(live: bool, lines: &[String], dir: &std::path::Path) -> Counts {
     broker.subscribe("route", mps::SubscriptionRequest { event: mps::EVENT_BLOCK_FILE.to_string(), scopes: vec![format!("block:{block}")], allscopes: false });
     let started = Instant::now();
     for l in lines {
-        append_transcript(Some(&broker), &block, format!("{l}\n").as_bytes(), None, Some((&gfs, &zone)), live, None);
+        append_transcript(Some(&broker), &block, format!("{l}\n").as_bytes(), None, Some((&gfs, &zone)), live.then_some(zone.as_str()), None);
     }
     let micros_per_line = started.elapsed().as_micros() / lines.len() as u128;
     let seen = rec.0.lock().unwrap();

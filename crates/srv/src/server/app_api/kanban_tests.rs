@@ -474,15 +474,22 @@ async fn an_agents_acceptance_shows_on_the_board_and_the_operator_can_reopen_it(
     let events = state.identity_store.work_events(&id, 10).unwrap();
     assert!(events.iter().any(|e| e.kind == "reopened" && e.actor_kind == "operator"), "{events:?}");
 
-    // Their own Accept then stands, and can't be reopened as an agent's.
+    // A reopened task waits for someone's accept: a merge does not close it.
+    let pr = crate::backend::kanban::prs::PrRef { repo: "o/r".into(), number: 41 };
+    assert!(!crate::backend::kanban::prs::close_merged(&state.identity_store, &id, &pr, now_ms() + 1000, now_ms()));
+    assert_eq!(task_of(&state, &id).await["state"], "review");
+
+    // Their own Accept can be reopened too, and no card says an agent accepted it.
     act(&state, json!({"action": "accept", "id": id})).await.unwrap();
-    assert!(task_of(&state, &id).await["accepted_by"].is_null());
-    let err = act(&state, json!({"action": "reopen", "id": id})).await.unwrap_err();
-    assert!(err.contains("an agent accepted"), "{err}");
+    let t = task_of(&state, &id).await;
+    assert!(t["accepted_by"].is_null(), "{t}");
+    assert_eq!(t["reopen_by"]["you"], true, "{t}");
+    act(&state, json!({"action": "reopen", "id": id})).await.unwrap();
+    assert!(state.identity_store.work_reopened(&id).unwrap());
 }
 
 #[tokio::test]
-async fn only_an_agents_acceptance_within_the_week_can_be_reopened() {
+async fn only_an_acceptance_within_the_week_can_be_reopened() {
     let state = test_state();
     let id = in_review(&state, "Naki-2").await;
     let by = Decider::agent("AgentY", false);

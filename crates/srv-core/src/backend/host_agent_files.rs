@@ -136,8 +136,11 @@ pub fn write<'a>(work_dir: &str, agent: &str, files: impl Iterator<Item = (&'a s
         } else if place.starts_with(INSTRUCTIONS_DIR) {
             write_one(&path, &as_agentmux_wrote_it(content))?;
         } else {
-            in_plugin = true;
-            write_one(&path, content)?;
+            // One skill never stops the agent: it starts without it.
+            match write_one(&path, content) {
+                Ok(()) => in_plugin = true,
+                Err(e) => tracing::warn!(work_dir, name, error = %e, "a skill's file could not be written; the agent starts without it"),
+            }
         }
     }
     if in_plugin {

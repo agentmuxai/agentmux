@@ -23,8 +23,6 @@ import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/
 import { pushNotification } from "@/app/store/flash-notifications";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { getHostName } from "@/app/store/misc-utils";
 import { UI_VERSION } from "@/app/store/srv-info";
@@ -33,9 +31,11 @@ import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { writeText } from "@/util/clipboard";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
-import { BridgeError, bridgeErrorOf, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
 import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
+import { widgetSession } from "./widget-session";
+import { waitingFeed } from "./widget-waiting-feed";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -45,6 +45,20 @@ const HELLO_TIMEOUT_MS = 10_000;
 const MAX_IN_FLIGHT = 64;
 /** Commands kept for a pane that hasn't connected yet. */
 const MAX_PENDING_COMMANDS = 20;
+/** How long a closing pane's widget has to save in its `dispose` handler: its frame, port and srv session stay this long. */
+const DISPOSE_GRACE_MS = 1000;
+
+/** A widget's toast, under the widget's own name. */
+function toastFrom(name: string, text: string, kind: "info" | "success" | "warning" | "error"): void {
+    pushNotification({
+        icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
+        title: name,
+        message: text,
+        timestamp: new Date().toISOString(),
+        type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
+        expiration: Date.now() + 6000,
+    });
+}
 
 export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPaneInfo): PaneTabManifest {
     return {
@@ -93,6 +107,42 @@ function followTheme(blockId: string, visibility: Accessor<PaneTabVisibility>, s
             dispose();
         };
     });
+}
+
+/** Where the frames of closing panes wait: outside every pane, unseen. */
+let closingFrames: HTMLDivElement | null = null;
+
+/**
+ * Takes a closing widget's frame out of its pane and keeps it running: `moveBefore` moves a frame without reloading it.
+ * False where that can't be done (no `moveBefore`, or the frame has left the document).
+ */
+function parkFrame(el: HTMLIFrameElement): boolean {
+    if (closingFrames && el.parentNode === closingFrames) return true;
+    if (!el.isConnected) return false;
+    if (!closingFrames?.isConnected) {
+        closingFrames = document.createElement("div");
+        closingFrames.hidden = true;
+        document.body.appendChild(closingFrames);
+    }
+    const holder = closingFrames as HTMLDivElement & { moveBefore?: (node: Node, child: Node | null) => void };
+    if (!holder.moveBefore) return false;
+    holder.moveBefore(el, null);
+    // A view that unmounts to mount again is never disposed: its old frame still goes.
+    setTimeout(() => el.remove(), 2 * DISPOSE_GRACE_MS);
+    return true;
+}
+
+/**
+ * Closes a widget's pane: the widget may save as it closes, so its frame leaves the pane alive, `tell` sends it
+ * `dispose`, and `end` (the port and the srv session) runs only after the grace.
+ */
+function closeWithGrace(frame: HTMLIFrameElement | null, ready: boolean, tell: () => void, end: () => void): void {
+    if (frame && !(ready && parkFrame(frame))) frame.remove();
+    tell();
+    setTimeout(() => {
+        end();
+        frame?.remove();
+    }, DISPOSE_GRACE_MS);
 }
 
 /** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
@@ -161,16 +211,8 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         for (const c of pendingCommands.splice(0)) notify("command", c);
     };
 
-    // The pane's session with srv, for the calls srv answers. Opened on the
-    // first such call; srv checks every call against the package again.
-    let session: Promise<string> | null = null;
-    const sessionToken = (): Promise<string> =>
-        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: ctx.blockId })
-            .then((r) => r.token)
-            .catch((e) => {
-                session = null;
-                throw bridgeErrorOf(e);
-            }));
+    const session = widgetSession(pkg, ctx.blockId);
+    const waiting = waitingFeed(pkg, () => state.ready && notify("waiting", {}));
 
     const host: BridgeHost = {
         pkg,
@@ -179,15 +221,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         setTitle,
         setActions,
         setMenu,
-        toast: (text, kind) =>
-            pushNotification({
-                icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
-                title: pkg.name,
-                message: text,
-                timestamp: new Date().toISOString(),
-                type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
-                expiration: Date.now() + 6000,
-            }),
+        toast: (text, kind) => toastFrom(pkg.name, text, kind),
         openUrl: async (url) => {
             await createBlockSplitHorizontally({ meta: { view: "browser", url } }, ctx.blockId, "after");
         },
@@ -207,17 +241,11 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         agentmuxVersion: () => UI_VERSION,
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
-        srv: async (method, params) => {
-            const token = await sessionToken();
-            try {
-                return (await RpcApi.WidgetsCallCommand(TabRpcClient, { token, method, params })).result;
-            } catch (e) {
-                throw bridgeErrorOf(e);
-            }
-        },
+        srv: session.srv,
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
         saveFile: (name, type, data) => saveFile(name, type, data),
         writeClipboard: (text) => writeText(text),
+        waiting: waiting.waiting,
         setStatusItem: (id, look) => setStatusLook(pkg.id, id, ctx.blockId, look),
     };
 
@@ -332,6 +360,8 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                     />
                 ) as HTMLIFrameElement;
                 onFrameLoads(el, connect, () => stop(t("sandboxedWidget.leftPage", { name: pkg.name })));
+                // A closing pane's widget may still save. A stopped or restarting one has no port and just goes.
+                onCleanup(() => void (state.ready && port && parkFrame(el)));
                 iframe = el;
                 return el;
             };
@@ -357,13 +387,12 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         dispose: () => {
             disposed = true;
             unsubscribeStorage();
-            void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
             stopTheme();
-            notify("dispose", {});
-            const p = port;
-            setTimeout(() => p?.close(), 1000);
-            port = null;
-            iframe?.remove();
+            closeWithGrace(iframe, state.ready, () => notify("dispose", {}), () => {
+                session.end();
+                waiting.end();
+                closePort();
+            });
         },
     };
 }

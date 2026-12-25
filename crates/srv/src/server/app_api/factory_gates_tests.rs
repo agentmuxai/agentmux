@@ -440,6 +440,7 @@ fn unwatch_stops_it_and_says_whether_there_was_one() {
 fn outcome(s: &Store, state: &str, gate: &str, task: &str) -> MarkOutcome {
     let board = s.work_board_default().unwrap();
     MarkOutcome {
+        failed_point: None,
         board_id: board.id,
         board: board.slug,
         gate: gate.into(),

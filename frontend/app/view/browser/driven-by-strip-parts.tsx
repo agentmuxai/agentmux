@@ -68,7 +68,7 @@ function StripControls(props: Part & { compact?: boolean }): JSX.Element {
     );
 }
 
-/** Why Pause or Resume failed. */
+/** Why Pause, Resume or Take over failed. */
 function PauseErrorLine(props: Part): JSX.Element {
     const t = props.t;
     return (
@@ -138,7 +138,7 @@ export function PlainStrip(props: Part): JSX.Element {
                     density="compact"
                     class="browser-take-over"
                     title={tr("browser.driven.takeOverTitle")}
-                    onClick={() => model.takeOver().catch(() => {})}
+                    onClick={t.takeOver}
                 >
                     {tr("browser.driven.takeOver")}
                 </Button>
@@ -201,7 +201,7 @@ function BypassButtons(props: Part): JSX.Element {
                 class="browser-take-over-inline"
                 title={tr("browser.driven.takeOverTitle")}
                 aria-label={t.narrow() ? tr("browser.driven.takeOver") : undefined}
-                onClick={() => model.takeOver().catch(() => {})}
+                onClick={t.takeOver}
             >
                 <Show when={t.narrow()} fallback={tr("browser.driven.takeOver")}>
                     <i class="fa-solid fa-hand" aria-hidden="true" />

@@ -501,11 +501,13 @@ mod spawn_site_coverage {
     //! syntactic per-site rule flags it. Proving it needs dataflow analysis.
     //!
     //! So this pins the whole surface instead: every `(file, program)` pair that
-    //! constructs a process, with an exact count and a stated classification.
+    //! constructs a process, with an exact count and a stated classification. The
+    //! rows are in `crates/common/tests/spawn_sites.json`, the one list this test
+    //! shares with the console-window test: its last column is this test's.
     //! A new spawn anywhere changes the map and fails, regardless of what its
     //! neighbours do. Removing one fails too, so the table cannot rot.
     //!
-    //! Adding a spawn is then a two-line diff: sanitize it, and say so here.
+    //! Adding a spawn is then a one-row diff: sanitize it, and say so there.
 
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -518,362 +520,16 @@ mod spawn_site_coverage {
     /// environment is cleared and only a named list is passed) against the file calling `env_clear()`.
     const CLASSES: &[&str] = &["sanitized:", "allowlisted:", "probe:", "test:", "own-exe:", "not a spawn:", "mixed:"];
 
-    /// Every process spawn in srv: `(file, program, count, classification)`.
+    /// The server's rows of the shared list: `(file, program, count, classification)`, the file from the repository root.
     ///
     /// `program` is the literal text between `new(` and the first `,` or `)`,
     /// which is stable across edits in a way line numbers are not.
-    const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
-        ("src/identity/gh_agent_token.rs", "&exe", 3,
-         "sanitized: the host's `gh-agent token` for a container agent's repository, sanitize_external_command (it is told only the agent id); and its `scan-push`, which judges a container's push from data on stdin, sanitize_external_command, run in a temp directory with fixed arguments; and its `pr merge`, which srv runs for a container agent with arguments it builds itself, sanitize_external_command, run in a temp directory"),
-        ("src/backend/disk_encryption.rs", "FDESETUP", 1,
-         "probe: macOS only: `/usr/bin/fdesetup status` says whether FileVault is on, for the disk-encryption notice; no input, output parsed then discarded, and no agent code runs through it"),
-        ("src/identity/secret_sealing.rs", "program", 1,
-         "sanitized: `systemd-creds` (--version, encrypt, decrypt) for the headless file store, sanitize_external_std_command; the value goes by standard input and output, never an argument"),
-        ("src/identity/aws_broker/mint.rs", "&spec.program", 1,
-         "sanitized: the host program that mints a container agent's AWS session (aws configure export-credentials, or a grant's own recipe), sanitize_external_command, then only an allowlist of the environment is passed on"),
-        ("src/backend/app_version.rs", "\"/usr/bin/plutil\"", 1,
-         "sanitized: macOS only: reads a binary Info.plist's version for Browse (`plutil -extract CFBundleShortVersionString`), sanitize_external_std_command, no input, output parsed then discarded"),
-        ("src/open_cli.rs", "\"open\"", 1,
-         "sanitized: `agentmux-srv open` starts the person's browser (macOS) at the sign-in line, sanitize_external_std_command"),
-        ("src/open_cli.rs", "\"rundll32\"", 1,
-         "sanitized: `agentmux-srv open` starts the person's browser (Windows) at the sign-in line, sanitize_external_std_command"),
-        ("src/tray_helper.rs", "&helper", 1,
-         "sanitized: starts the Headless tray helper from this install's folder with the port, key-file path, channel, home and version; sanitize_external_std_command (no instance identity reaches it)"),
-        ("src/agentmux_cli/main.rs", "&srv", 2,
-         "own-exe: `agentmux` runs the server program of its own install (the `run` that becomes it, and `update --offline` when no server runs); the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
-        ("src/agentmux_cli/client.rs", "&srv", 1,
-         "own-exe: `agentmux` runs the server program of its own install for the `open`, `logout` and `sessions` client, with the channel's port and key file; the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
-        ("src/agentmux_cli/main.rs", "srv", 1,
-         "own-exe: `agentmux run` becomes the server program of its own install (exec), with the channel's own folders in its environment; the shell's AGENTMUX_* variables were dropped first"),
-        ("src/agentmux_cli/keyring_probe.rs", "srv", 1,
-         "own-exe: `agentmux setup` on Linux runs `agentmux-srv probe-keychain` of its own install, once on a first run, to learn whether the keychain answers (it stores, reads back and deletes one test entry); no input, a few seconds' wait, output (one word) read then discarded; the shell's AGENTMUX_* variables were dropped first"),
-        ("src/agentmux_cli/vault_key.rs", "&srv", 1,
-         "own-exe: `agentmux vault-key` runs the server program of its own install to back up or restore the Vault key with the server's code identity and secret store (the passphrase comes from the person's terminal or an owner-only file, never an argument); the shell's AGENTMUX_* variables were dropped by the CLI context first, and the folders are passed explicitly"),
-        ("src/agentmux_cli/channel.rs", "&srv", 1,
-         "own-exe: `agentmux channel import` runs `agentmux-srv channel-import` of its own install to copy accounts, agents, memory or Vault entries from another channel into this one, once, when the person types it; the person's terminal answers its one question, the folders and the secret store are passed explicitly, and the channel name is the only variable added"),
-        ("src/backend/lan/firewall_setup.rs", "helper", 1,
-         "own-exe: Windows only, when the person clicks Set up in the AgentMux window: runs `agentmux.exe --configure-lan-firewall` of its own install (the folder above this program's), which asks Windows for administrator permission itself and adds two port rules; no input, its last stderr line is read and shown, no environment is added"),
-        ("src/agentmuxw.rs", "agentmux", 1,
-         "own-exe: `agentmuxw`, the Windows logon task's program, runs the `agentmux.exe` in its own folder with `run` and a channel name, and nothing else; no environment is added"),
-        ("src/agentmux_cli/main.rs", "exe", 1,
-         "own-exe: `agentmux start` runs `agentmux run` in the background from its own executable; the shell's AGENTMUX_* variables were dropped first"),
-        ("src/agentmux_cli/service.rs", "program", 1,
-         "mixed: `agentmux setup` and `start`/`stop` drive the person's own service manager (systemctl --user, launchctl) at their command, to install, start or stop the server's user service; no agent code runs through it, and nothing of the environment is added"),
-        ("src/agentmux_cli/upgrade_apply.rs", "\"cmd\"", 1,
-         "own-exe: Windows only: `agentmux upgrade-apply` makes the install's `current` junction (`mklink /J` through `cmd /C`) from folders it checked to be under the install's own base; no input, nothing of the environment is added"),
-        ("src/agentmux_cli/upgrade_apply.rs", "\"taskkill\"", 1,
-         "own-exe: Windows only: `agentmux upgrade-apply` ends the `run` it started itself and what that started (`taskkill /T /F` on its own process id), when the new version did not come up; no input, nothing of the environment is added"),
-        ("src/agentmux_cli/upgrade_apply.rs", "\"launchctl\"", 1,
-         "own-exe: macOS only: `agentmux upgrade-apply` removes the one-shot launchd job it was started in when it has finished; no input, nothing of the environment is added"),
-        ("src/agentmux_cli/launchd_app.rs", "\"launchctl\"", 1,
-         "own-exe: macOS only: `agentmux` drives the person's own launchd for its own service (print, bootout, bootstrap) when it installs, upgrades or names the AgentMux Headless app in the service's file; fixed arguments, no input, nothing of the environment is added"),
-        ("src/agentmux_cli/launchd_app.rs", "\"ditto\"", 1,
-         "own-exe: macOS only: copies the AgentMux Headless app, from the folder of the package that holds it to the install folder, with the system's `ditto` (keeps its signature); both paths are the install's own, no input, nothing of the environment is added"),
-        ("src/agentmux_cli/launchd_app.rs", "lsregister", 1,
-         "own-exe: macOS only: tells Launch Services the AgentMux Headless app is in the install folder (`lsregister -f <app>`), so the system finds it by its identifier; one path of the install's own, no input, output discarded"),
-        ("src/agentmux_cli/upgrade_apply.rs", "program", 1,
-         "own-exe: `agentmux upgrade-apply` starts the new version's `run` of its own install, detached; no agent code runs through it, and nothing of the environment is added"),
-        ("src/backend/update/handover.rs", "&args[0]", 1,
-         "sanitized: the server starts `agentmux upgrade-apply` of its own install (its own folder's program, the plan's path as the only argument) detached, so that it outlives the server's stop, sanitize_external_std_command"),
-        ("src/backend/update/handover.rs", "exe", 1,
-         "sanitized: the server starts `agentmux restart` of its own install (its own folder's program, its own channel and data root) detached, when the signed `/auth/restart` asks, so that it outlives the server's stop, sanitize_external_std_command, no input, output discarded"),
-        ("src/backend/update/handover.rs", "program", 1,
-         "sanitized: the person's own service manager (systemd-run, launchctl) starts that helper away from the server's job, with arguments the server builds itself, sanitize_external_std_command, no input, output discarded"),
-        ("src/agentmux_cli/uninstall.rs", "\"cmd.exe\"", 1,
-         "own-exe: `agentmux uninstall` on Windows starts a hidden `cmd` that waits a few seconds and removes the install folder this command ran from, after the command has ended (a running program's own file cannot be deleted); the path was checked to be the install folder and to hold no character `cmd` acts on, and no input or environment is passed on"),
-        ("src/agentmux_cli/doctor.rs", "\"node\"", 1,
-         "probe: `agentmux doctor` asks the installed Node.js its version (`node --version`) to compare it with the least the new-agent panel needs; no input, output parsed then discarded, no agent code runs through it"),
-        ("src/agentmux_cli/doctor.rs", "\"systemd-analyze\"", 1,
-         "probe: `agentmux doctor` asks whether this machine has a TPM2 (`systemd-analyze has-tpm2`), to say how well `systemd-creds` can seal the secrets; no input, output parsed then discarded, no agent code runs through it"),
-        ("src/agentmux_cli/first_run.rs", "program", 1,
-         "probe: `agentmux setup --check` asks each program a first run needs (git, node, npm, the container engine's command) for its version (`<program> --version`), to say what a fresh machine still lacks; no input, output parsed then discarded, no agent code runs through it"),
-        ("src/agentmux_cli/process.rs", "\"ps\"", 1,
-         "probe: names the program of one process id on macOS (`ps -o comm= -p <pid>`), to check it is the server before it is signalled; no input but the id, no environment passed on"),
-        ("src/server/editor_handlers/save_whole.rs", "\"setfacl\"", 1,
-         "test: Linux only; gives a scratch folder a default access list, to prove a save writes the file in place; fixed arguments, no agent code"),
-        ("src/server/editor_handlers/save_whole.rs", "tool", 1,
-         "test: Linux and macOS only; gives a scratch file an access list (setfacl or chmod), to prove a save keeps the same file; fixed arguments, no agent code"),
-        ("src/server/files_root.rs", "\"cmd\"", 1,
-         "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a pane opened is refused"),
-        ("src/server/agent_folder_open.rs", "\"cmd\"", 1,
-         "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link opened from a pane is followed to where it leads before it is placed"),
-        ("src/server/agent_media_files.rs", "\"cmd\"", 1,
-         "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a message's file was found is not followed"),
-        ("src/backend/blockcontroller/subprocess/container_spawn.rs", "&argv[0]", 1,
-         "test: Unix only; runs the container turn launcher on the host to prove an exported function reaches the provider"),
-        ("src/backend/skill_import.rs", "\"git\"", 1,
-         "sanitized: a shallow clone of a skill repository to import, sanitize_external_command (third-party network program, needs no instance identity)"),
-        ("src/backend/attachments/extract.rs", "exe", 1,
-         "sanitized: our own binary re-run as `__extract` to parse one attachment in isolation; it needs no instance identity, so sanitize_external_std_command"),
-        ("src/backend/file_icons/pool.rs", "exe", 1,
-         "sanitized: our own binary re-run as `__file_icons` to ask the system for a file type's icon in isolation; it needs no instance identity, so sanitize_external_std_command"),
-        ("src/backend/attachments/extract.rs", "harness", 1,
-         "test: re-runs the test harness as a child that sleeps, to prove the extraction deadline kills it"),
-        ("src/backend/spawn_env/endpoint.rs", "\"claude\"", 1,
-         "test: builds a command only to read the environment it would get, to prove an emptied login variable is removed from it; never spawned"),
-        ("src/backend/storage/private_meta_trial_tests.rs", "std::env::current_exe(", 1,
-         "test: re-runs the test harness as a child that the test ends halfway through the Incognito scrub (ignored; run by hand)"),
-        ("src/http_client_tests.rs", "std::env::current_exe(", 2,
-         "test: re-runs the test harness as a child whose SSL_CERT_FILE names an empty, a valid or a replaced certificate bundle, or whose proxy variables name a loopback stand-in, because both are read from the environment when a client is built; the child makes requests to loopback servers only"),
-        ("src/backend/storage/muxbus.rs", "std::env::current_exe(", 1,
-         "test: re-runs the test harness as children that save and read one keychain sign-in at once (ignored; real keychain)"),
-        ("src/backend/storage/filestore/tests_checkpoint.rs", "std::env::current_exe(", 1,
-         "test: Unix only; re-runs the test harness as a child that tries the database's write lock, to prove reading the WAL index leaves a transaction's lock in place"),
-        ("src/registry/shared_guard_follow.rs", "&target.srv", 1,
-         "sanitized: a srv that has to give the shared folder up to an older Headless runs that install's own `agentmux-srv update --yes` (the program its own `server.json` names, with the port and key file as arguments), detached, sanitize_external_std_command, no input, output discarded"),
-        ("src/backend/storage/filestore/tests_tail_slack.rs", "std::env::current_exe(", 1,
-         "test: re-runs the test harness as a child that appends lines in a loop until the test kills it, to prove a transcript reads back whole after a kill mid-append"),
-        ("src/backend/gpu/nvml.rs", "\"cc\"", 1,
-         "test: Linux only; compiles a tiny fake NVIDIA library (a C file written to a temp folder, fixed arguments) so the NVML calls can be exercised without a GPU; skipped where there is no C compiler"),
-        ("src/backend/tmux/login_shell_tests.rs", "&launch.program", 1,
-         "test: Unix only (the tmux module is cfg(all(test, unix))); runs the probe's search with a stand-in login shell, to prove a login profile's directory is searched"),
-        ("src/backend/tmux/login_shell_tests.rs", "\"bash\"", 1,
-         "test: Unix only; asks bash, with a tmux alias defined, to search PATH for the executable rather than answer with the alias"),
-        ("src/backend/git_program_settings.rs", "\"git\"", 2,
-         "sanitized: reads the person's own system and global git configuration for their ssh command, signing programs and editors (`git config --show-scope --get-regexp`, outside any repository), and the version of git (`git --version`, once), sanitize_external_std_command; no input, output parsed then discarded"),
-        ("src/backend/git_program_settings.rs", "\"wsl.exe\"", 1,
-         "sanitized: reads a WSL distro's own system and global git configuration (`git config --show-scope --get-regexp`, run in the distro's /tmp, outside any repository), sanitize_external_std_command; no input, output parsed then discarded"),
-        ("src/backend/git_program_settings_tests.rs", "tool", 1,
-         "test: runs git on a pseudoterminal in a scratch repository whose own configuration names marker programs, to prove no pager it names runs; no agent code"),
-        ("src/backend/git_program_settings_tests.rs", "program", 1,
-         "test: runs git in a scratch repository whose own configuration names marker programs, with none of the person's configuration, to prove they do not run; loopback addresses only, no agent code"),
-        ("src/backend/memory/dream_model_tests.rs", "program", 1,
-         "test: runs stock programs (`cat` or `findstr` to echo its input; `sleep` or `ping` as a child that never reads it or never ends) to prove the model call gives its prompt and reads its output, and that its one deadline stops a stalled child and its process group; fixed arguments, no agent code"),
-        ("src/backend/transcript/framer_tests.rs", "&exe", 1,
-         "test: re-runs the test harness as writer, framer and reader children on one scratch store (ignored; the multi-process stress)"),
-        ("src/backend/transcript/framer_tests.rs", "\"ping\"", 1,
-         "test: a short-lived process whose environment the framer reads, to prove a srv on another home does not block; no agent code"),
-        ("src/backend/transcript/framer_tests.rs", "\"sleep\"", 1,
-         "test: a short-lived process whose environment the framer reads, to prove a srv on another home does not block; no agent code"),
-        ("src/backend/blockcontroller/app_server.rs", "fake_server_binary(", 1,
-         "test: runs the fixture server built above; lives and dies with the test"),
-        ("src/backend/remote/ssh.rs", "ssh", 1,
-         "probe: `ssh -V` for the client's version (forced askpass), output parsed then discarded"),
-        ("src/backend/remote/host.rs", "&self.ssh_path", 1,
-         "sanitized: a durable SSH pane's ssh (attach, end, helper install: one ssh_command), the same sanitize_process_command"),
-        ("src/backend/tmux/run.rs", "&launch.program", 1,
-         "sanitized: the reach layer runs one tmux command per call (tmux itself locally and in WSL, ssh for an SSH connection), sanitize_process_command, with an argument vector built from data and no shell string"),
-        ("src/backend/blockcontroller/durable_tmux.rs", "ssh", 1,
-         "sanitized: a tmux-backed pane's ssh on its own pty, sanitize_pty_command, the remote command quoted by ssh::launch"),
-        ("src/backend/blockcontroller/durable_tmux_tests.rs", "\"sh\"", 1,
-         "test: Unix only; a pty writer that fills the tmux client's channel, to prove `finish` returns while the reader is blocked in a channel send"),
-        ("src/backend/blockcontroller/durable_tmux_tests.rs", "bin", 1,
-         "test: Unix only; asks the tmux server it started about its sessions, through the real tmux binary"),
-        ("src/backend/blockcontroller/durable_ssh_tests.rs", "&program", 1,
-         "test: Unix only; starts a tmux server on AgentMux's own socket in a temp folder (through a `tmux:path` wrapper), to prove a recorded tmux session is kept while it is there"),
-        ("src/backend/tmux/real_tests.rs", "&client", 1,
-         "test: Unix only; runs the tmux client on a pty against a real tmux to prove the attach command and UTF-8"),
-        ("src/backend/tmux/real_tests.rs", "\"sh\"", 1,
-         "test: Unix only; stands in for the remote shell a real-tmux test runs its command through"),
-        ("src/backend/blockcontroller/persistent/tests/eager_resume.rs", "\"taskkill\"", 1,
-         "test: the eager-resume harness's Drop force-kills its stub CLI on Windows so a failed assertion cannot leave it running"),
-        ("src/backend/blockcontroller/persistent/tests/eager_resume.rs", "\"kill\"", 1,
-         "test: the same Drop teardown on Unix"),
-        ("src/backend/blockcontroller/persistent/tests/send_input.rs", "\"echo\"", 1,
-         "not a spawn: appears inside a comment explaining why `echo` cannot be spawned directly"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "\"/bin/sh\"", 1,
-         "sanitized: Unix fallback shell, covered by the same single sanitize_pty_command"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "\"cmd.exe\"", 1,
-         "sanitized: Windows fallback shell, covered by the same single sanitize_pty_command"),
-        ("src/backend/blockcontroller/shell/lifecycle.rs", "\"shell-under-test\"", 1,
-         "not a spawn: global_cmd_env_tests builds a CommandBuilder only to read back the cmd:env applied to it; never spawned"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "\"agentmux-test-shell\"", 1,
-         "not a spawn: the credential-prompt tests build a CommandBuilder only to read back the values applied to it; never spawned"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "\"agentmux-test-ssh\"", 1,
-         "not a spawn: the credential-prompt tests build a CommandBuilder only to read back the values applied to it; never spawned"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "&program", 1,
-         "sanitized: pane PTY, one choke-point sanitize_pty_command covers all four builders here"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "&shell_path", 1,
-         "sanitized: the configured login shell, covered by the same sanitize_pty_command"),
-        ("src/backend/blockcontroller/shell/spawn_command.rs", "\"wsl.exe\"", 1,
-         "sanitized: a WSL pane's wsl.exe, covered by the same sanitize_pty_command"),
-        ("src/backend/shells.rs", "&c.path", 1,
-         "probe: each installed shell's `--version` for Settings' default-shell list, output parsed then discarded"),
-        ("src/backend/blockcontroller/shell/ssh_pane.rs", "ssh_path", 1,
-         "sanitized: an SSH pane's system ssh, built here and sanitized by lifecycle.rs's sanitize_pty_command"),
-        ("src/backend/blockcontroller/shell/container_pane.rs", "\"docker\"", 1,
-         "sanitized: a container agent's drawer shell, `docker exec` on a PTY, sanitize_pty_command here, then only the shell's own identity env and DOCKER_HOST added"),
-        ("src/backend/blockcontroller/shell/tests.rs", "\"sleep\"", 1,
-         "test: disposable `sleep 30` made its own process-group leader, to prove a group-kill reaches an isolated group"),
-        ("src/backend/blockcontroller/shell/tests.rs", "\"/bin/sh\"", 3,
-         "test: Unix only; a shell or pane command in its own process group, to prove stopping the pane ends it; fixed scripts, no agent code"),
-        ("src/backend/shellintegration.rs", "\"zsh\"", 1,
-         "test: Unix only; runs the zsh integration script in a scratch home to prove the history file it leaves; no agent code"),
-        ("src/backend/shellintegration.rs", "zsh", 1,
-         "test: Unix only; starts an interactive zsh as a pane does, in a scratch home with a cleared environment; no agent code"),
-        ("src/bootstrap/watchers.rs", "\"sleep\"", 2,
-         "test: disposable `sleep 60` the launcher-watcher tests wait on (a pidfd on Linux, a kqueue on macOS), to prove a signal doesn't end the wait"),
-        ("src/backend/claude_layout.rs", "\"git\"", 1,
-         "test: builds a throwaway repository with a linked worktree in a temp dir, to check the CLI's memory-folder rule"),
-        ("src/backend/gh_guard.rs", "\"git\"", 1,
-         "test: runs `git credential fill` in a temp folder with no helper, to prove an agent's environment ends at once and never runs the askpass it carried"),
-        ("src/backend/container/mounts/credential_mode.rs", "\"sh\"", 1,
-         "test: Unix only; runs the container's credential-tightening script against a temp dir, to prove what it changes and what it leaves"),
-        ("src/backend/container/cli.rs", "\"sh\"", 2,
-         "test: Unix only; runs the container CLI install and check scripts against a stub npm in a temp dir, to prove they are idempotent and write no marker on failure"),
-        ("src/backend/container/cli_release_tests.rs", "\"sh\"", 3,
-         "test: Unix only; runs the container download and uv install scripts against a fake curl in a temp dir, to prove the hash check, the size cap and the marker-last order"),
-        ("src/backend/container/cli_release_tests.rs", "\"tar\"", 2,
-         "test: Unix only; builds throwaway tarballs in a temp dir (one with a `..` member) as the download script tests' fixtures"),
-        ("src/backend/container/acp_channel_tests.rs", "\"sh\"", 1,
-         "test: Linux only; runs the ACP stop script against real processes, to prove it signals only the session it was started for"),
-        ("src/backend/container/acp_channel_tests.rs", "\"setsid\"", 1,
-         "test: Linux only; starts a throwaway session the way the container channel does, as the stop script test's fixture"),
-        ("src/backend/container/shared_cli_tests.rs", "\"sh\"", 1,
-         "test: Linux only; runs the shared-CLI install script against a stand-in uv in a temp dir, to prove what a complete and a failed install leave"),
-        ("src/backend/container_task_probe.rs", "\"sh\"", 1,
-         "test: Linux only; runs the probe's script against this test's own pid and a pid no process has, to prove what it prints"),
-        ("src/backend/lsp/supervisor.rs", "&resolved", 1,
-         "sanitized: language server, sanitize_process_command"),
-        ("src/backend/lsp/supervisor.rs", "\"ping\"", 1,
-         "test: Windows only; a disposable `ping -n 120 127.0.0.1` stands for a running language server, to prove the last client to stop ends the process"),
-        ("src/backend/lsp/supervisor.rs", "\"sleep\"", 1,
-         "test: Unix only; a disposable `sleep 120` stands for a running language server, to prove the last client to stop ends the process"),
-        ("src/backend/process_tracker/windows.rs", "\"cmd\"", 3,
-         "test: a short-lived child placed in a Job Object, to check the below-normal priority limit applies to it, that the memory limit is reported once a process has used it, and that listing the job reads its parent, path and memory"),
-        ("src/backend/container/keychain_credentials.rs", "\"/usr/bin/security\"", 1,
-         "sanitized: macOS only; the Keychain read and write of a container agent's login, sanitize_external_std_command (the tool needs no instance identity)"),
-        ("src/backend/container/keychain_credentials/tests.rs", "\"/usr/bin/security\"", 5,
-         "test: macOS only; the ignored live tests add and delete their own throwaway entries in the real login keychain"),
-        ("src/identity/secret_store.rs", "\"/usr/bin/security\"", 1,
-         "test: adds a keychain entry that trusts no app, for the macOS needs-consent test (ignored; real keychain)"),
-        ("src/server/keychain_probe.rs", "\"/usr/bin/security\"", 1,
-         "sanitized: macOS only; asks which keychain is the user's default before a Claude sign-in (`security default-keychain -d user`), sanitize_external_command (it keeps HOME, which is what it checks), output parsed then discarded"),
-        ("src/server/app_api/blockstats.rs", "\"ping\"", 1,
-         "test: a disposable child (Windows) registered as a pane's shell, so the stats tooltip test has a Tower task to read"),
-        ("src/server/app_api/blockstats.rs", "\"sleep\"", 1,
-         "test: the same disposable child on Unix"),
-        ("src/backend/process_tracker/registry.rs", "\"cmd\"", 5,
-         "test: disposable children for the job-object tracker (assign, adopt, CPU accounting)"),
-        ("src/backend/process_tracker/registry.rs", "\"sh\"", 3,
-         "test: disposable child for the job-object tracker; two more read their own nice level (the agent-priority tests)"),
-        ("src/backend/process_tracker/registry.rs", "&argv[0]", 1,
-         "test: runs the nice-wrapped PTY argv and reads its nice level"),
-        ("src/backend/process_tracker/registry.rs", "\"ping\"", 1,
-         "test: a disposable child (Windows) put in an agent's or a terminal's tree, for the which-agent's-tree test"),
-        ("src/backend/process_tracker/registry.rs", "\"sleep\"", 1,
-         "test: the same disposable child on Unix"),
-        ("src/server/peer_process.rs", "\"lsof\"", 1,
-         "sanitized: macOS only; asks which process holds the other end of a loopback connection (`lsof -i`), sanitize_external_std_command, no input, output parsed then discarded"),
-        ("src/backend/process_tracker/scan.rs", "\"sh\"", 1,
-         "test: disposable children the scan tracker tests find and kill"),
-        ("src/backend/process_tracker/cgroup_linux.rs", "\"sleep\"", 2,
-         "test: the argv the PTY-wrap test wraps, and a child the listing test describes; never spawned as built"),
-        ("src/backend/process_tracker/roots_file.rs", "\"sleep\"", 1,
-         "test: a stand-in agent CLI the roots-file prune test records and kills"),
-        ("src/backend/process_tracker/cgroup_linux.rs", "&argv[0]", 1,
-         "test: runs the wrapped argv the cgroup tests track and kill"),
-        ("src/backend/process_tracker/cgroup_linux.rs", "\"sh\"", 2,
-         "test: disposable children the cgroup tests track and kill"),
-        ("src/sagas/close_pane.rs", "\"cmd\"", 2,
-         "test: stand-in background dev servers (Stop ends one; a failed Stop keeps one)"),
-        ("src/sagas/close_pane.rs", "\"sh\"", 2,
-         "test: stand-in background dev servers (Stop ends one; a failed Stop keeps one)"),
-        ("src/server/agent_resources.rs", "\"cmd\"", 2,
-         "test: children for the survivor check and the forced tree kill"),
-        ("src/server/agent_resources.rs", "\"sh\"", 2,
-         "test: children for the survivor check and the forced tree kill"),
-        ("src/backend/remote/helper_install.rs", "\"sh\"", 2,
-         "test: runs the install scripts in a real sh against a temp home"),
-        ("src/backend/fs_ops/host_jobs.rs", "\"mkfifo\"", 1,
-         "test: makes a FIFO for the host transfer tests (Linux only)"),
-        ("src/backend/tower/remote.rs", "\"wsl.exe\"", 1,
-         "sanitized: Tower's helper inside a WSL distribution, sanitize_external_command"),
-        ("src/backend/remote/wsl.rs", "\"wsl.exe\"", 1,
-         "probe: `wsl.exe --list --quiet`, output parsed then discarded"),
-        ("src/backend/remote/address.rs", "\"wsl.exe\"", 1,
-         "sanitized: a WSL pane's address (`cat /proc/net/...`), sanitize_external_command"),
-        ("src/backend/remote/address.rs", "binary", 1,
-         "sanitized: an SSH pane's host (`ssh -G`), sanitize_external_command"),
-        ("src/backend/shell_node.rs", "\"cmd\"", 1,
-         "sanitized: persistent shell node, choke-point sanitize_process_command"),
-        ("src/backend/shell_node.rs", "\"sh\"", 1,
-         "sanitized: Unix branch of the same node, one sanitize_process_command covers both"),
-        ("src/backend/shell_node.rs", "program", 1,
-         "sanitized: an agent Shell run elsewhere (wsl.exe for WSL, ssh for SSH), the same sanitize_process_command"),
-        ("src/backend/update/download.rs", "dir.join(\"bin\"", 1,
-         "sanitized: a downloaded Headless package's own `agentmux version --json`, run once in its staging folder to check it starts and names the version it should, sanitize_external_command, no input, output parsed then discarded"),
-        ("src/backend/update/download.rs", "tar_exe(", 2,
-         "sanitized: the system tar unpacks a downloaded Linux release, sanitize_external_command (a Windows release is decoded in srv, update::unpack); the other is the Linux test that builds its tarball"),
-        ("src/crash_monitor.rs", "&exe", 1,
-         "own-exe: re-spawns OUR OWN binary as the crash monitor; it must stay this instance, so inheritance is the requirement here, not the defect"),
-        ("src/crash_monitor.rs", "std::env::current_exe(", 1,
-         "test: re-runs the test harness as a child that hardens itself, to prove its crash dump is still written"),
-        ("src/backend/cli_install.rs", "\"cmd\"", 1,
-         "sanitized: shell wrapper for npm install, sanitize_external_std_command"),
-        ("src/backend/cli_install.rs", "\"npm\"", 1,
-         "sanitized: npm runs arbitrary postinstall scripts, sanitize_external_std_command"),
-        ("src/backend/cli_uv.rs", "self.uv", 1,
-         "sanitized: the pinned uv downloads and installs Python and wheels, sanitize_external_command"),
-        ("src/backend/cli_prune.rs", "\"ps\"", 1,
-         "sanitized: lists running command lines to see which installed CLI is in use, sanitize_external_std_command"),
-        ("src/backend/fs_ops/git.rs", "\"git\"", 6,
-         "mixed: git_command (Files pane git markers, agents' work facts) is sanitize_external_command'd, and set to fetch nothing and allow no transport; five are this file's own #[cfg(test)] module"),
-        ("src/backend/work_facts/git.rs", "\"git\"", 1,
-         "test: builds a throwaway repository in a temp dir to check the work-facts probe; production git goes through fs_ops::git's run_git"),
-        ("src/backend/fs_ops/platform.rs", "\"explorer.exe\"", 2,
-         "sanitized: Files pane open/reveal (file manager, default app), sanitize_external_std_command in platform::spawn_detached"),
-        ("src/backend/fs_ops/platform.rs", "\"open\"", 2,
-         "sanitized: Files pane open/reveal (file manager, default app), sanitize_external_std_command in platform::spawn_detached"),
-        ("src/backend/fs_ops/platform.rs", "\"xdg-open\"", 3,
-         "sanitized: Files pane open/reveal (file manager, default app), sanitize_external_std_command in platform::spawn_detached"),
-        ("src/backend/fs_ops/platform.rs", "\"dbus-send\"", 1,
-         "sanitized: Linux reveal asks the file manager over D-Bus to select the file, sanitize_external_std_command in platform::succeeds_within"),
-        ("src/backend/fs_ops/platform.rs", "\"agentmux-no-such-program-for-this-test\"", 1,
-         "test: a program that does not exist, to prove a missing program is not a success"),
-        ("src/backend/fs_ops/platform.rs", "\"false\"", 1,
-         "test: exits non-zero, to prove a failing program is not a success"),
-        ("src/backend/fs_ops/platform.rs", "\"sleep\"", 1,
-         "test: runs past the limit, to prove it is stopped and is not a success"),
-        ("src/backend/fs_ops/platform.rs", "\"true\"", 1,
-         "test: exits zero, to prove a succeeding program is a success"),
-        ("src/backend/fs_watch/pool.rs", "\"wsl.exe\"", 2,
-         "test: an ignored test writes and removes a file inside a WSL distro"),
-        ("src/server/streamed_browser/chromium.rs", "&binary", 1,
-         "allowlisted: the streamed Browser pane's Chromium (unix only): it opens pages from the web, so its environment is cleared and only a short named list (chromium.rs ENV_KEEP) is passed, never srv's own"),
-        ("src/server/streamed_browser/screen/session.rs", "program", 1,
-         "allowlisted: the screen-mode Browser pane's Xvfb, window manager and Chrome (unix only): the environment is cleared and only the same short named list as the streamed pane (chromium.rs ENV_KEEP) plus DISPLAY is passed, never srv's own"),
-        ("src/server/editor_handlers/file_io.rs", "\"explorer.exe\"", 1,
-         "sanitized: file manager, strict policy (I7 fix, this PR)"),
-        ("src/server/editor_handlers/file_io.rs", "\"open\"", 1,
-         "sanitized: file manager, strict policy (I7 fix, this PR)"),
-        ("src/server/identity_auth_spawn_steps.rs", "&spawn_program", 1,
-         "sanitized: provider OAuth CLI under a PTY (the resolved npm shim), strict policy"),
-        ("src/server/identity_auth_container_tests.rs", "\"sh\"", 2,
-         "test: unix only; runs the container sign-in's input wrapper and its seed script against stand-ins in a temp dir, to prove what each leaves"),
-        ("src/server/tests/tmux_stand.rs", "\"tmux\"", 1,
-         "test: tmux servers of the tests' own on sockets in a temp dir, ended with the test"),
-        ("src/server/tests/tmux_stand.rs", "\"script\"", 1,
-         "test: attaches to one of them on a terminal, killed at the end"),
-        ("src/server/tests/confirm_peer_tests.rs", "\"sleep\"", 1,
-         "test: a stand-in for a person's or an agent's process, killed at the end"),
-        ("src/server/tests/confirm_peer_tests.rs", "\"sh\"", 1,
-         "test: a stand-in whose parent has exited, killed at the end"),
-        ("src/server/tests/confirm_peer_tests.rs", "\"setsid\"", 1,
-         "test: runs a command on a terminal in its own session"),
-        ("src/server/install_task.rs", "if cfg!(windows", 1,
-         "sanitized: installer shell, sanitize_external_command"),
-        ("src/server/shell_handlers.rs", "&shell", 1,
-         "sanitized: /api/v1/shell/create runner (resolved POSIX shell), sanitize_process_command"),
-        ("src/server/system_install_handlers.rs", "\"apt-cache\"", 1,
-         "probe: package-manager availability query, no install"),
-        ("src/server/system_install_handlers.rs", "\"brew\"", 1,
-         "probe: package-manager availability query, no install"),
-        ("src/server/system_install_handlers.rs", "\"winget\"", 1,
-         "probe: package-manager availability query, no install"),
-        ("src/server/system_install_handlers.rs", "&step.program", 1,
-         "sanitized: package-manager install step, sanitize_external_command"),
-        ("src/server/system_install_handlers.rs", "program", 1,
-         "not a spawn: appears inside this module's header comment describing the argv rule"),
-        ("src/server/voice.rs", "&cli", 1,
-         "sanitized: voice CLI, sanitize_process_command"),
-        ("src/test_support.rs", "\"rustc\"", 1,
-         "test: builds the fixture App Server binary once per source hash, shared by the app_server tests"),
-        ("src/util.rs", "\"cmd\"", 3,
-         "mixed: one is open_browser's sanitized Windows branch; two are in this file's own #[cfg(test)] module"),
-        ("src/util.rs", "\"open\"", 1,
-         "sanitized: browser launch, strict policy (I7 fix, this PR)"),
-    ];
+    fn inventory() -> Vec<(String, String, usize, String)> {
+        type Row = (String, String, usize, String, Option<String>);
+        let rows: Vec<Row> = serde_json::from_str(include_str!("../../../common/tests/spawn_sites.json"))
+            .expect("crates/common/tests/spawn_sites.json is a list of rows");
+        rows.into_iter().filter_map(|(f, p, c, _, env)| env.map(|why| (f, p, c, why))).collect()
+    }
 
     fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -890,6 +546,9 @@ mod spawn_site_coverage {
     /// `Command::new(` must not match `AgentCommand::new(` — a substring hit
     /// preceded by an identifier character is a different type.
     fn line_spawns(line: &str) -> bool {
+        if line.trim_start().starts_with("//") {
+            return false;
+        }
         for marker in SPAWN_MARKERS {
             let mut from = 0;
             while let Some(idx) = line[from..].find(marker) {
@@ -927,7 +586,9 @@ mod spawn_site_coverage {
 
         let mut map: BTreeMap<(String, String), usize> = BTreeMap::new();
         for (root, file) in &files {
+            let package = root.file_name().expect("a package folder").to_string_lossy();
             let rel = file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+            let rel = format!("crates/{package}/{rel}");
             // This file defines the sanitizers and names the markers; it does
             // not spawn.
             if rel.ends_with("backend/pane_env.rs") {
@@ -946,10 +607,8 @@ mod spawn_site_coverage {
     #[test]
     fn the_spawn_surface_matches_the_inventory_exactly() {
         let actual = actual_inventory();
-        let expected: BTreeMap<(String, String), usize> = SPAWN_INVENTORY
-            .iter()
-            .map(|(f, p, c, _)| ((f.to_string(), p.to_string()), *c))
-            .collect();
+        let expected: BTreeMap<(String, String), usize> =
+            inventory().into_iter().map(|(f, p, c, _)| ((f, p), c)).collect();
 
         let mut problems = Vec::new();
         for (key, count) in &actual {
@@ -975,7 +634,7 @@ mod spawn_site_coverage {
             problems.is_empty(),
             "I7: srv's process-spawn surface changed.\n  {}\n\n\
              If you added a spawn: apply the right `pane_env::sanitize_*` to it, then add \n\
-             it to SPAWN_INVENTORY with a classification. If you removed one, drop its row. \n\
+             it to crates/common/tests/spawn_sites.json with a classification. If you removed one, drop its row. \n\
              The inventory is pinned deliberately — a new spawn must not be able to hide \n\
              beside an already-sanitized one (#3365 P1). Background: \n\
              docs/retro/retro-env-inheritance-instance-isolation-breach-2026-09-17.md",
@@ -985,8 +644,8 @@ mod spawn_site_coverage {
 
     #[test]
     fn every_inventory_row_is_classified_and_justified() {
-        let packages = crate::test_support::server_package_dirs();
-        for (file, program, _, reason) in SPAWN_INVENTORY {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        for (file, program, _, reason) in &inventory() {
             assert!(
                 CLASSES.iter().any(|c| reason.starts_with(c)),
                 "{file} -> {program}: reason must start with one of {CLASSES:?}, got {reason:?}"
@@ -999,10 +658,7 @@ mod spawn_site_coverage {
             // Cheap, and it catches a table that says one thing while the code
             // does another.
             if reason.starts_with("sanitized:") {
-                let src = packages
-                    .iter()
-                    .find_map(|root| std::fs::read_to_string(root.join(file)).ok())
-                    .expect("read inventory file");
+                let src = std::fs::read_to_string(repository.join(file)).expect("read inventory file");
                 assert!(
                     SANITIZERS_FOR_AUDIT.iter().any(|s| src.contains(s)),
                     "{file} -> {program} is classified `sanitized:` but the file calls no sanitizer"
@@ -1010,10 +666,7 @@ mod spawn_site_coverage {
             }
             // A row claiming an allow-list must be in a file that clears the environment first.
             if reason.starts_with("allowlisted:") {
-                let src = packages
-                    .iter()
-                    .find_map(|root| std::fs::read_to_string(root.join(file)).ok())
-                    .expect("read inventory file");
+                let src = std::fs::read_to_string(repository.join(file)).expect("read inventory file");
                 assert!(
                     src.contains(".env_clear()"),
                     "{file} -> {program} is classified `allowlisted:` but the file does not clear the environment"

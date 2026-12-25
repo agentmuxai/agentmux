@@ -112,7 +112,7 @@ fn making_another_board_the_default_puts_both_boards_tasks_in_the_incremental_li
         conn.execute("UPDATE db_work_cards SET updated_at = 1000", []).unwrap();
     }
     s.work_board_set_default("work", 2000).unwrap();
-    let (after, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
     let mut refs: Vec<(&str, &str)> = after.iter().map(|t| (t.item.id.as_str(), t.card.task_ref.as_str())).collect();
     refs.sort_unstable();
     assert_eq!(refs, [("m1", "main#1"), ("w1", "#1")], "both boards' numbers are written differently now; no other card changed");

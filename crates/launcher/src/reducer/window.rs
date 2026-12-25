@@ -184,10 +184,17 @@ pub(super) fn handle_report_window_opened(
         version: v,
     });
 
-    // Assign instance number if this label isn't already in the
-    // registry. Re-opens of an existing label keep the original
-    // number — matches host's `WindowInstanceRegistry` semantics
-    // where a label is only registered once per session.
+    // A floating pane is not a numbered window.
+    if kind != WindowKind::FloatingPane {
+        out.push(number_window(state, label));
+    }
+    out
+}
+
+/// Assigns the label's instance number if it isn't already in the registry. Re-opens of an existing label keep the
+/// original number — matches host's `WindowInstanceRegistry` semantics where a label is only registered once per
+/// session.
+fn number_window(state: &mut State, label: String) -> Event {
     let num = if let Some(existing) = state.instance_registry.get(&label).copied() {
         existing
     } else {
@@ -196,8 +203,7 @@ pub(super) fn handle_report_window_opened(
         state.next_instance_num += 1;
         n
     };
-    out.push(Event::WindowInstanceAssigned { label, num, version: state.bump_version() });
-    out
+    Event::WindowInstanceAssigned { label, num, version: state.bump_version() }
 }
 
 /// A host has registered: whatever is listed is what a host before it had open.
@@ -274,7 +280,7 @@ pub(super) fn handle_report_window_closed(state: &mut State, label: String) -> V
     // period instead of the few seconds it's designed for, turning any
     // later transient UI-thread probe miss into a fatal process-tree kill
     // (PR #2983 review, Codex P2).
-    if state.windows.is_empty()
+    if state.app_windows().next().is_none()
         && !state.background_service_enabled
         && super::connection::host_is_running(state)
     {
