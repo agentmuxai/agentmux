@@ -60,7 +60,7 @@
 134 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
-142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
+121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
 893 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
@@ -151,7 +151,7 @@
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
-115 crates/srv-core/src/backend/history/index.rs::search_candidates
+113 crates/srv-core/src/backend/history/index.rs::search_candidates
 201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
@@ -207,7 +207,7 @@
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-196 frontend/app-init.ts::initAppInner
+195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
