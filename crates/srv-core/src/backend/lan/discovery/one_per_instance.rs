@@ -143,13 +143,15 @@ fn version_numbers(version: &str) -> Vec<u64> {
 }
 
 /// Which of two entries of one install is the newer release: the later version, then, for two ports of one version,
-/// the one first heard from later. `Equal` when neither is, or when both are one release at two addresses.
+/// the one heard from later, and of two heard from as late, the one first heard from later. (Not the first of these
+/// alone: a peer can go back to a port it used before, whose entry is still here with its old first hearing.)
+/// `Equal` when neither is, or when both are one release at two addresses.
 fn newer_release(a: &LanInstance, b: &LanInstance) -> std::cmp::Ordering {
     let by_version = version_numbers(&a.version).cmp(&version_numbers(&b.version));
     if by_version.is_ne() || a.port == b.port {
         return by_version;
     }
-    a.first_seen.cmp(&b.first_seen)
+    (a.last_seen, a.first_seen).cmp(&(b.last_seen, b.first_seen))
 }
 
 fn same_endpoint(a: &LanInstance, b: &LanInstance) -> bool {
@@ -435,6 +437,24 @@ mod tests {
         a.install_id.clear();
         b.install_id.clear();
         assert_eq!(one_per_instance(vec![a, b]).len(), 2, "no install id says nothing about who it is");
+    }
+
+    #[test]
+    fn a_peer_back_on_a_port_it_used_before_is_listed_there() {
+        let entry = |port, first_seen, last_seen| {
+            let mut p = peer(V4, last_seen, last_seen);
+            p.install_id = "inst-1".into();
+            p.port = port;
+            p.first_seen = first_seen;
+            p
+        };
+        // It was on 29700, then on 29701 for a while, and is on 29700 again: that entry was heard from last.
+        let (back, between) = (entry(29700, 100, 1_000), entry(29701, 500, 900));
+        for order in [vec![back.clone(), between.clone()], vec![between, back]] {
+            let listed = one_per_instance(order);
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!(listed[0].port, 29700);
+        }
     }
 
     #[test]
