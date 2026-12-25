@@ -70,6 +70,7 @@ async fn a_connect_that_waits_blocks_a_second_one_from_the_same_agent() {
         replace_user: false,
         open_system_browser: false,
         login_hint: None,
+        session_id: None,
     };
     let (session, _) = oauth_client::start("google", opts, store.clone(), store).unwrap();
     owners().insert(session.clone(), "agent-wait".to_string());

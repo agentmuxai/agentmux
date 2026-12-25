@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
-import type { ChatPrincipal } from "./chat-model";
+import type { ChatMessage, ChatPrincipal } from "./chat-model";
 import {
     CHAT_PAGE,
     chatConversations,
@@ -87,6 +87,98 @@ describe("the chat store", () => {
         expect(messagesOf("gen").map((m) => m.body)).toEqual(["before"]);
         await loadMessages("gen");
         expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
+    });
+
+    it("keeps an edit, deletion or reaction pushed while a cached conversation is read again", async () => {
+        const edited = fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        const removed = fake.arrive({ conversation: "gen", author: ann, body: "gone" });
+        const reacted = fake.arrive({ conversation: "gen", author: ann, body: "react" });
+        await loadMessages("gen");
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(edited.id, "after");
+        await fake.remove(removed.id);
+        await fake.react(reacted.id, "👍", true);
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => [m.id, m.body, m.deleted, m.reactions])).toEqual([
+            [edited.id, "after", false, []],
+            [removed.id, "", true, []],
+            [reacted.id, "react", false, [{ emoji: "👍", by: [ME] }]],
+        ]);
+    });
+
+    it("keeps a message pushed just as the read resolves", async () => {
+        let resolveRead!: (page: ChatMessage[]) => void;
+        const real = fake.read;
+        fake.read = () => new Promise<ChatMessage[]>((resolve) => (resolveRead = resolve));
+        const loading = loadMessages("gen");
+        await settle();
+        resolveRead([]);
+        queueMicrotask(() => {
+            fake.arrive({ conversation: "gen", author: ann, body: "just in time" });
+        });
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["just in time"]);
+    });
+
+    it("does not insert an older edited message while a full cached page is read again", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(old!.id, "m0 edited");
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
+    });
+
+    it("does not insert an older pushed change while a full page is shown", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        await fake.edit(old!.id, "m0 edited");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
     });
 
     it("keeps a message that failed to send when it reads the conversation again", async () => {

@@ -459,6 +459,12 @@ pub fn sync_all(data_dir: &Path) {
     }
 }
 
+/// At start: settles here the requests another version of this install has settled for the same plan since.
+pub fn take_settled_elsewhere(data_dir: &Path) {
+    let _req = lock_requests();
+    older_copies::take_settled(data_dir);
+}
+
 /// The request records that can still be acted on, for the panel and the MCP status.
 pub fn visible(records: &[VaultRequestRecord]) -> Vec<&VaultRequestRecord> {
     records.iter().filter(|r| r.status != UNDONE).collect()

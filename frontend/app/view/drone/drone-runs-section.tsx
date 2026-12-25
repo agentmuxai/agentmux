@@ -13,10 +13,12 @@ import { tip } from "@/app/element/tip";
 import { makeIconClass } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
 import { DroneRunsModel } from "./drone-runs-model";
+import { DroneRunAnswer } from "./drone-run-answer";
 import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDestination } from "@/app/deeplinks/open";
@@ -191,6 +193,11 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
+/** The drone run the person can answer: one that stopped mid-step and has not ended; else null. */
+function answerable(row: RunRow): string | null {
+    return row.result === "needs_attention" && row.ended_at_ms == null ? row.drone_run_id : null;
+}
+
 /** What is known about the run, and what to do when it waits for an answer. */
 function RunFields(props: { row: RunRow }): JSX.Element {
     const row = () => props.row;
@@ -242,6 +249,9 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                 </Button>
             </div>
             <RunFields row={row()} />
+            <Show keyed when={answerable(row())}>
+                {(runId) => <DroneRunAnswer runId={runId} reason={props.runs.steps()?.error} onAnswered={() => void props.runs.refresh()} />}
+            </Show>
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
                     <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>
@@ -311,6 +321,10 @@ function NextStrip(props: { runs: DroneRunsModel; openDrone: (droneId: string) =
         <Show when={runs.nextRuns().length > 0}>
             <section class="drone-runs-next" aria-label={t("drone.runs.nextRuns")}>
                 <h3 class="drone-runs-next-title">{t("drone.runs.nextRuns")}</h3>
+                {/* A cloud workspace that is stopped runs nothing, whatever a countdown says. */}
+                <Show when={serverCapIs("update.who", "cloud")}>
+                    <p class="drone-runs-note">{t("drone.runs.onlyWhileWorkspaceOn")}</p>
+                </Show>
                 <For each={runs.nextRuns()}>
                     {(entry) => (
                         <NextStripRow

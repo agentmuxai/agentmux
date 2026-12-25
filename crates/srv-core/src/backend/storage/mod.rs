@@ -6,6 +6,7 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+pub mod agent_conversations;
 mod agent_copy_links;
 pub mod agent_credentials;
 pub mod agent_groups;
@@ -24,6 +25,9 @@ pub mod stored_keys_withheld;
 pub mod signing_key_seal;
 pub mod sealed_signins;
 pub mod db_copy;
+pub mod drone_retention;
+#[cfg(test)]
+mod drone_retention_tests;
 pub mod drone_store;
 pub mod drone_types;
 pub mod wan_identity;
@@ -66,6 +70,7 @@ mod chat_tests;
 mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
+pub mod approvals;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;
