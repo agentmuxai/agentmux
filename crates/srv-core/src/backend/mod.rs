@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod agent_folders;
 pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
@@ -23,6 +24,7 @@ pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
 pub mod agy_signin;
+pub mod gemini_signin;
 pub mod agy_vertex;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
@@ -55,6 +57,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;
@@ -289,6 +292,7 @@ pub mod wcore;
 pub mod mps;
 pub mod mem_census;
 pub mod mps_events;
+mod mps_failure;
 pub mod osc_extractor;
 pub mod tool_store;
 pub mod packaged_tools;
@@ -327,6 +331,8 @@ pub mod always_available;
 pub mod sensitive_ops;
 /// The requests for those operations and what became of them.
 pub mod sensitive_requests;
+/// What a restart does to those left open, and the note to the agents that asked.
+pub mod sensitive_restart;
 pub mod shutdown_events;
 pub mod sweep_stats;
 pub mod teardown_hooks;

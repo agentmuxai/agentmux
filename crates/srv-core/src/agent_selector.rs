@@ -16,8 +16,10 @@ use crate::privacy::Privacy;
 /// What a selector reads of one agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
-    /// The agent definition's id (what `ids` names).
+    /// The id the agent goes by (its slug, as the Agents tool shows it).
     pub id: String,
+    /// The agent definition's id. `ids` names an agent by either.
+    pub definition_id: String,
     pub provider: String,
     /// Runs in a container (`runtime: container`) rather than on the host.
     pub container: bool,
@@ -46,7 +48,7 @@ pub struct Clause {
     /// Every agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
-    /// These agents, by definition id.
+    /// These agents, by id or definition id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<String>,
     /// The harness, exactly (case-insensitive).
@@ -162,7 +164,7 @@ impl Clause {
             },
         };
         model_ok
-            && (self.ids.is_empty() || self.ids.iter().any(|id| id == &f.id))
+            && (self.ids.is_empty() || self.ids.iter().any(|id| id == &f.id || id == &f.definition_id))
             && self.provider.as_deref().is_none_or(|p| f.provider.eq_ignore_ascii_case(p.trim()))
             && self.seat.as_deref().is_none_or(|s| contains_ci(&f.seat, s))
             && self.runtime.as_deref().is_none_or(|r| runtime_is(r, f.container))

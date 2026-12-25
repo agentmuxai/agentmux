@@ -142,6 +142,19 @@ fn names_are_unique_without_case_and_checked() {
 }
 
 #[test]
+fn a_rename_with_no_agents_keeps_who_may_use_the_vault() {
+    let s = store();
+    let v = create(&s, "Side", named(&["a"])).unwrap();
+    for stored in [named(&["b"]), VaultAgents::None, VaultAgents::All] {
+        update(&s, &v.id, "Side", stored.clone()).unwrap();
+        update(&s, &v.id, "Renamed", None).unwrap();
+        let now = list(&s).unwrap().into_iter().find(|i| i.id == v.id).unwrap();
+        assert_eq!((now.name.as_str(), now.agents), ("Renamed", stored));
+    }
+    assert!(update(&s, "vault-nothing", "Other", None).is_err());
+}
+
+#[test]
 fn resolve_finds_by_name_or_id_and_hides_vaults_an_agent_may_not_use() {
     let s = store();
     let work = create(&s, "Work", named(&["builder"])).unwrap();

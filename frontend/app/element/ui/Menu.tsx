@@ -89,8 +89,8 @@ export interface MenuProps {
     /** Keep the menu inside this element (a browser pane) when it fits; with `alignToAnchorSide`, open it from the side its anchor is on. */
     containWithin?: () => HTMLElement | null | undefined;
     alignToAnchorSide?: boolean;
-    /** A pick, an outside press or Esc. The owner unmounts the menu. */
-    onClose: () => void;
+    /** A pick (`picked`), an outside press or Esc. The owner unmounts the menu. */
+    onClose: (picked?: boolean) => void;
     "aria-label"?: string;
     class?: string;
     testId?: string;
@@ -472,6 +472,7 @@ function MenuPanel(props: MenuPanelProps): JSX.Element {
                 ref={(el) => {
                     body = el;
                     el.tabIndex = -1;
+                    el.setAttribute("data-handles-escape", "");
                     if (props.operatorOnly) el.setAttribute("data-operator-only", "");
                     el.addEventListener("keydown", nav.onKeyDown);
                     if (props.testId) el.dataset.testid = props.testId;
@@ -560,7 +561,7 @@ export const Menu = (props: MenuProps): JSX.Element => (
         alignIcons={props.alignIcons}
         containWithin={props.containWithin}
         alignToAnchorSide={props.alignToAnchorSide}
-        onPick={props.onClose}
+        onPick={() => props.onClose(true)}
         onDismiss={() => props.onClose()}
         aria-label={props["aria-label"]}
         class={props.class}

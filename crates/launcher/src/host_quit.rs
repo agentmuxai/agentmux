@@ -111,7 +111,7 @@ pub async fn forced() {
 /// that is minimized listed, which made every close of the app look like a vanish and brought it back.
 pub async fn finished(state: &Mutex<State>) -> bool {
     let finished = settled(
-        || async { any_shown(state.lock().await.windows.values().map(|w| w.iconic)) },
+        || async { still_open(&*state.lock().await) },
         quit_requested,
         REPORT_POLL,
         REPORT_SETTLE,
@@ -121,6 +121,12 @@ pub async fn finished(state: &Mutex<State>) -> bool {
         crate::log("CEF host exited with code 0 though nobody asked it to quit and its windows were still open — relaunching");
     }
     finished
+}
+
+/// Whether the launcher has reason to think the app should still be running: a window the person can see that keeps it
+/// open (a floating pane does not), and the host has not said that its last window was closed.
+fn still_open(state: &State) -> bool {
+    !state.host_closed_last_window && any_shown(state.app_windows().map(|w| w.iconic))
 }
 
 /// Whether any listed window (given as its minimized flag) is one the person can see.
@@ -259,6 +265,18 @@ fn drive(
         }
         sleep(POLL);
         waited += POLL;
+    }
+}
+
+/// Tells the host a Quit was held with nobody asked, so its windows can say why. Only over this launcher's own pipe.
+/// Blocking, like [`quit_host`].
+pub fn say_quit_held() {
+    let Some(ctx) = INSTALLED.get() else { return };
+    if let Err(e) = ctx
+        .runtime
+        .block_on(ctx.pipe.try_send_command_no_buffer(&Command::QuitHeld))
+    {
+        crate::log(&format!("quit: couldn't tell the host it was held: {e:?}"));
     }
 }
 
@@ -425,6 +443,43 @@ mod tests {
         assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    fn listed(state: &mut State, label: &str, kind: agentmux_common::ipc::WindowKind) {
+        state.windows.insert(
+            label.into(),
+            crate::state::WindowMirror {
+                label: label.into(),
+                kind,
+                parent_label: None,
+                opened_at: String::new(),
+                opened_at_ms: 0,
+                hwnd: None,
+                visible: true,
+                iconic: false,
+                last_rect: None,
+                last_foreground_at_ms: None,
+                foregrounded_since_open: true,
+                hidden_since_open_emitted: false,
+                hidden_since_open_deferred: false,
+                off_monitor_drift_emitted: false,
+                corrective_window_move_emitted: false,
+            },
+        );
+    }
+
+    /// Main window closed with a pane open: a finished host, so no restart. A host that dies with both open: not
+    /// finished, so it is restarted (and the pane is still listed, to come back).
+    #[test]
+    fn only_a_window_that_keeps_the_app_open_makes_an_exit_a_vanish() {
+        use agentmux_common::ipc::WindowKind;
+        let mut state = State::default();
+        listed(&mut state, "floating-1", WindowKind::FloatingPane);
+        assert!(!still_open(&state), "a floating pane alone");
+        listed(&mut state, "main", WindowKind::FullInstance);
+        assert!(still_open(&state), "a crash with the main window and a pane open");
+        state.host_closed_last_window = true;
+        assert!(!still_open(&state), "the host said it closed its last window");
     }
 
     #[test]

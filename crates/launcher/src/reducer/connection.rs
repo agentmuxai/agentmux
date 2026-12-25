@@ -120,6 +120,15 @@ pub(super) fn handle_get_snapshot(state: &mut State, ctx: &Ctx) -> Vec<Event> {
     events
 }
 
+/// The host is quitting because its last window was closed. Only a host can say so.
+pub(super) fn handle_report_last_window_closed(state: &mut State, ctx: &Ctx) -> Vec<Event> {
+    if let Some(err) = enforce_host_only(state, ctx, "ReportLastWindowClosed") {
+        return vec![err];
+    }
+    state.host_closed_last_window = true;
+    Vec::new()
+}
+
 pub(super) fn handle_register(
     state: &mut State,
     ctx: &Ctx,
@@ -158,6 +167,7 @@ pub(super) fn handle_register(
 
     if kind == ClientKind::Host {
         super::window::mark_dead_host_windows(state);
+        state.host_closed_last_window = false;
     }
 
     let record = ProcessRecord {

@@ -165,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAttachmentsSaveAsData } from "@/types/rpc/CommandAttachmentsSaveAsData";
 import type { CommandAwayConfirmData } from "@/types/rpc/CommandAwayConfirmData";
 import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
@@ -353,6 +354,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandSensitiveSeenData } from "@/types/rpc/CommandSensitiveSeenData";
 import type { CommandSentFilesCleanUpData } from "@/types/rpc/CommandSentFilesCleanUpData";
 import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
@@ -459,6 +461,8 @@ import type { FsListResult } from "@/types/rpc/FsListResult";
 import type { FsOpCancelReq } from "@/types/rpc/FsOpCancelReq";
 import type { FsOpResolveReq } from "@/types/rpc/FsOpResolveReq";
 import type { FsOpResults } from "@/types/rpc/FsOpResults";
+import type { FsOpRunningReq } from "@/types/rpc/FsOpRunningReq";
+import type { FsOpRunningResult } from "@/types/rpc/FsOpRunningResult";
 import type { FsOpStartReq } from "@/types/rpc/FsOpStartReq";
 import type { FsOpStartResult } from "@/types/rpc/FsOpStartResult";
 import type { FsPathReq } from "@/types/rpc/FsPathReq";
@@ -498,6 +502,8 @@ import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
 import type { HistoryAgents } from "@/types/rpc/HistoryAgents";
 import type { HistoryAgentsReq } from "@/types/rpc/HistoryAgentsReq";
+import type { HistoryEntryLocation } from "@/types/rpc/HistoryEntryLocation";
+import type { HistoryEntryLocationReq } from "@/types/rpc/HistoryEntryLocationReq";
 import type { HistoryLocateReq } from "@/types/rpc/HistoryLocateReq";
 import type { HistoryLocation } from "@/types/rpc/HistoryLocation";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
@@ -637,6 +643,10 @@ import type { OpenSignInPaneReq } from "@/types/rpc/OpenSignInPaneReq";
 import type { OpenSignInPaneResp } from "@/types/rpc/OpenSignInPaneResp";
 import type { OperatorChallengeResult } from "@/types/rpc/OperatorChallengeResult";
 import type { OtherBuildLayoutsResult } from "@/types/rpc/OtherBuildLayoutsResult";
+import type { PackIdReq } from "@/types/rpc/PackIdReq";
+import type { PackListResult } from "@/types/rpc/PackListResult";
+import type { PackStageReq } from "@/types/rpc/PackStageReq";
+import type { PackStageResult } from "@/types/rpc/PackStageResult";
 import type { PaneConfirmDecideResult } from "@/types/rpc/PaneConfirmDecideResult";
 import type { PaneFloatPlacedResult } from "@/types/rpc/PaneFloatPlacedResult";
 import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
@@ -857,6 +867,7 @@ export const GeneratedApi = {
       accountId?: string;
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
+      sessionId?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
@@ -885,6 +896,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentContainerCachesResult> {
     return client.rpcCall("clearcontainercaches", data, opts);
+  },
+  // command "packs.list"
+  PacksListCommand(client: RpcClient, opts?: RpcOpts): Promise<PackListResult> {
+    return client.rpcCall("packs.list", {}, opts);
+  },
+  // command "packs.rollback"
+  PacksRollbackCommand(client: RpcClient, data: PackIdReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.rollback", data, opts);
+  },
+  // command "packs.stage"
+  PacksStageCommand(client: RpcClient, data: PackStageReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.stage", data, opts);
   },
   // command "session:activity_summary"
   AgentActivitySummaryCommand(
@@ -1093,6 +1116,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SensitiveDecideResult> {
     return client.rpcCall("sensitive.decide", data, opts);
+  },
+  // command "sensitive.seen"
+  SensitiveSeenCommand(client: RpcClient, data: CommandSensitiveSeenData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("sensitive.seen", data, opts);
   },
   // command "agent.notice.decide"
   AgentNoticeDecideCommand(
@@ -1317,6 +1344,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AttachmentsIngestResult> {
     return client.rpcCall("attachments.ingest", data, opts);
+  },
+  // command "attachments.save-as"
+  AttachmentsSaveAsCommand(client: RpcClient, data: CommandAttachmentsSaveAsData, opts?: RpcOpts): Promise<any> {
+    return client.rpcCall("attachments.save-as", data, opts);
   },
   // command "attachments.sent-files"
   AttachmentsSentFilesCommand(client: RpcClient, opts?: RpcOpts): Promise<SentFilesUsage> {
@@ -1834,6 +1865,10 @@ export const GeneratedApi = {
   // command "fs.op.resolve"
   FsOpResolveCommand(client: RpcClient, data: FsOpResolveReq, opts?: RpcOpts): Promise<FsEmptyResult> {
     return client.rpcCall("fs.op.resolve", data, opts);
+  },
+  // command "fs.op.running"
+  FsOpRunningCommand(client: RpcClient, data: FsOpRunningReq, opts?: RpcOpts): Promise<FsOpRunningResult> {
+    return client.rpcCall("fs.op.running", data, opts);
   },
   // command "fs.op.start"
   FsOpStartCommand(client: RpcClient, data: FsOpStartReq, opts?: RpcOpts): Promise<FsOpStartResult> {
@@ -3641,6 +3676,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<HistoryAgentSessions> {
     return client.rpcCall("history.agent_sessions", data, opts);
+  },
+  // command "history.entry_location"
+  HistoryEntryLocationCommand(
+    client: RpcClient,
+    data: HistoryEntryLocationReq,
+    opts?: RpcOpts
+  ): Promise<HistoryEntryLocation> {
+    return client.rpcCall("history.entry_location", data, opts);
   },
   // command "audit.query"
   AuditQueryCommand(client: RpcClient, data: AuditQueryReq, opts?: RpcOpts): Promise<AuditQueryResult> {

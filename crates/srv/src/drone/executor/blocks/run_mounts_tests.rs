@@ -117,7 +117,7 @@ fn a_folder_on_the_disk_is_given_and_one_that_is_not_there_or_not_a_folder_is_no
 fn the_home_folder_and_a_drives_root_are_never_given() {
     let root = if cfg!(windows) { "C:/" } else { "/" };
     assert!(resolve(&[MountSpec { path: root.into(), to: "/w".into(), write: false }]).is_err());
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = agentmux_common::home::dir() {
         let err = resolve(&[MountSpec { path: home.to_string_lossy().to_string(), to: "/w".into(), write: false }]).unwrap_err();
         assert!(err.contains("can't be given to a command"), "{err}");
     }

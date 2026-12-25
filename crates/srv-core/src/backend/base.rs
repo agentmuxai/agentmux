@@ -52,7 +52,7 @@ pub fn get_version() -> &'static str {
 
 /// Get the user's home directory.
 pub fn get_home_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    agentmux_common::home::dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Get the AgentMux root directory (`~/.agentmux`).

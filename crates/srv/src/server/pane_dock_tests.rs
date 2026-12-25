@@ -4,6 +4,7 @@
 // An agent's dock and float of a pane it opened (docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §2.2).
 
 use super::*;
+use crate::backend::obj::{FlexDirection, LayoutNode, LayoutNodeData};
 use crate::backend::rpc_types::Placed;
 use crate::server::pane_openers;
 use crate::server::tests::{dispatch_apply, test_state};
@@ -68,6 +69,14 @@ async fn a_tab_with_two_panes(state: &AppState, view: &str) -> (String, String, 
         blocks.push(id);
     }
     (tab_id, ws_id, blocks[0].clone(), blocks[1].clone())
+}
+
+/// Whether each layout action that put `block` into `tab` took the layout's focus.
+fn took_focus(state: &AppState, tab: &str, block: &str) -> Vec<bool> {
+    let tab = state.mstore.must_get::<crate::backend::obj::Tab>(tab).unwrap();
+    let layout = state.mstore.must_get::<crate::backend::obj::LayoutState>(&tab.layoutstate).unwrap();
+    let queued = layout.pendingbackendactions.unwrap_or_default();
+    queued.iter().filter(|a| a.blockid == block && a.actiontype != "delete").map(|a| a.focused).collect()
 }
 
 /// Every `openfloatingpane` the broker publishes; the window answers with `answer`.
@@ -201,6 +210,35 @@ async fn a_docked_pane_floats_into_a_window_of_its_own_and_docks_back_beside_the
     assert!(!pane_openers::is_floating(&pane), "docked again");
     assert!(pane_openers::opened_by(&pane, &agent), "the record keeps who opened it");
     assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "back in the caller's tab");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.is_empty() && !took.contains(&true), "an agent's dock leaves the person's focus alone: {took:?}");
+
+    // Beside the caller's pane, on a side it names.
+    let (status, body) = said(float(&state, &agent, &asked).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut beside = request("dock", &pane, Some(&own));
+    beside.split = Some("right".into());
+    let (status, body) = said(dock(&state, &agent, &beside).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.contains(&true), "nor beside a pane: {took:?}");
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
+async fn a_pane_with_no_window_to_open_it_from_stays_where_it_is() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    dispatch_apply(&state, Command::CloseWindowInternal { window_id: format!("win-{ws}") }).await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("NO_WINDOW"), "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "nothing moved");
+    assert!(!pane_openers::is_floating(&pane));
     pane_openers::forget(&pane);
 }
 
@@ -262,6 +300,8 @@ async fn a_stop_docks_the_floaters_its_agent_opened_and_no_one_elses() {
 
     assert!(!pane_openers::is_floating(&pane), "the stopped agent's floater is docked");
     assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "into the tab its agent is in");
+    let took = took_focus(&state, &tab, &pane);
+    assert!(!took.is_empty() && !took.contains(&true), "a Stop's docking leaves the person's focus alone: {took:?}");
     assert!(pane_openers::is_floating(&others_pane), "another agent's floater stays where it is");
     assert_eq!(dock_all(&state, &agent, &own).await, 0, "nothing left to dock");
     assert_eq!(dock_all(&state, &agent, "no-such-pane").await, 0, "no home tab, nothing moves");
@@ -345,5 +385,52 @@ async fn a_handoff_leaves_a_popup_or_a_pane_already_waiting_on_the_person_where_
     assert!(waiting["why"].as_str().unwrap().contains("already waiting"), "{waiting}");
 
     assert!(!pane_openers::is_floating(&pane) && seen.lock().unwrap().is_empty(), "nothing moved, no window was asked for");
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
+async fn a_float_is_announced_through_the_callers_window_and_a_dock_answers_where_the_pane_landed() {
+    let state = test_state();
+    // The caller's pane in one window, a pane it opened docked in another.
+    let (_, ws, own, _) = a_tab_with_two_panes(&state, "term").await;
+    let (other_tab, _, neighbour, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    // Here the pane it opened is a leaf beside the other one, so that tearing it off keeps where it was.
+    let leaf = |block: &str| LayoutNode {
+        id: uuid::Uuid::new_v4().to_string(),
+        size: 1.0,
+        data: Some(LayoutNodeData { block_id: block.to_string(), ..Default::default() }),
+        ..Default::default()
+    };
+    let tree = LayoutNode {
+        id: uuid::Uuid::new_v4().to_string(),
+        flex_direction: FlexDirection::Row,
+        size: 1.0,
+        children: vec![leaf(&neighbour), leaf(&pane)],
+        ..Default::default()
+    };
+    crate::server::service::reducer_helpers::seed_layout_via_reducer(&state, &other_tab, tree, String::new(), String::new()).await.unwrap();
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    let told = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let rec = told.clone();
+    state.broker.add_observer(Arc::new(move |ev: &crate::backend::mps::MuxEvent| {
+        if ev.event != "openfloatingpane" {
+            return;
+        }
+        if let Some(id) = ev.data.as_ref().and_then(|d| d["place"]["request_id"].as_str()) {
+            floater_place::answered(id, Ok(rect()));
+        }
+        rec.lock().unwrap().push(ev.scopes.clone());
+    }));
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told.lock().unwrap().as_slice(), [vec![format!("win-{ws}")]], "the caller's window opens it");
+
+    // Docked with no side named, it goes back where it was torn from, which is not the caller's tab.
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, other_tab);
+    assert_eq!(body["tab_id"], json!(other_tab), "{body}");
     pane_openers::forget(&pane);
 }

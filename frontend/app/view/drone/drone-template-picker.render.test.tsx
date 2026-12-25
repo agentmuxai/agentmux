@@ -114,7 +114,7 @@ describe("New from a template", () => {
     });
 
     it("approves what was reviewed, for the hash it showed, and then builds it and opens it on the canvas", async () => {
-        const open = vi.spyOn(model!, "openDrone").mockResolvedValue();
+        const open = vi.spyOn(model!, "openDrone").mockResolvedValue(true);
         vi.spyOn(model!, "refreshList").mockResolvedValue();
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
         await waitFor(() => expect(button(container, "Review and approve")).toBeTruthy());
@@ -138,7 +138,7 @@ describe("New from a template", () => {
     });
 
     it("makes a drone from an approved template and opens it, without running anything", async () => {
-        const open = vi.spyOn(model!, "openDrone").mockResolvedValue();
+        const open = vi.spyOn(model!, "openDrone").mockResolvedValue(true);
         const refresh = vi.spyOn(model!, "refreshList").mockResolvedValue();
         const onClose = vi.fn();
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={onClose} />);
@@ -158,7 +158,7 @@ describe("New from a template", () => {
 
     it("says when one that starts by itself will run, before making it, and makes it only from there", async () => {
         rpc.list.mockResolvedValue({ templates: [scheduled] });
-        vi.spyOn(model!, "openDrone").mockResolvedValue();
+        vi.spyOn(model!, "openDrone").mockResolvedValue(true);
         vi.spyOn(model!, "refreshList").mockResolvedValue();
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
         await waitFor(() => expect(button(container, "Use")).toBeTruthy());

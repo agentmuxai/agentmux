@@ -131,6 +131,8 @@ pub fn register_widget_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A sandboxed widget's sessions and calls (W3), agents' install requests (W4).
     super::widget_access_handlers::register(engine, state);
     super::widget_agent_handlers::register(engine);
+    // Packs of widgets (packs.*).
+    super::pack_handlers::register(engine, state);
     // Job templates share the widgets' signing and approval (jobs.templates.*).
     super::job_template_handlers::register(engine);
 
@@ -199,6 +201,11 @@ pub(crate) async fn widgets_set_enabled(st: &AppState, req: WidgetSetEnabledReq)
 /// at install, never on a timer: a folder that is only missing for a while loses nothing. If the earlier data can't be
 /// cleared, the new package is taken out again.
 pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gone: &[String], id: &str) -> Result<(), String> {
+    // What a removed pack left here waits for the person's approval of what arrived (`approve_widget`). An approval
+    // that outlived its removal goes: what arrives is asked about.
+    if s.kept_data(id).is_some() {
+        return if gone.iter().any(|g| g == id) { s.forget_approval(id) } else { Ok(()) };
+    }
     if !gone.iter().any(|g| g == id) || s.same_signer(id) {
         return Ok(());
     }
@@ -217,16 +224,46 @@ pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gon
     cleared
 }
 
+/// Approves `id`. What a removed pack left saved under it is its maker's alone: the widget of another finds none of it,
+/// because it is set aside under that maker's name first, and put back if the approval fails. Nothing of it moves before
+/// the person's yes.
+pub(crate) fn approve_widget(st: &AppState, s: &packages::WidgetPackages, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+    let Some(kept) = s.kept_data(id) else { return s.approve(id, hash, shown_signer) };
+    if kept.delete {
+        // The person asked for it to go when they removed the pack, and that was cut short.
+        st.mstore.widget_storage_purge(id).map_err(|e| format!("can't delete the earlier widget's data: {e}"))?;
+    }
+    let theirs = kept.maker.as_deref().is_some_and(|m| crate::backend::widget::signature::fingerprint(m) == shown_signer);
+    let aside = (!theirs && !kept.delete).then(|| crate::backend::pack::store::aside(id, kept.maker.as_deref()));
+    let move_data = |from: &str, to: &str| st.mstore.widget_storage_move(from, to).map_err(|e| format!("can't set the earlier widget's data aside: {e}"));
+    if let Some(aside) = &aside {
+        move_data(id, aside)?;
+    }
+    if let Err(e) = s.approve(id, hash, shown_signer) {
+        if let Some(aside) = &aside {
+            move_data(aside, id)?;
+        }
+        return Err(e);
+    }
+    s.forget_kept(id)
+}
+
 /// widgets.install: copy a package in. It doesn't run until the user
 /// approves it in the UI (the host-only route below).
 pub(crate) async fn widgets_install(st: &AppState, req: WidgetInstallReq) -> Result<WidgetInstallResult, String> {
     let s = svc()?;
     let (dir, gone) = (s.widgets_dir.clone(), s.gone());
     let source = std::path::PathBuf::from(req.path.trim());
+    if crate::backend::pack::store::pack_folder(&source).is_some() {
+        return Err("is-a-pack: this folder is a pack; install it in Toolchain → AgentMux Packs".to_string());
+    }
     let id = tokio::task::spawn_blocking(move || packages::install(&dir, &source, req.replace))
         .await
         .map_err(|e| e.to_string())??;
     start_clean(st, s, &gone, &id).await?;
+    if s.supersede_waiting(&id) {
+        super::widget_agent_handlers::publish_requests(st);
+    }
     tracing::info!(id = %id, "widget package installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     Ok(WidgetInstallResult { id, packages })
@@ -242,18 +279,36 @@ pub(crate) async fn widgets_catalog() -> Result<WidgetCatalogResult, String> {
 
 /// widgets.catalog.install: download a catalog widget, check it against
 /// the (freshly fetched and checked) index, and copy it in. Like any
-/// install, it doesn't run until the user approves it.
+/// install, it doesn't run until the user approves it; an update of an
+/// approved widget leaves that version running until then.
 pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> Result<WidgetInstallResult, String> {
     use crate::backend::widget::catalog as wc;
     let entries = wc::fetch(wc::DEFAULT_CATALOG_URL).await?;
     let entry = entries.iter().find(|e| e.id == req.id).ok_or(format!("the catalog doesn't list {}", req.id))?;
     let s = svc()?;
     let gone = s.gone();
-    let id = wc::install(&s.widgets_dir, entry).await?;
+    let keep_approved = s.list().iter().any(|p| p.id == req.id && p.state == packages::WidgetState::Approved);
+    let id = wc::install(&s.widgets_dir, entry, keep_approved).await?;
     start_clean(st, s, &gone, &id).await?;
     tracing::info!(id = %id, version = %entry.version, "catalog widget installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
+    let mut asks_changed = !keep_approved && s.supersede_waiting(&id);
+    if let Some(ask) = catalog_ask(s.waiting(&id), keep_approved) {
+        drop(requests::requests().ask(ask));
+        asks_changed = true;
+    }
+    if asks_changed {
+        super::widget_agent_handlers::publish_requests(st);
+    }
     Ok(WidgetInstallResult { id, packages })
+}
+
+/// The question a catalog install raises: about a version now waiting beside the approved one, which the list doesn't
+/// show. None when the new files took the installed one's place.
+fn catalog_ask(waiting: Option<WidgetPackageInfo>, keep_approved: bool) -> Option<requests::WidgetInstallRequest> {
+    use packages::WidgetState::{Approved, Invalid};
+    let pkg = waiting.filter(|w| keep_approved && !matches!(w.state, Approved | Invalid))?;
+    Some(requests::WidgetInstallRequest::from_source(&pkg, requests::WidgetAskSource::Catalog))
 }
 
 /// widgets.uninstall: delete the package folder and its approval. A v1
@@ -267,22 +322,32 @@ pub(crate) async fn widgets_uninstall(st: &AppState, req: WidgetIdReq) -> Result
     if !dir.starts_with(&s.widgets_dir) {
         return Err("that widget isn't in the widgets folder".to_string());
     }
+    let packs = crate::backend::pack::store::root_beside(&s.widgets_dir);
+    if let Some(owner) = crate::backend::pack::store::owners(&packs).get(&req.id) {
+        return Err(format!("{} came with the pack {}; remove the pack to remove it", req.id, owner.pack));
+    }
     // Its open panes stop first, so none can write its data back;
     // then what it stored goes (Settings asked the user): if that
     // fails, nothing is removed, so a reinstall can't find it again.
+    // What a removed pack left here is its maker's: removing another's widget leaves it.
+    let shown = s.list().into_iter().find(|p| p.id == req.id).and_then(|p| p.signature.fingerprint);
+    let keep_data = s.kept_data(&req.id).filter(|k| !k.delete).is_some_and(|k| {
+        !k.maker.as_deref().is_some_and(|m| Some(crate::backend::widget::signature::fingerprint(m)) == shown)
+    });
+    let purge = || if keep_data { Ok(()) } else { st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}")) };
     let sessions = crate::backend::widget::access::sessions();
     sessions.begin_removal(&req.id);
     let removed = async {
-        st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}"))?;
+        purge()?;
         tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("can't remove it: {e}"))?;
-        s.forget(&req.id)?;
+        if keep_data { s.forget_approval(&req.id)? } else { s.forget(&req.id)? }
         // A write that passed its check just before the panes stopped
         // can land after the first purge; the package is gone now, so
         // nothing can write again.
-        st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}"))
+        purge()
     }
     .await;
     if let Err(e) = removed {
@@ -423,13 +488,19 @@ pub(crate) async fn handle_host_widget_approval(
         return (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": "widget packages aren't available" }))).into_response();
     };
     let result = match decision.as_str() {
-        "approve" => check_shown(service, &body, &id, &hash).and_then(|()| service.approve(&id, &hash, &signer)),
+        "approve" => check_shown(service, &body, &id, &hash).and_then(|()| approve_widget(&state, service, &id, &hash, &signer)),
         // A no ends any agent's request to install that version. A no to a new version of an installed widget also removes
         // that copy; the installed one is untouched.
         "cancel" => {
-            super::widget_agent_handlers::refuse_installs(&state, &id, &hash);
-            service.decline_waiting(&id, &hash);
-            Ok(())
+            let (st, widget, version) = (state.clone(), id.clone(), hash.clone());
+            // Off the async workers: ending a request can wait for another program that holds the database.
+            match tokio::task::spawn_blocking(move || super::widget_agent_handlers::refuse_installs(&st, &widget, &version)).await {
+                Ok(()) => {
+                    service.decline_waiting(&id, &hash);
+                    Ok(())
+                }
+                Err(e) => Err(format!("the refusal stopped unexpectedly: {e}")),
+            }
         }
         // Settings → Widgets → Forget key: `id` names the publisher
         // (SPEC_WIDGET_SHARING_2026_10_10.md §2.3). Only the user can, like
@@ -622,6 +693,42 @@ mod tests {
         widgets_rescan(&st).await.unwrap();
         let new = install(&st, source(tmp.path(), id, "new", again)).await;
         (new, st.mstore.widget_storage_get(id, "note").unwrap())
+    }
+
+    /// `id` installed and approved, with a second version waiting beside it and the person asked about that one.
+    async fn with_an_update_waiting(st: &AppState, root: &std::path::Path, id: &str) -> std::sync::Arc<packages::WidgetPackages> {
+        let svc = packages::WidgetPackages::for_tests().clone();
+        let old = install(st, source(root, id, "old", None)).await;
+        svc.approve(id, &old.hash, "").unwrap();
+        widgets_rescan(st).await.unwrap();
+        let next = std::path::PathBuf::from(source(root, id, "next", None));
+        packages::pending::offer(&svc.widgets_dir, true, |into| packages::install(into, &next, true)).unwrap();
+        let pkg = svc.waiting(id).unwrap();
+        drop(requests::requests().ask(requests::WidgetInstallRequest::from_source(&pkg, requests::WidgetAskSource::Waiting)));
+        svc
+    }
+
+    #[tokio::test]
+    async fn a_catalog_install_asks_only_about_a_version_waiting_beside_an_approved_one() {
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = with_an_update_waiting(&st, tmp.path(), "asks-catalog.a").await;
+        let ask = catalog_ask(svc.waiting("asks-catalog.a"), true).unwrap();
+        assert_eq!((ask.id.as_str(), ask.source), ("asks-catalog.a", Some(requests::WidgetAskSource::Catalog)));
+        // Nothing approved was kept: whatever waits there isn't what the catalog just brought.
+        assert!(catalog_ask(svc.waiting("asks-catalog.a"), false).is_none());
+        assert!(catalog_ask(None, true).is_none());
+    }
+
+    #[tokio::test]
+    async fn installing_a_folder_over_a_widget_drops_the_update_that_was_waiting() {
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "picked-folder.a";
+        let svc = with_an_update_waiting(&st, tmp.path(), id).await;
+        widgets_install(&st, WidgetInstallReq { path: source(tmp.path(), id, "picked", None), replace: true }).await.unwrap();
+        assert!(svc.waiting(id).is_none());
+        assert!(requests::requests().list().iter().all(|r| r.id != id));
     }
 
     #[tokio::test]

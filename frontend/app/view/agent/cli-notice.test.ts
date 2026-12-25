@@ -125,6 +125,17 @@ describe("a container agent's start-up", () => {
         expect(failed.detail).toContain("no data for 60 s");
     });
 
+    it("says when the container was rebuilt, and what that lost", () => {
+        const text = (state: string, extra: Record<string, unknown> = {}) =>
+            cliNoticeText(parseCliNoticeFrame(containerStart(state, { rebuilt: true, ...extra }), 0) as CliNoticeNode);
+        expect(text("starting").label).toBe("Rebuilding the container…");
+        const ready = text("ready", { seconds: 12.2 });
+        expect(ready).toMatchObject({ label: "Container rebuilt (12 s)", tone: "warn" });
+        for (const t of [text("starting"), text("pulling"), ready]) {
+            expect(t.detail).toContain("Anything installed inside the old one is gone");
+        }
+    });
+
     it("ignores a frame without an id or a known state", () => {
         expect(parseCliNoticeFrame(containerStart("pulling", { start_id: undefined }), 0)).toBeNull();
         expect(parseCliNoticeFrame(containerStart("dancing"), 0)).toBeNull();

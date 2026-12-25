@@ -25,8 +25,8 @@ export type ErrorName =
     | "error";
 
 /** An error answer from AgentMux: what a call rejects with when it is refused or fails. Tell the cases apart by `name`.
- *  Any call can reject with `limit_exceeded` (`inFlight`: 64 calls of this pane wait for their answer), `not_ready` (the
- *  pane has closed) and `internal` (AgentMux failed; `message` says how). */
+ *  Any call can reject with `limit_exceeded` (`inFlight`: 64 calls of this pane wait for their answer; `request`: the call
+ *  is too large to hand over), `not_ready` (the pane has closed) and `internal` (AgentMux failed; `message` says how). */
 export declare class AgentMuxError extends Error {
     readonly code: number;
     readonly name: ErrorName;
@@ -132,6 +132,36 @@ export interface AgentInfo {
     state: "working" | "idle" | "stopped";
 }
 
+/** An agent, as `agents:details` shows it: never its messages, prompts, folder or account's email. A fact nobody has is
+ *  `null`, which is not zero: an agent on another computer has only its name, state, seat and `computer`. */
+export interface AgentDetails {
+    /** What `agents.send` and a task's `agent` call it; `name@computer` for one on another computer. */
+    id: string;
+    name: string;
+    /** `assistant`: one of an outside vendor the user connected. */
+    kind: "agent" | "assistant";
+    /** Which of the user's own other computers it is on; `null` for this one. */
+    computer: string | null;
+    /** `waiting`: on the user. `limited`: out of quota. `connected` and `paused` are an assistant's. */
+    state: "working" | "waiting" | "idle" | "starting" | "stopped" | "limited" | "signed_out" | "error" | "connected" | "paused";
+    /** `leads`: the main lead first; empty when it reports to the user. */
+    seat: { role: string; qualifier: string | null; area: string | null; leads: string[] } | null;
+    /** What it says it is doing, or the title of the task it claimed, and when it was set. */
+    line: { text: string; state: "working" | "blocked" | "waiting" | "done" | null; at: number } | null;
+    /** The tasks it holds, named as `TaskInfo.ref`. */
+    tasks: string[] | null;
+    /** For an agent paid by use. `stopped`: its cap for today is used up. */
+    spend: { todayUsd: number; capUsd: number | null; stopped: boolean } | null;
+    /** The account it runs on. Agents with the same `account` number share one, and its windows. */
+    plan: {
+        account: number;
+        /** Needs `agents:accounts` as well. */
+        accountName?: string;
+        /** `observedAt`: when the percentage was read, which can be hours ago. */
+        windows: { name: string; usedPercent: number; resetsAt: number | null; observedAt: number | null }[];
+    } | null;
+}
+
 /** A Kanban task, as `tasks:read` shows it: not its prompt, the user's words or its result. */
 export interface TaskInfo {
     /** The task's number on its board, `#12`. */
@@ -153,7 +183,60 @@ export interface TaskInfo {
     updatedAt: number;
 }
 
+/** One thing that waits on the user, as `waiting:read` shows it: never what is asked, which can name a site, a file or a
+ *  Vault entry. */
+export interface WaitingInfo {
+    /** For `waiting.open`, in this pane, while it waits. */
+    id: string;
+    /** `ask`: a question, a permission or a consent. `sign_in`: an agent that is signed out. `quota`: one that is out of
+     *  quota. `messages`: messages held for an agent that isn't running. `tasks`: the Kanban's, all in one row. */
+    kind: "ask" | "browser" | "vault" | "sign_in" | "quota" | "messages" | "tasks";
+    /** `null` when it isn't an agent's. */
+    agent: string | null;
+    /** Unix ms; `null` when nobody knows. */
+    since: number | null;
+    /** How many things the row stands for: 1, but for `tasks`. */
+    count: number;
+}
+
+/** A drone, or a schedule of one, as `drones:read` shows it: not what it tells its agent, nor what a run answered. */
+export interface DroneInfo {
+    id: string;
+    name: string;
+    /** `cloud`: an approved drone that runs elsewhere and reports in. */
+    source: "cron" | "drone" | "cloud";
+    /** What a run does: messages an agent, files a task, starts a worker, runs a drone. */
+    action: "message" | "task" | "spawn" | "drone" | "cloud";
+    /** The agent that made it; `null` when it is the user's. */
+    owner: string | null;
+    /** The agent it messages. */
+    agent: string | null;
+    trigger: { kind: "cron" | "every" | "once" | "manual"; cron: string | null; timezone: string | null; everySecs: number | null; onceAt: number | null };
+    /** `paused_all`: the user paused every drone. `ended`: it reached its own limit. */
+    state: "active" | "paused" | "paused_all" | "ended";
+    nextRunAt: number | null;
+    /** `null` when it never ran. */
+    lastRun: {
+        state: "scheduled" | "skipped" | "pending" | "running" | "finished" | "missed" | "lost";
+        failed: boolean;
+        /** Why it didn't start or was stopped. `closed`: AgentMux wasn't running. `busy`: other runs were in the way. `agent`: its
+         *  agent was stopped or gone. `null` when it isn't one of these. */
+        reason: "closed" | "paused" | "cap" | "busy" | "agent" | "not_started" | "no_report" | "timeout" | null;
+        startedAt: number;
+        endedAt: number | null;
+    } | null;
+    /** Its last run that says either way failed. */
+    failing: boolean;
+    missed: number;
+    /** `null` when no run of the last seven days reported a cost, and `todayUsd` when none did today: unknown, not zero. */
+    cost: { todayUsd: number | null; weekUsd: number } | null;
+    /** `over`: it is over one of its caps today. `enforced`: false when its agent's provider reports no cost, so a cap can't stop it. */
+    caps: { runUsd: number | null; dayUsd: number | null; over: boolean; enforced: boolean };
+}
+
 export interface EventMap {
+    /** What waits on the user changed (`waiting:read`): read `waiting.list()` again. */
+    waiting: Record<string, never>;
     visibility: { state: Visibility };
     focus: { focused: boolean };
     theme: Theme;
@@ -234,9 +317,8 @@ export interface AgentMux {
     net: {
         /** Needs `net:<origin>` for the request's origin, else `permission_denied`. An address that isn't absolute is
          *  `invalid_params`. An error status (404, 500) resolves, with `ok: false`. No response is `network_error`: no such
-         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A response body over
-         *  10 MB is `limit_exceeded` (`responseBody`); a request over 5 MB (about 3.7 MB of binary body, sent as base64) is
-         *  `internal`. */
+         *  host, a refused connection, the timeout, or a redirect to an origin the widget didn't declare. A body over
+         *  10 MB is `limit_exceeded`, for the request (`requestBody`, and nothing is sent) as for the response (`responseBody`). */
         fetch(url: string, init?: FetchInit): Promise<FetchResult>;
     };
     /** Needs `files`, else `permission_denied`. Both open a dialog only from a user's click, else they reject with
@@ -257,10 +339,24 @@ export interface AgentMux {
     agents: {
         /** Needs `agents:read`, else `permission_denied`. */
         list(): Promise<AgentInfo[]>;
+        /** Needs `agents:details`, else `permission_denied`. Every agent, running or not. */
+        details(): Promise<AgentDetails[]>;
         /** Needs `agents:send`, else `permission_denied`. Returns the message id. An agent that isn't running on this computer
          *  is `not_found`. Over 8 KB, or over 10 messages a minute from all the widget's panes, is `limit_exceeded`
          *  (`message`, `rate`). */
         send(agent: string, text: string): Promise<string>;
+    };
+    /** Needs `waiting:read`, else `permission_denied`. */
+    waiting: {
+        /** Oldest first. */
+        list(): Promise<WaitingInfo[]>;
+        /** Takes the user to where it is answered. Only from a user's click, else it rejects with `unavailable`. One that no
+         *  longer waits is `not_found`. */
+        open(id: string): Promise<void>;
+    };
+    drones: {
+        /** Needs `drones:read`, else `permission_denied`. */
+        list(): Promise<{ drones: DroneInfo[]; allPaused: boolean; allPausedSince: number | null }>;
     };
     tasks: {
         /** Needs `tasks:read`, else `permission_denied`. The Kanban's unfinished tasks and those finished in the last 7 days;

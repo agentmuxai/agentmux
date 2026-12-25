@@ -77,7 +77,7 @@ pub fn refusal_for_process(exe_dir: &Path) -> Option<String> {
     }
     refusal(
         &DevHomeEnv::from_process(),
-        dirs::home_dir().map(|h| h.join(".agentmux")).as_deref(),
+        crate::home::dir().map(|h| h.join(".agentmux")).as_deref(),
     )
 }
 

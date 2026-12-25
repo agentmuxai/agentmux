@@ -43,6 +43,7 @@ POST /agentmux/reactive/waiting/verify	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
 POST /agentmux/service/notice	Always
+POST /agentmux/widget/call	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always
@@ -191,6 +192,7 @@ POST /api/v1/host/jobs	Plumbing
 POST /api/v1/host/lan_pairing	Plumbing
 POST /api/v1/host/notice	Plumbing
 POST /api/v1/host/operator_attest	Plumbing
+POST /api/v1/host/pack_approval	Plumbing
 POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing

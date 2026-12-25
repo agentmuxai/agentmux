@@ -168,3 +168,10 @@ fn a_send_that_failed_is_held_again_but_a_later_send_is_left_alone() {
     assert!(release(&store, &id, "a", "srv_1").unwrap());
     assert_eq!(read(&store, &id).meta[HELD_INPUT_META_KEY]["messages"][0]["unconfirmed"], json!(false));
 }
+
+#[test]
+fn shut_down_reads_the_texts_held_for_this_blocks_agent() {
+    let m = meta(held(json!([msg("a"), msg("b")])), false);
+    assert_eq!(held_typed(&m), [("text a".to_string(), false), ("text b".to_string(), false)]);
+    assert!(held_typed(&MetaMapType::new()).is_empty());
+}

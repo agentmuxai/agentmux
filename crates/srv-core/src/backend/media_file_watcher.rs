@@ -216,7 +216,7 @@ impl MediaFileWatcher {
 /// `publish_editor_file_changed`'s per-block scoping — never a global
 /// broadcast.
 fn publish_media_file_changed(broker: &Broker, path: &Path, block_ids: &[String]) {
-    crate::backend::mps_events::publish_path_changed::<crate::backend::mps_events::MediaFileChanged>(broker, path, block_ids);
+    crate::backend::mps_events::publish_path_changed::<crate::backend::mps_events::MediaFileChanged>(broker, path, block_ids, false);
 }
 
 #[cfg(test)]

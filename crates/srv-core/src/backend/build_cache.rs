@@ -332,7 +332,7 @@ pub fn log_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("AGENTMUX_BUILD_CACHE_LOG").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    Some(dirs::home_dir()?.join(".agentmux").join("logs").join("build-cache-cleanup.log"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("logs").join("build-cache-cleanup.log"))
 }
 
 fn log_removal(log: Option<&Path>, why: Why, workspace: &Path, r: &Removed) {

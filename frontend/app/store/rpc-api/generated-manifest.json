@@ -26,7 +26,7 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string }"
         },
         {
             "command": "away.confirm",
@@ -47,6 +47,19 @@
         {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
+        },
+        {
+            "command": "packs.list",
+            "method": "PacksListCommand",
+            "send": "{}"
+        },
+        {
+            "command": "packs.rollback",
+            "method": "PacksRollbackCommand"
+        },
+        {
+            "command": "packs.stage",
+            "method": "PacksStageCommand"
         },
         {
             "command": "session:activity_summary",
@@ -189,6 +202,10 @@
         {
             "command": "sensitive.decide",
             "method": "SensitiveDecideCommand"
+        },
+        {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
         },
         {
             "command": "agent.notice.decide",
@@ -363,6 +380,10 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.save-as",
+            "method": "AttachmentsSaveAsCommand"
         },
         {
             "command": "attachments.sent-files",
@@ -747,6 +768,10 @@
         {
             "command": "fs.op.resolve",
             "method": "FsOpResolveCommand"
+        },
+        {
+            "command": "fs.op.running",
+            "method": "FsOpRunningCommand"
         },
         {
             "command": "fs.op.start",
@@ -2040,6 +2065,10 @@
         {
             "command": "history.agent_sessions",
             "method": "HistoryAgentSessionsCommand"
+        },
+        {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
         },
         {
             "command": "audit.query",

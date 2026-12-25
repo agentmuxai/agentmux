@@ -74,6 +74,10 @@ describe("paneEventToNotify", () => {
         });
     });
 
+    it("raises none for what has an OS notification of its own", () => {
+        expect(paneEventToNotify({ type: "waiting-for-input", question: "x", ownNotice: true })).toBeNull();
+    });
+
     it("resolves on submitted, but NOT on closed", () => {
         expect(paneEventToNotify({ type: "waiting-ended", reason: "submitted" } as any)).toEqual({ event: "input_resolved" });
         expect(paneEventToNotify({ type: "waiting-ended", reason: "closed" } as any)).toBeNull();

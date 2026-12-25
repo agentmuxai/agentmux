@@ -465,6 +465,7 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(bus_routes())
         .merge(os_link_routes())
         .merge(agent_routes(state))
+        .merge(widget_call_routes())
         .merge(reactive_routes())
         // Inside `caller_middleware`: a call of an agent that a message needing the person marked, to a dangerous route (`turn_gate`).
         .route_layer(middleware::from_fn_with_state(state.clone(), super::turn_gate_layer::gate))
@@ -877,6 +878,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/actions", Never => crate::server::browser_actions::handle_ui_browser_actions;
     POST "/api/v1/host/browser_pause", Plumbing => crate::server::browser_actions::handle_host_browser_pause;
     POST "/api/v1/host/widget_approval", Plumbing => super::widget_handlers::handle_host_widget_approval;
+    POST "/api/v1/host/pack_approval", Plumbing => super::pack_handlers::handle_host_pack_approval;
     POST "/api/v1/host/job_templates", Plumbing => super::job_template_handlers::handle_host_job_templates;
     POST "/api/v1/host/jobs", Plumbing => super::cron::handle_host_jobs;
     // Everything the Vault pane does, relayed by the host.
@@ -1084,6 +1086,13 @@ declared_routes! {
     fn whatsapp_webhooks, WHATSAPP_WEBHOOKS;
     GET "/webhook/whatsapp" => crate::messaging::whatsapp::handle_verify;
     POST "/webhook/whatsapp", Never => crate::messaging::whatsapp::handle_inbound;
+}
+
+declared_routes! {
+    /// A widget's call that is too big for the window's socket. The widget's session says whose it is, and the handler refuses a
+    /// request without one. Full router only, never the LAN.
+    fn widget_call_routes, WIDGET_CALL_ROUTES;
+    POST "/agentmux/widget/call", Always => super::widget_access_handlers::handle_widget_call, layer(axum::extract::DefaultBodyLimit::max(super::widget_access_handlers::MAX_CALL_BODY));
 }
 
 declared_routes! {

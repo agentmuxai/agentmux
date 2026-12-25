@@ -17,6 +17,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use super::mps_failure::{mark_replayed, record_time};
+
 // ---- Event type constants (match Go) ----
 
 #[allow(dead_code)]
@@ -33,6 +35,8 @@ pub const EVENT_WIDGET_PACKAGES: &str = "widgetpackages";
 pub const EVENT_WIDGET_STORAGE: &str = "widgetstorage";
 /// Agents' widget install requests waiting for the user: `{ requests }`.
 pub const EVENT_WIDGET_REQUESTS: &str = "widgetrequests";
+/// The packs changed, or what waits for the person did: `{ waiting }`.
+pub const EVENT_PACKS_CHANGED: &str = "packs:changed";
 /// The asks agents made for the person's go-ahead with a host agent that shares a folder with a container agent:
 /// `{ asks }` (`backend/folder_overlap_asks.rs`).
 pub const EVENT_FOLDER_OVERLAP_ASKS: &str = "folderoverlapasks";
@@ -495,7 +499,9 @@ impl Broker {
             };
             if let Some(pe) = inner.persist_map.get(&pkey) {
                 for kept in &pe.events {
-                    to_send.push(MuxEvent::clone(&kept.event));
+                    let mut event = MuxEvent::clone(&kept.event);
+                    mark_replayed(&mut event);
+                    to_send.push(event);
                 }
             }
             inner.replayed.insert(key);
@@ -585,10 +591,11 @@ impl Broker {
     }
 
     /// Publish an event to all matching subscribers.
-    pub fn publish(&self, event: MuxEvent) {
+    pub fn publish(&self, mut event: MuxEvent) {
         for o in self.observers.read().unwrap_or_else(|e| e.into_inner()).iter() {
             o(&event);
         }
+        record_time(&mut event);
         let mut inner = self.inner.lock().unwrap();
 
         // Persist if requested

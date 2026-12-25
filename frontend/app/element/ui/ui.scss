@@ -206,7 +206,11 @@
     align-items: stretch;
     // A narrow pane wraps the options onto another line instead of clipping the last.
     flex-wrap: wrap;
+    box-sizing: border-box;
     max-width: 100%;
+    // Room for the options' -1px joined-border margin, so the first option starts at the row's left edge and a
+    // wrapped option starts at that same edge instead of 1px to its left.
+    padding-left: 1px;
     row-gap: var(--space-1);
 }
 
@@ -214,12 +218,10 @@
     @include line.line-control;
     @include line.tone(neutral);
     position: relative;
+    margin-left: -1px;
 
-    // Joined borders: each option overlaps its left neighbour's line, and
-    // the hovered or selected one is raised so its full line shows.
-    & + & {
-        margin-left: -1px;
-    }
+    // Joined borders: each option overlaps its left neighbour's line, and the
+    // hovered or selected one is raised so its full line shows.
 
     &:hover,
     &[aria-checked="true"],
@@ -456,7 +458,9 @@
 // .claude/skills/ui-form-fields.
 
 .ui-field--compact {
-    --ghost-text-color: var(--secondary-text-color);
+    // The shared placeholder token: muted ink pulled toward the surface as far as AA allows, so hints stay quieter
+    // than typed text.
+    --ghost-text-color: var(--placeholder-text-color);
     flex-direction: column;
     gap: var(--space-0-5);
     padding: var(--space-1) 0;
@@ -528,8 +532,8 @@
     @include mixins.sr-only;
 }
 
-// The theme's own muted text at full strength, not at 70% as a placeholder was: field-ghost-contrast.test.ts holds every
-// bundled theme's muted text to 4.5:1 on the window and on a panel.
+// The shared placeholder token at full strength: field-ghost-contrast.test.ts holds every bundled theme's placeholder
+// token to 4.5:1 on the window and on a panel while staying quieter than typed text.
 // Any text box in the Field, not only the kit-styled one: a `plain` box (a graph node's) has no `ui-input` class.
 .ui-field--ghosted :is(input, textarea)::placeholder {
     color: var(--ghost-text-color);
@@ -595,8 +599,8 @@
     transition-timing-function: var(--ease-standard);
 
     &::placeholder {
-        color: var(--secondary-text-color);
-        opacity: 0.7;
+        color: var(--placeholder-text-color);
+        opacity: 1;
     }
 
     &:hover:not(:disabled, :focus) {
@@ -666,8 +670,8 @@
         outline: none;
 
         &::placeholder {
-            color: var(--secondary-text-color);
-            opacity: 0.7;
+            color: var(--placeholder-text-color);
+            opacity: 1;
         }
     }
 

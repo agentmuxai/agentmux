@@ -6,7 +6,7 @@
       "data": {
         "kind": "agent",
         "label": "Run the check",
-        "task": "{{param.check}}\n\nIf everything is fine, reply with exactly OK and nothing else. Otherwise reply with one short paragraph that says what is wrong and what you saw.",
+        "task": "Check this:\n\n{{param.check}}\n\nIf everything is fine, reply with exactly OK and nothing else. Otherwise reply with one short paragraph that says what is wrong and what you saw.",
         "max_turns": 15
       }
     },

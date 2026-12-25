@@ -413,3 +413,16 @@ describe("MessagesPanel", () => {
         expect(senders(view)).toEqual(["agent5", "agent6"]);
     });
 });
+
+// A pane moved to another tab mounts there before the old one is disposed, both under one block id.
+describe("MessagesPanel, two panes of one block", () => {
+    it("keeps the header button and the unread count after the older one goes", () => {
+        const older = mount([jekt()]);
+        mount([jekt()]);
+
+        older.view.unmount();
+
+        expect(messagesHeaderButtons("p1")).toHaveLength(1);
+        expect(messagesUnreadFor("p1")).toBeTruthy();
+    });
+});

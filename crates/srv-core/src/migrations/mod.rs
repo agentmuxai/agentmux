@@ -60,6 +60,8 @@
 //! next reader can tell a freeze from a drift.
 
 pub mod carry_forward;
+pub(crate) mod carry_missed;
+mod carry_record;
 pub mod m0002_block_zones_v1;
 pub mod m0003_template_sessions_v1;
 pub mod m0007_agents_consolidate;
