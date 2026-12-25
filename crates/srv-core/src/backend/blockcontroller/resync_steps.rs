@@ -7,6 +7,33 @@
 
 use super::*;
 
+/// Whether a resync replaces the controller the block already has. A plain `bool` is `Always` or `Never`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Force {
+    Never,
+    Always,
+    /// Only one whose process has ended. Decided once it is this resync's turn: another resync of the block may have
+    /// started that process again while this one waited, and it is kept.
+    IfEnded,
+}
+
+impl From<bool> for Force {
+    fn from(force: bool) -> Self {
+        if force { Self::Always } else { Self::Never }
+    }
+}
+
+impl Force {
+    /// Whether to replace the block's controller as it is now. Asked while the block's resync lock is held.
+    pub(super) fn applies_to(self, block_id: &str) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::IfEnded => get_block_controller_status(block_id).is_some_and(|s| s.shellprocstatus == STATUS_DONE),
+        }
+    }
+}
+
 /// Everything `resync_controller` was called with, gathered so the steps share one value
 /// instead of fifteen parameters.
 pub(super) struct ResyncCtx<'a> {

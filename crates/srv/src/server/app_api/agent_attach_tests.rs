@@ -226,8 +226,8 @@ impl blockcontroller::Controller for Counting {
     }
 }
 
-/// A start found no controller, and a window made one before the start got its turn: its process is kept, not killed and
-/// started again. One whose process has ended by then is started, and one the start itself found ended is replaced.
+/// A window made or restarted the controller before the start got its turn: its process is kept, not killed and started
+/// again. One whose process has ended by then is replaced.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_keeps_the_process_a_window_started_meanwhile_and_replaces_one_that_had_ended() {
     let state = crate::server::tests::test_state();
@@ -238,21 +238,16 @@ async fn a_start_keeps_the_process_a_window_started_meanwhile_and_replaces_one_t
 
     let block = seed_agent_block(&state, &tabs[0], "ag-meanwhile").await;
     let agent = state.mstore.agent_def_get("ag-meanwhile").unwrap().unwrap();
-    let start = |found_ended: bool| agent_attach::start_controller(&state, &agent, provider, &block, "", found_ended).unwrap();
+    let start = || agent_attach::start_controller(&state, &agent, provider, &block, "").unwrap();
 
     let running = Counting::there(&block, blockcontroller::STATUS_RUNNING);
-    start(false);
+    start();
     assert_eq!(running.asked(), (0, 0), "the window's process is neither killed nor started again");
     assert!(is_there(&block));
     blockcontroller::delete_controller(&block);
 
-    let ended_since = Counting::there(&block, blockcontroller::STATUS_DONE);
-    start(false);
-    assert_eq!(ended_since.asked(), (1, 0), "one that ended meanwhile is started");
-    blockcontroller::delete_controller(&block);
-
     let ended = Counting::there(&block, blockcontroller::STATUS_DONE);
-    start(true);
+    start();
     assert_eq!(ended.asked(), (0, 1), "one that had ended is replaced");
     assert!(!is_there(&block));
     blockcontroller::delete_controller(&block);
