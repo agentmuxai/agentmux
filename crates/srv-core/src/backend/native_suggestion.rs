@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::ambient::outcome::record_feedback;
+use crate::ambient::purpose::NEXT_PROMPT_SUGGESTION;
 use crate::backend::obj::MetaMapType;
 
 /// The CLI's own switch for suggestions. A person who set it keeps what they set: nothing is switched for them.
@@ -24,6 +26,8 @@ const REQUEST_PREFIX: &str = "agentmux-suggest-";
 const FIRST_VERSION: (u32, u32, u32) = (2, 1, 287);
 /// How long a suggestion is waited for, once the turn it is for has ended.
 const WAIT: Duration = Duration::from_secs(8);
+/// This many turns in a row with the switch on and no suggestion is logged as a warning.
+const SILENT_RUN: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Turn {
@@ -38,6 +42,10 @@ enum Turn {
 struct Pane {
     on: bool,
     turn: Turn,
+    /// Messages written to it: a wait is only for the turn it began on.
+    written: u64,
+    /// Turns in a row it was on for that brought no suggestion.
+    silent: u32,
 }
 
 static PANES: LazyLock<Mutex<HashMap<String, Pane>>> = LazyLock::new(Default::default);
@@ -143,6 +151,8 @@ pub fn spawned(
         Pane {
             on: false,
             turn: Turn::Ours,
+            written: 0,
+            silent: 0,
         },
     );
     &["--prompt-suggestions", "true"]
@@ -161,6 +171,7 @@ pub fn at_start(block_id: &str) -> Option<String> {
 pub fn input_written(block_id: &str, by_person: bool) -> Option<String> {
     let mut panes = lock(&PANES);
     let pane = panes.get_mut(block_id)?;
+    pane.written += 1;
     pane.turn = if by_person { Turn::Awaited } else { Turn::Ours };
     CHANGED.notify_waiters();
     let changed = pane.on != by_person;
@@ -208,27 +219,55 @@ pub fn observe(block_id: &str, frame: &Value) -> Option<String> {
 }
 
 /// The CLI's suggestion for the turn that just ended in `block_id`, given out once. `None` when it was not
-/// switched on for it, so AgentMux makes its own; `Some(None)` when it was and said nothing, which is its answer.
+/// switched on for it, so AgentMux makes its own; `Some(None)` when it was and none came, which is its answer.
 pub async fn for_last_turn(block_id: &str) -> Option<Option<String>> {
     let until = tokio::time::Instant::now() + WAIT;
+    let mut asked_at = None;
     loop {
         let changed = CHANGED.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
         match lock(&PANES).get_mut(block_id) {
             None => return None,
-            Some(pane) => match std::mem::replace(&mut pane.turn, Turn::Ours) {
-                Turn::Ours => return None,
-                Turn::Arrived(text) => return Some(Some(text)),
-                Turn::Awaited => pane.turn = Turn::Awaited,
-            },
+            Some(pane) => {
+                // Another message since: the pane drops this answer, and a later turn's suggestion is not its own.
+                if *asked_at.get_or_insert(pane.written) != pane.written {
+                    return Some(None);
+                }
+                match std::mem::replace(&mut pane.turn, Turn::Ours) {
+                    Turn::Ours => return None,
+                    Turn::Arrived(text) => {
+                        pane.silent = 0;
+                        count("claude_sent");
+                        return Some(Some(text));
+                    }
+                    Turn::Awaited => pane.turn = Turn::Awaited,
+                }
+            }
         }
         if tokio::time::timeout_at(until, changed).await.is_err() {
             if let Some(pane) = lock(&PANES).get_mut(block_id) {
-                pane.turn = Turn::Ours;
+                if asked_at == Some(pane.written) {
+                    none_came(block_id, pane);
+                }
             }
             return Some(None);
         }
+    }
+}
+
+fn count(label: &'static str) {
+    record_feedback(NEXT_PROMPT_SUGGESTION.tag, label);
+}
+
+/// A turn it was on for brought nothing. The CLI sends no frame both when it has no suggestion and when it made
+/// none, so one such turn tells nothing; a run of them is a switch that does not work.
+fn none_came(block_id: &str, pane: &mut Pane) {
+    pane.turn = Turn::Ours;
+    pane.silent += 1;
+    count("claude_nothing");
+    if pane.silent >= SILENT_RUN {
+        tracing::warn!(block_id = %block_id, in_a_row = pane.silent, "the CLI's suggestions are on and none come");
     }
 }
 
@@ -328,6 +367,47 @@ mod tests {
         input_written("b-take", false);
         assert_eq!(for_last_turn("b-take").await, None);
         assert_eq!(for_last_turn("no-such-pane").await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turns_that_bring_nothing_are_counted_until_one_does() {
+        started("b-silent");
+        let silent = || lock(&PANES)["b-silent"].silent;
+        for n in 1..=2 {
+            input_written("b-silent", true);
+            observe("b-silent", &frame("result"));
+            assert_eq!(for_last_turn("b-silent").await, Some(None));
+            assert_eq!(silent(), n);
+        }
+        input_written("b-silent", true);
+        observe(
+            "b-silent",
+            &json!({ "type": "prompt_suggestion", "suggestion": "push it" }),
+        );
+        assert_eq!(
+            for_last_turn("b-silent").await,
+            Some(Some("push it".into()))
+        );
+        assert_eq!(silent(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_does_not_take_a_later_turns_suggestion() {
+        started("b-later");
+        input_written("b-later", true);
+        observe("b-later", &frame("result"));
+        let earlier = tokio::spawn(for_last_turn("b-later"));
+        tokio::task::yield_now().await;
+        input_written("b-later", true);
+        observe(
+            "b-later",
+            &json!({ "type": "prompt_suggestion", "suggestion": "the later one" }),
+        );
+        assert_eq!(earlier.await.unwrap(), Some(None));
+        assert_eq!(
+            for_last_turn("b-later").await,
+            Some(Some("the later one".into()))
+        );
     }
 
     #[test]
