@@ -167,10 +167,11 @@ impl Initiative {
         self
     }
 
-    /// Who set it, and who rewrote it since, as the agent is told: it must never read as the person's words.
+    /// Who set it, and who rewrote it since, as the agent is told: it must never read as the person's words. To an agent
+    /// the person is "the operator".
     fn set_by_words(&self) -> String {
         let who = |by: &SetBy| match by.rank {
-            Rank::Person => "the person".to_string(),
+            Rank::Person => "the operator".to_string(),
             Rank::Lead => format!("your lead, {}", plain(&by.by)),
             Rank::Own => "you".to_string(),
         };

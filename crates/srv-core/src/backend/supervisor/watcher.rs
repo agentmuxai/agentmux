@@ -199,6 +199,8 @@ pub struct Supervisor {
     turn_ended: Mutex<HashMap<String, u64>>,
     /// Each pane's agent with an initiative and since when the sweep has seen it running there (unix ms).
     arrived: Mutex<HashMap<String, (String, u64)>>,
+    /// The panes whose last turn was the one a reminder started: a stop it asks for is raised as ever.
+    after_reminder: Mutex<std::collections::HashSet<String>>,
     /// The reminders sent, for the tests: nothing delivers them there.
     #[cfg(test)]
     sent_reminders: Mutex<Vec<(String, String)>>,
@@ -244,6 +246,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         arrived: Mutex::default(),
         #[cfg(test)]
         sent_reminders: Mutex::default(),
+        after_reminder: Mutex::default(),
         #[cfg(test)]
         during_delivery: Mutex::default(),
         #[cfg(test)]
@@ -756,7 +759,7 @@ impl Supervisor {
         if mode == SupervisorMode::Off {
             self.release_auto(block_id, generation, &block);
             // No verdict is asked for it: asked from here, so the look comes after this evaluation and not across it.
-            return self.aims_look_if_overdue(block_id);
+            return self.aims_look_if_overdue(block_id, initiatives::Call::Alone);
         }
         let now_ms = agentmux_common::time::now_ms_u64();
         if self.muted(block_id, generation, &block, mode, now_ms) {
@@ -787,9 +790,11 @@ impl Supervisor {
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         let pre = policy::on_turn_end(&mut state, mode, &facts);
         state.auto = auto;
+        // A stop for the person is told to the person alone: a look taken at its turn sends the agent nothing.
+        let look = if matches!(pre, PreJudge::Pause(_)) { initiatives::Call::AtAsk } else { initiatives::Call::Alone };
         if self.settle_pre_judge(pre, block_id, generation, &mut state, &facts, (notify, trigger)) {
             // No verdict is asked about this turn, so an overdue look at its initiatives is not carried by one.
-            return self.aims_look_if_overdue(block_id);
+            return self.aims_look_if_overdue(block_id, look);
         }
 
         let due = Due::of(mode, &facts, notify);
@@ -954,7 +959,7 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => {
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) | Action::Reminded(_) => {
                 if let Some(trigger) = finished {
                     self.notify_finished(block_id, trigger);
                 }
@@ -1359,6 +1364,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         turn_ended: Mutex::default(),
         arrived: Mutex::default(),
         sent_reminders: Mutex::default(),
+        after_reminder: Mutex::default(),
         during_delivery: Mutex::default(),
         sent_notices: Mutex::default(),
     })

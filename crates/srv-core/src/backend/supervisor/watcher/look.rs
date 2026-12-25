@@ -16,7 +16,7 @@ use super::super::control::Mute;
 use super::super::policy::{self, Action, PreJudge, TurnFacts};
 use super::super::send_gate;
 use super::super::settings::{self, SupervisorSettings};
-use super::super::{initiative_judge, judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus, META_STATE};
+use super::super::{initiative_judge, judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus, Verdict, META_STATE};
 use super::{turn_active, Supervisor};
 
 /// After a restart, how soon a look whose time has passed is taken: long enough for the agents to be back.
@@ -250,13 +250,25 @@ impl Supervisor {
         }
 
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
-        let action = policy::decide(state, mode, verdict, &facts).explained(why_not).held_if(Self::at_tripwire(judged.as_ref(), digest));
+        let tripped = Self::at_tripwire(judged.as_ref(), digest);
+        let action = policy::decide(state, mode, verdict, &facts).explained(why_not).held_if(tripped);
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
         let finished = (!announced).then_some(trigger);
-        // An agent gets one note at a time: none beside a continuation.
-        let may_remind = !matches!(action, Action::Continue { .. });
         let said = judged.map(|j| j.aims).unwrap_or_default();
+        // A look speaks to one, the agent or the person (spec I4). Where the person would be asked about an agent that
+        // asked them nothing, a reminder goes first and takes the stop's place; with none gone, they are asked as ever.
+        let may_replace = matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser)))
+            && self.may_remind_instead(block_id, state, facts.ending, policy::last_words(digest), tripped);
+        if may_replace {
+            let action = match self.take_beside(block, &aims, &said, true).await {
+                Some(name) => Action::Reminded(policy::reminded(&name)),
+                None => action,
+            };
+            return self.conclude(block_id, generation, state, action, judged_verdict, &next, &facts, mode, notify, finished).await;
+        }
+        // None beside a continuation, which is a note of its own, nor beside a stop for the person.
+        let may_remind = !matches!(action, Action::Continue { .. } | Action::Pause(_));
         self.conclude(block_id, generation, state, action, judged_verdict, &next, &facts, mode, notify, finished).await;
         self.take_beside(block, &aims, &said, may_remind).await;
     }

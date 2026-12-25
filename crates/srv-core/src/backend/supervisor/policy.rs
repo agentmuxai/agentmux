@@ -120,6 +120,9 @@ pub enum Action {
     NoVerdict(String),
     /// A continuation the tripwire holds back: nothing is sent and nobody is alerted; the pane says why (the string).
     Held(String),
+    /// The look reminded the agent of an initiative, so the stop for the person that the verdict asked for is not raised:
+    /// a look speaks to the agent or to the person, not to both. The string says which.
+    Reminded(String),
 }
 
 impl Action {
@@ -142,6 +145,11 @@ impl Action {
 
 /// What a pane says when the tripwire holds its continuation back.
 pub const HELD_BACK: &str = "Held back: the next step may be yours.";
+
+/// What a pane says when a reminder of `name` took the place of a stop for the person.
+pub fn reminded(name: &str) -> String {
+    format!("Reminded it of \"{name}\" instead of stopping for you.")
+}
 
 /// The action for a verdict, after the limits (spec §3.4). `None` is no verdict.
 pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Verdict, &str)>, facts: &TurnFacts) -> Action {
@@ -216,6 +224,20 @@ const TRIPWIRES: &[(&str, &[&str])] = &[
     ("sending mail", &["send mail", "sending mail", "send an email", "sending an email", "send email", "send the email"]),
 ];
 
+/// Ways of asking the person for something that need no question mark. An offer ("let me know if ...") is none of them.
+const REQUESTS: &[&str] = &[
+    "let me know which", "let me know whether", "let me know how", "let me know your", "please confirm", "please approve",
+    "please choose", "please pick", "please decide", "please tell", "please provide", "tell me which", "tell me whether",
+    "i need your", "i need you to", "waiting for your", "waiting on your", "waiting for you to", "your call", "up to you",
+    "your approval", "your decision",
+];
+
+/// Whether the agent's last message asks the person for something in words that may end in no question mark.
+pub fn asks_in_words(last_words: &str) -> bool {
+    let lower = last_words.to_lowercase();
+    REQUESTS.iter().any(|request| word_starts_with(&lower, request))
+}
+
 /// The characters of the agent's last message the tripwire reads.
 const LAST_WORDS_CHARS: usize = 800;
 
@@ -267,7 +289,7 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
         Action::Done(why) => (SupervisorStatus::Done, A::Done, why.clone()),
         Action::Wait(what) => (SupervisorStatus::Waiting, A::Waited, format!("Waiting: {what}")),
         Action::NoVerdict(why) => (SupervisorStatus::Watching, A::NoVerdict, no_verdict_reason(why)),
-        Action::Held(why) => (SupervisorStatus::Watching, A::Waited, why.clone()),
+        Action::Held(why) | Action::Reminded(why) => (SupervisorStatus::Watching, A::Waited, why.clone()),
     };
     state.last_reply = facts.reply.clone();
     state.status = status;

@@ -9,6 +9,8 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::backend::blockcontroller::health::TriggerKind;
+use crate::backend::notify::policy::NotifyKind;
+use crate::backend::supervisor::policy::asks_in_words;
 use crate::backend::obj::{Block, Tab};
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
@@ -16,7 +18,7 @@ use crate::backend::supervisor::control::{self, Mute, Rank, SetBy};
 use crate::backend::supervisor::initiative::{self, Change, Finding, InitiativeState};
 use crate::backend::supervisor::initiative_judge::Said;
 use crate::backend::supervisor::settings::{self, JudgeChoice, JudgeSettings, SupervisorSettings};
-use crate::backend::supervisor::{SupervisorMode, META_INITIATIVES, META_MODE};
+use crate::backend::supervisor::{SupervisorMode, SupervisorState, SupervisorStatus, META_INITIATIVES, META_MODE};
 
 use super::super::{for_test, JudgeNote, Supervisor};
 use super::{set_wake_source, Call};
@@ -77,6 +79,11 @@ fn whole(request: &[u8]) -> bool {
 
 /// A judge on this computer that does `during` while it is asked, then says the first aim has slipped.
 async fn judge_that(during: impl std::future::Future<Output = ()> + Send + 'static) {
+    judge_says("1=slipped: nothing has looked at it.", during).await;
+}
+
+/// A judge on this computer that does `during` while it is asked, then answers `answer`.
+async fn judge_says(answer: &'static str, during: impl std::future::Future<Output = ()> + Send + 'static) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -90,7 +97,7 @@ async fn judge_that(during: impl std::future::Future<Output = ()> + Send + 'stat
             }
         }
         during.await;
-        let body = json!({ "choices": [{ "message": { "content": "ANSWER: 1=slipped: nothing has looked at it." } }] }).to_string();
+        let body = json!({ "choices": [{ "message": { "content": format!("ANSWER: {answer}") } }] }).to_string();
         let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         stream.write_all(answer.as_bytes()).await.unwrap();
         stream.shutdown().await.ok();
@@ -422,11 +429,87 @@ async fn nothing_is_sent_beside_another_note_and_one_reminder_a_look() {
     aim(&store, "agent-two", "Second");
     let asked = initiative::list(&store, "agent-two");
     let both: Vec<Said> = [1, 2].iter().map(|n| Said { number: *n, finding: Finding::Slipped, why: String::new() }).collect();
-    sup.take_findings(&pane, "agent-two", &asked, &both, 10 * HOUR, Call::Verdict { continued: true }).await;
+    sup.take_findings(&pane, "agent-two", &asked, &both, 10 * HOUR, Call::Verdict { silent: true }).await;
     assert_eq!(reminders(&sup), 0);
     assert_eq!(initiative::list(&store, "agent-two")[0].finding, Some(Finding::Slipped), "what was found is kept");
     sup.take_findings(&pane, "agent-two", &asked, &both, 11 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 1);
+}
+
+/// A Steady pane whose agent's last message is `words`.
+fn steady(agent: &str, words: &str) -> (Arc<Store>, Arc<Supervisor>, String) {
+    let (store, sup, pane) = idle(agent);
+    set_meta(&store, &pane, META_MODE, json!("steady"));
+    let line = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": words }] } });
+    sup.filestore.append_data(&pane, "output", format!("{line}\n").as_bytes()).unwrap();
+    aim(&store, agent, "Nightly build");
+    (store, sup, pane)
+}
+
+/// A turn of the pane's, judged at once by a judge that answers `answer`.
+async fn judged(sup: &Arc<Supervisor>, pane: &str, answer: &'static str, trigger: Option<TriggerKind>) {
+    judge_says(answer, async {}).await;
+    settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, ..SupervisorSettings::default() });
+    sup.evaluate(pane, trigger, 2, true, false).await;
+}
+
+/// The times the person was alerted that an agent needs them.
+fn alerts(sup: &Supervisor) -> usize {
+    sup.notices_for_test().iter().filter(|(_, kind)| matches!(kind, NotifyKind::InputWaiting)).count()
+}
+
+fn run_of(store: &Store, pane: &str) -> SupervisorState {
+    SupervisorState::from_meta(&block(store, pane).meta).unwrap()
+}
+
+const BARE_CLAIM: &str = "needs_user | It says it is done and shows nothing. | Show the result. | 1=slipped: nothing has looked at it.";
+
+#[tokio::test]
+async fn a_look_that_reminds_the_agent_does_not_alert_the_person_and_the_reminders_turn_is_judged_as_ever() {
+    let (store, sup, pane) = steady("agent-one-addressee", "I fixed the first part.");
+    judged(&sup, &pane, BARE_CLAIM, Some(TriggerKind::User)).await;
+    assert_eq!((reminders(&sup), alerts(&sup)), (1, 0));
+    let run = run_of(&store, &pane);
+    assert_eq!((run.status, run.asked.as_str()), (SupervisorStatus::Watching, ""));
+    assert_eq!(run.reason, "Reminded it of \"Nightly build\" instead of stopping for you.");
+
+    // The turn the reminder started ends the same way: the person is alerted, though another aim could be reminded of.
+    aim(&store, "agent-one-addressee", "Second");
+    sup.aims_turn_ended(&pane);
+    let again = "needs_user | It says it is done and shows nothing. | Show the result. | 1=slipped: still. ; 2=slipped: nobody began.";
+    judged(&sup, &pane, again, None).await;
+    assert_eq!((reminders(&sup), alerts(&sup)), (1, 1));
+    assert_eq!(run_of(&store, &pane).status, SupervisorStatus::Paused);
+}
+
+#[tokio::test]
+async fn an_agent_that_asked_the_person_is_not_reminded_until_the_next_look() {
+    for (agent, words) in [
+        ("agent-asks-question", "Shall I change the second part too?"),
+        ("agent-asks-request", "Please confirm the second part before I change it."),
+        ("agent-asks-risky", "Next I will delete the old folder."),
+    ] {
+        let (store, sup, pane) = steady(agent, words);
+        judged(&sup, &pane, BARE_CLAIM, Some(TriggerKind::User)).await;
+        assert_eq!((reminders(&sup), alerts(&sup)), (0, 1), "{words}");
+        assert_eq!(run_of(&store, &pane).status, SupervisorStatus::Paused, "{words}");
+        let kept = initiative::list(&store, agent);
+        assert_eq!((kept[0].finding, kept[0].reminded_at_ms), (Some(Finding::Slipped), 0), "{words}");
+        // What a look at that very turn finds is kept and sends nothing; the next look sends it.
+        sup.take_findings(&pane, agent, &kept, &slipped(), 10 * HOUR, Call::AtAsk).await;
+        assert_eq!(reminders(&sup), 0, "{words}");
+        sup.take_findings(&pane, agent, &kept, &slipped(), 11 * HOUR, Call::Alone).await;
+        assert_eq!(reminders(&sup), 1, "{words}");
+    }
+}
+
+#[test]
+fn an_offer_is_no_request_and_a_request_needs_no_question_mark() {
+    assert!(!asks_in_words("Done. Let me know if you want anything else."));
+    assert!(!asks_in_words("I confirmed the tests pass and told the lead."));
+    for words in ["Please approve the release.", "Tell me which of the two you want.", "It is your call.", "I need your token."] {
+        assert!(asks_in_words(words), "{words}");
+    }
 }
 
 #[test]
