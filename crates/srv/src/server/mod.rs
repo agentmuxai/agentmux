@@ -358,6 +358,7 @@ pub(crate) mod browser_signup;
 pub(crate) mod google_handlers;
 pub(crate) mod shell_secrets;
 pub(crate) mod widget_handlers;
+pub(crate) mod pack_handlers;
 pub(crate) mod job_template_handlers;
 
 #[cfg(test)]
