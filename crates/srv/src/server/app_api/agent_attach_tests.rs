@@ -192,6 +192,8 @@ async fn a_start_that_is_refused_says_why_and_does_not_want_the_agent_running() 
     let stored = state.mstore.get::<Block>(&block).unwrap().unwrap();
     assert_eq!(agent_attach::desired_of(&stored), None, "it is not recorded as wanted running");
     assert!(blockcontroller::get_controller(&block).is_none());
+    let reachable = crate::backend::reactive::get_global_handler().list_agents().iter().any(|a| a.block_id == block);
+    assert!(!reachable, "a message to it must not count as delivered");
     // Asked again, it says so again.
     assert!(agent_attach::start_agent(&state, "ag-shut").await.is_err());
 }
