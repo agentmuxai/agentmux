@@ -234,8 +234,7 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     let frame: number | undefined;
     let disposed = false;
     const stopScope = usePaneScope(props, () => shell);
-    // A dismissible popover takes Escape. One that says it takes no keys (a tip, a list shown while the person types in
-    // the page) also says so to the host, which on macOS otherwise hands the page's keyboard to the app.
+    // A dismissible popover takes Escape; one that says it takes no keys tells the host too, or macOS takes the page's.
     usePaneOverlay(() => shell, { keys: props.overlayKeys ?? !!props.onDismiss, passive: props.overlayKeys === false });
 
     const registerShell = (el: HTMLDivElement) => {
