@@ -24,6 +24,7 @@ vi.mock("@/store/global", () => ({
 vi.mock("./startup-splash", () => ({ markPoolPromoted: vi.fn(), showTearOffSnapshot: vi.fn() }));
 
 import { awaitPanePoolPromote, awaitPoolPromote, markPoolWaiting } from "./pool";
+import { LOGO_BOXES_HTML } from "@/app/element/logo-flip-boxes";
 
 beforeEach(() => {
     h.handlers.clear();
@@ -70,8 +71,8 @@ describe("the splash animation in a waiting pool window", () => {
     /** The play state of each of the mark's four blocks, which carry the animation. */
     function pulse(): string[] {
         document.head.innerHTML = `<style>${css}</style>`;
-        document.body.innerHTML = '<div id="startup-loading"><svg><rect/><rect/><rect/><rect/></svg></div>';
-        return [...document.querySelectorAll("#startup-loading svg rect")].map((r) => getComputedStyle(r).animationPlayState);
+        document.body.innerHTML = `<div id="startup-loading">${LOGO_BOXES_HTML}</div>`;
+        return [...document.querySelectorAll("#startup-loading .logo-box")].map((r) => getComputedStyle(r).animationPlayState);
     }
 
     it("is paused while the window waits, and runs once it is promoted", async () => {

@@ -67,6 +67,30 @@ fn rect() -> Placed {
 }
 
 #[tokio::test]
+async fn a_floating_open_the_window_refuses_says_so_and_leaves_nothing() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        let data = ev.data.clone().unwrap_or_default();
+        if let Some(id) = data["place"]["request_id"].as_str().filter(|_| ev.event == "openfloatingpane") {
+            crate::server::app_api::floater_place::answered(id, Err("a pane is closing".to_string()));
+        }
+    }));
+    let agent = an_agent();
+    let (blocks, workspaces) = {
+        let s = state.srv_state.lock().await;
+        (s.blocks.len(), s.workspaces.len())
+    };
+
+    let err = open_pane(&state, floating(&tab, Some(&agent))).await.expect_err("the window refused");
+
+    assert!(err.contains("a pane is closing"), "{err}");
+    let s = state.srv_state.lock().await;
+    assert_eq!((s.blocks.len(), s.workspaces.len()), (blocks, workspaces));
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty());
+}
+
+#[tokio::test]
 async fn an_agents_floating_open_carries_what_it_asked_for_and_answers_where_it_went() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;
@@ -102,6 +126,28 @@ async fn the_persons_own_floating_open_is_as_it_was() {
 }
 
 #[tokio::test]
+async fn floating_opens_still_being_made_count_toward_the_cap() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    let seen = watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    let mut held = Vec::new();
+    for n in 0..3 {
+        let (ahead, slot) = crate::server::app_api::floater_place::reserve(&state, &agent).await.expect("under the cap");
+        assert_eq!(ahead, n);
+        held.push(slot);
+    }
+
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("the fourth");
+    assert_eq!(seen.lock().unwrap()[0]["place"]["cascade"], json!(3), "stepped past the ones still being made");
+    let refused = open_pane(&state, floating(&tab, Some(&agent))).await.unwrap_err();
+    assert!(refused.starts_with("FLOATER_LIMIT"), "{refused}");
+
+    drop(held);
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("their places are free again");
+}
+
+#[tokio::test]
 async fn the_fifth_floating_pane_is_refused_with_the_four_that_are_open() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;
@@ -126,6 +172,47 @@ async fn the_fifth_floating_pane_is_refused_with_the_four_that_are_open() {
     // Another agent has its own four, and a docked pane does not count.
     let other = an_agent();
     assert!(open_pane(&state, floating(&tab, Some(&other))).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_background_session_opens_beside_four_floating_panes() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    for _ in 0..4 {
+        open_pane(&state, floating(&tab, Some(&agent))).await.expect("under the cap");
+    }
+
+    let session = open_pane(&state, CommandPaneOpenData { background: true, ..floating(&tab, Some(&agent)) }).await.expect("no screen shows it");
+
+    assert!(crate::server::pane_openers::is_background(&session.block_id));
+    crate::server::pane_openers::forget(&session.block_id);
+}
+
+#[tokio::test]
+async fn background_sessions_opened_at_once_stay_under_the_cap() {
+    use crate::server::app_api::floater_place::{reserve_background, MAX_BACKGROUND_PER_AGENT};
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    let open = || open_pane(&state, CommandPaneOpenData { background: true, ..floating(&tab, Some(&agent)) });
+
+    let results = tokio::join!(open(), open(), open());
+
+    let results = [results.0, results.1, results.2];
+    let made: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).map(|r| r.block_id.clone()).collect();
+    assert_eq!(made.len(), MAX_BACKGROUND_PER_AGENT, "{results:?}");
+    assert!(results.iter().filter_map(|r| r.as_ref().err()).all(|e| e.starts_with("BACKGROUND_LIMIT")), "{results:?}");
+
+    // One closed: its place is free, a place taken counts, and one given up is free again.
+    crate::server::pane_openers::forget(&made[0]);
+    let slot = reserve_background(&state, &agent).await.expect("one held");
+    assert!(reserve_background(&state, &agent).await.is_err(), "one held and one being made");
+    drop(slot);
+    assert!(reserve_background(&state, &agent).await.is_ok());
+    crate::server::pane_openers::forget(&made[1]);
 }
 
 #[tokio::test]

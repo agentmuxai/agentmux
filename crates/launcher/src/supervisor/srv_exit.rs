@@ -107,7 +107,7 @@ pub(super) fn srv_exit_action(
                 mem_supervisor::OOM_RESTART_WINDOW.as_secs()
             ));
             crate::incidents::record(&crate::incidents::memory_give_up());
-            crate::show_fatal_dialog(mem_supervisor::OOM_GIVEUP_TITLE, mem_supervisor::OOM_GIVEUP_BODY);
+            crate::last_words::out_of_memory();
             SrvAction::Stop(code.unwrap_or(1))
         }
         SrvExit::GiveUp => {
