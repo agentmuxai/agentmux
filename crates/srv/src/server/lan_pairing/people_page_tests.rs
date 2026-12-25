@@ -111,6 +111,25 @@ async fn the_page_lists_the_agents_the_message_gate_lets_them_message() {
 }
 
 #[tokio::test]
+async fn a_share_made_for_an_earlier_agent_of_that_name_is_not_listed_as_the_new_ones() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    make_pairing(&state, Relation::Other, 190, PAT).await;
+    let mut def = crate::backend::storage::agents::test_agent_def(&uuid::Uuid::new_v4().to_string(), "korp", "claude", "host", 0, "");
+    def.slug.clear();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let share = |uid: &str| wan.lan_shares_set_with_uids(PAT, "agent", &[("korp".to_string(), uid.to_string())], super::now()).unwrap();
+
+    share(&def.id);
+    let got = call(&state, COMMAND_PEOPLE_GET, json!({ "person_id": PAT })).await.unwrap();
+    assert_eq!(got["agents"], json!(["korp"]), "shared for the agent that has the name now");
+
+    share("an-earlier-agent-of-that-name");
+    let got = call(&state, COMMAND_PEOPLE_GET, json!({ "person_id": PAT })).await.unwrap();
+    assert_eq!(got["agents"], json!([]), "not the new agent's to show");
+}
+
+#[tokio::test]
 async fn someone_paired_and_not_yet_listed_is_listed() {
     let _turn = TURN.lock().await;
     let (state, _d, _wan) = install();
