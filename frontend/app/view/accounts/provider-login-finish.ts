@@ -107,6 +107,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "browser-unavailable":
             s.setError(t("login.browserUnavailable"));
             break;
+        case "no-sign-in":
+            s.setError(loginProviderOf(s.props).signInHelp ?? "");
+            break;
         case "inapp-no-keychain":
         case "inapp-unfinished":
             s.setError(notStoredNotice(outcome === "inapp-no-keychain" ? "no-keychain" : "unfinished"));

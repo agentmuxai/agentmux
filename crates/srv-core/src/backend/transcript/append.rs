@@ -317,6 +317,10 @@ fn append_transcript_with(
 /// still written when there is no global write to rely on: a fenced writer (it
 /// passes no global zone), a quick-launch pane (a provider's shared zone), or a
 /// global write that failed (the line must not be lost).
+///
+/// A new caller must vet or sign its lines first (`origin_sig`): the event
+/// carries these bytes, and a pane takes a signed sender on a live line as
+/// verified (`announced()` in the frontend relies on it).
 #[track_caller]
 pub(crate) fn append_transcript(
     broker: Option<&mps::Broker>,
