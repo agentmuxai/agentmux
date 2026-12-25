@@ -14,14 +14,14 @@ use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::kanban::KanbanAdapter;
-use crate::backend::user_sync::members::RULES;
+use crate::backend::user_sync::members::{Subject, RULES};
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -325,7 +325,18 @@ pub(super) async fn members(state: &AppState, caller: &RemoteCaller, params: Val
     answer
 }
 
+/// What a machine sends to `sync.join`: the request, and the rules it settles the member list by.
+pub(super) fn join_params(collection: String, subject: Subject) -> Result<Value, serde_json::Error> {
+    let mut params = serde_json::to_value(JoinReq { collection, subject })?;
+    params["rules"] = json!(RULES);
+    Ok(params)
+}
+
 pub(super) async fn join(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
+    // As `hello`: a machine that settles the member list by other rules is not let into one settled here.
+    if params.get("rules").and_then(Value::as_u64) != Some(u64::from(RULES)) {
+        return Err(RemoteRefusal::new("other_rules", format!("sync.join: the member list is settled here by rules {RULES}, not by the caller's")));
+    }
     let gate = vault_gate(state);
     let answer = run(state, caller, "sync.join", params, move |ctx, who, req: JoinReq| -> Result<Joined, OpError> {
         closed_to_vaults(ctx, gate, &req.collection)?;

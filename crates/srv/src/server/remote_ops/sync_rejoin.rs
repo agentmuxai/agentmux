@@ -18,7 +18,7 @@ use super::{fleet_sync, send, sync_ops};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::{Change, Kind};
-use crate::backend::user_sync::ops::{JoinReq, Joined};
+use crate::backend::user_sync::ops::Joined;
 use crate::backend::user_sync::round::{self, Ended, Round};
 use crate::backend::user_sync::{chain_store, log};
 use crate::backend::vault::{sharing, sharing_rejoin, sync_capture};
@@ -195,7 +195,7 @@ pub(super) async fn ask_rejoins(state: &AppState, memory: &mut Memory) {
                     _ => continue,
                 }
             };
-            let Ok(params) = serde_json::to_value(JoinReq { collection: collection.clone(), subject }) else { continue };
+            let Ok(params) = sync_ops::join_params(collection.clone(), subject) else { continue };
             match answer_of::<Joined>(send::call(state, &slug, &peer.host, "sync.join", params, REASON).await) {
                 Ok(Joined::Added { entries, keys, sigs }) => {
                     let (store, wan, from, collection) = (store.clone(), wan.clone(), peer.install_id.clone(), collection.clone());

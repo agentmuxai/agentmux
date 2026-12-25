@@ -29,7 +29,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::{Kind, RULES};
 use crate::backend::user_sync::rewind::Marks;
-use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{self, Ctx, Held, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log, status};
 use crate::backend::vault::seal;
@@ -613,7 +613,7 @@ async fn join_offered(state: &AppState, store: &Arc<Store>, wan: &Arc<WanIdentit
             _ => return,
         }
     };
-    let Ok(params) = serde_json::to_value(JoinReq { collection: offer.collection.clone(), subject }) else { return };
+    let Ok(params) = sync_ops::join_params(offer.collection.clone(), subject) else { return };
     // A join that waits for a person is left: this machine asks again on the next look.
     let Ok(Joined::Added { entries, keys, sigs }) = answer_of::<Joined>(send::call(state, slug, &peer.host, "sync.join", params, REASON).await) else { return };
     let (store, wan, from, label) = (store.clone(), wan.clone(), peer.install_id.clone(), peer.host.split('/').next().unwrap_or_default().to_string());

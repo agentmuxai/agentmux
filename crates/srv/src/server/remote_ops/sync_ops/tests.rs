@@ -255,11 +255,26 @@ async fn a_join_waits_for_a_person_and_is_still_waiting_in_the_next_call() {
         ops::found(&conn, &mut chains, &keys, C, "kanban", &mine, &inst.private_key, Policy::Approve, agentmux_common::time::now_ms()).unwrap();
     }
     let who = caller(&p.subject.id);
-    let ask = json!({ "collection": C, "subject": p.subject });
+    let ask = json!({ "collection": C, "subject": p.subject, "rules": RULES });
     assert_eq!(join(&state, &who, ask.clone()).await.unwrap(), json!("Pending"));
     assert_eq!(join(&state, &who, ask).await.unwrap(), json!("Pending"));
     let conn = state.id_store.conn().lock().unwrap();
     assert_eq!(chain_store::load_pending(&conn).unwrap().len(), 1, "asked twice, waiting once, and kept between calls");
+}
+
+/// As `hello` does: a machine that settles the member list by other rules, or says none, is not let in and waits for nothing.
+#[tokio::test]
+async fn a_join_from_other_rules_is_refused() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "kanban", &p);
+    let who = caller(&p.subject.id);
+    for rules in [json!(null), json!(RULES + 1)] {
+        let ask = json!({ "collection": C, "subject": p.subject, "rules": rules });
+        assert_eq!(code(join(&state, &who, ask).await), "other_rules", "{rules}");
+    }
+    let sent = join_params(C.to_string(), p.subject.clone()).unwrap();
+    assert_eq!(sent["rules"], json!(RULES), "and what this machine sends says which rules it has");
 }
 
 #[test]
@@ -289,7 +304,7 @@ async fn a_machine_pinned_only_by_age_gets_no_key_for_any_kind() {
             ops::found(&conn, &mut chains, &keys, C, kind, &mine, &inst.private_key, Policy::AutoProven, agentmux_common::time::now_ms()).unwrap();
         }
         let who = caller(&p.subject.id);
-        let ask = json!({ "collection": C, "subject": p.subject });
+        let ask = json!({ "collection": C, "subject": p.subject, "rules": RULES });
         let joined = join(&state, &who, ask).await;
         if kind == "vault" {
             assert_eq!(code(joined), "not_member", "{kind}: an old pin is not a proof, and a Vault does not queue it for a person");
@@ -385,7 +400,7 @@ async fn while_vault_sync_is_off_nothing_of_a_vault_is_answered_and_the_kanban_s
     assert_eq!(code(push(&state, &who, json!({ "collection": C, "records": [rec] })).await), "not_member");
     assert_eq!(code(pull(&state, &who, json!({ "collection": C, "vector": {}, "limit": 10 })).await), "not_member");
     assert_eq!(code(members(&state, &who, json!({ "collection": C, "have_n": 0, "offered": [] })).await), "not_member");
-    assert_eq!(code(join(&state, &who, json!({ "collection": C, "subject": p.subject })).await), "not_member");
+    assert_eq!(code(join(&state, &who, json!({ "collection": C, "subject": p.subject, "rules": RULES })).await), "not_member");
     assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member");
     let held = hello(&state, &who, json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"], json!([]), "a Vault's collection is not named");
@@ -432,7 +447,7 @@ async fn while_vault_sync_is_off_no_path_makes_a_collection_a_key_or_a_log_row_f
     // What a peer can send for a collection it names, whether or not this machine holds one.
     assert_eq!(offers(&state, &who, json!({ "knock": true })).await.unwrap()["offers"], json!([]));
     assert_eq!(hello(&state, &who, json!({ "collections": ["vsync-x"], "rules": RULES })).await.unwrap()["held"], json!([]));
-    let ask = json!({ "collection": "vsync-x", "subject": p.subject });
+    let ask = json!({ "collection": "vsync-x", "subject": p.subject, "rules": RULES });
     assert!(join(&state, &who, ask).await.is_err());
     assert!(push(&state, &who, json!({ "collection": "vsync-x", "records": [] })).await.is_err());
     assert!(pull(&state, &who, json!({ "collection": "vsync-x", "vector": {}, "limit": 10 })).await.is_err());
