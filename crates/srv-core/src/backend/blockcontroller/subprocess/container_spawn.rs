@@ -25,6 +25,11 @@ pub mod steps;
 #[path = "container_turn_tests.rs"]
 mod container_turn_tests;
 
+/// The command `config` runs: its own when it carries one, `default` otherwise.
+fn command_of(config: &SubprocessSpawnConfig, default: &[String]) -> Vec<String> {
+    if config.cli_args.is_empty() { default.to_vec() } else { config.cli_args.clone() }
+}
+
 /// Wrap the CLI argv so it reads the turn prompt from `prompt_path`, a file
 /// already written into the container by
 /// [`ContainerManager::upload_turn_prompt`].
@@ -177,7 +182,7 @@ impl SubprocessController {
     /// Record what a container turn does before its exec (start the container,
     /// install the CLI). Call before [`spawn_container_turn`](Self::spawn_container_turn):
     /// the step runs at the start of that turn's own task, and again for each
-    /// message queued behind it, so a failed start-up is retried by the next one.
+    /// message queued behind it. A turn whose step fails keeps its message (unsent.rs).
     pub fn set_container_startup(&self, step: super::StartupStep) {
         *self.container_startup.lock().unwrap() = Some(step);
     }
@@ -200,7 +205,9 @@ impl SubprocessController {
     ///   • drains the pending-message queue when the exec exits
     ///
     /// `base_cmd` is `[cli_command] + cli_args` WITHOUT resume — this method appends
-    /// `--resume <sid>` internally before starting the exec.
+    /// `--resume <sid>` internally before starting the exec. A `config` that carries its own command in
+    /// `cli_args` (the container adapter's) runs that one, not `base_cmd`: a message that waited in the queue
+    /// keeps the model and effort it was sent with.
     /// The exec env is derived from THIS message's `config.env_vars` (denylist
     /// applied here, per-turn) — not carried across queue drains — so a queued
     /// message runs with its own freshly-resolved auth/env, matching `spawn_turn`.
@@ -235,9 +242,11 @@ impl SubprocessController {
         if super::codex_compact::is_compact_request(&config) {
             return Err("Compacting a Codex agent that runs in a container isn't supported yet.".to_string());
         }
-        // What a queued message runs with (its own args were taken into `base_cmd`), kept for a replacement
-        // controller to run the queue with (replace.rs).
-        self.remember_container_context(&cm, &container_name, &base_cmd);
+        // Kept for a replacement controller to run the queue with (replace.rs). While a kept message waits to run
+        // first, what is remembered is for it, and is set below from the message that runs.
+        if !self.keeps_a_message() {
+            self.remember_container_context(&cm, &container_name, &command_of(&config, &base_cmd));
+        }
         // A fresh agent's first turn starts with its Session Context block (first_turn_hold.rs).
         let Some(config) = self.hold_for_session_context(config) else { return Ok(()) };
         if !self.take_run_lock_for_turn() {
@@ -252,6 +261,10 @@ impl SubprocessController {
             return Err("This agent's container is being updated. Send the message again in a moment.".to_string());
         };
 
+        // A message kept from a start that failed runs first, with its own command.
+        let (config, behind) = self.take_kept(config);
+        let base_cmd = command_of(&config, &base_cmd);
+
         self.hydrate_session_id_from_config(config.session_id.as_deref());
 
         let session_id_hint = self.inner.lock().unwrap().session_id.clone();
@@ -263,11 +276,20 @@ impl SubprocessController {
         ) {
             Ok(cmd) => cmd,
             Err(error) => {
+                // The new message is refused; a kept one stays where it was.
+                if behind.is_some() {
+                    self.put_back_kept(config);
+                }
                 self.unlock_run();
                 return Err(error);
             }
         };
 
+        // Nothing can refuse the turn from here.
+        self.remember_container_context(&cm, &container_name, &base_cmd);
+        if let Some(behind) = behind {
+            self.queue_behind_kept(behind);
+        }
         self.emit_message_accepted(&config);
 
         let mut turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);

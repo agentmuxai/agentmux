@@ -679,8 +679,8 @@ const started = (m: ReturnType<typeof mount>) => m.model.dispatchPane({ type: "T
 const failuresRaised = (m: ReturnType<typeof mount>) => events(m, "FailureObserved");
 
 describe("the idle send's auth guard", () => {
-    const notice = "Not logged in — run /login to sign in, then send again.";
-    const waitingNotice = "Not logged in yet — wait for the login attempt to finish, then try again.";
+    const notice = "Not logged in — your message is kept. Run /login to sign in.";
+    const waitingNotice = "Not logged in yet — your message is kept. Wait for the login attempt to finish.";
 
     it("refuses before it touches the agent's args, and says why in the log and on screen", async () => {
         const m = mount({ canRetry: () => true, provider: () => claude });
