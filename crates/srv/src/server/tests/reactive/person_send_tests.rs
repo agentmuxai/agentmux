@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
-use super::address;
+use super::{address, EchoTrust, ForwardOutcome, ForwardPeer};
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
@@ -301,4 +301,25 @@ async fn a_name_at_a_computer_of_ones_own_is_told_to_drop_the_at() {
     let answer = send(&f, "lark@host-c").await;
     assert!(refusal(&answer).contains("by its plain name, lark"), "{answer}");
     nothing_left(&f);
+}
+
+/// The gate judges the request that leaves, which names the agent as the shares do, not the `name@handle` that was typed.
+#[tokio::test]
+async fn the_gate_lets_a_shared_agent_through_and_stops_one_no_longer_shared() {
+    let f = paired().await;
+    let answer = send(&f, "willow@dana").await;
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!(f.got.lock().unwrap().len(), 1);
+    // The gate itself, past the route's own look at the shares: what a send already on its way meets.
+    let key = BASE64.encode([5u8; 32]);
+    f.wan.lan_person_agents_set(INSTALL, &[("Zed Bot".to_string(), key)], now()).unwrap();
+    let url = format!("http://127.0.0.1:{}", f.port);
+    let req = InjectionRequest { target_agent: "willow@dana".into(), message: "hello".into(), request_id: Some("mine-2".into()), ..Default::default() };
+    let wire = InjectionRequest { target_agent: "willow".into(), ..req.clone() };
+    let peer = ForwardPeer { url: &url, auth_key: "k", kind: super::KIND, channel: None, trust: EchoTrust::of(&req) };
+    let ForwardOutcome::Refused(body) = crate::server::reactive::forward_inject_to_peer(&f.state, &req, &wire, peer).await else {
+        panic!("the gate let it through");
+    };
+    assert!(body["error"].as_str().unwrap().contains("not shared with you"), "{body}");
+    assert_eq!(f.got.lock().unwrap().len(), 1, "nothing more was sent");
 }

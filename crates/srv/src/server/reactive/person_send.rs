@@ -190,7 +190,7 @@ async fn deliver_to_person(state: &AppState, caller_uid: &str, req: &InjectionRe
     if unanswered {
         failed(req, format!("{person}'s computer gave no answer that says the message arrived: it may or may not have. It isn't kept to send again."))
     } else {
-        failed(req, format!("{person}'s computer didn't take the message. Check that you both still share these agents, then send it again."))
+        failed(req, format!("{person}'s computer didn't take the message. The agent may be unavailable there, or no longer shared."))
     }
 }
 
