@@ -23,7 +23,7 @@ import { type Accessor, type JSX } from "solid-js";
 import { FilterInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 
-/** "Recently used" (most recent `last_active_at`, else `started_at`, first; see
+/** "Recent" (most recent `last_active_at`, else `started_at`, first; see
  *  agent-recency.ts) is the default —
  *  it matches the backend's own existing sort intent (see
  *  `listrecentsessions`'s row ordering before the picker ever added a
