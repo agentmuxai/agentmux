@@ -101,6 +101,12 @@ impl InstallTarget {
     }
 }
 
+/// What `Widget install` files: for a widget that isn't installed, and for a new version of one that is. The two differ in
+/// what the person reads, and nothing else.
+const INSTALL_OP: &str = "widget_install";
+const UPDATE_OP: &str = "widget_update";
+pub(crate) const INSTALL_OPS: [&str; 2] = [INSTALL_OP, UPDATE_OP];
+
 /// The versions the person is saying no to at this moment, `(id, hash)`: their requests are being ended.
 static REFUSING: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 /// How often the requests of a refused version are looked for again when they can't be read. Well within the shortest countdown.
@@ -151,8 +157,10 @@ pub(crate) fn refuse_installs(state: &AppState, id: &str, hash: &str) {
 
 fn refuse_now(state: &AppState, SayingNo(id, hash): &SayingNo) -> Result<(), String> {
     let theirs = |r: &Request| InstallTarget::of(r).is_some_and(|t| t.id == *id && t.hash == *hash);
-    for request in crate::backend::sensitive_requests::registry().open_for("widget_install", theirs)? {
-        crate::sagas::sensitive_window::refused_by_person(state, &request.id);
+    for op in INSTALL_OPS {
+        for request in crate::backend::sensitive_requests::registry().open_for(op, theirs)? {
+            crate::sagas::sensitive_window::refused_by_person(state, &request.id);
+        }
     }
     Ok(())
 }
@@ -177,6 +185,7 @@ pub(crate) fn install_facts(pkg: &WidgetPackageInfo, installed: Option<&str>) ->
     let content: String = pkg.hash.chars().take(12).collect();
     // An update names both versions, so whoever reviews it knows one is already installed.
     let version = match installed {
+        Some(from) if from == pkg.version => format!("update of {from}, new files"),
         Some(from) => format!("update from {from} to {}", pkg.version),
         None => pkg.version.clone(),
     };
@@ -261,8 +270,12 @@ fn views_of(pkg: &WidgetPackageInfo) -> Vec<String> {
 /// can veto the countdown. Answered at once with the request's id.
 async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &WidgetPackageInfo) -> Response {
     let id = &pkg.id;
-    let reason = format!("install the widget {} for the user", pkg.name);
     let installed = packages::service().and_then(|s| s.approved_version(id));
+    let (op, verb) = match installed {
+        Some(_) => (UPDATE_OP, "update"),
+        None => (INSTALL_OP, "install"),
+    };
+    let reason = format!("{verb} the widget {} for the user", pkg.name);
     let facts = install_facts(pkg, installed.as_deref());
     // The person is shown every permission, never a shortened list: too many to show whole is
     // refused, and the agent is told what to do.
@@ -273,7 +286,7 @@ async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &Wi
         );
     }
     let beside = Beside { target: InstallTarget::for_package(pkg).to_map(), ..Default::default() };
-    match super::sensitive_handlers::file_request_with(state, uid, agent, "widget_install", &facts, &reason, beside).await {
+    match super::sensitive_handlers::file_request_with(state, uid, agent, op, &facts, &reason, beside).await {
         Ok(filed) => Json(json!({
             "status": "requested",
             "id": id,
