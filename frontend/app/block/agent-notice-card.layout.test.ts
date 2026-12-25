@@ -35,7 +35,8 @@ const TOKENS = `:root{
   --ui-font-size:12px;--ui-font-weight:500;--ui-pad-y:4px;--ui-pad-x:12px;--ui-gap:6px;--ui-height:26px;--ui-icon-size:12px;
 }
 body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
-/* The agent pane's own font is monospace and wraps far more than Arial. */
+/* The agent pane's own font: monospace, 15px, which wraps far more than Arial. */
+.view{font-size:15px;line-height:1.35}
 .view,.view button{font-family:Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;letter-spacing:.055em}
 .case{margin:0 0 8px;overflow:hidden}`;
 
@@ -50,7 +51,7 @@ const button = (label: string) => `<button type="button" class="ui-button"><span
 
 function pane(id: string, width: number, height: number, question = false): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
-    const asking = question ? `<div class="agent-question-panel" style="height:230px;min-height:0;overflow:hidden"></div>` : "";
+    const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${id}" class="view" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
 <div style="flex:1 1 auto;min-height:0;background:#181818"></div>
 <div class="agent-request-stack">${asking}<div class="pane-request-dock">
@@ -60,9 +61,9 @@ function pane(id: string, width: number, height: number, question = false): stri
 <p class="agent-notice-deadline">Starts in 0:22 unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
-<div class="agent-notice-actions">${button("Stop it")}${button("Always allow starts by Korp")}${button("Start now")}</div>
+<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow starts by Korp")}${button("Start now")}</div>
 </section></div></div>
-<div class="composer" style="flex:none;height:60px"></div></div></div>`;
+<div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:60px"></div></div></div>`;
 }
 
 const MEASURE = `
@@ -81,6 +82,13 @@ const over = (a, b) => {
   const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
   return Math.max(0, Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top));
 };
+// What is painted at a point just above or below Stop: its own row or the card, never the card's text.
+const at = (card, x, y) => {
+  card.scrollIntoView({ block: 'center' });
+  const el = document.elementFromPoint(x, y());
+  return el && el.closest('.agent-notice-title, .agent-notice-deadline, .agent-notice-body') ? 'text' : 'clear';
+};
+const firstLine = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0]; };
 const result = {};
 for (const view of document.querySelectorAll('.view')) {
   const q = (s) => view.querySelector(s);
@@ -94,6 +102,12 @@ for (const view of document.querySelectorAll('.view')) {
     deadline: shown(deadline),
     body: shown(q('.agent-notice-body p')),
     buttons: buttons.map(shown),
+    above: at(card, buttons[0].getBoundingClientRect().left + 20, () => buttons[0].getBoundingClientRect().top - 2),
+    below: at(card, buttons[0].getBoundingClientRect().left + 20, () => buttons[0].getBoundingClientRect().bottom + 2),
+    // How far the countdown's first line reaches under Stop's row (0: the line is whole).
+    countdownCut: Math.max(0, firstLine(deadline).bottom - q('.agent-notice-stop').getBoundingClientRect().top),
+    // With Stop's row stuck: how far the row stops short of the card's inside edge.
+    underRow: card.getBoundingClientRect().bottom - card.clientTop - q('.agent-notice-stop').getBoundingClientRect().bottom,
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
     titleCovered: over(buttons[0], title),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
@@ -110,6 +124,10 @@ interface Measured {
     buttons: number[];
     covered: number;
     titleCovered: number;
+    above: string;
+    below: string;
+    countdownCut: number;
+    underRow: number;
     pastRight: number;
     composerBelowPane: number;
 }
@@ -137,6 +155,7 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
             expect(m.covered, seen).toBeLessThanOrEqual(1);
             expect(m.pastRight, seen).toBeLessThanOrEqual(1);
             expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+            expect([m.above, m.below], seen).toEqual(["clear", "clear"]);
         });
     }
 
@@ -146,6 +165,9 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
         expect(m.title, seen).toBeGreaterThan(0.99);
         expect(m.buttons[0], seen).toBeGreaterThan(0.99);
         expect(m.titleCovered, seen).toBeLessThanOrEqual(1);
+        expect([m.above, m.below], seen).toEqual(["clear", "clear"]);
+        expect(m.countdownCut, seen).toBeLessThanOrEqual(1);
+        expect(Math.abs(m.underRow), seen).toBeLessThanOrEqual(1);
         expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
     });
 
