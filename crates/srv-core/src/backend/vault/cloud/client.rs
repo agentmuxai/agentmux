@@ -11,11 +11,14 @@ use std::time::Duration;
 use base64::Engine;
 use reqwest::Method;
 use ring::rand::{SecureRandom, SystemRandom};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::push::Push;
+use super::read::Row;
+use super::wire::{Head, MemberList};
 use super::{canon, request, wire};
 use crate::backend::storage::store::Store;
 use crate::muxbus::discovery::{self, CognitoSettings};
@@ -30,7 +33,7 @@ pub const STAGING_BASE: &str = "https://cloud.staging.agentmux.ai/vault-sync";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The most of an answer that is read.
-const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
 /// The sign-in a call is made with.
 pub struct SignIn {
@@ -98,6 +101,11 @@ fn is_collection_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Whether `id` can be a part version's name: it goes into a query as it is.
+fn is_version_id(id: &str) -> bool {
+    id.len() == 36 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+}
+
 /// The short code of a refusal, kept to what a code is made of.
 fn code_of(body: &[u8]) -> String {
     let code = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("error")?.as_str().map(str::to_string));
@@ -152,6 +160,77 @@ impl Client {
         }
         let body = self.call(sign_in, Method::GET, "/collections", Vec::new()).await?;
         serde_json::from_slice::<Answer>(&body).map(|a| a.collections).map_err(|_| Failed::Away)
+    }
+
+    /// The current head of the collection `collection`. Like everything read here it is only what the service says:
+    /// [`super::read`] checks it.
+    pub async fn head(&self, sign_in: &SignIn, collection: &str) -> Result<Head, Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            head: Head,
+        }
+        self.get::<Answer>(sign_in, collection, "head").await.map(|a| a.head)
+    }
+
+    /// The heads after generation `since`, oldest first, and whether there are more.
+    pub async fn heads_since(&self, sign_in: &SignIn, collection: &str, since: u64) -> Result<(Vec<Head>, bool), Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            heads: Vec<Head>,
+            more: bool,
+        }
+        self.get::<Answer>(sign_in, collection, &format!("headlog?since={since}")).await.map(|a| (a.heads, a.more))
+    }
+
+    /// The member lists after the one numbered `since`, oldest first; the service gives a page of them at a time.
+    pub async fn member_lists_since(&self, sign_in: &SignIn, collection: &str, since: u64) -> Result<Vec<MemberList>, Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            members: Vec<MemberList>,
+        }
+        self.get::<Answer>(sign_in, collection, &format!("members?since={since}")).await.map(|a| a.members)
+    }
+
+    /// Every record header row the service holds for the collection.
+    pub async fn records(&self, sign_in: &SignIn, collection: &str) -> Result<Vec<Row>, Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            records: Vec<Row>,
+        }
+        self.get::<Answer>(sign_in, collection, "records?since_gen=0").await.map(|a| a.records)
+    }
+
+    /// The sealed bytes of part `n` under the name `version_id`.
+    pub async fn part(&self, sign_in: &SignIn, collection: &str, n: u32, version_id: &str) -> Result<Vec<u8>, Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            data: String,
+        }
+        if !is_version_id(version_id) {
+            return Err(Failed::Away);
+        }
+        let answer = self.get::<Answer>(sign_in, collection, &format!("parts/{n}?v={version_id}")).await?;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(answer.data).map_err(|_| Failed::Away)
+    }
+
+    /// The machine key the calls are signed with, for [`super::read`] to open this machine's sealed copy with.
+    pub(super) fn seed(&self) -> &[u8; 32] {
+        &self.seed
+    }
+
+    /// One signed read of `what` in the collection `collection`.
+    async fn get<T: DeserializeOwned>(&self, sign_in: &SignIn, collection: &str, what: &str) -> Result<T, Failed> {
+        if !is_collection_id(collection) {
+            return Err(Failed::Away);
+        }
+        let body = self.call(sign_in, Method::GET, &format!("/c/{collection}/{what}"), Vec::new()).await?;
+        serde_json::from_slice(&body).map_err(|_| Failed::Away)
+    }
+
+    /// A client for a stand-in of the service, which speaks plain HTTP.
+    #[cfg(test)]
+    pub(super) fn stand_in(base: &str, seed: &[u8; 32], issuer: &str) -> Client {
+        Client { http: http_client(false).expect("a client"), base: base.to_string(), seed: Zeroizing::new(*seed), issuer: issuer.to_string() }
     }
 
     /// Sends a push of the collection `collection`: its parts, each on its own, and then the push that names them. The

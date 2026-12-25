@@ -43,9 +43,12 @@ pub struct Sealed {
     pub sealed: Vec<u8>,
 }
 
-/// A record that was opened: the id this machine knows it by, and its body (empty for a tombstone).
+/// A record that was opened: the id this machine knows it by, the versions its seal is bound to, and its body (empty for
+/// a tombstone).
 pub struct Opened {
     pub id: String,
+    pub version: Version,
+    pub base: Option<Version>,
     pub body: Zeroizing<Vec<u8>>,
 }
 
@@ -84,7 +87,7 @@ pub fn open(key: &Key, secret: &IdSecret, collection: &str, header: &RecordHeade
     if body.is_empty() != header.tombstone {
         return Err(Refused::Contents);
     }
-    Ok(Opened { id: id.to_string(), body: Zeroizing::new(body.to_vec()) })
+    Ok(Opened { id: id.to_string(), version: own, base, body: Zeroizing::new(body.to_vec()) })
 }
 
 #[cfg(test)]
