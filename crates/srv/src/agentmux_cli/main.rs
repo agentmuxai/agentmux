@@ -865,7 +865,7 @@ fn wait_gone(pid: u32, limit: Duration) -> bool {
 }
 
 fn user_home() -> Result<PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| "cannot find your home folder".to_string())
+    agentmux_common::home::dir().ok_or_else(|| "cannot find your home folder".to_string())
 }
 
 /// The person's home folder, when this channel has a login service that starts the server on this run's folder. A service
@@ -1471,3 +1471,8 @@ mod tests {
         assert_eq!(path_with_dir(None, existing(&["/usr/bin"])).to_string_lossy(), "/usr/bin");
     }
 }
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!(agentmux_remote::CHECKOUT_DIR, agentmux_procstats::CHECKOUT_DIR);

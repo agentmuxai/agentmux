@@ -53,6 +53,9 @@ pub(crate) struct DialogSpec {
     /// The folder the dialog starts in.
     pub dir: Option<PathBuf>,
     pub filters: Vec<Filter>,
+    /// The window the dialog belongs to (its HWND), so that it stays in front of it and that window waits for it.
+    /// Windows only, and never part of the helper's arguments.
+    pub owner: Option<isize>,
 }
 
 impl DialogSpec {
@@ -72,6 +75,11 @@ impl DialogSpec {
 
     pub(crate) fn filter(mut self, label: &str, extensions: &[&str]) -> Self {
         self.filters.push(Filter { label: label.to_string(), extensions: extensions.iter().map(|e| e.to_string()).collect() });
+        self
+    }
+
+    pub(crate) fn owner(mut self, hwnd: Option<isize>) -> Self {
+        self.owner = hwnd;
         self
     }
 
