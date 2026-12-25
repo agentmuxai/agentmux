@@ -780,9 +780,9 @@ describe("the question about a password an agent typed itself", () => {
         const text = dialog.textContent ?? "";
         expect(text).toContain("The new password was typed into the password-change form on");
         expect(text).toContain("vale typed the new password, so it knows it.");
-        expect(text).toContain("If you don't save it, your Vault password may stop working.");
+        expect(text).toContain("If you don't save it, the password in your Vault for this site may stop working.");
         // What a no costs comes first: in a narrow pane the rest of the card can be below the fold.
-        expect(text.indexOf("your Vault password may stop working")).toBeLessThan(text.indexOf("The new password was typed"));
+        expect(text.indexOf("the password in your Vault for this site may stop working")).toBeLessThan(text.indexOf("The new password was typed"));
         expect(text).toContain("the old one is kept in the entry's history");
         expect(document.body.textContent).toContain("vale changed your password on shop.example. Save the new one?");
         for (const untrue of ["wants to change", "The Vault makes", "the Vault makes", "never sees it", "ID and card details", "says:", "asked because"]) {

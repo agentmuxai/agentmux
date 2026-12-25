@@ -3448,7 +3448,7 @@
     "vault.use.allowOnce": "Allow once",
     "vault.use.typed.save": "Save",
     "vault.use.typed.header": "Save?",
-    "vault.use.typed.warning": "If you don't save it, your Vault password may stop working.",
+    "vault.use.typed.warning": "If you don't save it, the password in your Vault for this site may stop working.",
     "vault.use.typed.dontSave": "Don't save",
     "vault.activity.batchSecrets.one": "{{count}} secret",
     "vault.activity.batchSecrets.other": "{{count}} secrets",
