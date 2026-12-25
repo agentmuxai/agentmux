@@ -255,6 +255,20 @@
     gap: var(--space-2);
 }
 
+// Why a message was not sent can run to several sentences: in a narrow pane its words take a line of their own
+// rather than what is left between the class word and Dismiss.
+.chat-composer .ui-notice {
+    flex-wrap: wrap;
+
+    .ui-notice-body {
+        flex-basis: 16em;
+    }
+
+    .ui-notice-actions {
+        margin-left: auto;
+    }
+}
+
 .chat-composer-input {
     flex: 1 1 auto;
     min-width: 0;
