@@ -11,8 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The pane's block object, which the registry watches: present until deleted.
 const [blocks, setBlocks] = createSignal<Record<string, object | undefined>>({});
 const settings: Record<string, unknown> = {};
+// This window's workspace and its one tab: undefined until a test gives them, so nothing is known to have left.
+const [ws, setWs] = createSignal<{ oid: string; tabids: string[] } | undefined>(undefined);
+const [tabBlocks, setTabBlocks] = createSignal<string[]>([]);
 vi.mock("@/app/store/global", () => ({
-    MOS: { getMuxObjectAtom: (oref: string) => () => blocks()[oref] },
+    MOS: {
+        getMuxObjectAtom: (oref: string) => () => blocks()[oref],
+        getObjectValue: () => ({ blockids: tabBlocks() }),
+        makeORef: (otype: string, oid: string) => `${otype}:${oid}`,
+    },
+    workspace: () => ws(),
     getSettingsKeyAtom: (key: string) => () => settings[key],
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
@@ -27,6 +35,7 @@ import {
     endWaitingForYou,
     isAgentWaitingForYou,
     isWaitingForYou,
+    LEFT_WINDOW_MS,
     onWaitingEnded,
     startWaitingForYou,
     type UserAttention,
@@ -101,6 +110,38 @@ describe("waiting for you", () => {
         await Promise.resolve();
         expect(events.at(-1)).toEqual(["b4", expect.objectContaining({ type: "waiting-ended", reason: "closed" })]);
         expect(isWaitingForYou("b4")).toBe(false);
+    });
+
+    it("drops a pane's watched waits once it has moved to another window, without calling the ask ended", async () => {
+        vi.useFakeTimers();
+        const ended = vi.fn();
+        const stop = onWaitingEnded(ended);
+        setBlocks({ "block:m1": {} });
+        setWs({ oid: "ws1", tabids: ["t1"] });
+        setTabBlocks(["m1"]);
+        startWaitingForYou("m1", "question", "Which?", { stillWaiting: () => true });
+
+        // Out of one tab before it is in the other: not gone.
+        setTabBlocks([]);
+        await vi.advanceTimersByTimeAsync(LEFT_WINDOW_MS - 1);
+        setTabBlocks(["m1"]);
+        await vi.advanceTimersByTimeAsync(LEFT_WINDOW_MS);
+        expect(isWaitingForYou("m1")).toBe(true);
+
+        // This window showing another workspace has not lost the pane.
+        setWs({ oid: "ws2", tabids: ["t2"] });
+        setTabBlocks([]);
+        await vi.advanceTimersByTimeAsync(LEFT_WINDOW_MS);
+        expect(isWaitingForYou("m1")).toBe(true);
+
+        setWs({ oid: "ws1", tabids: ["t1"] });
+        await vi.advanceTimersByTimeAsync(LEFT_WINDOW_MS);
+        expect(isWaitingForYou("m1")).toBe(false);
+        expect(types()).toEqual(["m1:waiting-for-input", "m1:waiting-ended"]);
+        expect(ended).not.toHaveBeenCalled();
+        stop();
+        setWs(undefined);
+        vi.useRealTimers();
     });
 
     it("says of a countdown that it goes ahead unless stopped, and that it has an OS notification of its own", () => {
