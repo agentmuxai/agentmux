@@ -24,7 +24,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
 
 import * as global from "@/store/global";
 import { AwayRows } from "./host-popover-away";
-import { WAITING_MS } from "./host-popover-away-state";
+import { SETTLE_MS, WAITING_MS } from "./host-popover-away-state";
 
 const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
 const pairing = (id: string, createdMs: number, revoked = false, rest: { check_code?: string | null; confirmed?: boolean } = {}) => ({
@@ -199,6 +199,7 @@ describe("AgentMux Away in the host popover", () => {
         setSettings({ "away:allow": true });
         render(() => <AwayRows />);
         const matches = await screen.findByTestId("away-matches");
+        await waitFor(() => expect(matches).toBeEnabled(), { timeout: SETTLE_MS * 3 });
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE, confirmed: true })] }));
         fireEvent.click(matches);
         await waitFor(() => expect(rpc.AwayConfirmCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id, code: CODE }));
@@ -236,7 +237,9 @@ describe("AgentMux Away in the host popover", () => {
         });
         setSettings({ "away:allow": true });
         render(() => <AwayRows />);
-        fireEvent.click(await screen.findByTestId("away-matches"));
+        const matches = await screen.findByTestId("away-matches");
+        await waitFor(() => expect(matches).toBeEnabled(), { timeout: SETTLE_MS * 3 });
+        fireEvent.click(matches);
         const error = await screen.findByTestId("away-error");
         expect(error).toHaveTextContent("the code changed; compare the new one");
         expect(error).not.toHaveTextContent("FORBIDDEN");
@@ -423,6 +426,104 @@ describe("AgentMux Away in the host popover", () => {
             expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(4);
             await vi.advanceTimersByTimeAsync(60_000);
             expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(4);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps each row in its place while a check code shows, whatever order the list comes in", async () => {
+        const [a, b] = ["a".repeat(32), "b".repeat(32)];
+        const compared = () => pairing(b, 2_000, false, { check_code: CODE });
+        const earlier = () => pairing(a, 1_000, false, { check_code: "9999 9999 9999 9999 9999 9999" });
+        vi.useFakeTimers();
+        try {
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [compared()] }));
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(SETTLE_MS);
+            const row = screen.getByTestId("away-paired");
+            const matches = screen.getByTestId("away-matches");
+            // An earlier pairing now comes first in the list, with a code of its own.
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [earlier(), compared()] }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            expect(screen.getAllByTestId("away-paired")).toHaveLength(2);
+            expect(screen.getAllByTestId("away-paired")[0]).toBe(row);
+            expect(screen.getAllByTestId("away-matches")[0]).toBe(matches);
+            await vi.advanceTimersByTimeAsync(SETTLE_MS);
+            fireEvent.click(matches);
+            expect(rpc.AwayConfirmCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: b, code: CODE });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("lets It matches be pressed only after a check code has been on screen for a second, and again after it changes", async () => {
+        const id = "c".repeat(32);
+        let shown = CODE;
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1, false, { check_code: shown })] }));
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-matches")).toBeDisabled();
+            expect(screen.getByTestId("away-no-match")).toBeEnabled();
+            await vi.advanceTimersByTimeAsync(SETTLE_MS - 100);
+            expect(screen.getByTestId("away-matches")).toBeDisabled();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(screen.getByTestId("away-matches")).toBeEnabled();
+            shown = "9999 4567 8901 2345 6789 0123";
+            await vi.advanceTimersByTimeAsync(WAITING_MS - SETTLE_MS);
+            expect(screen.getByTestId("away-check-code")).toHaveTextContent(shown);
+            expect(screen.getByTestId("away-matches")).toBeDisabled();
+            await vi.advanceTimersByTimeAsync(SETTLE_MS);
+            expect(screen.getByTestId("away-matches")).toBeEnabled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reads the list at once when a new code is made, so an earlier unfinished pairing stops asking to be compared", async () => {
+        const id = "f".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1, false, { check_code: CODE })] }));
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-check")).toBeInTheDocument();
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...pairing(id, 1), ended_here: true }] }));
+            fireEvent.click(screen.getByTestId("away-pair"));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-code")).toBeInTheDocument();
+            expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reads the list twice more for a disconnected pairing that is still listed, and no more than that", async () => {
+        const id = "e".repeat(32);
+        const paired = () => pairing(id, 1, false, { confirmed: true });
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [paired()] }));
+        vi.useFakeTimers();
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...paired(), ended_here: true }] }));
+            fireEvent.click(screen.getByTestId("away-disconnect"));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId("away-paired")).toHaveTextContent("Disconnecting, not confirmed: try again");
+            const after = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WAITING_MS * 6);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(after + 2);
+            // Disconnect again: the list has caught up by the next read, and the row goes by itself.
+            fireEvent.click(screen.getByTestId("away-disconnect"));
+            await vi.advanceTimersByTimeAsync(0);
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+            await vi.advanceTimersByTimeAsync(WAITING_MS);
+            expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
         } finally {
             vi.useRealTimers();
         }

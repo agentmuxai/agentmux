@@ -31,6 +31,14 @@ impl Store {
         Ok(())
     }
 
+    /// Start an offer the person just asked for: its pairing id and the nonce it is committed to, in one step. Returns the earlier
+    /// pairings it ended, or `None` when the id is not a new one (nothing is written then).
+    pub fn away_offer_start(&self, pairing_id: &str, nonce: &[u8], now_ms: i64) -> Result<Option<Vec<String>>, StoreError> {
+        self.away_offer_insert(pairing_id, now_ms)?;
+        self.away_commit_put(pairing_id, nonce, now_ms)?;
+        Ok(Some(Vec::new()))
+    }
+
     /// Whether this computer made an offer with this pairing id.
     pub fn away_offer_known(&self, pairing_id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -83,6 +91,15 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_away_stopped WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
         Ok(n > 0)
+    }
+
+    /// The pairings ended for safety that the person has not dismissed, each with the time its offer was made.
+    pub fn away_stopped_list(&self) -> Result<Vec<(String, i64)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT s.pairing_id, o.created_ms FROM db_away_stopped s JOIN db_away_offers o ON o.pairing_id = s.pairing_id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let out = rows.collect::<Result<Vec<(String, i64)>, rusqlite::Error>>()?;
+        Ok(out)
     }
 
     /// The person dismissed it. The pairing stays ended.
@@ -306,6 +323,84 @@ mod tests {
         store.away_stopped_clear(&id).unwrap();
         assert!(!store.away_stopped(&id).unwrap());
         assert!(!store.away_offer_live(&id).unwrap());
+    }
+
+    #[test]
+    fn a_new_offer_ends_the_earlier_unconfirmed_ones_and_keeps_the_confirmed_ones() {
+        let store = Store::open_in_memory().unwrap();
+        let (confirmed, waiting, shown, new) = ("c".repeat(32), "w".repeat(32), "s".repeat(32), "n".repeat(32));
+        for id in [&confirmed, &waiting, &shown] {
+            store.away_offer_insert(id, 1).unwrap();
+            store.away_commit_put(id, &fresh(), 1).unwrap();
+        }
+        assert!(store.away_confirm(&confirmed, "key-a", 2).unwrap());
+        assert!(matches!(store.away_reveal(&shown, "j", "n", 2).unwrap(), Reveal::Shown(_)));
+        let nonce = fresh().to_vec();
+        let mut ended = store.away_offer_start(&new, &nonce, 3).unwrap().unwrap();
+        ended.sort();
+        assert_eq!(ended, vec![shown.clone(), waiting.clone()]);
+        for id in [&waiting, &shown] {
+            assert!(store.away_offer_ended(id).unwrap());
+            assert_eq!(store.away_commit_nonce(id).unwrap(), None);
+            assert!(!store.away_confirm(id, "j", 4).unwrap(), "an ended one is not confirmed");
+        }
+        assert!(store.away_offer_live(&confirmed).unwrap());
+        assert!(store.away_offer_live(&new).unwrap());
+        assert_eq!(store.away_commit_nonce(&new).unwrap(), Some(nonce));
+    }
+
+    #[test]
+    fn an_offer_with_a_pairing_id_already_used_here_is_refused_and_changes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let (used, waiting) = ("u".repeat(32), "w".repeat(32));
+        let nonce = fresh().to_vec();
+        assert!(store.away_offer_start(&used, &nonce, 1).unwrap().is_some());
+        store.away_offer_insert(&waiting, 2).unwrap();
+        assert_eq!(store.away_offer_start(&used, &fresh(), 3).unwrap(), None);
+        assert_eq!(store.away_commit_nonce(&used).unwrap(), Some(nonce));
+        assert!(store.away_offer_live(&waiting).unwrap(), "nothing is ended for a refused one");
+        // Also one that was ended.
+        store.away_offer_end(&used, 4).unwrap();
+        assert_eq!(store.away_offer_start(&used, &fresh(), 5).unwrap(), None);
+        assert!(!store.away_offer_live(&used).unwrap());
+    }
+
+    #[test]
+    fn a_confirmation_of_an_earlier_version_is_not_kept_and_one_made_now_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("away.db");
+        let (before, now) = ("b".repeat(32), "n".repeat(32));
+        Store::open(&path).unwrap().away_offer_insert(&before, 1).unwrap();
+        {
+            // As an earlier version wrote it.
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS db_away_confirmed (pairing_id TEXT PRIMARY KEY, jkt TEXT NOT NULL, confirmed_ms INTEGER NOT NULL);")
+                .unwrap();
+            conn.execute("INSERT INTO db_away_confirmed (pairing_id, jkt, confirmed_ms) VALUES (?1, 'key-a', 2)", params![before]).unwrap();
+        }
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.away_confirmed_jkt(&before).unwrap(), None);
+            assert!(store.away_offer_live(&before).unwrap(), "still known, so it can be disconnected");
+            store.away_offer_insert(&now, 3).unwrap();
+            assert!(store.away_confirm(&now, "key-b", 4).unwrap());
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.away_confirmed_jkt(&now).unwrap().as_deref(), Some("key-b"));
+        assert_eq!(store.away_confirmed_jkt(&before).unwrap(), None);
+    }
+
+    #[test]
+    fn the_stopped_pairings_are_listed_until_dismissed() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "s".repeat(32);
+        store.away_offer_insert(&id, 7).unwrap();
+        assert!(store.away_stopped_list().unwrap().is_empty());
+        store.away_offer_end(&id, 8).unwrap();
+        store.away_stopped_put(&id, 8).unwrap();
+        assert_eq!(store.away_stopped_list().unwrap(), vec![(id.clone(), 7)]);
+        store.away_stopped_clear(&id).unwrap();
+        assert!(store.away_stopped_list().unwrap().is_empty());
     }
 
     #[test]

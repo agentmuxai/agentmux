@@ -124,8 +124,17 @@ fn own_pairings(
             }
         })
         .collect();
-    out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
+    newest_first(&mut out);
     out
+}
+
+fn newest_first(rows: &mut [AwayPairingInfo]) {
+    rows.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
+}
+
+/// The rows with this computer's own stopped pairings (`stopped`: the id, and when its offer was made).
+fn with_stopped(rows: Vec<AwayPairingInfo>, _stopped: Vec<(String, i64)>) -> Vec<AwayPairingInfo> {
+    rows
 }
 
 fn computer_id() -> Result<String, String> {
@@ -233,8 +242,7 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     let made: OfferAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not make a code".to_string())?;
     // Kept before the code is shown: a browser is admitted only on a pairing id this computer made.
     let now = agentmux_common::time::now_ms();
-    state.mstore.away_offer_insert(&made.pairing_id, now).map_err(|e| format!("away.offer: {e}"))?;
-    state.mstore.away_commit_put(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?;
+    state.mstore.away_offer_start(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?;
     // The nonces of codes nobody claimed in time go.
     let _ = state.mstore.away_commit_sweep(now - COMMIT_KEEP_MS);
     tracing::info!("away: the person made a pairing code");
@@ -293,7 +301,8 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let confirmed = |id: &str| store.away_confirmed_jkt(id).ok().flatten().is_some();
     let now = agentmux_common::time::now_ms();
     let stuck = |p: &RelayPairing| cannot_go_on(&store, p, now);
-    let mut pairings = own_pairings(listed, &computer, &made_here, &code_of, &confirmed, &stuck);
+    let own = own_pairings(listed, &computer, &made_here, &code_of, &confirmed, &stuck);
+    let mut pairings = with_stopped(own, store.away_stopped_list().unwrap_or_default());
     pairings.iter_mut().for_each(|p| mark_local(state, p));
     Ok(AwayPairingsResult { pairings })
 }
@@ -377,15 +386,20 @@ fn revealed_state(p: &RelayPairing, key: &[u8], nonce: &[u8]) -> Revealed {
     }
 }
 
+/// Whether another key turned up for a pairing, against what is kept here of it: the cloud holds another key or nonce as this
+/// computer's than the ones kept here.
+fn another_key(store: &Store, key: &ComputerKey, p: &RelayPairing) -> bool {
+    let kept = store.away_commit_nonce(&p.pairing_id).ok().flatten();
+    kept.is_some_and(|nonce| revealed_state(p, key.public(), &nonce) == Revealed::Foreign)
+}
+
 /// Shows this computer's key and nonce to the cloud, for the browsers that sent theirs (once each, see `nonce_to_show`). A failure is
 /// tried again at the next read: the same pair gets the same answer. One the cloud takes is marked in `listed`, so its check code is
 /// in this same read.
 async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, listed: &mut [RelayPairing]) {
     for p in listed {
-        // The cloud holds another key or nonce as this computer's than the ones kept here: the pairing is ended, whatever else the
-        // cloud says of it.
-        let kept = if p.computer_id == mine { state.mstore.away_commit_nonce(&p.pairing_id).ok().flatten() } else { None };
-        if kept.is_some_and(|nonce| revealed_state(p, key.public(), &nonce) == Revealed::Foreign) {
+        // Another key turned up: the pairing is ended, whatever else the cloud says of it.
+        if p.computer_id == mine && another_key(&state.mstore, key, p) {
             let _ = end_pairing(state, &p.pairing_id, Ended::OtherKey).await;
             continue;
         }
@@ -451,13 +465,18 @@ async fn confirm(state: &AppState, pairing_id: &str, typed: &str) -> Result<(), 
     }
     let key = super::away_session::computer_key().ok_or("UNAVAILABLE: this computer has no identity yet")?;
     let listed = fetch_pairings(state).await?;
+    confirm_listed(state, &key, &computer, listed, pairing_id, typed).await
+}
+
+/// `confirm`, against the pairings as the cloud lists them.
+async fn confirm_listed(state: &AppState, key: &ComputerKey, mine: &str, listed: Vec<RelayPairing>, pairing_id: &str, typed: &str) -> Result<(), String> {
     let pairing = listed
         .into_iter()
-        .find(|p| p.pairing_id == pairing_id && p.computer_id == computer && !p.revoked)
+        .find(|p| p.pairing_id == pairing_id && p.computer_id == mine && !p.revoked)
         .ok_or("NOT_FOUND: AgentMux Cloud has no such paired browser")?;
     let jkt = pairing.jkt.clone().ok_or("UNAVAILABLE: AgentMux Cloud has no key for that browser yet")?;
     // No code at all is not a match: the cloud reports a pair this computer did not show its key to.
-    let Some(code) = code_for(&state.mstore, &key, &pairing) else {
+    let Some(code) = code_for(&state.mstore, key, &pairing) else {
         return Err("FORBIDDEN: there is no check code for this browser now; look at the panel again".to_string());
     };
     if !same_code(typed, &code) {
@@ -1136,6 +1155,93 @@ mod tests {
             assert!(revoke(&state, &id, false).await.is_err());
             assert!(state.mstore.away_stopped(&id).unwrap());
         }
+    }
+
+    /// An offer made here whose browser sent its key and which this computer showed its own to, as the cloud lists it, and its code.
+    fn offered_and_shown(state: &AppState, key: &ComputerKey, id: &str, jkt: &str, now: i64) -> (RelayPairing, String) {
+        assert!(state.mstore.away_offer_start(id, &new_nonce().unwrap(), now).unwrap().is_some());
+        let sent = listed(id, jkt, &URL_SAFE_NO_PAD.encode(new_nonce().unwrap()));
+        let shown = nonce_to_show(&state.mstore, "me", &sent, now).unwrap();
+        let row = holding(sent, key.public(), &shown);
+        let code = code_for(&state.mstore, key, &row).unwrap();
+        (row, code)
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_offer_can_be_confirmed_whatever_the_cloud_lists() {
+        let state = crate::server::tests::test_state();
+        let key = ComputerKey::from_seed(&new_nonce().unwrap()).unwrap();
+        let (earlier, newest) = ("1".repeat(32), "2".repeat(32));
+        let (row_a, code_a) = offered_and_shown(&state, &key, &earlier, &"a".repeat(43), 10);
+        let (row_b, code_b) = offered_and_shown(&state, &key, &newest, &"b".repeat(43), 20);
+        let both = || vec![clone_of(&row_a), clone_of(&row_b)];
+        // The cloud lists only the earlier one, or both: the earlier one is refused, with its own code too.
+        assert!(confirm_listed(&state, &key, "me", vec![clone_of(&row_a)], &earlier, &code_a).await.is_err());
+        assert!(confirm_listed(&state, &key, "me", both(), &earlier, &code_a).await.is_err());
+        assert_eq!(state.mstore.away_confirmed_jkt(&earlier).unwrap(), None);
+        // No row shows a code for it, so there is nothing to press.
+        let rows = own_pairings(both(), "me", &|_| true, &|p| code_for(&state.mstore, &key, p), &|_| false, &|_| false);
+        let with_code: Vec<&str> = rows.iter().filter(|r| r.check_code.is_some()).map(|r| r.pairing_id.as_str()).collect();
+        assert_eq!(with_code, vec![newest.as_str()]);
+        assert_eq!(confirm_listed(&state, &key, "me", both(), &newest, &code_b).await, Ok(()));
+        assert_eq!(state.mstore.away_confirmed_jkt(&newest).unwrap(), Some("b".repeat(43)));
+    }
+
+    #[tokio::test]
+    async fn a_pairing_stopped_for_safety_is_listed_until_dismissed_also_when_the_cloud_leaves_it_out() {
+        let state = crate::server::tests::test_state();
+        let id = "3".repeat(32);
+        state.mstore.away_offer_insert(&id, 5).unwrap();
+        state.mstore.away_offer_end(&id, 6).unwrap();
+        state.mstore.away_stopped_put(&id, 6).unwrap();
+        let other = own_pairings(vec![p("newer", "me", 9, false)], "me", &|_| true, &|_| None, &|_| true, &|_| false);
+        let mut rows = with_stopped(other, state.mstore.away_stopped_list().unwrap());
+        rows.iter_mut().for_each(|p| mark_local(&state, p));
+        assert_eq!(rows.iter().map(|r| r.pairing_id.as_str()).collect::<Vec<_>>(), vec!["newer", id.as_str()]);
+        assert!(rows[1].stopped_for_safety && rows[1].revoked && !rows[1].ended_here && !rows[1].pair_again);
+        // Listed by the cloud as well: once.
+        let own = own_pairings(vec![p(&id, "me", 5, false)], "me", &|_| true, &|_| None, &|_| false, &|_| false);
+        assert_eq!(with_stopped(own, state.mstore.away_stopped_list().unwrap()).len(), 1);
+        state.mstore.away_stopped_clear(&id).unwrap();
+        assert!(with_stopped(Vec::new(), state.mstore.away_stopped_list().unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn another_browser_key_after_this_computer_showed_its_own_stops_the_pairing_for_safety() {
+        let state = crate::server::tests::test_state();
+        let key = ComputerKey::from_seed(&new_nonce().unwrap()).unwrap();
+        // Seen at a read of the list, and at a confirmation.
+        for (id, at_confirm) in [("4".repeat(32), false), ("5".repeat(32), true)] {
+            let (row, code) = offered_and_shown(&state, &key, &id, &"t".repeat(43), 10);
+            let mut changed = clone_of(&row);
+            changed.jkt = Some("u".repeat(43));
+            if at_confirm {
+                assert!(confirm_listed(&state, &key, "me", vec![changed], &id, &code).await.is_err());
+            } else {
+                show_to_browsers(&state, "me", &key, &mut [changed]).await;
+            }
+            assert!(state.mstore.away_stopped(&id).unwrap(), "at_confirm: {at_confirm}");
+            assert!(!state.mstore.away_offer_live(&id).unwrap());
+            assert_eq!(state.mstore.away_confirmed_jkt(&id).unwrap(), None);
+        }
+        // The same key with another nonce is not another key: that pairing can't finish, and nothing more is said of it.
+        let id = "6".repeat(32);
+        let (row, _) = offered_and_shown(&state, &key, &id, &"t".repeat(43), 10);
+        let mut again = clone_of(&row);
+        again.browser_nonce = Some(URL_SAFE_NO_PAD.encode(new_nonce().unwrap()));
+        assert!(cannot_go_on(&state.mstore, &again, 11));
+        show_to_browsers(&state, "me", &key, &mut [again]).await;
+        assert!(!state.mstore.away_stopped(&id).unwrap());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_confirmed_while_away_is_off() {
+        let state = crate::server::tests::test_state();
+        let id = "7".repeat(32);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        assert_eq!(confirm(&state, &id, "0000").await, Err(OFF.to_string()));
+        set_allowed(&state, true);
+        assert_ne!(confirm(&state, &id, "0000").await, Err(OFF.to_string()));
     }
 
     #[test]

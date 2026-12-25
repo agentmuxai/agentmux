@@ -21,6 +21,9 @@ export const WATCH_MS = 4000;
 /** How often the list is read while the panel shows a live pairing and no code is showing: slower than for a code. */
 export const WAITING_MS = 10_000;
 
+/** How long "It matches" waits after a check code appears or changes, or a row moves, so a click is for what the person has read. */
+export const SETTLE_MS = 1000;
+
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
 export type AwayCode = { code: string; expiresAt: number };
 
