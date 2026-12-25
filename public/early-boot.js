@@ -56,3 +56,93 @@
         say("Still connecting. If this stays, reload the page.");
     }, 15000);
 })();
+
+// A new floating window is shown once its page paints, which is before the app and the pane are there to take keys:
+// what a person typed in that gap was dropped, for seconds on a busy computer. The keys are kept from here and typed
+// into the pane's text field once it has the caret and can take them. A pane whose field cannot take them yet has
+// data-typing-wait on an element around it, and fires agentmux:typing-ready on the window when it can.
+(function () {
+    var query = new URLSearchParams(location.search);
+    // A pre-warmed window's page was loaded long before it got a pane.
+    if (!query.get("floatingPaneId") || query.get("pane-pool") === "1") return;
+    var kept = [];
+    var giveUp = setTimeout(stop, 30000);
+
+    function focusedField() {
+        var el = document.activeElement;
+        if (!el) return null;
+        if (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|password|email|url|)$/.test(el.type))) return el;
+        return el.closest('[contenteditable=""], [contenteditable="true"]') ? el : null;
+    }
+    /** The hidden input a pane holds the caret with while it has nothing to type into (block.tsx). */
+    function isAnchor(el) {
+        return el.classList.contains("dummy-focus");
+    }
+    /** The pane's own field, when it can take what was typed. */
+    function ready(el) {
+        return !!el && !!el.closest("[data-blockid]") && !isAnchor(el) && !el.closest("[data-typing-wait]") && !el.readOnly;
+    }
+    function stop() {
+        kept = [];
+        clearTimeout(giveUp);
+        window.removeEventListener("keydown", onKey, true);
+        document.removeEventListener("focusin", later, true);
+        window.removeEventListener("agentmux:typing-ready", later);
+    }
+    function insert(text) {
+        if (text) document.execCommand("insertText", false, text);
+    }
+    function pressEnter(el) {
+        var init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+        // Unhandled, it is a new line, as the key itself would be.
+        if (el.dispatchEvent(new KeyboardEvent("keydown", init)) && el.tagName !== "INPUT") insert("\n");
+        el.dispatchEvent(new KeyboardEvent("keyup", init));
+    }
+    function deliver() {
+        var el = focusedField();
+        if (!ready(el)) return;
+        var keys = kept;
+        stop();
+        var text = "";
+        keys.forEach(function (key) {
+            if (key !== "Enter") {
+                text += key;
+                return;
+            }
+            insert(text);
+            text = "";
+            pressEnter(el);
+        });
+        insert(text);
+    }
+    function later() {
+        setTimeout(deliver, 0);
+    }
+    function onKey(e) {
+        var field = focusedField();
+        // The pane can take keys: what was kept goes in first, and this key follows by itself.
+        if (ready(field)) return deliver();
+        // Typing somewhere else, such as a prompt over the pane: theirs to type, and nothing kept belongs there.
+        if (field && !field.closest("[data-blockid]")) return stop();
+        var at = document.activeElement;
+        if (at && /^(BUTTON|A|SELECT|INPUT)$/.test(at.tagName) && !field) return;
+        if (e.key === "Escape") {
+            kept = [];
+            return;
+        }
+        if (e.isComposing || e.keyCode === 229) return;
+        if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState("AltGraph")) return;
+        if (e.key === "Backspace") kept.pop();
+        else if (e.key === "Enter" || Array.from(e.key).length === 1) kept.push(e.key);
+        else return;
+        // A field that cannot take the key yet must not get it too, or it would be typed twice. With no such field
+        // the key goes on: a pane with nothing to type into has shortcuts of its own.
+        if (!field || isAnchor(field)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    }
+
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", later, true);
+    window.addEventListener("agentmux:typing-ready", later);
+})();
