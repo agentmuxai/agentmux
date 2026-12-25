@@ -200,14 +200,16 @@ mod tests {
         .unwrap()
     }
 
-    /// A message for one computer can't go to another on the same release, even when its own address does not answer.
+    /// A message for one computer can't go to another on the same release, even when its own address does not
+    /// answer. Both also announce the same bridge address, as computers do.
     #[test]
     fn a_peer_is_called_only_at_addresses_it_announced() {
         let listed = listed_address(&announcement(ONE, "192.0.2.1"));
-        listed_address(&announcement(ONE, "192.0.2.7"));
+        listed_address(&announcement(ONE, "198.51.100.1"));
+        listed_address(&announcement(OTHER, "198.51.100.1"));
         listed_address(&announcement(OTHER, "192.0.2.2"));
-        assert_eq!(addresses_of(&peer(ONE, &listed)), ["192.0.2.1", "192.0.2.7"]);
-        assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2")), ["192.0.2.2"]);
+        assert_eq!(addresses_of(&peer(ONE, &listed)), ["192.0.2.1", "198.51.100.1"]);
+        assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2")), ["192.0.2.2", "198.51.100.1"]);
     }
 
     #[test]
