@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::backend::fs_ops;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    FsAgentFolder, FsCreateReq, FsDeleteReq, FsEmptyResult, FsGitStatus, FsLinkFileReq, FsListReq, FsListResult, FsOpCancelReq, FsOpResolveReq,
+    FsAgentFolder, FsCreateReq, FsDeleteReq, FsEmptyResult, FsGitStatus, FsLinkFileReq, FsListReq, FsListResult, FsOpCancelReq, FsOpResolveReq, FsOpRunningReq, FsOpRunningResult,
     FsOpResult, FsOpResults, FsOpStartReq, FsOpStartResult, FsPathReq, FsPlace, FsPlaceKind, FsPlacesReq, FsPlacesResult,
     FsCreateResult, FsRenameReq, FsRenameResult, FsRestoreReq, FsTrashReq, FsUnwatchReq, FsWatchReq,
     FsWatchResult,
@@ -329,8 +329,13 @@ pub(crate) async fn fs_op_start(state: &AppState, cmd: FsOpStartReq) -> Result<F
 /// `fs.op.resolve` → touches only the op's in-memory controls, so it answers
 /// at once, on the async thread.
 pub(crate) fn fs_op_resolve(cmd: FsOpResolveReq) -> Result<FsEmptyResult, String> {
-    fs_ops::jobs::JOBS.resolve(&cmd.op_id, cmd.choice, cmd.apply_to_all)?;
+    fs_ops::jobs::JOBS.resolve(&cmd.op_id, Some(cmd.question), cmd.choice, cmd.apply_to_all)?;
     Ok(FsEmptyResult {})
+}
+
+/// `fs.op.running`.
+pub(crate) fn fs_op_running(cmd: FsOpRunningReq) -> Result<FsOpRunningResult, String> {
+    Ok(FsOpRunningResult { running: fs_ops::jobs::JOBS.running(&cmd.op_ids) })
 }
 
 /// `fs.op.cancel`.
@@ -425,6 +430,7 @@ fn register_fs_jobs(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
     engine.register_typed("fs.op.resolve", |cmd: FsOpResolveReq, _ctx| async move { fs_op_resolve(cmd) });
     engine.register_typed("fs.op.cancel", |cmd: FsOpCancelReq, _ctx| async move { fs_op_cancel(cmd) });
+    engine.register_typed("fs.op.running", |cmd: FsOpRunningReq, _ctx| async move { fs_op_running(cmd) });
 }
 
 pub fn register_fs_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -473,6 +479,7 @@ mod tests {
             ("fs.op.start", "FsOpStartReq", "FsOpStartResult"),
             ("fs.op.resolve", "FsOpResolveReq", "FsEmptyResult"),
             ("fs.op.cancel", "FsOpCancelReq", "FsEmptyResult"),
+            ("fs.op.running", "FsOpRunningReq", "FsOpRunningResult"),
             ("fs.git_status", "FsPathReq", "FsGitStatus"),
             ("fs.agent_folder", "FsPathReq", "FsAgentFolder"),
             ("fs.link_file_check", "FsLinkFileReq", "FsLinkFileCheck"),

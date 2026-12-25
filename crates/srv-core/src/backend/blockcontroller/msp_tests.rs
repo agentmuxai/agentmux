@@ -48,7 +48,7 @@ fn opened(resume: Option<&str>) -> MspSession {
 }
 
 fn send(s: &mut MspSession, text: &str) -> (u64, Value) {
-    match s.prompt(text).unwrap() {
+    match s.prompt(text, None).unwrap() {
         PromptOutcome::Send { id, line } => (id, parse(&line)),
         other => panic!("expected a send, got {other:?}"),
     }
@@ -92,8 +92,8 @@ fn without_session_mcp_granted_the_session_starts_without_servers() {
 fn a_message_before_the_session_waits_and_starts_the_turn_when_it_opens() {
     let mut s = MspSession::new();
     let init = s.begin("C:/a".into(), Map::new(), None);
-    assert_eq!(s.prompt("one").unwrap(), PromptOutcome::Queued { reopen: None });
-    assert_eq!(s.prompt("two").unwrap(), PromptOutcome::Queued { reopen: None });
+    assert_eq!(s.prompt("one", None).unwrap(), PromptOutcome::Queued { reopen: None });
+    assert_eq!(s.prompt("two", None).unwrap(), PromptOutcome::Queued { reopen: None });
     assert!(s.turn_active(), "a waiting message is a turn in flight");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
     let start = id_of(&fx.send[1]);
@@ -109,7 +109,7 @@ fn a_message_before_the_session_waits_and_starts_the_turn_when_it_opens() {
 fn a_waiting_message_survives_a_restart() {
     let mut s = MspSession::new();
     s.begin("C:/a".into(), Map::new(), None);
-    s.prompt("hello").unwrap();
+    s.prompt("hello", None).unwrap();
     s.begin("C:/a".into(), Map::new(), None);
     assert!(s.turn_active());
 }
@@ -310,14 +310,14 @@ fn a_session_refused_for_an_mcp_name_the_host_has_is_asked_again_without_ours() 
 fn a_name_clash_with_a_server_that_is_not_ours_is_not_worked_around() {
     let mut s = MspSession::new();
     let init = s.begin("C:/a".into(), agentmux_mcp(), None);
-    s.prompt("hi").unwrap();
+    s.prompt("hi", None).unwrap();
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
     let start = id_of(&fx.send[1]);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "error": {"code": -32030, "message": "rejected", "data": {"kind": "commandRejected", "reason": "session_mcp_name_conflict"}}}));
     assert!(!fx.hide, "the refusal is shown");
     assert!(fx.send.is_empty(), "no second request without our servers");
     assert!(fx.append.iter().any(|l| l.contains("clashes with AgentMux's own")), "{:?}", fx.append);
-    assert!(s.prompt("again").is_err());
+    assert!(s.prompt("again", None).is_err());
 }
 
 fn ours(command: &str, agent: &str) -> Map<String, Value> {
@@ -357,14 +357,14 @@ fn the_workspace_server_is_ours_only_with_the_same_program_and_agent() {
 fn a_refused_session_fails_the_waiting_message_and_later_ones() {
     let mut s = MspSession::new();
     let init = s.begin("C:/a".into(), Map::new(), None);
-    s.prompt("hi").unwrap();
+    s.prompt("hi", None).unwrap();
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
     let start = id_of(&fx.send[1]);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "error": {"code": -32030, "message": "refused", "data": {"kind": "commandRejected"}}}));
     assert!(!fx.hide);
     assert_eq!(fx.append, [TURN_ENDED_BY_SRV]);
     assert_eq!(fx.turn_active, Some(false));
-    assert!(s.prompt("again").is_err());
+    assert!(s.prompt("again", None).is_err());
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn a_refused_initialize_fails_the_session() {
     let init = s.begin("C:/a".into(), Map::new(), None);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "error": {"code": -32600, "message": "bad"}}));
     assert!(fx.send.is_empty());
-    assert!(s.prompt("hi").is_err());
+    assert!(s.prompt("hi", None).is_err());
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn a_session_the_host_unloaded_is_resumed_for_the_next_message() {
     let mut s = opened(None);
     s.on_message(&json!({"jsonrpc": "2.0", "method": "session/closed", "params": {"sessionId": "s1", "reason": "idle", "viewCursor": null}}));
     assert_eq!(s.session_id(), None);
-    let PromptOutcome::Queued { reopen: Some(line) } = s.prompt("hi").unwrap() else { panic!("expected a reopen") };
+    let PromptOutcome::Queued { reopen: Some(line) } = s.prompt("hi", None).unwrap() else { panic!("expected a reopen") };
     let resume = parse(&line);
     assert_eq!(resume["method"], "session/resume");
     assert_eq!(resume["params"]["sessionId"], "s1");
@@ -519,12 +519,12 @@ async fn a_real_muse_serve_runs_a_turn_on_its_echo_provider() {
     );
     let c = controller();
     Controller::start(&c, meta, None, false).unwrap();
-    c.send_message("hello".into(), None).unwrap();
+    c.send_message("hello".into(), None, None).unwrap();
     assert!(c.health_monitor.is_active_turn(), "the message started a turn");
     assert!(idle_after(&c).await, "the turn ended");
     assert!(!c.health_monitor.is_active_turn());
     let sid = c.inner.lock().unwrap().session.session_id().map(str::to_string);
-    c.send_message("again".into(), None).unwrap();
+    c.send_message("again".into(), None, None).unwrap();
     assert!(idle_after(&c).await, "the second turn ended");
     assert_eq!(c.inner.lock().unwrap().session.session_id().map(str::to_string), sid, "same session");
     Controller::stop(&c, true, STATUS_DONE).unwrap();
@@ -626,13 +626,13 @@ async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
     );
     let c = controller();
     Controller::start(&c, meta.clone(), None, false).unwrap();
-    c.send_message("hello".into(), None).unwrap();
+    c.send_message("hello".into(), None, None).unwrap();
     assert!(idle_after(&c).await, "the turn ended");
     let old = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a session");
     assert_eq!(c.start_fresh_session(), Ok(Some(old.clone())));
-    assert!(c.send_message("again".into(), None).is_err(), "the process is closed: the caller starts it");
+    assert!(c.send_message("again".into(), None, None).is_err(), "the process is closed: the caller starts it");
     Controller::start(&c, meta, None, false).unwrap();
-    c.send_message("again".into(), None).unwrap();
+    c.send_message("again".into(), None, None).unwrap();
     assert!(idle_after(&c).await, "the turn in the new session ended");
     let new = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a new session");
     assert_ne!(new, old, "a fresh start opened a new session");
@@ -714,10 +714,10 @@ async fn a_real_muse_serve_refusing_a_compaction_tells_the_agent() {
     let block = format!("msp-compact-{}", uuid::Uuid::new_v4());
     let c = MspController::new(block.clone(), None, None, None, None);
     Controller::start(&c, meta, None, false).unwrap();
-    c.send_message("hello".into(), None).unwrap();
+    c.send_message("hello".into(), None, None).unwrap();
     assert!(idle_after(&c).await, "the turn ended");
     crate::backend::context_reading::begin_acp_compaction(&block);
-    c.send_message("/compact".into(), None).unwrap();
+    c.send_message("/compact".into(), None, None).unwrap();
     let mut note = String::new();
     for _ in 0..50 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -796,7 +796,7 @@ fn a_waiting_message_on_a_resumed_session_starts_after_the_model_is_set() {
     let mut s = MspSession::new();
     let init = s.begin("C:/a".into(), Map::new(), Some("old".into()));
     s.chosen_model = Some("muse-spark-1.3".to_string());
-    s.prompt("hi").unwrap();
+    s.prompt("hi", None).unwrap();
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
     let resume = parse(&fx.send[1]);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": resume["id"], "result": {"session": {"sessionId": "old"}}}));
@@ -914,7 +914,7 @@ fn a_model_given_while_the_session_is_starting_is_set_once_it_opens() {
     let start = parse(&fx.send[1]);
     assert_eq!(start["params"]["modelId"], "muse-wonder-1.0");
     assert_eq!(s.switch_model("muse-spark-1.3"), None, "no session is open yet");
-    s.prompt("hi").unwrap();
+    s.prompt("hi", None).unwrap();
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(methods(&fx), ["session/setModel", "turn/start", "model/list"]);
     assert_eq!(parse(&fx.send[0])["params"]["model"]["modelId"], "muse-spark-1.3");
@@ -925,4 +925,150 @@ fn a_session_started_on_the_model_asked_for_is_not_set_again() {
     let (mut s, start) = given_model("muse-spark-1.3", None);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(methods(&fx), ["model/list"]);
+}
+
+/// Muse's own record of a user message, as it writes it.
+fn echo(text: &str) -> String {
+    json!({"jsonrpc": "2.0", "method": "item/completed", "params": {"sessionId": "s1", "item": {"itemId": "u1", "kind": "userMessage", "status": "completed", "text": text}}}).to_string()
+}
+
+#[tokio::test]
+async fn muses_record_of_a_delivered_message_says_who_sent_it() {
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::transcript::origin_sig::vet_lines;
+    let block = "blk-msp-origin";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, mut stdin) = mpsc::channel(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+    }
+    let note = "[AgentMux] the gate is on".to_string();
+    let person = MessageOrigin::user();
+    let sent = [
+        (person.as_model_text("say hello").into_owned(), RecordOrigin::new(person)),
+        ("[JEKT:FROM=agent1]\nhi".to_string(), RecordOrigin::new(MessageOrigin::from_sender("agent1"))),
+        (format!("go on\n\n{note}"), RecordOrigin { origin: MessageOrigin::system(), notes: vec![note.clone()], resend: false, unshown: false }),
+    ];
+    for (text, record) in &sent {
+        c.send_message(text.clone(), None, Some(record)).unwrap();
+        assert_eq!(parse(&stdin.try_recv().unwrap())["params"]["input"][0]["text"], text.as_str());
+        c.outlet().write(&echo(text));
+    }
+    // The same words again, which nobody delivered.
+    c.outlet().write(&echo("say hello"));
+
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    let mut lines: Vec<String> = String::from_utf8(stored).unwrap().lines().map(str::to_string).collect();
+    // A signed line made to show other words than it was signed over.
+    let mut changed = parse(&lines[0]);
+    changed["params"]["item"]["displayText"] = json!("something else");
+    lines.push(changed.to_string());
+    vet_lines(block, &mut lines);
+    let read: Vec<Value> = lines.iter().map(|l| parse(l)).collect();
+
+    assert_eq!(read.len(), 5);
+    for (i, kind) in ["user", "agent", "system"].into_iter().enumerate() {
+        assert_eq!(read[i]["amx"]["verified"], true, "{}", read[i]);
+        assert_eq!(read[i]["amx"]["origin"]["kind"], kind);
+    }
+    assert_eq!(read[0]["params"]["item"]["text"], "say hello", "the person's words are stored as typed");
+    assert!(read[0].get("message").is_none(), "{}", read[0]);
+    assert_eq!(read[1]["amx"]["origin"]["from"], "agent1");
+    assert_eq!(read[2]["amx"]["notes"], json!([note]));
+    assert!(read[3].get("amx").is_none(), "{}", read[3]);
+    assert!(read[4].get("amx").is_none(), "{}", read[4]);
+}
+
+#[tokio::test]
+async fn a_message_that_could_not_be_written_takes_back_its_own_entry_only() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-unsent";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, mut stdin) = mpsc::channel(1);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+    }
+    c.send_message("same words".into(), None, Some(&RecordOrigin::new(MessageOrigin::from_sender("agent1")))).unwrap();
+    // The channel is full: the person's copy of the same words is not written.
+    c.send_message("same words".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap_err();
+    stdin.try_recv().unwrap();
+    c.outlet().write(&echo("same words"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    assert_eq!(parse(String::from_utf8(stored).unwrap().trim())["amx"]["origin"]["from"], "agent1");
+}
+
+#[tokio::test]
+async fn words_waiting_for_a_processs_echo_go_when_that_process_ends() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-ended";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, _stdin) = mpsc::channel(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+        inner.generation = 2;
+    }
+    let person = RecordOrigin::new(MessageOrigin::user());
+    c.send_message("one".into(), None, Some(&person)).unwrap();
+    c.send_message("two".into(), None, Some(&person)).unwrap();
+    // An older process's output closing late leaves the running one's words.
+    c.outlet().stdout_closed(1);
+    c.outlet().write(&echo("one"));
+    c.outlet().stdout_closed(2);
+    c.outlet().write(&echo("two"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    let lines: Vec<Value> = String::from_utf8(stored).unwrap().lines().map(parse).collect();
+    assert_eq!(lines[0]["amx"]["origin"]["kind"], "user", "{}", lines[0]);
+    assert!(lines[1].get("amx").is_none(), "{}", lines[1]);
+}
+
+#[tokio::test]
+async fn the_words_of_a_refused_turn_stop_waiting() {
+    use crate::backend::message_origin::MessageOrigin;
+    let block = "blk-msp-refused";
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, Some(fs.clone()));
+    let (tx, mut stdin) = mpsc::channel(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = opened(None);
+    }
+    c.send_message("go on".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap();
+    let request = id_of(&stdin.try_recv().unwrap());
+    {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": request, "error": {"code": -32000, "message": "no"}}));
+        write_to_host(block, &mut inner, &fx);
+    }
+    // The same words from another source later are that source's, not the person's.
+    c.send_message("go on".into(), None, Some(&RecordOrigin::new(MessageOrigin::from_sender("agent1")))).unwrap();
+    c.outlet().write(&echo("go on"));
+    let stored = fs.read_file(block, "output").unwrap().unwrap();
+    assert_eq!(parse(String::from_utf8(stored).unwrap().trim())["amx"]["origin"]["from"], "agent1");
+}
+
+#[test]
+fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
+    use crate::backend::message_origin::MessageOrigin;
+    let person = RecordOrigin::new(MessageOrigin::user());
+    for (second, kept) in [(person.clone(), true), (RecordOrigin::new(MessageOrigin::from_sender("agent1")), false)] {
+        let mut s = MspSession::new();
+        let init = s.begin("C:/a".into(), Map::new(), None);
+        s.prompt("one", Some(&person)).unwrap();
+        s.prompt("two", Some(&second)).unwrap();
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        let noted = fx.expect.as_ref().map(|w| (w.text.clone(), w.source.clone()));
+        assert_eq!(noted, kept.then(|| ("one\n\ntwo".to_string(), person.clone())));
+    }
 }

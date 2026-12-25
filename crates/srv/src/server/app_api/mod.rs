@@ -63,6 +63,7 @@ pub(crate) mod agent_export;
 pub(crate) mod agent_retire;
 pub(crate) mod agent_handover;
 pub(crate) mod agent_move;
+mod agent_move_archive;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
@@ -228,6 +229,7 @@ mod sent_files;
 mod shells;
 pub(crate) mod kanban;
 mod kanban_audit;
+mod kanban_decide;
 mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
@@ -241,6 +243,7 @@ pub(crate) mod factory_waiting;
 pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(in crate::server) mod jobs_widget;
 pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
@@ -329,6 +332,9 @@ mod memory_error_kind_tests;
 #[cfg(test)]
 #[path = "tests/global_memory_error_kind_tests.rs"]
 mod global_memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_stamp_tests.rs"]
+mod global_memory_stamp_tests;
 #[cfg(test)]
 #[path = "tests/owner_error_kind_tests.rs"]
 mod owner_error_kind_tests;

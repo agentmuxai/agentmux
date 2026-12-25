@@ -27,7 +27,7 @@ use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_factory_gates::{FactoryWatch, GateRule, GateWho};
 use crate::backend::storage::work_queue::work_state;
-use crate::backend::storage::work_spend::stage_of;
+use crate::backend::storage::work_spend::factory_stage_of;
 
 const EVENT: &str = "gate_waiting_over";
 const TICK: Duration = Duration::from_secs(60);
@@ -87,7 +87,7 @@ fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[Fac
     for rule in rules_of(&graph).iter().filter(|r| tracked(r)) {
         // The waiting tasks of this gate, each with how long it has waited.
         let mut waiting: Vec<(i64, &BoardTask)> = Vec::new();
-        for task in tasks.iter().filter(|t| t.item.state != work_state::CANCELLED && stage_of(t) == rule.after && waits_at(t, rule, &marks)) {
+        for task in tasks.iter().filter(|t| t.item.state != work_state::CANCELLED && factory_stage_of(t) == rule.after && waits_at(t, rule, &marks)) {
             let key = (board.id.clone(), rule.id.clone(), task.item.id.clone());
             let since = *waits.since.entry(key.clone()).or_insert_with(|| last_change(task).min(now));
             seen.insert(key);

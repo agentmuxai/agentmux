@@ -19,12 +19,22 @@ const h = vi.hoisted(() => ({
     pushNotification: vi.fn(),
     discardFails: false,
     closeFails: false,
+    openFails: false,
     open: [] as unknown[],
     windows: 2,
+    floating: [] as { label: string; windowId: string | null }[],
+    asks: [] as { oref: string; ask: number }[],
+    keepsRunning: false,
+    settles: [] as string[],
 }));
 
 vi.mock("@/app/store/services", () => ({
-    ObjectService: { GetObject: (oref: string) => h.windowRecord(oref) },
+    ObjectService: {
+        GetObject: (oref: string) => h.windowRecord(oref),
+        UpdateObjectMeta: async (oref: string, meta: Record<string, unknown>) => {
+            h.asks.push({ oref, ask: meta["window:closeask"] as number });
+        },
+    },
     WindowService: {
         WindowAgents: async (id: string) => {
             h.calls.push(`agents:${id}`);
@@ -37,6 +47,9 @@ vi.mock("@/app/store/services", () => ({
         TakeClosedWindow: async (ws: string) => {
             h.calls.push(`take:${ws}`);
             return { workspaceid: ws, x: 10, y: 20 };
+        },
+        ReleaseClosedWindow: async (ws: string) => {
+            h.calls.push(`release:${ws}`);
         },
         DeleteClosedWindow: async (ws: string) => {
             h.calls.push(`delete:${ws}`);
@@ -54,12 +67,16 @@ vi.mock("@/store/global", () => ({
             h.calls.push(label ? `close:${label}` : "close");
             if (h.closeFails) throw new Error("the window would not close");
         },
+        focusWindow: async (label: string) => void h.calls.push(`focus:${label}`),
+        getAboutModalDetails: () => ({ keepsRunning: h.keepsRunning }),
         openRestoredWindow: async (w: { workspaceid: string }) => {
             h.calls.push(`open:${w.workspaceid}`);
+            if (h.openFails) throw new Error("no window");
             return "window-3";
         },
     }),
     pushNotification: h.pushNotification,
+    openFloatingPaneEntriesAtom: () => h.floating,
 }));
 vi.mock("@/store/rpc-api", () => ({
     RpcApi: {
@@ -75,6 +92,14 @@ vi.mock("@/app/store/modalmodel", () => ({
         return { close: () => {} };
     },
     modalsModel: { isModalOpen: (component: unknown) => h.open.includes(component) },
+}));
+// The panes' held messages: the close must not go on before this has answered.
+vi.mock("@/app/view/agent/hooks/held-on-leaving", () => ({
+    settleHeldForClose: async (keepsRunning: boolean) => {
+        await new Promise((r) => setTimeout(r, 0));
+        h.settles.push(`${keepsRunning ? "send" : "box"}:${h.calls.some((c) => c.startsWith("close")) ? "late" : "in time"}`);
+        return async () => void h.settles.push("unbox");
+    },
 }));
 vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm" }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (type: string, id: string) => `${type}:${id}` }));
@@ -106,8 +131,13 @@ beforeEach(() => {
     h.modals = [];
     h.discardFails = false;
     h.closeFails = false;
+    h.openFails = false;
     h.open = [];
     h.windows = 2;
+    h.floating = [];
+    h.asks = [];
+    h.keepsRunning = false;
+    h.settles = [];
     h.pushNotification.mockReset();
 });
 
@@ -207,6 +237,41 @@ describe("the close warning", () => {
         await tick();
         expect(h.calls).toContain('config:{"window:confirmcloseworking":false}');
         expect(h.calls).toContain("close");
+    });
+});
+
+describe("closing the last window while AgentMux stays running", () => {
+    const floats = [[], [{ label: "floating-1", windowId: "winF" }]];
+    beforeEach(() => {
+        h.windows = 1;
+        h.keepsRunning = true;
+        h.agents = [agent("Korp", true)];
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("asks nothing, its agents keep running (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        expect(closeKeepsAgentsRunning({}, 1, true)).toBe(true);
+        await requestCloseWindow();
+        expect(h.modals).toHaveLength(0);
+        expect(h.calls).toEqual(["agents:win-1", "close"]);
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("says AgentMux keeps running when its agents stop (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.settings = { "agents:always_available": false };
+        expect(closeKeepsAgentsRunning(h.settings, 1, true)).toBe(false);
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain(
+            "This stops 1 agent. AgentMux keeps running; the window stays in Default Workspace and comes back with the next window you open."
+        );
+        expect(h.modals[0].props.description).not.toContain("AgentMux closes");
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("keeps its words when AgentMux ends with the window (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.keepsRunning = false;
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain("This stops 1 agent. AgentMux closes;");
     });
 });
 
@@ -377,6 +442,18 @@ describe("closed windows", () => {
         expect(h.calls).toEqual(["take:ws-1", "open:ws-1"]);
     });
 
+    it("reopen once when the row is clicked again while the window is opening", async () => {
+        await Promise.all([reopenClosedWindow("ws-1"), reopenClosedWindow("ws-1")]);
+        expect(h.calls).toEqual(["take:ws-1", "open:ws-1"]);
+    });
+
+    it("can be taken again at once when the window could not be opened", async () => {
+        h.openFails = true;
+        await reopenClosedWindow("ws-1");
+        expect(h.calls).toEqual(["take:ws-1", "open:ws-1", "release:ws-1"]);
+        expect(h.pushNotification).toHaveBeenCalled();
+    });
+
     it("are removed without reopening", async () => {
         await removeClosedWindow("ws-1");
         expect(h.calls).toEqual(["delete:ws-1"]);
@@ -411,5 +488,136 @@ describe("closing a window with unsaved Editor text", () => {
     it("closes once the person says discard", async () => {
         await asked(true);
         expect(h.calls).toContain("close");
+    });
+});
+
+describe("closing the last window while a floating pane holds unsaved Editor text", () => {
+    /** The pane's record: `unsaved` files, and `answer` to whatever was last asked of it (none: silent). */
+    function pane(unsaved: number, answer?: "asking" | "go" | "stay") {
+        h.windows = 1;
+        h.floating = [{ label: "float-1", windowId: "f1" }];
+        const reply = { answer };
+        h.windowRecord = async () => ({
+            meta: {
+                "window:unsavedfiles": unsaved,
+                "window:closeanswer": reply.answer ? { ask: h.asks.at(-1)?.ask, answer: reply.answer } : undefined,
+            },
+        });
+        return reply;
+    }
+
+    it("asks the pane, in front, and waits for the person", async () => {
+        const reply = pane(1, "asking");
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(h.calls).toContain("focus:float-1"));
+        expect(h.asks.map((a) => a.oref)).toEqual(["window:f1"]);
+        expect(h.calls).not.toContain("close");
+        reply.answer = "go";
+        await closing;
+        expect(h.calls).toContain("close");
+    });
+
+    it("stays open when the text is kept", async () => {
+        pane(1, "stay");
+        await requestCloseWindow();
+        expect(h.calls).not.toContain("close");
+    });
+
+    it("stays open, and says so, when the pane does not answer", async () => {
+        vi.useFakeTimers();
+        try {
+            pane(1);
+            const closing = requestCloseWindow();
+            await vi.advanceTimersByTimeAsync(10_000);
+            await closing;
+            expect(h.calls).not.toContain("close");
+            expect(h.pushNotification).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("asks again on a second close, so a pane that lost the question can't hold the window for good", async () => {
+        const reply = pane(1, "asking");
+        const first = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(1));
+        await new Promise((r) => setTimeout(r, 5));
+        const second = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(2));
+        await first;
+        expect(h.calls).not.toContain("close");
+        reply.answer = "go";
+        await second;
+        expect(h.calls.filter((c) => c === "close")).toHaveLength(1);
+    });
+
+    it("closes when the pane was closed while it was asked", async () => {
+        pane(1, "asking");
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(h.asks).toHaveLength(1));
+        h.floating = [];
+        await closing;
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask a pane with everything saved", async () => {
+        pane(0);
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask when AgentMux keeps running without its windows: the panes stay", async () => {
+        pane(1, "stay");
+        h.keepsRunning = true;
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("does not ask when another window stays, and the panes with it", async () => {
+        pane(1, "stay");
+        h.windows = 2;
+        await requestCloseWindow();
+        expect(h.asks).toEqual([]);
+        expect(h.calls).toContain("close");
+    });
+});
+
+describe("messages a window's panes still hold", () => {
+    it("are sent before a window closes whose agents keep running", async () => {
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["send:in time"]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("go to the message box when the agents end with the window", async () => {
+        h.windows = 1;
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["box:in time"]);
+    });
+
+    it("are sent when the last window closes and AgentMux stays running", async () => {
+        h.windows = 1;
+        h.keepsRunning = true;
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["send:in time"]);
+    });
+
+    it("are left alone until the close is confirmed", async () => {
+        h.settings = { "agents:always_available": false };
+        h.agents = [agent("Korp", true)];
+        await requestCloseWindow();
+        expect(h.settles).toEqual([]);
+        h.modals[0].props.onConfirm(false);
+        await tick();
+        await tick();
+        expect(h.settles).toEqual(["box:in time"]);
+    });
+
+    it("are given back to the pane's box when the window does not close", async () => {
+        h.closeFails = true;
+        await requestCloseWindow().catch(() => {});
+        expect(h.settles).toEqual(["send:in time", "unbox"]);
     });
 });

@@ -39,6 +39,7 @@ vi.mock("@/app/store/global", () => ({ settingsAtom: () => (settingsVersion(), {
 
 import { makeTestHostApi } from "@/app/host/test-host";
 import { NotificationsSection } from "./notifications-section";
+import { setPlatform } from "@/util/platformutil";
 
 /** The desktop host: has a tray and login entries. */
 function useHost(caps: Partial<HostCaps> = { tray: true, autostart: true }) {
@@ -52,7 +53,10 @@ function toggleFor(label: string): HTMLElement {
 }
 
 describe("Notifications & Tray — tray icon and run in background", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
     beforeEach(() => {
+        setPlatform("linux");
         setConfig.mockReset();
         getAutostartStatus.mockReset();
         useHost();
@@ -198,8 +202,69 @@ describe("Notifications & Tray — desktop notifications", () => {
     });
 });
 
-describe("Notifications & Tray — a host without a tray or login entries", () => {
+describe("Notifications & Tray — quiet hours", () => {
     beforeEach(() => {
+        setConfig.mockReset();
+        getAutostartStatus.mockReset().mockResolvedValue({ available: true, enabled: false });
+        useHost();
+        settings = {};
+    });
+    afterEach(() => cleanup());
+
+    const quietInput = () =>
+        document.getElementById("setting-notifications.quiet_hours")?.querySelector("input") as HTMLInputElement | null;
+
+    it("rejects text srv would ignore, shows the example inline, and does not save it", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput();
+        expect(input).not.toBeNull();
+        input!.value = "10pm-7am";
+        fireEvent.blur(input!);
+        expect(setConfig).not.toHaveBeenCalled();
+        expect(screen.getByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(input!.getAttribute("aria-invalid")).toBe("true");
+    });
+
+    it("shows the stored-value error from the start when the saved text is not a valid window", () => {
+        settings = { "notify:quiethours": "10pm-7am" };
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        expect(screen.getByText("These hours don't work. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(setConfig).not.toHaveBeenCalled();
+
+        fireEvent.blur(input);
+        expect(screen.getByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeTruthy();
+        expect(setConfig).not.toHaveBeenCalled();
+    });
+
+    it("saves a valid 24-hour window as typed and clears an earlier error", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "10pm-7am";
+        fireEvent.blur(input);
+        input.value = "22:00-08:00";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": "22:00-08:00" });
+        expect(screen.queryByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeNull();
+        expect(input.getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it("still clears quiet hours when the field is left empty", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "   ";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": null });
+        expect(screen.queryByText("Not saved. Use 24-hour times, for example 22:00-07:00")).toBeNull();
+    });
+});
+
+describe("Notifications & Tray — a host without a tray or login entries", () => {
+    // The names below are Windows' and Linux's: macOS says menu bar.
+    afterEach(() => setPlatform("darwin"));
+    beforeEach(() => {
+        setPlatform("linux");
         getAutostartStatus.mockReset().mockResolvedValue({ available: false, enabled: false });
         settings = {};
     });
@@ -223,5 +288,63 @@ describe("Notifications & Tray — a host without a tray or login entries", () =
         expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Keep running after all windows are closed")).toBeTruthy();
         expect(screen.queryByText("Start at login")).toBeNull();
         expect(screen.getByText("System tray")).toBeTruthy();
+    });
+});
+
+describe("Notifications in AgentMux Web", () => {
+    type State = "unsupported" | "default" | "granted" | "denied";
+    const request = vi.fn();
+    function useBrowser(state: State, answer: State = "granted") {
+        let now = state;
+        request.mockReset().mockImplementation(async () => (now = answer));
+        window.api = makeTestHostApi({ systemNotifications: { state: () => now, request: () => request(), show: () => {}, close: () => {} } });
+    }
+    const labels = () => [...document.querySelectorAll(".ui-field-label")].map((l) => l.textContent!.replace(/\s+/g, " ").trim());
+    beforeEach(() => {
+        notifyTest.mockReset().mockResolvedValue({ ok: true });
+        settings = {};
+    });
+    afterEach(() => cleanup());
+
+    it("says when this browser can't show them, instead of offering switches and a test that do nothing", () => {
+        useBrowser("unsupported");
+        render(() => <NotificationsSection />);
+        expect(screen.getByText("This browser can't show notifications.")).toBeTruthy();
+        expect(labels()).not.toContain("Desktop notifications");
+        expect(labels()).not.toContain("Send test notification");
+    });
+
+    it("asks the browser only when the person says Allow", async () => {
+        useBrowser("default");
+        render(() => <NotificationsSection />);
+        expect(request).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+        await waitFor(() => expect(screen.getByText("Allowed")).toBeTruthy());
+    });
+
+    it("asks before the first test notification, then sends it", async () => {
+        useBrowser("default");
+        render(() => <NotificationsSection />);
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(notifyTest).toHaveBeenCalledTimes(1));
+        expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends no test into a browser that blocks them, and says where to change that", async () => {
+        useBrowser("default", "denied");
+        render(() => <NotificationsSection />);
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(screen.getAllByText("Blocked for this site in your browser's settings.").length).toBeGreaterThan(0));
+        expect(notifyTest).not.toHaveBeenCalled();
+        expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    });
+
+    it("has no taskbar badge row: a tab has no taskbar button", () => {
+        // On Windows, where the app has the row: the browser is what leaves it out.
+        setPlatform("win32");
+        useBrowser("granted");
+        render(() => <NotificationsSection />);
+        expect(labels()).toContain("Desktop notifications");
+        expect(labels()).not.toContain("Badge the taskbar button");
     });
 });

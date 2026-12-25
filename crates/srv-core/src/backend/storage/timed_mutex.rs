@@ -8,13 +8,18 @@
 //! queues; a caller on a runtime worker takes the worker with it. Nothing said so: this does. A wait or a hold of
 //! [`SLOW`] or more logs one line, rate-limited, with where the lock was taken (a source location, never a key, a
 //! path or content), how long the caller waited and held, and whether it was a runtime worker (`thread_roles`).
-//! The behaviour of the lock is not changed.
+//!
+//! Who gets the lock is as with a plain [`Mutex`]. A caller that has to wait for it waits off the runtime's workers
+//! (`off_worker`, as the history store does), so a queue behind a slow holder does not stop unrelated tasks. The
+//! holder keeps its own thread while it works.
 
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LockResult, Mutex, MutexGuard, PoisonError, TryLockError, TryLockResult};
 use std::time::{Duration, Instant};
+
+use super::filestore::off_worker::off_worker;
 
 /// A wait or a hold this long is logged.
 pub const SLOW: Duration = Duration::from_millis(250);
@@ -49,7 +54,13 @@ impl<T> TimedMutex<T> {
     pub fn lock(&self) -> LockResult<TimedGuard<'_, T>> {
         let site = Location::caller();
         let asked = Instant::now();
-        match self.inner.lock() {
+        // A free lock costs no handoff to another thread.
+        let taken = match self.inner.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
+            Err(TryLockError::WouldBlock) => off_worker(|| self.inner.lock()),
+        };
+        match taken {
             Ok(guard) => Ok(self.wrap(guard, site, asked)),
             Err(poisoned) => Err(PoisonError::new(self.wrap(
                 poisoned.into_inner(),
@@ -199,6 +210,59 @@ mod tests {
         assert_eq!(value, 1);
     }
 
+    /// Takes the lock on a plain thread and keeps it for `hold`; returns once it is held.
+    fn held_for(m: &Arc<TimedMutex<usize>>, hold: Duration) -> std::thread::JoinHandle<()> {
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let m = m.clone();
+        let holder = std::thread::spawn(move || {
+            let _g = m.lock().unwrap();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(hold);
+        });
+        held_rx.recv().unwrap();
+        holder
+    }
+
+    /// More callers than workers, all queued behind a held lock: an unrelated task still ticks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn callers_waiting_for_a_held_lock_do_not_stall_the_runtime() {
+        const HOLD: Duration = Duration::from_millis(600);
+        const CALLERS: usize = 6;
+        let m = Arc::new(TimedMutex::new(0_usize, "test"));
+        let holder = held_for(&m, HOLD);
+        let tasks: Vec<_> = (0..CALLERS)
+            .map(|_| {
+                let m = m.clone();
+                tokio::spawn(async move { *m.lock().unwrap() += 1 })
+            })
+            .collect();
+        let (started, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
+        while started.elapsed() < HOLD {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        holder.join().unwrap();
+        assert!(longest < Duration::from_millis(250), "the runtime stalled for {longest:?} while callers waited");
+        assert_eq!(*m.lock().unwrap(), CALLERS, "every queued caller got the lock");
+    }
+
+    /// `block_in_place` panics on a current-thread runtime, and several places build one: the wait stays where it is.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_caller_on_a_current_thread_runtime_waits_without_a_panic() {
+        let m = Arc::new(TimedMutex::new(7_usize, "test"));
+        let holder = held_for(&m, Duration::from_millis(400));
+        let guard = m.lock().unwrap();
+        assert_eq!(*guard, 7);
+        assert!(guard.waited() >= SLOW, "waited only {:?}", guard.waited());
+        drop(guard);
+        holder.join().unwrap();
+    }
+
+    /// The caller here is a plain thread, with no runtime.
     #[test]
     fn a_caller_that_waits_for_a_held_lock_measures_the_wait() {
         let m = Arc::new(TimedMutex::new((), "test"));

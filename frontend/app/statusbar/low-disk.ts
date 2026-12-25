@@ -35,6 +35,12 @@ interface DiskLevels {
 
 export const DISK_LEVELS: Readonly<DiskLevels> = levels;
 
+/**
+ * The lines where the warning goes by how much of the volume is used (`disk.warn`: `share-used`, a web workspace):
+ * at 80% used, then at 90%. No line in gigabytes: on a 20 GiB volume, "under 10 GB free" is already at half full.
+ */
+export const SHARE_DISK_LEVELS: Readonly<DiskLevels> = { warnPct: 20, warnGb: 0, criticalPct: 10, criticalGb: 0, clearPct: 1, clearGb: 0 };
+
 const below = (r: DiskReading, pct: number, gb: number): boolean => r.freePct < pct || r.freeGb < gb;
 
 const severity = (level: DiskLevel): number => (level === "critical" ? 2 : level === "warn" ? 1 : 0);
@@ -59,8 +65,8 @@ export function createLowDiskTracker(l: Readonly<DiskLevels> = DISK_LEVELS) {
     let level: DiskLevel = "normal";
     return {
         level: (): DiskLevel => level,
-        observe(r: DiskReading): DiskStep {
-            const next = classifyDisk(r, level, l);
+        observe(r: DiskReading, lines: Readonly<DiskLevels> = l): DiskStep {
+            const next = classifyDisk(r, level, lines);
             const crossed = severity(next) > severity(level);
             level = next;
             return { level: next, crossed };

@@ -55,6 +55,7 @@ pub(super) const GROUPS: &[&[Declared]] = &[
     super::routes::GOOGLE_AGENT_ROUTES,
     super::routes::OS_LINK_ROUTES,
     super::routes::WIDGET_FILES_ROUTES,
+    super::routes::WIDGET_CALL_ROUTES,
     super::routes::MUXSPECT_ROUTES,
     super::routes::FORWARDABLE_MUXSPECT_ROUTES,
     super::routes::UI_AND_HOST_ROUTES,

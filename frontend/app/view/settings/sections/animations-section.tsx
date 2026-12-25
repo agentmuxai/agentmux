@@ -20,6 +20,8 @@ import { motionTier, scaledMs } from "@/app/motion/motion";
 import { DURATION } from "@/app/motion/primitives";
 import { editAnimation, resetAnimation, setAnimationPreset } from "@/app/store/animation-config";
 import { settingsAtom } from "@/app/store/global";
+import { keyForSystem } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 import { createSignal, Show, type JSX } from "solid-js";
 import { NumberControl, SectionHeader, SettingRow, SliderControl, ToggleControl } from "../settings-controls";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
@@ -64,7 +66,13 @@ export const ANIMATIONS_SETTINGS = {
 
 const helpOf = (p: AnimationPreset): string =>
     ({
-        system: t("settings.animations.help.system"),
+        // Where the computer's own switch is, by the system of the page that follows it.
+        system: t(
+            keyForSystem(getPlatform(), "settings.animations.help.system", {
+                win32: "settings.animations.help.system.win32",
+                darwin: "settings.animations.help.system.darwin",
+            })
+        ),
         off: t("settings.animations.help.off"),
         quick: t("settings.animations.help.quick"),
         smooth: t("settings.animations.help.smooth"),

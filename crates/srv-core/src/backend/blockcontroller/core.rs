@@ -117,7 +117,7 @@ pub fn expand_home_dir(dir: &str) -> String {
         return under_override.to_string_lossy().to_string();
     }
     if dir.starts_with("~/") || dir == "~" {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             return home
                 .join(dir.trim_start_matches("~/"))
                 .to_string_lossy()

@@ -23,17 +23,22 @@ import {
 } from "@/app/view/browser/browser-profiles";
 import { ProfileBadge } from "@/app/view/browser/browser-profile-menu";
 import { RememberedSignins } from "./remembered-signins";
+import { keyForSystem } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { settingsAtom } from "@/app/store/global";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { AGENT_SITE_GRANTS_SETTING, AgentSiteGrants } from "./agent-site-grants";
-import { browserPauseAll, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
+import { browserPauseAll, browserPauseAllFailure, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
 
 export const BROWSER_SETTINGS = {
     profiles: settingEntry({
         id: "browser.profiles",
         labelKey: "settings.browser.profiles.label",
-        descriptionKey: "settings.browser.profiles.description",
+        descriptionKey: () =>
+            keyForSystem(getPlatform(), "settings.browser.profiles.description", {
+                win32: "settings.browser.profiles.description.win32",
+            }),
         section: "browser",
         keywords: ["profile", "profiles", "account", "accounts", "sign in", "cookies", "incognito", "identity", "work", "agent", "agents"],
     }),
@@ -440,10 +445,11 @@ export function BrowserSection(): JSX.Element {
                 id={BROWSER_SETTINGS.pauseAll.id}
                 label={BROWSER_SETTINGS.pauseAll.label}
                 description={BROWSER_SETTINGS.pauseAll.description}
+                error={browserPauseAllFailure() ? t("browserPauseAll.changeFailed", { error: browserPauseAllFailure() as string }) : undefined}
                 control={
                     <ToggleControl
                         checked={browserPauseAll().paused}
-                        onChange={(v) => void setAgentBrowsingPaused(v).catch((e) => console.warn("[browser-pause-all] couldn't change it", e))}
+                        onChange={(v) => void setAgentBrowsingPaused(v).catch(() => {})}
                     />
                 }
             />

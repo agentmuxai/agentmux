@@ -69,6 +69,28 @@ pub(crate) fn take_discard(window_id: &str) -> bool {
     marks.remove(window_id).is_some_and(|at| at.elapsed() < DISCARD_FOR)
 }
 
+/// How long a taken closed window counts as opening. A second take in that time is refused: it would open
+/// another window on the same workspace. The mark goes early when the host could not open the window
+/// (`ReleaseClosedWindow`), and when the window closes again.
+const OPENING_FOR: Duration = Duration::from_secs(30);
+
+static OPENING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+fn mark_opening(ws_id: &str) {
+    let mut marks = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    marks.retain(|_, at| at.elapsed() < OPENING_FOR);
+    marks.insert(ws_id.to_string(), Instant::now());
+}
+
+fn is_opening(ws_id: &str) -> bool {
+    let marks = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    marks.get(ws_id).is_some_and(|at| at.elapsed() < OPENING_FOR)
+}
+
+fn clear_opening(ws_id: &str) {
+    OPENING.lock().unwrap_or_else(|e| e.into_inner()).remove(ws_id);
+}
+
 /// Where window `w` is, its name and appearance: a record entry's `window`.
 pub(crate) fn placement_of(store: &Store, w: &Window) -> Value {
     let mut window = json!({
@@ -180,6 +202,7 @@ fn worth_keeping(store: &Store, ws_id: &str) -> bool {
 /// List `ws_id` as closed at `closed_at_ms`, its window at `window`, keeping
 /// the list newest first.
 fn remember(store: &Store, ws_id: &str, window: Value, closed_at_ms: i64) {
+    clear_opening(ws_id);
     let entry = json!({
         "workspaceid": ws_id,
         "closed_at_ms": closed_at_ms,
@@ -336,20 +359,35 @@ pub(crate) fn quit_under_way(store: &Store) -> bool {
 /// `left_for_switch` is the user workspace a switch is leaving: that close is unlisted, but its agents
 /// are parked like a listed window's (closing parks, Stop is the only stop), and the saved record of
 /// that workspace names them so switching back reattaches them ([`mark_parked_in_record`]). The close
-/// that ends the session still stops its agents.
-pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Value, unlisted: bool, left_for_switch: Option<&str>) {
+/// that ends the session still stops its agents, unless AgentMux stays running after it: `returning` is
+/// then this window's close lock, taken before the session record that names its agents was saved, and
+/// they are parked for the next window.
+pub(crate) async fn keep_workspace(
+    state: &AppState,
+    ws_id: String,
+    window: Value,
+    unlisted: bool,
+    left_for_switch: Option<&str>,
+    returning: Option<tokio::sync::OwnedMutexGuard<()>>,
+) {
     if !worth_keeping(&state.mstore, &ws_id) {
+        // Deleting takes the lock itself.
+        drop(returning);
         super::window_close::close_workspace(state, ws_id).await;
         return;
     }
+    let returns = returning.is_some();
     // Held until what runs in it has stopped and its agents are parked: a reopen waits for it
     // (`TakeClosedWindow`), so it can't start them while they are stopping.
-    let guard = crate::sagas::close_pane::workspace_close_lock(&ws_id).await;
+    let guard = match returning {
+        Some(guard) => guard,
+        None => crate::sagas::close_pane::workspace_close_lock(&ws_id).await,
+    };
     let listed = !unlisted && !quit_under_way(&state.mstore);
     if listed {
         remember(&state.mstore, &ws_id, window, now_ms());
     }
-    let parks = listed || left_for_switch.is_some();
+    let parks = listed || left_for_switch.is_some() || returns;
     tracing::info!(
         workspace_id = %ws_id,
         listed,
@@ -362,14 +400,18 @@ pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Valu
     let done = crate::sagas::agent_teardown::detached(async move {
         let _guard = guard;
         let block_ids = super::window_close::store_block_ids(&st.mstore, &ws_id);
-        // A window that stays listed, or one a switch leaves, keeps its agents running (parked); only the
-        // close that ends the session stops them, for the next launch to resume.
+        // A window that stays listed, one a switch leaves, or one AgentMux outlives keeps its agents running
+        // (parked); only the close AgentMux ends with stops them, for the next launch to resume.
         let parked = if parks { crate::sagas::park_agents::park_window_agents(&st, &ws_id, &block_ids).await } else { Vec::new() };
         set_parked(&st.mstore, &ws_id, &parked);
         if let Some(from) = &left_for_switch {
             mark_parked_in_record(&st.mstore, from, &ws_id, &parked);
         }
         let stopping = crate::sagas::park_agents::not_parked(&block_ids, &parked);
+        // What their agents left running goes with the panes. A quit has recorded it already, as the quit's.
+        if !quit_under_way(&st.mstore) {
+            crate::backend::background_work::record_closing(&stopping).await;
+        }
         crate::sagas::agent_teardown::run_many(&st, &stopping, crate::sagas::agent_teardown::Policy::close()).await;
         // Lifts each block's respawn guard; the blocks stay, so nothing is purged.
         for block_id in &block_ids {
@@ -598,6 +640,10 @@ pub(crate) async fn handle_take_closed_window(state: &AppState, call: &WebCallTy
     if store.get::<Workspace>(&ws_id).ok().flatten().is_none() {
         return WebReturnType::error("that window's contents are gone");
     }
+    // Under the workspace's close lock, so of two takes at once only one gets past here.
+    if is_opening(&ws_id) {
+        return WebReturnType::error("that window is already opening");
+    }
     // Its agents kept running without it: back into their tabs before the window shows them.
     let back = crate::sagas::park_agents::reattach_window_agents(state, &ws_id, &parked_of(&entry)).await;
     if back > 0 {
@@ -616,7 +662,20 @@ pub(crate) async fn handle_take_closed_window(state: &AppState, call: &WebCallTy
             out[key] = v.clone();
         }
     }
+    mark_opening(&ws_id);
     WebReturnType::success(out)
+}
+
+/// `window.ReleaseClosedWindow(workspaceId)`: the host could not open a window that was taken, so it can be
+/// taken again at once.
+pub(crate) fn handle_release_closed_window(call: &WebCallType) -> WebReturnType {
+    match service::get_arg::<String>(&call.args, 0) {
+        Ok(ws_id) => {
+            clear_opening(&ws_id);
+            WebReturnType::success(Value::Null)
+        }
+        Err(e) => WebReturnType::error(e),
+    }
 }
 
 /// `window.DeleteClosedWindow(workspaceId)`: remove a closed window from the
@@ -711,6 +770,10 @@ mod tests;
 #[cfg(test)]
 #[path = "session_closed_agents_tests.rs"]
 mod agent_tests;
+
+#[cfg(test)]
+#[path = "session_staying_tests.rs"]
+mod staying_tests;
 
 #[cfg(test)]
 #[path = "session_slots_tests.rs"]

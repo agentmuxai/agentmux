@@ -37,6 +37,7 @@ vi.mock("@/app/tab/tab-rename-request", () => ({ requestTabRename: vi.fn() }));
 vi.mock("@/app/agent-model/composer-focus", () => ({ requestComposerFocus: vi.fn() }));
 vi.mock("@/layout/lib/layoutKeyboard", () => ({ resizeFocusedInDirection: vi.fn(), swapFocusedInDirection: vi.fn() }));
 vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => null, NavigateDirection: {} }));
+vi.mock("@/app/store/pin-focus", () => ({ focusedPaneBlockId: () => "b1", focusedLayoutModel: () => null, pinnedBlockInFocus: () => undefined }));
 vi.mock("./modalmodel", () => ({
     modalsModel: { hasOpenModals: () => h.modalOpen, closeTopModal: h.closeTopModal },
     openModal: vi.fn(),

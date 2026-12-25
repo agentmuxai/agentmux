@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::backend::account_usage::AccountUsage;
 use crate::backend::agent_state::AgentState;
 use crate::backend::storage::identities::IdentityAccount;
-use crate::identity::stable_account::stable_account_id;
+use crate::identity::stable_account::{email_form_id, stable_account_id};
 use crate::server::app_api::agent_spawn::{account_blocks, account_label_in};
 use crate::server::AppState;
 
@@ -212,6 +212,22 @@ pub(super) fn pick<'a>(
             .filter(|a| !accounts.iter().any(|o| o.id != a.id && same_account(o, a) && serves_best(o, &blocked) < serves_best(a, &blocked)))
             .min_by_key(|a| (!signed_in(&a.status), a.created_at, a.id.clone()))
             .ok_or_else(|| SwitchError::new(SwitchRefusal::NoQuota, format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account has quota now; the accounts are: {}", list(false))));
+    }
+    // A machine on a build before the workspace ids names a Codex account by its email alone: that names one of these only
+    // while one workspace holds the email.
+    // Asked first: a login that never ran since has that id itself, and must not be taken for the only one.
+    let older: Vec<&IdentityAccount> = accounts
+        .iter()
+        .filter(|a| provider == "codex" && email_form_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
+        .collect();
+    if let Some(first) = older.first() {
+        return match older.iter().all(|a| same_account(a, first)) {
+            true => Ok(older.iter().copied().min_by_key(|a| serves_best(a, &blocked)).unwrap_or(first)),
+            false => Err(SwitchError::new(
+                SwitchRefusal::AccountNameShared,
+                format!("AMBIGUOUS_ACCOUNT: {wanted} names an email that {} codex sign-ins of several workspaces hold; name one: {}", older.len(), list(false)),
+            )),
+        };
     }
     // Sign-ins of one provider account share the id and its quota: the one that can run wins, then the
     // one `merge` keeps (the newest), so a switch never lands on the copy that is about to go.

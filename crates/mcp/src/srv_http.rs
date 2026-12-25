@@ -159,3 +159,14 @@ pub(crate) fn describe_http_error(what: &str, status: reqwest::StatusCode, body:
 /// has not allowed yet waits for their answer in a consent dialog (srv gives
 /// them two minutes), well past the client's usual 10 s.
 pub(crate) const SHELL_CREATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// A time limit above srv's own `srv_limit` for the same call, so that srv's answer (why it failed, and what it cleaned
+/// up) reaches the agent. A client that gives up first drops the request, and srv's handler with it.
+pub(crate) fn outlasting(req: reqwest::RequestBuilder, srv_limit: std::time::Duration) -> reqwest::RequestBuilder {
+    req.timeout(srv_limit + std::time::Duration::from_secs(20))
+}
+
+/// How long srv waits for a browser pane it opened to draw (`browser_open_probe.rs`).
+pub(crate) const SRV_BROWSER_DRAW_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long srv waits for the page to answer a snapshot, a find or a locate.
+pub(crate) const SRV_BROWSER_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);

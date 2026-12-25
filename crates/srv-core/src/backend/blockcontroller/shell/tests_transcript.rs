@@ -78,8 +78,8 @@ fn an_event_carries_each_streams_position_and_the_exact_offset() {
     gfs.make_file(PROVIDER_ZONE, "output", Default::default(), Default::default()).unwrap();
     gfs.append_lines(PROVIDER_ZONE, "output", b"{\"other\":0}\n").unwrap();
 
-    append_transcript(at(&broker), block, b"{\"a\":1}\n{\"b\":2}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
-    append_transcript(at(&broker), block, b"{\"c\":3}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n{\"b\":2}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
+    append_transcript(at(&broker), block, b"{\"c\":3}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
 
     let seen = rec.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
@@ -99,8 +99,8 @@ fn an_event_carries_each_streams_position_and_the_exact_offset() {
 fn the_event_goes_out_after_the_record_is_written() {
     let block = "blk-after";
     let (broker, rec, fs, gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
-    append_transcript(at(&broker), block, b"{\"b\":22}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
+    append_transcript(at(&broker), block, b"{\"b\":22}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
     let seen = rec.seen.lock().unwrap();
     // The block file already held each record when its event arrived.
     assert_eq!(seen.iter().map(|(_, size)| *size).collect::<Vec<_>>(), vec![8, 17]);
@@ -121,7 +121,7 @@ fn one_blocks_events_leave_in_line_order_under_concurrent_writers() {
                 start.wait();
                 for i in 0..EACH {
                     let line = format!("{{\"t\":{t},\"i\":{i}}}\n");
-                    append_transcript(at(&broker), block, line.as_bytes(), Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
+                    append_transcript(at(&broker), block, line.as_bytes(), Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
                 }
             })
         })
@@ -150,7 +150,7 @@ fn a_torn_last_line_is_closed_and_keeps_its_index() {
     let (broker, rec, fs, _gfs) = setup(block);
     fs.make_file(block, "output", Default::default(), Default::default()).unwrap();
     fs.append_data(block, "output", b"{\"a\":1}\n{\"par").unwrap();
-    append_transcript(at(&broker), block, b"{\"b\":2}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"b\":2}\n", Some(&fs), None, Some(ZONE), None);
     let seen = rec.seen.lock().unwrap();
     let b = pos_of(&seen[0].0, "b:");
     assert_eq!((b.line, b.lines), (2, 3));
@@ -168,12 +168,12 @@ fn a_torn_last_line_is_closed_and_keeps_its_index() {
 fn an_event_carries_exactly_the_bytes_written_at_its_offset() {
     let block = "blk-exact";
     let (broker, rec, fs, _gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), None, Some(ZONE), None);
     // Blank lines, CRLF-only lines and an unterminated last line are
     // normalized away before the write; the event carries what was written.
-    append_transcript(at(&broker), block, b"\n{\"b\":2}\n \r\n\n{\"c\":3}", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"\n{\"b\":2}\n \r\n\n{\"c\":3}", Some(&fs), None, Some(ZONE), None);
     // Nothing but blanks: nothing written, nothing announced.
-    append_transcript(at(&broker), block, b"\n  \r\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"\n  \r\n", Some(&fs), None, Some(ZONE), None);
 
     let seen = rec.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
@@ -232,10 +232,10 @@ fn transcript_event_latency() {
     }
     for _ in 0..N {
         let t = std::time::Instant::now();
-        append_transcript(at(&broker), "bench-local", line.as_bytes(), Some(&fs), None, true, None);
+        append_transcript(at(&broker), "bench-local", line.as_bytes(), Some(&fs), None, Some(ZONE), None);
         local_only.push(t.elapsed().as_micros());
         let t = std::time::Instant::now();
-        append_transcript(at(&broker), "bench-both", line.as_bytes(), Some(&fs), Some((&gfs, ZONE)), true, None);
+        append_transcript(at(&broker), "bench-both", line.as_bytes(), Some(&fs), Some((&gfs, ZONE)), Some(ZONE), None);
         both.push(t.elapsed().as_micros());
     }
     for (label, mut us) in [
@@ -275,7 +275,7 @@ fn an_append_during_a_replace_is_published_after_it() {
     let block = "blk-order-replace";
     let (broker, rec, fs, _gfs) = setup(block);
     let broker = Arc::new(broker);
-    append_transcript(at(&broker), block, b"{\"old\":1}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"old\":1}\n", Some(&fs), None, Some(ZONE), None);
 
     let (holding, held) = std::sync::mpsc::channel();
     let replacer = {
@@ -291,7 +291,7 @@ fn an_append_during_a_replace_is_published_after_it() {
     };
     held.recv().unwrap();
     // Waits for the replace to finish, then lands in the new generation.
-    append_transcript(at(&broker), block, b"{\"new\":2}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"new\":2}\n", Some(&fs), None, Some(ZONE), None);
     replacer.join().unwrap();
 
     let seen = rec.seen.lock().unwrap();
@@ -309,7 +309,7 @@ fn a_persisted_user_line_is_announced_as_an_echo_with_its_position() {
     // as an echo so the pane adds no second node for it.
     let block = "blk-echo";
     let (broker, rec, fs, _gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), None, Some(ZONE), None);
     crate::backend::transcript::append::persist_user_line(Some(&broker), block, b"{\"type\":\"user\"}\n", Some(&fs), None, None);
 
     let seen = rec.seen.lock().unwrap();
@@ -327,7 +327,7 @@ fn a_message_no_pane_typed_is_announced_as_a_plain_record_the_pane_shows() {
     // echo. It still fills its line, so the stream has no gap.
     let block = "blk-injected";
     let (broker, rec, fs, _gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), None, Some(ZONE), None);
     crate::backend::transcript::append::persist_injected_user_line(Some(&broker), block, b"{\"type\":\"user\"}\n", Some(&fs), None, None);
 
     let seen = rec.seen.lock().unwrap();
@@ -343,9 +343,9 @@ fn an_echo_is_mirrored_with_positions_in_both_streams() {
     // same echo append against a test global store to check the mirror side.
     let block = "blk-echo-global";
     let (broker, rec, fs, gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
-    append_transcript(at(&broker), block, b"{\"type\":\"user\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, Some("stdin"));
-    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), true, None);
+    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
+    append_transcript(at(&broker), block, b"{\"type\":\"user\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), Some("stdin"));
+    append_transcript(at(&broker), block, b"{\"type\":\"assistant\"}\n", Some(&fs), Some((&gfs, PROVIDER_ZONE)), Some(PROVIDER_ZONE), None);
 
     let seen = rec.seen.lock().unwrap();
     let echoes: Vec<Option<&str>> = seen.iter().map(|(e, _)| e.echo.as_deref()).collect();
@@ -362,7 +362,7 @@ fn an_echo_is_mirrored_with_positions_in_both_streams() {
 fn without_a_filestore_the_event_still_goes_out_without_positions() {
     let block = "blk-nofs";
     let (broker, rec, _fs, _gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", None, None, false, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", None, None, None, None);
     let seen = rec.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert!(seen[0].0.pos.is_empty());
@@ -379,8 +379,8 @@ fn has_output(fs: &FileStore, zone: &str) -> bool {
 fn a_defined_agent_is_written_to_its_zone_only() {
     let block = "blk-single";
     let (broker, rec, fs, gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n{\"b\":2}\n", Some(&fs), Some((&gfs, ZONE)), true, None);
-    append_transcript(at(&broker), block, b"{\"c\":3}\n", Some(&fs), Some((&gfs, ZONE)), true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n{\"b\":2}\n", Some(&fs), Some((&gfs, ZONE)), Some(ZONE), None);
+    append_transcript(at(&broker), block, b"{\"c\":3}\n", Some(&fs), Some((&gfs, ZONE)), Some(ZONE), None);
     assert!(!has_output(&fs, block), "nothing in the block's own store");
     assert!(fs.stat(block, "output.tsidx").unwrap().is_none(), "nor its sidecar");
     assert_eq!(gfs.read_file(ZONE, "output").unwrap().unwrap(), b"{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n");
@@ -401,7 +401,7 @@ fn a_quick_launch_pane_keeps_its_own_copy() {
     let block = "blk-quick";
     let (broker, _rec, fs, gfs) = setup(block);
     let provider_zone = "agent:claude:current";
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&gfs, provider_zone)), true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&gfs, provider_zone)), Some(provider_zone), None);
     assert!(has_output(&fs, block), "the provider's zone is shared by every pane: the block keeps its copy");
     assert!(has_output(&gfs, provider_zone));
 }
@@ -411,7 +411,7 @@ fn a_writer_with_no_global_zone_keeps_writing_the_block_copy() {
     // A fenced writer passes no global zone.
     let block = "blk-fenced";
     let (broker, rec, fs, _gfs) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), None, true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), None, Some(ZONE), None);
     assert!(has_output(&fs, block));
     assert_eq!(rec.seen.lock().unwrap()[0].0.offset, Some(0));
 }
@@ -425,7 +425,7 @@ fn a_failed_global_write_falls_back_to_the_block_copy_so_the_line_is_not_lost() 
     drop(FileStore::open(&db).unwrap());
     let read_only = Arc::new(FileStore::open_read_only(&db).unwrap());
     let (broker, rec, fs, _) = setup(block);
-    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&read_only, ZONE)), true, None);
+    append_transcript(at(&broker), block, b"{\"a\":1}\n", Some(&fs), Some((&read_only, ZONE)), Some(ZONE), None);
     assert!(has_output(&fs, block), "the global store refused the write: the line went to the block's copy");
     let seen = rec.seen.lock().unwrap();
     assert!(seen[0].0.pos.iter().any(|p| p.stream.starts_with("b:")));

@@ -51,7 +51,9 @@ import * as MOS from "@/store/mos";
 import { isFloaterHeaderMovePress } from "./floater-header-press";
 import { closeFloaterAfterRedock, closeFloaterIfEmpty, tabIsEmpty } from "./floater-close";
 import { holdRedock, redockInProgress } from "./floating-redock-guard";
-import { floaterPaneBlockId, floaterPanes, floaterViews, redockFloaterPane } from "./floater-panes";
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
+import { dockFloaterPanes } from "./floater-drop";
+import { floaterPaneBlockId, floaterPanes, floaterViews } from "./floater-panes";
 import { createFloaterEdgeHold } from "./floater-edge-hold";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
@@ -960,7 +962,13 @@ function installMouseMoveTracking(s: FloaterDragState, env: FloaterEnv): () => v
 // ── Redock ──────────────────────────────────────────────────────
 
 async function tryRedockAtCursor(s: FloaterDragState, env: FloaterEnv, screenX: number, screenY: number, expectedTarget: string | null) {
-    const redocked = await holdRedock(() => tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget));
+    const redocked = await holdRedock(async () => {
+        const label = await tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget);
+        // The window that took the pane comes forward, as after the Redock button: else closing this one hands the
+        // keyboard to whatever app was in front before the drag.
+        if (label) await getApi().focusWindow(label).catch(console.error);
+        return Boolean(label);
+    });
     // The pane is docked: the window goes now, from here, not from the update that emptied its tab (which can throw).
     if (redocked && !s.cleaned) await closeFloaterAfterRedock(env.tabId(), env.windowLabel(), "redock by drag");
 }
@@ -1071,10 +1079,10 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
     // `onCleanup` against the current reactive owner, but we're inside
     // an async mouseup callback with no owner — the refCount would
     // never get decremented and we'd leak a Tab subscription per drop.
-    // The pane the floater holds, with all of its tabs when it was torn off
-    // as a stack (floater-panes.ts).
-    const pane = floaterPanes(sourceTabId)[0];
-    if (!pane) {
+    // The panes the floater holds, each with all of its tabs when it was torn
+    // off as a stack (floater-panes.ts).
+    const panes = floaterPanes(sourceTabId);
+    if (panes.length === 0) {
         console.warn(
             "[floating-pane] floater has no block to redock — skipping",
         );
@@ -1095,23 +1103,23 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
     // The pointer was on none of the window's landing guides, so the window holds no drop: the pane floats on
     // where it was released.
     if (ghost.block_id === undefined) return;
+    // The window that takes the pane builds it again from what is saved, so an Editor with unsaved text is asked first.
+    if (!(await askBeforeMoving(blocksOfTab(sourceTabId))) || s.cleaned) return;
     try {
-        await redockFloaterPane(
-            pane,
+        await dockFloaterPanes(
+            panes,
             { tabId: sourceTabId, workspaceId: sourceWsId },
             { tabId: targetTabId, workspaceId: targetWsId },
-            // The middle of a pane (Center) joins its tabs; any other direction places the pane beside it.
-            { blockId: ghost.block_id, dir: ghost.dir, asTab: ghost.dir === 8 && !!ghost.block_id },
+            ghost,
         );
         // After successful redock, source tab.blockids empties
         // → the auto-close watcher dismisses the floater.
         // Signal "a redock happened" so the caller keeps the redock
         // guard open through the floater's close + node teardown.
-        return true;
+        return target.label;
     } catch (e) {
         console.error("[floating-pane] RedockFloatingPane failed", e);
     }
-    return false;
 }
 
 // Double-click on the header maximizes or restores the floater, as on any

@@ -26,10 +26,11 @@ import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
 import { leavingForMs, pinFadeStart } from "./layoutClosing";
 import { markedGhostCarryMs } from "./layoutControlMark";
-import { isRestorePreview } from "./layoutRestorePreview";
+import { toggleMaximize } from "./layoutRestoreCover";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { activeKeyFor } from "./layoutNodeModels";
 import {
     DropDirection,
@@ -172,6 +173,7 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
     const [showEphemeralBackdrop, setShowEphemeralBackdrop] = createSignal(!!ephemeralNode());
 
     const debouncedSetMagnifyBackdrop = debounce(100, () => setShowMagnifiedBackdrop(true));
+    onCleanup(() => debouncedSetMagnifyBackdrop.cancel());
 
     createEffect(() => {
         const mId = magnifiedNodeId();
@@ -180,6 +182,8 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             debouncedSetMagnifyBackdrop();
         }
         if (!mId) {
+            // Restored inside the delay: the backdrop would come up with nothing maximized, over every pane.
+            debouncedSetMagnifyBackdrop.cancel({ upcomingOnly: true });
             setShowMagnifiedBackdrop(false);
         }
         if (eph && !showEphemeralBackdrop()) {
@@ -197,9 +201,8 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             <Show when={showMagnifiedBackdrop()}>
                 <div
                     class="magnified-node-backdrop"
-                    classList={{ "is-restoring": isRestorePreview(props.layoutModel) }}
                     onClick={() => {
-                        props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
+                        toggleMaximize(props.layoutModel, magnifiedNodeId());
                     }}
                     style={{ "--block-blur": blockBlurStr() } as JSX.CSSProperties}
                 />
@@ -233,10 +236,12 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
         return props.layoutModel.leafs().find((leaf) => leaf.id === nodeId) ?? null;
     });
 
-    // Escape key handler to unmagnify
+    // Escape key handler to unmagnify. Every window tab's layout stays mounted and listens, so only the showing one
+    // acts, and not on a key something else used (a picker closing).
+    const displayed = useWindowTabDisplayed();
     const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && magnifiedNodeId()) {
-            props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
+        if (e.key === "Escape" && !e.defaultPrevented && displayed() && magnifiedNodeId()) {
+            toggleMaximize(props.layoutModel, magnifiedNodeId());
         }
     };
 
@@ -263,7 +268,7 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
     // SPEC_MAGNIFY_ZOOM_IMPLEMENTATION_2026-05-21.md.
     return (
         <Show when={magnifiedNode()}>
-            <div class="magnify-container" classList={{ "is-restoring": isRestorePreview(props.layoutModel) }} style={containerStyle()}>
+            <div class="magnify-container" style={containerStyle()}>
                 <div
                     class="magnify-pane"
                     ref={(el) => {

@@ -886,6 +886,16 @@ impl Store {
             params![item.id, new_id, now_ms],
         )?;
         tx.execute("UPDATE db_work_media SET work_id = ?2 WHERE work_id = ?1", params![item.id, new_id])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done (work_id, id, position, kind, text, rounds)
+             SELECT ?2, id, position, kind, text, rounds FROM db_work_done WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done_cards (work_id, next_id, waiting, unanswered, holder_changed, sent_back, told_closed)
+             SELECT ?2, next_id, waiting, unanswered, holder_changed, sent_back, told_closed FROM db_work_done_cards WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
         let to_ref = target.task_ref(num);
         let (opened, closed) = (format!("moved from {from_ref} by {actor}"), format!("moved to {to_ref} by {actor}"));
         for (work_id, kind, from, to, body) in [

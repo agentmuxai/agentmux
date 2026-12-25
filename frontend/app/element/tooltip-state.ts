@@ -12,6 +12,7 @@ import type { Placement } from "@floating-ui/dom";
 import type { Properties as CSSProperties } from "csstype";
 import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
 import { hoverPanelMayOpen } from "@/app/drag/drag-session";
+import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, SHOW_DELAY_MS, isWarm, type OpenTip } from "./tooltip-timing";
 
@@ -81,7 +82,8 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
     // the hold ends (a chip pinned by focus that the pointer has since left must close on blur).
     const handleMouseEnter = (e: MouseEvent) => {
         setIsPressed(isRestingAtPress(e));
-        if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
+        const el = anchor();
+        if (isPrimaryButtonDown() || !hoverPanelMayOpen() || (el && tipHeldByMenu(el))) return;
         setIsHovering(true);
     };
     const handlePointerDown = () => {

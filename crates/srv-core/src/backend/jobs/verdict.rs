@@ -49,10 +49,11 @@ pub mod job_state {
 }
 
 /// Whether a disabled job was stopped by its own limit rather than paused:
-/// it reached `max_fires`, or its age bound passed by `now_secs`.
+/// it reached `max_fires`, its age bound passed by `now_secs`, or it was a one-time job whose time has passed.
 pub fn ended_by_limit(job: &CronJob, now_secs: i64) -> bool {
     job.max_fires.is_some_and(|max| job.fire_count >= max)
         || job.max_age_secs.is_some_and(|age| now_secs - job.created_at >= age)
+        || (job.trigger_kind == super::definition::trigger_kind::ONCE && job.once_at_ms.is_some_and(|at| at <= now_secs.saturating_mul(1000)))
 }
 
 /// The state of cron job `job` (§3.3).
@@ -70,6 +71,16 @@ pub fn cron_job_state(job: &CronJob, paused_all: bool, now_secs: i64) -> &'stati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_time_job_past_its_time_reads_ended_not_paused() {
+        let mut job = crate::backend::cron::test_job("j", "p", "a", "u", "c");
+        job.trigger_kind = super::super::definition::trigger_kind::ONCE.to_string();
+        job.once_at_ms = Some(5_000);
+        job.enabled = false;
+        assert_eq!(cron_job_state(&job, false, 10), job_state::ENDED);
+        assert_eq!(cron_job_state(&job, false, 1), job_state::PAUSED, "switched off before its time");
+    }
 
     fn run(state: &str, infra: &str, outcome: &str, reason: &str) -> JobRun {
         JobRun {

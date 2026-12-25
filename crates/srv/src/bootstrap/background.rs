@@ -107,7 +107,7 @@ pub fn spawn_background_subsystems(
 
     warm_agent_clis(mstore);
 
-    start_session_archiver(mstore, filestore);
+    start_archive_keeping(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
     start_provider_session_report(&config_watcher);
@@ -178,6 +178,10 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
         let user_home = backend::base::get_home_dir();
         let home = user_home.join(".agentmux");
@@ -545,6 +549,9 @@ fn start_cloud_services(
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
+    // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
+    // is told.
+    crate::backend::sensitive_restart::start(mstore.clone(), broker.clone());
     // What the last quit stopped of the agents' background work, to tell them.
     crate::backend::background_work::init();
 }
@@ -716,6 +723,24 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             }
         }
     }));
+}
+
+/// What is done with archives from the start on: inactive sessions are archived, and finished moves' archives removed.
+fn start_archive_keeping(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    start_session_archiver(mstore, filestore);
+    start_move_archive_sweep(mstore);
+}
+
+/// At a start, removes the archives of moves that no move needs any more (a move brought back, declined or given up, or one that
+/// stopped before it was kept): they hold an agent's memory and conversation as they are.
+fn start_move_archive_sweep(mstore: &Arc<Store>) {
+    let mstore = Arc::clone(mstore);
+    tokio::task::spawn_blocking(move || {
+        let removed = crate::server::app_api::agent_move::sweep_unneeded(&mstore);
+        if removed > 0 {
+            tracing::info!(removed, "removed the archives and journals of moves that are over");
+        }
+    });
 }
 
 /// Starts the sweeps that archive sessions inactive for a week.

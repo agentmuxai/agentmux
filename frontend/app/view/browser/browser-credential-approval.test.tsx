@@ -14,6 +14,8 @@ const harness = vi.hoisted(() => {
         is_proxy: false,
         masked_username: "al***",
         first_use: false,
+        extra_site: false,
+        saved_site: "",
     };
     const listeners = new Map<string, (payload: unknown) => void>();
     return { decide, row, listeners, pending: vi.fn(() => Promise.resolve([row])) };
@@ -50,6 +52,13 @@ describe("BrowserCredentialApproval", () => {
         expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
         expect(container.querySelector(".credential-approval-window")).toBeNull();
+    });
+
+    it("names the site a sign-in is saved for when the pane's site is one of its other sites", async () => {
+        harness.pending.mockResolvedValueOnce([{ ...harness.row, first_use: true, extra_site: true, saved_site: "https://sso.pulse.example" }]);
+        const { container } = render(() => <BrowserCredentialApproval blockId="blk" />);
+        await screen.findByRole("button", { name: "Allow once" });
+        expect(container.querySelector("[data-operator-only]")?.textContent).toContain("saved for https://sso.pulse.example: al***");
     });
 
     it("denies from Escape", async () => {

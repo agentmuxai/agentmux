@@ -46,7 +46,7 @@ async fn export_returns_the_pane_transcript_encoded_with_its_line_and_byte_count
     let block_id = add_block(&state, &[]);
     write_output(&state, &block_id, b"one\n\ntwo\n");
 
-    let result = export_session(&state, CommandSessionExportData { block_id }).await.unwrap();
+    let result = export_session(&state, CommandSessionExportData { block_id, path: None }).await.unwrap();
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(result.content).unwrap(), b"one\n\ntwo\n");
     assert_eq!(result.line_count, 2, "blank lines are not counted");
     assert_eq!(result.byte_count, 9);
@@ -55,7 +55,7 @@ async fn export_returns_the_pane_transcript_encoded_with_its_line_and_byte_count
 #[tokio::test]
 async fn export_of_a_block_that_does_not_exist_is_an_error() {
     let state = test_state();
-    let err = export_session(&state, CommandSessionExportData { block_id: "no-such-block".into() }).await.unwrap_err();
+    let err = export_session(&state, CommandSessionExportData { block_id: "no-such-block".into(), path: None }).await.unwrap_err();
     assert!(err.contains("BLOCK_NOT_FOUND") || err.contains("mstore.get"), "{err}");
 }
 
@@ -188,4 +188,20 @@ fn a_refresh_shows_the_model_no_current_title_so_skip_is_not_the_easy_answer() {
     let fresh = ambient::prompt::build_session_title_prompt(prompt_anchor(current, true), Some("status?"), None, 7);
     assert!(!fresh.contains("Current title"), "{fresh}");
     assert!(!fresh.contains("Compare Bedrock"), "{fresh}");
+}
+
+/// The check looks where Claude Code keeps its sessions; said of another harness, "a new conversation" was untrue.
+#[test]
+fn only_claude_codes_sessions_are_looked_for() {
+    let meta = |provider: &str| {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert("agentProvider".into(), serde_json::json!(provider));
+        meta.insert("agent:sessionid".into(), serde_json::json!("a-session"));
+        meta.insert("cmd:cwd".into(), serde_json::json!("/work"));
+        meta
+    };
+    let bound = || Some(std::path::PathBuf::from("/no/such/dir"));
+    let verdict = |provider| crate::backend::resume_preflight::preflight(&preflight_input_from_meta(&meta(provider), bound())).verdict;
+    assert_eq!(verdict("gemini"), crate::backend::resume_preflight::Verdict::Unknown);
+    assert_eq!(verdict("claude"), crate::backend::resume_preflight::Verdict::Fresh);
 }

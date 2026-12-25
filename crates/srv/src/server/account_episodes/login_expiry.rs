@@ -25,7 +25,7 @@ use crate::backend::agent_state::AgentState;
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::obj::Block;
 use crate::backend::storage::identities::IdentityAccount;
-use crate::identity::stable_account::stable_account_id;
+use crate::identity::stable_account::{email_form_id, stable_account_id};
 use crate::server::app_api::agent_spawn::{account_blocks, account_label_in};
 use crate::server::AppState;
 
@@ -55,9 +55,16 @@ fn lost(a: &IdentityAccount, refused: &HashSet<&str>) -> bool {
     }
 }
 
-/// Of `blocks`, the ones whose turn died on a refused sign-in: read before the move clears it.
-pub(super) fn interrupted(blocks: &[Block]) -> Vec<String> {
-    blocks.iter().filter(|b| failure_of_block(b).is_some_and(|f| f.code == FailureClass::Auth)).map(|b| b.oid.clone()).collect()
+/// Of `blocks`, the ones whose turn died on what the move is for, a refused sign-in (`expired`) or the plan's usage limit:
+/// read before the move clears it.
+pub(super) fn interrupted(blocks: &[Block], expired: bool) -> Vec<String> {
+    let cut_off = |b: &&Block| {
+        failure_of_block(b).is_some_and(|f| match expired {
+            true => f.code == FailureClass::Auth,
+            false => f.code == FailureClass::UsageLimit && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE,
+        })
+    };
+    blocks.iter().filter(cut_off).map(|b| b.oid.clone()).collect()
 }
 
 /// Where the agents of `from` go: a signed-in login of the same account (stable id) that nothing
@@ -76,30 +83,48 @@ pub(super) fn choose<'a>(
     };
     let oldest = |a: &&IdentityAccount| (a.created_at, a.id.clone());
     let same_account = stable_account_id(from);
+    // A Codex login signed out before its workspace was kept is known by its email alone: the same person's logins come
+    // before anyone else's.
+    let same_person = (provider == "codex").then(|| email_form_id(from)).flatten();
     same_account
         .as_ref()
         .and_then(|sid| accounts.iter().filter(usable).filter(|a| stable_account_id(a).as_ref() == Some(sid)).min_by_key(oldest))
+        .or_else(|| same_person.as_ref().and_then(|id| accounts.iter().filter(usable).filter(|a| email_form_id(a).as_ref() == Some(id)).min_by_key(oldest)))
         .or_else(|| accounts.iter().filter(usable).min_by_key(oldest))
 }
 
 /// What the agent whose turn was cut off is told, as the turn it starts.
-pub(super) fn resume_note(to_label: &str) -> String {
+pub(super) fn resume_note(to_label: &str, expired: bool) -> String {
     let to = crate::backend::reactive::sanitize::quote_in_system_note(to_label);
-    format!("[AgentMux] Your login expired, so AgentMux moved you to {to}. Your last step may not have finished: check git status and your PR first, then carry on.")
+    let why = if expired { "Your login expired" } else { "Your account hit its usage limit" };
+    format!("[AgentMux] {why}, so AgentMux moved you to {to}. Your last step may not have finished: check git status and your PR first, then carry on.")
+}
+
+/// When the next of these turns may start.
+static NEXT_RESUME: LazyLock<Mutex<Option<tokio::time::Instant>>> = LazyLock::new(Default::default);
+
+/// How long a turn asked for at `now` waits: an account that runs out cuts off every agent on it, so turns asked for
+/// together start `NUDGE_STAGGER_MS` apart, as the notes after a limit's reset do.
+pub(super) fn resume_delay(next: &mut Option<tokio::time::Instant>, now: tokio::time::Instant) -> std::time::Duration {
+    let at = next.map_or(now, |taken| taken.max(now));
+    *next = Some(at + std::time::Duration::from_millis(crate::backend::limit_wake::NUDGE_STAGGER_MS));
+    at - now
 }
 
 /// Start the turn of each of `block_ids` (panes just restarted on `to_label`) with [`resume_note`],
 /// once its agent has registered.
-pub(super) fn resume(block_ids: &[String], to_label: &str) {
+pub(super) fn resume(block_ids: &[String], to_label: &str, expired: bool) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     for block_id in block_ids {
-        let (block_id, text) = (block_id.clone(), resume_note(to_label));
+        let (block_id, text) = (block_id.clone(), resume_note(to_label, expired));
+        let delay = resume_delay(&mut NEXT_RESUME.lock().unwrap_or_else(|e| e.into_inner()), tokio::time::Instant::now());
         runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
             if crate::backend::limit_wake::tell_when_registered(&block_id, &text).await {
-                tracing::info!(block_id = %block_id, "login expiry: told the agent to carry on");
+                tracing::info!(block_id = %block_id, "failover: told the agent to carry on");
             } else {
                 // Held for the agent's next turn: the move still gets said, though nothing started a turn.
-                tracing::info!(block_id = %block_id, "login expiry: the agent didn't start, so the note is held for its next turn");
+                tracing::info!(block_id = %block_id, "failover: the agent didn't start, so the note is held for its next turn");
                 crate::backend::blockcontroller::system_note_into_turn_or_hold(&block_id, "failover:resume", &text);
             }
         });
@@ -153,6 +178,14 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
             let open = open_panes(state, def_id);
             // Nothing runs, or a move is queued already.
             if open.is_empty() || open.iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
+                continue;
+            }
+            // Moved since the check read it on this login (a person chose another): that choice stands.
+            if super::switch::moved_off(state, def_id, &from.id) {
+                continue;
+            }
+            // A container agent has a sign-in of its own, which the host's lost login does not touch.
+            if super::switch::runs_in_container(state, def_id) {
                 continue;
             }
             let Some(to) = choose(&accounts, &blocked, &left, from) else {
