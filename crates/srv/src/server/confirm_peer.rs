@@ -10,7 +10,9 @@
 //! - on Linux any other is the person's when its parents or its control group show it (`person_run`: a terminal, the
 //!   desktop, ssh), then an agent's when it carries an agent's environment, then the person's when a client of theirs is
 //!   attached to the tmux it runs in (or to the one that client runs in, and so on), and unknown otherwise;
-//! - on macOS and Windows any other is the person's when it is in no agent's process tree.
+//! - on macOS any other is the person's when its parents show it (`person_run_macos`: Apple's Terminal, ssh), then an
+//!   agent's when it is in an agent's process tree, and unknown otherwise;
+//! - on Windows any other is the person's when it is in no agent's process tree.
 //!
 //! One whose process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy
 //! or a tunnel (it carries forwarding headers) are unknown. What is not the person's is refused, and the refusal says what
@@ -19,6 +21,10 @@
 #[cfg(target_os = "linux")]
 #[path = "person_run.rs"]
 mod person_run;
+
+#[cfg(any(target_os = "macos", test))]
+#[path = "person_run_macos.rs"]
+mod person_run_macos;
 
 use super::local_session::{ConfirmHow, Proof};
 use super::AppState;
@@ -29,9 +35,24 @@ pub(crate) use agentmux_srv_core::backend::conn_info::{with_plain_peer, Conn};
 /// What an agent that sent a confirm is told.
 pub(crate) const REFUSED_TEXT: &str = "this confirm is the person's own answer to their sign-in: ask the person to answer it in their terminal";
 
+/// What each refusal adds on macOS: where a run is shown to be the person's.
+#[cfg(target_os = "macos")]
+macro_rules! on_this_mac {
+    () => {
+        ". On a Mac that is Terminal, an ssh session or an AgentMux terminal pane, not tmux, screen or an editor's terminal"
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! on_this_mac {
+    () => {
+        ""
+    };
+}
+pub(super) use on_this_mac;
+
 /// What is told when the confirm's sender could not be found, or came through a proxy: it was not taken, and the person's own
 /// terminal on this machine, or their own browser on the printed address and code, still works.
-pub(crate) const UNKNOWN_TEXT: &str = "this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` in their own terminal here, or opens the printed address and code in their own browser";
+pub(crate) const UNKNOWN_TEXT: &str = concat!("this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` in their own terminal here, or opens the printed address and code in their own browser", on_this_mac!());
 
 /// The text of a confirm that was not taken.
 pub(crate) fn refusal_text(how: &ConfirmHow) -> &'static str {
@@ -77,7 +98,7 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, |client| whose(state, registry, client)) {
         return ConfirmHow::Outside(Proof::Tmux);
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
         return ConfirmHow::Unknown;
     }
     ConfirmHow::Outside(Proof::NoAgentsTree)
@@ -150,6 +171,10 @@ fn shown(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Op
     }
     #[cfg(target_os = "linux")]
     if let Some(proof) = person_run::shown(chain) {
+        return Some(ConfirmHow::Outside(proof));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(proof) = person_run_macos::shown(chain) {
         return Some(ConfirmHow::Outside(proof));
     }
     None

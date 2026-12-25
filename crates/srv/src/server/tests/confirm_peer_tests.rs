@@ -140,7 +140,7 @@ async fn an_agents_process_on_a_terminal_it_made_itself_is_the_agents() {
 }
 
 /// Nothing shows who started it: it is not taken for the person, and there is no agent to name.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_process_with_nothing_that_shows_who_started_it_is_unknown() {
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
