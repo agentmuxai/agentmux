@@ -75,7 +75,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
 import { recheckWatchedFiles, type ReconnectHost } from "./editor-reconnect";
 import { onReconnectRefresh } from "@/app/store/domain-store";
-import { saveScratchAs, saveTab, type SaveHost } from "./editor-save";
+import { saveScratchAs, saveTab, saveUnsavedTabs, type SaveHost } from "./editor-save";
 import { editorText, sha256Hex } from "./editor-hash";
 import { t } from "@/app/i18n/i18n";
 
@@ -1022,6 +1022,11 @@ export class EditorViewModel {
     /** `overwrite`: the file changed on disk and the person chose to keep their edits. */
     saveFile(opts?: { overwrite?: boolean }): Promise<void> {
         return saveTab(this._saveHost(), opts);
+    }
+
+    /** "Save and continue": see `saveUnsavedTabs`. */
+    saveUnsaved(): Promise<string | null> {
+        return saveUnsavedTabs(this._saveHost(), (tabId) => this.switchTab(tabId));
     }
 
     private _saveHost(): SaveHost {

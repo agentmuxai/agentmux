@@ -30,6 +30,7 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { JEKT_CARD_SETTING, JektInstallCard } from "./jekt-install-card";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
+import { ContactLobby, LOBBY_SETTING } from "./contact-lobby";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
 import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
 import { WatchedComputersList } from "./watched-computers";
@@ -89,6 +90,7 @@ export const DEVICES_SETTINGS = {
     cloudPresence: CLOUD_PRESENCE_SETTING,
     cloudGateway: CLOUD_GATEWAY_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
+    lobby: LOBBY_SETTING,
     jektCard: JEKT_CARD_SETTING,
     pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
@@ -268,6 +270,8 @@ function ReachableDevices(): JSX.Element {
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
             <PairedMachinesBlock />
+            <SectionHeader label={DEVICES_SETTINGS.lobby.label} />
+            <ContactLobby />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
             <SectionHeader label={DEVICES_SETTINGS.jektCard.label} />

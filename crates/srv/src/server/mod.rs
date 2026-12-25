@@ -218,7 +218,7 @@ mod assistant_agent;
 mod chat_agent;
 mod chat_bridge;
 mod quota_mode_handler;
-mod agent_status_handlers;
+pub(crate) mod agent_status_handlers;
 mod work_claims_handlers;
 pub(crate) mod work_facts_handlers;
 mod containers_handler;

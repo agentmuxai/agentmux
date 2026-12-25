@@ -211,6 +211,16 @@ pub(crate) fn attach_done(conn: &Connection, tasks: &mut [BoardTask]) -> Result<
     Ok(())
 }
 
+/// A card's answer holds its points and where they stand (`card.done`), so a write to either marks the card changed: the
+/// incremental Kanban list picks rows by `updated_at`, and does not resend a claimed card that did not change.
+pub(crate) fn mark_card_changed(conn: &Connection, work_id: &str) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",
+        params![work_id, agentmux_common::time::now_ms()],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Set a task's points. A point keeps its id, its mark and its rounds while its kind and words stay; a new or reworded
     /// one gets an id never used on this task before, so no earlier mark applies to it.
@@ -241,6 +251,7 @@ impl Store {
              ON CONFLICT(work_id) DO UPDATE SET next_id = excluded.next_id, holder_changed = excluded.holder_changed",
             params![work_id, next, by_holder],
         )?;
+        mark_card_changed(&tx, work_id)?;
         tx.commit()?;
         Ok(out)
     }
@@ -340,6 +351,7 @@ impl Store {
             "UPDATE db_work_done_cards SET waiting = ?2, unanswered = ?3, sent_back = '', told_closed = '', going_back = '' WHERE work_id = ?1",
             params![work_id, waiting, unanswered],
         )?;
+        mark_card_changed(&conn, work_id)?;
         Ok(())
     }
 
@@ -357,7 +369,11 @@ impl Store {
     /// The wait is over. True for the caller that ended it, so what follows happens once.
     pub fn work_done_end_wait(&self, work_id: &str) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute("UPDATE db_work_done_cards SET waiting = 0 WHERE work_id = ?1 AND waiting = 1", params![work_id])? > 0)
+        let ended = conn.execute("UPDATE db_work_done_cards SET waiting = 0 WHERE work_id = ?1 AND waiting = 1", params![work_id])? > 0;
+        if ended {
+            mark_card_changed(&conn, work_id)?;
+        }
+        Ok(ended)
     }
 
     /// A task accepted or reopened (`moved`) waits for no check: a check turning true must not close what a person reopened.
@@ -420,6 +436,7 @@ impl Store {
             "UPDATE db_work_done_cards SET waiting = 0, unanswered = 0, sent_back = ?2, going_back = ?3 WHERE work_id = ?1",
             params![work_id, said, going_back],
         )?;
+        mark_card_changed(&tx, work_id)?;
         tx.commit()?;
         Ok((most > 0).then_some(Round { n: most, hold: most >= MAX_ROUNDS }))
     }
