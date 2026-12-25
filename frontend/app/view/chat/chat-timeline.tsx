@@ -35,7 +35,7 @@ function MessageBody(props: { message: ChatMessage }): JSX.Element {
     return (
         <Show when={!props.message.deleted} fallback={<p class="chat-message-deleted">{t("chat.timeline.deleted")}</p>}>
             <div class="chat-message-text">
-                <Markdown text={props.message.body} scrollable={false} highlight />
+                <Markdown text={props.message.body} scrollable={false} highlight linkIcons />
             </div>
         </Show>
     );

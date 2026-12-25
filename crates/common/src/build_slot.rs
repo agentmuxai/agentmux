@@ -86,6 +86,29 @@ pub fn lock_dir() -> Option<PathBuf> {
     }
 }
 
+/// The longest a waiter's ticket counts without being touched: the script's own `TICKET_MAX_SECS`.
+const TICKET_MAX_SECS: u64 = 300;
+
+/// Whether `agent` has a run waiting in either of the lock's queues under `root`. A waiter's ticket holds
+/// `<agent>: <command>`, is touched as the waiter polls, and is removed when its turn comes.
+pub fn is_waiting(root: &Path, agent: &str, now_secs: u64) -> bool {
+    ["queue", "queue-light"].iter().any(|queue| {
+        let Ok(tickets) = std::fs::read_dir(root.join(queue)) else { return false };
+        tickets.flatten().any(|ticket| {
+            // A dot-file is a ticket still being written.
+            !ticket.file_name().to_string_lossy().starts_with('.')
+                && ticket
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .is_some_and(|at| now_secs.saturating_sub(at.as_secs()) <= TICKET_MAX_SECS)
+                && std::fs::read_to_string(ticket.path())
+                    .is_ok_and(|text| text.split_once(':').is_some_and(|(who, _)| who.trim().eq_ignore_ascii_case(agent)))
+        })
+    })
+}
+
 /// The current holder of this machine's build slot, if there is a live one.
 pub fn holder() -> Option<SlotHolder> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -297,6 +320,21 @@ mod tests {
 
     fn now_secs() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+    }
+
+    #[test]
+    fn a_waiting_run_is_found_in_either_queue_until_its_ticket_goes_stale() {
+        let h = home();
+        let root = h.path();
+        assert!(!is_waiting(root, "lazo", now_secs()), "no queue yet");
+        for (queue, name, text) in [("queue", "100-1", "Lazo: cargo test"), ("queue-light", "100-2", "posa: cargo fmt"), ("queue", ".101-3.tmp", "mavi: x")] {
+            std::fs::create_dir_all(root.join(queue)).unwrap();
+            std::fs::write(root.join(queue).join(name), text).unwrap();
+        }
+        assert!(is_waiting(root, "lazo", now_secs()) && is_waiting(root, "posa", now_secs()));
+        assert!(!is_waiting(root, "mavi", now_secs()), "a ticket still being written");
+        assert!(!is_waiting(root, "laz", now_secs()), "a name in full");
+        assert!(!is_waiting(root, "lazo", now_secs() + TICKET_MAX_SECS + 5), "a ticket nobody touches");
     }
 
     #[test]

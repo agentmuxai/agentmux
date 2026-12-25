@@ -54,7 +54,7 @@ function SavedFlag(p: { settingKey: string }): JSX.Element {
 
 /** A setting's own description with its place links drawn (R17), when it is the one its index entry gives. */
 function linkedDescription(id: string | undefined, description: string | undefined): JSX.Element | undefined {
-    const key = id ? DESCRIPTION_KEYS.get(id) : undefined;
+    const key = id ? DESCRIPTION_KEYS.get(id)?.() : undefined;
     if (!key || description === undefined) return description;
     // Its marked values and cautions (settings-markup.tsx), drawn as such; the plain text is what the index holds.
     if (hasSettingMarkup(t(key))) return description === plainSettingText(placeText(key)) ? <SettingText text={t(key)} /> : description;

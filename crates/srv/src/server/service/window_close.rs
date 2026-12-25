@@ -22,11 +22,21 @@ use super::reducer_helpers::{dispatch_to_reducer, publish_events};
 //      removed from the workspace.
 // Closing is not deleting: SPEC_WORKSPACES_2026_10_23.md §2, §5.
 pub(crate) async fn handle_close_window(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let store = &state.mstore;
     let window_id: String = match service::get_arg(&call.args, 0) {
         Ok(v) => v,
         Err(e) => return WebReturnType::error(e),
     };
+    // Detached: the host waits only 2 s, and when it hangs up this handler is dropped at whatever it is waiting on.
+    // A close cut there left the window's row behind, to open at the next start.
+    let st = state.clone();
+    crate::sagas::agent_teardown::detached(async move { close_window(&st, window_id).await })
+        .await
+        .unwrap_or_else(|| WebReturnType::error("CloseWindow: the close task panicked".to_string()))
+}
+
+/// [`handle_close_window`], once it can't be cut short.
+async fn close_window(state: &AppState, window_id: String) -> WebReturnType {
+    let store = &state.mstore;
     // Read before the close: the row is gone by then.
     let (ws_id, closing) = match closing_window(store, &window_id) {
         Ok(found) => found,
@@ -76,6 +86,7 @@ fn closing_window(
                 name: super::session_windows::saved_name(store, &w),
                 appearance: super::session_windows::saved_appearance(store, &w),
                 placement: super::session_closed::placement_of(store, &w),
+                floating: super::session_windows::is_floating_window(store, &w),
             },
         )),
         Ok(None) => Ok((None, ClosingWindow::default())),
@@ -145,16 +156,18 @@ struct ClosingWindow {
     name: Option<String>,
     appearance: serde_json::Map<String, serde_json::Value>,
     placement: serde_json::Value,
+    /// A floating pane's window (`session_windows::is_floating_window`).
+    floating: bool,
 }
 
 /// `ws_id` lost its last window (`window_id`, now closed).
 ///
-/// The close that empties `Client.windowids` is the end of the session: it
-/// first saves the session record (restore-on-relaunch,
+/// The close that leaves no main window listed (a floating pane's is not one) saves
+/// the session record (restore-on-relaunch,
 /// SPEC_SESSION_RESTORE_AND_SAVED_LAYOUTS_2026_08_13 Feature 1), naming the
 /// kept contents, so the next launch reopens them and rebuilds them from the
 /// record only if they are gone. Asked after this close's own prune and read
-/// fresh: of two concurrent closes that end a session, one sees it empty. Not
+/// fresh: of two concurrent closes that end a session, one sees none left. Not
 /// asked for workspace sharing, which is true of nearly every close.
 ///
 /// The contents are then kept (`session_closed::keep_workspace`), as a closed
@@ -170,8 +183,11 @@ async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: Strin
         .and_then(|cs| cs.into_iter().next())
         .map(|c| c.windowids.is_empty())
         .unwrap_or(false);
+    // The session is the main windows'. A floating pane's close saves nothing, and its row, still listed, does not
+    // keep a main window's close from being the last one.
+    let ends_session = !closing.floating && !super::session_windows::lists_a_main_window(store);
     // Best-effort: a failure here must never block the close itself.
-    if will_empty_windowids && !discard {
+    if ends_session && !discard {
         super::session_windows::save_on_last_close(store, &ws_id, closing.name.as_deref(), &closing.appearance);
     }
     if discard {
@@ -179,7 +195,10 @@ async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: Strin
         super::session_closed::forget(store, &ws_id);
         close_workspace(state, ws_id).await;
     } else {
-        super::session_closed::keep_workspace(state, ws_id, closing.placement, will_empty_windowids, None).await;
+        // Unlisted: the close that ends the session, so its window is not also a closed one and its agents stop; and
+        // the close that leaves no window listed at all, which a floating pane's can be.
+        let unlisted = ends_session || will_empty_windowids;
+        super::session_closed::keep_workspace(state, ws_id, closing.placement, unlisted, None).await;
     }
 }
 

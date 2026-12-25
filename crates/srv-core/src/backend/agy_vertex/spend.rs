@@ -209,7 +209,7 @@ impl fmt::Display for ReserveError {
             Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
             Self::OwnerConfirmationRequired => write!(
                 f,
-                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
             ),
             Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
                 f,
@@ -419,10 +419,13 @@ fn ensure_loaded(ledger: &mut Ledger) -> bool {
     false
 }
 
-/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings.
-fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings. The confirmed
+/// projects are a list, so that agents billing two projects do not take each other's confirmation away; one name alone is
+/// what an earlier build stored.
+pub(crate) fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+    let named = |value: &serde_json::Value| value.as_str() == Some(project);
     get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false)
-        && get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str) == Some(project)
+        && get(SETTING_CONFIRMED_PROJECT).is_some_and(|stored| stored.as_array().map_or_else(|| named(stored), |all| all.iter().any(named)))
 }
 
 /// The refusal `reserve_prompt` would give a prompt billed to `project` because the guardrails are not confirmed for it, or
@@ -433,7 +436,11 @@ pub fn confirmation_error(project: &str) -> Option<String> {
         let settings = config.get_settings();
         confirmed_for(|key| settings.extra.get(key), project)
     });
-    (!confirmed).then(|| ReserveError::OwnerConfirmationRequired.to_string())
+    (!confirmed).then(|| unconfirmed(project))
+}
+
+fn unconfirmed(project: &str) -> String {
+    format!("{} (the project is {project})", ReserveError::OwnerConfirmationRequired)
 }
 
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
@@ -457,7 +464,7 @@ pub fn reserve_prompt(
         .filter(|cap| cap.is_finite() && *cap >= 0.0)
         .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
     if !confirmed_for(|key| settings.extra.get(key), project) {
-        return Err(ReserveError::OwnerConfirmationRequired.to_string());
+        return Err(unconfirmed(project));
     }
     let table = PriceTable::google_vertex_global();
     let estimate = preflight_estimate(
@@ -846,13 +853,16 @@ mod tests {
         assert!(!is(&settings(Some(false), Some("p1")), "p1"), "a cleared confirmation is not one");
         assert!(!is(&settings(Some(true), None), "p1"), "no project confirmed");
         assert!(!is(&settings(None, None), "p1"), "nothing set");
+        let mut two = settings(Some(true), None);
+        two.insert(SETTING_CONFIRMED_PROJECT.into(), serde_json::json!(["p1", "p2"]));
+        assert!(is(&two, "p1") && is(&two, "p2") && !is(&two, "p3"), "each confirmed project, and no other");
     }
 
     #[test]
     fn reservation_errors_explain_confirmation_and_cap_failures() {
         assert_eq!(
             ReserveError::OwnerConfirmationRequired.to_string(),
-            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
         );
         assert_eq!(
             ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),
