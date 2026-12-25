@@ -40,7 +40,7 @@ import {
     takeKeptIfSending,
 } from "../failure/refused-send";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
-import { joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
+import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { rowCanSendKept } from "../failure/failure-accessory";
 import type { LogFn } from "./useAgentControllerStatus";
@@ -432,7 +432,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
         s.inFlightHeldFlush = null;
     });
     // Cleanups run newest first: this one takes what is held before the queue is cleared above.
-    onCleanup(registerHeldPane(opts, s));
+    onCleanup(registerHeldPane(opts, s, () => void flushHeldMessages(opts, s)));
     onCleanup(() => {
         s.isDisposed = true;
         if (s.refreshRetryTimer) clearTimeout(s.refreshRetryTimer);
@@ -1216,7 +1216,7 @@ async function drainHeldQueue(opts: UseAgentCommandsOptions, s: CommandsState): 
     // Drain one at a time, awaiting each delivery (incl. its cmd:args
     // round-trip) so messages reach the CLI's stdin in submission order.
     // shift() (not a snapshot) so items queued mid-flush are included.
-    while (s.heldQueue.length > 0) {
+    while (s.heldQueue.length > 0 && !agentEnding(opts.blockId)) {
         const item = s.heldQueue.shift()!;
         // Reject a held item if any of these holds (#2338):
         // (1) authWasKnownBadAtQueueTime — always, never re-derived

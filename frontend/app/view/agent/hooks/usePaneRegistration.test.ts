@@ -26,7 +26,7 @@ vi.mock("@/app/view/term/termagent", () => ({ handleAgentIdChange: hub.agentIds 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputCommand: (_client: unknown, data: unknown) => hub.agentInput(data),
-        AgentInputDraftCommand: async (_client: unknown, data: { text?: string }) => (hub.draft(data), { text: data.text ?? null }),
+        AgentInputDraftCommand: async (_client: unknown, data: { text?: string }) => (await hub.draft(data), { text: data.text ?? null }),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -39,6 +39,8 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { useAgentCommands } from "./useAgentCommands";
 import { usePaneRegistration } from "./usePaneRegistration";
 import { registerComposerRestore } from "../composer-restore";
+import { beginShutdownLog, endShutdownLog } from "../shutdown/shutdown-log";
+import { settleHeldForClose } from "./held-on-leaving";
 import { useHeldMessageDelivery } from "./useTurnReconciliation";
 import { usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
 
@@ -245,5 +247,77 @@ describe("a message queued on a pane before it moves to another tab", () => {
 
         expect(box.mock.calls).toEqual([["held"]]);
         expect(hub.draft).not.toHaveBeenCalled();
+    });
+});
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+let line = 0;
+/** One line of srv's shutdown log for the block. */
+const srvSays = (step: string) => {
+    const data = { seq: ++line, step, text: step, ...(step === "error" ? { error: "no" } : {}) };
+    for (const [type, handler] of [...hub.events]) if (type === WpsEvent.AgentShutdown) handler(data);
+};
+
+/** "held" is queued on a working pane, then the agent's close stops its turn. */
+async function heldThenStopped(announce: () => void) {
+    const pane = component();
+    createRoot((gone) => {
+        mounted.push(gone);
+        useHeldMessageDelivery({
+            paneModel: pane.paneModel,
+            hasHeldMessages: pane.commands.hasHeldMessages,
+            flushHeldMessages: pane.commands.flushHeldMessages,
+            flushPendingControllerRefresh: pane.commands.flushPendingControllerRefresh,
+        });
+    });
+    startTurn(pane as any);
+    await pane.commands.sendMessage("held", true, null, []);
+    announce();
+    pane.paneModel.dispatchPane({ type: "TurnEnd", stats: null }, "system");
+    await settled();
+    return pane;
+}
+
+describe("a message queued on a pane whose agent is being shut down", () => {
+    afterEach(() => endShutdownLog(BLOCK_ID));
+
+    it.each([
+        ["from this pane", () => beginShutdownLog(BLOCK_ID), false],
+        ["from somewhere else", () => srvSays("interrupt"), false],
+        ["where agents otherwise keep running", () => srvSays("interrupt"), true],
+    ])("goes into the message box, not to the agent: closed %s", async (_, announce, keepsRunning) => {
+        hub.agentInput.mockResolvedValue(undefined);
+        hub.settings = { "agents:always_available": keepsRunning };
+
+        const pane = await heldThenStopped(announce);
+        pane.gone();
+        await settled();
+
+        expect(hub.agentInput).not.toHaveBeenCalled();
+        expect(hub.draft.mock.calls.at(-1)).toEqual([{ agent_id: "agent-one", text: "held" }]);
+    });
+
+    it("is sent after all when the close fails", async () => {
+        hub.agentInput.mockResolvedValue(undefined);
+        await heldThenStopped(() => srvSays("interrupt"));
+
+        srvSays("error");
+        await settled();
+
+        expect(hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message)).toEqual(["held"]);
+    });
+
+    it("is in the box before a window that closes behind the pane is let go", async () => {
+        let written = false;
+        hub.draft.mockImplementation((data: { text?: string }) => {
+            if (data.text === undefined) return;
+            return new Promise<void>((resolve) => setTimeout(() => ((written = true), resolve()), 20));
+        });
+        const pane = await heldThenStopped(() => srvSays("interrupt"));
+        pane.gone();
+
+        await settleHeldForClose(false);
+
+        expect(written).toBe(true);
     });
 });

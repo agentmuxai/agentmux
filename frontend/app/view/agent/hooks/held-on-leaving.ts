@@ -10,6 +10,7 @@
  *   whatever the setting says, and the newer pane is already there;
  * - the agent ends with the pane, or it can't be sent (a refused sign-in, a send that fails, a pane that has moved to
  *   another agent): it goes into that agent's message box;
+ * - the agent is being shut down, from here or elsewhere: nothing sent would be read, so it goes into the box too;
  * - the page reloads: nothing can be waited for, so it is stored in the page and the new one puts it in the box.
  */
 
@@ -19,12 +20,16 @@ import { isAuthFailure, workingFromPhase, type AgentPaneState, type PaneFailure 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { settingsAtom } from "@/store/config-signals";
+import * as MOS from "@/app/store/mos";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { getPaneModel, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { flushAgentDraft, historyAgentId } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
 import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
+import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
 
 /** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
@@ -86,6 +91,16 @@ const CLOSE_WAIT_MS = 5_000;
 const RELOAD_KEY = "agentmux:held-at-reload:";
 
 const panes = new Set<Pane>();
+/** What the panes already gone are still putting away: a closing window waits for this too. */
+const leaving = new Set<Promise<unknown>>();
+/** Blocks srv has said it is shutting down, wherever the close was asked for. */
+const ending = new Set<string>();
+
+/** Whether the agent of `blockId` is being shut down: this pane has asked for it, or srv says so. */
+export function agentEnding(blockId: string): boolean {
+    const log = shutdownLogFor(blockId);
+    return ending.has(blockId) || (!!log && !log.error);
+}
 
 /** The turn a held message joins. A stop ends the turn, so what was held during it starts a new one. `snap`: the state
  *  of the pane that holds it, where that is no longer the block's. */
@@ -101,11 +116,17 @@ export function joinsTurnOf(
 
 /**
  * Watch over what a pane holds. The answer is its cleanup, to run before the queue is cleared: a pane that is closed,
- * moved or rebuilt hands its messages on. A pane that mounts after a reload gets back what the old page held.
+ * moved or rebuilt hands its messages on. A pane that mounts after a reload gets back what the old page held. `resume`
+ * sends what was kept back for a shutdown that then failed.
  */
-export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
+export function registerHeldPane(opts: PaneOptions, s: PaneState, resume: () => void): () => void {
     const pane = { opts, s };
     panes.add(pane);
+    const unsubscribe = onMuxEvent(WpsEvent.AgentShutdown, (data) => {
+        if ((data as { step?: string }).step !== "error") return void ending.add(opts.blockId);
+        ending.delete(opts.blockId);
+        resume();
+    }, MOS.makeORef("block", opts.blockId));
     const kept = readSession<UnsentMessage[]>(RELOAD_KEY + opts.blockId);
     if (kept) {
         writeSession(RELOAD_KEY + opts.blockId, undefined);
@@ -113,13 +134,18 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
     }
     return () => {
         panes.delete(pane);
+        unsubscribe?.();
+        const over = agentEnding(opts.blockId);
+        ending.delete(opts.blockId);
         // A newer pane on the block: this one only moved to another tab, and its agent stays with it.
         const current = getPaneModel(opts.blockId);
         const newer = current && current !== opts.model ? current : undefined;
         if (newer) showOn(newer, opts.model, s.heldQueue);
         if (s.heldQueue.length === 0) return;
         const settings = settingsAtom() as Record<string, unknown> | null | undefined;
-        void settle(pane, !!newer || keepsRunningSetting(settings?.["agents:always_available"]), true, newer);
+        const keeps = !over && (!!newer || keepsRunningSetting(settings?.["agents:always_available"]));
+        const done = settle(pane, keeps, true, newer).finally(() => leaving.delete(done));
+        leaving.add(done);
     };
 }
 
@@ -143,12 +169,12 @@ function showOn(newer: AgentPaneModel, older: AgentPaneModel, held: HeldMessage[
 export async function settleHeldForClose(keepsRunning: boolean): Promise<() => Promise<void>> {
     const boxed: Array<[string, UnsentMessage[]]> = [];
     const all = [...panes].map(async (pane) => {
-        const messages = await settle(pane, keepsRunning, false);
+        const messages = await settle(pane, keepsRunning && !agentEnding(pane.opts.blockId), false);
         if (messages.length > 0) boxed.push([pane.opts.blockId, messages]);
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)));
-    await Promise.race([Promise.allSettled(all), tooLong]);
+    await Promise.race([Promise.allSettled([...all, ...leaving]), tooLong]);
     clearTimeout(timer);
     return async () => {
         for (const [blockId, messages] of boxed) await putBackUnsent(blockId, { agentId: null, messages });
