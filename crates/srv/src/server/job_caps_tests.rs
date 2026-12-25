@@ -285,3 +285,49 @@ async fn a_one_step_drone_is_weighed_as_the_message_it_sends() {
     let own = state.mstore.cron_get(&id).unwrap().unwrap();
     assert!(!super::target_of(&state, &own).sends_to_another, "a prompt to itself is not counted");
 }
+
+/// The drone's own save fills in the timeout the job routes would: only for a drone of one step to an agent whose runs
+/// report no cost, and without making the trigger look changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drones_trigger_on_a_provider_with_no_cost_is_saved_with_a_timeout() {
+    use crate::drone::types::{DroneDefinition, DroneGraph, DroneTrigger};
+    let (state, _) = state();
+    let graph_to = |to: &str| {
+        crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob { target: to.to_string(), prompt: "go".to_string(), ..Default::default() })
+    };
+    let drone = |graph: DroneGraph| DroneDefinition {
+        id: String::new(),
+        name: "Nightly".to_string(),
+        description: String::new(),
+        graph,
+        viewport: Default::default(),
+        triggers: Some(vec![DroneTrigger {
+            name: "nightly".into(),
+            kind: "cron".into(),
+            cron: "0 2 * * *".into(),
+            tz: "UTC".into(),
+            enabled: true,
+            ..Default::default()
+        }]),
+        created_at: 0,
+        updated_at: 0,
+    };
+    let save = |def: DroneDefinition| crate::server::drone_handlers::upsert_drone(&state, def).unwrap();
+    let timeout = |def: &DroneDefinition| def.triggers()[0].policy.timeout_minutes;
+
+    assert_eq!(timeout(&save(drone(graph_to("uid-caps-claude")))), None);
+    let mut own_shape = graph_to("uid-caps-codex");
+    own_shape.nodes.iter_mut().find(|n| n.id == "act").unwrap().id = "n1".to_string();
+    own_shape.edges.clear();
+    assert_eq!(timeout(&save(drone(own_shape))), None, "a timeout bounds no other shape's spending");
+
+    let saved = save(drone(graph_to("uid-caps-codex")));
+    assert_eq!(timeout(&saved), Some(60));
+    let mut again = saved.clone();
+    let trigger = &mut again.triggers.as_mut().unwrap()[0];
+    trigger.policy.timeout_minutes = None;
+    trigger.last_written_by = "someone".to_string();
+    let after = save(again);
+    assert_eq!(timeout(&after), Some(60));
+    assert_eq!(after.triggers()[0].last_written_by, "someone", "not counted as a change of definition");
+}

@@ -6179,6 +6179,8 @@
     "drone.when.cancel": "Cancel",
     "drone.when.paused": "Paused",
     "drone.when.offUntilResume": "This trigger is off. Save the drone, then press Resume on it to run at this time.",
+    "drone.when.noCost": "{{agent}} runs on {{provider}}, which doesn't report what a run costs, so the spending caps can't stop it.",
+    "drone.when.noCostTimeout": "{{agent}} runs on {{provider}}, which doesn't report what a run costs, so the spending caps can't stop it: only the timeout does. Left blank, the timeout is {{minutes}} minutes.",
     "drone.when.none": "Nothing starts this drone on its own yet. Add a trigger, or press Run.",
     "drone.when.actFailed": "That didn't happen. Try again.",
     "drone.when.actRefused": "That didn't happen: {{reason}}",
