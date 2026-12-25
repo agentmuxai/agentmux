@@ -218,6 +218,10 @@ import type { CommandChatSearchData } from "@/types/rpc/CommandChatSearchData";
 import type { CommandChatSetPresenceData } from "@/types/rpc/CommandChatSetPresenceData";
 import type { CommandChatTypingData } from "@/types/rpc/CommandChatTypingData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
+import type { CommandContactsAcceptData } from "@/types/rpc/CommandContactsAcceptData";
+import type { CommandContactsKeyData } from "@/types/rpc/CommandContactsKeyData";
+import type { CommandContactsRequestData } from "@/types/rpc/CommandContactsRequestData";
+import type { CommandContactsViewData } from "@/types/rpc/CommandContactsViewData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
 import type { CommandCopyForkHistoryData } from "@/types/rpc/CommandCopyForkHistoryData";
@@ -399,6 +403,7 @@ import type { CommandWriteAgentConfigData } from "@/types/rpc/CommandWriteAgentC
 import type { CommandWriteAgentConfigResult } from "@/types/rpc/CommandWriteAgentConfigResult";
 import type { CommandWriteEditorFileData } from "@/types/rpc/CommandWriteEditorFileData";
 import type { ConnectivityStatus } from "@/types/rpc/ConnectivityStatus";
+import type { ContactsView } from "@/types/rpc/ContactsView";
 import type { ContainerImageCheckResult } from "@/types/rpc/ContainerImageCheckResult";
 import type { ContainerRuntimeAvailableResult } from "@/types/rpc/ContainerRuntimeAvailableResult";
 import type { CopyForkHistoryResult } from "@/types/rpc/CopyForkHistoryResult";
@@ -896,6 +901,30 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentContainerCachesResult> {
     return client.rpcCall("clearcontainercaches", data, opts);
+  },
+  // command "contacts.accept"
+  ContactsAcceptCommand(client: RpcClient, data: CommandContactsAcceptData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.accept", data, opts);
+  },
+  // command "contacts.block"
+  ContactsBlockCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.block", data, opts);
+  },
+  // command "contacts.ignore"
+  ContactsIgnoreCommand(client: RpcClient, data: CommandContactsRequestData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.ignore", data, opts);
+  },
+  // command "contacts.revoke"
+  ContactsRevokeCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.revoke", data, opts);
+  },
+  // command "contacts.unblock"
+  ContactsUnblockCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.unblock", data, opts);
+  },
+  // command "contacts.view"
+  ContactsViewCommand(client: RpcClient, data?: CommandContactsViewData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.view", data ?? {}, opts);
   },
   // command "packs.list"
   PacksListCommand(client: RpcClient, opts?: RpcOpts): Promise<PackListResult> {
@@ -2319,6 +2348,9 @@ export const GeneratedApi = {
       finished_before?: number;
       finished_before_id?: string;
       finished_limit?: number;
+      boards_only?: boolean;
+      counts_only?: boolean;
+      index_only?: boolean;
     },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
