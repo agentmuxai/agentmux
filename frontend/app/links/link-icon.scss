@@ -1,0 +1,79 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The icon before a link's words (link-icon.ts gives the class). It sits in the link's own start padding, out of the
+// flow: no line can break between it and the first word, the underline does not run under it, and it changes no line's
+// height. It is generated content with an empty alternative, so it is neither copied nor read aloud.
+a.link-icon {
+    // The glyph's own width in its ems (the icon font's advance), so the gap after every icon is the same. The one
+    // before it is the sentence's own space: each glyph starts where the link does.
+    --link-icon-em: 1;
+    position: relative;
+    padding-inline-start: calc((var(--link-icon-em) * 0.9 + 0.3) * 1em);
+
+    &::before {
+        content: var(--link-glyph) / "";
+        position: absolute;
+        inset-inline-start: 0;
+        top: 0.32em;
+        font-family: "Font Awesome 6 Free";
+        font-style: normal;
+        font-weight: 900;
+        font-size: 0.9em;
+        line-height: 1.2;
+    }
+
+    &--agent {
+        --link-glyph: "\f544"; // robot, the status bar's
+        --link-icon-em: 1.25;
+    }
+
+    &--github {
+        --link-glyph: "\f09b";
+        --link-icon-em: 0.97;
+
+        &::before {
+            font-family: "Font Awesome 6 Brands";
+            font-weight: 400;
+        }
+    }
+
+    &--task {
+        --link-glyph: "\f0ae"; // list-check
+    }
+
+    &--file {
+        --link-glyph: "\f15b"; // file
+        --link-icon-em: 0.75;
+    }
+
+    &--place {
+        --link-glyph: "\f2d0"; // window-maximize
+    }
+
+    &--web {
+        --link-glyph: "\f0ac"; // globe
+    }
+
+    &--mail {
+        --link-glyph: "\f0e0"; // envelope
+    }
+
+    &--outside {
+        --link-glyph: "\f08e"; // arrow-up-right-from-square
+    }
+
+    // A name that does not resolve is text; a picture or a button to load one is its own sign; and a card's chip
+    // already has its status dot before the name.
+    &.entity-link--dead,
+    &.entity-link--plain,
+    &:has(img),
+    &:has(.am-media-chip),
+    .kanban-agent-chip & {
+        padding-inline-start: 0;
+
+        &::before {
+            content: none;
+        }
+    }
+}
