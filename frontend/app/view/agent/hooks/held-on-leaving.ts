@@ -212,13 +212,16 @@ async function box(blockId: string, unsent: Taken[], agentNow: unknown, rebuilt:
         if (agentId) await flushAgentDraft(agentId);
         const saved = await saveUnsent({ agentId, messages: [message] });
         // No agent to keep it for, or srv would not take it: the pane's own box, so it is not lost.
-        if (saved.returned_typed === 0) restoreToComposer(blockId, item.text);
-        else {
+        if (saved.returned_typed === 0) {
+            restoreToComposer(blockId, item.text);
+            // The words are in the pane's box already: only the files are left to put back if the window stays.
+            if (attachments?.length) boxed.push({ text: "", attachments });
+        } else {
             // A block that shows again reads its own draft before the agent's, so half-typed text would hide it.
             const local = rebuilt ? getComposerDraft(blockId) : undefined;
             if (local) setComposerDraft(blockId, joinDraft(local, item.text));
+            boxed.push(message);
         }
-        boxed.push(message);
     }
     return boxed;
 }

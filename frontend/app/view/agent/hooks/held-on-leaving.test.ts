@@ -15,6 +15,12 @@ const hub = vi.hoisted(() => ({
     agentInput: vi.fn(),
     drafts: new Map<string, string>(),
     settings: {} as Record<string, unknown>,
+    restoreRefs: vi.fn(),
+}));
+
+vi.mock("../attachments/attachment-draft", async (original) => ({
+    ...(await original<typeof import("../attachments/attachment-draft")>()),
+    getAttachmentDraft: () => ({ restoreRefs: hub.restoreRefs }),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -47,6 +53,7 @@ let meta: Record<string, unknown> | undefined;
 beforeEach(() => {
     hub.agentInput.mockReset().mockResolvedValue(undefined);
     hub.drafts.clear();
+    hub.restoreRefs.mockReset().mockResolvedValue(undefined);
     hub.settings = {};
     meta = { agentId: "agent-one" };
     sessionStorage.clear();
@@ -95,7 +102,7 @@ async function holding(...texts: string[]) {
         }),
     }));
     for (const text of texts) await commands.sendMessage(text, /* wasAlreadyWorking */ true, null, []);
-    expect(commands.hasHeldMessages()).toBe(true);
+    expect(commands.hasHeldMessages()).toBe(texts.length > 0);
     return { model, commands, gone };
 }
 
@@ -222,5 +229,36 @@ describe("a page that reloads", () => {
 
         expect(getComposerDraft(BLOCK_ID)).toBe("still typing this");
         expect(sent()).toEqual([]);
+    });
+});
+
+// A quick-launch pane has no agent to keep a message for, so it goes into the pane's own box at once.
+describe("a window that stays after all, when no agent could keep the message", () => {
+    beforeEach(() => {
+        meta = { agentId: "claude" };
+        setComposerDraft(BLOCK_ID, ""); // the reload test above leaves its message there
+    });
+
+    it("has it in the box once", async () => {
+        const { gone } = await holding("only once");
+
+        const putBack = await settleHeldForClose(false);
+        await putBack();
+
+        expect(getComposerDraft(BLOCK_ID)).toBe("only once");
+        gone();
+    });
+
+    it("gets its files back too", async () => {
+        const files = [{ id: "a".repeat(64), name: "shot.png" }];
+        const { commands, gone } = await holding();
+        await commands.sendMessage("with a picture", true, null, files);
+
+        const putBack = await settleHeldForClose(false);
+        await putBack();
+
+        expect(getComposerDraft(BLOCK_ID)).toBe("with a picture");
+        expect(hub.restoreRefs.mock.calls).toEqual([[files]]);
+        gone();
     });
 });
