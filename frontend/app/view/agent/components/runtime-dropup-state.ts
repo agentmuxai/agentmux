@@ -93,11 +93,8 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // the menu shows THAT — it must never claim a selection the definition
     // overrides. Picking something here removes the overriding flag from this
     // pane (`patchRuntime`), so the pick then holds.
-    const shown = (): AgentRuntimeConfig =>
-        effectiveRuntime(
-            takesModel() || isHarness() ? runtime() : { ...runtime(), model: "" },
-            props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY]
-        );
+    const named = () => (takesModel() || isHarness() ? runtime() : { ...runtime(), model: "" });
+    const shown = (): AgentRuntimeConfig => effectiveRuntime(named(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY]);
     const runningModel = (): string => (isHarness() ? harness.runningModel() : shown().model);
     // The effort the agent runs at. Codex: the selection when its model takes
     // it, otherwise that model's default (codexEffort).
