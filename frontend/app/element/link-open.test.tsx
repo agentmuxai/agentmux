@@ -172,6 +172,16 @@ describe("Markdown links into AgentMux", () => {
         expect(openPathLink).not.toHaveBeenCalled();
     });
 
+    it("say why a link to a place that doesn't exist did not open", async () => {
+        for (const href of ["agentmux://teapot", "agentmux://settings/nowhere"]) {
+            pushNotification.mockClear();
+            onLinkClick(new MouseEvent("click", { cancelable: true }), href);
+            expect(pushNotification, href).toHaveBeenCalledTimes(1);
+            expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't open the link", message: expect.stringMatching(/newer AgentMux/) }));
+        }
+        expect(openLink).not.toHaveBeenCalled();
+    });
+
     it("open a file in the Editor on a middle-click too, not a browser pane", async () => {
         const a = link("/home/me/notes.md")!;
         expect(fire(a, "auxclick", 1)).toBe(true);
