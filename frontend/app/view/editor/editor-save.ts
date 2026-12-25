@@ -65,8 +65,9 @@ export async function saveTab(host: SaveHost, opts?: { overwrite?: boolean }): P
         host.diskConflicts.forget(tab.id); // the disk holds what this tab just wrote
         await recordHash(host, tab, content);
     } catch (e: unknown) {
-        const message = e instanceof Error ? e.message : String(e);
-        const tooLarge = message.includes(MessageTooLargeError);
+        const tooLarge = String(e instanceof Error ? e.message : e).includes(MessageTooLargeError);
+        // Without the command's name the server puts in front: it means nothing to the person.
+        const message = errorSentence(e);
         fail(host, tab.id, tooLarge ? t("editorModel.saveTooLarge") : t("editorModel.saveFailed", { message }));
     }
 }
