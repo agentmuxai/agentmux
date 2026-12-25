@@ -8,24 +8,22 @@
 use super::mps::{MuxEvent, EVENT_AGENT_FAILURE};
 
 /// A failure event says when it was recorded (`atMs`, as the stored failure does).
-pub(super) fn with_recorded_at(mut event: MuxEvent) -> MuxEvent {
+pub(super) fn record_time(event: &mut MuxEvent) {
     if event.event == EVENT_AGENT_FAILURE {
         if let Some(data) = event.data.as_mut().and_then(|d| d.as_object_mut()) {
             data.entry(crate::backend::blockcontroller::core::META_FAILURE_AT_MS)
                 .or_insert_with(|| agentmux_common::time::now_ms_u64().into());
         }
     }
-    event
 }
 
 /// A failure sent from the kept events says so (`replayed`).
-pub(super) fn marked_replayed(mut event: MuxEvent) -> MuxEvent {
+pub(super) fn mark_replayed(event: &mut MuxEvent) {
     if event.event == EVENT_AGENT_FAILURE {
         if let Some(data) = event.data.as_mut().and_then(|d| d.as_object_mut()) {
             data.insert("replayed".to_string(), true.into());
         }
     }
-    event
 }
 
 #[cfg(test)]
