@@ -436,7 +436,7 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
         return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed: Vec::new(), fresh: 0 });
     }
     if req.fresh {
-        let message = super::agent_context::switch_message(&place_label(&harness, route, req.model.trim()), handoff);
+        let message = super::agent_context::switch_message(&harness, &place_label(&harness, route, req.model.trim()), handoff);
         let (fresh, failed) = start_fresh_panes(state, &def.id, &message);
         return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed, fresh });
     }
@@ -609,11 +609,11 @@ mod tests {
 
     #[test]
     fn the_fresh_sessions_first_message_names_the_move_and_carries_the_handoff() {
-        let said = super::super::agent_context::switch_message("DeepSeek V4.1 Flash on OpenRouter", "Task 31427 is yours; the next step is the card.");
+        let said = super::super::agent_context::switch_message("claude", "DeepSeek V4.1 Flash on OpenRouter", "Task 31427 is yours; the next step is the card.");
         assert!(said.starts_with("[AgentMux] You were moved to DeepSeek V4.1 Flash on OpenRouter and this is a fresh session"), "{said}");
         assert!(said.contains("Agents search_history"), "it says where the earlier conversation is: {said}");
         assert!(said.ends_with("Task 31427 is yours; the next step is the card."), "{said}");
-        let none = super::super::agent_context::switch_message("x", "  ");
+        let none = super::super::agent_context::switch_message("claude", "x", "  ");
         assert!(none.contains("Tasks list"), "with no handoff it says where to look: {none}");
     }
 
