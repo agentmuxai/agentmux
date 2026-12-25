@@ -1039,6 +1039,77 @@ async fn an_unclear_change_leaves_the_question_about_one_the_site_took() {
     assert_eq!(strip_of(&s)["id"], first, "{}", strip_of(&s));
 }
 
+/// What pane `block` asks about a sign-in.
+fn strip_in(s: &Setup, block: &str) -> Value {
+    s.state.mstore.get::<Block>(block).unwrap().unwrap().meta.get("browser:signin_offer").cloned().unwrap_or(Value::Null)
+}
+
+/// A question about a change the site took is up in the first pane, and another pane's change of the account is unclear.
+fn taken_then_unclear(s: &Setup) -> String {
+    change_form(s, "alex@example.com", "the one that works");
+    person_sends(s, "", "the one the site took");
+    site_answers(s, false, true);
+    let other = another_pane(s);
+    unclear_change_in(s, &other, "alex@example.com", "the unclear one");
+    other
+}
+
+#[tokio::test]
+async fn an_unclear_change_is_asked_about_once_the_question_before_it_is_answered() {
+    let s = setup(None).await;
+    let other = taken_then_unclear(&s);
+    assert!(strip_in(&s, &other).is_null(), "{}", strip_in(&s, &other));
+    say_yes(&s);
+    for _ in 0..100 {
+        if !strip_in(&s, &other).is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(strip_in(&s, &other)["unconfirmed"].as_bool(), Some(true), "{}", strip_in(&s, &other));
+}
+
+#[tokio::test]
+async fn an_unclear_change_never_asked_about_is_said_in_activity() {
+    let s = setup(None).await;
+    let other = taken_then_unclear(&s);
+    s.state.mstore.delete::<Block>(&other).unwrap();
+    for _ in 0..100 {
+        if activity(&s).contains("a password change was not asked about") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(activity(&s).contains("a password change was not asked about"), "{}", activity(&s));
+    assert!(!activity(&s).contains("the unclear one"), "{}", activity(&s));
+}
+
+#[tokio::test]
+async fn a_question_in_a_closed_pane_holds_no_later_change_back() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    person_sends(&s, "", "the one the site took");
+    site_answers(&s, false, true);
+    let other = another_pane(&s);
+    s.state.mstore.delete::<Block>(&s.block).unwrap();
+    unclear_change_in(&s, &other, "alex@example.com", "the unclear one");
+    assert_eq!(strip_in(&s, &other)["unconfirmed"].as_bool(), Some(true), "{}", strip_in(&s, &other));
+}
+
+#[tokio::test]
+async fn an_agents_question_whose_pane_closed_holds_no_later_change_back() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    agent_types(&s, "", "typed by the agent");
+    first_up(&s).await;
+    let other = another_pane(&s);
+    // The agent is registered on the first pane, so that is where its card is.
+    s.state.mstore.delete::<Block>(&s.block).unwrap();
+    unclear_change_in(&s, &other, "alex@example.com", "the unclear one");
+    assert_eq!(strip_in(&s, &other)["unconfirmed"].as_bool(), Some(true), "{}", strip_in(&s, &other));
+    assert!(up(&s).is_empty());
+}
+
 #[tokio::test]
 async fn only_the_newest_question_about_a_sites_password_is_up() {
     let s = setup(None).await;
