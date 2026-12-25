@@ -26,13 +26,16 @@ export function isOpenInOtherPaneError(error: string): boolean {
 
 const [refused, setRefused] = createSignal<ReadonlyMap<string, RefusedSend>>(new Map());
 
+const isSame = (kept: RefusedSend, text: string, attachments: AttachmentRef[]) =>
+    kept.text === text && JSON.stringify(kept.attachments) === JSON.stringify(attachments);
+
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
     setRefused((prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
         // resent and refused again stays as it is.
         const kept = prev.get(blockId);
         const merged =
-            !kept || (kept.text === send.text && JSON.stringify(kept.attachments) === JSON.stringify(send.attachments))
+            !kept || isSame(kept, send.text, send.attachments)
                 ? send
                 : { text: [kept.text, send.text].join("\n\n"), attachments: [...kept.attachments, ...send.attachments] };
         return new Map(prev).set(blockId, merged);
@@ -42,6 +45,13 @@ export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
 /** The message pane `blockId` last had refused, still waiting to be sent (reactive). */
 export function refusedSendOf(blockId: string): RefusedSend | undefined {
     return refused().get(blockId);
+}
+
+/** The kept message is on its way again, so it is not kept meanwhile: a new refusal keeps it anew. Another message
+ *  leaves what is kept where it is. */
+export function takeKeptIfSending(blockId: string, text: string, attachments: AttachmentRef[]): void {
+    const kept = refused().get(blockId);
+    if (kept && isSame(kept, text, attachments)) forgetRefusedSend(blockId);
 }
 
 export function forgetRefusedSend(blockId: string): void {

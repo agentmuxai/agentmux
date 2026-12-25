@@ -310,3 +310,30 @@ async fn a_prompt_the_cli_did_not_take_whole_is_a_failure_the_pane_shows() {
     assert_eq!(failure["title"], "The agent didn't get the whole message", "{failure}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_routed_models_host_turn_costs_what_the_gateway_was_charged() {
+    use crate::backend::model_gateway::{catalog, spend};
+    use crate::backend::obj::{Block, MetaMapType};
+    let dir = scratch("route-cost");
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let agent = format!("routed-host-{}", uuid::Uuid::new_v4().simple());
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    meta.insert("agentId".to_string(), serde_json::json!(agent));
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot"));
+    let model = &catalog::ROUTES[0].models[0];
+    for (total, charge) in [(5.0, 0.006), (12.0, 0.004), (14.0, 0.009)] {
+        ctrl.spawn_turn(config(&costing(&dir, "sid-one", Some(total)), "go")).unwrap();
+        // Nothing has read the turn's output yet: its requests reach the gateway before it says what it cost.
+        spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
+        wait_done(&ctrl).await;
+        let cost = ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd;
+        assert!((cost - charge).abs() < 1e-9, "charged {charge}, counted {cost}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

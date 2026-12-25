@@ -19,6 +19,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
+import { shutDownKeepingTyped } from "@/app/view/agent/shutdown/keeping-typed";
 import { beginShutdownLog, endShutdownLog } from "@/app/view/agent/shutdown/shutdown-log";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -35,6 +36,11 @@ export type QuitSummary = {
     survivors?: string[];
     /** Docker Compose containers from the agent's folder, left running; absent from older servers. */
     containers_left?: string[];
+    /** Messages the person typed that nothing had run: how many are in the agent's message box, how many couldn't be
+     *  saved there, and whether any had files (the box doesn't carry those). Absent from older servers. */
+    returned_typed?: number;
+    unsaved_typed?: number;
+    returned_files?: boolean;
 };
 
 /** The notice shown after the tab is gone (spec §5.3). */
@@ -45,6 +51,9 @@ export function quitNoticeMessage(s: QuitSummary): string {
 /** What the quit left behind or did, as sentences: the part of the notice that differs per agent. */
 export function quitNoticeDetails(s: QuitSummary): string[] {
     const parts: string[] = [];
+    if (s.returned_typed) parts.push(t("quitNotice.typedKept"));
+    if (s.unsaved_typed) parts.push(t("quitNotice.typedUnsaved"));
+    if (s.returned_files) parts.push(t("quitNotice.typedFiles"));
     if (s.released_claims > 0) parts.push(t("quitNotice.released", { count: s.released_claims }));
     if (s.stopped_shells > 0) parts.push(t("quitNotice.stopped", { count: s.stopped_shells }));
     if (s.survivors?.length) {
@@ -73,7 +82,10 @@ export const quitCommand: SlashCommand = {
         beginShutdownLog(ctx.blockId);
         let summary: QuitSummary;
         try {
-            summary = (await RpcApi.AgentQuitCommand(TabRpcClient, { blockid: ctx.blockId })) as QuitSummary;
+            summary = await shutDownKeepingTyped(
+                ctx.blockId,
+                async () => (await RpcApi.AgentQuitCommand(TabRpcClient, { blockid: ctx.blockId })) as QuitSummary
+            );
         } catch (e) {
             endShutdownLog(ctx.blockId);
             return { kind: "error", message: t("slashCmd.shutdown.failed", { error: e instanceof Error ? e.message : String(e) }) };
