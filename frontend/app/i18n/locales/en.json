@@ -7299,6 +7299,8 @@
     "windowClose.unsavedLost": "The unsaved text is lost.",
     "windowClose.unsavedMaybeLost": "Any unsaved text in it is lost.",
     "windowClose.removeDeletes": "This deletes its tabs and panes.",
+    "windowClose.floatingSilentTitle": "Window not closed",
+    "windowClose.floatingSilent": "A floating pane did not answer, so its unsaved changes could not be checked. Save or close that pane, then close this window.",
     "windowClose.removePane": "Remove pane",
     "windowClose.removePaneTitle": "{{working}}. Remove this pane from {{workspace}}?",
     "windowClose.removePaneStops.one": "This stops {{count}} agent and deletes its tabs and panes. The agent stays in My Agents, with its conversation.",
