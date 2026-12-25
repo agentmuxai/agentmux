@@ -138,6 +138,8 @@ fn input_for(base: Option<&AgentSeat>, id: &str, seat: &str, field: &str, caller
         also_leads: None,
         area: base.and_then(|b| b.area.clone()),
         lane: base.and_then(|b| b.lane.clone()),
+        // A factory's seat is not the steward duty.
+        steward: None,
     };
     if field == "area" {
         input.area = Some(seat.to_string());

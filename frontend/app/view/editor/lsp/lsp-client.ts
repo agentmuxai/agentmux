@@ -48,8 +48,17 @@ export const SERVER_EXITED_NOTICE = "agentmux/serverExited";
 
 type DiagnosticsHandler = (params: LspPublishDiagnosticsParams) => void;
 
+/** The documents open on each server, shared by the panes that use it: the server knows one document per address, so it
+ *  is opened by the first pane, closed by the last, and its version only rises. */
+const openDocuments = new Map<string, { panes: number; version: number; reported?: LspPublishDiagnosticsParams }>();
+
+/** Test hook: forget the open documents, as a new page does. */
+export const resetOpenDocumentsForTests = (): void => openDocuments.clear();
+
 export class LspClient {
-    private nextRequestId = 1;
+    // Every client of a shared server hears every answer, so their request ids must not meet: each counts from a
+    // place of its own, below 2^31 as the protocol's integer is 32-bit.
+    private nextRequestId = 1 + Math.floor(Math.random() * 0x7fff0000);
     private serverId: string | null = null;
     private workspaceRoot: string | null = null;
     private state: LspState = { kind: "starting" };
@@ -57,7 +66,9 @@ export class LspClient {
     private diagnosticsHandler: DiagnosticsHandler | null = null;
     private stateChangeHandlers = new Set<(s: LspState) => void>();
     private unsubscribeWs: (() => void) | null = null;
-    private fileVersion = 0;
+    /** This client's hold in `openDocuments`, while it has a file open. */
+    private held: string | null = null;
+    private unheldVersion = 1;
     private openedFileUri: string | null = null;
     private disposed = false;
     private serverEnded = false;
@@ -143,37 +154,61 @@ export class LspClient {
         if (this.state.kind !== "ready") return;
         const uri = pathToFileUri(filePath);
         this.openedFileUri = uri;
-        this.fileVersion = 1;
-        this.notify("textDocument/didOpen", {
-            textDocument: { uri, languageId, version: this.fileVersion, text: content },
-        });
+        const key = `${this.serverId}\n${normalizeFileUri(uri)}`;
+        if (this.held && this.held !== key) this.release();
+        const doc = openDocuments.get(key) ?? { panes: 0, version: 0 };
+        if (this.held !== key) doc.panes += 1;
+        this.held = key;
+        openDocuments.set(key, doc);
+        doc.version += 1;
+        if (doc.version === 1) {
+            this.notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text: content } });
+        } else {
+            // Another pane has it open: a change (which also has the server report on it again), not a second open.
+            this.notify("textDocument/didChange", { textDocument: { uri, version: doc.version }, contentChanges: [{ text: content }] });
+        }
     }
 
     /** Send a full-document change. (Phase 1 is full-sync only; incremental
      *  comes with the completion/hover phase when text-document sync flag matters.) */
     async didChange(filePath: string, content: string): Promise<void> {
         if (this.state.kind !== "ready") return;
-        this.fileVersion += 1;
+        const doc = this.held ? openDocuments.get(this.held) : undefined;
+        const version = doc ? (doc.version += 1) : (this.unheldVersion += 1);
         this.notify("textDocument/didChange", {
-            textDocument: { uri: pathToFileUri(filePath), version: this.fileVersion },
+            textDocument: { uri: pathToFileUri(filePath), version },
             contentChanges: [{ text: content }],
         });
     }
 
     /** Close a file. */
     async didClose(filePath: string): Promise<void> {
-        if (this.state.kind !== "ready") return;
-        this.notify("textDocument/didClose", {
-            textDocument: { uri: pathToFileUri(filePath) },
-        });
-        if (sameFileUri(this.openedFileUri, pathToFileUri(filePath))) {
-            this.openedFileUri = null;
+        const ready = this.state.kind === "ready";
+        if (!sameFileUri(this.openedFileUri, pathToFileUri(filePath))) return;
+        this.openedFileUri = null;
+        if (this.release() && ready) {
+            this.notify("textDocument/didClose", { textDocument: { uri: pathToFileUri(filePath) } });
         }
+    }
+
+    /** Let go of this client's document; true when no other pane holds it, so the server is told it is closed. */
+    private release(): boolean {
+        const key = this.held;
+        this.held = null;
+        const doc = key ? openDocuments.get(key) : undefined;
+        if (!key || !doc) return false;
+        doc.panes -= 1;
+        if (doc.panes > 0) return false;
+        openDocuments.delete(key);
+        return true;
     }
 
     /** Wire a callback for publishDiagnostics. */
     onDiagnostics(handler: DiagnosticsHandler): () => void {
         this.diagnosticsHandler = handler;
+        // What the server already reported for the file, for another pane: shown now, not at its next report.
+        const reported = this.held ? openDocuments.get(this.held)?.reported : undefined;
+        if (reported) handler(reported);
         return () => {
             if (this.diagnosticsHandler === handler) this.diagnosticsHandler = null;
         };
@@ -215,10 +250,8 @@ export class LspClient {
         this.disposed = true;
         const wasReady = this.state.kind === "ready";
         this.setState({ kind: "disposed" });
-        if (wasReady && this.openedFileUri) {
-            // didClose is a per-document notification — safe to send even
-            // when the server is shared; it just tells the server this
-            // pane is no longer interested in the file.
+        // Only the last pane on the document closes it for the server.
+        if (this.release() && wasReady && this.openedFileUri) {
             this.notify("textDocument/didClose", {
                 textDocument: { uri: this.openedFileUri },
             });
@@ -240,6 +273,8 @@ export class LspClient {
 
     private setState(state: LspState): void {
         this.state = state;
+        // A server that is gone or refused has no document of ours: the next one under the same id opens it anew.
+        if (state.kind === "crashed" || state.kind === "notOnHost") this.release();
         for (const h of this.stateChangeHandlers) h(state);
     }
 
@@ -293,6 +328,11 @@ export class LspClient {
             if (envelope.server_id !== this.serverId) return;
             // srv forwards the server's JSON-RPC message as it came.
             const msg = envelope.message as LspMessageEnvelope["message"];
+            // A message with a method is the server's own (a notification, or a request of it), never an answer.
+            if ("method" in msg) {
+                this.handleNotification(msg.method, msg.params);
+                return;
+            }
             if ("id" in msg && typeof msg.id === "number") {
                 // Response to one of our requests
                 const resolver = this.pending.get(msg.id);
@@ -300,11 +340,6 @@ export class LspClient {
                     this.pending.delete(msg.id);
                     resolver(msg as LspResponse);
                 }
-                return;
-            }
-            if ("method" in msg) {
-                // Server-pushed notification
-                this.handleNotification(msg.method, msg.params);
             }
         });
     }
@@ -328,8 +363,10 @@ export class LspClient {
         }
         if (method === "textDocument/publishDiagnostics") {
             const p = params as LspPublishDiagnosticsParams;
-            if (this.diagnosticsHandler && sameFileUri(p?.uri, this.openedFileUri)) {
-                this.diagnosticsHandler(p);
+            if (sameFileUri(p?.uri, this.openedFileUri)) {
+                const doc = this.held ? openDocuments.get(this.held) : undefined;
+                if (doc) doc.reported = p;
+                this.diagnosticsHandler?.(p);
             }
             return;
         }

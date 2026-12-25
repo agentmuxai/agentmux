@@ -578,6 +578,17 @@ async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
 }
 
 #[tokio::test]
+async fn next_right_after_the_claim_says_the_pass_is_starting() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write", "dreams:propose"], "active");
+    let work_id = super::dream_pass::make_task(&state, &e).unwrap();
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": work_id })).await.is_error);
+    let next = run(&state, &e, "Dreams", &json!({ "action": "next", "id": work_id })).await;
+    assert!(!next.is_error && next.text.contains("starting"), "{}", next.text);
+    super::dream_exchange::exchange().forget(&work_id);
+}
+
+#[tokio::test]
 async fn a_memory_pass_is_worked_through_next_and_submit_and_nothing_else_gets_in() {
     use super::dream_exchange::exchange;
     use std::time::Duration;

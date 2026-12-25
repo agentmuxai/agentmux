@@ -836,12 +836,15 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). Returns whether the
-    /// list changed.
+    /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). A card with no address
+    /// takes this one: the address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
+        if changed {
+            tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1 AND pr_url = ''", params![work_id, pr_url(repo, number)])?;
+        }
         tx.commit()?;
         Ok(changed)
     }

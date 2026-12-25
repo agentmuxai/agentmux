@@ -207,6 +207,10 @@ pub(crate) fn exempt_agent(state: &AppState, agent_id: &str, uid: &str) -> Optio
     if build_slot_holder().is_some_and(|holder| holder.eq_ignore_ascii_case(agent_id)) {
         return Some("holds the build slot");
     }
+    let now_secs = agentmux_common::time::now_ms_u64() / 1000;
+    if agentmux_common::build_slot::lock_dir().is_some_and(|root| agentmux_common::build_slot::is_waiting(&root, agent_id, now_secs)) {
+        return Some("waits for the build slot");
+    }
     None
 }
 
