@@ -91,6 +91,7 @@ fn the_arrival_note_says_what_did_not_come() {
         left_out: Some("1 skill".into()),
         memory_files: 0,
         sessions: 0,
+        summary: false,
     };
     let note = place::arrival_note(&facts);
     assert!(note.contains("It also had 1 skill, which did not come."), "{note}");
