@@ -33,7 +33,12 @@ fn move_one(store: &Arc<Store>, entry: &SeedEntry, manifest_version: u32) -> Res
     let Some(row) = store.bundle_get(&entry.id)?.filter(|b| b.is_system) else { return Ok(()) };
     let versions = store.bundle_version_list(&entry.id)?;
     let Some(latest) = versions.first().filter(|v| v.written_by != WRITTEN_BY) else { return Ok(()) };
-    let before = versions.iter().find(|v| v.written_by == WRITTEN_BY).map_or(&entry.instructions, |v| &v.instructions);
+    // What AgentMux last wrote; the list has no text, so the version is read.
+    let seeded = match versions.iter().find(|v| v.written_by == WRITTEN_BY) {
+        Some(v) => store.bundle_version_get(&v.id)?.map(|v| v.instructions),
+        None => None,
+    };
+    let before = seeded.as_deref().unwrap_or(&entry.instructions);
 
     if let Some(changes) = changes_of(entry, before, &row.instructions, &latest.written_by) {
         keep(store, entry, &changes, &latest.written_by)?;

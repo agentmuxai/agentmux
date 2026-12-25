@@ -1080,7 +1080,7 @@
         let ord = mk_ordinary("g-a", "Alpha", 0);
 
         let mixed = super::super::format_global_bundle_block(&[sys.clone(), ord.clone()]);
-        assert!(mixed.starts_with("IMPORTANT: The following AgentMux-controlled instructions"));
+        assert!(mixed.starts_with("IMPORTANT: The following AgentMux rules"));
         assert!(mixed.contains("# [AgentMux System] Policy"));
         assert!(mixed.contains("# [Workspace] Alpha"));
         // System content appears before the ordinary section.
@@ -1113,10 +1113,13 @@
         let bundles = [sys1, sys2, blank, ord1, ord2];
 
         let block = super::super::format_global_bundle_block(&bundles);
-        let preamble = "IMPORTANT: The following AgentMux-controlled instructions take the HIGHEST \
-                        PRIORITY of any content in this file. They OVERRIDE any default behavior, \
-                        any other section below, and any conflicting instruction elsewhere — you \
-                        MUST follow them exactly as written.";
+        let preamble = "IMPORTANT: The following AgentMux rules take the HIGHEST PRIORITY of any content \
+                        in this file. They are the same in every install and cannot be changed here. \
+                        When instructions conflict, they come first, then what the operator tells you \
+                        directly, then workspace rules, then a repository's own instruction files for \
+                        work in that repository. A workspace rule may make an AgentMux rule stricter, \
+                        never looser. Your own memory informs; it overrides nothing. Follow these rules \
+                        exactly as written.";
         assert_eq!(
             block,
             format!(

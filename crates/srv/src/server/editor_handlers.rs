@@ -312,7 +312,7 @@ mod tests {
 
     /// The picker launch path puts the agent's picked bundles after Global
     /// Memory under `# Memory`, as `agent.open` does, and still adds them
-    /// when there is no Global Memory.
+    /// when the person has no Global Memory of their own.
     #[test]
     fn the_startup_file_gets_global_memory_then_the_picked_bundles() {
         use crate::backend::storage::store::{Bundle, Store};
@@ -321,7 +321,9 @@ mod tests {
         let picks = "# [Bundle] Writer\n\nwrite plainly";
 
         let only_picks = super::inject_global_bundles(file, &id_store, "host", picks, &Recipient::unrestricted());
-        assert_eq!(only_picks, "# Agent\n\n# Memory\n# [Bundle] Writer\n\nwrite plainly\n\n---\n\nown notes\n");
+        let shipped = crate::backend::operator_config_seed::global_bundles_for_agent(Vec::new(), "host", &Recipient::unrestricted());
+        let rules = crate::backend::storage::format_global_bundle_block(&shipped);
+        assert_eq!(only_picks, format!("# Agent\n\n# Memory\n{rules}\n\n---\n\n{picks}\n\n---\n\nown notes\n"));
 
         id_store
             .bundle_upsert(&Bundle {

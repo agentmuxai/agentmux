@@ -658,7 +658,6 @@ impl Store {
 
     /// [`Self::bundle_upsert_system_with_version_unobserved`], then tell the Global Memory record's
     /// observer (`GlobalMemoryChange`).
-    #[cfg(test)]
     pub fn bundle_upsert_system_with_version(&self, memory: &Bundle, written_by: &str, source: &str, source_detail: &str) -> Result<BundleVersion, StoreError> {
         let r = self.bundle_upsert_system_with_version_unobserved(memory, written_by, source, source_detail);
         if r.is_ok() {
@@ -681,7 +680,6 @@ impl Store {
     /// Shares `bundle_upsert_system`'s exact guard, written out here too
     /// for the non-reentrant-`Mutex` reason `bundle_upsert_with_version`
     /// documents on itself, and its statement (`write_system_row`).
-    #[cfg(test)]
     fn bundle_upsert_system_with_version_unobserved(
         &self,
         memory: &Bundle,

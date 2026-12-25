@@ -66,7 +66,8 @@ fn an_earlier_edit_becomes_a_workspace_rule_and_the_entry_goes_back_to_the_shipp
     assert!(store.bundle_scope_machine_ids().unwrap().contains(&format!("moved-{ID}")));
     // The whole edited text is still in the built-in entry's history.
     let history = store.bundle_version_list(ID).unwrap();
-    assert!(history.iter().any(|v| v.instructions.contains("big disk")));
+    let text_of_version = |id: &str| store.bundle_version_get(id).unwrap().unwrap().instructions;
+    assert!(history.iter().any(|v| text_of_version(&v.id).contains("big disk")));
 
     // A second start moves nothing again.
     auto_seed_on_startup(&store);

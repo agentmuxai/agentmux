@@ -8317,20 +8317,26 @@ async fn memory_session_start_serves_parts_then_one_notice_after_every_ack() {
 
     let (status, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/part", req(1, "startup")).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v["of"], 1, "{v}");
-    let text = v["text"].as_str().unwrap();
-    assert!(text.starts_with("[AgentMux memory — part 1 of 1]\n"), "{text}");
+    let of = v["of"].as_u64().unwrap() as usize;
+    let mut text = v["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with(&format!("[AgentMux memory — part 1 of {of}]\n")), "{text}");
+    for part in 2..=of {
+        let (_, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/part", req(part, "startup")).await;
+        text.push_str(v["text"].as_str().unwrap());
+    }
     assert!(text.contains("# [Workspace] Rules\n\nworkspace rules"), "{text}");
 
-    let (_, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/part", req(2, "startup")).await;
-    assert!(v["text"].is_null() && v["of"] == 1, "past the last part: {v}");
+    let (_, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/part", req(of + 1, "startup")).await;
+    assert!(v["text"].is_null() && v["of"] == of, "past the last part: {v}");
     let (_, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/part", req(1, "resume")).await;
     assert!(v["text"].is_null() && v["of"] == 0, "D10: a resume gets nothing: {v}");
     assert_eq!(output(), None, "no notice before the part is written");
 
-    let (status, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/ack", req(1, "startup")).await;
-    assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v["complete"], true, "{v}");
+    for part in 1..=of {
+        let (status, v) = m4c1_send(&state, Some(&token), "/api/v1/agent/memory/session-start/ack", req(part, "startup")).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["complete"], part == of, "{v}");
+    }
     let written = output().expect("the notice");
     assert_eq!(written.lines().count(), 1, "{written}");
     let frame: serde_json::Value = serde_json::from_str(written.trim()).unwrap();
@@ -8414,7 +8420,7 @@ async fn memory_session_start_skips_global_memory_the_startup_file_carries() {
     let ws = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(ws.path().join(".claude")).unwrap();
     std::fs::write(ws.path().join("CLAUDE.md"), "@.claude/AGENTMUX_MEMORY.md\n").unwrap();
-    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), "# Memory\n# [Workspace] Rules\n\nworkspace rules\n").unwrap();
+    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), startup_memory(&state, "host")).unwrap();
     let block_id = format!("blk-{}", uuid::Uuid::new_v4());
     let session = format!("sess-{}", uuid::Uuid::new_v4());
     let cwd = ws.path().to_string_lossy().into_owned();
@@ -8456,11 +8462,7 @@ async fn memory_session_start_after_a_compaction_does_not_repeat_the_startup_fil
     std::fs::create_dir_all(ws.path().join(".claude")).unwrap();
     std::fs::write(ws.path().join("CLAUDE.md"), "@.claude/AGENTMUX_MEMORY.md
 ").unwrap();
-    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), "# Memory
-# [Workspace] Rules
-
-workspace rules
-").unwrap();
+    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), startup_memory(&state, "host")).unwrap();
     let cwd = ws.path().to_string_lossy().into_owned();
     for source in ["compact", "clear"] {
         let block_id = format!("blk-{}", uuid::Uuid::new_v4());
@@ -8476,30 +8478,20 @@ workspace rules
 #[tokio::test]
 async fn memory_session_start_sends_only_the_global_sections_newer_than_the_startup_file() {
     let (state, token) = m4c1_state();
-    for (id, name, text) in [("g-rules", "Rules", "workspace rules v2"), ("g-other", "Other", "other rules")] {
+    let save = |id: &str, name: &str, text: &str| {
         let bundle: crate::backend::storage::store::Bundle =
             serde_json::from_value(serde_json::json!({"id": id, "name": name, "is_global": true, "instructions": text})).unwrap();
         state.id_store.bundle_upsert(&bundle).unwrap();
-    }
+    };
+    save("g-rules", "Rules", "workspace rules v1");
+    save("g-other", "Other", "other rules");
+    let written_before = startup_memory(&state, "host");
+    save("g-rules", "Rules", "workspace rules v2");
     let ws = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(ws.path().join(".claude")).unwrap();
     std::fs::write(ws.path().join("CLAUDE.md"), "@.claude/AGENTMUX_MEMORY.md
 ").unwrap();
-    std::fs::write(
-        ws.path().join(".claude/AGENTMUX_MEMORY.md"),
-        "# Memory
-# [Workspace] Rules
-
-workspace rules v1
-
----
-
-# [Workspace] Other
-
-other rules
-",
-    )
-    .unwrap();
+    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), written_before).unwrap();
     let block_id = format!("blk-{}", uuid::Uuid::new_v4());
     let cwd = ws.path().to_string_lossy().into_owned();
     let req = serde_json::json!({"block_id": block_id, "session_id": "s-stale", "source": "compact", "part": 1, "cwd": cwd});
@@ -8593,6 +8585,14 @@ async fn container_post(state: &AppState, container_token: &str, uri: &str, body
     (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
 }
 
+/// Global Memory as a launch writes it into a startup file: AgentMux's own rules, then what the store holds.
+fn startup_memory(state: &AppState, agent_mode: &str) -> String {
+    let stored = state.id_store.bundle_list_global().unwrap();
+    let recipient = crate::backend::global_recipient::Recipient::unrestricted();
+    let given = crate::backend::operator_config_seed::global_bundles_for_agent(stored, agent_mode, &recipient);
+    format!("# Memory\n{}\n", crate::backend::storage::format_global_bundle_block(&given))
+}
+
 fn global_rules_bundle(state: &AppState) {
     let bundle: crate::backend::storage::store::Bundle = serde_json::from_value(serde_json::json!({
         "id": "g-rules", "name": "Rules", "is_global": true, "instructions": "workspace rules",
@@ -8622,9 +8622,13 @@ async fn a_container_token_gets_its_own_blocks_memory_and_no_host_startup_files(
 
     let (status, v) = container_post(&state, &token, "/api/v1/agent/memory/session-start/part", req(1)).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    let text = v["text"].as_str().expect("the hook gets the Global Memory itself");
-    assert!(text.contains("workspace rules"), "{text}");
+    let mut text = v["text"].as_str().expect("the hook gets the Global Memory itself").to_string();
     let of = v["of"].as_u64().unwrap() as usize;
+    for part in 2..=of {
+        let (_, v) = container_post(&state, &token, "/api/v1/agent/memory/session-start/part", req(part)).await;
+        text.push_str(v["text"].as_str().unwrap());
+    }
+    assert!(text.contains("workspace rules"), "{text}");
     for part in 1..=of {
         let (status, v) = container_post(&state, &token, "/api/v1/agent/memory/session-start/ack", req(part)).await;
         assert_eq!(status, StatusCode::OK, "{v}");
@@ -8654,11 +8658,7 @@ async fn a_container_hook_skips_global_memory_its_mounted_workspace_file_carries
     std::fs::create_dir_all(ws.path().join(".claude")).unwrap();
     std::fs::write(ws.path().join("CLAUDE.md"), "@.claude/AGENTMUX_MEMORY.md
 ").unwrap();
-    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), "# Memory
-# [Workspace] Rules
-
-workspace rules
-").unwrap();
+    std::fs::write(ws.path().join(".claude/AGENTMUX_MEMORY.md"), startup_memory(&state, "container")).unwrap();
     let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     block.meta.insert("agentMode".to_string(), serde_json::json!("container"));
     block.meta.insert("cmd:cwd".to_string(), serde_json::json!(ws.path().to_string_lossy()));
