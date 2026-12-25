@@ -79,11 +79,19 @@ fn pair(state: &AppState, wan: &WanIdentityStore, install: &str, person: &str, p
     .unwrap();
     wan.lan_person_agents_set(install, &[("gem".to_string(), BASE64.encode([4u8; 32]))], 1).unwrap();
     wan.lan_shares_set(person, "agent", &["sender".to_string()], 1).unwrap();
-    state.lan_discovery.seed_peers_for_test(vec![serde_json::from_value(json!({
-        "instance_id": "v0", "hostname": "kits-laptop", "version": "0.60.95", "address": "127.0.0.1", "port": port, "auth_key": "k",
-        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install
-    }))
-    .unwrap()]);
+    announce(state, &[(install, port)]);
+}
+
+/// These computers, and no others, are on the network.
+fn announce(state: &AppState, computers: &[(&str, u16)]) {
+    let seen = computers.iter().map(|(install, port)| {
+        serde_json::from_value(json!({
+            "instance_id": install, "hostname": "kits-laptop", "version": "0.60.95", "address": "127.0.0.1", "port": port, "auth_key": "k",
+            "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install
+        }))
+        .unwrap()
+    });
+    state.lan_discovery.seed_peers_for_test(seen.collect());
 }
 
 async fn world() -> World {
@@ -175,6 +183,38 @@ async fn a_bare_name_only_a_shared_agent_has_is_answered_with_its_address() {
     let out = w.send("gem").await;
     assert_eq!(out["success"], false, "{out}");
     assert!(out["error"].as_str().unwrap().contains("send to gem@kit."), "{out}");
+    w.not_sent();
+}
+
+/// The install id is the other computer's own claim, so two can share a name and the start of one.
+#[tokio::test]
+async fn two_computers_with_one_name_and_one_start_of_an_id_each_have_an_address() {
+    let w = world().await;
+    assert_eq!(w.send("gem@kit").await["success"], true);
+    let (second, third) = (peer().await, peer().await);
+    pair(&w.state, &w.wan, "their-other", "loc:kit2", second.port);
+    assert_eq!(w.send("gem@kit-thei").await["success"], true);
+    pair(&w.state, &w.wan, "their-third", "loc:kit3", third.port);
+    announce(&w.state, &[("their-install", w.peer.port), ("their-other", second.port), ("their-third", third.port)]);
+    for to in ["gem@kit", "gem@kit-thei", "gem@kit-their-th"] {
+        let out = w.send(to).await;
+        assert_eq!(out["success"], true, "{to}: {out}");
+    }
+    let got = |peer: &Peer| peer.got.lock().unwrap().len();
+    assert_eq!((got(&w.peer), got(&second), got(&third)), (2, 2, 1), "each address reaches its own computer");
+}
+
+#[tokio::test]
+async fn a_computer_whose_every_handle_is_anothers_has_no_address() {
+    let w = world().await;
+    for held in ["kit", "kit-thei", "kit-their-in", "kit-their-instal", "kit-their-install"] {
+        w.wan.lan_handle_claim(held, "someone-else").unwrap();
+    }
+    for to in ["gem@kit", "gem@kit-their-install", "gem@kits-laptop", "gem"] {
+        let out = w.send(to).await;
+        assert_eq!(out["success"], false, "{to}: {out}");
+        assert!(!out.to_string().contains("send to"), "{to}: {out}");
+    }
     w.not_sent();
 }
 

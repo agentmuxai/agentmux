@@ -109,7 +109,9 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     }
     let person = super::people::person_of(state, &pairing);
     // Shown as `name@handle`, never by the bare name, so it cannot be taken for an agent of mine with the same name.
-    req.source_agent = claimed.map(|name| format!("{name}@{}", person.handle));
+    // A computer with no handle is shown at none.
+    let at = if person.handle.is_empty() { "?" } else { person.handle.as_str() };
+    req.source_agent = claimed.map(|name| format!("{name}@{at}"));
     req.lan_person = Some(person);
     // Nothing that needs my own fleet's proof reads this as proof: the label is `person-verified` and the tier is capped.
     req.lan_verified = None;

@@ -860,7 +860,7 @@ impl<'a> Marker<'a> {
     // A sender that isn't a valid agent id is shown with a leading `?` —
     // which no agent id contains — so its escaped form can't read as a real
     // agent's name, and it gets no reply hint to follow.
-    let their_handle = person.filter(|p| p.is_other() && delivery_tier == "lan").map(|p| p.handle.as_str());
+    let their_handle = person.filter(|p| p.is_other() && delivery_tier == "lan").map(|p| p.handle.as_str()).filter(|handle| !handle.is_empty());
     let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven, their_handle);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
@@ -873,7 +873,7 @@ impl<'a> Marker<'a> {
     let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
     let trust = self.trust().label();
     let service_field = service_field(v2);
-    let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
+    let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(if p.handle.is_empty() { "?" } else { &p.handle }, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
     let sig_field = reagent_sig_field(reagent_verified, reagent_expired);
 

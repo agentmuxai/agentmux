@@ -20,8 +20,8 @@ struct Shared {
     agent: String,
 }
 
-/// Each paired person's computer, with its handle here and the agents it shares with this one.
-fn shared_with_me(state: &AppState) -> Vec<(Pairing, String, Vec<String>)> {
+/// Each paired person's computer, with its handle here, if it has one, and the agents it shares with this one.
+fn shared_with_me(state: &AppState) -> Vec<(Pairing, Option<String>, Vec<String>)> {
     let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return Vec::new() };
     let pairings = wan.lan_pairings_list().unwrap_or_default();
     pairings
@@ -34,14 +34,15 @@ fn shared_with_me(state: &AppState) -> Vec<(Pairing, String, Vec<String>)> {
         .collect()
 }
 
-/// The shared agent `name@at` names. A computer name counts only when no computer was ever addressed by it as a handle
-/// and exactly one paired computer has it.
+/// The shared agent `name@at` names. A handle that two computers answer to names neither. A computer name counts only
+/// when no computer was ever addressed by it as a handle and exactly one paired computer has it.
 fn resolve(state: &AppState, name: &str, at: &str) -> Option<Shared> {
     let all = shared_with_me(state);
-    let by_handle = all.iter().find(|(_, handle, _)| handle.eq_ignore_ascii_case(at));
-    let (pairing, handle, agents) = match by_handle {
-        Some(found) => found,
-        None => {
+    let mut by_handle = all.iter().filter(|(_, handle, _)| handle.as_deref().is_some_and(|handle| handle.eq_ignore_ascii_case(at)));
+    let (pairing, handle, agents) = match (by_handle.next(), by_handle.next()) {
+        (Some(found), None) => found,
+        (Some(_), Some(_)) => return None,
+        (None, _) => {
             let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
             if wan.lan_handle_holder(at).ok()?.is_some() {
                 return None;
@@ -54,7 +55,7 @@ fn resolve(state: &AppState, name: &str, at: &str) -> Option<Shared> {
         }
     };
     let agent = agents.iter().find(|a| a.eq_ignore_ascii_case(name.trim()))?.clone();
-    Some(Shared { pairing: pairing.clone(), handle: handle.clone(), agent })
+    Some(Shared { pairing: pairing.clone(), handle: handle.clone()?, agent })
 }
 
 /// The addresses of the shared agents called `name`, when no agent of mine on this computer has that name.
@@ -63,7 +64,11 @@ fn addresses_of(state: &AppState, name: &str) -> Vec<String> {
     if name.contains('@') || defined_here(&state.mstore, name).is_some() {
         return Vec::new();
     }
-    shared_with_me(state).iter().filter_map(|(_, handle, agents)| agents.iter().find(|a| a.eq_ignore_ascii_case(name)).map(|a| format!("{a}@{handle}"))).collect()
+    shared_with_me(state)
+        .iter()
+        .filter_map(|(_, handle, agents)| Some((handle.as_ref()?, agents.iter().find(|a| a.eq_ignore_ascii_case(name))?)))
+        .map(|(handle, agent)| format!("{agent}@{handle}"))
+        .collect()
 }
 
 /// Whether the request was made by an agent here: nothing that arrived from elsewhere is sent on to another person.
