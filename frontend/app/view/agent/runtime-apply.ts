@@ -119,6 +119,11 @@ interface PatchOptions {
      * the menu says so, with a button to restart.
      */
     migration?: boolean;
+    /**
+     * `false` saves the change and rebuilds `cmd:args` without restarting the running process, so the next launch
+     * uses it (a fresh session starts right after, for example). A migration also never restarts.
+     */
+    restart?: boolean;
 }
 
 /**
@@ -204,7 +209,7 @@ export function patchRuntime(
         }
 
         await applyRuntimeChange(blockId, provider, updated, { ...meta, [PROVIDER_FLAGS_META_KEY]: flags }, {
-            restart: !options.migration,
+            restart: !options.migration && options.restart !== false,
         });
         chain.last = { config: updated, flags, at: Date.now() };
         // What the user picked is what this agent starts with next time it is

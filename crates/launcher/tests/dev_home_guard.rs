@@ -6,6 +6,9 @@
 //! that it counts as a dev build however the build folder is laid out: a launcher that did not would
 //! start as an installed AgentMux, on the person's own home.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

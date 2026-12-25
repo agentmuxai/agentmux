@@ -183,6 +183,14 @@ else
     cp -r "$W/good" "$W/badmanifest"; sed_inplace 's/"format": 1/"format":  1/' "$W/badmanifest/AgentMux-$VER-manifest.json"
     expect "a changed manifest is refused" 1 "not the one the envelope names" run_install "$W/badmanifest"
 
+    run_install "$W/good" > /dev/null 2>&1
+    mkdir -p "$W/pkg/AgentMux/usr/bin"
+    printf '#!/bin/sh\necho "version GLIBC_2.35 not found" >&2\nexit 1\n' > "$W/pkg/AgentMux/usr/bin/agentmux-srv-$VER-linux.x64"
+    chmod +x "$W/pkg/AgentMux/usr/bin/agentmux-srv-$VER-linux.x64"
+    make_release "$W/oldglibc" "v$VER"; rm -rf "$W/pkg/AgentMux/usr"
+    KEEP_HOME=1 expect "a portable copy this system cannot start is refused" 1 "cannot start on this system" run_install "$W/oldglibc"
+    if [ -x "$W/h/.local/share/agentmux/AgentMux/agentmux.sh" ] && [ ! -e "$W/h/.local/share/agentmux/AgentMux/usr" ] && [ ! -e "$W/h/.local/share/agentmux/.unpack" ]; then pass "the portable copy that worked is left as it was"; else fail "the portable copy that worked is left as it was"; fi
+
     make_release "$W/othertag" "v1.2.3"
     expect "an envelope for another release is refused" 1 "another release" run_install "$W/othertag"
 
@@ -202,6 +210,7 @@ else
         printf '<html></html>\n' > "$W/spkg/$top/web/index.html"
         if [ "$leave" = srv ]; then rm "$W/spkg/$top/bin/agentmux-srv"; fi
         if [ "$leave" = web ]; then rm "$W/spkg/$top/web/index.html"; fi
+        if [ "$leave" = oldglibc ]; then cp "$W/toonew" "$W/spkg/$top/bin/agentmux-srv"; fi
         tar -czf "$d/$SNAME" -C "$W/spkg" "$top"
         sign_release "$d" "$tag" "$SNAME" "$SNAME"
     }
@@ -213,6 +222,8 @@ else
             AGENTMUX_INSTALL_TEST_KEYS="$TESTKEYS" AGENTMUX_INSTALL_RELEASE_BASE="$rel" sh "$SCRIPT" --headless --version "$VER" "$@"
     }
 
+    # A program built for a newer system than this one: the loader refuses it before it runs.
+    printf '#!/bin/sh\necho "$0: /lib/libc.so.6: version GLIBC_2.35 not found" >&2\nexit 1\n' > "$W/toonew"; chmod +x "$W/toonew"
     make_server_release "$W/sgood" "v$VER"
     expect "a good server release installs" 0 "matches the signed manifest" run_server_install "$W/sgood"
     if [ -x "$W/hs/.agentmux/headless/$VER/bin/agentmux" ] && [ -f "$W/hs/.agentmux/headless/$VER/web/index.html" ]; then pass "the server package is unpacked under its version"; else fail "the server package is unpacked under its version"; fi
@@ -256,6 +267,11 @@ else
     expect "a package with no server program is refused" 1 "is not an AgentMux Headless package" run_server_install "$W/snosrv"
     make_server_release "$W/snoweb" "v$VER" web
     expect "a package with no web UI is refused" 1 "is not an AgentMux Headless package" run_server_install "$W/snoweb"
+    run_server_install "$W/sgood" > /dev/null 2>&1
+    make_server_release "$W/sold" "v$VER" oldglibc
+    KEEP_HS=1 expect "a server this system cannot start is refused" 1 "cannot start on this system" run_server_install "$W/sold"
+    expect "the install that worked is still the current one" 0 "the server program" "$W/hs/.agentmux/headless/current/bin/agentmux-srv"
+    if [ ! -e "$W/hs/.agentmux/headless/$VER.new" ]; then pass "the refused unpack is removed"; else fail "the refused unpack is removed"; fi
     make_server_release "$W/sunlisted" "v$VER"; sign_release "$W/sunlisted" "v$VER" "Other.tar.gz" "$SNAME"
     expect "a server package the signed manifest does not list is refused" 1 "does not list $SNAME" run_server_install "$W/sunlisted"
     expect "a release with no package for this system says so" 1 "has no AgentMux Headless package for this system" run_server_install "$W/sunlisted"

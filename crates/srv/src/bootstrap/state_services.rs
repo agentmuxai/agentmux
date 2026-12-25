@@ -337,6 +337,8 @@ pub fn publish_instance_record(state: &AppState) {
 /// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
 /// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
@@ -474,6 +476,8 @@ fn install_turn_outcome_notes(state: &AppState) {
     );
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
+    // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).
+    crate::server::work_done::install(state.clone());
     backend::sender_failure_note::install(Arc::clone(&state.broker), Arc::clone(&state.mstore));
 }
 

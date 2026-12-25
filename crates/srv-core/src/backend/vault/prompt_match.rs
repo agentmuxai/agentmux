@@ -4,29 +4,32 @@
 //! Which saved login answers a site's HTTP sign-in prompt, and why none does when none does.
 //!
 //! A prompt names a site (its exact origin) and a realm the site chose. A login saved for that origin and realm
-//! answers it ([`signins::find`], [`signins::find_shared`]): as its site, or for a site's prompt as one of its
-//! `also_sites`, the site's own first. That is the match, and nothing here changes it. The
+//! answers it ([`signins::find`], [`signins::find_shared`]): that is the match, and nothing here changes it. The
 //! person is never asked to type a realm into a form; the browser captures it. So a login saved for the origin that
 //! names no realm yet answers its first prompt as a **fallback**, once, and only when every one of these holds:
 //!
 //! * the origin is `https` (or loopback, for development): a prompt on plain `http` is never answered by guess;
-//! * the login is for exactly this origin (its site, or else one of its `also_sites`), names no realm and no proxy,
-//!   is reachable from this profile (its own, or shared with the agent whose profile it is), and was not refused by
-//!   the site;
+//! * the login is for exactly this origin, names no realm and no proxy, is reachable from this profile (its own, or
+//!   shared with the agent whose profile it is), and was not refused by the site;
 //! * it is the only such login: two or more are never chosen between;
 //! * it never filled a web form (a login a site's own form has used is the person's website login, not the browser's
 //!   sign-in box);
 //! * the person says yes to that use ("Allow once", never "Always"), see the broker in the host.
 //!
-//! The realm is written onto the login only after its own site accepted the sign-in ([`record_realm`]; never from an
-//! `also_sites` origin); from then on it is an ordinary login with a realm, and the first-use rules above no longer
-//! apply to it.
+//! The realm is written onto the login only after the site accepted the sign-in ([`record_realm`]); from then on it
+//! is an ordinary login with a realm, and the first-use rules above no longer apply to it.
+//!
+//! **Other sites.** A login may list further origins it is used on (`also_sites`). Where no login is saved for the
+//! prompt's own origin, one that lists it answers, under the same rules, and one that names a realm only for that
+//! realm. The person is asked each time, with the login's own site named: a yes remembered for that site does not
+//! count there. No realm is written, and a refusal there marks that site only ([`signins::refused_by_id`]): the login
+//! still works on its own. What the person then types is saved for that origin.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agentmux_common::time::now_ms;
 
-use super::signins::{self, ListedAs, ProfileOwner, Space};
+use super::signins::{self, ProfileOwner, Space};
 use super::{record, shares, vaults};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
@@ -51,9 +54,18 @@ pub struct Match {
     pub username: String,
     /// The person shared it with the agent whose profile this is (the use is the agent's).
     pub shared: bool,
-    /// `true` when this is the first-use fallback: the login names no realm yet. The host asks with "Allow once" and
-    /// "Deny" only.
+    /// `true` when the host asks with "Allow once" and "Deny" only: the first-use fallback (the login names no realm
+    /// yet), or a login that answers at one of its other sites.
     pub first: bool,
+    /// The prompt's origin is one of the login's other sites, not its own.
+    pub extra_site: bool,
+}
+
+impl Match {
+    /// The login's own site, for the question to name, when the prompt's origin is one of its other sites.
+    pub fn saved_site(&self) -> Option<String> {
+        self.extra_site.then(|| signins::fields_of(&self.row).remove(signins::SITE).unwrap_or_default())
+    }
 }
 
 /// Why nothing answers a prompt. Never a value: at most the names of realms.
@@ -87,31 +99,28 @@ pub fn secure_origin(origin: &str) -> bool {
     }
 }
 
-/// A login for `s.origin` this profile may reach, how it is saved for the origin, and whether it reaches it by a share.
+/// A login for `s.origin` this profile may reach, and whether it reaches it by a share.
 struct Reach {
     row: VaultRow,
-    listed: ListedAs,
     shared: bool,
 }
 
-/// Every login saved for the exact origin (as its site or, for a site's prompt, one of its `also_sites`) that
-/// `s.profile` can use: its own (kept for the profile, in the Vault the profile keeps its sign-ins in) and the ones
-/// shared with the agent whose own profile it is, in a Vault that agent may use. Refused ones are included; the caller
-/// tells them apart. The second value counts the logins of the origin in a Vault the agent may use that are not shared
-/// with it (only for an agent's own profile).
-fn reach(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Result<(Vec<Reach>, usize), String> {
+/// Every login whose fields `covers` takes (those of the prompt's origin) that `s.profile` can use: its own (kept for
+/// the profile, in the Vault the profile keeps its sign-ins in) and the ones shared with the agent whose own profile it
+/// is, in a Vault that agent may use. Refused ones are included; the caller tells them apart. The second value counts
+/// the ones in a Vault the agent may use that are not shared with it (only for an agent's own profile).
+fn reach(store: &Store, s: &Space, owner: Option<&ProfileOwner>, covers: &dyn Fn(&BTreeMap<String, String>) -> bool) -> Result<(Vec<Reach>, usize), String> {
     let vault = signins::vault_for(store, &s.profile)?;
     let agent = owner.filter(|o| s.profile == format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(&o.uid)));
     let mut within = Vec::new();
     let mut unshared = 0;
     for row in store.vault_list().map_err(|e| e.to_string())? {
         let f = signins::fields_of(&row);
-        let Some(listed) = signins::listed_as(&f, &s.origin) else { continue };
-        if row.kind != "login" || (s.proxy && listed == ListedAs::Also) {
+        if row.kind != "login" || !covers(&f) {
             continue;
         }
         if f.get(signins::PROFILE).map(String::as_str) == Some(s.profile.as_str()) && row.vault_id == vault {
-            within.push(Reach { row, listed, shared: false });
+            within.push(Reach { row, shared: false });
             continue;
         }
         let Some(o) = agent else { continue };
@@ -123,13 +132,18 @@ fn reach(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Result<(Vec<
             continue;
         }
         if shares::names(&f, &o.uid) {
-            within.push(Reach { row, listed, shared: true });
+            within.push(Reach { row, shared: true });
         } else {
             unshared += 1;
         }
     }
     within.sort_by(|a, b| b.row.updated_at.cmp(&a.row.updated_at));
     Ok((within, unshared))
+}
+
+/// Whether the login's own site is `origin`.
+fn saved_for_site(f: &BTreeMap<String, String>, origin: &str) -> bool {
+    signins::same_site(f.get(signins::SITE).map(String::as_str).unwrap_or(""), origin)
 }
 
 /// Whether the login has ever been used in a web form (or a sign-up, or a password change): in its history, whatever
@@ -142,33 +156,26 @@ fn used_in_forms(store: &Store, row: &VaultRow) -> Result<bool, String> {
 /// realm, then the one shared with the agent, then (a site prompt that names a realm) the first-use fallback.
 pub fn resolve(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Result<Result<Match, Why>, String> {
     if let Some((row, username)) = signins::find(store, s)? {
-        return Ok(Ok(Match { row, username, shared: false, first: false }));
+        return Ok(Ok(Match { row, username, shared: false, first: false, extra_site: false }));
     }
     if let Some(o) = owner {
         if let Some((row, username)) = signins::find_shared(store, s, o)? {
-            return Ok(Ok(Match { row, username, shared: true, first: false }));
+            return Ok(Ok(Match { row, username, shared: true, first: false, extra_site: false }));
         }
     }
-    let (all, unshared) = reach(store, s, owner)?;
+    let (all, unshared) = reach(store, s, owner, &|f| saved_for_site(f, &s.origin))?;
+    if all.is_empty() && unshared == 0 {
+        return on_other_site(store, s, owner);
+    }
     let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row)).collect();
     if live.is_empty() {
-        return Ok(Err(if !all.is_empty() {
-            Why::Refused
-        } else if unshared > 0 {
-            Why::NotShared
-        } else {
-            Why::NoLogin
-        }));
+        return Ok(Err(if all.is_empty() { Why::NotShared } else { Why::Refused }));
     }
     let fields: Vec<_> = live.iter().map(|r| signins::fields_of(&r.row)).collect();
     if s.proxy {
         return Ok(Err(Why::NoRealm));
     }
-    let mut candidates: Vec<usize> = (0..live.len()).filter(|&i| !shares::answers_prompt(&fields[i])).collect();
-    // A login saved for this origin as its site is chosen before any that only lists it.
-    if candidates.iter().any(|&i| live[i].listed == ListedAs::Site) {
-        candidates.retain(|&i| live[i].listed == ListedAs::Site);
-    }
+    let candidates: Vec<usize> = (0..live.len()).filter(|&i| !shares::answers_prompt(&fields[i])).collect();
     if candidates.is_empty() {
         let realms: BTreeSet<String> = fields.iter().filter_map(|f| f.get(signins::REALM).cloned()).collect();
         return Ok(Err(if realms.is_empty() { Why::NoLogin } else { Why::RealmMismatch(realms.into_iter().collect()) }));
@@ -187,7 +194,52 @@ pub fn resolve(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Result
         return Ok(Err(Why::FormUse));
     }
     let username = fields[candidates[0]].get(signins::USERNAME).cloned().unwrap_or_default();
-    Ok(Ok(Match { row: one.row.clone(), username, shared: one.shared, first: true }))
+    Ok(Ok(Match { row: one.row.clone(), username, shared: one.shared, first: true, extra_site: false }))
+}
+
+/// The login that lists the prompt's origin among its other sites, when none is saved for the origin itself. One that
+/// names the prompt's realm is taken before one that names none, which is tried under the first-use rules.
+fn on_other_site(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Result<Result<Match, Why>, String> {
+    if s.proxy {
+        return Ok(Err(Why::NoLogin));
+    }
+    let listed = |f: &BTreeMap<String, String>| f.contains_key(signins::SITE) && !f.contains_key(signins::PROXY) && signins::also_of(f).iter().any(|o| signins::same_site(o, &s.origin));
+    let (all, unshared) = reach(store, s, owner, &listed)?;
+    let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row) && !signins::refused_at(&r.row, &s.origin)).collect();
+    if live.is_empty() {
+        return Ok(Err(if !all.is_empty() {
+            Why::Refused
+        } else if unshared > 0 {
+            Why::NotShared
+        } else {
+            Why::NoLogin
+        }));
+    }
+    if s.realm.is_empty() {
+        return Ok(Err(Why::NoRealm));
+    }
+    if !secure_origin(&s.origin) {
+        return Ok(Err(Why::Insecure));
+    }
+    let realm_of = |r: &&Reach| signins::fields_of(&r.row).get(signins::REALM).cloned();
+    let mut candidates: Vec<&Reach> = live.iter().copied().filter(|r| realm_of(r).as_deref() == Some(s.realm.as_str())).collect();
+    let by_realm = !candidates.is_empty();
+    if !by_realm {
+        candidates = live.iter().copied().filter(|r| realm_of(r).is_none()).collect();
+    }
+    let one = match candidates.as_slice() {
+        [] => {
+            let realms: BTreeSet<String> = live.iter().filter_map(realm_of).collect();
+            return Ok(Err(Why::RealmMismatch(realms.into_iter().collect())));
+        }
+        [one] => *one,
+        many => return Ok(Err(Why::Several(many.len()))),
+    };
+    if !by_realm && used_in_forms(store, &one.row)? {
+        return Ok(Err(Why::FormUse));
+    }
+    let username = signins::fields_of(&one.row).get(signins::USERNAME).cloned().unwrap_or_default();
+    Ok(Ok(Match { row: one.row.clone(), username, shared: one.shared, first: true, extra_site: true }))
 }
 
 /// What a first-use fill hands the browser, and who it is logged as.
@@ -227,15 +279,11 @@ pub fn record_realm(store: &Store, s: &Space, owner: Option<&ProfileOwner>, id: 
         return Ok(false);
     }
     let Ok(found) = resolve(store, s, owner)? else { return Ok(false) };
-    if !found.first || found.row.id != id {
+    if !found.first || found.extra_site || found.row.id != id {
         return Ok(false);
     }
     let row = found.row;
     let mut fields = signins::fields_of(&row);
-    // An extra origin never writes the realm the login's own site is asked for by.
-    if signins::listed_as(&fields, &s.origin) != Some(ListedAs::Site) {
-        return Ok(false);
-    }
     fields.insert(signins::REALM.to_string(), s.realm.clone());
     let changed = VaultRow { fields: serde_json::to_string(&fields).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
     if !store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())? {

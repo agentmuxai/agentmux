@@ -538,6 +538,12 @@
                 background: var(--hover-bg-color);
                 color: inherit;
             }
+
+            &:focus-visible {
+                @include mixins.focus-ring-inset(2px);
+                // The chip is quiet at rest; focused, it is not dimmed so its ring stays clear.
+                opacity: 1;
+            }
         }
 
         &.status-version-offline {
@@ -849,7 +855,8 @@
 
     &--needs-setup,
     &--public-network,
-    &--managed {
+    &--managed,
+    &--unknown {
         color: var(--warning-text-color);
     }
 }

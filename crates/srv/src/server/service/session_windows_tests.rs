@@ -131,7 +131,7 @@ async fn the_last_close_of_a_quit_keeps_the_quits_record() {
     let (_, last_ws) = window(&state, "window-2", "sysinfo", 10, 20).await;
     save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, true).unwrap());
 
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     let kept = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(windows_of(&kept).len(), 2, "the quit's record, not the last window alone");
 
@@ -139,14 +139,14 @@ async fn the_last_close_of_a_quit_keeps_the_quits_record() {
     let mut stale = kept;
     stale["saved_at_ms"] = json!(agentmux_common::time::now_ms() - QUIT_RECORD_KEPT_FOR_MS - 1);
     save_last_session_snapshot(&state.mstore, stale);
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     let replaced = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(entry_views(&replaced), ["sysinfo"]);
     assert!(replaced.get("windows").is_none());
 
     // Nor does a record that wasn't a quit's hold the close back.
     save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
-    save_on_last_close(&state.mstore, &last_ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &last_ws, None, &Default::default(), &[]);
     assert!(load_last_session_snapshot(&state.mstore).unwrap().get("windows").is_none());
 }
 
@@ -478,7 +478,7 @@ async fn closing_the_last_window_keeps_its_name_for_the_next_start() {
     // CloseWindow reads the name before it prunes the row.
     let closing = window_name(&state.mstore.get::<Window>(&win_id).unwrap().unwrap());
     no_windows(&state);
-    save_on_last_close(&state.mstore, &ws, closing.as_deref(), &Default::default());
+    save_on_last_close(&state.mstore, &ws, closing.as_deref(), &Default::default(), &[]);
     let record = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!((record["window"]["name"].as_str(), record["name"].as_str()), (Some("Release work"), Some("Upgrades")));
 
@@ -585,7 +585,7 @@ async fn closing_the_last_window_keeps_its_theme_and_opacity_for_the_next_start(
     // CloseWindow reads them before it prunes the row.
     let closing = saved_appearance(&state.mstore, &state.mstore.get::<Window>(&win_id).unwrap().unwrap());
     no_windows(&state);
-    save_on_last_close(&state.mstore, &ws, None, &closing);
+    save_on_last_close(&state.mstore, &ws, None, &closing, &[]);
     let record = load_last_session_snapshot(&state.mstore).unwrap();
     assert_eq!(record["window"]["meta"], json!({ "window:theme": "dracula", "window:opacity": 0.7 }));
 
@@ -683,7 +683,7 @@ async fn closed_panes_stay_closed_when_the_empty_window_is_the_last_one_closed()
     save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, false).unwrap());
     close_all_panes(&state, &ws);
 
-    save_on_last_close(&state.mstore, &ws, None, &Default::default());
+    save_on_last_close(&state.mstore, &ws, None, &Default::default(), &[]);
     assert!(entry_views(&load_last_session_snapshot(&state.mstore).unwrap()).is_empty());
     assert_eq!(restored_shape(&state).await, [("agent tab".to_string(), 0)]);
 }

@@ -299,7 +299,7 @@ mod ambient_call_cwd_tests {
         assert!(dir.is_dir());
         assert!(dir.ends_with("ambient-calls"));
         assert!(dir.starts_with(crate::backend::base::get_mux_data_dir()));
-        assert_ne!(Some(dir.as_path()), dirs::home_dir().as_deref());
+        assert_ne!(Some(dir.as_path()), agentmux_common::home::dir().as_deref());
     }
 }
 
