@@ -9,6 +9,9 @@
 //! has neither, resolves `~/.agentmux`, creates its `dev/<branch>/<clone>` folders there and
 //! starts a srv on the person's own home. This refuses that start with one plain line.
 //!
+//! srv asks the same question for itself (`crates/srv/src/dev_home.rs`): a server or a `migrate` started by hand from a
+//! build folder would open the person's stores and move them ahead of the installed AgentMux.
+//!
 //! The way in on purpose is `AGENTMUX_DEV_USE_REAL_HOME=1`, the same switch `task dev` honours.
 
 use std::path::Path;
@@ -47,8 +50,9 @@ pub fn refusal(env: &DevHomeEnv, real_home: Option<&Path>) -> Option<String> {
         return None;
     }
     let Some(given) = env.home_override.as_deref() else {
+        let home = real_home.map(|h| format!(" ({})", h.display())).unwrap_or_default();
         return Some(format!(
-            "this dev build has no isolated data home, so it would run on your real AgentMux home. \
+            "this dev build has no isolated data home, so it would run on your real AgentMux home{home}. Nothing was changed. \
              Start it with `task dev`, or set {OVERRIDE}=<empty folder>; to use the real home on purpose set {USE_REAL_HOME}=1."
         ));
     };
@@ -70,9 +74,23 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// [`refusal`] for this process when it runs from a dev build folder. `exe_dir` is the binary's folder.
+/// Whether `exe_dir` lies in a folder a build writes to: a dev build's ([`crate::is_dev_build_exe`]), `dist/bin` (where
+/// `task build:backend` leaves srv), or a cargo profile folder of one target (`target/<triple>/release`). An installed or unpacked
+/// AgentMux is in none of them.
+fn is_build_output(exe_dir: &Path) -> bool {
+    let name = |p: Option<&Path>| p.and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("").to_string();
+    crate::is_dev_build_exe(exe_dir)
+        || exe_dir.ancestors().any(|dir| {
+            let (own, parent) = (name(Some(dir)), name(dir.parent()));
+            let above = name(dir.parent().and_then(Path::parent));
+            let profile = matches!(own.as_str(), "debug" | "release" | "fast-release");
+            (own == "bin" && parent == "dist") || (profile && (parent == "target" || above == "target"))
+        })
+}
+
+/// [`refusal`] for this process when it runs from a build folder. `exe_dir` is the binary's folder.
 pub fn refusal_for_process(exe_dir: &Path) -> Option<String> {
-    if !crate::is_dev_build_exe(exe_dir) {
+    if !is_build_output(exe_dir) {
         return None;
     }
     refusal(
@@ -124,6 +142,7 @@ mod tests {
             "{why}"
         );
         assert!(!why.contains('\n'), "one line");
+        assert!(why.contains("C:/Users/me/.agentmux"), "names the folder it would have used: {why}");
     }
 
     #[test]
@@ -162,6 +181,29 @@ mod tests {
     #[test]
     fn an_empty_or_odd_value_is_not_a_choice() {
         assert!(refusal(&env(Some("whatever"), None, false), Some(real())).is_some());
+    }
+
+    #[test]
+    fn every_folder_a_build_writes_to_is_guarded_and_an_installed_one_is_not() {
+        for dir in [
+            "/c/agentmux/target/debug",
+            "/c/agentmux/target/release/deps",
+            "/c/agentmux/target/fast-release",
+            "/c/agentmux/target/x86_64-pc-windows-msvc/release",
+            "/c/agentmux/dist/bin",
+            "/c/agentmux/dist/cef-dev-12",
+        ] {
+            assert!(is_build_output(Path::new(dir)), "{dir}");
+        }
+        for dir in [
+            "/Applications/AgentMux.app/Contents/MacOS",
+            "/home/me/.local/share/agentmux/bin",
+            "/tmp/pkg-0.60.98/agentmux-headless/bin",
+            "/home/me/release",
+            "/home/me/bin",
+        ] {
+            assert!(!is_build_output(Path::new(dir)), "{dir}");
+        }
     }
 
     #[test]

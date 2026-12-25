@@ -3,6 +3,7 @@
 
 mod bootstrap;
 mod config;
+mod dev_home;
 mod headless;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod malloc_arenas;
@@ -148,6 +149,7 @@ async fn app_main() {
     if bootstrap::maybe_run_crash_monitor() {
         return;
     }
+    dev_home::refuse_or_continue(); // a dev build by hand has no isolated home; before the first write
     // Linux: a stable name for ps/top instead of the versioned file name's
     // first 15 bytes. This runs on the main thread (tokio's block_on).
     proc_name::set(proc_name::MAIN);
