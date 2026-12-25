@@ -2,18 +2,48 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A dev launcher started by hand, with no isolated data home, refuses with one line and creates
-//! nothing (task #2553). `CARGO_BIN_EXE_*` lives in `target/debug`, so it counts as a dev build.
+//! nothing (task #2553). The launcher is run from a `target/debug` folder the test makes itself: the
+//! build folder can have any name, and outside such a folder the launcher starts as an installed
+//! AgentMux, on the person's own home.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn hand_start(home: &std::path::Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_agentmux-launcher"))
+/// The built launcher in a dev output folder of its own, removed with the returned guard.
+fn dev_launcher() -> (tempfile::TempDir, PathBuf) {
+    let built = Path::new(env!("CARGO_BIN_EXE_agentmux-launcher"));
+    // Beside the built binary, so it can be a hard link: running a copy that was just written
+    // can fail on Linux while another test is starting a process.
+    let root =
+        tempfile::tempdir_in(built.parent().expect("build folder")).expect("temp dev folder");
+    let dir = root.path().join("target").join("debug");
+    std::fs::create_dir_all(&dir).expect("dev folder");
+    let exe = dir.join(built.file_name().expect("launcher name"));
+    if std::fs::hard_link(built, &exe).is_err() {
+        std::fs::copy(built, &exe).expect("copy the launcher");
+    }
+    assert!(
+        agentmux_common::is_dev_build_exe(&dir),
+        "{dir:?} is not taken for a dev build, so the launcher is not started"
+    );
+    (root, exe)
+}
+
+fn hand_start(home: &Path) -> std::process::Output {
+    let (_folder, launcher) = dev_launcher();
+    Command::new(launcher)
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env_remove("AGENTMUX_DEV_HOME_MODE")
         .env_remove("AGENTMUX_HOME_OVERRIDE")
         .env_remove("AGENTMUX_DEV_USE_REAL_HOME")
-        .env_remove("AGENTMUX_DATA_HOME")
+        // Where the OS answers for the home folder (Windows) the two above change nothing. The
+        // guard does not count this one, so it still refuses, and a launcher that failed to
+        // would use the temp folder, not the real home.
+        .env("AGENTMUX_DATA_HOME", home.join(".agentmux"))
         .stdin(Stdio::null())
         .output()
         .expect("run agentmux-launcher")
@@ -44,11 +74,13 @@ fn a_hand_started_dev_launcher_refuses_and_creates_no_folder() {
 fn naming_the_real_home_without_the_switch_is_refused_too() {
     let home = tempfile::tempdir().expect("temp home");
     let real = home.path().join(".agentmux");
-    let out = Command::new(env!("CARGO_BIN_EXE_agentmux-launcher"))
+    let (_folder, launcher) = dev_launcher();
+    let out = Command::new(launcher)
         .env("HOME", home.path())
         .env("AGENTMUX_HOME_OVERRIDE", &real)
         .env_remove("AGENTMUX_DEV_HOME_MODE")
         .env_remove("AGENTMUX_DEV_USE_REAL_HOME")
+        .env_remove("AGENTMUX_DATA_HOME")
         .stdin(Stdio::null())
         .output()
         .expect("run agentmux-launcher");

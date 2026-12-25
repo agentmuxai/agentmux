@@ -52,7 +52,17 @@ describe("LowDiskNotice", () => {
         expect(text).toContain("Disk space is running low");
         expect(text).toContain("9.5 GB free on /data, 9.5% of 100 GB.");
         expect(text).toContain("Delete files you no longer need");
-        expect(text).toContain("Cloud Console");
+        // No promise of a bigger volume: that a larger size grows the filesystem has not been checked.
+        expect(text).not.toContain("bigger");
+    });
+
+    it("says where history is kept only of a volume that holds it", () => {
+        const on = render(() => <LowDiskNotice anchor={null} notice={{ level: "warn", reading, label: "E:", onDataVolume: true }} onDismiss={vi.fn()} />);
+        expect(on.container.textContent).toContain("history is kept on this volume");
+        cleanup();
+        const off = render(() => <LowDiskNotice anchor={null} notice={{ level: "warn", reading, label: "C:", onDataVolume: false }} onDismiss={vi.fn()} />);
+        expect(off.container.textContent).not.toContain("history is kept on this volume");
+        expect(off.container.textContent).toContain("9.5 GB free on C:");
     });
 
     it("is worded and marked for critical", () => {

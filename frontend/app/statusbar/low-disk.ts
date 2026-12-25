@@ -35,6 +35,12 @@ interface DiskLevels {
 
 export const DISK_LEVELS: Readonly<DiskLevels> = levels;
 
+/**
+ * The lines where the warning goes by how much of the volume is used (`disk.warn`: `share-used`, a web workspace):
+ * at 80% used, then at 90%. No line in gigabytes: on a 20 GiB volume, "under 10 GB free" is already at half full.
+ */
+export const SHARE_DISK_LEVELS: Readonly<DiskLevels> = { warnPct: 20, warnGb: 0, criticalPct: 10, criticalGb: 0, clearPct: 1, clearGb: 0 };
+
 const below = (r: DiskReading, pct: number, gb: number): boolean => r.freePct < pct || r.freeGb < gb;
 
 const severity = (level: DiskLevel): number => (level === "critical" ? 2 : level === "warn" ? 1 : 0);
@@ -59,8 +65,8 @@ export function createLowDiskTracker(l: Readonly<DiskLevels> = DISK_LEVELS) {
     let level: DiskLevel = "normal";
     return {
         level: (): DiskLevel => level,
-        observe(r: DiskReading): DiskStep {
-            const next = classifyDisk(r, level, l);
+        observe(r: DiskReading, lines: Readonly<DiskLevels> = l): DiskStep {
+            const next = classifyDisk(r, level, lines);
             const crossed = severity(next) > severity(level);
             level = next;
             return { level: next, crossed };
@@ -93,15 +99,17 @@ interface LowDiskText {
 /**
  * The words of the notice: how much is free and where, why it matters, how to make room, and where the space may be
  * going. The volume is named by the label the Disk pill uses; the page cannot see inside it, so "what takes the space"
- * points at the one measurement AgentMux has, the history sizes.
+ * points at the one measurement AgentMux has, the history sizes; when the watched volume does not hold the data, there
+ * is no such line.
  */
-export function lowDiskText(level: Exclude<DiskLevel, "normal">, r: DiskReading, label?: string): LowDiskText {
+export function lowDiskText(level: Exclude<DiskLevel, "normal">, r: DiskReading, label?: string, onDataVolume = true): LowDiskText {
     const amounts = { free: formatFreeGb(r.freeGb), percent: r.freePct.toFixed(1), total: formatFreeGb(r.totalGb) };
     return {
         title: level === "critical" ? t("lowDisk.titleCritical") : t("lowDisk.titleWarn"),
         free: label ? t("lowDisk.freeOn", { ...amounts, label }) : t("lowDisk.free", amounts),
         why: level === "critical" ? t("lowDisk.whyCritical") : t("lowDisk.whyWarn"),
         how: t("lowDisk.how"),
-        space: t("lowDisk.space"),
+        // Said only of the volume that holds the history: on Windows the watched one is the page file's drive, which may not.
+        space: onDataVolume ? t("lowDisk.space") : "",
     };
 }

@@ -287,6 +287,11 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
+| [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
+| [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |
+| [`SPEC_VAULT_KEY_RESET_2026_12_22`](SPEC_VAULT_KEY_RESET_2026_12_22.md) | SPEC: A person can reset a lost Vault key | active | 2026-12-22 |  |
+| [`SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21`](SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) | Spec: Rename the Swarm pane to Fleet | active | 2026-12-21 |  |
 | [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20`](SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md) | Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones | active | 2026-12-20 |  |

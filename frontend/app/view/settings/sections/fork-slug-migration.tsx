@@ -6,7 +6,7 @@
 // "Update them", which runs the fork slug migration (srv
 // `backend/slug_migration`, docs/specs/SPEC_FORK_SLUG_MIGRATION_2026_10_22.md
 // §4 Phase 2). The plan is shown first; panes still running an affected agent
-// are stopped through the usual 30 s override before anything changes, and a
+// are stopped through the usual 10 s override before anything changes, and a
 // finished update can be undone from its journal. An agent whose new id is
 // taken is listed with the reason and the next free id; "Use <id>" (or an id of
 // the user's own) gives it that one, as the spec asks: never picked silently.

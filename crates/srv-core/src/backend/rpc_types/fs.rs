@@ -376,6 +376,10 @@ pub struct FsPathReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<bool>,
+    /// For `fs.open`: the person has been asked and said yes to a file that opening would run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_confirmed: Option<bool>,
 }
 
 // ── Copy/move jobs (spec §7.1, §7.2) ─────────────────────────────────────
@@ -445,6 +449,8 @@ pub struct FsOpResolveReq {
     pub choice: FsOpChoice,
     /// Use the same answer for every later conflict of this op.
     pub apply_to_all: bool,
+    /// The `question` of the conflict being answered.
+    pub question: u32,
 }
 
 /// Request for `fs.op.cancel`. An unknown or finished op is not an error.
@@ -452,6 +458,20 @@ pub struct FsOpResolveReq {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct FsOpCancelReq {
     pub op_id: String,
+}
+
+/// Request for `fs.op.running`: ops a window shows, to ask which still run.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningReq {
+    pub op_ids: Vec<String>,
+}
+
+/// Those of the asked ops that are queued or running. One that is not has ended, and its last event was sent.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningResult {
+    pub running: Vec<String>,
 }
 
 /// Where an op is. `done`, `failed` and `canceled` are final: no event
@@ -495,6 +515,8 @@ pub struct FsOpConflict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub dest_mtime: Option<u64>,
+    /// Which of the op's questions this is; `fs.op.resolve` answers it by this number.
+    pub question: u32,
 }
 
 /// Payload of the `files:op` event, scoped to `block:<block_id>`.

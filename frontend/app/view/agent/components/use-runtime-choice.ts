@@ -10,6 +10,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, type Access
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import { getCapability, watchCapability } from "@/app/store/toolchain-capabilities";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { getSettingsKeyAtom } from "@/app/store/global";
@@ -20,6 +21,8 @@ import type { CreateDraft } from "./AgentCreateForm";
 import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind";
 
 export interface RuntimeChoice {
+    /** This server has no container agents (a cloud workspace): every agent runs in it, so there is nothing to choose. */
+    workspaceOnly?: Accessor<boolean>;
     containerSupported: Accessor<boolean>;
     canPickContainer: Accessor<boolean>;
     /**
@@ -40,7 +43,9 @@ export function useRuntimeChoice(
     providerId: Accessor<string>,
     nativeOnly = false
 ): RuntimeChoice {
-    const containerSupported = createMemo(() => !nativeOnly && (getCliCatalogEntry(providerId())?.containerSupported ?? true));
+    // A server that has no container agents at all (a cloud workspace) runs every agent itself, whatever Docker says.
+    const workspaceOnly = () => serverCapIs("container.agents", "no");
+    const containerSupported = createMemo(() => !nativeOnly && !workspaceOnly() && (getCliCatalogEntry(providerId())?.containerSupported ?? true));
     // The shared toolchain-capabilities store (a daemon ping), so this can
     // never disagree with the Toolchain or the launch pre-flight about Docker
     // (#1576; RETRO_DOCKER_DETECTION_DIVERGENCE_2026_07_04.md).
@@ -128,5 +133,5 @@ export function useRuntimeChoice(
         return dockerUp() && imageAccess() === undefined;
     };
 
-    return { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime, deciding };
+    return { workspaceOnly, containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime, deciding };
 }

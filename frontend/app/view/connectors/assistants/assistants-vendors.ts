@@ -19,10 +19,7 @@ export interface AssistantVendor {
     publicOnly: boolean;
     /** A live session has proved it. Until then the card says it may not work yet. */
     verified: boolean;
-    /**
-     * The vendor id `AssistantMintCommand` sends, for a vendor that takes a header. The card's own id for Meta Muse
-     * stays `muse` (the id the public-only list uses). The token command names that vendor `meta-muse`.
-     */
+    /** The vendor id `AssistantMintCommand` sends, for a vendor that takes a header. */
     tokenVendor?: string;
 }
 
@@ -31,11 +28,22 @@ export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
     { id: "chatgpt", name: () => "ChatGPT", steps: () => t("connectors.assistants.vendor.chatgpt.steps"), policyUrl: "https://openai.com/policies/privacy-policy/", publicOnly: false, verified: false },
     { id: "gemini", name: () => "Gemini", steps: () => t("connectors.assistants.vendor.gemini.steps"), policyUrl: "https://policies.google.com/privacy", publicOnly: false, verified: false },
     { id: "grok", name: () => "Grok", steps: () => t("connectors.assistants.vendor.grok.steps"), policyUrl: "https://x.ai/legal/privacy-policy", publicOnly: true, verified: false, tokenVendor: "grok" },
-    { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false, tokenVendor: "meta-muse" },
+    { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false, tokenVendor: "muse" },
     { id: "other", name: () => t("connectors.assistants.vendor.otherName"), steps: () => t("connectors.assistants.vendor.other.steps"), policyUrl: "", publicOnly: false, verified: false },
 ];
 
 /** The name a row shows for a vendor id. An id this build does not know is shown as it is. */
 export function vendorName(id: string): string {
     return ASSISTANT_VENDORS.find((v) => v.id === id)?.name() ?? id;
+}
+
+/** The assistants whose sign-in AgentMux accepts today. Add an id here when its sign-in opens: its steps then show. */
+const SIGN_IN_OPEN: readonly string[] = ["claude"];
+
+/** How an assistant can be connected today: by its own sign-in, only with a connection token, or not yet. */
+export type ConnectWay = "sign-in" | "token" | "none";
+
+export function connectWay(vendor: AssistantVendor): ConnectWay {
+    if (SIGN_IN_OPEN.includes(vendor.id)) return "sign-in";
+    return vendor.tokenVendor ? "token" : "none";
 }

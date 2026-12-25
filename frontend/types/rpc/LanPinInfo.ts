@@ -25,4 +25,8 @@ refused?: RefusedKeyInfo,
  * The host of the install that vouched for the pinned key, when the pin is bound to one. Only that
  * install, or one it handed over to, moves the pin on its own.
  */
-bound_to?: string, };
+bound_to?: string, 
+/**
+ * The id of a request to change this pin that is under review (an agent asked; the super agent or the person's countdown has it).
+ */
+review_id?: string, };

@@ -155,6 +155,11 @@ class ObjectServiceType {
         return MOS.callBackendService("object", "UpdateObjectMeta", Array.from(arguments))
     }
 
+    // @returns object updates. The write for what a terminal's output asked for: srv keeps only title and folder keys.
+    UpdateOutputMeta(oref: string, meta: MetaType): Promise<void> {
+        return MOS.callBackendService("object", "UpdateOutputMeta", Array.from(arguments))
+    }
+
     // @returns object updates
     UpdateTabName(tabId: string, name: string): Promise<void> {
         return MOS.callBackendService("object", "UpdateTabName", Array.from(arguments))
@@ -230,6 +235,10 @@ class WindowServiceType {
     // `getApi().openRestoredWindow`.
     TakeClosedWindow(workspaceId: string): Promise<RestoredWindow> {
         return MOS.callBackendService("window", "TakeClosedWindow", Array.from(arguments))
+    }
+    // The host could not open a window that was taken: it can be taken again at once.
+    ReleaseClosedWindow(workspaceId: string): Promise<void> {
+        return MOS.callBackendService("window", "ReleaseClosedWindow", Array.from(arguments))
     }
     // Remove a closed window from the workspace: deletes its contents.
     DeleteClosedWindow(workspaceId: string): Promise<void> {

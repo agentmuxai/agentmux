@@ -1,4 +1,4 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 diag [hibernate] stays awake reason="kept awake" asked=hidden
 tryHibernate -> "kept awake"

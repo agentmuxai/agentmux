@@ -1,9 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentChoices, agentEntries } from "./kanban-boards-panel";
+import { KanbanBoardsPanel, agentChoices, agentEntries } from "./kanban-boards-panel";
+import type { KanbanSectionState } from "./kanban-section-state";
 import { moveEntries } from "./kanban-board-picker";
 import {
     boardSlugOf,
@@ -107,7 +110,8 @@ describe("the picker and the panel", () => {
 
     it("limits a board to the agents ticked, and All agents clears the list", () => {
         const seen: string[][] = [];
-        const entries = agentEntries(agentChoices(["Zed", "Amy"], ["Amy", "Gone"]), ["Amy"], (a) => seen.push(a));
+        const running = [{ name: "Zed" }, { name: "Amy" }];
+        const entries = agentEntries(agentChoices(running, ["Amy", "Gone"]), ["Amy"], (a) => seen.push(a));
         expect(entries.filter((e) => !e.divider).map((e) => [e.label, e.checked])).toEqual([
             ["All agents", false],
             ["Amy", true],
@@ -120,12 +124,64 @@ describe("the picker and the panel", () => {
         expect(seen).toEqual([[], ["Amy", "Zed"], []]);
     });
 
+    it("stores an agent's uid, shows its name, and reads a name saved earlier as the same agent", () => {
+        const running = [
+            { name: "Opaz", uid: "def-opaz" },
+            { name: "Tess", uid: "def-tess", display: "Tess" },
+        ];
+        const saved = ["opaz", "def-tess", "def-gone"];
+        const choices = agentChoices(running, saved, { "def-gone": "Gil" });
+        expect(choices.map((c) => [c.label, c.value])).toEqual([
+            ["Gil", "def-gone"],
+            ["Opaz", "def-opaz"],
+            ["Tess", "def-tess"],
+        ]);
+        const seen: string[][] = [];
+        const rows = (ticked: string[]) => agentEntries(choices, ticked, (a) => seen.push(a)).filter((e) => e.type === "checkbox");
+        expect(rows(saved).map((e) => e.checked)).toEqual([true, true, true]);
+        // Unticking removes the name saved earlier; ticking again stores the uid.
+        rows(saved)[1].onSelect?.();
+        rows(["def-tess"])[1].onSelect?.();
+        expect(seen).toEqual([
+            ["def-tess", "def-gone"],
+            ["def-tess", "def-opaz"],
+        ]);
+    });
+
     it("counts a delete down to zero and names the tier", () => {
         expect(secondsLeft(10_000, 4_500)).toBe(6);
         expect(secondsLeft(10_000, 20_000)).toBe(0);
         expect(secondsLeft(null, 1)).toBe(0);
         expect(tierOf("local").label).toBe("This machine only");
         expect(tierOf("lan").icon).toBe("network-wired");
+    });
+});
+
+describe("the boards panel keeps a row mounted while its counts change", () => {
+    afterEach(cleanup);
+
+    it("keeps the name being typed and sends no edit when the board's task count changes", () => {
+        const [boards, setBoards] = createSignal([info("work", { name: "Work", open: 1, total: 2 })]);
+        const act = vi.fn(async () => null);
+        const s = {
+            model: { act },
+            boards,
+            agents: () => [],
+            managing: () => "boards",
+            selectBoard: () => {},
+            setManaging: () => {},
+        } as unknown as KanbanSectionState;
+        const { container } = render(() => <KanbanBoardsPanel s={s} />);
+        const input = container.querySelector<HTMLInputElement>('[data-testid="kanban-boards-row-work"] input')!;
+        input.focus();
+        fireEvent.input(input, { target: { value: "Renamed" } });
+        // A task was filed on the board: its counts change, so srv sends a new board object with the same id.
+        setBoards([info("work", { name: "Work", open: 2, total: 3 })]);
+        expect(input.value).toBe("Renamed");
+        expect(input.isConnected).toBe(true);
+        expect(act).not.toHaveBeenCalled();
+        // The other fields of the row still follow the fresh board.
+        expect(container.textContent).toContain("2 open · 3 in all");
     });
 });
 

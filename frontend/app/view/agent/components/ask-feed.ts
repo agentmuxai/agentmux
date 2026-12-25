@@ -3,7 +3,7 @@
 
 /**
  * An "ask feed": srv keeps a list of things agents ask the person, and each one is a card in the asking agent's
- * pane for as long as srv's list has it. The folder-overlap asks and the pin asks are two of these; what differs
+ * pane for as long as srv's list has it. The folder-overlap asks and the service asks are two of these; what differs
  * between them is the event, the fetch, what makes two asks the same one, and the card.
  */
 
@@ -17,11 +17,11 @@ interface ShownAsk {
 }
 
 interface AskFeedOptions<T, A> {
-    /** The feed's name in the log line of a failed first fetch. */
+    /** The feed's name in the log line of a failed fetch. */
     name: string;
     /** Subscribes to srv's event for the list. */
     subscribe: (onAnswer: (answer: A) => void) => void;
-    /** The first fetch of the list. */
+    /** Asks srv for the list. */
     fetch: () => Promise<A>;
     /** The asks in an event's payload or the fetch's answer. */
     listOf: (answer: A) => T[];
@@ -33,10 +33,18 @@ interface AskFeedOptions<T, A> {
     show: (ask: T) => ShownAsk;
 }
 
+interface AskFeed {
+    start: () => void;
+    /** Sends the answer to an ask. When it fails the ask may be one srv no longer has, so the list is asked for again (which
+     *  closes the card of one that is gone) and the failure goes on to the card. */
+    answer: (send: () => Promise<void>) => Promise<void>;
+}
+
 /** A feed that shows nothing until `start`, which is safe to call again: it subscribes and fetches once per window. */
-export function createAskFeed<T, A>(opts: AskFeedOptions<T, A>): { start: () => void } {
+export function createAskFeed<T, A>(opts: AskFeedOptions<T, A>): AskFeed {
     const [asks, setAsks] = createSignal<T[]>([]);
     let started = false;
+    let askAgain: () => Promise<void> = async () => {};
 
     /** One card per ask of the list; `shown` is what is on screen, by key. */
     const follow = () => {
@@ -66,12 +74,20 @@ export function createAskFeed<T, A>(opts: AskFeedOptions<T, A>): { start: () => 
             if (started) return;
             started = true;
             createRoot(follow);
-            followSrvList<A>({
+            askAgain = followSrvList<A>({
                 name: opts.name,
                 subscribe: opts.subscribe,
                 fetch: opts.fetch,
                 take: (answer) => setAsks(opts.listOf(answer)),
             });
+        },
+        answer: async (send) => {
+            try {
+                await send();
+            } catch (e) {
+                void askAgain();
+                throw e;
+            }
         },
     };
 }

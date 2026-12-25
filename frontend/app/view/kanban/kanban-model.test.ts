@@ -1,13 +1,18 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+const rpc = vi.hoisted(() => ({
+    act: vi.fn(),
+    list: vi.fn(),
+}));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { KanbanActCommand: rpc.act, KanbanListCommand: rpc.list } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
-import { keepUnchanged, taskForOpenRequest } from "./kanban-model";
+import { resetBoardFollowing } from "./kanban-follow";
+import { KanbanModel, keepUnchanged, taskForOpenRequest } from "./kanban-model";
 import type { KanbanBoard } from "./kanban-types";
 
 const board = (titles: string[], state = "idle"): KanbanBoard =>
@@ -55,6 +60,43 @@ describe("a refresh keeps what didn't change", () => {
     });
 });
 
+
+describe("a refused move keeps its reason across the next board read", () => {
+    afterEach(() => {
+        resetBoardFollowing();
+        rpc.act.mockReset();
+        rpc.list.mockReset();
+    });
+
+    it("shows the refusal after a board arrives, and dismisses it when the person closes it", async () => {
+        rpc.list.mockResolvedValue(board(["one"]));
+        rpc.act.mockRejectedValue(new Error("Couldn't reach Amy"));
+        const model = new KanbanModel();
+        model.setVisible(true);
+        await vi.waitFor(() => expect(model.board()).not.toBeNull());
+        expect(await model.act({ action: "move", task: "w0", to: "done" } as never)).toBeNull();
+        expect(model.error()).toContain("Couldn't reach Amy");
+        // The refusal itself triggers a read, and the next poll or change does too: the message must stay.
+        await model.refresh();
+        expect(model.error()).toContain("Couldn't reach Amy");
+        expect(model.loadError()).toBeNull();
+        model.dismissError();
+        expect(model.error()).toBeNull();
+        model.dispose();
+    });
+
+    it("clears only a load error on a successful read", async () => {
+        rpc.list.mockRejectedValueOnce(new Error("offline"));
+        const model = new KanbanModel();
+        model.setVisible(true);
+        await vi.waitFor(() => expect(model.loadError()).toContain("Couldn't load the Kanban"));
+        rpc.list.mockResolvedValue(board(["one"]));
+        await model.refresh();
+        expect(model.loadError()).toBeNull();
+        expect(model.error()).toBeNull();
+        model.dispose();
+    });
+});
 
 describe("a request to open a task", () => {
     it("names it by id or by the number the operator sees", () => {

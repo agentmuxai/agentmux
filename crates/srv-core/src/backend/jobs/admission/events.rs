@@ -20,13 +20,14 @@ use agentmux_common::time::now_ms;
 use serde_json::Value;
 
 use super::Admission;
-use crate::backend::jobs::definition::{DEFAULT_EVENT_RATE_PER_HOUR, MAX_EVENT_DELAY_MINUTES, MAX_EVENT_RATE_PER_HOUR};
+use crate::backend::jobs::definition::{event_source, DEFAULT_EVENT_RATE_PER_HOUR, MAX_EVENT_DELAY_MINUTES, MAX_EVENT_RATE_PER_HOUR};
 use crate::backend::jobs::caps::Refusal;
 use crate::backend::jobs::policy::Decision;
 use crate::backend::jobs::{Begin, RunLedger, BY_EVENT, SOURCE_CRON, TRIGGER_EVENT};
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_events::{INPUT_KEEP_MS, KEEP_MS};
 use crate::backend::storage::job_runs::{reason, state, JobRun};
+use crate::backend::storage::StoreError;
 
 impl RunLedger {
     /// The input kept for run `run_id` (what the graph reads as `{{trigger.*}}`). It stays while the run lives, so a
@@ -54,14 +55,15 @@ impl RunLedger {
 
     /// Record the event `event_id` for `job` and decide whether its run starts. `Taken` is an event the job already
     /// heard of; `Skipped` is a fire that Pause all, the rate limit, overlap policy or a cap refused (it has its row).
-    /// An event that starts no run stays heard but does not count toward the rate limit.
+    /// An event that starts no run does not count toward the rate limit. One whose source offers it again (a poll's
+    /// item, a watched job's gap, a call that is told no) is forgotten, so the next offer is heard; any other stays heard.
     pub fn admit_event(&self, job: &CronJob, event_id: &str, source: &str, input: &Value) -> Admission {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         match self.store.job_event_claim(&job.id, event_id, &id, now) {
             Ok(true) => {
-                if let Err(e) = self.store.job_events_forget_before(now - KEEP_MS).and(self.store.job_event_inputs_forget_before(now - INPUT_KEEP_MS)) {
+                if let Err(e) = self.forget_old_events(now) {
                     tracing::warn!(error = %e, "jobs: couldn't forget old event ids");
                 }
             }
@@ -73,11 +75,28 @@ impl RunLedger {
         }
         let admission = self.admit_claimed(job, id, source, input, now);
         if matches!(admission, Admission::Skipped | Admission::Capped(_) | Admission::Refused) {
-            if let Err(e) = self.store.job_event_unadmit(&job.id, event_id) {
+            let offered_again = [event_source::POLL, event_source::EXPECT, event_source::WEBHOOK_LOCAL].contains(&source);
+            let marked = if offered_again { self.store.job_event_forget(&job.id, event_id) } else { self.store.job_event_unadmit(&job.id, event_id) };
+            if let Err(e) = marked {
                 tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't mark an event as not started");
             }
         }
         admission
+    }
+
+    /// Forget the ids and inputs no run needs any more. A poll job's ids are left to its own next look, except those of a
+    /// job that is gone and will not look again.
+    fn forget_old_events(&self, now: i64) -> Result<(), StoreError> {
+        let before = now - KEEP_MS;
+        self.store.job_events_forget_before(before)?;
+        self.store.job_event_inputs_forget_before(now - INPUT_KEEP_MS)?;
+        let Some(jobs) = self.jobs.get() else { return Ok(()) };
+        for job_id in self.store.job_polls_unseen_since(before)? {
+            if matches!(jobs.cron_get(&job_id), Ok(None)) {
+                self.store.job_poll_forget_before(&job_id, before)?;
+            }
+        }
+        Ok(())
     }
 
     /// What becomes of an event the job has just recorded under run id `id`.

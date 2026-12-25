@@ -11,7 +11,7 @@
 //!
 //! - Not your own agent: a restart of yourself is not yours to run; another agent rotates yours.
 //! - A stopped agent: the row is replaced and nothing restarts; it takes the new token when it next starts.
-//! - A running agent: it is stopped as `Agents stop` stops it (the person's 30 s window to keep it running,
+//! - A running agent: it is stopped as `Agents stop` stops it (the person's 10 s window to keep it running,
 //!   except for a worker the caller opened, which is stopped at once), its row is replaced once it has stopped,
 //!   and it starts again in the pane and conversation it had. If its user keeps it running, nothing changes and
 //!   the caller is told.
@@ -105,7 +105,7 @@ async fn rotate(state: &AppState, actor: &Actor, req: &RotateRequest) -> Result<
         tokio::spawn(finish_after_window(state.clone(), actor.clone(), agent_id.clone(), name.clone(), request_id));
         return Ok(json!({
             "agent": name, "agent_id": agent_id, "rotated": false, "restarted": false, "pending": pending,
-            "note": "its user has 30 seconds to keep it running; if it stops, its token is replaced and it restarts in its pane, and you are told by a note either way",
+            "note": format!("its user has {} seconds to keep it running; if it stops, its token is replaced and it restarts in its pane, and you are told by a note either way", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
             "runtime": row_json(state, &agent_id),
         }));
     }

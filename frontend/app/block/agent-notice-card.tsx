@@ -3,7 +3,8 @@
 
 /**
  * An agent starting an agent, told to the person in the agent's own pane
- * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click:
+ * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click, except a Move in step
+ * and sending mail:
  * - `AgentNoticeCard`: the first start, with a countdown that goes ahead on its own. Stop it,
  *   Start now, and Always allow this agent (which belongs to the agent that was shown).
  * - `AgentNoticeLine`: a start that needs no answer (the person's own turn, the "Agents may start
@@ -75,11 +76,11 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <PromptHeader class={promptClassOf("agent.start")} />
             <h3 class="agent-notice-title" data-testid="agent-notice-headline">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
-                    for the person and refuses on silence, so it says so. */}
+                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in and sending mail
+                    wait for the person and refuse on silence, so they say so. */}
                 {n.kind === "spawn" ? (
                     <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
-                ) : n.kind === "move_in" ? (
+                ) : n.kind === "move_in" || n.kind === "google_send" ? (
                     <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
                 ) : (
                     <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
@@ -98,16 +99,18 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 </Show>
             </div>
             <div class="agent-notice-actions">
-                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
-                    {t("agentNotice.stopIt")}
-                </Button>
+                <div class="agent-notice-stop">
+                    <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
+                        {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
+                    </Button>
+                </div>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
                         {n.always_label}
                     </Button>
                 </Show>
                 <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
-                    {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
+                    {n.kind === "spawn" ? t("agentNotice.startNow") : n.kind === "google_send" ? t("agentNotice.send") : t("agentNotice.allowNow")}
                 </Button>
             </div>
         </section>
@@ -116,7 +119,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
 
 /** Whether a notice is a sentence that stays until srv clears it or the person dismisses it (a container agent refused a credential, an agent at its memory limit, two agents stopped from messaging each other with nobody to tell), and says so in full. */
 export function isCredentialNotice(kind: NoticeView["kind"]): boolean {
-    return kind === "github" || kind === "aws" || kind === "memorylimit" || kind === "exchangelimit";
+    return kind === "github" || kind === "aws" || kind === "memorylimit" || kind === "exchangelimit" || kind === "signin";
 }
 
 export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps): JSX.Element {

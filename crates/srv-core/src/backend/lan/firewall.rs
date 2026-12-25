@@ -652,8 +652,10 @@ pub fn payload(
     per_adapter: &[(Adapter, AdapterState)],
     local_rules_ignored: bool,
 ) -> LanFirewall {
+    // No adapter to judge (offline) is nothing to warn about, unlike an `unknown` about a real one.
+    let nothing_to_judge = per_adapter.is_empty() && status == FirewallStatus::Unknown;
     LanFirewall {
-        status: status.wire().to_string(),
+        status: if nothing_to_judge { "off" } else { status.wire() }.to_string(),
         local_rules_ignored,
         adapters: per_adapter
             .iter()
@@ -719,12 +721,24 @@ pub use super::firewall_gate::{covered_addresses, FirewallGate};
 /// event matters: without it a needs-setup or blocked sent earlier would stay on the status bar while
 /// the backend no longer knows (#4151).
 fn read_failed(why: String, gate: &FirewallGate, event_bus: &crate::backend::eventbus::EventBus, last: &mut Option<String>) {
+    super::firewall_gate::note_verdict(Some(FirewallStatus::Unknown));
     if last.as_deref() != Some("unknown") {
         tracing::warn!("could not read the OS firewall, so no verdict: {why}");
         event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("unknown"), String::new()));
         *last = Some("unknown".to_string());
     }
     gate.clear();
+}
+
+/// LAN went off: clear whatever the indicator was showing, and the gate, so no LAN listener binds before a fresh
+/// verdict.
+fn lan_off(gate: &FirewallGate, event_bus: &crate::backend::eventbus::EventBus, last: &mut Option<String>) {
+    super::firewall_gate::note_verdict(None);
+    gate.clear();
+    if last.as_deref().is_some_and(|s| s != "off") {
+        event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("off"), String::new()));
+        *last = Some("off".to_string());
+    }
 }
 
 /// Watch the OS firewall while the LAN setting is on and tell the windows what it
@@ -763,13 +777,7 @@ pub fn spawn_watcher(
             // so waiting for them would deadlock, and needs-setup must show
             // before anything is listening (spec 4.3).
             if !lan_listeners.wants_lan() {
-                // LAN went off: clear whatever the indicator was showing, and the
-                // gate, so no LAN listener binds before a fresh verdict.
-                gate.clear();
-                if last.as_deref().is_some_and(|s| s != "off") {
-                    event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("off"), String::new()));
-                    last = Some("off".to_string());
-                }
+                lan_off(&gate, &event_bus, &mut last);
                 continue;
             }
             let exe = match std::env::current_exe() {
@@ -799,13 +807,14 @@ pub fn spawn_watcher(
             // tick. The gate asks only for the ports the LAN listeners bind.
             let report_needs = lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port());
             let report = report(&snapshot, &exe, &report_needs);
+            super::firewall_gate::note_verdict(Some(report.status));
             // The listener gate follows the same verdict the status bar shows, except that a host
             // whose setup is merely outstanding keeps the addresses its last proven read served: an
             // upgrade must not silently take a working host off the LAN.
             let covered = covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None));
             let now_ms = agentmux_common::time::now_ms();
             // Seed once for a host upgrading from a build that bound without a proof; 24 h starts now.
-            let fallback = super::firewall_gate::bind_after_read(&snapshot, report.status, &last_good_path, &mut last_good, now_ms);
+            let fallback = super::firewall_gate::bind_after_read(&snapshot, &exe, &lan_needs(web_port, ws_port, None), report.status, &last_good_path, &mut last_good, now_ms);
             gate.set(if covered.is_empty() { fallback.clone() } else { covered.clone() });
             if !covered.is_empty() {
                 super::firewall_gate::remember_covered(&last_good_path, &covered, &mut last_good, &mut last_write_ms, now_ms);
@@ -817,7 +826,8 @@ pub fn spawn_watcher(
                     tracing::warn!("the firewall no longer proves coverage; keeping the addresses peers reached before until the setup is done (the notice is shown)");
                 }
             }
-            let wire = report.status.wire().to_string();
+            let verdict = payload(report.status, &report.per_adapter, snapshot.local_rules_ignored);
+            let wire = verdict.status.clone();
             let changed = last.as_deref() != Some(wire.as_str());
             if changed && report.status != FirewallStatus::Ok {
                 tracing::warn!(
@@ -827,7 +837,6 @@ pub fn spawn_watcher(
                 );
             }
             if should_publish(report.status, changed) {
-                let verdict = payload(report.status, &report.per_adapter, snapshot.local_rules_ignored);
                 event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&verdict, String::new()));
             }
             last = Some(wire);
@@ -1169,6 +1178,13 @@ mod tests {
             assert!(!should_publish(quiet, false));
             assert!(should_publish(quiet, true), "{quiet:?}: a change must clear an earlier warning");
         }
+    }
+
+    #[test]
+    fn a_computer_with_no_adapter_to_judge_sends_no_warning() {
+        assert_eq!(payload(FirewallStatus::Unknown, &[], false).status, "off");
+        let a = adapter("Ethernet", Some(Category::Private));
+        assert_eq!(payload(FirewallStatus::Unknown, &[(a, AdapterState::Unknown)], false).status, "unknown");
     }
 
     #[test]

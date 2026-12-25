@@ -4,4 +4,8 @@ export type JobsActRequest = { action: "run_now" | "pause" | "resume" | "delete"
 /**
  * The job, for every action but `pause_all` and `resume_all`.
  */
-job_id?: string, };
+job_id?: string, 
+/**
+ * `resume`: the person has read what turning the drone on lets it do, and says yes.
+ */
+confirm_turn_on?: boolean, };

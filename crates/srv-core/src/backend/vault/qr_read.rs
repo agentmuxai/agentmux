@@ -48,8 +48,21 @@ fn is_bmp(bytes: &[u8]) -> bool {
     bytes.len() >= 26 && bytes.starts_with(b"BM") && bytes[6..10] == [0, 0, 0, 0] && matches!(u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]), 12 | 40 | 52 | 56 | 64 | 108 | 124)
 }
 
-/// The text of each QR code in the picture, in the order they were found (a code read twice is listed once).
+/// What a picture held.
+pub struct Codes {
+    /// The text of each code read, in the order they were found (a code read twice is listed once).
+    pub texts: Vec<Zeroizing<String>>,
+    /// How many codes were seen in it that could not be read.
+    pub unread: usize,
+}
+
+/// The text of each QR code in the picture that can be read. A caller that goes on to delete the picture uses [`read_all`].
 pub fn read(bytes: &[u8]) -> Result<Vec<Zeroizing<String>>, String> {
+    read_all(bytes).map(|codes| codes.texts)
+}
+
+/// [`read`], with how many codes could not be read.
+pub fn read_all(bytes: &[u8]) -> Result<Codes, String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("that picture is over {} MB: use a smaller one", MAX_BYTES / (1024 * 1024)));
     }
@@ -65,29 +78,37 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Zeroizing<String>>, String> {
     reader.limits(limits);
     let grey = reader.decode().map_err(|_| COULDNT)?.into_luma8();
     let mut found = codes_in(&grey);
-    if found.is_empty() && width.max(height) > RETRY_SIDE {
+    if found.texts.is_empty() && width.max(height) > RETRY_SIDE {
         // A large screenshot with a small code in it reads better smaller.
         let (w, h) = if width >= height { (RETRY_SIDE, (u64::from(height) * u64::from(RETRY_SIDE) / u64::from(width)).max(1) as u32) } else { ((u64::from(width) * u64::from(RETRY_SIDE) / u64::from(height)).max(1) as u32, RETRY_SIDE) };
-        found = codes_in(&image::imageops::resize(&grey, w, h, image::imageops::FilterType::Triangle));
+        let again = codes_in(&image::imageops::resize(&grey, w, h, image::imageops::FilterType::Triangle));
+        // A code seen at full size that the smaller picture doesn't show at all is still unread.
+        let unread = again.unread.max(found.unread.saturating_sub(again.texts.len()));
+        found = Codes { unread, ..again };
     }
-    if found.is_empty() {
+    if found.texts.is_empty() {
         return Err("no QR code was found in that picture".to_string());
     }
     Ok(found)
 }
 
-fn codes_in(grey: &image::GrayImage) -> Vec<Zeroizing<String>> {
+fn codes_in(grey: &image::GrayImage) -> Codes {
     let (w, h) = (grey.width() as usize, grey.height() as usize);
     let raw = grey.as_raw();
     let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| raw[y * w + x]);
     let mut out: Vec<Zeroizing<String>> = Vec::new();
-    for grid in prepared.detect_grids().into_iter().take(MAX_CODES) {
-        let Ok((_, text)) = grid.decode() else { continue };
+    let grids = prepared.detect_grids();
+    let mut unread = grids.len().saturating_sub(MAX_CODES);
+    for grid in grids.into_iter().take(MAX_CODES) {
+        let Ok((_, text)) = grid.decode() else {
+            unread += 1;
+            continue;
+        };
         if !out.iter().any(|o| **o == text) {
             out.push(Zeroizing::new(text));
         }
     }
-    out
+    Codes { texts: out, unread }
 }
 
 #[cfg(test)]

@@ -93,9 +93,9 @@ describe("a file in KEEP", () => {
     const file = "frontend/app/window/window-close.ts";
 
     it("may open as many window modals as its entry says, and no more", () => {
-        expect(KEEP.get(file)?.openModal).toBe(2);
-        expect(rules(file, "openModal(A);\nopenModal(B);\n")).toEqual([]);
-        expect(rules(file, "openModal(A);\nopenModal(B);\nopenModal(C);\n")).toEqual(["openModal:3"]);
+        expect(KEEP.get(file)?.openModal).toBe(1);
+        expect(rules(file, "openModal(A);\n")).toEqual([]);
+        expect(rules(file, "openModal(A);\nopenModal(B);\n")).toEqual(["openModal:2"]);
     });
 
     it("still may not use a kind its entry does not list", () => {

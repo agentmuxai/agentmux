@@ -30,6 +30,7 @@ import { addEventListener as addPaneListener } from "@/app/store/agent-pane-stat
 import type { AgentPaneEvent } from "@/app/store/agent-pane-state/types";
 import { focusManager } from "@/app/store/focusManager";
 import { getApi, getSettingsKeyAtom, workspace } from "@/app/store/global";
+import { showNotificationsThroughHost } from "@/app/notification/os/host-notifications";
 import { isFailure } from "@/app/selection/selection-machine";
 import { revealBlock } from "@/app/util/reveal-block";
 import { onMuxEvent } from "@/app/store/mps";
@@ -66,7 +67,7 @@ export function paneEventToNotify(
         case "turn-ended":
             return ev.outcome === "stopped" || ev.outcome === "interrupted" ? { event: "turn_stopped" } : null;
         case "waiting-for-input":
-            return { event: "input_waiting", question: ev.question, question_count: ev.questionCount };
+            return ev.ownNotice ? null : { event: "input_waiting", question: ev.question, question_count: ev.questionCount };
         case "waiting-ended":
             return ev.reason === "submitted" ? { event: "input_resolved" } : null;
         default:
@@ -207,6 +208,15 @@ export function installOsNotifyBridge(): () => void {
         );
     });
 
+    // A host with no presenter beside it (AgentMux Web): this window shows the notifications.
+    const host = getApi().systemNotifications;
+    const hostUnsub =
+        typeof host?.show === "function"
+            ? showNotificationsThroughHost(host, (blockId) => {
+                  void activateBlockLocally(blockId).catch((e) => console.warn("[os-notify] activation failed", { blockId, error: String(e) }));
+              })
+            : () => {};
+
     let lastKey = "";
     let latestCount = 0;
     let latestInput = 0;
@@ -242,6 +252,7 @@ export function installOsNotifyBridge(): () => void {
         disposeRoot();
         clearInterval(heartbeat);
         activateUnsub();
+        hostUnsub();
         stateUnsub();
         disposeTaskbarRoot();
         installed = false;

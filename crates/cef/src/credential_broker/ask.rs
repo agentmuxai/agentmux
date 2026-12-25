@@ -89,9 +89,15 @@ fn ask_person(
     realm: &str,
     is_proxy: bool,
 ) {
+    // The page moved on while the Vault was asked: there is no question.
+    if !crate::browser_pane::auth::is_parked(request_id) {
+        return;
+    }
     crate::client::agent_notice::auth_notice(state, block_id, "auth_waiting_approval", origin, host, port, realm, is_proxy);
     let masked = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let first = is_first_use(lookup);
+    let saved_site = (lookup.get("extra_site").and_then(|v| v.as_bool()) == Some(true))
+        .then(|| lookup.get("saved_site").and_then(|v| v.as_str()).unwrap_or("").to_string());
     match approval::reserve_or_join(identity_id, origin, host, port, realm, is_proxy, request_id.to_string(), block_id.to_string()) {
         approval::Reservation::Joined => {
             if let Some(panel) = approval::panel_for_block(block_id) {
@@ -99,7 +105,7 @@ fn ask_person(
             }
         }
         approval::Reservation::New { approval_id } => {
-            open_panel(state, &approval_id, request_id, block_id, origin, host, port, realm, is_proxy, &masked, first);
+            open_panel(state, &approval_id, request_id, block_id, origin, host, port, realm, is_proxy, &masked, first, saved_site);
         }
     }
 }
@@ -116,8 +122,9 @@ fn open_panel(
     is_proxy: bool,
     masked: &str,
     first_use: bool,
+    saved_site: Option<String>,
 ) {
-    let Some((panel, blocks)) = approval::note_ask(approval_id, masked.to_string(), first_use) else {
+    let Some((panel, blocks)) = approval::note_ask(approval_id, masked.to_string(), first_use, saved_site) else {
         fall_through_to(state, block_id, request_id, origin, host, port, realm, is_proxy);
         return;
     };
@@ -147,7 +154,15 @@ fn panel_json(block_id: &str, panel: &Panel) -> serde_json::Value {
         "is_proxy": panel.is_proxy,
         "masked_username": panel.masked_username,
         "first_use": panel.first_use,
+        "extra_site": panel.saved_site.is_some(),
+        "saved_site": panel.saved_site.as_deref().unwrap_or(""),
     })
+}
+
+/// Take one pane off a question: it removes its card, and any other pane on the question keeps drawing it.
+pub(crate) fn clear_in(state: &Arc<AppState>, approval_id: &str, block_id: &str) {
+    let payload = serde_json::json!({ "approval_id": approval_id, "block_id": block_id });
+    crate::events::emit_event_to_top_level_windows(state, CLEAR_EVENT, &payload);
 }
 
 /// Take down the question that asked: clearing a pane panel tells the pane to remove it.

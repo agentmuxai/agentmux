@@ -11,7 +11,7 @@
 //!   apply), after the per-sender start limit (`start_rate`). Running already is not a start.
 //! - stop: `agent_teardown::stop`, which also records the agent as wanted stopped. Not your own
 //!   agent: `Stop` `self` is the way to end yourself. Another agent's stop waits for the person's
-//!   30 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
+//!   10 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
 //!   caller opened is stopped at once.
 //! - detach: the agent's pane closes and its block is parked, whatever `agents:always_available`
 //!   says (the setting decides what closing a pane does; this is the explicit action).
@@ -42,6 +42,7 @@ impl LifecycleRequest {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) status: StatusCode,
     pub(super) message: String,
@@ -76,6 +77,22 @@ impl Actor {
         self.person
     }
 
+    /// Who the Audit names as the source of this actor's act: a person's own act is theirs ("you"), not that of the
+    /// agent it goes through. AgentMux's own ([`Self::system`]) is under its own name.
+    pub(super) fn audit_source(&self) -> &str {
+        if self.is_the_person() { "you" } else { &self.slug }
+    }
+
+    /// The note of that Audit line: who acted, with the agent a person acted through named as such.
+    pub(super) fn audit_note(&self, note: &str) -> String {
+        let through = if self.is_the_person() { "the person, through " } else { "" };
+        format!("{through}{} (uid {}): {note}", self.slug, self.uid)
+    }
+
+    fn is_the_person(&self) -> bool {
+        self.person && !self.uid.starts_with("system:")
+    }
+
     /// AgentMux itself acting on a person's behalf under a rule they can see and stop (a retirement whose countdown ran out):
     /// not an agent, so the agent-only refusals and the other-agent stop window do not apply.
     pub(super) fn system(label: &str) -> Self {
@@ -92,7 +109,7 @@ pub(super) fn actor_of(state: &AppState, caller: Option<&Caller>, action: &str) 
     let Some(uid) = caller.and_then(Caller::uid) else {
         return Err(refuse(
             StatusCode::UNAUTHORIZED,
-            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Swarm or My Agents"),
+            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Fleet pane or My Agents"),
         ));
     };
     let def = state
@@ -254,7 +271,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
         if let Some(v) = pending.into_iter().next() {
             return Ok(json!({
                 "agent": target.name, "agent_id": target.agent_id, "stopped": false, "block_id": block_id, "pending": v,
-                "note": "its user has 30 seconds to keep it running; it stops after that unless they do",
+                "note": format!("its user has {} seconds to keep it running; it stops after that unless they do", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
                 "runtime": row_json(state, &target.agent_id),
             }));
         }
@@ -262,6 +279,9 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
             return Err(refuse(StatusCode::CONFLICT, format!("Agents stop {}: {}", target.name, failed.error)));
         }
     } else {
+        if !actor.person {
+            crate::backend::user_stop::note_agent_stop(&block_id, &actor.slug);
+        }
         crate::sagas::agent_teardown::stop(state, &block_id, true, None)
             .await
             .map_err(|e| refuse(StatusCode::CONFLICT, format!("Agents stop {}: {e}", target.name)))?;

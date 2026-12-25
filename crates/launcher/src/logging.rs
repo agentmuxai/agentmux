@@ -10,12 +10,31 @@
 const MAX_LOG_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ROTATED_FILES: u32 = 3;
 
+/// Where [`log`] writes, and where a person is pointed when a start fails.
+pub(crate) fn log_path() -> std::path::PathBuf {
+    dirs_fallback_home().join(".agentmux").join("logs").join("agentmux-launcher.log")
+}
+
+/// The end of a message that points at the log, when there is one: a start that fails early may not have made it.
+pub(crate) fn log_note() -> String {
+    log_note_for(&log_path())
+}
+
+pub(crate) fn log_note_for(path: &std::path::Path) -> String {
+    if path.is_file() {
+        format!("\n\nThe log is at:\n{}", path.display())
+    } else {
+        String::new()
+    }
+}
+
 /// Append a timestamped line to ~/.agentmux/logs/agentmux-launcher.log.
 /// Best-effort — silently no-ops if the log dir doesn't exist yet.
 pub(crate) fn log(msg: &str) {
-    let log_dir = dirs_fallback_home().join(".agentmux").join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let path = log_dir.join("agentmux-launcher.log");
+    let path = log_path();
+    if let Some(log_dir) = path.parent() {
+        let _ = std::fs::create_dir_all(log_dir);
+    }
     rotate_if_oversized(&path);
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -111,6 +130,7 @@ fn rotate_if_oversized(path: &std::path::Path) {
 /// Kept to avoid a dirs dep cycle from log() — log() is called from
 /// data_dir::resolve_paths via failure paths, and we want it to work
 /// even if `dirs` itself is mid-failure.
+#[cfg(not(test))]
 pub(crate) fn dirs_fallback_home() -> std::path::PathBuf {
     std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
@@ -118,10 +138,32 @@ pub(crate) fn dirs_fallback_home() -> std::path::PathBuf {
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
 }
 
+/// Tests that log write into a home of their own.
+#[cfg(test)]
+fn dirs_fallback_home() -> std::path::PathBuf {
+    agentmux_common::home::name_a_temp_one_for_tests()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_is_named_only_when_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        assert_eq!(super::log_note_for(&log), "");
+        std::fs::write(&log, "line").unwrap();
+        assert!(super::log_note_for(&log).contains("agentmux-launcher.log"));
+    }
+
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_test_that_logs_writes_into_a_home_of_its_own() {
+        log("a line of a test");
+        assert!(log_path().is_file());
+        assert!(log_path().starts_with(std::env::temp_dir()), "{}", log_path().display());
+    }
 
     #[test]
     fn rotate_if_oversized_is_a_noop_below_the_cap() {

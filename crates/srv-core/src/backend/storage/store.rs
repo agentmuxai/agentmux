@@ -113,6 +113,12 @@ pub struct Store {
     /// Writes to the objects a user workspace is saved from, counted so the
     /// workspace saver knows when something changed (`user_workspaces.rs`).
     pub(super) layout_writes: super::user_workspaces::LayoutWrites,
+    /// What an Incognito pane's block holds that is not written to disk (`private_meta`).
+    held: super::private_meta::HeldMeta,
+    /// Whether this is the shared store (`store.db`) that holds the accounts whose sign-in folders are under the shared identities
+    /// folder. `false` for a channel's own store, the identity store and an in-memory one: they hold none of those accounts, so
+    /// what they do not list is not an orphan (`identity::cleanup::sweep_orphaned_account_dirs`).
+    shared_accounts: bool,
 }
 
 /// A change to Global Memory, for [`Store::set_global_memory_observer`].
@@ -164,7 +170,14 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
+            shared_accounts: false,
         })
+    }
+
+    /// Whether this is the shared store that holds the accounts of the shared identities folder ([`open_shared`](Self::open_shared)).
+    pub fn holds_shared_accounts(&self) -> bool {
+        self.shared_accounts
     }
 
     /// Open an in-memory Store for testing.
@@ -214,6 +227,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -258,6 +272,8 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
+            shared_accounts: true,
         })
     }
 
@@ -291,6 +307,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -311,6 +328,8 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
+            shared_accounts: false,
         })
     }
 
@@ -343,6 +362,8 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
+            shared_accounts: false,
         })
     }
 
@@ -404,6 +425,7 @@ impl Store {
         check_schema_compat(&conn, OBJECT_SCHEMA_VERSION, "objects.db")?;
         run_object_schema(&conn)?;
         conn.execute_batch(super::user_workspaces::SCHEMA)?;
+        conn.execute_batch(super::approvals::SCHEMA)?;
         // `id_store` is this store when there is no shared one, and the record of memory passes is read through it.
         super::dreams::apply_schema(&conn)?;
         stamp_version(&conn, OBJECT_SCHEMA_VERSION)?;
@@ -421,6 +443,8 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
+            shared_accounts: false,
         })
     }
 
@@ -573,7 +597,7 @@ impl Store {
 
         match result {
             Ok((version, data)) => {
-                let mut obj: T = mux_obj_from_json(&data)?;
+                let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), oid, data)?)?;
                 obj.set_version(version);
                 Ok(Some(obj))
             }
@@ -606,6 +630,7 @@ impl Store {
                 let mut val: serde_json::Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Json(e))?;
                 super::block_env_seal::open_value(otype, oid, &mut val);
+                self.held.on_read_value(otype, oid, &mut val);
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("version".to_string(), serde_json::json!(version));
                     obj.insert("otype".to_string(), serde_json::json!(otype));
@@ -630,10 +655,14 @@ impl Store {
 
         let conn = self.conn.lock().unwrap();
         let table = Self::table_name::<T>();
-        conn.execute(
-            &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
-            params![oid, data],
-        )?;
+        let data = super::person_text::keep(&conn, &self.held, T::get_otype(), &oid, data)?;
+        self.held.write_with(T::get_otype(), &oid, data, |data| {
+            conn.execute(
+                &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
+                params![oid, data],
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         Ok(())
@@ -653,15 +682,13 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let table = Self::table_name::<T>();
 
+        let data = super::person_text::keep(&conn, &self.held, T::get_otype(), &oid, data)?;
         // Optimistic locking: increment version and return new value.
         // Matches Go: `UPDATE ... SET version = version+1 ... RETURNING version`
-        let new_version: i64 = conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let new_version: i64 = self.held.write_with(T::get_otype(), &oid, data, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         obj.set_version(new_version);
@@ -692,13 +719,11 @@ impl Store {
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
         let table = format!("db_{}", otype);
-        let new_version: i64 = conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let data = super::person_text::keep(&conn, &self.held, otype, oid, data)?;
+        let new_version: i64 = self.held.write_with(otype, oid, data, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(otype);
         Ok(new_version)
     }
@@ -712,6 +737,7 @@ impl Store {
             &format!("DELETE FROM {table} WHERE oid = ?1"),
             params![oid],
         )?;
+        self.held.forget(oid);
         self.layout_writes.wrote(T::get_otype());
         Ok(())
     }
@@ -722,15 +748,16 @@ impl Store {
         let table = Self::table_name::<T>();
         let mut stmt = conn.prepare(&format!("SELECT oid, version, data FROM {table}"))?;
         let rows = stmt.query_map([], |row| {
+            let oid: String = row.get(0)?;
             let version: i64 = row.get(1)?;
             let data: Vec<u8> = row.get(2)?;
-            Ok((version, data))
+            Ok((oid, version, data))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (version, data) = row?;
-            let mut obj: T = mux_obj_from_json(&data)?;
+            let (oid, version, data) = row?;
+            let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), &oid, data)?)?;
             obj.set_version(version);
             result.push(obj);
         }
@@ -762,17 +789,18 @@ impl Store {
         let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap();
         conn.execute_batch("BEGIN")?;
-        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes };
-        match f(&tx) {
-            Ok(result) => {
-                conn.execute_batch("COMMIT")?;
-                Ok(result)
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
+        let held = self.held.snapshot();
+        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
+        let done = f(&tx).and_then(|result| {
+            conn.execute_batch("COMMIT")?;
+            Ok(result)
+        });
+        if done.is_err() {
+            // What is held stays with the rows, which are as they were.
+            let _ = conn.execute_batch("ROLLBACK");
+            self.held.restore(held);
         }
+        done
     }
 
     // ── Migration state (db_migrations — shared store only) ──────────────
@@ -820,6 +848,7 @@ impl Store {
 pub struct StoreTx<'a> {
     conn: &'a Connection,
     layout_writes: &'a super::user_workspaces::LayoutWrites,
+    held: &'a super::private_meta::HeldMeta,
 }
 
 impl<'a> StoreTx<'a> {
@@ -846,7 +875,7 @@ impl<'a> StoreTx<'a> {
 
         match result {
             Ok((version, data)) => {
-                let mut obj: T = mux_obj_from_json(&data)?;
+                let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), oid, data)?)?;
                 obj.set_version(version);
                 Ok(Some(obj))
             }
@@ -866,13 +895,15 @@ impl<'a> StoreTx<'a> {
         }
 
         obj.set_version(1);
-        let data = mux_obj_to_json(obj)?;
-
         let table = Self::table_name::<T>();
-        self.conn.execute(
-            &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
-            params![oid, data],
-        )?;
+        let data = super::person_text::keep(self.conn, self.held, T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
+        self.held.write_with(T::get_otype(), &oid, data, |data| {
+            self.conn.execute(
+                &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
+                params![oid, data],
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         Ok(())
@@ -883,17 +914,27 @@ impl<'a> StoreTx<'a> {
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
         }
+        let data = super::person_text::keep(self.conn, self.held, T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
+        self.write_update(obj, &oid, data)
+    }
 
-        let data = mux_obj_to_json(obj)?;
+    /// [`Self::update`] for the person's window's and srv's own writes of `person_text::KEYS`: the block is
+    /// stored as given.
+    pub fn update_person_text(&self, block: &mut crate::backend::obj::Block) -> Result<i64, StoreError> {
+        let oid = block.oid.clone();
+        if oid.is_empty() {
+            return Err(StoreError::EmptyOID);
+        }
+        let data = mux_obj_to_json(block)?;
+        self.write_update(block, &oid, data)
+    }
 
+    fn write_update<T: StoreObj>(&self, obj: &mut T, oid: &str, data: Vec<u8>) -> Result<i64, StoreError> {
         let table = Self::table_name::<T>();
-        let new_version: i64 = self.conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let new_version: i64 = self.held.write_with(T::get_otype(), oid, data, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(self.conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         obj.set_version(new_version);
@@ -904,15 +945,16 @@ impl<'a> StoreTx<'a> {
         let table = Self::table_name::<T>();
         let mut stmt = self.conn.prepare(&format!("SELECT oid, version, data FROM {table}"))?;
         let rows = stmt.query_map([], |row| {
+            let oid: String = row.get(0)?;
             let version: i64 = row.get(1)?;
             let data: Vec<u8> = row.get(2)?;
-            Ok((version, data))
+            Ok((oid, version, data))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (version, data) = row?;
-            let mut obj: T = mux_obj_from_json(&data)?;
+            let (oid, version, data) = row?;
+            let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), &oid, data)?)?;
             obj.set_version(version);
             result.push(obj);
         }
@@ -926,6 +968,7 @@ impl<'a> StoreTx<'a> {
             &format!("DELETE FROM {table} WHERE oid = ?1"),
             params![oid],
         )?;
+        self.held.forget(oid);
         self.layout_writes.wrote(T::get_otype());
         Ok(())
     }

@@ -197,6 +197,13 @@ pub(super) fn seal_value(key: &seal::Key, aad: &str, value: &str) -> Result<Vec<
     seal::seal(key, aad, &secret_parts(value))
 }
 
+/// Whether a row's two secret columns are both empty, so it holds no key. A build older than sealing leaves one:
+/// it reads the empty plaintext column of a sealed key as the key, and writes that over its own. Such a row is
+/// read as absent, and a key written over it replaces it.
+pub(super) fn holds_no_key(plain: &str, sealed: &[u8]) -> bool {
+    plain.is_empty() && sealed.is_empty()
+}
+
 /// Opens a stored secret: a non-empty plaintext column wins (only a later write, such as one from an older
 /// build running beside this one, leaves one beside a sealed value), else the sealed column. A sealed value
 /// that does not open is an error, never "no key": a caller must not mint over it.
@@ -281,6 +288,36 @@ pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
         match seal::key(true) {
             Ok(key) => Ok(key),
             Err(e) => Err(StoreError::Other(format!("{e}; a new key is not stored in plaintext ({RESTORE})"))),
+        }
+    }
+}
+
+/// Whether a new signing key can be sealed with a Vault key that is already stored: asked without making one and
+/// without an unlock prompt. A migration asks: it runs before anything that may make the first Vault key.
+pub(crate) fn stored_key_at_hand() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        true
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        if seal::cached().is_some() {
+            return true;
+        }
+        let locked = crate::identity::linux_keyring::locked_keyring_error(
+            crate::identity::secret_store::backend_name(),
+            crate::identity::linux_keyring::secret_service_locked(),
+        );
+        if let Some(why) = locked {
+            tracing::warn!("{why}");
+            return false;
+        }
+        match seal::stored_key() {
+            Ok(key) => key.is_some(),
+            Err(e) => {
+                tracing::warn!(error = %e, "signing keys: the stored Vault key could not be read");
+                false
+            }
         }
     }
 }

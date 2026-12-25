@@ -13,11 +13,13 @@ import {
     decideOnReconnect,
     failedTurnSnapshot,
     type FailedTurnRecovery,
-    lastUserMessage,
+    GO_ON_WITH_THE_FAILED_TURN,
     type RetryMark,
+    retryMessage,
     type TurnStarted,
 } from "./failed-turn";
 import { type DeliveryOutcome, keyedLock, UNKNOWN_HOLD_MS } from "./offline-input";
+import type { OwnSend } from "./own-send";
 
 type Attachment = { id?: string; name: string };
 const user = (message: string, opts: { timestamp?: number; attachments?: Attachment[]; supervisor?: boolean; system?: boolean } = {}): DocumentNode =>
@@ -30,6 +32,18 @@ const user = (message: string, opts: { timestamp?: number; attachments?: Attachm
         ...(opts.supervisor ? { supervisor: { mode: "steady", n: 1, of: 3 } } : {}),
         ...(opts.system ? { system: true } : {}),
     }) as DocumentNode;
+/** As a window that sent the document's last message holds it. */
+const sentBy = (doc: readonly DocumentNode[]): OwnSend | undefined => {
+    for (let i = doc.length - 1; i >= 0; i--) {
+        const n = doc[i];
+        if (n.type !== "user_message") continue;
+        const attachments = n.attachments as AttachmentRef[] | undefined;
+        return { rowId: n.id, text: n.message, ...(attachments ? { attachments } : {}), ...(n.system ? { system: true } : {}) };
+    }
+    return undefined;
+};
+const retryOf = (doc: DocumentNode[]) => retryMessage(doc, sentBy(doc));
+const snapshotAsSent = (doc: DocumentNode[]) => failedTurnSnapshot(doc, sentBy(doc));
 const tool = (): DocumentNode => ({ type: "tool", id: "t" }) as unknown as DocumentNode;
 const jekt = (direction: "incoming" | "outgoing" = "incoming"): DocumentNode =>
     ({ type: "jekt_message", id: "j", message: "hi", direction }) as unknown as DocumentNode;
@@ -38,41 +52,71 @@ const PNG: AttachmentRef = { id: "a".repeat(64), name: "shot.png" };
 
 describe("pure rules", () => {
     it("re-sends a message with the attachments that can still be sent", () => {
-        expect(lastUserMessage([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
+        expect(retryOf([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
             text: "look",
             attachments: [PNG],
         });
-        expect(lastUserMessage([user("only text")])).toEqual({ text: "only text" });
-        expect(lastUserMessage([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
-        expect(lastUserMessage([user("")])).toBeNull();
-        expect(lastUserMessage([])).toBeNull();
+        expect(retryOf([user("only text")])).toEqual({ text: "only text" });
+        expect(retryOf([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
+        expect(retryOf([])).toBeNull();
     });
 
     it("re-sends AgentMux's own message as AgentMux's, and says nothing for the person's", () => {
-        expect(lastUserMessage([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
-        expect(lastUserMessage([user("fix the build")])).toEqual({ text: "fix the build" });
+        expect(retryOf([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        expect(retryOf([user("fix the build")])).toEqual({ text: "fix the build" });
+    });
+
+    it("never re-sends an older message for a turn something else started", () => {
+        const goOn = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+        const reply = { type: "markdown", id: "m" } as unknown as DocumentNode;
+        expect(retryOf([user("deploy X"), reply, jekt()])).toEqual(goOn);
+        expect(retryOf([user("deploy X"), jekt(), tool()])).toEqual(goOn);
+        const fired: DocumentNode = { type: "system_note", id: "n", text: "nightly", origin: { kind: "schedule" }, timestamp: 7 };
+        expect(retryOf([user("deploy X"), fired])).toEqual(goOn);
+        expect(retryOf([user("deploy X"), user("keep going", { supervisor: true })])).toEqual(goOn);
+        // The pane's own turn is re-sent as it was; the agent's message to another one starts nothing.
+        expect(retryOf([user("a"), user("deploy X"), tool(), jekt("outgoing")])).toEqual({ text: "deploy X" });
+        expect(retryOf([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        // Nothing has started a turn: there is nothing to send, and the agent is relaunched.
+        expect(retryOf([])).toBeNull();
+    });
+
+    it("asks the agent to go on when this window did not send the message the row shows", () => {
+        const goOn = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+        const doc = [user("deploy X", { attachments: [PNG] })];
+        const own: OwnSend = { rowId: "u-deploy X", text: "deploy X", attachments: [PNG] };
+        expect(retryMessage(doc, own)).toEqual({ text: "deploy X", attachments: [PNG] });
+        // Nothing sent here: as after a reload, or in another window.
+        expect(retryMessage(doc, undefined)).toEqual(goOn);
+        expect(failedTurnSnapshot(doc, undefined).message).toBeNull();
+        // A row that reads the same but is not the one this window's message became.
+        expect(retryMessage(doc, { ...own, rowId: "u-other" })).toEqual(goOn);
+        // The same row saying something else.
+        expect(retryMessage(doc, { ...own, text: "deploy Y" })).toEqual(goOn);
+        // What goes is what was sent, not what the row carries.
+        expect(retryMessage(doc, { rowId: "u-deploy X", text: "deploy X" })).toEqual({ text: "deploy X" });
     });
 
     it("reads the failed turn off the document", () => {
-        expect(failedTurnSnapshot([user("a"), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
-        expect(failedTurnSnapshot([user("a"), tool(), user("b"), tool()])).toEqual({ message: { text: "b" }, toolRan: true });
+        expect(snapshotAsSent([user("a"), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
+        expect(snapshotAsSent([user("a"), tool(), user("b"), tool()])).toEqual({ message: { text: "b" }, toolRan: true });
         // A tool before the message a retry re-sends doesn't count.
-        expect(failedTurnSnapshot([user("a"), tool(), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
+        expect(snapshotAsSent([user("a"), tool(), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
         // The agent messaging another agent is a tool call.
-        expect(failedTurnSnapshot([user("b"), jekt("outgoing")]).toolRan).toBe(true);
+        expect(snapshotAsSent([user("b"), jekt("outgoing")]).toolRan).toBe(true);
         // Started by another agent, or by the Swarm Supervisor: not the operator's.
-        expect(failedTurnSnapshot([user("a"), jekt()])).toEqual({ message: null, toolRan: false });
-        expect(failedTurnSnapshot([user("keep going", { supervisor: true })]).message).toBeNull();
-        expect(failedTurnSnapshot([])).toEqual({ message: null, toolRan: false });
+        expect(snapshotAsSent([user("a"), jekt()])).toEqual({ message: null, toolRan: false });
+        expect(snapshotAsSent([user("keep going", { supervisor: true })]).message).toBeNull();
+        expect(snapshotAsSent([])).toEqual({ message: null, toolRan: false });
         // Started by a background task's notice from the CLI: not the operator's earlier message.
         const notice: DocumentNode = { type: "system_note", id: "n1", text: "Monitor event", source: "cli", raw: "<task-notification/>", timestamp: 99 };
-        expect(failedTurnSnapshot([user("a"), notice, tool()])).toEqual({ message: null, toolRan: true, sentAt: 99 });
+        expect(snapshotAsSent([user("a"), notice, tool()])).toEqual({ message: null, toolRan: true, sentAt: 99 });
         // A schedule's or the Supervisor's turn (a signed origin) started it too, and an older record.
         const fired: DocumentNode = { type: "system_note", id: "n2", text: "nightly", origin: { kind: "schedule" }, timestamp: 77 };
-        expect(failedTurnSnapshot([user("a"), fired, tool()])).toEqual({ message: null, toolRan: true, sentAt: 77 });
+        expect(snapshotAsSent([user("a"), fired, tool()])).toEqual({ message: null, toolRan: true, sentAt: 77 });
         const earlier: DocumentNode = { type: "system_note", id: "n3", text: "old", source: "earlier", timestamp: 55 };
-        expect(failedTurnSnapshot([user("a"), earlier, tool()])).toEqual({ message: null, toolRan: true, sentAt: 55 });
-        expect(failedTurnSnapshot([user("b", { timestamp: 1234, attachments: [PNG] })])).toEqual({
+        expect(snapshotAsSent([user("a"), earlier, tool()])).toEqual({ message: null, toolRan: true, sentAt: 55 });
+        expect(snapshotAsSent([user("b", { timestamp: 1234, attachments: [PNG] })])).toEqual({
             message: { text: "b", attachments: [PNG] },
             toolRan: false,
             sentAt: 1234,
@@ -114,6 +158,8 @@ function makePane(
         settleMs?: number | "default";
         /** Leave the clock format to the recovery's own. */
         defaultClock?: boolean;
+        /** What this window sent; by default the document's last message. */
+        own?: () => OwnSend | undefined;
     } = {}
 ) {
     const [failure, setFailure] = createSignal<PaneFailure | null>(null);
@@ -161,6 +207,7 @@ function makePane(
             working,
             held,
             document: doc,
+            ownSend: opts.own ?? (() => sentBy(doc())),
             autoRetryOn,
             deliver,
             restoreFailure,

@@ -23,6 +23,8 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
+import { newLoginId } from "../../flows/login-owner";
+import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
 
 /**
@@ -89,7 +91,13 @@ export const loginCommand: SlashCommand = {
     // The login's window opens inside the Enter that sent /login (its URL
     // comes later), and is closed on every way out if no URL used it
     // (login-window.ts).
-    handler: (ctx) => withLoginWindow(ctx.provider(), () => runLogin(ctx)),
+    handler: (ctx) => {
+        // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+        const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider(), ctx.canRetry());
+        if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
+        void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
+        return Promise.resolve<SlashResult>({ kind: "ok" });
+    },
 };
 
 function unavailableResult(): SlashResult {
@@ -191,14 +199,14 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     ctx.beginRecoveryFlow(paneSnapshot(ctx.blockId)?.failure?.turnAttempted ?? false);
     try {
         const authEnv = loginAuthEnv(ctx);
-        // The same login-and-confirm core as the pane's own "Login Again"
-        // (flows/login-and-confirm.ts): tier 1 opens the link in the
-        // AuthUrlBox, and a tier-1 "opened" is polled and persisted there.
+        // The same login-and-confirm core as the pane's own "Login Again" (flows/login-and-confirm.ts):
+        // tier 1 opens the link in the AuthUrlBox, and a tier-1 "opened" is polled and persisted there.
         // linkTarget lets a new account bind to this agent
         // (PLAN_LOGIN_SINGLE_PATH_CONSOLIDATION_2026_07_20.md §7).
         const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
         const result = await logInAndConfirm({
             provider: prov,
+            loginId: newLoginId(ctx.blockId),
             cliPath,
             authEnv,
             setAuthUrl: ctx.setAuthUrl,

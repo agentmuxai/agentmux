@@ -64,7 +64,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 /// This computer's sample, with the views the request asked for. Also what
 /// keeps the memory ledger: every sample that carries memory goes in it.
 pub(super) async fn sample_local(state: &AppState, req: &TowerSampleReq) -> Result<TowerSnapshot, String> {
-    let renderers = renderer_map(&state.http_client, &state.host_ipc).await;
+    let renderers = renderer_map(&state.local_http_client, &state.host_ipc).await;
     let (mstore, hostname, tracker) = (state.mstore.clone(), state.hostname.clone(), state.process_tracker.clone());
     let (want_host, want_panes, want_memory, want_history) = (
         req.host.unwrap_or(false),
@@ -241,14 +241,14 @@ pub(crate) fn inputs(tracker: &AgentProcessRegistry) -> Inputs {
 /// (`crates/cef/src/renderer_map.rs`). Asked with a short timeout: a slow or
 /// absent host leaves renderers unnamed rather than holding up the sample.
 async fn renderer_map(
-    http_client: &reqwest::Client,
+    local_client: &reqwest::Client,
     host_ipc: &tokio::sync::Mutex<Option<crate::server::HostIpc>>,
 ) -> Vec<RendererEntry> {
     let Some(host) = host_ipc.lock().await.clone() else {
         return Vec::new();
     };
     let timeout = Some(std::time::Duration::from_millis(500));
-    match crate::server::host_http::post_to_host(http_client, &host, "renderer_map", serde_json::json!({}), timeout).await {
+    match crate::server::host_http::post_to_host(local_client, &host, "renderer_map", serde_json::json!({}), timeout).await {
         Ok(answer) => parse_renderer_map(&answer),
         Err(e) => {
             tracing::debug!(error = %e, "[tower] couldn't ask the host which renderer serves what");

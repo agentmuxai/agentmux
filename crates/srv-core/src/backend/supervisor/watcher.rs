@@ -22,12 +22,17 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+mod journal;
+mod look;
 mod stuck_watch;
+
+use journal::{JudgeNote, LastTurn};
+use look::Due;
 
 use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
-use super::runner::JudgeTarget;
-use super::pacing::{self, WaitOver};
+use super::runner::{JudgeTarget, Refused};
+use super::pacing;
 use super::settings::{self, NoticeGroup};
 use super::policy::{self, Action, PreJudge, TurnFacts};
 use super::{
@@ -111,46 +116,33 @@ fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
     t.started_at_ms.filter(|started| *started > 0).map(|started| (t.block_id, started))
 }
 
-/// What the last judgement of a pane was run on and used, kept for the decision log.
-#[derive(Clone, Debug, Default)]
-struct JudgeNote {
-    runner: String,
-    model: String,
-    next: String,
-    tokens_in: u64,
-    tokens_out: u64,
-    /// Whose sign-in ran a CLI judge (`JudgeTarget::account`), and how long the judgement took, for the srv log.
-    account: String,
-    ms: u64,
+/// What the broker's publish path passes to the watcher, in the order it happened.
+enum Seen {
+    Started(String),
+    Ended(TurnEnded),
 }
 
-/// A decision's outcome as the decision log words it.
-fn outcome_of(action: SupervisorAction) -> &'static str {
-    match action {
-        SupervisorAction::Continued => "sent",
-        SupervisorAction::Paused => "blocked",
-        SupervisorAction::Done => "done",
-        SupervisorAction::Waited => "waited",
-        SupervisorAction::NoVerdict => "no_verdict",
-        SupervisorAction::ModeSet => "mode_set",
-        SupervisorAction::Stopped => "stopped",
-        SupervisorAction::Stuck => "stuck",
-        SupervisorAction::Cancelled => "cancelled",
-    }
+/// Whether a turn is AgentMux's own hidden memory turn: none of the agent's, so nothing about the pane changes with it.
+fn hidden_turn(block_id: &str, trigger: Option<TriggerKind>) -> bool {
+    trigger == Some(TriggerKind::System) && crate::ambient::digest::is_hidden_reinjection_active(block_id)
 }
 
-fn verdict_word(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Continue => "continue",
-        Verdict::Done => "done",
-        Verdict::NeedsUser => "needs_user",
-        Verdict::Blocked => "blocked",
-        Verdict::Waiting => "waiting",
-    }
+/// `agent:desired` = stopped, as the server layer writes it (`agent_attach`): the agent is wanted stopped.
+fn wanted_stopped(block: &Block) -> bool {
+    crate::backend::obj::meta_get_string(&block.meta, "agent:desired", "") == "stopped"
 }
 
 /// Bound on the turn ends remembered to handle each once.
 const SEEN_MAX: usize = 1024;
+
+/// What handing a continuation over came to (`Supervisor::after_delivery`).
+enum Delivery {
+    Sent,
+    /// It could not be delivered, and the pane says why.
+    Failed(String),
+    /// Nothing more is written about it.
+    Dropped,
+}
 
 pub struct Supervisor {
     mstore: Arc<Store>,
@@ -171,14 +163,32 @@ pub struct Supervisor {
     budget_noticed: std::sync::atomic::AtomicBool,
     /// Runs of turns that were not judged, per pane: the lead is told when one reaches two (`lead_note`).
     no_verdicts: Mutex<super::lead_note::Streaks>,
+    /// The daily caps already said: the day, and `fleet` or the pane.
+    told_caps: Mutex<HashSet<(i64, String)>>,
+    /// The judgement each pane is to have when its agent stays quiet.
+    due: Mutex<HashMap<String, Due>>,
+    /// What a waiting look was armed with: judged when the conversation can't be read at the look.
+    kept: Mutex<HashMap<String, digest::RecentActivity>>,
     /// Each pane's latest completed turn, for the decision log.
-    last_turn: Mutex<HashMap<String, u64>>,
+    last_turn: Mutex<HashMap<String, LastTurn>>,
     /// What each pane's last judgement ran on, for the decision log.
     judged_by: Mutex<HashMap<String, JudgeNote>>,
     /// How many of each pane's decisions (`SupervisorState::decisions`) are in the decision log.
     logged: Mutex<HashMap<String, u64>>,
     /// The watch on running turns: which run, how long turns usually take, where a stuck one is on the ladder.
     stuck: stuck_watch::Monitor,
+    /// The generation a continuation is being delivered at, per pane, from the moment it is decided until the agent has it:
+    /// the server layer asks [`Supervisor::delivery_wanted`] just before it dispatches.
+    delivering: Mutex<HashMap<String, u64>>,
+    /// The "finished" notice of the turn a pane's evaluation holds while it judges or waits out its cooldown (the trigger that
+    /// started the turn, for the notice's rule): sent by [`Supervisor::note`] when a mute or a limit cancels that evaluation.
+    pending_finish: Mutex<HashMap<String, Option<TriggerKind>>>,
+    /// The notices sent, for the tests: the router that carries them out does not exist there.
+    #[cfg(test)]
+    sent_notices: Mutex<Vec<(String, NotifyKind)>>,
+    /// The questions passed to a lead (pane, question), for the tests.
+    #[cfg(test)]
+    told_leads: Mutex<Vec<(String, String)>>,
 }
 
 static INSTANCE: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -202,38 +212,64 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        told_caps: Mutex::default(),
+        due: Mutex::default(),
+        kept: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
         stuck: Default::default(),
+        delivering: Mutex::default(),
+        pending_finish: Mutex::default(),
+        #[cfg(test)]
+        sent_notices: Mutex::default(),
+        #[cfg(test)]
+        told_leads: Mutex::default(),
     });
     if INSTANCE.set(sup.clone()).is_err() {
         return;
     }
     // Before the observer below is registered, so no live wait exists yet to be mistaken for a stale one.
     sup.drop_restarted_waits();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEnded>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Seen>();
     // On the broker's publish path: parse and enqueue only.
     let watching = sup.clone();
+    // Each pane's latest turn start, so that a turn is passed on once, however often it is published.
+    let starts: Mutex<HashMap<String, u64>> = Mutex::default();
     broker.add_observer(Arc::new(move |ev: &MuxEvent| {
         if ev.event != EVENT_AGENT_TURN {
             return;
         }
         let Some(data) = ev.data.as_ref() else { return };
         if let Some(end) = parse_turn_ended(data) {
-            let _ = tx.send(end);
+            let _ = tx.send(Seen::Ended(end));
         } else if let Some((block_id, started_ms)) = parse_turn_running(data) {
             watching.stuck.running(&block_id, started_ms);
+            if starts.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.clone(), started_ms) != Some(started_ms) {
+                let _ = tx.send(Seen::Started(block_id));
+            }
         }
     }));
     sup.spawn_stuck_sweep();
     tokio::spawn(async move {
-        while let Some(end) = rx.recv().await {
+        while let Some(seen) = rx.recv().await {
+            let end = match seen {
+                Seen::Started(block_id) => {
+                    sup.turn_started(&block_id);
+                    continue;
+                }
+                Seen::Ended(end) => end,
+            };
             if !sup.first_sighting(&end) {
                 continue;
             }
             let supervisor_cancelled = sup.stuck.ended(&end);
-            sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
+            if end.completed {
+                sup.turn_finished(&end.block_id);
+            }
+            if !hidden_turn(&end.block_id, end.trigger) {
+                sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
+            }
             let sup = sup.clone();
             tokio::spawn(async move {
                 sup.evaluate(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
@@ -246,7 +282,7 @@ impl Supervisor {
     /// A continuation's wait is not persisted: a pane that still says "Continuing after a ..." from
     /// before this start will never send it, so its row says so instead. Runs once, at start,
     /// before the first turn end can save a live wait.
-    fn drop_restarted_waits(&self) {
+    fn drop_restarted_waits(self: &Arc<Self>) {
         let blocks = match self.mstore.get_all::<Block>() {
             Ok(b) => b,
             Err(e) => {
@@ -256,7 +292,16 @@ impl Supervisor {
         };
         for block in blocks {
             let Some(mut state) = SupervisorState::from_meta(&block.meta) else { continue };
-            if !pacing::drop_restarted_wait(&mut state) {
+            let mut stopped = false;
+            if state.look_at_ms > 0 {
+                if wanted_stopped(&block) {
+                    state.look_at_ms = 0;
+                    stopped = true;
+                } else {
+                    self.wake_after_restart(&block.oid, state.look_at_ms);
+                }
+            }
+            if !pacing::drop_restarted_wait(&mut state) && !stopped {
                 continue;
             }
             let Ok(value) = serde_json::to_value(&state) else { continue };
@@ -303,6 +348,7 @@ impl Supervisor {
     }
 
     fn state_for(&self, block_id: &str, block: &Block, mode: SupervisorMode, now_ms: u64) -> SupervisorState {
+        self.forget_if_cleared(block_id);
         let state = {
             let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
             runs.get(block_id)
@@ -315,12 +361,45 @@ impl Supervisor {
         state
     }
 
+    /// A pane whose stored state was cleared (its agent left, or started a new session) carries nothing of that run into
+    /// the next: what is kept in memory goes too. Read from the pane as it is now, not from a copy taken before the run's
+    /// first save. Whether there was a run to forget.
+    fn forget_if_cleared(&self, block_id: &str) -> bool {
+        if self.block(block_id).is_none_or(|b| b.meta.contains_key(META_STATE)) {
+            return false;
+        }
+        if self.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id).is_none() {
+            return false;
+        }
+        self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.logged.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        true
+    }
+
+    /// Whether the pane is no longer what `read` was read of: another agent is in it, or the run it held was cleared.
+    /// What was armed or started on the strength of `read` is off then.
+    fn moved_on(&self, block_id: &str, read: &Block) -> bool {
+        let agent = |b: &Block| crate::backend::obj::meta_get_string(&b.meta, "agentId", "");
+        let had = read.meta.contains_key(META_STATE) || self.runs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(block_id);
+        let moved = self.block(block_id).is_none_or(|now| agent(&now) != agent(read) || (had && !now.meta.contains_key(META_STATE)));
+        if moved {
+            self.forget_if_cleared(block_id);
+        }
+        moved
+    }
+
     /// Keep `state` and write it to the pane's meta, for Swarm, unless a newer
     /// request (a later turn, a mode change) has taken the pane over since
     /// `generation`.
     fn save(&self, block_id: &str, generation: u64, state: &SupervisorState) {
         if !self.is_current(block_id, generation) {
             return;
+        }
+        if !matches!(state.status, SupervisorStatus::Judging | SupervisorStatus::Waiting) {
+            self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         }
         self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), state.clone());
         let Ok(value) = serde_json::to_value(state) else { return };
@@ -337,77 +416,19 @@ impl Supervisor {
         self.log_decision(block_id, state);
     }
 
-    /// Write the decisions `state` has recorded since the last save to the durable decision log, each once.
-    fn log_decision(&self, block_id: &str, state: &SupervisorState) {
-        let new = {
-            let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
-            let seen = logged.entry(block_id.to_string()).or_insert(state.decisions);
-            let new = state.decisions.saturating_sub(*seen) as usize;
-            *seen = state.decisions;
-            new.min(state.history.len())
-        };
-        let Some(block) = self.block(block_id) else { return };
-        for d in &state.history[state.history.len() - new..] {
-            self.log_one(block_id, &block, state, d);
-        }
-    }
-
-    fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
-        let note = if d.verdict.is_some() || d.action == SupervisorAction::NoVerdict {
-            self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
-        } else {
-            JudgeNote::default()
-        };
-        let turn_id = if d.action == SupervisorAction::ModeSet {
-            0
-        } else {
-            self.last_turn.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0)
-        };
-        let row = crate::backend::storage::supervisor_log::SupervisorLogRow {
-            id: 0,
-            at_ms: d.at_ms as i64,
-            agent_id: crate::backend::obj::meta_get_string(&block.meta, "agentId", ""),
-            block_id: block_id.to_string(),
-            turn_id: turn_id as i64,
-            mode: state.mode.as_str().to_string(),
-            outcome: outcome_of(d.action).to_string(),
-            verdict: d.verdict.map(|v| verdict_word(v).to_string()).unwrap_or_default(),
-            reason: d.reason.clone(),
-            next_step: note.next.clone(),
-            runner: note.runner.clone(),
-            model: note.model.clone(),
-            tokens_in: note.tokens_in as i64,
-            tokens_out: note.tokens_out as i64,
-        };
-        // One line a decision, so a read of the log answers "is the Supervisor working" without the database.
-        tracing::info!(
-            target: "supervisor",
-            agent = %row.agent_id,
-            outcome = %row.outcome,
-            verdict = %row.verdict,
-            reason = %row.reason,
-            runner = %row.runner,
-            model = %row.model,
-            account = %note.account,
-            ms = note.ms,
-            "supervisor: decided"
-        );
-        if let Err(e) = self.mstore.supervisor_log_add(&row) {
-            tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
-        }
-    }
-
     /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
     /// which this call takes a unit of. When not, why not, and the notice group of that stop.
-    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (String, NoticeGroup)> {
-        let Some(target) = super::runner::target_for(&self.mstore, block).await else {
-            return Err((super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed));
-        };
+    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (Refused, NoticeGroup)> {
+        let target = super::runner::target_for(&self.mstore, block).await.map_err(|why| (why, NoticeGroup::Failed))?;
+        self.admit_call(block, now_ms).map(|ticket| (target, ticket)).map_err(|why| (why.into(), NoticeGroup::Limit))
+    }
+
+    /// One judge call taken from the daily caps (with this agent's own cap, when its lead set one) and the hourly budget.
+    /// `Err` is the sentence for the pane.
+    fn admit_call(&self, block: &Block, now_ms: u64) -> Result<super::caps::Ticket, String> {
         let mut current = settings::SupervisorSettings::current();
         current.daily_agent = AgentLimits::from_meta(&block.meta).unwrap_or_default().daily_cap(current.daily_agent);
         super::caps::admit(&self.mstore, &self.budget, &judge::agent_of(block), now_ms, &current)
-            .map(|ticket| (target, ticket))
-            .map_err(|why| (why, NoticeGroup::Limit))
     }
 
     /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
@@ -421,28 +442,69 @@ impl Supervisor {
         facts: &TurnFacts,
         notify: bool,
     ) -> Option<(JudgeTarget, super::caps::Ticket)> {
-        let (why, group) = match self.judge_target(block, facts.now_ms).await {
+        let refused = match self.judge_target(block, facts.now_ms).await {
             Ok(admitted) => return Some(admitted),
             Err(refused) => refused,
         };
+        if !self.moved_on(block_id, block) {
+            self.pause_for_refusal(block_id, generation, state, facts, refused, notify);
+        }
+        None
+    }
+
+    /// A rule of the person's keeps the judge from this agent. Nothing is wrong with the agent, so the pane only says why:
+    /// it does not ask for the person, and no notice of its own goes out.
+    fn say_not_judged(&self, block_id: &str, generation: u64, state: &mut SupervisorState, facts: &TurnFacts, refused: Refused) {
+        let Refused { why, account_id } = refused;
+        state.status = SupervisorStatus::Watching;
+        state.reason = why.clone();
+        state.judge.clear();
+        state.judge_account = account_id;
+        state.record(SupervisorDecision { at_ms: facts.now_ms, action: SupervisorAction::Waited, verdict: None, reason: why });
+        self.save(block_id, generation, state);
+    }
+
+    /// Pause the pane with the reason a judge call was refused (no judge, or a cap), and tell the person once. A budget
+    /// refusal is tried again when the budget has room.
+    fn pause_for_refusal(
+        self: &Arc<Self>,
+        block_id: &str,
+        generation: u64,
+        state: &mut SupervisorState,
+        facts: &TurnFacts,
+        (refused, group): (Refused, NoticeGroup),
+        notify: bool,
+    ) {
+        if refused.why.starts_with(super::runner::NOT_JUDGED) {
+            return self.say_not_judged(block_id, generation, state, facts, refused);
+        }
+        let why = refused.why;
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
+        state.judge.clear();
+        state.judge_account.clear();
         self.save(block_id, generation, state);
         if why.starts_with(pacing::BUDGET_REACHED) {
             let hourly = settings::SupervisorSettings::current().hourly;
             let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
             self.retry_when_budget_frees(block_id, generation, wait);
         }
-        if notify && !repeat {
+        if notify && !repeat && self.first_today(block_id, &why, facts.now_ms) {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
         }
-        None
+        // "It judges again tomorrow": a quiet agent gets no turn end to be judged at, so it is looked at when the day turns.
+        if super::caps::daily_scope(&why, block_id).is_some() {
+            let due = Due { announced: true, ..Due::of(state.mode, facts, true) };
+            self.arm_look(block_id, generation, state, due, super::caps::next_day_ms(facts.now_ms));
+        }
     }
 
     /// Ask the judge about the turn, with one more try for a call that failed or timed out (a busy shared login) while the
     /// turn is still the latest and the agent still idle. A pane judged on its own sign-in is tried again on another Claude
-    /// agent's: a call that failed there would fail again. The verdict (`None` when it gave none) and the generation it was
-    /// reached at; `None` outright when a newer request took the pane over.
+    /// agent's: a call that failed there would fail again. The retry is a call like the first: it is taken from the daily caps
+    /// and the hourly budget too, and when a cap refuses it there is no verdict and the reason is the cap's sentence. The
+    /// verdict (`None` when it gave none) and the generation it was reached at; `None` outright when a newer request took
+    /// the pane over.
     pub(super) async fn run_judge(
         &self,
         block_id: &str,
@@ -457,19 +519,41 @@ impl Supervisor {
         let retry_target;
         let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         let mut never_ran = matches!(outcome, judge::Outcome::Superseded | judge::Outcome::Gated(_));
+        if let judge::Outcome::Failed(why) = &outcome {
+            super::runner::note_failure(target, why);
+        }
+        let mut retry_ticket = None;
         if matches!(outcome, judge::Outcome::Failed(_)) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
             never_ran = false;
-            generation = self.next_generation(block_id);
-            if let Some(block) = self.block(block_id) {
-                if let Some(other) = super::runner::retry_target(&self.mstore, &block, target).await {
-                    retry_target = other;
-                    used = &retry_target;
+            let block = self.block(block_id);
+            let admitted = match &block {
+                Some(block) => self.admit_call(block, agentmux_common::time::now_ms_u64()),
+                None => Err("its pane is gone".to_string()),
+            };
+            match admitted {
+                Err(why) => outcome = judge::Outcome::Failed(why),
+                Ok(extra) => {
+                    generation = self.next_generation(block_id);
+                    if let Some(block) = &block {
+                        if let Some(other) = super::runner::retry_target(&self.mstore, block, target).await {
+                            retry_target = other;
+                            used = &retry_target;
+                        }
+                    }
+                    outcome = judge::judge(&self.mstore, block_id, generation, turn, used).await;
+                    retry_ticket = Some(extra);
                 }
             }
-            outcome = judge::judge(&self.mstore, block_id, generation, turn, used).await;
+        }
+        if let judge::Outcome::Failed(why) = &outcome {
+            super::runner::note_failure(used, why);
         }
         if never_ran {
             super::caps::give_back(&self.mstore, &self.budget, ticket);
+        }
+        // A retry that never started does not use up a call.
+        if let Some(extra) = retry_ticket.filter(|_| matches!(outcome, judge::Outcome::Superseded | judge::Outcome::Gated(_))) {
+            super::caps::give_back(&self.mstore, &self.budget, extra);
         }
         let ms = started.elapsed().as_millis() as u64;
         let judged = self.note_judgement(block_id, outcome, used, ms)?;
@@ -480,6 +564,24 @@ impl Supervisor {
         })
     }
 
+    /// Whether a daily cap's refusal has not been said yet today: once for the fleet's cap, once per pane for an agent's.
+    /// Anything else is always said.
+    fn first_today(&self, block_id: &str, why: &str, now_ms: u64) -> bool {
+        let Some(scope) = super::caps::daily_scope(why, block_id) else { return true };
+        self.told_caps.lock().unwrap_or_else(|e| e.into_inner()).insert((super::caps::day_of(now_ms), scope))
+    }
+
+    /// Who judged the pane's last judgement, in words for its chip.
+    fn judged_words(&self, block_id: &str) -> String {
+        let notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
+        notes.get(block_id).map_or_else(String::new, |note| super::runner::judged_words(&note.model, &note.account))
+    }
+
+    /// The account of the sign-in that ran it, for the chip to name.
+    fn judged_account(&self, block_id: &str) -> String {
+        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or_else(String::new, |note| note.account_id.clone())
+    }
+
     /// What a judgement came to as a verdict (the reason there is none, when it gave none), after keeping what ran it for
     /// the decision log, also when it gave none; `None` outright when a newer request took the pane over.
     fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget, ms: u64) -> Option<Result<Judgement, String>> {
@@ -488,11 +590,11 @@ impl Supervisor {
             judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) | judge::Outcome::Gated(why) => Err(why),
             judge::Outcome::Judged(j) => Ok(j),
         };
-        let account = target.account.clone();
+        let (account, account_id) = (target.account.clone(), target.account_id.clone());
         let note = match &judged {
-            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out, account, ms },
+            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out, account, account_id, ms },
             // Who was asked, so a run of no-verdict rows says which judge it was that did not answer.
-            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), account, ms, ..JudgeNote::default() },
+            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), account, account_id, ms, ..JudgeNote::default() },
         };
         self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), note);
         Some(judged)
@@ -509,6 +611,15 @@ impl Supervisor {
         }
     }
 
+    /// [`Supervisor::read_activity`] for a turn that just ended: when a continuation started it, what it did is logged.
+    fn read_turn(&self, block: &Block, trigger: Option<TriggerKind>) -> Option<digest::RecentActivity> {
+        let activity = self.read_activity(block)?;
+        if trigger == Some(TriggerKind::Supervisor) {
+            self.note_followed(&block.oid, &activity.text);
+        }
+        Some(activity)
+    }
+
     /// An OS notice for a stop of `group`, unless the user turned that group off
     /// (`supervisor:notify:*`). The row, the line and the history show every stop regardless.
     fn notify_group(&self, block_id: &str, group: NoticeGroup, text: String) {
@@ -517,7 +628,20 @@ impl Supervisor {
         }
     }
 
+    /// Keep the "finished" notice of the turn the pane's evaluation is judging or waiting on, for [`Supervisor::note`] to send
+    /// if a mute or a limit cancels that evaluation (which then returns without one). Only for a turn that gets a notice.
+    fn hold_finish_notice(&self, block_id: &str, trigger: Option<TriggerKind>, notify: bool) {
+        let mut held = self.pending_finish.lock().unwrap_or_else(|e| e.into_inner());
+        if notify && trigger != Some(TriggerKind::System) {
+            held.insert(block_id.to_string(), trigger);
+        } else {
+            held.remove(block_id);
+        }
+    }
+
     fn notify(&self, block_id: &str, kind: NotifyKind, text: Option<String>) {
+        #[cfg(test)]
+        self.sent_notices.lock().unwrap_or_else(|e| e.into_inner()).push((block_id.to_string(), kind));
         let Some(router) = crate::backend::notify::router::get(&self.broker) else { return };
         let block_id = block_id.to_string();
         // The router's emit reads the store: off the async workers.
@@ -562,12 +686,18 @@ impl Supervisor {
     /// judgement a mode change asks for: the user is looking at the pane.
     /// `supervisor_cancelled` is true when the ended turn was cancelled as stuck before it answered.
     pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool, supervisor_cancelled: bool) {
-        let mut generation = self.next_generation(block_id);
+        // AgentMux's own hidden memory turn is nothing to judge and takes nothing over: a look that waits still waits.
+        if hidden_turn(block_id, trigger) {
+            return;
+        }
+        let generation = self.next_generation(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
         if !self.is_current(block_id, generation) {
             return;
         }
+        // Whatever an earlier evaluation of the pane held for its turn's notice is over.
+        self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         let Some(block) = self.block(block_id) else { return };
         if !settings::enabled() || !supports(&block.meta) {
             return;
@@ -588,7 +718,7 @@ impl Supervisor {
         }
         // No readable conversation (none yet, or a hidden memory reinjection):
         // nothing to judge, so the notice the router left to us goes out as usual.
-        let Some(activity) = self.read_activity(&block) else {
+        let Some(activity) = self.read_turn(&block, trigger) else {
             return self.finish_notice(block_id, trigger, notify);
         };
         let facts = TurnFacts {
@@ -605,80 +735,53 @@ impl Supervisor {
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         let pre = policy::on_turn_end(&mut state, mode, &facts);
         state.auto = auto;
+        if self.settle_pre_judge(pre, block_id, generation, &mut state, &facts, (notify, trigger)) {
+            return;
+        }
+
+        let due = Due::of(mode, &facts, notify);
+        // A turn that just ended is not judged at once: the pane is looked at again if its agent stays quiet. The
+        // turn's notice does not wait for that.
+        if notify && self.look_later(block_id, generation, &mut state, &due) {
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), activity.clone());
+            return self.finish_notice(block_id, trigger, true);
+        }
+        self.judge_due(block_id, generation, &block, &mut state, due, facts, &activity.text).await;
+    }
+
+    /// What a turn that needs no judge comes to: nothing to judge (the notice the router left to us goes out as usual, never
+    /// for AgentMux's own hidden turn), a wait for background work, or a pause. `true` when it is settled here; `false` when
+    /// the turn is to be judged.
+    fn settle_pre_judge(
+        &self,
+        pre: PreJudge,
+        block_id: &str,
+        generation: u64,
+        state: &mut SupervisorState,
+        facts: &TurnFacts,
+        (notify, trigger): (bool, Option<TriggerKind>),
+    ) -> bool {
         match pre {
             PreJudge::Ignore => {
-                self.save(block_id, generation, &state);
-                // Nothing judged: the notice the router left to us goes out as
-                // usual (never for AgentMux's own hidden turn).
-                return self.finish_notice(block_id, trigger, notify);
+                self.save(block_id, generation, state);
+                self.finish_notice(block_id, trigger, notify);
             }
             PreJudge::Wait => {
-                policy::apply_wait(&mut state, &facts);
-                self.save(block_id, generation, &state);
-                return;
+                policy::apply_wait(state, facts);
+                self.save(block_id, generation, state);
             }
             PreJudge::Pause(why) => {
-                policy::apply_pause(&mut state, &why, &facts);
-                self.save(block_id, generation, &state);
+                policy::apply_pause(state, &why, facts);
+                self.save(block_id, generation, state);
                 if notify {
                     // An agent that can't run failed; a question needs the user.
                     let group = if facts.unavailable.is_some() { NoticeGroup::Failed } else { NoticeGroup::NeedsYou };
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
-                return;
             }
-            PreJudge::Judge => {}
+            PreJudge::Judge => return false,
         }
-
-        let Some((target, ticket)) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
-        state.status = SupervisorStatus::Judging;
-        state.reason.clear();
-        self.save(block_id, generation, &state);
-
-        let held = task_facts::held_tasks(&block);
-        let tasks = task_facts::prompt_text(&held);
-        let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
-        let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
-        generation = judged_generation;
-        // While the judge ran: a newer turn ended, the mode changed, or anything else started the agent again.
-        if !self.is_current(block_id, generation) {
-            return;
-        }
-        if self.default_gone(block_id, generation, mode, &mut state) {
-            return self.finish_notice(block_id, trigger, notify);
-        }
-        // Switched off while the judge ran: its verdict is dropped, the pane
-        // stops showing "judging", and the notice the router left to us goes out.
-        if !settings::enabled() {
-            state.status = SupervisorStatus::Watching;
-            self.save(block_id, generation, &state);
-            return self.finish_notice(block_id, trigger, notify);
-        }
-        if turn_active(block_id) {
-            state.status = SupervisorStatus::Watching;
-            self.save(block_id, generation, &state);
-            return;
-        }
-
-        // A Stop that reached srv after the turn ended still wins.
-        if super::stopped_by_user(block_id) {
-            self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
-            return;
-        }
-
-        Self::hold_at_tripwire(judged.as_mut(), &activity.text, &held);
-        let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
-        let action = policy::decide(&state, mode, verdict, &facts).explained(why_not);
-        let judged_verdict = judged.as_ref().map(|j| j.verdict);
-        let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
-        // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
-        // the run. Anything that starts a turn in that time takes it over, so it never lands after a different turn
-        // than the one the judge saw.
-        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff);
-        if wait > 0 && matches!(action, Action::Continue { .. }) {
-            return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
-        }
-        self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
+        true
     }
 
     /// A pane that was supervised on its own (a worker holding a task) and no longer is: its stored state says so once, at
@@ -704,97 +807,11 @@ impl Supervisor {
         true
     }
 
-    /// The judgement under the tripwire (spec §8): a continue into a release, a deploy to production, a deletion, a payment,
-    /// a secret or mail as the person is a stop for them. Best effort: it reads the agent's last words, what the judge wrote
-    /// and the titles of the tasks it holds.
-    fn hold_at_tripwire(judged: Option<&mut Judgement>, digest: &str, held: &[task_facts::HeldTask]) {
-        let Some(j) = judged.filter(|j| j.verdict == Verdict::Continue) else { return };
-        let text = format!("{}\n{}\n{}\n{}", policy::last_words(digest), j.reason, j.next, task_facts::titles(held));
-        if let Some(what) = policy::tripwire(&text) {
-            j.held_for_you(what);
-        }
-    }
-
-    /// Say the continuation waits `wait` seconds, then send it unless something has taken the pane over.
-    #[allow(clippy::too_many_arguments)]
-    fn continue_later(
-        self: &Arc<Self>,
-        wait: u32,
-        block_id: &str,
-        generation: u64,
-        state: &mut SupervisorState,
-        (action, verdict, next): (Action, Option<Verdict>, String),
-        (mode, facts): (SupervisorMode, TurnFacts),
-        notify: bool,
-        trigger: Option<TriggerKind>,
-    ) {
-        let reason = if let Action::Continue { reason, .. } = &action { reason.clone() } else { String::new() };
-        state.status = SupervisorStatus::Waiting;
-        state.reason = format!("{}{wait} s wait: {reason}", pacing::WAIT_PREFIX);
-        self.save(block_id, generation, state);
-        let sup = self.clone();
-        let block_id = block_id.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait))).await;
-            sup.continue_after_wait(&block_id, generation, mode, action, verdict, next, facts, notify, trigger).await;
-        });
-    }
-
-    /// The end of a continuation's wait: send it unless something has taken the pane over.
-    #[allow(clippy::too_many_arguments)]
-    async fn continue_after_wait(
-        self: &Arc<Self>,
-        block_id: &str,
-        generation: u64,
-        mode: SupervisorMode,
-        action: Action,
-        verdict: Option<Verdict>,
-        next: String,
-        mut facts: TurnFacts,
-        notify: bool,
-        trigger: Option<TriggerKind>,
-    ) {
-        let lock = self.lock_for(block_id);
-        let _held = lock.lock().await;
-        let block = self.block(block_id);
-        let over = WaitOver {
-            superseded: !self.is_current(block_id, generation),
-            switched_off: !settings::enabled(),
-            mode_changed: block.as_ref().map(|b| task_facts::mode_in_force(&self.mstore, b).0) != Some(mode),
-            turn_running: turn_active(block_id),
-            // The turn ended at `facts.now_ms`: a Stop since then counts, however early in the wait.
-            stopped: super::stopped_by_user(block_id) || super::stopped_since(block_id, facts.now_ms),
-        };
-        let now_ms = agentmux_common::time::now_ms_u64();
-        if let Some(why) = over.drop_reason() {
-            // A newer request owns the pane and its state. Otherwise this one's "continuing in ..."
-            // line is cleared here: a Stop is recorded as one, the rest say why it was not sent.
-            if over.superseded {
-                return;
-            }
-            let Some(block) = block else { return };
-            if over.stopped {
-                self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
-                return;
-            }
-            let mut state = self.state_for(block_id, &block, mode, now_ms);
-            state.status = SupervisorStatus::Watching;
-            state.reason = format!("Not continued: {why}.");
-            self.save(block_id, generation, &state);
-            return;
-        }
-        let Some(block) = block else { return };
-        facts.now_ms = now_ms;
-        let mut state = self.state_for(block_id, &block, mode, now_ms);
-        // The wait counts toward the time cap: it may have run out while this waited.
-        let action = match action {
-            Action::Continue { .. } => match policy::limit_reached(&state, mode, &facts) {
-                Some(why) => Action::Pause(why),
-                None => action,
-            },
-            other => other,
-        };
-        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger).await;
+    /// The tripwire (spec §8): whether what the judge wants continued runs into a release, a deploy to production, a
+    /// deletion, a payment, a secret or mail as the person, which only the person decides. Best effort
+    /// ([`policy::held_step`]).
+    fn at_tripwire(judged: Option<&Judgement>, digest: &str) -> bool {
+        judged.is_some_and(|j| policy::held_step(policy::last_words(digest), &j.reason, &j.next).is_some())
     }
 
     /// Carry out `action`: send a continuation (inside the fleet budget), record the outcome
@@ -811,20 +828,35 @@ impl Supervisor {
         facts: &TurnFacts,
         mode: SupervisorMode,
         notify: bool,
-        trigger: Option<TriggerKind>,
+        // The turn's trigger, while its "finished" notice is still to be sent.
+        finished: Option<Option<TriggerKind>>,
     ) {
         let mut undeliverable = false;
         let mut repeat_budget_notice = false;
+        if verdict.is_some() || matches!(action, Action::NoVerdict(_)) {
+            state.judge = self.judged_words(block_id);
+            state.judge_account = self.judged_account(block_id);
+        }
+        // From here this carries out its own notice: nothing is left for a mute to send.
+        self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         if let (Action::Continue { .. }, Some(why)) = (&action, self.send_blocker(block_id, facts.now_ms)) {
             // Not now, and not a stop for the person: the agent is in the middle of something of its own.
             state.status = SupervisorStatus::Watching;
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, state);
+            self.log_not_sent(block_id, state, verdict);
+            let due = Due { announced: finished.is_none(), ..Due::of(mode, facts, notify) };
+            self.look_after_typing(block_id, generation, state, due, facts.now_ms);
             return;
+        }
+        // Its turns would fail, so none is started. Read now: it can have become so since the turn ended.
+        if let (Action::Continue { .. }, Some(why)) = (&action, self.cannot_run(block_id)) {
+            undeliverable = true;
+            action = Action::Pause(pacing::undelivered(&why));
         }
         if let Action::Continue { n, reason } = &action {
             let hourly = settings::SupervisorSettings::current().hourly;
-            let spent = self.budget.lock().unwrap_or_else(|e| e.into_inner()).spend(facts.now_ms, hourly);
+            let spent = super::caps::spend_hour(&self.mstore, &self.budget, facts.now_ms, hourly);
             match spent {
                 Err(wait_ms) => {
                     repeat_budget_notice = self.budget_noticed.swap(true, std::sync::atomic::Ordering::Relaxed);
@@ -840,14 +872,22 @@ impl Supervisor {
                         None => reason.clone(),
                     };
                     let text = message::continuation(mode, *n, facts.limits_for(mode).continuations, &reason, next);
-                    if let Err(e) = deliver(block_id, &text).await {
-                        self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
-                        undeliverable = true;
-                        action = Action::Pause(pacing::undelivered(&e));
+                    self.delivering.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), generation);
+                    let read = self.block(block_id);
+                    let delivered = deliver(block_id, &text).await;
+                    self.delivering.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+                    match self.after_delivery(block_id, generation, state, read.as_ref(), ticket, delivered) {
+                        Delivery::Sent => {}
+                        Delivery::Dropped => return,
+                        Delivery::Failed(e) => {
+                            undeliverable = true;
+                            action = Action::Pause(pacing::undelivered(&e));
+                        }
                     }
                 }
             }
         }
+        let asked_before = pacing::repeats_ask(state, &action, verdict);
         policy::apply(state, &action, verdict, facts);
         self.save(block_id, generation, state);
         if !notify {
@@ -856,12 +896,40 @@ impl Supervisor {
         match &action {
             Action::Continue { .. } => {}
             Action::Pause(why) => {
-                if !repeat_budget_notice {
+                if !repeat_budget_notice && !asked_before {
                     let group = pacing::pause_group(&action, verdict, undeliverable);
+                    if group == NoticeGroup::NeedsYou {
+                        self.tell_lead_of_ask(block_id, why);
+                    }
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) => self.notify_finished(block_id, trigger),
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => {
+                if let Some(trigger) = finished {
+                    self.notify_finished(block_id, trigger);
+                }
+            }
+        }
+    }
+
+    /// What handing a continuation over came to. `read` is the pane as it was before. One that did not go gives its place in
+    /// the hour back. Nothing more of the run is written when the pane changed hands on the way, or the continuation was
+    /// dropped: turned off, or taken over, while the turn was being prepared, and what took the pane over owns its row, its
+    /// notice and its next judgement.
+    fn after_delivery(&self, block_id: &str, generation: u64, state: &mut SupervisorState, read: Option<&Block>, ticket: u64, delivered: Result<(), String>) -> Delivery {
+        if delivered.is_err() {
+            super::caps::refund_hour(&self.mstore, &self.budget, ticket);
+        }
+        if read.is_some_and(|read| self.moved_on(block_id, read)) {
+            return Delivery::Dropped;
+        }
+        match delivered {
+            Ok(()) => Delivery::Sent,
+            Err(e) if e == super::send_gate::NO_LONGER_WANTED => {
+                self.settle_dropped_continuation(block_id, generation, state);
+                Delivery::Dropped
+            }
+            Err(e) => Delivery::Failed(e),
         }
     }
 
@@ -876,6 +944,16 @@ impl Supervisor {
             let (mstore, why) = (self.mstore.clone(), why.to_string());
             // The note's delivery reads the store and the registry: off the async workers.
             tokio::task::spawn_blocking(move || super::lead_note::tell(&mstore, &block, &why));
+        }
+    }
+
+    /// The person has a question to answer: the agent's lead, when it has one open here, is told once per question.
+    fn tell_lead_of_ask(&self, block_id: &str, question: &str) {
+        #[cfg(test)]
+        self.told_leads.lock().unwrap_or_else(|e| e.into_inner()).push((block_id.to_string(), question.to_string()));
+        if let Some(block) = self.block(block_id) {
+            let (mstore, question) = (self.mstore.clone(), question.to_string());
+            tokio::task::spawn_blocking(move || super::lead_note::tell_needs_you(&mstore, &block, &question));
         }
     }
 
@@ -904,7 +982,7 @@ impl Supervisor {
         let at_pause = SupervisorState::from_meta(&block.meta)
             .is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED));
         if at_pause {
-            self.evaluate(block_id, None, 0, true, false).await;
+            self.look_now(block_id, generation).await;
         }
     }
 
@@ -912,21 +990,69 @@ impl Supervisor {
     /// announced, and the run waits for the user's next message.
     fn stand_down_for_stop(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, now_ms: u64) {
         let mut state = self.state_for(block_id, block, mode, now_ms);
+        let said = match crate::backend::user_stop::stopped_by(block_id) {
+            Some(who) => format!("{who} stopped it; it waits for its next message."),
+            None => STOPPED_BY_USER.to_string(),
+        };
         state.status = SupervisorStatus::Watching;
-        state.reason = STOPPED_BY_USER.to_string();
-        state.record(SupervisorDecision {
-            at_ms: now_ms,
-            action: SupervisorAction::Stopped,
-            verdict: None,
-            reason: STOPPED_BY_USER.to_string(),
-        });
+        state.reason = said.clone();
+        state.look_at_ms = 0;
+        self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::Stopped, verdict: None, reason: said });
         self.save(block_id, generation, &state);
+    }
+
+    /// Why a turn started in this pane now would fail: the agent is out of quota or signed out, or its own sign-in did not
+    /// work when the judge last called it. `None` when nothing says so.
+    fn cannot_run(&self, block_id: &str) -> Option<String> {
+        let now_ms = agentmux_common::time::now_ms_u64();
+        if let Some(why) = crate::backend::agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms) {
+            return Some(format!("{}.", why.reason()));
+        }
+        let block = self.block(block_id)?;
+        let said = match super::runner::own_sign_in_failure(&block)? {
+            super::runner::Unusable::SignIn => "its sign-in did not work when the judge used it. Sign it in again.",
+            super::runner::Unusable::Limit => "its account was at a usage limit when the judge used it.",
+        };
+        Some(said.to_string())
+    }
+
+    /// A turn finished: what that shows about the sign-in it ran on (`runner::turn_finished`).
+    fn turn_finished(&self, block_id: &str) {
+        if let Some(block) = self.block(block_id) {
+            super::runner::turn_finished(&block);
+        }
     }
 
     /// Why a continuation is not sent to this pane now (`send_gate::blocker`), or `None`.
     fn send_blocker(&self, block_id: &str, now_ms: u64) -> Option<String> {
         let block = self.block(block_id)?;
         super::send_gate::blocker(&super::send_gate::facts_of(&self.mstore, &block, now_ms), now_ms)
+    }
+
+    /// Whether a continuation being delivered to the pane may still go: asked by the server layer just before it dispatches,
+    /// after the awaits that prepare a turn (the spawn environment, a container runtime). Not when a newer request took the
+    /// pane over since it was decided (a mode change such as Off, a mute, a newer turn), or the Supervisor was switched off.
+    /// Anything the Supervisor is not delivering is not its to refuse.
+    pub fn delivery_wanted(&self, block_id: &str) -> bool {
+        let Some(generation) = self.delivering.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied() else { return true };
+        if !settings::enabled() || !self.is_current(block_id, generation) {
+            return false;
+        }
+        // Nor when the agent left the pane or started a new session: the run it was decided in is gone.
+        self.block(block_id).is_none_or(|b| b.meta.contains_key(META_STATE) && task_facts::mode_in_force(&self.mstore, &b).0 != SupervisorMode::Off)
+    }
+
+    /// A continuation that was dropped before it reached the agent: when nothing newer owns the pane (the Supervisor was
+    /// switched off), its row stops saying "judging". Otherwise what took the pane over has written its own.
+    fn settle_dropped_continuation(&self, block_id: &str, generation: u64, state: &mut SupervisorState) {
+        if !self.is_current(block_id, generation) {
+            return;
+        }
+        state.status = SupervisorStatus::Watching;
+        state.reason = "Not continued: it was turned off before the message reached the agent.".to_string();
+        self.save(block_id, generation, state);
+        self.log_not_sent(block_id, state, Some(Verdict::Continue));
     }
 
     fn background_running(&self, block_id: &str) -> bool {
@@ -944,7 +1070,7 @@ impl Supervisor {
     }
 
     /// [`Supervisor::set_mode`] on behalf of `by`: refused when a higher rank set the mode now in force
-    /// (`control::may_set_mode`). What is on records who set it; off clears it.
+    /// (`control::may_set_mode`). What is on records who set it, and so does the person's Off; anyone else's Off clears it.
     pub async fn set_mode_by(self: &Arc<Self>, block_id: &str, mode: SupervisorMode, by: SetBy) -> Result<(), String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         control::may_set_mode(&block.meta, by.rank)?;
@@ -974,7 +1100,7 @@ impl Supervisor {
                 let mut block = tx.must_get::<Block>(block_id)?;
                 // Off is kept as set, so the default for a worker holding a task (`supervisor:autoworkers`) does not take it back.
                 block.meta.insert(META_MODE.to_string(), serde_json::Value::String(mode.as_str().to_string()));
-                if mode == SupervisorMode::Off {
+                if mode == SupervisorMode::Off && by.rank != Rank::Person {
                     block.meta.remove(control::META_SET_BY);
                 } else {
                     block.meta.insert(control::META_SET_BY.to_string(), by.to_value());
@@ -1000,12 +1126,19 @@ impl Supervisor {
 impl Supervisor {
     /// Mute the pane for `minutes` (0 lifts a mute) on behalf of `by`: nothing is judged or continued until then. Refused over
     /// a mute a higher rank set. The mute in force afterwards, if any.
-    pub fn mute(&self, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
+    pub fn mute(self: &Arc<Self>, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         let now_ms = agentmux_common::time::now_ms_u64();
         control::may_mute(&block.meta, by.rank, now_ms, minutes == 0)?;
         let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
         let mute = (minutes > 0).then(|| Mute { until_ms: now_ms + minutes * 60_000, rank: by.rank, by: by.by.clone(), reason });
+        // Lifted early: a look that waited for the old mute's end is taken now.
+        if let (None, Some(was)) = (&mute, Mute::active_in(&block.meta, now_ms)) {
+            let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(run) = runs.get_mut(block_id).filter(|r| r.look_at_ms == was.until_ms) {
+                run.look_at_ms = now_ms;
+            }
+        }
         self.write_meta(block_id, control::META_MUTE, mute.as_ref().map(Mute::to_value))?;
         let note = mute.as_ref().map_or_else(|| "No longer muted.".to_string(), |m| m.describe(now_ms));
         self.note(block_id, &block, note, now_ms);
@@ -1013,7 +1146,7 @@ impl Supervisor {
     }
 
     /// Set the limits of one agent (`control::AgentLimits`, lower than the settings' own); empty limits clear them.
-    pub fn set_limits(&self, block_id: &str, limits: AgentLimits, by: &SetBy) -> Result<(), String> {
+    pub fn set_limits(self: &Arc<Self>, block_id: &str, limits: AgentLimits, by: &SetBy) -> Result<(), String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         let value = (!limits.is_empty()).then(|| serde_json::to_value(limits).unwrap_or(serde_json::Value::Null));
         self.write_meta(block_id, control::META_LIMITS, value)?;
@@ -1045,7 +1178,7 @@ impl Supervisor {
 
     /// Record `text` in the history and the decision log of a supervised pane (a mute or a limit changed). An evaluation in
     /// flight gives way: what it would send was judged under what was in force before.
-    fn note(&self, block_id: &str, block: &Block, text: String, now_ms: u64) {
+    fn note(self: &Arc<Self>, block_id: &str, block: &Block, text: String, now_ms: u64) {
         let mode = task_facts::mode_in_force(&self.mstore, block).0;
         if mode == SupervisorMode::Off {
             return;
@@ -1053,12 +1186,21 @@ impl Supervisor {
         let generation = self.next_generation(block_id);
         let mut state = self.state_for(block_id, block, mode, now_ms);
         // The evaluation or the wait that was running gave way with the generation: it cannot clear what it showed.
-        if matches!(state.status, SupervisorStatus::Judging | SupervisorStatus::Waiting) {
+        let interrupted = matches!(state.status, SupervisorStatus::Judging | SupervisorStatus::Waiting);
+        if interrupted {
             state.status = SupervisorStatus::Watching;
             state.reason.clear();
         }
         state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::Waited, verdict: None, reason: text });
+        // Nor can it send the notice of the turn it was on, which the router left to it: that goes now, once.
+        let pending = if interrupted { self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id) } else { None };
         self.save(block_id, generation, &state);
+        if state.look_at_ms > 0 {
+            self.wake_at(block_id, generation, state.look_at_ms);
+        }
+        if let Some(trigger) = pending {
+            self.finish_notice(block_id, trigger, true);
+        }
     }
 }
 
@@ -1077,6 +1219,11 @@ pub(super) fn observed_steps(reported: u32, activity: &digest::RecentActivity) -
 /// user's own work.
 fn is_external_start(trigger: Option<TriggerKind>) -> bool {
     matches!(trigger, Some(TriggerKind::Agent | TriggerKind::Service | TriggerKind::Schedule | TriggerKind::Task))
+}
+
+/// Whether a continuation the Supervisor is delivering to `block_id` may still be dispatched (`Supervisor::delivery_wanted`).
+pub fn continuation_wanted(block_id: &str) -> bool {
+    instance().is_none_or(|sup| sup.delivery_wanted(block_id))
 }
 
 fn turn_active(block_id: &str) -> bool {
@@ -1115,6 +1262,37 @@ pub(super) fn is_external_start_for_test(trigger: Option<TriggerKind>) -> bool {
     is_external_start(trigger)
 }
 
+/// What the tests reach in the Supervisor's own state.
+#[cfg(test)]
+impl Supervisor {
+    /// The notices sent so far (pane, kind).
+    pub(super) fn notices_for_test(&self) -> Vec<(String, NotifyKind)> {
+        self.sent_notices.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// An evaluation of the pane holds the finished notice of a turn started by `trigger`.
+    pub(super) fn hold_notice_for_test(&self, block_id: &str, trigger: Option<TriggerKind>) {
+        self.hold_finish_notice(block_id, trigger, true);
+    }
+
+    /// A newer request for the pane: the generation an evaluation would run at.
+    pub(super) fn new_generation_for_test(&self, block_id: &str) -> u64 {
+        self.next_generation(block_id)
+    }
+
+    /// A continuation starts being delivered at the pane's present generation.
+    pub(super) fn start_delivery_for_test(&self, block_id: &str) {
+        // A pane nothing has asked about yet gets its entry here: a delivery at a generation that is not stored is not current.
+        let generation = *self.generations.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_insert(0);
+        self.delivering.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), generation);
+    }
+
+    /// One judge call taken from the caps, as admission takes it.
+    pub(super) fn admit_call_for_test(&self, block: &Block) -> Result<super::caps::Ticket, String> {
+        self.admit_call(block, agentmux_common::time::now_ms_u64())
+    }
+}
+
 #[cfg(test)]
 pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
     Arc::new(Supervisor {
@@ -1129,9 +1307,16 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        told_caps: Mutex::default(),
+        due: Mutex::default(),
+        kept: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
         stuck: Default::default(),
+        delivering: Mutex::default(),
+        pending_finish: Mutex::default(),
+        sent_notices: Mutex::default(),
+        told_leads: Mutex::default(),
     })
 }

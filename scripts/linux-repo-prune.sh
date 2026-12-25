@@ -61,7 +61,7 @@ for kind in deb rpm arch; do
     while IFS= read -r key; do
         v="$(version_of "$kind" "$key")"
         [ -n "$v" ] || continue
-        if printf '%s\n' "$keep" | grep -Fxq -- "$v"; then echo "keep $key"; else echo "delete $key"; fi
+        if grep -Fxq -- "$v" <<< "$keep"; then echo "keep $key"; else echo "delete $key"; fi
     done < "$keys"
 done
 

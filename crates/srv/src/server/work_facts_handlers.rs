@@ -47,7 +47,7 @@ pub(crate) async fn local_facts(state: &AppState) -> Vec<WorkFacts> {
 
 /// Every other channel's agents' facts, plus the channels that didn't answer.
 pub(super) async fn cross_channel_facts(state: &AppState) -> (Vec<WorkFacts>, Vec<String>) {
-    cross_channel::fetch(&state.http_client, &state.local_web_url).await
+    cross_channel::fetch(&state.local_http_client, &state.local_web_url).await
 }
 
 /// `GET /api/v1/work-facts`: this srv's own agents' work facts.

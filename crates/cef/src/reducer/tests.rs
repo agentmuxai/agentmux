@@ -477,6 +477,7 @@ fn drag_session(id: &str) -> DragSession {
         payload: crate::state::DragPayload {
             block_id: None,
             tab_id: Some("tab1".to_string()),
+            members: None,
         },
         started_at: 0,
     }
@@ -1503,6 +1504,14 @@ fn background_service_mode_comes_from_the_constructor() {
     assert!(!HostState::default().background_service_enabled);
     assert!(!HostState::new(false).background_service_enabled);
     assert!(HostState::new(true).background_service_enabled);
+}
+
+#[test]
+fn a_close_stays_running_only_in_background_mode_with_no_quit_under_way() {
+    assert!(HostState::new(true).stays_running_after_close());
+    assert!(!HostState::new(false).stays_running_after_close());
+    let quit_state = QuitState::Draining { reason: QuitReason::LauncherRequested };
+    assert!(!HostState { quit_state, ..HostState::new(true) }.stays_running_after_close());
 }
 
 #[test]

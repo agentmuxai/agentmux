@@ -13,9 +13,23 @@ import { WorkspaceService } from "@/app/store/services";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
+import { EarlierPlans, ReadyUndo, RemoveKept, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
-import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
+import { choicesFromConsent, type RunConsent } from "./move-in-choices";
+import {
+    dreamAction,
+    dreamActive,
+    dreamIcon,
+    dreamStateKey,
+    dreamTone,
+    loadDreaming,
+    loadDreamingStatus,
+    startDreams,
+    type DreamJob,
+    type Dreaming,
+} from "./move-in-dream";
+import { DomainsPanel, formatDay, type Domain, type DomainEdit, type DomainSession, type DomainState } from "./move-in-domains";
 import {
     MoveInSummaryFromSource,
     type SummaryAgent,
@@ -24,9 +38,11 @@ import {
     type SummaryProps,
 } from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
-import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import "./move-in.scss";
+
+export { formatDay };
 
 /** A store the srv side knows, with the paths it resolved to on this computer. */
 export type StoreRow = {
@@ -65,6 +81,8 @@ type Inventory = {
     tools: ToolLine[];
     problems: Problem[];
     summary: { sessions: number; parsed: number; duplicates: number; failed: number; bytes: number; projects: number };
+    /** What the run was given: the stores left ticked, the folders added, whether a model may be used. */
+    consent?: RunConsent;
 };
 
 type PlanPaths = { dir: string; plan: string; inventory: string };
@@ -81,42 +99,6 @@ export type ImportReport = {
 };
 
 /** One session in a domain, as the map names it in the store. */
-type DomainSession = {
-    tool: string;
-    sessionId: string;
-    path: string;
-    cwd: string | null;
-    startedMs: number | null;
-    endedMs: number | null;
-    messages: number;
-};
-
-/** One group of the person's work, with the evidence that decided it (§8). */
-type Domain = {
-    id: string;
-    name: string;
-    key: string;
-    folders: string[];
-    sessions: DomainSession[];
-    firstMs: number | null;
-    lastMs: number | null;
-    confidence: "clear" | "mixed" | "weak";
-    private: boolean;
-    skipped: boolean;
-};
-
-type DomainState = { version: number; planId: string; updatedMs: number; domains: Domain[] };
-
-/** An edit the person makes to the map. */
-type DomainEdit =
-    | { op: "rename"; id: string; name: string }
-    | { op: "private"; id: string; value: boolean }
-    | { op: "skip"; id: string; value: boolean }
-    | { op: "merge"; from: string; into: string }
-    | { op: "move"; tool: string; session_id: string; to: string }
-    | { op: "split"; id: string; name: string; sessions: DomainSession[] }
-    | { op: "add"; name: string };
-
 /** One instruction drawn from corrections repeated in two or more sessions (§9). */
 type Instruction = { text: string; sessions: string[] };
 
@@ -162,7 +144,15 @@ type CreatedAgent = {
 type CreateFailure = { proposedId: string; name: string; reason: string };
 
 /** What the ready step made for the plan, and whether undo has run. */
-type ReadyState = { version: number; planId: string; createdMs: number; undoneMs: number | null; agents: CreatedAgent[] };
+type ReadyState = {
+    version: number;
+    planId: string;
+    createdMs: number;
+    undoneMs: number | null;
+    agents: CreatedAgent[];
+    /** Agents an undo that could not finish did remove: not listed, and the undo is still to be run again. */
+    removed?: CreatedAgent[];
+};
 
 /** What a create call did. */
 type CreateResult = {
@@ -180,74 +170,13 @@ type UndoResult = {
     workspaces: string[];
     tabs?: string[];
     imported?: number;
+    /** Imported sessions an undo that kept the agents left with them. */
+    importsKept?: number;
     boardTasks?: number;
     vaultRequests?: number;
     notes: string[];
     undone: boolean;
 };
-
-/** What a memory pass is estimated to read and cost (§10, §12). */
-type DreamEstimate = {
-    sessions: number;
-    sessionsFound: number;
-    messages: number;
-    trustedBytes: number;
-    tokens: number;
-    passes: number;
-    costLowUsd: number | null;
-    costHighUsd: number | null;
-};
-
-/** One operation a memory pass proposes, as the panel shows it. */
-type DreamOp = { op: string; file: string; reason: string; flags: string[]; applied: boolean };
-
-/** What the checker said about a pass's operations. */
-type DreamChecks = { approved?: number; refused?: number; unchecked?: number };
-
-/** One created agent's dreaming job and its latest pass (§10). */
-type DreamJob = {
-    proposedId: string;
-    domainId: string;
-    agentName: string;
-    agentId: string;
-    workspace: string;
-    private: boolean;
-    sessions: number;
-    missingSessions: number;
-    estimate: DreamEstimate;
-    dreamId: string | null;
-    state: string;
-    holdReason: string;
-    error: string;
-    model: string;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: number | null;
-    capsHit: string[];
-    ops: DreamOp[];
-    checks: DreamChecks;
-    reason: string | null;
-    canRun: boolean;
-    canApply: boolean;
-    canRevert: boolean;
-};
-
-/** The Dreams route an estimate was priced at, and the jobs for the plan's created agents. */
-type Dreaming = {
-    version: number;
-    planId: string;
-    updatedMs: number;
-    route: { via: string; model: string; priced: boolean };
-    jobs: DreamJob[];
-};
-
-type DreamSkip = { proposedId: string; name: string; reason: string };
-type DreamStart = { dreaming: Dreaming | null; started: { proposedId: string; name: string; dreamId: string }[]; skipped: DreamSkip[] };
-
-/** A pass that is still running: the panel keeps refreshing while one is. */
-function dreamActive(job: DreamJob): boolean {
-    return job.state === "queued" || job.state === "running" || job.state === "checking";
-}
 
 /** The plan's team, built on first ask and then read back with the person's choices. */
 async function loadTeam(planId: string): Promise<TeamState> {
@@ -274,42 +203,15 @@ async function editDomains(planId: string, edit: DomainEdit): Promise<DomainStat
 }
 
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
-/** A dry run over the chosen stores and folders, with whether a later step may use a model. */
-async function startDryRun(tools: string[], folders: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
+/** A dry run over the chosen stores and folders, never reading the excluded paths, with whether a later step may use a model. */
+async function startDryRun(tools: string[], folders: string[], exclusions: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
     const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
         tools,
         extraFolders: folders,
-        exclusions: [],
+        exclusions,
         model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
-}
-
-/** The plan's dreaming jobs and their estimates; builds the record when it is not there yet. */
-async function loadDreaming(planId: string): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dreams", { planId });
-    return answer.dreaming ?? null;
-}
-
-/** The latest pass states from the read-only status route, for polling while a pass is running. */
-async function loadDreamingStatus(): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/status", {});
-    return answer.dreaming ?? null;
-}
-
-/** Queue memory passes for one created agent (or all, with an empty id). */
-async function startDreams(planId: string, proposedId: string): Promise<DreamStart> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null; started?: DreamStart["started"]; skipped?: DreamSkip[] }>(
-        "/api/v1/move-in/dream",
-        { planId, proposedId },
-    );
-    return { dreaming: answer.dreaming ?? null, started: answer.started ?? [], skipped: answer.skipped ?? [] };
-}
-
-/** Apply, reject or undo one pass from the panel. */
-async function dreamAction(planId: string, proposedId: string, action: "apply" | "reject" | "revert"): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dream/action", { planId, proposedId, action });
-    return answer.dreaming ?? null;
 }
 
 /** The import of a plan's sessions. */
@@ -346,6 +248,8 @@ async function restoreLast(
     setEnvironment: (value: MoveInEnvironment | null) => void,
     setVaultRequests: (value: VaultRequestRecord[]) => void,
     setOngoing: (value: SummaryOngoing | null) => void,
+    setEarlier: (value: EarlierPlan[]) => void,
+    setKeptImports: (value: number) => void,
     planId = "",
 ): Promise<void> {
     try {
@@ -360,6 +264,8 @@ async function restoreLast(
             environment?: MoveInEnvironment | null;
             vaultRequests?: VaultRequestRecord[];
             ongoing?: SummaryOngoing | null;
+            earlier?: EarlierPlan[];
+            importUndone?: { kept: number } | null;
         }>("/api/v1/move-in/status", planId ? { planId } : {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
@@ -370,14 +276,31 @@ async function restoreLast(
         if (last.environment !== undefined) setEnvironment(last.environment);
         if (last.vaultRequests) setVaultRequests(last.vaultRequests);
         if (last.ongoing !== undefined) setOngoing(last.ongoing);
+        if (last.earlier) setEarlier(last.earlier);
+        if (last.importUndone !== undefined) setKeptImports(last.importUndone?.kept ?? 0);
     } catch {
         // No last run is not an error.
     }
 }
-/** A stamp as the date only: the inventory's ranges are day precision. */
-export function formatDay(ms: number | null): string {
-    if (ms == null || !Number.isFinite(ms)) return "—";
-    return new Date(ms).toISOString().slice(0, 10);
+/** An import with no agent made has no ready panel to be undone from: its undo is offered here. */
+function ImportUndo(props: { report: ImportReport | null; ready: ReturnType<typeof useReady> }): JSX.Element {
+    const offered = () => {
+        const report = props.report;
+        const made = props.ready.state()?.agents.length ?? 0;
+        const undone = props.ready.state()?.undoneMs != null || props.ready.undoResult()?.undone;
+        return !!report && report.imported + report.appended + report.skipped > 0 && made === 0 && !undone;
+    };
+    return (
+        <Show when={offered()}>
+            <ReadyUndo ready={props.ready} importOnly />
+        </Show>
+    );
+}
+
+/** Agents still there, and agents an unfinished Undo already removed: either way there is more to undo. */
+function stillToUndo(ready: ReadyState | null): { made: number; gone: number } {
+    if (!ready || ready.undoneMs) return { made: 0, gone: 0 };
+    return { made: ready.agents.length, gone: ready.removed?.length ?? 0 };
 }
 
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
@@ -403,6 +326,7 @@ function InventoryPanel(props: {
     onAgain: () => void;
 }): JSX.Element {
     const summary = () => props.inventory.summary;
+    const unfinished = () => stillToUndo(props.ready.state());
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
@@ -445,6 +369,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
+            <ImportUndo report={props.report} ready={props.ready} />
             <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
@@ -464,22 +389,17 @@ function InventoryPanel(props: {
                     onVaultFilled={props.onVaultFilled}
                 />
             </Show>
-            <Show when={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}>
+            <Show when={unfinished().made > 0 || (unfinished().gone > 0 && (props.dreaming.state()?.jobs.length ?? 0) > 0)}>
                 <DreamingPanel dreaming={props.dreaming} />
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
-            <div class="move-in-actions">
-                <Button onClick={props.onAgain} data-testid="move-in-again">{t("moveIn.again")}</Button>
-            </div>
+            <RunAgain
+                asks={unfinished().made + unfinished().gone > 0}
+                agentsGone={unfinished().made === 0}
+                onAgain={props.onAgain}
+            />
         </section>
     );
-}
-
-/** The tag colour for how sure a grouping is. */
-function confidenceTone(confidence: string): "ok" | "warn" | "neutral" {
-    if (confidence === "clear") return "ok";
-    if (confidence === "mixed") return "warn";
-    return "neutral";
 }
 
 /** Run a call with the panel's busy flag and error line around it: the same shape for every action. */
@@ -562,7 +482,12 @@ function useDomains(planId: () => string) {
 /** The team's state and its two calls. Like the map, its failures stay in its own section (#50115): proposing
  * the team before grouping fails here, far below the pane-level error line. */
 function useTeam(planId: () => string) {
-    const [state, setState] = createSignal<TeamState | null>(null);
+    // Reconciled by agent id, as the map is by domain id (#50118): an edit's answer must not recreate the other
+    // rows and drop a name being typed in one of them.
+    const [store, setStore] = createStore<{ current: TeamState | null }>({ current: null });
+    const state = () => store.current;
+    const setState = (next: TeamState | null) =>
+        next ? setStore("current", reconcile(next, { key: "id" })) : setStore("current", null);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
@@ -598,13 +523,19 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     const [state, setState] = createSignal<ReadyState | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
+    // What the ready step could not do (a tab, the board), in srv's words.
+    const [notes, setNotes] = createSignal<string[]>([]);
     const [confirming, setConfirming] = createSignal(false);
-    const [undoResult, setUndoResult] = createSignal<UndoResult | null>(null);
+    // `planGone`: the undo was clean and kept no record, so there is no plan to show any more.
+    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean; keptAgents?: boolean }) | null>(null);
+    // The imported sessions an undo left with the agents it kept: they can still be removed.
+    const [keptImports, setKeptImports] = createSignal(0);
     const make = async () => {
         const answer = await settling(setBusy, setError, () => createAgents(planId(), workspace()?.oid));
         if (!answer) return;
         setState(answer.ready);
         setFailed(answer.failed);
+        setNotes(answer.environmentNotes ?? []);
         setUndoResult(null);
         onMade?.(answer);
     };
@@ -613,13 +544,14 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents, keepRecord));
         if (!answer) return;
         setState(answer.ready);
-        setUndoResult(answer);
+        if (answer.undone) setKeptImports(answer.importsKept ?? 0);
+        setUndoResult({ ...answer, keptAgents: keepAgents, planGone: answer.undone && !keepRecord && !answer.importsKept });
     };
     const open = async (agent: CreatedAgent) => {
         const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
         if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
     };
-    return { state, setState, busy, failed, confirming, setConfirming, undoResult, make, undo, open };
+    return { state, setState, busy, failed, notes, confirming, setConfirming, undoResult, setUndoResult, keptImports, setKeptImports, make, undo, open };
 }
 
 /** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
@@ -635,20 +567,37 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         }
     }
     const active = () => (state()?.jobs ?? []).some(dreamActive);
+    // Polls that failed in a row: each waits twice as long as the one before, up to half a minute.
+    let failures = 0;
+    // A reset (a new plan, or an undone one) drops the answer of a poll still on its way.
+    let generation = 0;
+    // A closed pane polls no more, whatever was still on its way when it closed.
+    let closed = false;
     function schedule() {
         stop();
-        if (!active()) return;
-        timer = setTimeout(() => {
-            void refresh();
-        }, 1500);
+        if (closed || !active()) return;
+        timer = setTimeout(
+            () => {
+                void refresh();
+            },
+            Math.min(1500 * 2 ** failures, 30_000),
+        );
     }
     async function refresh() {
+        const gen = generation;
         try {
-            const dreaming = await loadDreamingStatus();
-            if (dreaming) setState(dreaming);
+            const dreaming = await loadDreamingStatus(planId());
+            if (gen !== generation) return;
+            if (failures > 0) setError(null);
+            failures = 0;
+            // No record for this plan: there is nothing left to watch.
+            setState(dreaming);
             schedule();
         } catch (e) {
+            if (gen !== generation) return;
+            failures += 1;
             setError(String(e instanceof Error ? e.message : e));
+            schedule();
         }
     }
     /** Build (or refresh) the estimate once, when the plan has created agents and no dreaming record was read. */
@@ -662,7 +611,10 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
             setError(String(e instanceof Error ? e.message : e));
         }
     }
-    onCleanup(stop);
+    onCleanup(() => {
+        closed = true;
+        stop();
+    });
     const start = async (proposedId: string) => {
         const answer = await settling(setBusy, setError, () => startDreams(planId(), proposedId));
         if (!answer) return;
@@ -679,6 +631,8 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
     };
     const reset = () => {
         stop();
+        generation += 1;
+        failures = 0;
         setState(null);
     };
     return { state, setState, busy, refresh, ensure, start, act, reset };
@@ -720,6 +674,7 @@ function usePanelState() {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
     const [chosen, setChosen] = createSignal<Set<string>>(new Set());
     const [folders, setFolders] = createSignal<string[]>([]);
+    const [exclusions, setExclusions] = createSignal<string[]>([]);
     const [folderDraft, setFolderDraft] = createSignal("");
     const [model, setModel] = createSignal(false);
     const [inventory, setInventory] = createSignal<Inventory | null>(null);
@@ -729,22 +684,34 @@ function usePanelState() {
     const [loaded, setLoaded] = createSignal(false);
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
+    const [earlier, setEarlier] = createSignal<EarlierPlan[]>([]);
     const summary = useSummaryState(() => inventory()?.planId ?? "", setError);
     const domains = useDomains(() => inventory()?.planId ?? "");
     const team = useTeam(() => inventory()?.planId ?? "");
     const ready = useReady(() => inventory()?.planId ?? "", setError, summary.applyCreate);
     const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
-    return { stores, setStores, chosen, setChosen, folders, setFolders, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
+    return { stores, setStores, chosen, setChosen, folders, setFolders, exclusions, setExclusions, earlier, setEarlier, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
 }
 
 /** The panel's mount effect and its actions. */
 function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelState>) {
-    const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, summary, domains, team, ready, dreaming } = s;
+    const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, setEarlier, summary, domains, team, ready, dreaming } = s;
+    const restore = (planId?: string) =>
+        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, ready.setKeptImports, planId);
     const loadPanel = async () => {
         await loadStores(setStores, setChosen, setError);
         // A panel opened after a dry run shows that run rather than an empty form.
-        await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing);
+        await restore();
         await summary.refreshOngoing();
+        // A run started again from a reopened pane starts from what that run was given, not from every store found.
+        const last = s.inventory()?.consent;
+        if (last) {
+            const choices = choicesFromConsent(last, s.stores());
+            if (choices.chosen) s.setChosen(choices.chosen);
+            s.setFolders(choices.folders);
+            s.setExclusions(choices.exclusions);
+            s.setModel(choices.model);
+        }
         setLoaded(true);
     };
     onMount(() => {
@@ -755,6 +722,10 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
     createEffect(() => {
         if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
     });
+    // An undone move-in has no passes left to watch.
+    createEffect(() => {
+        if (ready.state()?.undoneMs) dreaming.reset();
+    });
     const toggle = (id: string) => toggleChosen(s.chosen, s.setChosen, id);
     const addFolder = () => {
         const path = s.folderDraft().trim();
@@ -763,7 +734,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         s.setFolderDraft("");
     };
     const run = async () => {
-        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.model()));
+        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.exclusions(), s.model()));
         if (!answer) return;
         setInventory(answer.inventory);
         s.setPlan(answer.plan);
@@ -771,8 +742,16 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         domains.reset();
         team.reset();
         ready.setState(null);
+        ready.setUndoResult(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
+        // The plan just left may have made agents: it is offered again under the new one.
+        void restoreEarlier(answer.inventory.planId);
+    };
+    const restoreEarlier = async (planId: string) => {
+        const last = await post<{ earlier?: EarlierPlan[] }>("/api/v1/move-in/status", { planId }).catch(() => null);
+        if (last?.earlier) setEarlier(last.earlier);
     };
     const importAll = async () => {
         const report = await settling(setIngesting, setError, () => importPlan(s.inventory()?.planId ?? ""));
@@ -782,17 +761,37 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         // so the panel picks the newly imported sessions up without a reload.
         if (ready.state() && !ready.state()?.undoneMs) void dreaming.ensure();
     };
-    const reset = () => {
+    const leavePlan = () => {
         setInventory(null);
         s.setPlan(null);
         setReport(null);
         domains.reset();
         team.reset();
         ready.setState(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
     };
-    return { toggle, addFolder, run, importAll, reset };
+    const reset = () => {
+        ready.setUndoResult(null);
+        leavePlan();
+    };
+    const openEarlier = (planId: string) => {
+        reset();
+        void restore(planId);
+    };
+    // An Undo changes more than the agents: read the plan again, or leave it when Undo took it away.
+    createEffect(
+        on(
+            ready.undoResult,
+            (result) => {
+                if (result?.planGone) leavePlan();
+                else if (result) void restore(s.inventory()?.planId);
+            },
+            { defer: true },
+        ),
+    );
+    return { toggle, addFolder, run, importAll, reset, openEarlier };
 }
 
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
@@ -805,6 +804,8 @@ function usePanel(ctx: PaneTabHostContext) {
         chosen: s.chosen,
         folders: s.folders,
         setFolders: s.setFolders,
+        exclusions: s.exclusions,
+        setExclusions: s.setExclusions,
         folderDraft: s.folderDraft,
         setFolderDraft: s.setFolderDraft,
         model: s.model,
@@ -825,6 +826,8 @@ function usePanel(ctx: PaneTabHostContext) {
         vaultRequests: summary.vaultRequests,
         ongoing: summary.ongoing,
         ongoingStores: summary.ongoingStores,
+        earlier: s.earlier,
+        openEarlier: a.openEarlier,
         toggle: a.toggle,
         addFolder: a.addFolder,
         run: a.run,
@@ -836,143 +839,6 @@ function usePanel(ctx: PaneTabHostContext) {
         changeVault: summary.changeVault,
         refreshSummary: summary.refreshSummary,
     };
-}
-
-/** The map: one row per domain, with the evidence, and the edits that need no second pick. */
-function DomainsPanel(props: {
-    domains: {
-        state: () => DomainState | null;
-        busy: () => boolean;
-        error: () => string | null;
-        build: () => void | Promise<void>;
-        edit: (edit: DomainEdit) => Promise<boolean>;
-    };
-    onEdited: () => void;
-}): JSX.Element {
-    // A change to the map makes the team proposal describe the old grouping: clear it so the person can
-    // propose again from the map they just changed (the server rebuilds and keeps their choices).
-    const edit = async (change: DomainEdit): Promise<boolean> => {
-        const ok = await props.domains.edit(change);
-        if (ok) props.onEdited();
-        return ok;
-    };
-    // Grouping successfully also fixes the cause of a team error left by pressing Propose before any domains
-    // existed, so it clears the stale team (and its error) the same way an edit does.
-    const build = async () => {
-        await props.domains.build();
-        if (props.domains.state()) props.onEdited();
-    };
-    return (
-        <div class="move-in-domains" data-testid="move-in-domains">
-            <h2>{t("moveIn.domains.title")}</h2>
-            <Show when={props.domains.error()}>
-                <p class="move-in-error" role="alert">
-                    {t("moveIn.error", { error: props.domains.error() ?? "" })}
-                </p>
-            </Show>
-            <Show
-                when={props.domains.state()}
-                fallback={
-                    <>
-                        <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
-                        <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build} data-testid="move-in-group">
-                                {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
-                            </Button>
-                        </div>
-                    </>
-                }
-            >
-                {(state) => (
-                    <For each={state().domains}>
-                        {(domain) => <DomainRow domain={domain} onEdit={edit} />}
-                    </For>
-                )}
-            </Show>
-        </div>
-    );
-}
-
-/** One domain: its name (editable), the evidence, and whether it is included or private. */
-function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promise<boolean> }): JSX.Element {
-    const [name, setName] = createSignal(props.domain.name);
-    const save = async () => {
-        const next = name().trim();
-        if (!next || next === props.domain.name) {
-            setName(props.domain.name);
-            return;
-        }
-        // The row survives its own save now (the map reconciles by id), so show the saved (trimmed) name here;
-        // a rejected rename puts the saved name back, so the input never shows a name the map does not have.
-        if (await props.onEdit({ op: "rename", id: props.domain.id, name: next })) setName(next);
-        else setName(props.domain.name);
-    };
-    return (
-        <div
-            classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}
-            data-testid="move-in-domain-row"
-            data-domain-id={props.domain.id}
-            data-domain-name={props.domain.name}
-            data-domain-private={props.domain.private ? "true" : "false"}
-            data-domain-skipped={props.domain.skipped ? "true" : "false"}
-            data-domain-folders={props.domain.folders.join("\n")}
-        >
-            <TextInput
-                class="move-in-domain-name"
-                value={name()}
-                title={name()}
-                aria-label={t("moveIn.domains.rename")}
-                data-testid="move-in-domain-name"
-                onInput={(e) => setName(e.currentTarget.value)}
-                onBlur={() => void save()}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter") void save();
-                }}
-            />
-            <Tag tone={confidenceTone(props.domain.confidence)}>{t("moveIn.domains.confidence." + props.domain.confidence)}</Tag>
-            <span class="move-in-muted">
-                {t("moveIn.domains.evidenceSessions", { count: props.domain.sessions.length })} ·{" "}
-                {t("moveIn.domains.evidenceFolders", { count: props.domain.folders.length })} ·{" "}
-                {t("moveIn.domains.evidenceRange", {
-                    from: formatDay(props.domain.firstMs),
-                    to: formatDay(props.domain.lastMs),
-                })}
-            </span>
-            <span class="move-in-domain-flags">
-                <label class="move-in-domain-flag">
-                    <input
-                        type="checkbox"
-                        checked={!props.domain.skipped}
-                        data-testid="move-in-domain-include"
-                        onChange={(e) => {
-                            const input = e.currentTarget;
-                            void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
-                                if (!ok) input.checked = !props.domain.skipped;
-                            });
-                        }}
-                    />
-                    {t("moveIn.domains.include")}
-                </label>
-                <label class="move-in-domain-flag">
-                    <input
-                        type="checkbox"
-                        checked={props.domain.private}
-                        data-testid="move-in-domain-private-toggle"
-                        onChange={(e) => {
-                            const input = e.currentTarget;
-                            void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
-                                if (!ok) input.checked = props.domain.private;
-                            });
-                        }}
-                    />
-                    {t("moveIn.domains.private")}
-                </label>
-            </span>
-            <Show when={props.domain.folders.length > 0}>
-                <span class="move-in-path">{props.domain.folders.join(" · ")}</span>
-            </Show>
-        </div>
-    );
 }
 
 /** The team proposal (§9): one agent per included domain, reviewed and chosen before anything is created. */
@@ -1015,39 +881,6 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
 }
 
 /** The undo confirmation: remove the agents or keep them stopped, and whether to keep the record as a report. */
-function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
-    const [keepRecord, setKeepRecord] = createSignal(false);
-    return (
-        <Show
-            when={props.ready.confirming()}
-            fallback={
-                <div class="move-in-actions">
-                    <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)} data-testid="move-in-undo">
-                        {t("moveIn.ready.undo")}
-                    </Button>
-                </div>
-            }
-        >
-            <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
-            <label class="move-in-summary__confirm">
-                <input type="checkbox" checked={keepRecord()} onChange={(e) => setKeepRecord(e.currentTarget.checked)} />
-                <span>{t("moveIn.ready.undoKeepRecord")}</span>
-            </label>
-            <div class="move-in-actions">
-                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())} data-testid="move-in-undo-confirm-remove">
-                    {t("moveIn.ready.undoRemove")}
-                </Button>
-                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
-                    {t("moveIn.ready.undoKeep")}
-                </Button>
-                <Button tone="quiet" onClick={() => props.ready.setConfirming(false)} data-testid="move-in-undo-cancel">
-                    {t("moveIn.ready.cancel")}
-                </Button>
-            </div>
-        </Show>
-    );
-}
-
 /** One made agent in the ready list: its name, provider, Show/Open action and folder path. */
 function CreatedAgentRow(props: {
     agent: CreatedAgent;
@@ -1090,22 +923,19 @@ function ReadyPanel(props: {
 }): JSX.Element {
     const approved = () => props.team.state()?.agents.filter((agent) => agent.included).length ?? 0;
     const made = () => props.ready.state()?.agents ?? [];
+    // An undo that could not finish still lists what it did remove: there is nothing to show or start there.
+    const shown = () => made().filter((agent) => !props.ready.undoResult()?.removed.includes(agent.name));
     // Approved agents not yet made: a failed agent is not in the ready record, so it stays counted here and
     // the button stays enabled for a retry; once everything approved is made the count (and button) rests.
-    const remaining = () => Math.max(0, approved() - made().length);
+    const gone = () => props.ready.state()?.removed?.length ?? 0;
+    const remaining = () => Math.max(0, approved() - made().length - gone());
     const undone = () => props.ready.state()?.undoneMs != null;
     return (
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
             <h2>{t("moveIn.ready.title")}</h2>
-            <Show when={props.ready.undoResult()}>
-                {(result) => (
-                    <p class="move-in-muted">
-                        {result().undone
-                            ? t("moveIn.ready.removed", { agents: String(result().removed.length), folders: String(result().workspaces.length) })
-                            : t("moveIn.ready.notUndone")}
-                        <For each={result().notes}>{(note) => <span class="move-in-muted"> · {note}</span>}</For>
-                    </p>
-                )}
+            <Show when={props.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
+            <Show when={undone() && props.ready.keptImports() > 0}>
+                <RemoveKept busy={props.ready.busy()} onRemove={() => props.ready.undo(false, false)} />
             </Show>
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
@@ -1121,10 +951,17 @@ function ReadyPanel(props: {
                         </For>
                     </ul>
                 </Show>
+                <Show when={props.ready.notes().length > 0}>
+                    <ul class="move-in-failures" data-testid="move-in-ready-notes">
+                        <For each={props.ready.notes()}>{(note) => <li>{note}</li>}</For>
+                    </ul>
+                </Show>
                 <Show when={made().length > 0}>
-                    <p class="move-in-total">{t("moveIn.ready.count", { count: made().length })}</p>
+                    <Show when={shown().length > 0}>
+                        <p class="move-in-total">{t("moveIn.ready.count", { count: shown().length })}</p>
+                    </Show>
                     <ul class="move-in-created">
-                        <For each={made()}>
+                        <For each={shown()}>
                             {(agent) => (
                                 <CreatedAgentRow
                                     agent={agent}
@@ -1135,10 +972,14 @@ function ReadyPanel(props: {
                             )}
                         </For>
                     </ul>
+                </Show>
+                <Show when={made().length > 0 || gone() > 0}>
                     <ReadyUndo ready={props.ready} />
+                </Show>
+                <Show when={made().length > 0}>
                     <MoveInSummaryFromSource
                         domains={props.domains}
-                        agents={made()}
+                        agents={shown()}
                         environment={props.environment}
                         dreaming={props.dreaming}
                         vaultRequests={props.vaultRequests.map((r) => ({
@@ -1204,9 +1045,15 @@ function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX
     );
 }
 
+/** A pass whose apply stopped part way: memory has changed, so it is finished or undone (as `dreams-model.ts` decides). */
+function stoppedPartWay(job: DreamJob): boolean {
+    return job.holdReason === "applying" || (job.canApply && job.canRevert);
+}
+
 /** What a pass proposed, its check counts, and why it is held or failed. */
 function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
     const detail = () => {
+        if (stoppedPartWay(props.job)) return t("moveIn.dream.stopped");
         if (props.job.holdReason) return props.job.holdReason;
         if (props.job.error) return props.job.error;
         if (props.job.reason && props.job.state === "idle") return props.job.reason;
@@ -1304,13 +1151,15 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
                     >
                         {t("moveIn.dream.apply")}
                     </Button>
-                    <Button
-                        tone="quiet"
-                        disabled={props.dreaming.busy()}
-                        onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
-                    >
-                        {t("moveIn.dream.reject")}
-                    </Button>
+                    <Show when={!stoppedPartWay(props.job)}>
+                        <Button
+                            tone="quiet"
+                            disabled={props.dreaming.busy()}
+                            onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
+                        >
+                            {t("moveIn.dream.reject")}
+                        </Button>
+                    </Show>
                 </Show>
                 <Show when={props.job.canRevert}>
                     <Button
@@ -1335,7 +1184,10 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
             setName(props.agent.name);
             return;
         }
-        if (!(await props.onEdit({ op: "name", id: props.agent.id, name: next }))) setName(props.agent.name);
+        // The row survives its own save, so show the name the team now has: the saved one, or the old one when
+        // the rename was refused.
+        await props.onEdit({ op: "name", id: props.agent.id, name: next });
+        setName(props.agent.name);
     };
     return (
         <div
@@ -1413,10 +1265,12 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
             </Show>
 
             <Show when={!panel.inventory()}>
+                <Show when={panel.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
                 <ConsentPanel
                     stores={panel.stores()}
                     chosen={panel.chosen()}
                     folders={panel.folders()}
+                    exclusions={panel.exclusions()}
                     folderDraft={panel.folderDraft()}
                     busy={panel.busy()}
                     loaded={panel.loaded()}
@@ -1427,6 +1281,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}
                     onRemoveFolder={(folder) => panel.setFolders(panel.folders().filter((f) => f !== folder))}
+                    onRemoveExclusion={(path) => panel.setExclusions(panel.exclusions().filter((x) => x !== path))}
                     onRun={panel.run}
                 />
             </Show>
@@ -1456,6 +1311,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     />
                 )}
             </Show>
+            <EarlierPlans plans={panel.earlier()} day={formatDay} onOpen={panel.openEarlier} />
         </div>
     );
 }

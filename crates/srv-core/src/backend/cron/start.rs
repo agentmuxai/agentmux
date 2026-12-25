@@ -24,6 +24,11 @@ pub enum ActionOutcome {
     /// The drone run started. The job's row is running and linked to it
     /// already, and the drone's end closes it.
     Drone,
+    /// A one-step Message drone delivered its prompt to an agent. The
+    /// receiver's block id, when known, is followed as the old message action did.
+    MessageDelivered { block_id: Option<String> },
+    /// The target agent is not running: the run is missed, `target_stopped`.
+    TargetStopped,
     /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
     TargetMissing(String),
     Failed(String),
@@ -33,7 +38,38 @@ pub enum ActionOutcome {
 /// its stores and the spawn path).
 pub type ActionRunner = Arc<dyn Fn(CronJob, String) -> Pin<Box<dyn Future<Output = ActionOutcome> + Send>> + Send + Sync>;
 
+/// What delivering a pending fire came to.
+pub(super) enum Redelivery {
+    /// There is no way to deliver at all.
+    NoWay,
+    Outcome(FireOutcome),
+    /// The drone is no longer one message: it is running, and its end closes the row.
+    DroneStarted,
+}
+
 impl CronScheduler {
+    /// Deliver pending fire `run_id` of `job`. A `drone` job goes through its action again, so the drone's current
+    /// Message step is sent: a drone trigger's row holds no target or prompt of its own.
+    pub(super) async fn deliver_waiting(&self, job: &CronJob, run_id: &str, late_for: Option<i64>) -> Redelivery {
+        if job.action_kind != "drone" {
+            return self.deliver(job, Some(run_id), late_for).await.map_or(Redelivery::NoWay, Redelivery::Outcome);
+        }
+        let Some(runner) = self.actions.get() else { return Redelivery::NoWay };
+        Redelivery::Outcome(match runner(job.clone(), run_id.to_string()).await {
+            ActionOutcome::MessageDelivered { block_id } => FireOutcome::Delivered { block_id },
+            ActionOutcome::Drone => return Redelivery::DroneStarted,
+            ActionOutcome::TargetStopped => FireOutcome::Missed { reason: MissReason::TargetStopped },
+            ActionOutcome::TargetMissing(why) => {
+                tracing::info!(job = %job.name, why, "cron: the run's target is missing");
+                FireOutcome::Missed { reason: MissReason::TargetMissing }
+            }
+            ActionOutcome::Failed(error) => FireOutcome::Failed { error },
+            ActionOutcome::Filed { .. } | ActionOutcome::Spawned { .. } => {
+                FireOutcome::Failed { error: "the job's action is no longer its drone".to_string() }
+            }
+        })
+    }
+
     /// Run `task`, `spawn` and `drone` actions through `runner` from now on. Once.
     pub fn install_actions(&self, runner: ActionRunner) {
         let _ = self.actions.set(runner);
@@ -71,6 +107,27 @@ impl CronScheduler {
                     }
                     self.publish_changed();
                     return Fired { run_id, outcome: Some(outcome), waiting: None };
+                }
+                ActionOutcome::MessageDelivered { block_id } => {
+                    let outcome = FireOutcome::Delivered { block_id };
+                    if let (Some(runs), Some(run_id)) = (self.runs(), &run_id) {
+                        let (runs, run_id, job, o) = (runs.clone(), run_id.clone(), job.clone(), outcome.clone());
+                        let _ = tokio::task::spawn_blocking(move || runs.record_delivery(&run_id, &job, &o, scheduled, delivery_started)).await;
+                    }
+                    if scheduled {
+                        self.record_result(&job.id, &outcome);
+                    }
+                    self.publish_changed();
+                    return Fired { run_id, outcome: Some(outcome), waiting: None };
+                }
+                ActionOutcome::TargetStopped => {
+                    return self.finish_undelivered(
+                        job,
+                        run_id,
+                        FireOutcome::Missed { reason: MissReason::TargetStopped },
+                        scheduled,
+                        delivery_started,
+                    );
                 }
                 ActionOutcome::TargetMissing(why) => {
                     tracing::info!(job = %job.name, why, "cron: the run's target is missing");

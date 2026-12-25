@@ -79,6 +79,7 @@ vi.mock("@/app/store/global", () => ({
     staticTabId: () => "tab-1",
 }));
 
+import { PROVIDERS } from "../providers";
 import { beginAgentOpen, finishAgentOpen, openTraceEnv, resetAgentOpenTracesForTests } from "../open-trace";
 import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, runLaunchFlow } from "./launch-flow";
 
@@ -284,6 +285,14 @@ describe("runLaunchFlow, an agent on a model route", () => {
 describe("runLaunchFlow — Phase 3 (already authenticated)", () => {
     beforeEach(() => {
         hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: true, email: "user@example.com" });
+    });
+
+    it("says in the pane why, when the CLI can't be found or installed", async () => {
+        hub.resolveCli.mockRejectedValue(new Error("no cli"));
+        const onNotify = vi.fn();
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {}, onNotify });
+        expect(result).toBe("fatal");
+        expect(onNotify).toHaveBeenCalledWith(expect.stringContaining("no cli"), "warning");
     });
 
     it("reports a launchPhase for every visible phase, and never leaves a stale non-terminal phase behind on success", async () => {
@@ -697,11 +706,28 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
         );
     });
 
-    it("still stops when no container runtime is available", async () => {
+    it("still stops when no container runtime is available, and says so in the pane", async () => {
         hub.getCapability.mockReturnValue({ status: "missing" });
-        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
+        const onNotify = vi.fn();
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), onNotify });
         expect(result).toBe("fatal");
         expect(hub.resolveCli).not.toHaveBeenCalled();
+        // The launch log drops these lines, so without a notice the pane says nothing at all.
+        expect(onNotify).toHaveBeenCalledWith(expect.stringContaining("Docker or Podman"), "warning");
+    });
+
+    it("in a cloud workspace, says it can't run container agents instead of asking for Docker", async () => {
+        const { onSrvInfo, UI_VERSION } = await import("@/app/store/srv-info");
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "container.agents": "no" } });
+        try {
+            hub.getCapability.mockReturnValue({ status: "unavailable", probeFailed: false });
+            const log = vi.fn();
+            expect(await runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} })).not.toBe("success");
+            expect(log).toHaveBeenCalledWith("docker", expect.stringContaining("A cloud workspace can't run container agents"), "error");
+            expect(log).not.toHaveBeenCalledWith("docker", expect.stringContaining("e.g. Docker"), "error");
+        } finally {
+            onSrvInfo({ version: UI_VERSION });
+        }
     });
 
     // The pane that read "Working…" for ever: a restart re-created the containers, the daemon answered the
@@ -810,7 +836,6 @@ describe("runLaunchFlow, a CLI that keeps its own login", () => {
     });
 });
 
-
 describe("runLaunchFlow, the lookups that don't depend on each other", () => {
     // A restart mounts every agent pane at once. Run one after the other, the auth dir, the bound account and
     // ResolveCli cost each pane three round trips before the CLI answered; they are independent, so they start
@@ -891,5 +916,31 @@ describe("runLaunchFlow, the lookups that don't depend on each other", () => {
             Object.assign(openTraceEnv, saved);
             resetAgentOpenTracesForTests();
         }
+    });
+});
+
+describe("runLaunchFlow, Gemini CLI, which has no sign-in command", () => {
+    const meta = (env: Record<string, string>) => ({ meta: { agentMode: "host", agentId: "agent-1", "cmd:cwd": "/work", "cmd:env": env } });
+
+    it("says to add a key or move to Antigravity CLI when nothing is there", async () => {
+        hub.getMuxObjectAtom.mockReturnValue(() => meta({}));
+        hub.getObjectValue.mockReturnValue(meta({}));
+        const notices: string[] = [];
+        const result = await runLaunchFlow({ blockId: "block-1", provider: PROVIDERS.gemini, log: vi.fn(), onNotify: (text) => notices.push(text) });
+        expect(result).toBe("auth_failed");
+        expect(notices).toEqual([PROVIDERS.gemini.signInHelp]);
+    });
+
+    it("tells the check which ways in the agent's environment sets, never a key's value, and where it runs", async () => {
+        const env = { GEMINI_API_KEY: "secret-value", GOOGLE_GENAI_USE_VERTEXAI: "true", UNRELATED: "x" };
+        hub.getMuxObjectAtom.mockReturnValue(() => meta(env));
+        hub.getObjectValue.mockReturnValue(meta(env));
+        hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: true });
+        await runLaunchFlow({ blockId: "block-1", provider: PROVIDERS.gemini, log: vi.fn() });
+        expect(hub.checkCliAuth.mock.calls[0][1].auth_env).toEqual({
+            GEMINI_API_KEY: "set",
+            GOOGLE_GENAI_USE_VERTEXAI: "true",
+            AGENTMUX_CHECK_CWD: "/work",
+        });
     });
 });

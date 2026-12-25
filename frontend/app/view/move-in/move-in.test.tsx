@@ -133,11 +133,15 @@ const READY_AGENT = {
 const READY = { version: 1, planId: "1-2", createdMs: 5, undoneMs: null, agents: [READY_AGENT] };
 
 let status: unknown = { ok: true, inventory: null };
+/** The bodies the pane posted to the dry-run route. */
+let dryRunBodies: Record<string, unknown>[] = [];
 
 beforeEach(() => {
     status = { ok: true, inventory: null };
-    vi.stubGlobal("fetch", (url: string) => {
+    dryRunBodies = [];
+    vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
         const u = String(url);
+        if (u.endsWith("/api/v1/move-in/inventory") && init?.body) dryRunBodies.push(JSON.parse(init.body));
         const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : status;
         return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
     });
@@ -190,6 +194,49 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Inventory")).toBeTruthy();
         expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+    });
+
+    it("starts a run again from what the last run was given, not from every store found", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: true, tools: ["claude_code"], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(false);
+        expect((getByTestId("move-in-model-toggle") as HTMLInputElement).checked).toBe(true);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
+    it("keeps every store ticked when the last run was given no store list", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: false, tools: [], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-run-dry-run") as HTMLButtonElement).disabled).toBe(false);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
+    it("carries the excluded paths of the last run into the next one and shows them, so one can be removed", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: false, tools: ["claude_code"], extraFolders: [], exclusions: ["/w/secret", "/w/private"] } } };
+        const { getByRole, getByTestId, getAllByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        const shown = getByTestId("move-in-exclusions").textContent ?? "";
+        expect(shown).toContain("/w/secret");
+        expect(shown).toContain("/w/private");
+        // One is removed on the form; the other goes into the run.
+        fireEvent.click(getAllByRole("button", { name: "Remove /w/private" })[0]);
+        fireEvent.click(getByTestId("move-in-run-dry-run"));
+        await settle();
+        expect(dryRunBodies.at(-1)?.exclusions).toEqual(["/w/secret"]);
     });
 
     it("applies the level the pane's zoom gives it", () => {
@@ -356,7 +403,8 @@ describe("MoveInView dry run", () => {
             const body = u.endsWith("/api/v1/move-in/stores")
                 ? STORES
                 : u.endsWith("/api/v1/move-in/team")
-                  ? TEAM
+                  ? // Its own copy: the pane's store updates the object it was given.
+                    structuredClone(TEAM)
                   : u.endsWith("/api/v1/move-in/team/edit")
                     ? ((sent = JSON.parse(init?.body ?? "{}")), TEAM_WITHOUT_SITE)
                     : status;
@@ -445,6 +493,41 @@ describe("MoveInView dry run", () => {
         const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
         expect(after[0].value).toBe("Shop");
         expect(after[1].value).toBe("Blog draft");
+        expect(document.activeElement).toBe(after[1]);
+    });
+
+    it("keeps a name being typed in one team row when another row saves", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        const renamed = { ...TEAM_TWO, team: { ...TEAM_TWO.team, agents: [{ ...TEAM_TWO.team.agents[0], name: "Ada" }, { ...TEAM_TWO.team.agents[1] }] } };
+        let answerEdit!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/team/edit")) {
+                return new Promise((resolve) => {
+                    answerEdit = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/team") ? structuredClone(TEAM_TWO) : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        const inputs = [...container.querySelectorAll<HTMLInputElement>(".move-in-agent-name")];
+        expect(inputs.map((i) => i.value)).toEqual(["Webby", "Finny"]);
+        fireEvent.input(inputs[0], { target: { value: "Ada" } });
+        fireEvent.keyDown(inputs[0], { key: "Enter" });
+        inputs[1].focus();
+        fireEvent.input(inputs[1], { target: { value: "Fern draft" } });
+        await settle();
+        answerEdit(renamed);
+        await settle();
+        await settle();
+        const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-agent-name")];
+        expect(after.map((i) => i.value)).toEqual(["Ada", "Fern draft"]);
         expect(document.activeElement).toBe(after[1]);
     });
 
@@ -596,7 +679,7 @@ describe("MoveInView dry run", () => {
                         : status;
             return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
         });
-        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByRole, getByText, queryByRole, queryByText } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
         fireEvent.click(getByRole("button", { name: "Run the dry run" }));
@@ -615,14 +698,157 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Open" }));
         await settle();
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
+        // jsdom has no scrollIntoView: record what the pane brings into view.
+        const inView: { text: string | null; connected: boolean }[] = [];
+        HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+            inView.push({ text: this.textContent, connected: this.isConnected });
+        };
         fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
         await settle();
         fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
         await settle();
         await settle();
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+        // The line saying what the Undo did is brought into view, on the start form it left behind.
+        // It has to be in the page when it is asked: a detached element scrolls nothing.
+        expect(inView.at(-1)?.connected).toBe(true);
+        expect(inView.at(-1)?.text).toMatch(/Removed 1 agent and 0 folders/);
         expect(sent?.keepAgents).toBe(false);
-        expect(getByText("This move-in was undone.")).toBeTruthy();
-        expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
+        expect(getByText(/Removed 1 agent and 0 folders/)).toBeTruthy();
+        // The record was not kept, so the plan is gone: nothing of it is offered any more.
+        expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
+        expect(queryByText("1 agent made")).toBeNull();
+        expect(queryByRole("button", { name: "Run again" })).toBeNull();
+    });
+
+    it("reads the plan again after an undo that could not finish, and offers nothing for the removed agents", async () => {
+        status = { ok: true, inventory: INVENTORY, ready: READY };
+        const partial = {
+            ok: true,
+            planId: "1-2",
+            ready: READY,
+            removed: ["Webby"],
+            workspaces: [],
+            notes: ["Webby's memory pass could not be undone"],
+            undone: false,
+        };
+        const asked: string[] = [];
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/status")) asked.push(JSON.parse(init?.body ?? "{}").planId ?? "");
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/undo") ? partial : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, queryByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByRole("button", { name: "Open" })).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
+        await settle();
+        await settle();
+        await settle();
+        expect(asked).toContain("1-2");
+        expect(getByText(/memory pass could not be undone/)).toBeTruthy();
+        expect(queryByRole("button", { name: "Open" })).toBeNull();
+        // What could not be undone can be tried again.
+        expect(getByRole("button", { name: "Undo this move-in" })).toBeTruthy();
+    });
+
+    it("asks before Run again leaves a run that made agents", async () => {
+        status = { ok: true, inventory: INVENTORY, ready: READY };
+        const { getByRole, getByText, queryByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect(getByText("Run again?")).toBeTruthy();
+        expect(getByText("1 agent made")).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Cancel" }));
+        await settle();
+        expect(getByText("1 agent made")).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
+        expect(queryByRole("button", { name: "Undo this move-in" })).toBeNull();
+    });
+
+    it("opens an earlier move-in whose agents are still there", async () => {
+        const asked: string[] = [];
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/status")) asked.push(JSON.parse(init?.body ?? "{}").planId ?? "");
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : { ok: true, inventory: INVENTORY, earlier: [{ planId: "0-1", createdMs: 0, agents: 2 }] };
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("2 agents, 1970-01-01")).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Open" }));
+        await settle();
+        expect(asked).toContain("0-1");
+    });
+
+    it("lists no removed agent after an undo that could not finish, and offers the undo again", async () => {
+        status = {
+            ok: true,
+            inventory: INVENTORY,
+            plan: DRY_RUN.plan,
+            team: TEAM.team,
+            ready: { ...READY, agents: [], removed: [READY_AGENT] },
+        };
+        const { getByRole, queryByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(queryByRole("button", { name: "Open" })).toBeNull();
+        expect(getByRole("button", { name: "Undo this move-in" })).toBeTruthy();
+        expect((getByRole("button", { name: "Create 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("asks before Run again while an Undo is unfinished, with every agent already gone", async () => {
+        status = { ok: true, inventory: INVENTORY, ready: { ...READY, agents: [], removed: [READY_AGENT] } };
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect(getByText(/Undo isn't finished/)).toBeTruthy();
+    });
+
+    it("keeps the memory passes of removed agents in view, so each can still be undone", async () => {
+        const job = {
+            proposedId: "a-1",
+            agentName: "Webby",
+            private: false,
+            missingSessions: 0,
+            estimate: { sessionsFound: 1, sessions: 1, tokens: 10, passes: 1 },
+            state: "applied",
+            ops: [],
+            checks: {},
+            canRun: false,
+            canApply: false,
+            canRevert: true,
+        };
+        const dreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "bedrock", model: "m", priced: false }, jobs: [job] };
+        status = { ok: true, inventory: INVENTORY, ready: { ...READY, agents: [], removed: [READY_AGENT] }, dreaming };
+        const { queryByTestId } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(queryByTestId("move-in-dream-job")).toBeTruthy();
+    });
+
+    it("lists an earlier move-in whose Undo is unfinished as that, not as agents", async () => {
+        status = { ok: true, inventory: INVENTORY, earlier: [{ planId: "0-1", createdMs: 0, agents: 0 }] };
+        const { getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Undo not finished, 1970-01-01")).toBeTruthy();
     });
 
     it("says which approved agent was not made and still shows the ones that were", async () => {
@@ -662,6 +888,99 @@ describe("MoveInView dry run", () => {
         expect(getByText("1 agent made")).toBeTruthy();
         // Finny failed and is not in the ready record, so one remains and Create stays enabled for a retry.
         expect((getByRole("button", { name: "Create 1 agent" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    /** A pane opened on a plan whose memory pass is running; `poll` answers each later status request. */
+    async function openOnARunningPass(poll: () => Promise<unknown>) {
+        const estimate = { sessions: 2, sessionsFound: 2, messages: 8, trustedBytes: 1, tokens: 1, passes: 1, costLowUsd: null, costHighUsd: null };
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate,
+            dreamId: "dr-1",
+            state: "running",
+            holdReason: "",
+            error: "",
+            model: "m",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            canRun: false,
+        };
+        const running = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "bedrock", model: "m", priced: false }, jobs: [job] };
+        const restored = { ok: true, inventory: INVENTORY, team: TEAM.team, ready: READY, dreaming: running };
+        const asked: unknown[] = [];
+        let restoring = true;
+        let built = false;
+        vi.useFakeTimers();
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const answer = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+            if (u.endsWith("/api/v1/move-in/dreams")) {
+                const dreaming = built ? null : structuredClone(running);
+                built = true;
+                return answer({ ok: true, dreaming });
+            }
+            if (u.endsWith("/api/v1/move-in/status")) {
+                if (restoring) {
+                    restoring = false;
+                    return answer(structuredClone(restored));
+                }
+                asked.push(JSON.parse(init?.body ?? "{}"));
+                return poll().then(answer);
+            }
+            return answer(u.endsWith("/api/v1/move-in/stores") ? STORES : { ok: true });
+        });
+        const view = render(() => <MoveInView ctx={ctx()} />);
+        await vi.advanceTimersByTimeAsync(0);
+        return { ...view, asked };
+    }
+
+    it("stops polling a memory pass when the plan has no record of one", async () => {
+        const { asked } = await openOnARunningPass(async () => ({ ok: true, dreaming: null }));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked).toEqual([{ planId: "1-2" }]);
+        vi.useRealTimers();
+    });
+
+    it("stops polling a memory pass once the pane is closed, with a poll still on its way", async () => {
+        let fail: (reason: Error) => void = () => {};
+        const { asked, unmount } = await openOnARunningPass(
+            () =>
+                new Promise((_, reject) => {
+                    fail = reject;
+                })
+        );
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(asked).toHaveLength(1);
+        unmount();
+        fail(new Error("srv is restarting"));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(asked).toHaveLength(1);
+        vi.useRealTimers();
+    });
+
+    it("keeps polling a memory pass after a failed poll, waiting longer, and clears the error", async () => {
+        let polls = 0;
+        const { asked, container } = await openOnARunningPass(async () => {
+            polls += 1;
+            if (polls === 1) throw new Error("srv is restarting");
+            return { ok: true, dreaming: null };
+        });
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(container.textContent).toContain("srv is restarting");
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(asked).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(asked).toHaveLength(2);
+        expect(container.textContent).not.toContain("srv is restarting");
+        vi.useRealTimers();
     });
 
     it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
@@ -932,6 +1251,107 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("files changed since the pass read them: notes.md");
         // Nothing was applied, so the same action is still offered for the retry.
         expect(getByRole("button", { name: "Apply pass" })).toBeTruthy();
+    });
+
+    it("offers to undo an import when no agent was made", async () => {
+        const report = { planId: "1-2", imported: 2, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 };
+        const undone = { ok: true, planId: "1-2", ready: null, removed: [], workspaces: [], imported: 2, notes: [], undone: true };
+        let sent: { keepAgents?: boolean } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/ingest")
+                    ? { ok: true, planId: "1-2", report }
+                    : u.endsWith("/api/v1/move-in/undo")
+                      ? ((sent = JSON.parse(init?.body ?? "{}")), undone)
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, queryByTestId } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(queryByTestId("move-in-undo")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Undo this import" }));
+        await settle();
+        expect(queryByTestId("move-in-undo-confirm-keep")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent?.keepAgents).toBe(false);
+        expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
+    });
+
+    it("says the sessions are still there after an undo that kept the agents, and can remove them", async () => {
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [] };
+        const undone = { ok: true, planId: "1-2", ready: { ...READY, undoneMs: 9 }, removed: [], workspaces: [], imported: 0, importsKept: 3, notes: [], undone: true };
+        const sent: boolean[] = [];
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : u.endsWith("/api/v1/move-in/undo")
+                        ? (sent.push(JSON.parse(init?.body ?? "{}").keepAgents), undone)
+                        : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByTestId, getByText, queryByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent", "Undo this move-in", "Undo but keep the agents"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(/3 imported sessions stay\./)).toBeTruthy();
+        expect(queryByText(/and imported sessions\./)).toBeNull();
+        fireEvent.click(getByTestId("move-in-remove-kept"));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent).toEqual([true, false]);
+    });
+
+    it("says why an agent's tab was not opened", async () => {
+        const note = "Webby's tab could not be opened: the window closed";
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [], environmentNotes: [note] };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(note)).toBeTruthy();
     });
 
     it("registers as a native pane tab with its label and icon", () => {

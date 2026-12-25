@@ -13,6 +13,7 @@
 import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement } from "@floating-ui/dom";
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
+import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { isPrimaryButtonDown, isRestingAtPress } from "@/app/util/pointer-drag-state";
 import { renderTipText } from "./tip-text";
 import { claimOpen, HIDE_DELAY_MS, isWarm, releaseOpen, SHOW_DELAY_MS, type OpenTip } from "./tooltip-timing";
@@ -148,7 +149,7 @@ function createTipState(doc: Document): TipState {
         watcher: null,
         stopScope: null,
         held: null,
-        self: { close: () => closeNow(t) },
+        self: { close: () => closeNow(t), dismiss: () => closeNow(t, true) },
     };
     return t;
 }
@@ -310,6 +311,13 @@ function onPointerOver(t: TipState, e: Event): void {
         return refreshLabel(t);
     }
     if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
+    if (tipHeldByMenu(el)) {
+        // Its title is taken all the same, so the browser's own tooltip does not come instead.
+        if (t.current) closeNow(t);
+        takeTitle(el);
+        t.held = el;
+        return;
+    }
     const text = takeTitle(el);
     if (!text) return scheduleClose(t);
     if (isRestingAtPress(e as PointerEvent)) {

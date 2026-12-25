@@ -117,6 +117,22 @@ async fn always_is_one_drones_grant_for_one_site_and_asks_nothing_again_there() 
 }
 
 #[tokio::test]
+async fn turning_the_drone_off_beats_its_always_and_the_always_does_not_come_back() {
+    let s = setup().await;
+    let ask = tokio::spawn(answer_when_asked(s.drone.clone(), Decision::Always));
+    assert!(resolve(&s.state, &s.drone, &s.entry, SITE).await.is_ok());
+    ask.await.unwrap();
+    let store = &s.state.identity_store;
+    crate::backend::vault::agent_off::turn_off(store, &actor(&s.drone), "", agentmux_common::time::now_ms()).unwrap();
+    let again = tokio::time::timeout(Duration::from_secs(5), resolve(&s.state, &s.drone, &s.entry, SITE)).await.expect("refused, not asked");
+    assert!(again.is_err());
+    crate::backend::vault::agent_off::turn_on(store, &actor(&s.drone), "").unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.drone.clone(), Decision::Deny));
+    assert!(resolve(&s.state, &s.drone, &s.entry, SITE).await.is_err(), "asked again, and denied");
+    ask.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_no_reads_nothing_and_is_logged() {
     let s = setup().await;
     let ask = tokio::spawn(answer_when_asked(s.drone.clone(), Decision::Deny));

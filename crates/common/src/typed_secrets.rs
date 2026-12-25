@@ -28,6 +28,11 @@ use sha2::Sha256;
 /// What a read shows in place of text that holds a value typed from the Vault.
 pub const TYPED_FROM_VAULT: &str = "[typed from the Vault: hidden]";
 
+/// Whether `text` holds [`TYPED_FROM_VAULT`]: what a read shows, never a value to keep.
+pub fn holds_marker(text: &str) -> bool {
+    text.contains(TYPED_FROM_VAULT)
+}
+
 /// From this many characters a value is matched inside longer text; below it, as a whole text only.
 pub const WINDOW_FROM: usize = 6;
 /// The most values kept for one document.

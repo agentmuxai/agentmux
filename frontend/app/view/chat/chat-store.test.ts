@@ -1,10 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
-import type { ChatPrincipal } from "./chat-model";
+import type { ChatMessage, ChatPrincipal } from "./chat-model";
 import {
     CHAT_PAGE,
     chatConversations,
@@ -22,6 +22,15 @@ import {
     retainChat,
     sendMessage,
 } from "./chat-store";
+
+/** What the store asked to have run after the websocket reconnects. */
+const reconnect = vi.hoisted(() => new Set<() => void>());
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        reconnect.add(refresh);
+        return () => void reconnect.delete(refresh);
+    },
+}));
 
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -43,6 +52,114 @@ afterEach(() => {
 });
 
 describe("the chat store", () => {
+    it("keeps the older messages read so far over a reconnect", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        const [first, ...rest] = fake.messages.get("gen")!;
+        fake.messages.set("gen", [{ ...first, body: "m0, edited meanwhile" }, ...rest, missed]);
+        for (const run of reconnect) run();
+        await settle();
+        const bodies = messagesOf("gen").map((m) => m.body);
+        expect(bodies).toHaveLength(CHAT_PAGE + 11);
+        expect([bodies[0], bodies[bodies.length - 1]]).toEqual(["m0, edited meanwhile", "while down"]);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
+    it("keeps the older messages when a conversation is opened while a reconnect is still reading it", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            if (q.before) await held;
+            return page;
+        };
+        for (const run of reconnect) run();
+        const opened = loadMessages("gen");
+        await settle();
+        answer();
+        await opened;
+        await settle();
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
+    it("keeps a change pushed to a page already read while the pages before it are read after a reconnect", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}`, created: 1_700_000_000_000 + n });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const newest = messagesOf("gen").at(-1)!;
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            if (q.before) await held;
+            return page;
+        };
+        for (const run of reconnect) run();
+        await settle();
+        await fake.edit(newest.id, "edited meanwhile");
+        answer();
+        await settle();
+        fake.read = real;
+        expect(messagesOf("gen").at(-1)?.body).toBe("edited meanwhile");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+    });
+
+    it("still reads as far back after the read a reconnect started has failed", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        fake.read = async () => {
+            throw new Error("not back yet");
+        };
+        for (const run of reconnect) run();
+        await settle();
+        fake.read = real;
+        await loadMessages("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+    });
+
+    it("takes nothing from a read that a later reconnect has replaced", async () => {
+        await loadMessages("gen");
+        const real = fake.read;
+        const answers: (() => void)[] = [];
+        fake.read = async (q) => {
+            const page = await real(q);
+            await new Promise<void>((r) => answers.push(r));
+            return page;
+        };
+        for (const run of reconnect) run();
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), { id: "01J99999999", conversation: "gen", author: ann, body: "between", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() }]);
+        for (const run of reconnect) run();
+        await settle();
+        for (const answer of answers) {
+            answer();
+            await settle();
+        }
+        expect(messagesOf("gen").map((m) => m.body)).toContain("between");
+    });
+
+    it("reads what was posted while the connection was down, without the pane closing", async () => {
+        await loadMessages("gen");
+        // Stored by srv, but its event never reached this window.
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), missed]);
+        for (const run of reconnect) run();
+        await settle();
+        expect(messagesOf("gen").map((m) => m.body)).toContain("while down");
+        release();
+        expect(reconnect.size).toBe(0);
+    });
+
     it("says it is unavailable with no client, and loads the conversations and who you are with one", async () => {
         expect(chatStatus()).toBe("ready");
         expect(chatConversations().map((c) => c.id)).toEqual(["gen", "dm1"]);
@@ -76,6 +193,155 @@ describe("the chat store", () => {
         expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
         expect(hasOlder("gen")).toBe(false);
         expect(messagesOf("gen")[0].body).toBe("m0");
+    });
+
+    it("reads a conversation again after every pane closed, for what arrived meanwhile", async () => {
+        fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        await loadMessages("gen");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before"]);
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
+    });
+
+    it("keeps an edit, deletion or reaction pushed while a cached conversation is read again", async () => {
+        const edited = fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        const removed = fake.arrive({ conversation: "gen", author: ann, body: "gone" });
+        const reacted = fake.arrive({ conversation: "gen", author: ann, body: "react" });
+        await loadMessages("gen");
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(edited.id, "after");
+        await fake.remove(removed.id);
+        await fake.react(reacted.id, "👍", true);
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => [m.id, m.body, m.deleted, m.reactions])).toEqual([
+            [edited.id, "after", false, []],
+            [removed.id, "", true, []],
+            [reacted.id, "react", false, [{ emoji: "👍", by: [ME] }]],
+        ]);
+    });
+
+    it("keeps a message pushed just as the read resolves", async () => {
+        let resolveRead!: (page: ChatMessage[]) => void;
+        const real = fake.read;
+        fake.read = () => new Promise<ChatMessage[]>((resolve) => (resolveRead = resolve));
+        const loading = loadMessages("gen");
+        await settle();
+        resolveRead([]);
+        queueMicrotask(() => {
+            fake.arrive({ conversation: "gen", author: ann, body: "just in time" });
+        });
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["just in time"]);
+    });
+
+    it("does not insert an older edited message while a full cached page is read again", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        release();
+        release = retainChat();
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        await settle();
+        await fake.edit(old!.id, "m0 edited");
+        answer();
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
+    });
+
+    it("does not insert an older pushed change while a full page is shown", async () => {
+        let old: ReturnType<FakeChat["arrive"]> | undefined;
+        for (let i = 0; i < CHAT_PAGE + 5; i++) {
+            const m = fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+            if (i === 0) old = m;
+        }
+        await loadMessages("gen");
+        expect(hasOlder("gen")).toBe(true);
+        await fake.edit(old!.id, "m0 edited");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen").some((m) => m.id === old!.id)).toBe(false);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(messagesOf("gen").find((m) => m.id === old!.id)?.body).toBe("m0 edited");
+    });
+
+    it("keeps a message that failed to send when it reads the conversation again", async () => {
+        await loadMessages("gen");
+        fake.post = async () => {
+            throw new Error("offline");
+        };
+        await sendMessage("gen", "unsent");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => [m.body, m.state])).toEqual([
+            ["while closed", "delivered"],
+            ["unsent", "failed"],
+        ]);
+    });
+
+    it("forgets the list when every pane closes, so a later one is never shown old counts", async () => {
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        expect(chatConversations()).toEqual([]);
+        await settle();
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(1);
+    });
+
+    it("reads again a conversation whose first read was under way when the last pane closed", async () => {
+        fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        answer();
+        await loading;
+        fake.read = real;
+        release = retainChat();
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
     });
 
     it("takes a pushed message into a conversation that was read, with its counts", async () => {
@@ -170,6 +436,18 @@ describe("the chat store", () => {
         await resendMessage(failed);
         expect(seen[0]).toMatchObject({ attachments: refs });
         expect(messagesOf("gen")[0].state).toBe("delivered");
+    });
+
+    it("sends a stored message that failed again, naming it by its own id", async () => {
+        // As after a reload, or once a message has waited too long: it comes from srv and carries no client id.
+        const mine = fake.arrive({ conversation: "gen", author: ME, body: "hello", state: "failed" });
+        await loadMessages("gen");
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), Promise.resolve({ ...mine, state: "sending" as const }));
+        await resendMessage(messagesOf("gen")[0]);
+        expect(seen).toEqual([expect.objectContaining({ conversation: "gen", body: "hello", client_id: mine.id })]);
+        expect(messagesOf("gen")).toHaveLength(1);
+        expect(messagesOf("gen")[0].state).toBe("sending");
     });
 
     it("does not send an empty or an over-long message", async () => {

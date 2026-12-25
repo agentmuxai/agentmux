@@ -153,7 +153,9 @@ export function registerPane(
     });
 }
 
-export function unregisterPane(blockId: string): void {
+/** With `proj`, only the registration that gave it: a newer pane on the same block stays. */
+export function unregisterPane(blockId: string, proj?: AgentPaneLayoutProjections): void {
+    if (proj && slots.get(blockId)?.proj !== proj) return;
     slots.delete(blockId);
 }
 

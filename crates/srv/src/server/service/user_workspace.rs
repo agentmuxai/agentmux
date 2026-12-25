@@ -375,9 +375,13 @@ fn write_record(store: &Store, record: Value) -> Saved {
 }
 
 /// Write `record` (a session record a boundary just built: a quit's, an OS
-/// shutdown's, the last close's) as the open workspace's windows.
+/// shutdown's, the last close's) as the open workspace's windows. Not while a
+/// switch moves the windows: they are still the last workspace's then.
 pub(crate) fn write_record_now(store: &Store, record: Value) -> Saved {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if store.layout_writes().saves_held() {
+        return Saved::HeldForSwitch;
+    }
     write_record(store, record)
 }
 

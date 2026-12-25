@@ -23,13 +23,14 @@ import { debugLog } from "@/util/debuglog";
 import { deferWhileSizesHeld, paneSizesHeld } from "@/app/platform/pane-size-hold";
 import { debounce, throttle } from "throttle-debounce";
 import { LARGE_BUFFER_COLS_THROTTLE_MS, liveRefit, liveRefits, PTY_RESIZE_DEBOUNCE_MS } from "./term-resize-policy";
-import { FilePathLinkProvider, makeFilePathHandler } from "./filelinkprovider";
+import { registerFilePathLinks } from "./filelinkprovider";
 import { FitAddon } from "@xterm/addon-fit";
 import { registeredAgentsByBlock, unregisterAgent } from "./termagent";
 import { handleOsc7Command, handleOsc16162Command, handleOscTitleCommand, handleOscMuxCommand } from "./termosc";
 import { handleOsc52Command, terminalHasKeyboard } from "./term-osc52";
 import { markStart, markEnd } from "@/perf";
 import * as wedge from "./parser-wedge";
+import { TermStartWatch } from "./term-start";
 import { PredictiveEcho } from "./predictive-echo";
 import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
 import { installFaintAsColour } from "./termfaint";
@@ -120,11 +121,15 @@ export class TermWrap {
     private thawTimeoutId: ReturnType<typeof setTimeout> | null = null;
     private thawStep2TimeoutId: ReturnType<typeof setTimeout> | null = null;
     private disposed: boolean = false;
+    /** The next idle save of the terminal's state (`runProcessIdleTimeout`). */
+    private idleTimer: ReturnType<typeof setTimeout> | null = null;
     // Tracks the fire-and-forget resyncController("init") call so the
     // post-paint rAF re-fit (below) can wait for the controller to actually
     // exist before sending a corrective resize, instead of racing it — see
     // the comment at the rAF callback for why.
     private initResyncPromise: Promise<void> = Promise.resolve();
+    /** Says when a request to start this terminal's process fails or goes unanswered. */
+    readonly startWatch = new TermStartWatch();
 
     // ── Phase 1: CONSTRUCT (sync) ──────────────────────────────────────
 
@@ -221,9 +226,7 @@ export class TermWrap {
                 return undefined;
             }
         };
-        this.terminal.registerLinkProvider(
-            new FilePathLinkProvider(this.terminal, makeFilePathHandler(getCwd))
-        );
+        registerFilePathLinks(this.terminal, getCwd);
         this.loadRendererAddon(muxOptions.useWebGl);
 
         this.registerOscHandlers();
@@ -368,6 +371,7 @@ export class TermWrap {
                 new Promise<void>((resolve) => setTimeout(resolve, FIT_FONT_TIMEOUT_MS)),
             ]);
         } catch (_) { /* font API unavailable or face unknown — fall through */ }
+        if (this.disposed) return; // closed while the font loaded
 
         // Fit to the real container geometry BEFORE replaying history.
         //
@@ -405,6 +409,7 @@ export class TermWrap {
             this.flushHeldData();
             this.loaded = true;
         }
+        if (this.disposed) return; // closed during the replay: no resize, no shell
 
         // NOW tell the backend to start/resync the shell controller.
         // At this point we are fully subscribed, sized, and ready to receive data.
@@ -443,93 +448,95 @@ export class TermWrap {
             }
         });
 
-        // PSReadLine cursor-desync "thaw" — see #1042 /
-        // docs/archive/TERM_JUMBLE_STRUCTURED_2026_05_25.md §7a.
-        //
-        // When a terminal is created without subsequent sibling-pane
-        // splits, its only init-time resize is the default-80 → final
-        // transition. pwsh's PSReadLine emits its first prompt against
-        // the inherited (cols=80) ConPTY environment, then xterm's
-        // SIGWINCH from sendTermSize lands as the final cols (e.g. 14).
-        // PSReadLine's tracked cursor diverges from xterm's actual
-        // cursor — visible as "cursor jumps on Enter," cursor desync,
-        // prompt mis-layout. Manual pane resize fixes it because the
-        // resulting SIGWINCH triggers PSReadLine to re-sync.
-        //
-        // Terminals that DID get subsequent resizes (because later
-        // panes shrank them) accumulated several corrective SIGWINCH
-        // events that re-synced PSReadLine. To get the same outcome
-        // unconditionally, replay one synthetic resize cycle ~250ms
-        // post-init: that gap is enough for the first prompt to land
-        // but short enough to feel immediate.
-        //
-        // Sends the two SIGWINCH-equivalent notifications directly via
-        // sendTermSize(override) WITHOUT ever calling this.terminal.resize() —
-        // PSReadLine's resync only needs the BACKEND PTY to see a size change;
-        // the frontend's own rendered grid never needs to move at all to
-        // achieve that. The original implementation called
-        // this.terminal.resize() for both steps, which is real and visible:
-        // xterm reallocates its canvas and redraws at the new grid size, a
-        // one-frame ~9px width blip confirmed via live CDP trace (every open,
-        // ~300-500ms after mount) — see
-        // docs/specs/SPEC_AGENT_SHELL_PSREADLINE_THAW_VISIBLE_RESIZE_2026-08-14.md.
-        // Still split across two ticks (not just two sendTermSize calls back
-        // to back) to preserve the original timing shape the backend/PSReadLine
-        // side was tuned against, even though xterm itself no longer coalesces
-        // anything here (there's no xterm-side resize to coalesce). Step 2 uses
-        // setTimeout, not requestAnimationFrame: rAF callbacks are suspended
-        // indefinitely by Chromium while the tab/window isn't visible, which
-        // would leave the backend PTY at baseCols+1 with no bound on how long
-        // the frontend/backend size disagreement persists — reproducing the
-        // exact desync class this thaw exists to prevent, for output produced
-        // during that window. setTimeout still fires (throttled, not paused)
-        // in background tabs, bounding the mismatch instead. Reagent P1.
-        //
-        // Gated to Windows (PLATFORM === "win32") because PSReadLine /
-        // ConPTY are the affected stack. Non-Windows shells (bash, zsh,
-        // fish) handle SIGWINCH cleanly on their own and the extra
-        // resize cycle would be needless overhead. Reagent P2.
-        //
-        // Handles tracked on `this` and cleared in dispose() so the
-        // callbacks can't fire on a disposed Terminal. Reagent P1.
-        if (PLATFORM === PlatformWindows) {
-            this.thawTimeoutId = setTimeout(() => {
-                this.thawTimeoutId = null;
-                if (this.disposed || !this.terminal) return;
-                const baseCols = this.terminal.cols;
-                const baseRows = this.terminal.rows;
-                if (baseCols < 4) return; // too narrow to safely toggle ±1
-                try {
-                    this.sendTermSize({ cols: baseCols + 1, rows: baseRows });
-                    this.thawStep2TimeoutId = setTimeout(() => {
-                        this.thawStep2TimeoutId = null;
-                        if (this.disposed || !this.terminal) return;
-                        // If a REAL resize happened between step 1 and now (e.g. a
-                        // sibling-split firing handleResize), the terminal's actual
-                        // grid has already moved on and already sent its own correct
-                        // SIGWINCH — sending our stale baseCols/baseRows now would
-                        // clobber that with an outdated size. Unlike the previous
-                        // (resize-based) version, step 1 never touched
-                        // this.terminal.cols/rows at all, so comparing against
-                        // baseCols/baseRows directly (not some step-1-mutated target)
-                        // is what detects "did anything real happen meanwhile."
-                        // Codex P2 on #1043 (same underlying concern, adapted).
-                        if (this.terminal.cols !== baseCols || this.terminal.rows !== baseRows) {
-                            return;
-                        }
-                        try {
-                            this.sendTermSize({ cols: baseCols, rows: baseRows });
-                        } catch (e) {
-                            console.warn("[term] PSReadLine-thaw step 2 failed", e);
-                        }
-                    }, 16);
-                } catch (e) {
-                    console.warn("[term] PSReadLine-thaw step 1 failed", e);
-                }
-            }, 250);
-        }
+        if (PLATFORM === PlatformWindows) this.thawPsReadLine();
 
         this.runProcessIdleTimeout();
+    }
+
+    // PSReadLine cursor-desync "thaw" — see #1042 /
+    // docs/archive/TERM_JUMBLE_STRUCTURED_2026_05_25.md §7a.
+    //
+    // When a terminal is created without subsequent sibling-pane
+    // splits, its only init-time resize is the default-80 → final
+    // transition. pwsh's PSReadLine emits its first prompt against
+    // the inherited (cols=80) ConPTY environment, then xterm's
+    // SIGWINCH from sendTermSize lands as the final cols (e.g. 14).
+    // PSReadLine's tracked cursor diverges from xterm's actual
+    // cursor — visible as "cursor jumps on Enter," cursor desync,
+    // prompt mis-layout. Manual pane resize fixes it because the
+    // resulting SIGWINCH triggers PSReadLine to re-sync.
+    //
+    // Terminals that DID get subsequent resizes (because later
+    // panes shrank them) accumulated several corrective SIGWINCH
+    // events that re-synced PSReadLine. To get the same outcome
+    // unconditionally, replay one synthetic resize cycle ~250ms
+    // post-init: that gap is enough for the first prompt to land
+    // but short enough to feel immediate.
+    //
+    // Sends the two SIGWINCH-equivalent notifications directly via
+    // sendTermSize(override) WITHOUT ever calling this.terminal.resize() —
+    // PSReadLine's resync only needs the BACKEND PTY to see a size change;
+    // the frontend's own rendered grid never needs to move at all to
+    // achieve that. The original implementation called
+    // this.terminal.resize() for both steps, which is real and visible:
+    // xterm reallocates its canvas and redraws at the new grid size, a
+    // one-frame ~9px width blip confirmed via live CDP trace (every open,
+    // ~300-500ms after mount) — see
+    // docs/specs/SPEC_AGENT_SHELL_PSREADLINE_THAW_VISIBLE_RESIZE_2026-08-14.md.
+    // Still split across two ticks (not just two sendTermSize calls back
+    // to back) to preserve the original timing shape the backend/PSReadLine
+    // side was tuned against, even though xterm itself no longer coalesces
+    // anything here (there's no xterm-side resize to coalesce). Step 2 uses
+    // setTimeout, not requestAnimationFrame: rAF callbacks are suspended
+    // indefinitely by Chromium while the tab/window isn't visible, which
+    // would leave the backend PTY at baseCols+1 with no bound on how long
+    // the frontend/backend size disagreement persists — reproducing the
+    // exact desync class this thaw exists to prevent, for output produced
+    // during that window. setTimeout still fires (throttled, not paused)
+    // in background tabs, bounding the mismatch instead. Reagent P1.
+    //
+    // Gated to Windows (PLATFORM === "win32") because PSReadLine /
+    // ConPTY are the affected stack. Non-Windows shells (bash, zsh,
+    // fish) handle SIGWINCH cleanly on their own and the extra
+    // resize cycle would be needless overhead. Reagent P2.
+    //
+    // Handles tracked on `this` and cleared in dispose() so the
+    // callbacks can't fire on a disposed Terminal. Reagent P1.
+    private thawPsReadLine() {
+        this.thawTimeoutId = setTimeout(() => {
+            this.thawTimeoutId = null;
+            if (this.disposed || !this.terminal) return;
+            const baseCols = this.terminal.cols;
+            const baseRows = this.terminal.rows;
+            if (baseCols < 4) return; // too narrow to safely toggle ±1
+            try {
+                this.sendTermSize({ cols: baseCols + 1, rows: baseRows });
+                this.thawStep2TimeoutId = setTimeout(() => {
+                    this.thawStep2TimeoutId = null;
+                    if (this.disposed || !this.terminal) return;
+                    // If a REAL resize happened between step 1 and now (e.g. a
+                    // sibling-split firing handleResize), the terminal's actual
+                    // grid has already moved on and already sent its own correct
+                    // SIGWINCH — sending our stale baseCols/baseRows now would
+                    // clobber that with an outdated size. Unlike the previous
+                    // (resize-based) version, step 1 never touched
+                    // this.terminal.cols/rows at all, so comparing against
+                    // baseCols/baseRows directly (not some step-1-mutated target)
+                    // is what detects "did anything real happen meanwhile."
+                    // Codex P2 on #1043 (same underlying concern, adapted).
+                    if (this.terminal.cols !== baseCols || this.terminal.rows !== baseRows) {
+                        return;
+                    }
+                    try {
+                        this.sendTermSize({ cols: baseCols, rows: baseRows });
+                    } catch (e) {
+                        console.warn("[term] PSReadLine-thaw step 2 failed", e);
+                    }
+                }, 16);
+            } catch (e) {
+                console.warn("[term] PSReadLine-thaw step 1 failed", e);
+            }
+        }, 250);
     }
 
     // ── Phase 3: RUNNING ───────────────────────────────────────────────
@@ -543,7 +550,9 @@ export class TermWrap {
             clearInterval(this.wedgeTimer);
             this.wedgeTimer = null;
         }
+        if (this.idleTimer != null) clearTimeout(this.idleTimer);
         this.disposed = true;
+        this.startWatch.stop();
         forgetTermRenderer(this.blockId, this);
         forgetCellSize(this.blockId);
         // Cancel pending PSReadLine-thaw callbacks so they don't fire
@@ -638,6 +647,23 @@ export class TermWrap {
         // on AND the echo round-trip is above threshold AND we're armed).
         this.predict?.onInput(data);
         markEnd('term-keypress', 'sent');
+    }
+
+    /** An agent's paste: into this terminal only. Its guard looked at no other, so multi-input gets nothing. */
+    pasteHere(text: string) {
+        this.pasteActive = false;
+        this.terminal.paste(text);
+    }
+
+    /** A paste by a key or the menu. No DOM paste event comes with it, so it is marked here: with
+     *  multi-input on, the other terminals get the same bytes xterm hands `handleTermData`. */
+    paste(text: string) {
+        this.pasteActive = true;
+        try {
+            this.terminal.paste(text);
+        } finally {
+            this.pasteActive = false;
+        }
     }
 
     onKeyHandler(data: { key: string; domEvent: KeyboardEvent }) {
@@ -911,7 +937,12 @@ export class TermWrap {
             paintRows(this.terminal);
             this.notePainted();
         });
-        observer.observe(canvas, { box: "device-pixel-content-box" });
+        // WebKit throws on the device-pixel box; the plain box still reports a resize.
+        try {
+            observer.observe(canvas, { box: "device-pixel-content-box" });
+        } catch {
+            observer.observe(canvas);
+        }
         this.toDispose.push({ dispose: () => observer.disconnect() });
         this.hideCanvasWhileContextLost(canvas);
     }
@@ -1097,16 +1128,21 @@ export class TermWrap {
         );
     }
 
-    async resyncController(reason: string) {
+    /** Asks srv for this pane's process: one that is not there is started, a running one is left alone. An ended one is
+     *  started again too, unless `norespawn`. */
+    async resyncController(reason: string, opts?: { norespawn: boolean }) {
         dlog("resync controller", this.blockId, reason);
         const tabId = atoms.staticTabId();
         const rtOpts: RuntimeOpts = { termsize: { rows: this.terminal.rows, cols: this.terminal.cols } };
         try {
-            await RpcApi.ControllerResyncCommand(TabRpcClient, {
-                tabid: tabId,
-                blockid: this.blockId,
-                rtopts: rtOpts,
-            });
+            const send = () =>
+                RpcApi.ControllerResyncCommand(TabRpcClient, {
+                    tabid: tabId,
+                    blockid: this.blockId,
+                    rtopts: rtOpts,
+                    ...opts,
+                });
+            await this.startWatch.run(send, opts?.norespawn);
         } catch (e) {
             console.log(`error controller resync (${reason})`, this.blockId, e);
         }
@@ -1165,16 +1201,14 @@ export class TermWrap {
     }
 
     private runProcessIdleTimeout() {
-        setTimeout(() => {
-            if (typeof window.requestIdleCallback === "function") {
-                window.requestIdleCallback(() => {
-                    this.processAndCacheData();
-                    this.runProcessIdleTimeout();
-                });
-            } else {
-                this.processAndCacheData();
-                this.runProcessIdleTimeout();
-            }
+        const save = () => {
+            if (this.disposed) return;
+            this.processAndCacheData();
+            this.runProcessIdleTimeout();
+        };
+        this.idleTimer = setTimeout(() => {
+            if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(save);
+            else save();
         }, 5000);
     }
 }
