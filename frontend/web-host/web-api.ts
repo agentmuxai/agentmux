@@ -54,6 +54,8 @@ function webUrl(url: string): string {
 
 /** The page a reserved login window shows until its URL arrives (public/login-wait.html). */
 const LOGIN_WAIT_PAGE = "/login-wait.html";
+/** How long the waiting page has to say it is up before a window with no handle is taken to be blocked. */
+const PAGE_UP_MS = 5000;
 
 /**
  * A provider login's window, opened during the click that started the login
@@ -64,16 +66,19 @@ const LOGIN_WAIT_PAGE = "/login-wait.html";
  * that gives a page none (a pane of AgentMux's own Browser) still opens the
  * tab, and an empty window there would stay blank for good. The waiting page
  * cuts itself off from this page (no opener, no referrer) and accepts only
- * http(s). Null when the browser can't do it; `navigate` refuses when the
- * browser blocked the window, so the login then shows its link to click instead.
+ * http(s). Null when the browser can't do it; `navigate` fails when the
+ * browser blocked the window (no handle, and no word from the page in
+ * `PAGE_UP_MS`), so the login then points at its link instead.
  */
 function reserveExternalWindow(): ExternalWindow | null {
     if (typeof BroadcastChannel === "undefined") return null;
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     const channel = new BroadcastChannel(`agentmux-login-window-${id}`);
     const w = window.open(`${LOGIN_WAIT_PAGE}?c=${id}`, "_blank");
+    const openedAt = Date.now();
     let ready = false;
     let waiting: string | null = null;
+    let shown: (() => void) | null = null;
     const finish = () => setTimeout(() => channel.close(), 1000);
     const go = (href: string) => {
         channel.postMessage({ type: "go", url: href });
@@ -83,17 +88,29 @@ function reserveExternalWindow(): ExternalWindow | null {
         if (e.data?.type !== "ready") return;
         ready = true;
         if (waiting) go(waiting);
+        shown?.();
     };
     return {
         navigate(url) {
             const href = webUrl(url);
             if (ready) return go(href);
-            // The page has not said it is up: it may still be loading, unless the browser blocked the window.
-            if (!w) {
-                channel.close();
-                throw new Error("the sign-in window did not open");
-            }
+            // The page has not said it is up: it may still be loading.
             waiting = href;
+            if (w) return;
+            // With no handle, only the page's word says it opened. None in all this time: the browser blocked it.
+            return new Promise<void>((resolve, reject) => {
+                const give = setTimeout(
+                    () => {
+                        channel.close();
+                        reject(new Error("the sign-in window did not open"));
+                    },
+                    Math.max(0, openedAt + PAGE_UP_MS - Date.now()),
+                );
+                shown = () => {
+                    clearTimeout(give);
+                    resolve();
+                };
+            });
         },
         close() {
             channel.postMessage({ type: "close" });
@@ -410,6 +427,7 @@ function logAndDialogApi() {
         revealInFileExplorer: notInBrowser("Showing a file in its folder"),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
+        showSaveFileDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),
         showImportWorkspaceDialog: resolved(null),
         captureScreenshot: notInBrowser("A screenshot"),

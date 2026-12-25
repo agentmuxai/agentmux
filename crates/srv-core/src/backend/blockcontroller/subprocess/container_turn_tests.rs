@@ -7,7 +7,7 @@
 //! behind when the container cannot take it. A fake Docker daemon (`container_fake_docker.rs`) stands in for
 //! the runtime, so the turn runs end to end on a machine with none.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -826,7 +826,7 @@ fn startup_checking_image(ctrl: &SubprocessController, cm: crate::backend::conta
     let (container, image) = (container.to_string(), image.to_string());
     ctrl.set_container_startup(Arc::new(move || {
         let (cm, container, image) = (cm.clone(), container.clone(), image.clone());
-        Box::pin(async move { cm.check_image_tools(&container, &image).await.map_err(|e| e.user_message()) })
+        Box::pin(async move { cm.check_image_tools(&container, &image).await.map_err(|e| e.user_message().into()) })
     }));
 }
 
@@ -913,7 +913,7 @@ fn adapter_for(fake: &FakeDocker, container: &str) -> crate::backend::runtime_ad
     })
 }
 
-/// The CLI arguments a real message carries: the adapter takes them into the command, so a queued message has none left.
+/// The CLI arguments a real message carries: the adapter makes them into the command the message keeps.
 fn with_cli_args(mut c: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
     c.cli_args = vec!["-p".into(), "--output-format".into(), "stream-json".into()];
     c
@@ -1833,6 +1833,310 @@ async fn a_routed_models_reported_total_does_not_trip_a_cap() {
         assert!(!crate::backend::jobs::caps::reached(cost, 1.0), "{cost}");
     }
     assert_eq!(ctrl.health_monitor.ledger().unwrap().steps, 1, "the turn itself is still counted");
+}
+
+/// A message queued behind a turn runs with its own arguments, not with the running turn's.
+#[tokio::test]
+async fn a_queued_message_runs_with_the_arguments_it_was_sent_with() {
+    use crate::backend::runtime_adapter::RuntimeAdapter;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let adapter = adapter_for(&fake, &unique("c"));
+    adapter.materialize(&ctrl);
+    let models = ["model-one", "model-two"];
+    for model in models {
+        // A message id marks it as typed in the pane, so a first turn does not wait for the Session Context block.
+        let mut message = with_cli_args(SubprocessSpawnConfig { message_id: Some(model.to_string()), ..config(model) });
+        message.cli_args.extend(["--model".to_string(), model.to_string()]);
+        adapter.launch(&ctrl, message).unwrap();
+    }
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    for (turn, model) in fake.execs(Kind::Turn).iter().zip(models) {
+        assert!(turn.0.windows(2).any(|w| w[0] == "--model" && w[1] == model), "{model}: {:?}", turn.0);
+    }
+}
+
+/// A container whose sign-in is missing until `signed_in` says otherwise.
+fn startup_needing_sign_in(ctrl: &SubprocessController, signed_in: &Arc<AtomicBool>) {
+    let signed_in = signed_in.clone();
+    ctrl.set_container_startup(Arc::new(move || {
+        let signed_in = signed_in.clone();
+        Box::pin(async move {
+            if signed_in.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let check: super::super::SignInCheck = Arc::new(move || {
+                let signed_in = signed_in.clone();
+                Box::pin(async move { signed_in.load(Ordering::SeqCst) })
+            });
+            Err(super::super::StartupFailure { message: "not signed in".into(), signed_in: Some(check) })
+        })
+    }));
+}
+
+/// A controller whose pane is stored, so what it says of its last failure can be read.
+fn stored_controller() -> (Arc<SubprocessController>, Arc<crate::backend::storage::store::Store>, String) {
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid.clone(), None, None, Some(store.clone()), None, None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    (ctrl, store, oid)
+}
+
+/// The class of the pane's last failure, if it has one.
+fn failure_code(store: &crate::backend::storage::store::Store, oid: &str) -> Option<serde_json::Value> {
+    let block = store.must_get::<crate::backend::obj::Block>(oid).unwrap();
+    block.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).and_then(|f| f.get("code").cloned())
+}
+
+fn uploaded(fake: &FakeDocker) -> Vec<String> {
+    fake.uploads().into_iter().map(|u| u.3).collect()
+}
+
+#[tokio::test]
+async fn a_message_refused_for_sign_in_is_kept_marks_the_pane_and_runs_once_signed_in() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+    let (ctrl, store, oid) = stored_controller();
+    let signed_in = Arc::new(AtomicBool::new(false));
+    startup_needing_sign_in(&ctrl, &signed_in);
+
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("hello")).unwrap();
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 1));
+    assert!(fake.uploads().is_empty(), "nothing ran");
+    assert_eq!(ctrl.queued_len(), 1, "the message is kept");
+    let auth = serde_json::to_value(crate::agents::failure::FailureClass::Auth).unwrap();
+    assert_eq!(failure_code(&store, &oid), Some(auth), "the pane reads as signed out, so later messages are held");
+
+    signed_in.store(true, Ordering::SeqCst);
+    wait_for("the kept message", || fake.execs(Kind::Turn).len() == 1 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["hello"]);
+    assert_eq!(ctrl.queued_len(), 0);
+    assert_eq!(failure_code(&store, &oid), None, "signed in: the pane no longer says otherwise");
+}
+
+#[tokio::test]
+async fn messages_queued_behind_a_refused_one_are_all_kept_and_run_in_order() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let signed_in = Arc::new(AtomicBool::new(false));
+    startup_needing_sign_in(&ctrl, &signed_in);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+
+    wait_done(&ctrl).await;
+    assert_eq!(ctrl.queued_len(), 2, "the queue is not drained into the same refusal");
+
+    signed_in.store(true, Ordering::SeqCst);
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn a_message_whose_container_could_not_start_is_kept_and_runs_before_the_next() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let tries = Arc::new(AtomicUsize::new(0));
+    let in_step = tries.clone();
+    ctrl.set_container_startup(Arc::new(move || {
+        let first = in_step.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move { if first { Err("the image could not be downloaded".to_string().into()) } else { Ok(()) } })
+    }));
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    assert!(fake.uploads().is_empty());
+    assert_eq!(ctrl.queued_len(), 1, "the message is kept");
+
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn a_stop_while_a_message_waits_for_the_sign_in_does_not_let_it_run_on_its_own() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let signed_in = Arc::new(AtomicBool::new(false));
+    startup_needing_sign_in(&ctrl, &signed_in);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+
+    ctrl.stop(true, STATUS_DONE).unwrap();
+    signed_in.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(fake.uploads().is_empty(), "a stop stays a stop");
+
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"], "what was held is not lost, and goes first");
+}
+
+#[tokio::test]
+async fn a_resume_refused_by_its_reason_alone_starts_over() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"startup_failure_reason":"resume_target_not_found"}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[GONE], 1), Turn::says(&[INIT, ANSWER, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let mut fork = config("hello");
+    fork.session_id = Some("parent-sid".into());
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), fork).unwrap();
+
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
+    let turns = fake.execs(Kind::Turn);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(&turns[1].0[5..], ["claude", "-p"]);
+}
+
+#[tokio::test]
+async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_message() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0)]);
+    // A stored Claude pane: its messages are written to its transcript, which the record is built from.
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentOutputFormat".to_string(), serde_json::json!("claude-stream-json"));
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), meta, ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let files = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, Some(Arc::new(Broker::new())), None, Some(store), Some(files), None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    let retried = &uploaded(&fake)[2];
+    assert!(retried.contains("pong"), "the earlier answer is in the record: {retried}");
+    assert!(retried.ends_with("two"), "and the message follows it: {retried}");
+}
+
+/// A container whose first start fails and whose later ones work.
+fn startup_failing_once(ctrl: &SubprocessController) {
+    let tries = Arc::new(AtomicUsize::new(0));
+    ctrl.set_container_startup(Arc::new(move || {
+        let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move { if first { Err("the image could not be downloaded".to_string().into()) } else { Ok(()) } })
+    }));
+}
+
+fn with_model(message: &str, model: &str) -> SubprocessSpawnConfig {
+    let cli_args = ["claude", "-p", "--model", model].iter().map(|s| s.to_string()).collect();
+    SubprocessSpawnConfig { cli_args, ..config(message) }
+}
+
+#[tokio::test]
+async fn a_kept_message_is_not_lost_when_the_next_one_is_refused_for_an_update() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    startup_failing_once(&ctrl);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+
+    let mut update = None;
+    wait_for("the container to be free", || {
+        update = crate::backend::container::drift::update_gate(&name).try_write_owned().ok();
+        update.is_some()
+    })
+    .await;
+    let err = ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("two")).unwrap_err();
+    assert!(err.contains("being updated"), "{err}");
+    assert_eq!(queued_messages(&ctrl), ["one"], "the kept message stays, and the refused one is not queued");
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst));
+    drop(update);
+
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"], "each once, in order");
+}
+
+#[tokio::test]
+async fn a_kept_message_is_not_lost_when_its_command_cannot_be_built() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    startup_failing_once(&ctrl);
+    let (cm, name) = (fake.manager(), unique("c"));
+    // No resume flag: fine with no session, refused with one.
+    let one = SubprocessSpawnConfig { resume_flag: String::new(), ..config("one") };
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), one).unwrap();
+    wait_done(&ctrl).await;
+
+    ctrl.inner.lock().unwrap().session_id = Some("sid-known".into());
+    let err = ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("two")).unwrap_err();
+    assert!(err.contains("requires a non-empty resume flag"), "{err}");
+    assert_eq!(queued_messages(&ctrl), ["one"], "the kept message stays, and the refused one is not queued");
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst));
+
+    ctrl.inner.lock().unwrap().session_id = None;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"], "each once, in order");
+}
+
+#[tokio::test]
+async fn a_kept_message_runs_with_its_own_command_not_the_next_ones() {
+    for own in [Some("haiku"), None] {
+        let fake = FakeDocker::start().await;
+        fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+        let ctrl = controller(&unique("blk"), None);
+        startup_failing_once(&ctrl);
+        let (cm, name) = (fake.manager(), unique("c"));
+        let one = own.map_or_else(|| config("one"), |model| with_model("one", model));
+        ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), one).unwrap();
+        wait_done(&ctrl).await;
+
+        ctrl.spawn_container_turn(cm, name, cli(), with_model("two", "opus")).unwrap();
+        wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+        let turns = fake.execs(Kind::Turn);
+        let model_of = |n: usize| turns[n].0.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone());
+        assert_eq!(model_of(0), own.map(str::to_string), "the kept message's own, or the default");
+        assert_eq!(model_of(1).as_deref(), Some("opus"));
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_that_arrives_during_an_update_does_not_lose_the_kept_message() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let signed_in = Arc::new(AtomicBool::new(false));
+    startup_needing_sign_in(&ctrl, &signed_in);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm, name.clone(), cli(), config("hello")).unwrap();
+    wait_done(&ctrl).await;
+
+    let mut update = None;
+    wait_for("the container to be free", || {
+        update = crate::backend::container::drift::update_gate(&name).try_write_owned().ok();
+        update.is_some()
+    })
+    .await;
+    signed_in.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(fake.uploads().is_empty(), "nothing starts during the update");
+    assert_eq!(queued_messages(&ctrl), ["hello"], "and the message is still there");
+    drop(update);
+
+    wait_for("the kept message", || fake.execs(Kind::Turn).len() == 1 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["hello"]);
+    assert_eq!(ctrl.queued_len(), 0);
 }
 
 /// On a model route the dollars are what the gateway was charged for the turn, not the CLI's own figure.

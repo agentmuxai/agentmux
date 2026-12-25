@@ -6,6 +6,7 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+pub mod agent_conversations;
 mod agent_copy_links;
 pub mod agent_credentials;
 pub mod agent_groups;
@@ -148,6 +149,8 @@ pub mod github_unlinked;
 pub mod google_grants;
 pub mod people;
 pub mod work_deps;
+pub mod work_done;
+pub mod work_done_rules;
 pub mod work_factory;
 pub mod work_factory_gates;
 pub mod work_factory_stages;

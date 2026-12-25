@@ -157,6 +157,7 @@ import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
 import { PlaceLink } from "./PlaceLink";
 import { deadReason, isPlain, requestFileCheck } from "@/app/links/file-check-store";
+import { linkIconClass } from "@/app/links/link-icon";
 import { getSettingsKeyAtom } from "../store/global";
 import { rehypeLinkifyWith } from "./rehype-linkify";
 import { Code, CodeBlock } from "./markdown-codeblock";
@@ -213,6 +214,7 @@ const Link = ({
     props,
     media,
     places,
+    icons,
 }: {
     props: JSX.AnchorHTMLAttributes<HTMLAnchorElement>;
     setFocusedHeading: (href: string) => void;
@@ -221,6 +223,8 @@ const Link = ({
     /** The surface is a conversation (it links entities): a place link is drawn in its agent form. Elsewhere (a file's
      *  preview) a place is its words, never a link (deep links G4). */
     places?: boolean;
+    /** Links show the icon of what they open (link-icon.ts). */
+    icons?: boolean;
 }) => {
     const place = classifyHref((props as any).href);
     if (place.kind === "place") {
@@ -274,7 +278,7 @@ const Link = ({
     return (
         <a
             href={p.href}
-            class={p.class ?? p.className}
+            class={[p.class ?? p.className, icons && linkIconClass(p.href)].filter(Boolean).join(" ") || undefined}
             classList={{ "entity-link--dead": Boolean(dead()), "entity-link--plain": plain() }}
             aria-label={plain() ? undefined : (dead() ?? name)}
             {...tip(plain() ? undefined : (dead() ?? name))}
@@ -311,6 +315,9 @@ type MarkdownProps = {
     /** What the surface knows about the text (who wrote it, its repository): agent names, task numbers and pull
      *  requests in it become links (spec §4.5). Without it, nothing is linked beyond web addresses. */
     entities?: SurfaceContext;
+    /** The text is a conversation's words, so its links show an icon. Absent, it follows `entities`; a file's
+     *  preview or a skill's text looks like the file. */
+    linkIcons?: boolean;
     /** `.content` scrolls with a native scrollbar, styled by the universal
      *  `*::-webkit-scrollbar` rule (app.scss) like every other scroll surface. */
     scrollable?: boolean;
@@ -597,7 +604,7 @@ function createJsxRuntimeOptions(markdownComponents: ReturnType<typeof createMar
 
 function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap, visibility }: MarkdownComponentDeps) {
     const markdownComponents: Record<string, any> = {
-        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} places={Boolean(props.entities)} />,
+        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} places={Boolean(props.entities)} icons={props.linkIcons ?? Boolean(props.entities)} />,
         p: (props: any) => <div class="paragraph" {...props} />,
         h1: (props: any) => <Heading props={props} hnum={1} />,
         h2: (props: any) => <Heading props={props} hnum={2} />,

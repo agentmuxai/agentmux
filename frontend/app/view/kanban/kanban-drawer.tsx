@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX, type Setter } from "solid-js";
 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
+import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
@@ -24,6 +25,7 @@ import { DrawerTokens } from "./kanban-tokens";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
+import { AcceptButton, DoneSection } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
 import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
@@ -67,7 +69,24 @@ const EVENT_KEYS: Record<string, string> = {
     tracked: "kanban.drawer.event.tracked",
     taken_back: "kanban.drawer.event.takenBack",
     reassigned: "kanban.drawer.event.reassigned",
+    pr_linked: "kanban.drawer.event.prLinked",
+    pr_unlinked: "kanban.drawer.event.prUnlinked",
 };
+
+const PR_ADDRESS = /\/pull\/(\d+)$/;
+
+/**
+ * The pull request a link or unlink line is about. A person's move keeps the address in `from_state` and any note in the
+ * body; an agent's unlink keeps the address in the body.
+ */
+function prOf(ev: KanbanEvent): { url: string; number: string; note: string } | undefined {
+    if (ev.kind !== "pr_linked" && ev.kind !== "pr_unlinked") return undefined;
+    for (const url of [ev.from_state, ev.body]) {
+        const number = PR_ADDRESS.exec(url)?.[1];
+        if (number) return { url, number, note: url === ev.body ? "" : ev.body };
+    }
+    return undefined;
+}
 
 /** The "Give it to…" choice for anyone: no agent in particular. */
 const ANYONE = "__anyone";
@@ -78,12 +97,31 @@ function EventLine(props: { ev: KanbanEvent; now: number }): JSX.Element {
         const key = EVENT_KEYS[props.ev.kind];
         return key ? tr(key, { who: who() }) : tr("kanban.drawer.event.unknown", { who: who(), kind: props.ev.kind });
     };
+    const pr = () => prOf(props.ev);
+    const said = () => pr()?.note ?? props.ev.body;
     return (
         <li class="kanban-history__line">
             <span class="kanban-history__age">{formatAge(Math.max(0, props.now - props.ev.at))}</span>
             <span>
                 <Linkified text={line()} />
-                <Show when={props.ev.body}>
+                <Show when={pr()}>
+                    {(linked) => (
+                        <>
+                            {" "}
+                            <a
+                                href={linked().url}
+                                {...tip(linked().url)}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void openLink(linked().url);
+                                }}
+                            >
+                                #{linked().number}
+                            </a>
+                        </>
+                    )}
+                </Show>
+                <Show when={said()}>
                     {(b) => (
                         <span class="kanban-history__body">
                             : <Linkified text={b()} />
@@ -121,6 +159,22 @@ function showLinkedTask(panel: HTMLElement, taskId: string, focus: boolean): voi
     if (card) markPlace(card);
     const heading = panel.querySelector<HTMLElement>(".ui-side-panel__title");
     if (heading) holdPlace(heading, { focus });
+}
+
+/** What a cancel takes with a spec: what waits on it, and what waits on those, open or on hold, as srv walks it. */
+function waitingChain(of: KanbanTask, tasks: KanbanTask[]): KanbanAfter[] {
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const found = new Map<string, KanbanAfter>();
+    const walk = [of];
+    for (const task of walk) {
+        for (const f of task.card.followers ?? []) {
+            if ((f.state !== "open" && f.state !== "held") || found.has(f.id)) continue;
+            found.set(f.id, f);
+            const whole = byId.get(f.id);
+            if (whole) walk.push(whole);
+        }
+    }
+    return [...found.values()];
 }
 
 /** What the drawer's parts share: its signals, what it reads off the task, and the two moves it makes. */
@@ -202,10 +256,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const [giveTo, setGiveTo] = createSignal("");
     // Cancelling a spec: its build is cancelled too, unless unticked (then held).
     const [cancelBuild, setCancelBuild] = createSignal(true);
-    const openFollowers = () =>
-        isResearchKind(t().kind)
-            ? (t().card.followers ?? []).filter((f) => f.state === "open" || f.state === "held")
-            : [];
+    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.board()?.tasks ?? []) : []);
     // The document a task wrote, or, for a build, the one its spec wrote.
     const docs = () => {
         const own = t().card.doc ? [{ label: "", path: t().card.doc as string }] : [];
@@ -336,6 +387,8 @@ function DrawerAbout(props: { m: DrawerState }): JSX.Element {
                 </div>
             </section>
 
+            <DoneSection task={t()} />
+
             <Show when={t().card.checklist.length > 0}>
                 <section class="kanban-drawer__section">
                     <h4>{tr("kanban.drawer.checklist")}</h4>
@@ -390,12 +443,23 @@ function DrawerDocs(props: { m: DrawerState }): JSX.Element {
  *  waits, failed, or has a holder now (claimed, or blocked on a question). */
 const HANDED_BACK_STATES: ReadonlySet<string> = new Set(["failed", "open", "held", "claimed", "blocked"]);
 
+/** The events that write the stored result: a hand-in, or a hand-back with its reason. */
+const HAND_INS: ReadonlySet<string> = new Set(["submitted", "completed"]);
+const HAND_BACKS: ReadonlySet<string> = new Set(["released", "handed_back", "taken_back", "reassigned"]);
+
+function resultHeading(state: string, events: KanbanEvent[]): string {
+    if (!HANDED_BACK_STATES.has(state)) return tr("kanban.drawer.result");
+    // A task sent back still holds what was handed in.
+    const last = events.findLast((e) => HAND_INS.has(e.kind) || HAND_BACKS.has(e.kind));
+    return tr(last && HAND_INS.has(last.kind) ? "kanban.drawer.lastHandedIn" : "kanban.drawer.lastHandedBack");
+}
+
 function DrawerResult(props: { m: DrawerState }): JSX.Element {
     const t = props.m.t;
     return (
         <Show when={props.m.whole().result}>
             <section class="kanban-drawer__section">
-                <h4>{HANDED_BACK_STATES.has(t().state) ? tr("kanban.drawer.lastHandedBack") : tr("kanban.drawer.result")}</h4>
+                <h4>{resultHeading(t().state, props.m.detail()?.events ?? [])}</h4>
                 <div class="kanban-drawer__payload">
                     <Linkified text={props.m.whole().result} surface={surfaceOf(t())} />
                 </div>
@@ -529,27 +593,24 @@ function MoveButtons(props: { m: DrawerState }): JSX.Element {
                 </Button>
             </Show>
             <Show when={t().state === "review"}>
-                <Button
-                    density="compact"
-                    tone="accent"
-                    icon="check"
-                    disabled={m.busy()}
+                <AcceptButton
+                    task={t()}
+                    label={isResearchKind(t().kind) ? tr("kanban.drawer.acceptKind", { kind: t().kind.trim().toLowerCase() }) : tr("kanban.drawer.accept")}
                     title={m.specUnlocks() || undefined}
-                    onClick={() => m.act({ action: "accept" })}
-                >
-                    {isResearchKind(t().kind) ? tr("kanban.drawer.acceptKind", { kind: t().kind.trim().toLowerCase() }) : tr("kanban.drawer.accept")}
-                </Button>
+                    busy={m.busy()}
+                    onAccept={() => m.act({ action: "accept" })}
+                />
                 <Button density="compact" icon="rotate-left" disabled={m.busy()} onClick={() => m.act({ action: "send_back", text: m.text() })}>
                     {tr("kanban.drawer.sendBack")}
                 </Button>
             </Show>
-            <Show when={t().accepted_by}>
+            <Show when={t().reopen_by}>
                 {(a) => (
                     <Button
                         density="compact"
                         icon="rotate-left"
                         disabled={m.busy()}
-                        title={tr("kanban.drawer.reopenTitle", { name: a().name })}
+                        title={a().you ? tr("kanban.drawer.reopenOwnTitle") : tr("kanban.drawer.reopenTitle", { name: a().name })}
                         onClick={() => m.act({ action: "reopen", text: m.text() })}
                     >
                         {tr("kanban.drawer.reopen")}

@@ -898,6 +898,38 @@ async fn a_legacy_checkpoint_does_not_bring_back_a_failure_from_an_earlier_pass(
 }
 
 #[tokio::test]
+async fn a_step_that_was_running_at_a_restart_has_no_known_cost_when_run_again() {
+    // `call` is a Drone block that fails (there is no drone to call), and its error edge takes the run on.
+    let graph = DroneGraph {
+        nodes: vec![node("call", json!({ "kind": "drone", "drone": "nowhere" })), response("handler", "caught")],
+        edges: vec![edge("e1", "call", "handler", Some("error"))],
+    };
+    let kept = run_kept(graph.clone(), Value::Null).await;
+    // The checkpoint kept while `call` was running.
+    let n = (1..=kept.rows().len())
+        .find(|n| load(&kept.rows()[..*n]).unwrap().unwrap().frontier.running == ["call"])
+        .expect("a checkpoint while the step ran");
+    let c: Checkpoint = load(&kept.rows()[..n]).unwrap().unwrap();
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let answer = async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, RunEvent::NeedsAttention { .. }) {
+                break;
+            }
+        }
+        decide(&c.run_id, "call", Decision::RunAgain).unwrap();
+    };
+    let (ended, ()) = tokio::join!(resume((&graph, &c, Limits::default()), &tx, &states), answer);
+
+    assert_eq!(ended.ok(), Some(json!("caught")));
+    let states = states.lock().await;
+    let cost = states["call"].output.as_ref().and_then(|o| o.get("cost_usd"));
+    assert_eq!(cost, Some(&Value::Null), "what the cut try spent was never heard");
+}
+
+#[tokio::test]
 async fn what_a_failed_call_spent_is_still_on_its_block_after_a_restart() {
     // `call` is a Drone block that fails (there is no drone to call), and its error edge takes the run on.
     let graph = DroneGraph {

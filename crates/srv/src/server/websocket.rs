@@ -321,7 +321,7 @@ impl WsConn {
     }
 
     /// Release everything the connection registered.
-    fn close(self) {
+    async fn close(self) {
         if let Some(window) = self.window {
             window.stop();
         }
@@ -335,6 +335,8 @@ impl WsConn {
         if let Some(ref agent_id) = self.bus_agent_id {
             self.state.messagebus.unregister(agent_id);
         }
+        // Last, so killing a language server (and waiting for it to end) does not hold up the other releases.
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
     }
 }
 
@@ -467,7 +469,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
             break;
         }
     }
-    conn.close();
+    conn.close().await;
 }
 
 /// Forward a queued event-bus value to the WebSocket. Returns `true` if the

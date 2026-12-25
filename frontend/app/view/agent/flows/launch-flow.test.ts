@@ -287,6 +287,14 @@ describe("runLaunchFlow — Phase 3 (already authenticated)", () => {
         hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: true, email: "user@example.com" });
     });
 
+    it("says in the pane why, when the CLI can't be found or installed", async () => {
+        hub.resolveCli.mockRejectedValue(new Error("no cli"));
+        const onNotify = vi.fn();
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {}, onNotify });
+        expect(result).toBe("fatal");
+        expect(onNotify).toHaveBeenCalledWith(expect.stringContaining("no cli"), "warning");
+    });
+
     it("reports a launchPhase for every visible phase, and never leaves a stale non-terminal phase behind on success", async () => {
         const phases: string[] = [];
         const result = await runLaunchFlow({
@@ -698,11 +706,14 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
         );
     });
 
-    it("still stops when no container runtime is available", async () => {
+    it("still stops when no container runtime is available, and says so in the pane", async () => {
         hub.getCapability.mockReturnValue({ status: "missing" });
-        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
+        const onNotify = vi.fn();
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), onNotify });
         expect(result).toBe("fatal");
         expect(hub.resolveCli).not.toHaveBeenCalled();
+        // The launch log drops these lines, so without a notice the pane says nothing at all.
+        expect(onNotify).toHaveBeenCalledWith(expect.stringContaining("Docker or Podman"), "warning");
     });
 
     it("in a cloud workspace, says it can't run container agents instead of asking for Docker", async () => {
@@ -824,7 +835,6 @@ describe("runLaunchFlow, a CLI that keeps its own login", () => {
         expect(hub.checkCliAuth).toHaveBeenCalledTimes(1);
     });
 });
-
 
 describe("runLaunchFlow, the lookups that don't depend on each other", () => {
     // A restart mounts every agent pane at once. Run one after the other, the auth dir, the bound account and

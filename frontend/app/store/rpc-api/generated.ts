@@ -165,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAttachmentsSaveAsData } from "@/types/rpc/CommandAttachmentsSaveAsData";
 import type { CommandAwayConfirmData } from "@/types/rpc/CommandAwayConfirmData";
 import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
@@ -460,6 +461,8 @@ import type { FsListResult } from "@/types/rpc/FsListResult";
 import type { FsOpCancelReq } from "@/types/rpc/FsOpCancelReq";
 import type { FsOpResolveReq } from "@/types/rpc/FsOpResolveReq";
 import type { FsOpResults } from "@/types/rpc/FsOpResults";
+import type { FsOpRunningReq } from "@/types/rpc/FsOpRunningReq";
+import type { FsOpRunningResult } from "@/types/rpc/FsOpRunningResult";
 import type { FsOpStartReq } from "@/types/rpc/FsOpStartReq";
 import type { FsOpStartResult } from "@/types/rpc/FsOpStartResult";
 import type { FsPathReq } from "@/types/rpc/FsPathReq";
@@ -860,6 +863,7 @@ export const GeneratedApi = {
       accountId?: string;
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
+      sessionId?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
@@ -1324,6 +1328,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AttachmentsIngestResult> {
     return client.rpcCall("attachments.ingest", data, opts);
+  },
+  // command "attachments.save-as"
+  AttachmentsSaveAsCommand(client: RpcClient, data: CommandAttachmentsSaveAsData, opts?: RpcOpts): Promise<any> {
+    return client.rpcCall("attachments.save-as", data, opts);
   },
   // command "attachments.sent-files"
   AttachmentsSentFilesCommand(client: RpcClient, opts?: RpcOpts): Promise<SentFilesUsage> {
@@ -1841,6 +1849,10 @@ export const GeneratedApi = {
   // command "fs.op.resolve"
   FsOpResolveCommand(client: RpcClient, data: FsOpResolveReq, opts?: RpcOpts): Promise<FsEmptyResult> {
     return client.rpcCall("fs.op.resolve", data, opts);
+  },
+  // command "fs.op.running"
+  FsOpRunningCommand(client: RpcClient, data: FsOpRunningReq, opts?: RpcOpts): Promise<FsOpRunningResult> {
+    return client.rpcCall("fs.op.running", data, opts);
   },
   // command "fs.op.start"
   FsOpStartCommand(client: RpcClient, data: FsOpStartReq, opts?: RpcOpts): Promise<FsOpStartResult> {

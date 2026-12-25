@@ -24,8 +24,8 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 const boxText = (r: AgentSpendResult): string => (r.cap_usd === null ? "" : String(cents(r.cap_usd)));
 
 /** What the panel says about the agent's day and cap, in one line. */
-export function capLine(r: AgentSpendResult): string {
-    const spent = cents(r.spent_usd);
+export function capLine(r: AgentSpendResult, spentNow?: number): string {
+    const spent = cents(spentNow ?? r.spent_usd);
     if (r.cap_usd === null) return t(r.own_cap ? "agentSpend.line.ownNone" : "agentSpend.line.defaultNone", { spent });
     return t(r.own_cap ? "agentSpend.line.own" : "agentSpend.line.default", { spent, cap: cents(r.cap_usd) });
 }
@@ -92,7 +92,7 @@ function createSpendCap(target: SpendTarget) {
 type SpendCap = ReturnType<typeof createSpendCap>;
 
 /** The line about the day and the box for the cap; for an agent on a login, only that no cap applies. */
-function CapForm(props: { c: SpendCap; r: AgentSpendResult; agentName: string }): JSX.Element {
+function CapForm(props: { c: SpendCap; r: AgentSpendResult; agentName: string; spentNow?: number }): JSX.Element {
     const { c } = props;
     return (
         <Show
@@ -104,7 +104,7 @@ function CapForm(props: { c: SpendCap; r: AgentSpendResult; agentName: string })
             }
         >
             <p class="agent-primitive-modal-global-note" data-testid="agent-spend-line">
-                {capLine(props.r)}
+                {capLine(props.r, props.spentNow)}
             </p>
             <Field label={t("agentSpend.label")} layout="stacked" hint={t("agentSpend.hint")}>
                 <TextInput
@@ -148,6 +148,8 @@ function CapActions(props: { c: SpendCap; r: AgentSpendResult }): JSX.Element {
 
 interface AgentSpendPanelProps extends SpendTarget {
     agentName: string;
+    /** Today's figure as the chip the panel opened from shows it now: the panel's line follows it, not what it loaded. */
+    spentNow?: number;
     /** Given when hosted in the row panel: shows a Close button. */
     onClose?: () => void;
 }
@@ -163,7 +165,7 @@ export const AgentSpendPanel = (props: AgentSpendPanelProps): JSX.Element => {
                         {t("agentSpend.loading")}
                     </p>
                 </Show>
-                <Show when={c.state()}>{(r) => <CapForm c={c} r={r()} agentName={props.agentName} />}</Show>
+                <Show when={c.state()}>{(r) => <CapForm c={c} r={r()} agentName={props.agentName} spentNow={props.spentNow} />}</Show>
                 <Show when={c.error()}>
                     <div class="agent-primitive-modal-error" role="alert">
                         {c.error()}

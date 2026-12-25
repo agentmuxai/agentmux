@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RunRow } from "@/types/rpc/RunRow";
 
-const shown = vi.hoisted(() => ({ row: null as unknown, next: [] as unknown[] }));
+const shown = vi.hoisted(() => ({ row: null as unknown, steps: null as unknown, next: [] as unknown[] }));
 
 vi.mock("./drone-runs-model", () => ({
     DroneRunsModel: class {
@@ -20,7 +20,7 @@ vi.mock("./drone-runs-model", () => ({
         filters = () => ({ droneId: "", source: "all", result: "all" });
         selectedId = () => "r1";
         selectedRow = () => shown.row;
-        steps = () => null;
+        steps = () => shown.steps;
         busyKey = () => "";
         setVisible() {}
         stop() {}
@@ -60,7 +60,10 @@ function detailOf(over: Partial<RunRow>): string {
     return container.querySelector(".drone-runs-detail")!.textContent!;
 }
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    shown.steps = null;
+});
 
 describe("a run's details", () => {
     it("say that a run waits for an answer, and what to do", () => {
@@ -69,6 +72,41 @@ describe("a run's details", () => {
         expect(text).toContain("Run it again, skip it or cancel the run, or ask an agent to.");
         expect(text).not.toContain("Still running");
         expect(text).not.toContain("unknown");
+    });
+
+    it("say a message run waits for its agent, not that its step failed", () => {
+        shown.steps = { block_states: { act: { status: "error", error: "message to x wasn't delivered: agent not found" } } };
+        const text = detailOf({ result: "pending", reason: "target_stopped" });
+        expect(text).toContain("Waiting for the agent");
+        expect(text).not.toContain("wasn't delivered");
+        expect(text).not.toContain("Still running");
+        expect(text).not.toContain("unknown");
+    });
+
+    it("keep a failed step's error once the run no longer waits", () => {
+        shown.steps = { block_states: { act: { status: "error", error: "message to x wasn't delivered: agent not found" } } };
+        const text = detailOf({ result: "skipped", reason: "paused", ended_at_ms: 2_000 });
+        expect(text).toContain("wasn't delivered");
+        expect(text).not.toContain("Waiting for the agent");
+    });
+
+    it("say a held message was not delivered, and a delivered one is done", () => {
+        const held = { delivered: false, held: true, held_reason: "not_running", to: "x", id: "m1" };
+        const sent = { delivered: true, held: false, to: "y", id: "m2" };
+        shown.steps = { block_states: { kept: { status: "done", output: held }, sent: { status: "done", output: sent } } };
+        detailOf({ result: "done", ended_at_ms: 2_000 });
+        const [kept, delivered] = [...document.querySelectorAll(".drone-runs-step")].map((s) => s.textContent);
+        expect(kept).toContain("Not delivered when this run ended. It is held for the agent for up to 24 hours.");
+        expect(kept).toContain("held");
+        expect(kept).not.toContain("done");
+        expect(kept).not.toContain("held_reason");
+        expect(delivered).toContain("done");
+        expect(delivered).toContain(JSON.stringify(sent));
+    });
+
+    it("count a run that waited from when it first started", () => {
+        const text = detailOf({ result: "done", started_at_ms: 51_000, ended_at_ms: 52_000, links: { waited_since_ms: 1_000 } });
+        expect(text).toContain("51s");
     });
 
     it("offer the person the answers on a run that stopped mid-step", () => {

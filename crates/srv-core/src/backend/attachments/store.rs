@@ -458,7 +458,7 @@ impl Store {
     /// Remove the original of an attachment that has no metadata under any
     /// fingerprint, i.e. one whose processing failed after [`Self::place`]
     /// stored it. Without this, a file that sniffs as an image but won't
-    /// decode would sit in `blobs/` until the retention sweep.
+    /// decode would sit in `blobs/` until the retention sweep. A sent one stays.
     pub fn discard_if_unprocessed(&self, id: &str) {
         if !is_valid_id(id) {
             return;
@@ -481,7 +481,7 @@ impl Store {
         let processed = names("derived")
             .iter()
             .any(|p| p.extension().is_some_and(|e| e == "json"));
-        if processed {
+        if processed || self.is_sent(id) {
             return;
         }
         for blob in names("blobs") {

@@ -637,7 +637,7 @@ pub(crate) fn reproject_from_snapshot(
     // `state/window_meta.rs`), so it is passed straight through below — the
     // variant-by-variant mapping this used to do is gone.
     to_create.sort_by_key(|w| match w.kind {
-        agentmux_common::ipc::WindowKind::FullInstance => 0,
+        agentmux_common::ipc::WindowKind::FullInstance | agentmux_common::ipc::WindowKind::FloatingPane => 0,
         agentmux_common::ipc::WindowKind::Subwindow => 1,
     });
 
@@ -670,7 +670,12 @@ pub(crate) fn reproject_from_snapshot(
             None => None,
         };
         let replaces = srv_id_of(&w.label).unwrap_or_default();
-        match open_window_with_kind(state, w.kind, new_parent, None, None, w.last_rect, Some(&replaces)) {
+        // After a crash a floating pane comes back as a window of its own, with its pane in it.
+        let kind = match w.kind {
+            agentmux_common::ipc::WindowKind::FloatingPane => agentmux_common::ipc::WindowKind::FullInstance,
+            other => other,
+        };
+        match open_window_with_kind(state, kind, new_parent, None, None, w.last_rect, Some(&replaces)) {
             Ok(new_label_val) => {
                 let new_label = new_label_val.as_str().unwrap_or_default().to_string();
                 tracing::info!(
@@ -936,7 +941,7 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
                 "[reproject] slow path: garbage-collecting never-registered window rows"
             );
             for window_id in garbage {
-                crate::client::backend_close_window(&web_endpoint, &auth_key, window_id);
+                crate::client::backend_close_window(&web_endpoint, window_id, false);
             }
         }
 

@@ -9,7 +9,7 @@
               "Default shell"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "The shell new local terminals open with. Agents' shells and SSH or WSL terminals keep their own."
+            "The shell new local terminals open with. Agents' shells and SSH terminals keep their own."
         <div class="ui-field-control">
           <div data-stand="DefaultShellSetting">
     <div class="setting-row" id="setting-terminal.font_size">
@@ -41,7 +41,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, Consolas, monospace" prop-value="">
+              <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, monospace" prop-value="">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Comma-separated font fallback list"
     <div class="setting-row" id="setting-terminal.scrollback">
@@ -170,9 +170,9 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <input data-stand="TextInput" class="setting-text" type="text" placeholder="/opt/homebrew/bin/tmux" prop-value="">
+              <input data-stand="TextInput" class="setting-text" type="text" placeholder="/usr/local/bin/tmux" prop-value="">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "When the connection's login shell does not find tmux (a Homebrew install, or a directory only the login profile adds), name the program here, e.g. /opt/homebrew/bin/tmux. Empty searches the login shell's PATH, then /opt/homebrew/bin, /usr/local/bin and /usr/bin."
+          "When the connection's login shell does not find tmux (a Homebrew install, or a directory only the login profile adds), name the program here (for example /opt/homebrew/bin/tmux on a Mac). Empty searches the login shell's PATH, then /opt/homebrew/bin, /usr/local/bin and /usr/bin."
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
             "Connectors › Remotes"
           "can set it per host."
@@ -192,7 +192,7 @@
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Lets you attach a tmux session (3.2 or newer, on this computer, in WSL or over SSH): each of its windows becomes a tab and each pane a terminal. Typing, output and resizing go through tmux, and the session keeps running when you detach or close AgentMux. Off by default while it is new."
+          "Lets you attach a tmux session (3.2 or newer, on this computer or over SSH): each of its windows becomes a tab and each pane a terminal. Typing, output and resizing go through tmux, and the session keeps running when you detach or close AgentMux. Off by default while it is new."
     <div class="setting-row" id="setting-terminal.helper_install">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

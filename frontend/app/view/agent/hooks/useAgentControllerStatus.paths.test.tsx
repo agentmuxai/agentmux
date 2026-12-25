@@ -10,6 +10,7 @@
  */
 
 import { __resetDispatchLog, getRecentDispatches } from "@/app/store/command-source";
+import { markRemotePane } from "@/app/store/remote-pane-guard";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loginSubjectOf } from "../flows/login-subject";
@@ -313,7 +314,20 @@ describe("the launch flow it starts", () => {
             expect(onReady).not.toHaveBeenCalled();
             expect(status.flowRunning()).toBe(false);
             expect(status.canRetry()).toBe(result === "auth_failed");
+            // The launch is over, however it ended: the pane stops showing "Working…".
+            expect(status.isLoading()).toBe(false);
         });
+    });
+
+    it("is not loading in a remote pane, which launches nothing", async () => {
+        markRemotePane(BLOCK, true);
+        try {
+            await inRoot(async () => {
+                expect(mk().status.isLoading()).toBe(false);
+            });
+        } finally {
+            markRemotePane(BLOCK, false);
+        }
     });
 
     it("logs a launch that threw as an error, with the message or the text, and does not mark it signed out", async () => {
