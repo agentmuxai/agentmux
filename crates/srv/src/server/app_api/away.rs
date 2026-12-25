@@ -220,7 +220,7 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
         .map_err(|e| format!("{}; no code was made", e.into_message()))?;
     match res.status().as_u16() {
         200..=299 => {}
-        // This computer's own signature was not taken: an AgentMux Cloud that does not know this install, or one that is not the update this needs.
+        // This computer's own signature was not taken.
         401 => return Err("UNAVAILABLE: AgentMux Cloud could not verify this computer; update AgentMux and try again".to_string()),
         403 => return Err("FORBIDDEN: this computer is not signed in to AgentMux Cloud as you, so it cannot pair a browser".to_string()),
         429 => return Err("UNAVAILABLE: too many codes just now. Wait a few minutes".to_string()),
@@ -312,8 +312,8 @@ async fn signed_post(state: &AppState, path: &str, fields: &[&str], body: &serde
     let (base, bearer) = cloud(state).await.map_err(PostError::NoSignIn)?;
     let (instance_id, seed) = crate::muxbus::github_broker::install_identity(&state.mstore)
         .map_err(|_| PostError::Failed("UNAVAILABLE: this computer has no identity to sign with yet".to_string()))?;
-    // The id this computer names (in offers, and in the lists it reads) must be the install that signs: the cloud refuses a request
-    // whose signer is not the computer it is for, so a difference is found here, with a clear error, not as a refusal for every offer.
+    // The id this computer names (in offers, and in the lists it reads) must be the install that signs. A difference is found here,
+    // before anything is sent, and says what to do.
     same_install(&computer_id().map_err(PostError::Failed)?, &instance_id).map_err(PostError::Failed)?;
     let ts = agentmux_common::time::now_ms().to_string();
     let signed = away_install::headers(&instance_id, &seed, "POST", path, &ts, fields).ok_or_else(|| PostError::Failed("UNAVAILABLE: this request could not be signed".to_string()))?;

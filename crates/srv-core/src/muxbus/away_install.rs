@@ -11,7 +11,7 @@
 //! What is signed is the request's meaning, not its bytes: the domain, the HTTP method in upper case, the path, the time (epoch
 //! milliseconds, as sent in `x-amx-ts`) and the request's fields in order, each after the U+0001 separator. The fields are values
 //! that are base64url, hex or an instance id, so none can hold the separator. It travels as `x-amx-instance`, `x-amx-ts` and
-//! `x-amx-sig` (standard base64). The golden vector in the tests is the cloud's own, so a drift on either side fails a test.
+//! `x-amx-sig` (standard base64). The tests hold a fixed vector, so a change of the format fails a test.
 
 use super::github_broker::sign;
 
@@ -42,8 +42,8 @@ pub fn headers(instance_id: &str, seed: &[u8; 32], method: &str, path: &str, ts_
 mod tests {
     use super::*;
 
-    // The vector is the cloud's: made by `crypto.sign` (node) over the same material, with a test key (a seed of 32 bytes of 0x07)
-    // that is used nowhere.
+    // A fixed vector, made apart from this code over the same material, with a test key (a seed of 32 bytes of 0x07) that is used
+    // nowhere.
     const SEED: [u8; 32] = [7; 32];
     const TS: &str = "1800000000000";
     const COMPUTER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
