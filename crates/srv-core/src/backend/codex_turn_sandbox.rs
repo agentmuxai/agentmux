@@ -14,6 +14,9 @@ const FULL_ACCESS: &str = "--dangerously-bypass-approvals-and-sandbox";
 const SANDBOX_KEY: &str = "sandbox_mode=";
 /// Nobody can answer an approval in `exec`, so a sandboxed turn asks none.
 const NO_APPROVALS: &str = "approval_policy=never";
+/// `codex exec` refuses a folder that is not a git repository unless told to skip that check. Full access implies it, so
+/// a sandbox in its place has to say it. Codex refuses the flag twice.
+const SKIP_GIT_CHECK: &str = "--skip-git-repo-check";
 
 /// The sandbox of a menu mode: `Some(None)` is full access, `None` a mode this does not know.
 fn sandbox_of(mode: &str) -> Option<Option<&'static str>> {
@@ -44,8 +47,9 @@ pub(crate) fn with_picked_sandbox(meta: &MetaMapType, args: Vec<String>) -> Vec<
     let Some(want) = mode.and_then(sandbox_of) else { return args };
     let current = args.windows(2).filter(|w| w[0] == "-c").find_map(|w| w[1].strip_prefix(SANDBOX_KEY));
     let full = args.iter().any(|a| a == FULL_ACCESS);
+    let skips = args.iter().any(|a| a == SKIP_GIT_CHECK);
     let already = match want {
-        Some(sandbox) => !full && current == Some(sandbox),
+        Some(sandbox) => !full && skips && current == Some(sandbox),
         None => current.is_none(),
     };
     if already {
@@ -55,7 +59,7 @@ pub(crate) fn with_picked_sandbox(meta: &MetaMapType, args: Vec<String>) -> Vec<
     let mut out = Vec::with_capacity(args.len() + 4);
     let mut rest = args.into_iter().peekable();
     while let Some(arg) = rest.next() {
-        if arg == FULL_ACCESS {
+        if arg == FULL_ACCESS || arg == SKIP_GIT_CHECK {
             continue;
         }
         if arg == "-c" && rest.peek().is_some_and(|v| v.starts_with(SANDBOX_KEY) || v == NO_APPROVALS) {
@@ -67,7 +71,10 @@ pub(crate) fn with_picked_sandbox(meta: &MetaMapType, args: Vec<String>) -> Vec<
     // The stdin marker `-` stays last.
     let marker = out.iter().rposition(|a| a == "-").map(|i| out.remove(i));
     match want {
-        Some(sandbox) => out.extend(["-c".to_string(), format!("{SANDBOX_KEY}{sandbox}"), "-c".to_string(), NO_APPROVALS.to_string()]),
+        Some(sandbox) => {
+            out.extend(["-c".to_string(), format!("{SANDBOX_KEY}{sandbox}"), "-c".to_string(), NO_APPROVALS.to_string()]);
+            out.push(SKIP_GIT_CHECK.to_string());
+        }
         None => out.push(FULL_ACCESS.to_string()),
     }
     out.extend(marker);
@@ -92,7 +99,8 @@ mod tests {
     }
 
     const STORED_FULL: &[&str] = &["exec", "--json", FULL_ACCESS, "--model", "gpt-5.6", "-"];
-    const STORED_READ_ONLY: &[&str] = &["exec", "--json", "--model", "gpt-5.6", "-c", "sandbox_mode=read-only", "-c", NO_APPROVALS, "-"];
+    const STORED_READ_ONLY: &[&str] =
+        &["exec", "--json", "--model", "gpt-5.6", "-c", "sandbox_mode=read-only", "-c", NO_APPROVALS, SKIP_GIT_CHECK, "-"];
 
     #[test]
     fn a_read_only_pick_holds_over_stored_full_access() {
@@ -117,6 +125,18 @@ mod tests {
         assert_eq!(back, argv(&["exec", "--json", "--model", "gpt-5.6", FULL_ACCESS, "-"]));
         let none = argv(&["exec", "--json", "-"]);
         assert_eq!(with_picked_sandbox(&meta("bypass", ""), none.clone()), none);
+    }
+
+    /// A pane saved without the flag has the right sandbox and still would not run outside a git repository.
+    #[test]
+    fn a_sandbox_stored_without_the_git_check_flag_gets_it_once() {
+        let stored = argv(&["exec", "--json", "--model", "gpt-5.6", "-c", "sandbox_mode=read-only", "-c", NO_APPROVALS, "-"]);
+        assert_eq!(with_picked_sandbox(&meta("default", ""), stored), argv(STORED_READ_ONLY));
+        // The agent's own flags may have it already, after the stdin marker.
+        let own = argv(&["exec", "--json", FULL_ACCESS, "-", SKIP_GIT_CHECK]);
+        let out = with_picked_sandbox(&meta("default", SKIP_GIT_CHECK), own);
+        assert_eq!(out.iter().filter(|a| *a == SKIP_GIT_CHECK).count(), 1, "{out:?}");
+        assert_eq!(out.last().map(String::as_str), Some("-"));
     }
 
     #[test]
