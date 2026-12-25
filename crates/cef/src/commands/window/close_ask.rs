@@ -93,12 +93,12 @@ impl Asks {
     }
 
     /// A new request for `label`. None when the page has left one unanswered for [`FORCE_AFTER`] and the person has
-    /// asked again: that close goes on.
+    /// asked again: that close goes on, and is decided (CEF asks `can_close` more than once for one close).
     fn ask(&mut self, label: &str, now: Instant) -> Option<u64> {
         let earlier = self.waiting.get(label).map(|(_, since)| *since);
         let since = earlier.filter(|since| now.duration_since(*since) < UNANSWERED_FOR).unwrap_or(now);
         if now.duration_since(since) >= FORCE_AFTER {
-            self.waiting.remove(label);
+            self.approve(label, now);
             return None;
         }
         self.last_seq += 1;
@@ -150,7 +150,7 @@ fn is_new_window(had: Option<&str>, registers: &str) -> bool {
 }
 
 /// For a close of `label` that came from the OS, on the UI thread. On `Ask` the caller holds the
-/// close back: the page has been told, and closes the window itself or is given up on.
+/// close back: the page has been told, and closes the window itself.
 pub(crate) fn os_close(state: &Arc<AppState>, made_with: &str) -> OsClose {
     if cfg!(target_os = "macos") {
         return OsClose::Proceed;
@@ -162,7 +162,8 @@ pub(crate) fn os_close(state: &Arc<AppState>, made_with: &str) -> OsClose {
     if decide(label, page_ready, state.is_quitting(), approved) == OsClose::Proceed {
         return OsClose::Proceed;
     }
-    let Some(seq) = ASKS.lock().ask(label, Instant::now()) else {
+    let asked = ASKS.lock().ask(label, Instant::now());
+    let Some(seq) = asked else {
         tracing::warn!("[close-ask] the page of {label} has not answered and the close was asked for again: closing it");
         return OsClose::Proceed;
     };
@@ -244,10 +245,10 @@ mod tests {
         // Pressed again at once, or while a busy page has not got to it: asked, never closed.
         let second = asks.ask("main", t0 + Duration::from_secs(1)).expect("asked");
         assert_ne!(first, second);
-        // Still unanswered, counted from the first request.
+        assert!(!asks.is_approved("main", t0 + Duration::from_secs(1)));
+        // Still unanswered, counted from the first request: this close goes on, and stays decided.
         assert_eq!(asks.ask("main", t0 + FORCE_AFTER), None);
-        // The close that went on leaves nothing behind.
-        assert!(asks.ask("main", t0 + FORCE_AFTER).is_some());
+        assert!(asks.is_approved("main", t0 + FORCE_AFTER));
     }
 
     #[test]
