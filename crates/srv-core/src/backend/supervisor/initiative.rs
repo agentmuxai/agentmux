@@ -295,6 +295,10 @@ pub struct LookClock {
     /// a busy agent does, so that a judge which leaves them out does not have every turn end judged at once.
     #[serde(default)]
     pub asked_ms: u64,
+    /// A look found an aim slipped and nothing could be said: from this time a busy agent's turn end looks again, without
+    /// waiting out the hours. Zero when nothing waits for that.
+    #[serde(default)]
+    pub again_ms: u64,
 }
 
 impl LookClock {
@@ -317,6 +321,7 @@ impl LookClock {
         self.last_look_ms = now_ms;
         self.backoff = self.backoff.saturating_add(1);
         self.paused.clear();
+        self.again_ms = 0;
     }
 
     /// Whether an idle agent is due a look. `since_ms` is when its last turn ended, or when this AgentMux started if it
@@ -333,7 +338,8 @@ impl LookClock {
     /// off). `since_ms` is when this AgentMux started, or when the first initiative was set if that is later.
     pub fn busy_due(&self, now_ms: u64, since_ms: u64, busy_minutes: u64) -> bool {
         let from = self.last_look_ms.max(self.asked_ms).max(since_ms);
-        busy_minutes > 0 && now_ms.saturating_sub(from) >= busy_minutes.saturating_mul(MINUTE_MS)
+        let again = self.again_ms > since_ms && now_ms >= self.again_ms;
+        busy_minutes > 0 && (again || now_ms.saturating_sub(from) >= busy_minutes.saturating_mul(MINUTE_MS))
     }
 }
 

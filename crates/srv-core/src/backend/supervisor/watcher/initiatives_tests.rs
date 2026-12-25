@@ -286,6 +286,23 @@ async fn a_look_beside_a_verdict_adds_no_judge_figures_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_slipped_aim_nothing_could_be_said_about_is_looked_at_again_soon() {
+    let (store, sup, pane) = idle("agent-continued");
+    aim(&store, "agent-continued", "Nightly build");
+    let asked = initiative::list(&store, "agent-continued");
+    // The verdict continued the agent, so no reminder follows it.
+    sup.take_beside(&block(&store, &pane), &asked, &slipped(), false).await;
+    let kept = initiative::clock(&store, "agent-continued");
+    assert_eq!(reminders(&sup), 0);
+    assert!(!kept.busy_due(kept.last_look_ms + 9 * 60_000, 0, 180), "not at once");
+    assert!(kept.busy_due(kept.last_look_ms + 10 * 60_000, 0, 180), "and not hours later");
+    assert!(!kept.busy_due(kept.last_look_ms + 10 * 60_000, 0, 0), "busy looks switched off stay off");
+    // Said this time, nothing waits to be looked at again.
+    sup.take_beside(&block(&store, &pane), &asked, &slipped(), true).await;
+    assert_eq!((reminders(&sup), initiative::clock(&store, "agent-continued").again_ms), (1, 0));
+}
+
+#[tokio::test]
 async fn a_verdict_that_left_the_aims_out_is_not_a_look_at_them() {
     let (store, sup, pane) = idle("agent-silent-verdict");
     aim(&store, "agent-silent-verdict", "Nightly build");

@@ -32,6 +32,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// After the quiet watch has sent an agent a note, how long no reminder follows: an agent gets one note at a time.
 const NOTE_GAP_MS: u64 = 10 * 60_000;
 
+/// After a look that found an aim slipped and could not say so, how long before a turn end looks again.
+const LOOK_AGAIN_MS: u64 = 10 * 60_000;
+
 const PAUSED_DAY: &str = "24 looks today";
 
 /// When the agent (its definition id) is next woken by one of its schedules after `now_ms` (unix ms). Registered by the
@@ -296,6 +299,9 @@ impl Supervisor {
         };
         // While the judge read the conversation, a turn ended or the person or an agent changed the Supervisor here.
         if !self.is_current(block_id, generation) || self.moved_on(block_id, &block) {
+            if judged.aims.iter().any(|said| said.finding == Finding::Slipped) {
+                self.look_again(&agent_id, now_ms);
+            }
             return;
         }
         self.take_findings(block_id, &agent_id, &live, &judged.aims, now_ms, call).await;
@@ -379,6 +385,10 @@ impl Supervisor {
                 reminded = Some(at);
                 self.log_aims(block_id, "reminded", &format!("{}: {}", found[at].name, found[at].finding_why), false);
             }
+        }
+        // A turn had started, the person was typing, the verdict continued the agent: the finding is not lost for hours.
+        if remind.is_some() && reminded.is_none() {
+            self.look_again(agent_id, now_ms);
         }
         // Onto each as it is now: it may have been ended, paused or rewritten while the reminder went.
         for (at, was) in found.iter().enumerate() {
@@ -473,6 +483,13 @@ impl Supervisor {
         let (mstore, block, name) = (self.mstore.clone(), block.clone(), name.to_string());
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         runtime.spawn_blocking(move || super::super::lead_note::tell_reminders_stopped(&mstore, &block, &name));
+    }
+
+    /// A look found an aim slipped and nothing was said: see `LookClock::again_ms`.
+    fn look_again(&self, agent_id: &str, now_ms: u64) {
+        let mut clock = initiative::clock(&self.mstore, agent_id);
+        clock.again_ms = now_ms.saturating_add(LOOK_AGAIN_MS);
+        initiative::keep_clock(&self.mstore, agent_id, &clock);
     }
 
     /// Looks can't be taken: say why on the chip, and try again after the usual wait.
