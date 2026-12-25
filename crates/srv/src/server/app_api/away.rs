@@ -501,11 +501,16 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
         .send()
         .await
         .map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer; the browser is still paired".to_string())?;
-    match res.status().as_u16() {
+    ended_answer(&state.mstore, pairing_id, why, res.status().as_u16())
+}
+
+/// What the cloud's answer to ending a pairing comes to.
+fn ended_answer(store: &Store, pairing_id: &str, why: Ended, status: u16) -> Result<(), String> {
+    match status {
         200..=299 => {
             // The person's own Disconnect of one stopped for safety is them having seen why.
             if why == Ended::Disconnected {
-                let _ = state.mstore.away_stopped_clear(pairing_id);
+                let _ = store.away_stopped_clear(pairing_id);
             }
             tracing::info!("away: the person disconnected a paired browser");
             Ok(())
@@ -1094,6 +1099,32 @@ mod tests {
             assert!(revoke(&state, &id, false).await.is_err());
             assert!(state.mstore.away_stopped(&id).unwrap());
         }
+    }
+
+    #[test]
+    fn dismissing_a_stopped_pairing_clears_it_when_the_cloud_no_longer_knows_the_browser() {
+        let store = Store::open_in_memory().unwrap();
+        let stopped = |id: &str| {
+            made_here(&store, id);
+            store.away_offer_end(id, 2).unwrap();
+            store.away_stopped_put(id, 2).unwrap();
+        };
+        let id = "k".repeat(32);
+        stopped(&id);
+        // The cloud failing is not an answer, and only the person's own Dismiss says they have seen why: the row stays.
+        assert!(ended_answer(&store, &id, Ended::Disconnected, 503).unwrap_err().starts_with("UNAVAILABLE"));
+        for why in [Ended::OtherKey, Ended::NoMatch] {
+            assert!(ended_answer(&store, &id, why, 404).unwrap_err().starts_with("NOT_FOUND"), "{why:?}");
+        }
+        assert!(store.away_stopped(&id).unwrap());
+        // Dismissed: cleared, with nothing to tell the person, and still ended here.
+        assert_eq!(ended_answer(&store, &id, Ended::Disconnected, 404), Ok(()));
+        assert!(!store.away_stopped(&id).unwrap());
+        assert!(!store.away_offer_live(&id).unwrap());
+        // An ordinary Disconnect of a browser the cloud does not know still says so.
+        let plain = "l".repeat(32);
+        made_here(&store, &plain);
+        assert!(ended_answer(&store, &plain, Ended::Disconnected, 404).unwrap_err().starts_with("NOT_FOUND"));
     }
 
     #[test]
