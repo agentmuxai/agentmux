@@ -923,6 +923,10 @@ mod tests {
         let run = |with_functions: bool| {
             let mut cmd = std::process::Command::new(&bash);
             cmd.args(["-c", "cargo test -p x"]).env("PATH", &path).env("HOME", h.path()).env_remove("BUILD_SLOT_HELD").env_remove("AGENTMUX_BUILD_SLOT_OFF");
+            // An agent's shell exports the functions of its own shims, which bash would take over the stand-ins.
+            for tool in SHIMMED_TOOLS {
+                cmd.env_remove(format!("BASH_FUNC_{tool}%%"));
+            }
             if with_functions {
                 cmd.envs(shim_function_env(h.path(), false));
             }
