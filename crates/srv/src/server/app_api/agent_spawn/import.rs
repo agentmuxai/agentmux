@@ -442,6 +442,21 @@ fn place_running_summary(gfs: &crate::backend::storage::filestore::FileStore, re
     }
 }
 
+/// Adds the two notes the agent is given to its memory `files`. What an earlier move wrote is replaced: it tells of that
+/// move, and its conversation stops there.
+fn add_notes(reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, facts: &NoteFacts, files: &mut Vec<(String, Vec<u8>)>, warnings: &mut Vec<String>) {
+    files.retain(|(name, bytes)| name != NOTE_FILE || !place::is_arrival_note(bytes));
+    if files.iter().any(|(name, _)| name == NOTE_FILE) {
+        warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
+    } else {
+        files.push((NOTE_FILE.to_string(), place::arrival_note(facts).into_bytes()));
+    }
+    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
+        files.retain(|(name, _)| name != CONVERSATION_FILE);
+        files.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
+    }
+}
+
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
 fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, by: &str) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
@@ -495,17 +510,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         sessions: plan.conversations(),
         summary,
     };
-    // What an earlier move wrote is replaced: it tells of that move, and its conversation stops there.
-    files.retain(|(name, bytes)| name != NOTE_FILE || !place::is_arrival_note(bytes));
-    if files.iter().any(|(name, _)| name == NOTE_FILE) {
-        extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
-    } else {
-        files.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
-    }
-    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        files.retain(|(name, _)| name != CONVERSATION_FILE);
-        files.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-    }
+    add_notes(&mut reader, &facts, &mut files, &mut extra.warnings);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
         let done = place::place_memory(gfs, &plan.uid, &files);
         extra.memory_skipped.extend(done.skipped);
