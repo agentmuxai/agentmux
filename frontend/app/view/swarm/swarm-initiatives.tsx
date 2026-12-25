@@ -10,6 +10,8 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import { Button, CloseButton, ConfirmPanel, Field, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { settingsAtom } from "@/app/store/global";
+import { supervisorEnabled, supervisorOffByPerson } from "@/app/store/supervisor";
 import { tip } from "@/app/element/tip";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -187,6 +189,12 @@ export function InitiativesPanel(props: {
     const ids = createMemo(() => items().map((i) => i.id));
     const full = () => items().filter((i) => i.state === "active").length >= ACTIVE_MAX;
 
+    // Why nothing will look at these, when nothing will.
+    const silent = () => {
+        if (!supervisorEnabled(settingsAtom())) return t("swarm.initiatives.offAll");
+        return supervisorOffByPerson(props.meta) ? t("swarm.initiatives.offHere") : null;
+    };
+
     return (
         <div
             class="swarm-initiatives"
@@ -210,6 +218,7 @@ export function InitiativesPanel(props: {
                     </div>
                 )}
             </Show>
+            <Show when={silent()}>{(why) => <div class="swarm-initiatives-note">{why()}</div>}</Show>
             <Show when={list()?.paused}>
                 {(why) => <div class="swarm-initiatives-note">{t("swarm.initiatives.looksPaused", { why: why() })}</div>}
             </Show>

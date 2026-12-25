@@ -2805,6 +2805,8 @@
     "swarm.initiatives.reminded": "reminded {{time}}",
     "swarm.initiatives.unknown": "cannot tell {{time}}",
     "swarm.initiatives.looksPaused": "Looks paused: {{why}}",
+    "swarm.initiatives.offAll": "The Supervisor is switched off in Settings, so nothing looks at these or reminds the agent.",
+    "swarm.initiatives.offHere": "You switched the Supervisor off for this agent, so nothing looks at these or reminds it.",
     "swarm.supervisor.judgedBy": "Judge: {{judge}}",
     "swarm.supervisor.judgeAccount": "Account: {{account}}",
     "swarm.supervisor.looksAgain": "Looks again at {{time}} if it stays quiet.",

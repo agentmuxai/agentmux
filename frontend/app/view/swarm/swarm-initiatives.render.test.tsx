@@ -179,6 +179,20 @@ describe("InitiativesPanel while the pane changes under it", () => {
     });
 });
 
+describe("InitiativesPanel when nothing will look", () => {
+    const shown = async (meta: Record<string, unknown>) => {
+        const view = render(() => <InitiativesPanel blockId="pane-1" meta={meta} onClose={vi.fn()} />);
+        await waitFor(() => expect(view.container.textContent).toContain("Nightly build green"));
+        return view.container.textContent;
+    };
+
+    it("says the person's Off, and only the person's", async () => {
+        expect(await shown({ "supervisor:mode": "off", "supervisor:setby": { rank: "person" } })).toContain("switched the Supervisor off for this agent");
+        cleanup();
+        expect(await shown({ "supervisor:mode": "off", "supervisor:setby": { rank: "lead" } })).not.toContain("switched");
+    });
+});
+
 describe("the chip", () => {
     const meta = (summary: unknown) => ({ agentProvider: "claude", "supervisor:aims": summary });
     const chip = (summary: unknown, onInitiatives?: () => void) =>
