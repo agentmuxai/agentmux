@@ -1838,7 +1838,7 @@
         "agent:claudeaiconnectors": {
           "type": "boolean",
           "default": false,
-          "description": "Load the signed-in claude.ai account's connectors (Gmail, Calendar, Drive, Docs) into Claude agents. Off, agents use AgentMux's own Google tools, which the person turns on per agent in Connectors. Takes effect at an agent's next launch.",
+          "description": "Load the signed-in claude.ai account's connectors (Gmail, Calendar, Drive, Docs) into Claude agents. Off, agents use AgentMux's own Google tools, which the person turns on per agent in Connectors. Only you can turn this on; anyone can turn it off. Takes effect at an agent's next launch.",
           "x-section": "Agents"
         },
         "agents:quietminutes": {

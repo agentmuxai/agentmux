@@ -1098,6 +1098,7 @@ fn set_config(state: &AppState, data: serde_json::Value, ctx: &RpcContext) -> Re
         crate::backend::settings_consent::refuse_unless_person(ctx, keys)?;
         let now = state.config_watcher.get_settings().extra;
         crate::backend::settings_consent::refuse_turning_attach_on(ctx, keys, &now)?;
+        crate::backend::settings_consent::refuse_turning_connectors_on(ctx, keys, &now)?;
     }
     write_settings(state, data, &ctx.agent_id)
 }

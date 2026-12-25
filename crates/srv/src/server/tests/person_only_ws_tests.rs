@@ -18,6 +18,7 @@ use crate::server::websocket::register_handlers;
 fn calls() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         ("setconfig", json!({"agent:maystartagents": true})),
+        ("setconfig", json!({"agent:claudeaiconnectors": true})),
         ("setconfig", json!({"term:fontsize": 12, "supervisor:enabled": true})),
         ("agentshutdownkeep", json!({"blockid": "no-such-block", "request_id": "r-1"})),
         ("agent.input-history-append", json!({"agent_id": "no-such-agent", "text": "hello", "kind": "message"})),

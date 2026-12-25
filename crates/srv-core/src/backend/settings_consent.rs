@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use super::claudeai_connectors::{enabled as connectors_on, SETTING_CLAUDEAI_CONNECTORS};
 use super::rpc_types::RpcContext;
 use super::supervisor::settings::KEYS as SUPERVISOR_KEYS;
 use super::wconfig::current_setting_name;
@@ -87,6 +88,16 @@ pub fn refuse_turning_attach_on(ctx: &RpcContext, keys: &Map<String, Value>, now
         return Ok(());
     }
     ctx.operator_only(&format!("Debug attach is switched off ({ATTACH_SWITCH}): only the person switches it on again, in the AgentMux window"))
+}
+
+/// The claude.ai connectors switch: anyone turns it off; only the person turns it on. `now` is the settings as they
+/// are: only a real `true` is on, so any other value written, a removal included, turns it off.
+pub fn refuse_turning_connectors_on(ctx: &RpcContext, keys: &Map<String, Value>, now: &HashMap<String, Value>) -> Result<(), String> {
+    let turns_on = keys.get(SETTING_CLAUDEAI_CONNECTORS).and_then(Value::as_bool) == Some(true);
+    if connectors_on(now) || !turns_on {
+        return Ok(());
+    }
+    ctx.operator_only(&format!("only the person turns Claude.ai connectors on ({SETTING_CLAUDEAI_CONNECTORS}): ask the person to turn them on in the AgentMux window"))
 }
 
 /// The setting for the environment every command starts with; an agent's own variables go through `Agents env_set`.
@@ -199,6 +210,29 @@ mod tests {
         }
         assert!(refuse_turning_attach_on(&agent, &write(json!(false)), &on).is_ok());
         assert!(refuse_turning_attach_on(&agent, json!({"term:fontsize": 12}).as_object().unwrap(), &off).is_ok());
+    }
+
+    #[test]
+    fn an_agent_turns_connectors_off_but_not_on() {
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        let write = |value: Value| json!({ SETTING_CLAUDEAI_CONNECTORS: value }).as_object().cloned().unwrap();
+        let settings = |value: Value| HashMap::from([(SETTING_CLAUDEAI_CONNECTORS.to_string(), value)]);
+        // Off by default, and off when set to anything but `true`.
+        for off in [HashMap::new(), settings(json!(false))] {
+            let error = refuse_turning_connectors_on(&agent, &write(json!(true)), &off).unwrap_err();
+            assert!(error.starts_with("FORBIDDEN: only the person turns Claude.ai connectors on"), "{error}");
+            assert!(refuse_turning_connectors_on(&RpcContext::default(), &write(json!(true)), &off).is_err());
+            assert!(refuse_turning_connectors_on(&RpcContext::operator_for_tests(), &write(json!(true)), &off).is_ok());
+            // A removal leaves the default, which is off.
+            assert!(refuse_turning_connectors_on(&agent, &write(Value::Null), &off).is_ok());
+            assert!(refuse_turning_connectors_on(&agent, &write(json!(false)), &off).is_ok());
+            assert!(refuse_turning_connectors_on(&agent, json!({"term:fontsize": 12}).as_object().unwrap(), &off).is_ok());
+        }
+        // On already: turning them off is anyone's, and writing `true` again changes nothing.
+        let on = settings(json!(true));
+        for value in [json!(false), Value::Null, json!(true)] {
+            assert!(refuse_turning_connectors_on(&agent, &write(value.clone()), &on).is_ok(), "{value}");
+        }
     }
 
     #[test]
