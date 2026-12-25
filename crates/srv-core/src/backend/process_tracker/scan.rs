@@ -181,7 +181,11 @@ struct Inner {
 
 impl Inner {
     fn members(&self, fresh: bool) -> Vec<TrackedProcess> {
-        let after = fresh.then(std::time::Instant::now);
+        self.members_after(fresh.then(std::time::Instant::now))
+    }
+
+    /// The members in a scan no older than the shared one may be, and started no earlier than `after` when given.
+    fn members_after(&self, after: Option<std::time::Instant>) -> Vec<TrackedProcess> {
         with_snapshot(after, |sys| {
             let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
             roots.retain(|pid, started| sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)));
@@ -242,6 +246,10 @@ impl TrackerHandle for ScanTracker {
 
     fn list_members(&self) -> Vec<TrackedProcess> {
         self.inner.members(false)
+    }
+
+    fn member_pids_since(&self, asked: std::time::Instant) -> Vec<u32> {
+        self.inner.members_after(Some(asked)).into_iter().map(|p| p.pid).collect()
     }
 
     fn kill_tree(&self) {
@@ -374,6 +382,21 @@ mod tests {
         assert!(wait_for(|| tracker.member_count() == 0));
         assert!(tracker.inner.roots.lock().unwrap().is_empty(), "the exited root was pruned");
         assert!(tracker.assign_process(root.id()).is_err(), "a PID that isn't running can't be assigned");
+    }
+
+    /// Asked about a process that started after the last scan, the tree reads again: the kept scan does not have it.
+    #[test]
+    fn a_process_started_after_the_last_scan_is_in_a_read_made_for_the_question() {
+        let block = format!("scan-test-since-{}", std::process::id());
+        let tracker = ScanTracker::new(&block);
+        // A scan the process below cannot be in, young enough to be reused.
+        let _ = tracker.member_pids();
+        let mut child = spawn("exec sleep 4061", Some(&block));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let found = tracker.member_pids_since(std::time::Instant::now());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found.contains(&child.id()), "{found:?}");
     }
 
     /// Descendants of an assigned root count even without the tag (a

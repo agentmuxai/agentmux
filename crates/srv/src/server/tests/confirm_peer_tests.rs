@@ -42,7 +42,14 @@ impl Detached {
             .envs(env.iter().copied())
             .output()
             .expect("start sh");
-        Detached(String::from_utf8_lossy(&out.stdout).trim().parse().expect("a pid"))
+        let left = Detached(String::from_utf8_lossy(&out.stdout).trim().parse().expect("a pid"));
+        // Until it runs `sleep` it is still the shell that forked it, and a read in between can come back without its environment.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !agentmux_procstats::snapshot().expect("the process table").iter().any(|p| p.pid == left.0 && p.name == "sleep") {
+            assert!(std::time::Instant::now() < until, "the process did not start");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        left
     }
 }
 
@@ -102,11 +109,11 @@ async fn the_persons_own_terminal_pane_is_the_persons() {
 async fn an_agents_process_is_the_agents_also_once_its_parent_has_exited() {
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
     add_block(&state, "cp-pane-4", "tab:t", Some("lazo"));
-    // Before the agent's own process: the tracker reads the process table when it takes that one, and keeps it a moment.
-    let left = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-4")]);
     let cli = Running::start(&[]);
     registry.assign_kind("cp-pane-4", cli.pid(), true).unwrap();
     assert_eq!(classify_pid(&state, &registry, cli.pid()), refused("lazo"));
+    // After the tracker has read the process table, and at once: what it keeps from that read does not have this one.
+    let left = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-4")]);
     assert_eq!(classify_pid(&state, &registry, left.0), refused("lazo"));
 }
 
