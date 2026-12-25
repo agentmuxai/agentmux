@@ -76,6 +76,14 @@ pub(crate) fn seated_defs(mstore: &Store) -> Option<Vec<AgentDefinition>> {
     defs_with_seats(mstore).filter(|(_, started)| *started).map(|(defs, _)| defs)
 }
 
+/// The factory rules a startup file holds, as [`block_for`] composed them: from their heading through the line that names
+/// the seat.
+pub fn section_of(file: &str) -> Option<&str> {
+    let rules = &file[file.find(HEADING)?..];
+    let line = rules.find("\n\nYou are **")? + 2;
+    Some(&rules[..line + rules[line..].find('\n').unwrap_or(rules.len() - line)])
+}
+
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.
 fn block_from(defs: &[AgentDefinition], holder: Option<&str>, agent_id: &str, with_area: bool) -> String {
     let (Some(rules), Some(def)) = (rules(), defs.iter().find(|d| d.id == agent_id)) else { return String::new() };

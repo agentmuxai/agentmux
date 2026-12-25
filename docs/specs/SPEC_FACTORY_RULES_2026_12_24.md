@@ -130,11 +130,19 @@ role's part and the steward's together stay under 900. A test fails the build wh
 |---|---|
 | Launch | The text is composed into the startup file from the agent's seat, on the computer and in a container, for every built-in provider |
 | A custom provider with no startup file | The text goes with the agent's first message |
-| The seat changes while it runs | A note carries the new text. It waits for the agent's next message and starts no turn. Claude's startup file is rewritten too |
+| The seat changes while it runs | A note carries the new text. It goes with the agent's next message, or joins the turn that is running, and starts no turn. Claude's startup file is rewritten too |
 | Who answers to the agent changes | One line in the same kind of note |
 | After compaction | The text is sent again beside the memory that is already re-sent: by the hook for Claude, by the app for harnesses that report a compaction |
 | A long session | Nothing is re-sent on a timer. The reminders in section 5 are what bring a rule back |
 | Moved to another computer | Composed at launch there from the seat the agent carries. A lead left behind is named with its computer |
+
+**When the note is decided.** As a message is about to be given to the agent, what it would be told now is compared with
+what its conversation has: the rules in the startup file its process started on, or the last note since. So a seat set
+before, during or just after a start reaches the agent before it acts on its next message, and once; several changes in
+between are one note, with the rules as they are. The same holds after a restart, in a container and for an agent moved
+from another computer, which all take messages the same way. A slash command sent through `agent.send` goes as written,
+and the note goes with the message after it. What each agent has is kept while AgentMux runs, so after AgentMux restarts,
+an agent whose startup file is not written again (a provider other than Claude) may be told once more.
 
 Not verified: whether each harness reads its startup file again by itself after compacting. The re-send does not depend
 on it, but a harness that reports no compaction relies on it.

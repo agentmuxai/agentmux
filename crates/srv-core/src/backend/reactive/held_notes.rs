@@ -139,6 +139,15 @@ impl HeldNotes {
 
 static HELD: LazyLock<Mutex<HeldNotes>> = LazyLock::new(Default::default);
 
+type BeforeTake = Box<dyn Fn(&str) + Send + Sync>;
+static BEFORE_TAKE: std::sync::OnceLock<BeforeTake> = std::sync::OnceLock::new();
+
+/// Run for a pane each time its notes are about to be taken for a message, so that a note which is due only now (the
+/// factory rules) goes with that message. The first one set stays.
+pub fn set_before_take(run: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = BEFORE_TAKE.set(Box::new(run));
+}
+
 fn held() -> MutexGuard<'static, HeldNotes> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -331,9 +340,21 @@ pub fn attach_for_turn(block_id: &str, message: &str, origin: crate::backend::bl
     attach(block_id, message)
 }
 
+/// [`attach`], except that a slash command goes as written: a note after it would become part of it, and Codex compacts
+/// only on exactly `/compact`. The notes wait for the next message.
+pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached) {
+    if message.trim_start().starts_with('/') {
+        return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
+    }
+    attach(block_id, message)
+}
+
 /// `message` with the notes held for `block_id` after it, and the guard that
 /// holds them again if the message doesn't go.
 pub fn attach(block_id: &str, message: &str) -> (String, Attached) {
+    if let Some(run) = BEFORE_TAKE.get() {
+        run(block_id);
+    }
     let notes = held().take(block_id);
     let full = with_notes(message, &notes);
     let suffix = (!notes.is_empty() && !message.trim().is_empty()).then(|| full[message.len()..].to_string());
