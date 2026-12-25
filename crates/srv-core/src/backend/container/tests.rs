@@ -539,6 +539,11 @@ async fn itest_provision_cli_installs_once_and_a_turn_can_run_it() {
     assert_eq!(out.exit, Some(0), "{}", out.output);
     assert!(out.output.contains(&install.version), "{}", out.output);
 
+    // The Shell drawer's command finds it by name too (`blockcontroller/shell/container_pane.rs`).
+    let shell = crate::backend::container::acp_start::harness_argv("bash", &["-c".into(), "command -v claude".into()]);
+    let out = fresh.exec_collect(name, &shell, std::time::Duration::from_secs(60)).await.expect("find claude");
+    assert_eq!(out.exit, Some(0), "{}", out.output);
+
     // The container is recreated (an image update, say): the volume keeps the install.
     cm.remove(name, true).await.expect("remove");
     cm.ensure_running_observed(name, &image, &[], &[], &ContainerMountSpec::default(), &|_| {}).await.expect("recreate");

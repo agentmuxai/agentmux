@@ -130,6 +130,8 @@ pub enum Command {
         error: RefreshErrorKind,
         generation: u64,
     },
+    /// The caller that owned the attempt was dropped before it ended. It says nothing of the credential or the network.
+    RefreshCancelled { id: String, generation: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -170,6 +172,26 @@ fn now_unix() -> u64 {
     agentmux_common::time::now_secs_u64()
 }
 
+/// The attempt's caller went away: the credential is back to what the attempt started from, and nothing is said of it.
+fn cancelled(states: &mut HashMap<String, CredentialState>, generations: &HashMap<String, u64>, id: String, generation: u64) -> Vec<Event> {
+    if generations.get(&id).copied() != Some(generation) {
+        return Vec::new();
+    }
+    if let Some(CredentialState::Refreshing { prior_failures, prior_reauth, offline }) = states.get(&id).cloned() {
+        let prior = match prior_reauth {
+            Some(prior) => *prior,
+            None if prior_failures > 0 || offline => CredentialState::Failed {
+                consecutive_failures: prior_failures,
+                last_error: "the refresh was cancelled before it finished".to_string(),
+                offline,
+            },
+            None => CredentialState::Fresh,
+        };
+        states.insert(id, prior);
+    }
+    Vec::new()
+}
+
 /// `states` is the orchestrator's whole coordination table; `generations`
 /// tracks each id's CURRENT registration epoch so a completion from a
 /// superseded registration can be told apart from a current one (see
@@ -190,12 +212,10 @@ pub fn update(
 ) -> Vec<Event> {
     match cmd {
         Command::Register { id } => {
-            // Replacing an already-registered id is safe here specifically
-            // because single-flight is guarded by THIS reducer's own state,
-            // not by an external lock a caller could be left blocked on
-            // (the pre-refactor design's latent race). A caller currently
-            // waiting via AlreadyInFlight re-dispatches CheckRequested once
-            // woken and just sees the fresh entry's is_fresh() result.
+            // Replacing a registered id is safe: single-flight is guarded by
+            // THIS reducer's state, not by a lock a caller could be left
+            // blocked on. A caller waiting via AlreadyInFlight dispatches
+            // CheckRequested again once woken and sees the new entry.
             let generation = *next_generation;
             *next_generation += 1;
             generations.insert(id.clone(), generation);
@@ -270,6 +290,7 @@ pub fn update(
             states.insert(id.clone(), CredentialState::Fresh);
             vec![Event::BecameFresh { id }]
         }
+        Command::RefreshCancelled { id, generation } => cancelled(states, generations, id, generation),
         Command::RefreshFailed {
             id,
             error,

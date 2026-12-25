@@ -168,6 +168,17 @@ async fn edit_replaces_what_a_task_starts_after_and_a_refused_list_changes_nothi
 }
 
 #[tokio::test]
+async fn an_edit_refused_for_what_it_starts_after_leaves_the_done_means_points_as_they_were() {
+    let state = test_state();
+    let a = file(&state, "A").await;
+    let b = file(&state, "B").await;
+    act(&state, json!({"action": "edit", "id": b, "after": [a]})).await.unwrap();
+    act(&state, json!({"action": "edit", "id": a, "done_when": ["one"]})).await.unwrap();
+    act(&state, json!({"action": "edit", "id": a, "done_when": ["two"], "after": [b]})).await.unwrap_err();
+    assert_eq!(state.work_store.work_done_lines(&a).unwrap(), vec!["1. one".to_string()]);
+}
+
+#[tokio::test]
 async fn an_agents_payload_edit_is_the_agents_words_and_the_operators_is_not() {
     let state = test_state();
     let id = file(&state, "Whose words").await;

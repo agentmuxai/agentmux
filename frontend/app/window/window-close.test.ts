@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
     floating: [] as { label: string; windowId: string | null }[],
     asks: [] as { oref: string; ask: number }[],
     keepsRunning: false,
+    settles: [] as string[],
 }));
 
 vi.mock("@/app/store/services", () => ({
@@ -92,6 +93,14 @@ vi.mock("@/app/store/modalmodel", () => ({
     },
     modalsModel: { isModalOpen: (component: unknown) => h.open.includes(component) },
 }));
+// The panes' held messages: the close must not go on before this has answered.
+vi.mock("@/app/view/agent/hooks/held-on-leaving", () => ({
+    settleHeldForClose: async (keepsRunning: boolean) => {
+        await new Promise((r) => setTimeout(r, 0));
+        h.settles.push(`${keepsRunning ? "send" : "box"}:${h.calls.some((c) => c.startsWith("close")) ? "late" : "in time"}`);
+        return async () => void h.settles.push("unbox");
+    },
+}));
 vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm" }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (type: string, id: string) => `${type}:${id}` }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ revealForQuestion: async (id: string) => void h.calls.push(`reveal:${id}`) }));
@@ -128,6 +137,7 @@ beforeEach(() => {
     h.floating = [];
     h.asks = [];
     h.keepsRunning = false;
+    h.settles = [];
     h.pushNotification.mockReset();
 });
 
@@ -227,6 +237,41 @@ describe("the close warning", () => {
         await tick();
         expect(h.calls).toContain('config:{"window:confirmcloseworking":false}');
         expect(h.calls).toContain("close");
+    });
+});
+
+describe("closing the last window while AgentMux stays running", () => {
+    const floats = [[], [{ label: "floating-1", windowId: "winF" }]];
+    beforeEach(() => {
+        h.windows = 1;
+        h.keepsRunning = true;
+        h.agents = [agent("Korp", true)];
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("asks nothing, its agents keep running (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        expect(closeKeepsAgentsRunning({}, 1, true)).toBe(true);
+        await requestCloseWindow();
+        expect(h.modals).toHaveLength(0);
+        expect(h.calls).toEqual(["agents:win-1", "close"]);
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("says AgentMux keeps running when its agents stop (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.settings = { "agents:always_available": false };
+        expect(closeKeepsAgentsRunning(h.settings, 1, true)).toBe(false);
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain(
+            "This stops 1 agent. AgentMux keeps running; the window stays in Default Workspace and comes back with the next window you open."
+        );
+        expect(h.modals[0].props.description).not.toContain("AgentMux closes");
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("keeps its words when AgentMux ends with the window (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.keepsRunning = false;
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain("This stops 1 agent. AgentMux closes;");
     });
 });
 
@@ -536,5 +581,43 @@ describe("closing the last window while a floating pane holds unsaved Editor tex
         await requestCloseWindow();
         expect(h.asks).toEqual([]);
         expect(h.calls).toContain("close");
+    });
+});
+
+describe("messages a window's panes still hold", () => {
+    it("are sent before a window closes whose agents keep running", async () => {
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["send:in time"]);
+        expect(h.calls).toContain("close");
+    });
+
+    it("go to the message box when the agents end with the window", async () => {
+        h.windows = 1;
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["box:in time"]);
+    });
+
+    it("are sent when the last window closes and AgentMux stays running", async () => {
+        h.windows = 1;
+        h.keepsRunning = true;
+        await requestCloseWindow();
+        expect(h.settles).toEqual(["send:in time"]);
+    });
+
+    it("are left alone until the close is confirmed", async () => {
+        h.settings = { "agents:always_available": false };
+        h.agents = [agent("Korp", true)];
+        await requestCloseWindow();
+        expect(h.settles).toEqual([]);
+        h.modals[0].props.onConfirm(false);
+        await tick();
+        await tick();
+        expect(h.settles).toEqual(["box:in time"]);
+    });
+
+    it("are given back to the pane's box when the window does not close", async () => {
+        h.closeFails = true;
+        await requestCloseWindow().catch(() => {});
+        expect(h.settles).toEqual(["send:in time", "unbox"]);
     });
 });

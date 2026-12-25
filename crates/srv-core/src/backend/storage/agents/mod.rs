@@ -216,6 +216,11 @@ pub struct AgentDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seat: Option<crate::registry::AgentSeat>,
+    /// `true`: the agent holds this computer's steward duty (`Store::agent_steward_get`). From the shared record, filled where
+    /// `seat` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 impl AgentDefinition {
@@ -412,6 +417,7 @@ pub fn test_agent_def(
         model_vendor_base_url: model_vendor_base_url.to_string(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: default_conversation_visibility(),
     }
 }

@@ -427,6 +427,7 @@ function logAndDialogApi() {
         revealInFileExplorer: notInBrowser("Showing a file in its folder"),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
+        showSaveFileDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),
         showImportWorkspaceDialog: resolved(null),
         captureScreenshot: notInBrowser("A screenshot"),

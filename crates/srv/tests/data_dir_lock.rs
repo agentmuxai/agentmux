@@ -6,6 +6,9 @@
 //! the same databases. This drives the real binary's headless start, which takes the lock before anything
 //! else, and checks it refuses with the code the launcher reads.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 use std::process::{Command, Stdio};
 
 #[test]

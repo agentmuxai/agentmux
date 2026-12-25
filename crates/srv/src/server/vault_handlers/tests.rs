@@ -171,6 +171,24 @@ async fn an_entry_in_a_vault_closed_to_agents_is_the_persons_alone_until_they_mo
 }
 
 #[tokio::test]
+async fn a_vault_change_that_names_no_agents_keeps_who_may_use_it() {
+    let app = app().await;
+    let ops = |op: Value| post("/api/v1/host/vault", &[HOST], op);
+    let (s, body) = send(&app, ops(json!({ "op": "vault_create", "name": "Closed", "agents": "none" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let id = body["data"]["vault"]["id"].as_str().unwrap().to_string();
+    for (name, change) in [("Left out", json!({})), ("Null", json!({ "agents": null }))] {
+        let mut op = json!({ "op": "vault_update", "id": id, "name": name });
+        op.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        let (s, body) = send(&app, ops(op)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let (_, body) = send(&app, ops(json!({ "op": "list" }))).await;
+        let now = body["data"]["vaults"].as_array().unwrap().iter().find(|v| v["id"] == id.as_str()).unwrap().clone();
+        assert_eq!((now["name"].as_str(), now["agents"]["mode"].as_str()), (Some(name), Some("none")));
+    }
+}
+
+#[tokio::test]
 async fn an_agents_request_is_answered_with_the_new_entrys_id_only() {
     let app = app().await;
     let ask = {
