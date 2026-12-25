@@ -1234,6 +1234,11 @@
     color: var(--error-color);
 }
 
+.swarm-initiative-item + .swarm-initiative-item {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+}
+
 // Wraps in a narrow pane: the name first, then who set it and where it stands, then the buttons.
 .swarm-initiative {
     display: flex;

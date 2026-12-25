@@ -7,6 +7,7 @@
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupervisorInitiative } from "@/types/rpc/SupervisorInitiative";
 
@@ -126,6 +127,55 @@ describe("InitiativesPanel", () => {
         await waitFor(() => expect(container.textContent).toContain("Nightly build green"));
         fireEvent.click(button(container, "Pause"));
         await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("at most 3"));
+    });
+});
+
+// The pane's meta changes all the time, mostly for reasons that are not the initiatives'.
+describe("InitiativesPanel while the pane changes under it", () => {
+    const live = async () => {
+        rpc.list.mockImplementation(async () => listed(initiative()));
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({ title: "a" });
+        const shown = render(() => <InitiativesPanel blockId="pane-1" meta={meta()} onClose={vi.fn()} />);
+        await waitFor(() => expect(shown.container.textContent).toContain("Nightly build green"));
+        const moves = async () => {
+            setMeta({ title: "b" });
+            setMeta({ title: "b", "supervisor:aims": { active: 1, slipped: true } });
+            await waitFor(() => expect(rpc.list.mock.calls.length).toBeGreaterThan(1));
+            await new Promise((done) => setTimeout(done, 0));
+        };
+        return { ...shown, setMeta, moves };
+    };
+
+    it("reads the list again only when the initiatives' summary moves", async () => {
+        const { setMeta } = await live();
+        setMeta({ title: "b" });
+        setMeta({ title: "c" });
+        await new Promise((done) => setTimeout(done, 0));
+        expect(rpc.list.mock.calls.length).toBe(1);
+    });
+
+    it("keeps what is being typed in an open edit", async () => {
+        const { container, moves } = await live();
+        fireEvent.click(button(container, "Edit"));
+        fireEvent.input(container.querySelector("input")!, { target: { value: "Half typed" } });
+        await moves();
+        expect(container.querySelector("input")!.value).toBe("Half typed");
+    });
+
+    it("keeps the question about ending one", async () => {
+        const { container, moves } = await live();
+        fireEvent.click(button(container, "End"));
+        await moves();
+        expect(button(container, "End initiative")).toBeTruthy();
+    });
+
+    it("keeps why a change was refused", async () => {
+        rpc.save.mockRejectedValue(new Error("LIMIT: an agent has at most 3 active initiatives"));
+        const { container, moves } = await live();
+        fireEvent.click(button(container, "Pause"));
+        await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
+        await moves();
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain("at most 3");
     });
 });
 

@@ -7,7 +7,7 @@
  * docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I5.
  */
 
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import { Button, CloseButton, ConfirmPanel, Field, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
@@ -146,7 +146,9 @@ export function InitiativesPanel(props: {
     onClose: () => void;
 }): JSX.Element {
     const [list, setList] = createSignal<SupervisorInitiatives | null>(null);
+    /** Why the last change was refused; a list read in the background says nothing about it. */
     const [error, setError] = createSignal<string | null>(null);
+    const [unread, setUnread] = createSignal<string | null>(null);
     /** The initiative being edited, "new" for one being added, null for neither. */
     const [editing, setEditing] = createSignal<string | null>(null);
 
@@ -154,13 +156,15 @@ export function InitiativesPanel(props: {
     const load = async () => {
         try {
             setList(await RpcApi.SupervisorInitiativesCommand(TabRpcClient, { block_id: props.blockId }));
-            setError(null);
+            setUnread(null);
         } catch (e) {
-            setError(words(e));
+            setUnread(words(e));
         }
     };
-    // srv writes a summary to the pane when a look or a change moves something: the list is read again then.
-    createEffect(on(() => `${props.blockId} ${JSON.stringify(props.meta?.["supervisor:aims"] ?? null)}`, () => void load()));
+    // srv writes a summary to the pane when a look or a change moves something: the list is read again then, and not
+    // for the rest of the pane's meta, which changes all the time.
+    const moved = createMemo(() => `${props.blockId} ${JSON.stringify(props.meta?.["supervisor:aims"] ?? null)}`);
+    createEffect(on(moved, () => void load()));
 
     /** Send a change; whether it was taken. */
     const send = async (change: Sent) => {
@@ -179,6 +183,8 @@ export function InitiativesPanel(props: {
     };
 
     const items = () => list()?.initiatives ?? [];
+    // A row is kept by its id, so an open edit or question outlives a list read again.
+    const ids = createMemo(() => items().map((i) => i.id));
     const full = () => items().filter((i) => i.state === "active").length >= ACTIVE_MAX;
 
     return (
@@ -197,7 +203,7 @@ export function InitiativesPanel(props: {
                 <span class="swarm-initiatives-title">{t("swarm.initiatives.title")}</span>
                 <CloseButton size="sm" onClick={() => props.onClose()} />
             </div>
-            <Show when={error()}>
+            <Show when={error() ?? unread()}>
                 {(why) => (
                     <div class="swarm-initiatives-error" role="alert">
                         {why()}
@@ -210,12 +216,18 @@ export function InitiativesPanel(props: {
             <Show when={list() && items().length === 0 && editing() !== "new"}>
                 <div class="swarm-initiatives-note">{t("swarm.initiatives.none")}</div>
             </Show>
-            <For each={items()}>
-                {(i) => (
-                    <Show when={editing() !== i.id} fallback={<Editor from={i} onSave={(w) => save(i.id, w)} onCancel={() => setEditing(null)} />}>
-                        <Row initiative={i} send={send} onEdit={() => setEditing(i.id)} />
-                    </Show>
-                )}
+            <For each={ids()}>
+                {(id) => {
+                    // The last known one while the row is on its way out.
+                    const i = createMemo<SupervisorInitiative>((was) => items().find((one) => one.id === id) ?? was!);
+                    return (
+                        <div class="swarm-initiative-item">
+                            <Show when={editing() !== id} fallback={<Editor from={i()} onSave={(w) => save(id, w)} onCancel={() => setEditing(null)} />}>
+                                <Row initiative={i()} send={send} onEdit={() => setEditing(id)} />
+                            </Show>
+                        </div>
+                    );
+                }}
             </For>
             <Show when={full()}>
                 <div class="swarm-initiatives-note">{t("swarm.initiatives.full")}</div>
