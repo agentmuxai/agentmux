@@ -171,3 +171,43 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
+
+/// What the updates a window got for `block` say the agent is wanted to be, oldest first.
+fn desired_told(rx: &mut crate::backend::eventbus::WsReceivers, block: &str) -> Vec<String> {
+    let oref = format!("block:{block}");
+    let mut told = Vec::new();
+    while let Ok(frame) = rx.priority.try_recv() {
+        if frame["oref"] == oref.as_str() {
+            told.extend(frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string));
+        }
+    }
+    told
+}
+
+/// A pane reads `agent:desired` from its window's copy of the block: a start that only wrote the store
+/// left it saying the agent was stopped while the agent ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_start_of_a_stopped_agent_tells_open_windows_it_is_wanted_running() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, tabs) = parked_agent(&state, "ag-tell").await;
+    let mut rx = state.event_bus.register_ws("attach-tells", "");
+    let stop = || agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    let running = Some("running".to_string());
+
+    stop();
+    agent_attach::start_agent(&state, "ag-tell").await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "a start with no pane");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open that attaches the parked block");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open where the pane already is");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[0]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open from another tab");
+}
