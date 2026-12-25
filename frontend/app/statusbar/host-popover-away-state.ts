@@ -17,9 +17,8 @@ export const AWAY_SETTING = "away:allow";
 
 /** How often the list is read while a code is showing, so a browser that just paired appears without a click. */
 export const WATCH_MS = 4000;
-
-/** How often the list is read while a pairing waits for the browser's key and no code is showing: slower, and only while it waits. */
-export const WAITING_MS = 10000;
+/** How often it is read with no code showing, while a pairing waits for the browser's key. */
+export const WAITING_MS = 10_000;
 
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
 export type AwayCode = { code: string; expiresAt: number };
@@ -49,18 +48,18 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
 /** Whether a pairing still waits for its check code and can get one: only then is the list read again for it. */
 const awaitsCode = (p: AwayPairingInfo): boolean => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code && !p.pair_again && !p.stopped_for_safety;
 
-/** The slower read while some pairing waits for the browser's key: `sync` starts it when one does and ends it when none does; `stop` ends it. */
-function createWaitingWatch(read: () => Promise<void>, anyWaiting: () => boolean) {
-    let timer: ReturnType<typeof setInterval> | undefined;
+/** One read of the list after `WAITING_MS`. Starting it again, or stopping it, drops the one not yet made. */
+function createLaterRead(read: () => void) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
-        if (timer !== undefined) clearInterval(timer);
+        if (timer !== undefined) clearTimeout(timer);
         timer = undefined;
     };
-    const sync = () => {
-        if (!anyWaiting()) return stop();
-        if (timer === undefined) timer = setInterval(() => void read(), WAITING_MS);
+    const start = () => {
+        stop();
+        timer = setTimeout(read, WAITING_MS);
     };
-    return { sync, stop };
+    return { start, stop };
 }
 
 /** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
@@ -103,11 +102,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
-    // The slower read while a pairing waits for the browser's key: apart from the code's own timers, so a new code does not end it.
-    const waiting = createWaitingWatch(
-        () => refresh(),
-        () => allowed() && pairings().some(awaitsCode),
-    );
+    const later = createLaterRead(() => void refresh());
 
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
@@ -120,13 +115,23 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     onCleanup(() => {
         generation++;
         stopTimers();
-        waiting.stop();
+        later.stop();
     });
 
     // Reads of the list, numbered as they are asked: an answer older than the one on screen is dropped, so a slow read from
     // before a Disconnect cannot put the browser back.
     let asked = 0;
     let shown = 0;
+
+    /**
+     * A pairing with no check code yet gets one when the browser sends its key, which nothing here is told of: the list is
+     * read again while one waits for it and can still get it. With a code on screen the watch is already reading it, and with
+     * AgentMux Away off nothing is read again.
+     */
+    const readWhileWaiting = () => {
+        if (allowed() && code() === null && pairings().some(awaitsCode)) later.start();
+        else later.stop();
+    };
 
     /** Reads the browsers paired from this computer. A failure is said, so the list is never silently empty; the list stays as it was. */
     const refresh = async (): Promise<void> => {
@@ -141,10 +146,11 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             setListError(null);
             // A disconnected pairing goes from the list, but one stopped for safety stays until the person has seen why.
             setPairings(out.pairings.filter((p) => !p.revoked || p.stopped_for_safety));
-            waiting.sync();
         } catch (e) {
-            if (!stale()) setListError(refusalText(e));
+            if (stale()) return;
+            setListError(refusalText(e));
         }
+        readWhileWaiting();
     };
 
     /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
@@ -167,10 +173,13 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
             setCode({ code: out.code, expiresAt: out.expires_at });
             setLeft(Math.max(0, out.expires_at - now()));
             tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
-            expiry = setTimeout(() => {
-                clearCode();
-                void refresh();
-            }, Math.max(0, out.expires_at - now()));
+            expiry = setTimeout(
+                () => {
+                    clearCode();
+                    void refresh();
+                },
+                Math.max(0, out.expires_at - now())
+            );
             watch = setInterval(() => void refresh(), WATCH_MS);
         } catch (e) {
             if (started === generation) setError(refusalText(e));
@@ -185,7 +194,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
     const turnedOff = () => {
         generation++;
         clearCode();
-        waiting.stop();
+        later.stop();
         setError(null);
         setListError(null);
     };

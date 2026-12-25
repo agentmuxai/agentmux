@@ -210,7 +210,8 @@ impl RuntimeMode {
 }
 
 /// True when this binary is running from one of our known dev-build
-/// output directories (`dist/cef-dev*/`, `target/debug/`, `target/release/`).
+/// output directories (`dist/cef-dev*/`, `target/debug/`, `target/release/`, or cargo's output under a target folder of
+/// any other name).
 /// Walks ancestors to handle nested cases (CEF subprocesses run from a
 /// `runtime/` subdir even in dev). Path-only — does not read env.
 pub fn is_dev_build_exe(exe_dir: &Path) -> bool {
@@ -616,7 +617,8 @@ pub fn recorded_channel() -> Option<String> {
 /// `runtime/` even in dev).
 fn exe_dir_is_dev_build(exe_dir: &Path) -> bool {
     // Match any ancestor of exe_dir that ends in a known build dir name.
-    // We accept: dist/cef-dev/<...>, target/debug/<...>, target/release/<...>
+    // We accept: dist/cef-dev/<...>, target/debug/<...>, target/release/<...>, and any folder cargo builds into
+    // (`CARGO_TARGET_DIR`), which holds its `.cargo-lock`.
     let mut cur = Some(exe_dir);
     while let Some(p) = cur {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -628,6 +630,7 @@ fn exe_dir_is_dev_build(exe_dir: &Path) -> bool {
 
         if (parent_name == "dist" && name.starts_with("cef-dev"))
             || (parent_name == "target" && (name == "debug" || name == "release"))
+            || p.join(".cargo-lock").is_file()
         {
             return true;
         }
@@ -1022,6 +1025,19 @@ mod tests {
     }
 
     // ── derive_clone_id ─────────────────────────────────────────────
+
+    /// A build with `CARGO_TARGET_DIR` set must not take itself for an install, and so run on the real home.
+    #[test]
+    fn a_cargo_output_folder_is_a_dev_build_whatever_its_target_folder_is_called() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let out = tmp.path().join("my-build/debug");
+        std::fs::create_dir_all(out.join("deps")).unwrap();
+        assert!(!is_dev_build_exe(&out), "a folder only named debug");
+        std::fs::write(out.join(".cargo-lock"), b"").unwrap();
+        assert!(is_dev_build_exe(&out));
+        assert!(is_dev_build_exe(&out.join("deps")));
+        assert!(!is_dev_build_exe(tmp.path()));
+    }
 
     #[test]
     fn derive_clone_id_returns_16_hex_chars_when_marker_present() {

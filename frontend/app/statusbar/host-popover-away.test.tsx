@@ -397,4 +397,44 @@ describe("AgentMux Away in the host popover", () => {
         fireEvent.click(screen.getByRole("switch", { name: "Allow AgentMux Away" }));
         expect(await screen.findByTestId("away-switch-error")).toHaveTextContent("only the person at this computer can change this");
     });
+
+    it("keeps reading the list while a pairing waits for the browser's key, and stops once none does", async () => {
+        vi.useFakeTimers();
+        try {
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("p1", 1)] }));
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(2);
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("p1", 1, false, { check_code: CODE })] }));
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(screen.getByTestId("away-check-code")).toHaveTextContent(CODE);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(3);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("stops that reading when AgentMux Away is turned off", async () => {
+        vi.useFakeTimers();
+        try {
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("p1", 1)] }));
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(1);
+            setSettings({});
+            // One read as it goes off: the paired browsers stay listed, to be disconnected. None after that.
+            await vi.advanceTimersByTimeAsync(0);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(rpc.AwayPairingsCommand).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

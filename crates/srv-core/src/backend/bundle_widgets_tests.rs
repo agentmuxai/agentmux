@@ -184,6 +184,7 @@ fn a_same_files_install_that_isnt_approved_isnt_unchanged() {
         files_url: None,
         implied: false,
         folder: String::new(),
+        pack: None,
     };
     assert!(preview(&w, &declared, &[installed(WidgetState::Approved)], no_signature).same_as_installed);
     assert!(!preview(&w, &declared, &[installed(WidgetState::NeedsApproval)], no_signature).same_as_installed);
