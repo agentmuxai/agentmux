@@ -423,11 +423,18 @@ pub(super) fn leaves_stopped(block: &Block, controller_type: &str, force: bool) 
     leaves
 }
 
-/// Start the agent controller just registered. For an agent somebody stopped, put it in the state a stop leaves one in
-/// instead: no process, `done`, and started by the next message or an explicit start.
-fn start_new(ctrl: &dyn Controller, leave_stopped: bool, block: &Block, rt_opts: Option<serde_json::Value>, force: bool) -> Result<(), String> {
+/// A controller that can be registered for an agent somebody stopped. Every agent controller has to say how.
+pub(super) trait LeftStopped: Controller {
+    /// Say `done`, as after a stop, on a controller that has started nothing: no process is ended and no record is written.
+    /// The next message or an explicit start runs the agent.
+    fn left_stopped(&self);
+}
+
+/// Start the agent controller just registered, or leave it stopped for an agent somebody stopped.
+fn start_new<C: LeftStopped>(ctrl: &C, leave_stopped: bool, block: &Block, rt_opts: Option<serde_json::Value>, force: bool) -> Result<(), String> {
     if leave_stopped {
-        ctrl.stop(true, STATUS_DONE)
+        ctrl.left_stopped();
+        Ok(())
     } else {
         ctrl.start(block.meta.clone(), rt_opts, force)
     }

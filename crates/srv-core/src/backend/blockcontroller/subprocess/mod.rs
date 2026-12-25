@@ -614,6 +614,13 @@ impl SubprocessController {
     }
 }
 
+impl super::resync_steps::LeftStopped for SubprocessController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), super::STATUS_DONE);
+        self.publish_status();
+    }
+}
+
 impl Controller for SubprocessController {
     fn start(
         &self,
