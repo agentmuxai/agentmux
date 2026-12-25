@@ -64,7 +64,7 @@ mod tests {
             ("srv-core/src/own_folder_test_init.rs", "compares a test's home with the account's"),
         ];
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let mut folders: Vec<_> = ["common", "srv-core", "srv"].iter().map(|c| crates.join(c).join("src")).collect();
+        let mut folders: Vec<_> = ["common", "srv-core", "srv", "bashwrap", "launcher", "mcp"].iter().map(|c| crates.join(c).join("src")).collect();
         let (mut read, mut asking) = (0, Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(&folder).unwrap() {

@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 static IS_TEST_PROGRAM: AtomicBool = AtomicBool::new(false);
 static NAMED: RwLock<Option<PathBuf>> = RwLock::new(None);
@@ -47,12 +47,30 @@ pub fn name_for_tests(home: &Path) -> Named {
     Named { before: NAMED.write().unwrap_or_else(PoisonError::into_inner).replace(home.to_path_buf()) }
 }
 
-/// Names a home in the temp folder for all of this program's tests, unless it has one, and answers with the one it has. For a test that
-/// asks where the home is and writes nothing there: the folder is not made.
+/// Names a home in the temp folder for all of this program's tests, unless it has one, and answers with the one it has. The folder is
+/// not made here. What a test makes in it goes when the program ends.
 pub fn name_a_temp_one_for_tests() -> PathBuf {
     this_is_a_test_program();
     let mut named = NAMED.write().unwrap_or_else(PoisonError::into_inner);
-    named.get_or_insert_with(|| std::env::temp_dir().join(format!("agentmux-tests-home-{}", std::process::id()))).clone()
+    named.get_or_insert_with(a_temp_one).clone()
+}
+
+fn a_temp_one() -> PathBuf {
+    static TEMP: OnceLock<PathBuf> = OnceLock::new();
+    extern "C" {
+        fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn remove() {
+        if let Some(home) = TEMP.get() {
+            let _ = std::fs::remove_dir_all(home);
+        }
+    }
+    TEMP.get_or_init(|| {
+        // SAFETY: `remove` takes nothing, does not unwind and stays for as long as the program does.
+        unsafe { atexit(remove) };
+        std::env::temp_dir().join(format!("agentmux-tests-home-{}", std::process::id()))
+    })
+    .clone()
 }
 
 /// A home named by [`name_for_tests`].

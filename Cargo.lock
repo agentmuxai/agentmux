@@ -118,7 +118,6 @@ dependencies = [
  "chrono",
  "clap",
  "ctor",
- "dirs 5.0.1",
  "libc",
  "portable-pty",
  "reqwest",
