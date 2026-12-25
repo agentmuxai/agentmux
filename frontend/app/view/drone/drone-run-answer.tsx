@@ -21,6 +21,26 @@ function askedStep(reason: string | undefined): string {
     return /^block (.+) was running when the run stopped/.exec(reason ?? "")?.[1] ?? "";
 }
 
+/** What the skipped step is taken to have said, and the answer that skips it: the person's own, like the two confirm
+ *  panels beside it. */
+function SkipForm(props: { said: string; busy: boolean; onSaid: (said: string) => void; onKeep: () => void; onSkip: () => void }): JSX.Element {
+    return (
+        <div class="drone-run-answer-skip" data-operator-only="">
+            <Field label={t("drone.answer.said")} description={t("drone.answer.saidHelp")} layout="stacked">
+                <TextArea rows={2} value={props.said} onInput={(e) => props.onSaid(e.currentTarget.value)} />
+            </Field>
+            <div class="drone-run-answer-choices">
+                <Button density="compact" onClick={props.onKeep} disabled={props.busy}>
+                    {t("drone.answer.keepWaiting")}
+                </Button>
+                <Button density="compact" busy={props.busy} onClick={props.onSkip}>
+                    {t("drone.answer.skipConfirm")}
+                </Button>
+            </div>
+        </div>
+    );
+}
+
 export function DroneRunAnswer(props: { runId: string; reason: string | undefined; onAnswered: () => void }): JSX.Element {
     const step = createMemo(() => askedStep(props.reason));
     const [asked, setAsked] = createSignal<Asked>("");
@@ -87,20 +107,13 @@ export function DroneRunAnswer(props: { runId: string; reason: string | undefine
                     </ConfirmPanel>
                 </Match>
                 <Match when={asked() === "skip"}>
-                    {/* The person's own answer, like the two confirm panels beside it. */}
-                    <div class="drone-run-answer-skip" data-operator-only="">
-                        <Field label={t("drone.answer.said")} description={t("drone.answer.saidHelp")} layout="stacked">
-                            <TextArea rows={2} value={said()} onInput={(e) => setSaid(e.currentTarget.value)} />
-                        </Field>
-                        <div class="drone-run-answer-choices">
-                            <Button density="compact" onClick={() => setAsked("")} disabled={busy()}>
-                                {t("drone.answer.keepWaiting")}
-                            </Button>
-                            <Button density="compact" busy={busy()} onClick={() => answer("skip", said())}>
-                                {t("drone.answer.skipConfirm")}
-                            </Button>
-                        </div>
-                    </div>
+                    <SkipForm
+                        said={said()}
+                        busy={busy()}
+                        onSaid={setSaid}
+                        onKeep={() => setAsked("")}
+                        onSkip={() => answer("skip", said())}
+                    />
                 </Match>
                 <Match when={asked() === "cancel"}>
                     <ConfirmPanel
