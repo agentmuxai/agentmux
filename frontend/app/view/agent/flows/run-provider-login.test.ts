@@ -574,6 +574,34 @@ describe("runProviderLogin", () => {
         );
     });
 
+    it("reconnecting an agy account waits for a new sign-in: the rejected one's file is still there (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // the person is still signing in
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(3);
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
     it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
         const outcome = await runProviderLogin({
             provider: agy,
