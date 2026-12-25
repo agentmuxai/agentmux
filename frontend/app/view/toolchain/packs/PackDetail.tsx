@@ -8,7 +8,7 @@ import { For, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { describePermission } from "@/app/view/settings/sections/widget-permissions";
+import { permissionList } from "./PackAskPanel";
 import { packMaker } from "./pack-words";
 import { packsApi, type PackAsk, type PackRow } from "./packs-api";
 
@@ -66,9 +66,7 @@ export function PackDetail(props: PackDetailProps): JSX.Element {
                 {(w) => (
                     <div class="pack-pane">
                         <strong>{w.name}</strong> <span class="pack-muted">{w.version}</span>
-                        <ul class="pack-permissions">
-                            <For each={w.permissions}>{(p) => <li>{describePermission(p).text}</li>}</For>
-                        </ul>
+                        {permissionList(w.permissions)}
                     </div>
                 )}
             </For>

@@ -623,6 +623,7 @@
     "toolchain.packs.olderData": "The older version may not understand data the newer one saved.",
     "toolchain.packs.otherFiles": "Also in the pack: {{files}}",
     "toolchain.packs.pane.added": "added",
+    "toolchain.packs.pane.changed": "changed",
     "toolchain.packs.pane.unchanged": "unchanged",
     "toolchain.packs.pane.updated": "updated",
     "toolchain.packs.panes": "Panes it brought",

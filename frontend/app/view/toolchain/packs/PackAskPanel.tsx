@@ -14,7 +14,7 @@ import type { PackAsk, PackAskWidget } from "./packs-api";
 import { packsWaiting, refreshPacks } from "./packs-store";
 import { getApi } from "@/store/global";
 
-function permissionList(permissions: string[]): JSX.Element {
+export function permissionList(permissions: string[]): JSX.Element {
     return (
         <Show when={permissions.length > 0} fallback={<p>{t("toolchain.packs.noPermissions")}</p>}>
             <ul class="pack-permissions">
@@ -24,13 +24,24 @@ function permissionList(permissions: string[]): JSX.Element {
     );
 }
 
-function paneEntry(w: PackAskWidget, showChange: boolean): JSX.Element {
+/** What the question says happens to a pane, or null for a first install, where every pane is new. */
+function changeOf(ask: PackAsk, w: PackAskWidget): string | null {
+    if (ask.change === "install") return null;
+    // Going back puts an older version there: "updated" would say the opposite.
+    return ask.change === "downgrade" && w.change === "updated" ? "changed" : w.change;
+}
+
+function paneEntry(w: PackAskWidget, change: string | null): JSX.Element {
     return (
         <div class="pack-pane">
             <strong>{w.name}</strong> <span class="pack-muted">{w.version}</span>
-            <Show when={showChange}>
-                {" "}
-                <span class="pack-muted">{t(`toolchain.packs.pane.${w.change}`)}</span>
+            <Show when={change}>
+                {(word) => (
+                    <>
+                        {" "}
+                        <span class="pack-muted">{t(`toolchain.packs.pane.${word()}`)}</span>
+                    </>
+                )}
             </Show>
             {permissionList(w.permissions)}
         </div>
@@ -90,7 +101,7 @@ function PackAskPanel(props: {
                         </For>
                     </div>
                 </Show>
-                <For each={props.ask.widgets}>{(w) => paneEntry(w, changed())}</For>
+                <For each={props.ask.widgets}>{(w) => paneEntry(w, changeOf(props.ask, w))}</For>
                 <For each={adopted()}>{(w) => <p>{t("toolchain.packs.adopts", { name: w.name })}</p>}</For>
                 <Show when={props.ask.removedWidgets.length > 0}>
                     <p>{t("toolchain.packs.removedPanes", { names: props.ask.removedWidgets.join(", ") })}</p>

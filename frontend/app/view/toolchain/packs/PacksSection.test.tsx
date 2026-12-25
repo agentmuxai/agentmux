@@ -170,6 +170,16 @@ describe("AgentMux Packs", () => {
         show();
         await screen.findByText("Go back from Acme Desk 1.0.0 to 0.9.0?");
         expect(screen.getByText("The older version may not understand data the newer one saved.")).toBeInTheDocument();
+        // Going back to an older pane is not an update of it.
+        expect(screen.getByText("changed")).toBeInTheDocument();
+        expect(screen.queryByText("updated")).toBeNull();
+    });
+
+    it("says on the open card that a pane has no permissions, as the question does", async () => {
+        srv({ packs: [row({ widgets: [{ id: "acme.jar", name: "Jar", version: "1.0.0", permissions: [], hasData: false }] })] });
+        show();
+        await open();
+        expect(await screen.findByText("No permissions")).toBeInTheDocument();
     });
 
     it("says who asked, and warns of another key", async () => {
