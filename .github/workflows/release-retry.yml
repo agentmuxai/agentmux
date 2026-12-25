@@ -1,10 +1,11 @@
 # owner: platform (AgentY's seat)
 # Release retry: a release run that failed for a known infrastructure reason is tried again once.
 #
-# Every 15 minutes this looks at the newest Release run. When it failed, is its first attempt, is less than 12 hours old and EVERY
-# failed job's log matches a rule of scripts/release-retry-rules.json (the disk image tool busy, a registry's rate limit, a runner
-# that lost its connection, the compiler out of memory, a package download that failed on the network), it runs the failed jobs
-# again, once. A failure the list does not know stays red. The summary names jobs and rules, never log text.
+# Every 15 minutes this looks at the newest Release run. When it failed, is its first attempt, is less than 12 hours old, has not
+# made its release public and EVERY failed job's log matches a rule of scripts/release-retry-rules.json (the disk image tool busy,
+# a registry's rate limit, a runner that lost its connection, the compiler out of memory, a package download that failed on the
+# network), it runs the failed jobs again, once. A failure the list does not know stays red. The summary names jobs and rules,
+# never log text.
 # docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 4. The re-run is the one a person does with "Re-run failed jobs": the
 # gated jobs (the signing environments) ask for their approval again as they do then.
 name: Release retry

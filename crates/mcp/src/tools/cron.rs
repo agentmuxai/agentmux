@@ -325,7 +325,11 @@ async fn run_cron_report(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 /// One run on one line: state (and reason), outcome, when, cost, summary.
 fn run_brief(r: &serde_json::Value) -> String {
     let s = |k: &str| r[k].as_str().unwrap_or("");
-    let mut state = s("state").to_string();
+    // A run that ended while waiting keeps `pending`: its end time says it waits no more (srv's `ended_pending`).
+    let mut state = match s("state") {
+        "pending" if r["ended_at_ms"].is_i64() => (if s("reason") == "expired" { "missed" } else { "skipped" }).to_string(),
+        other => other.to_string(),
+    };
     if !s("reason").is_empty() {
         state = format!("{state} ({})", s("reason"));
     }
@@ -382,6 +386,16 @@ mod tests {
         assert!(drone_job_body(&json!({ "drone_id": "d1", "expression": "* * * * *" })).is_err(), "a name is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n" })).is_err(), "a trigger is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *", "event": { "source": "poll" } })).is_err(), "not both");
+    }
+
+    #[test]
+    fn a_run_that_ended_while_waiting_does_not_read_as_pending() {
+        let run = |reason: &str, ended: serde_json::Value| {
+            run_brief(&json!({ "id": "r1", "state": "pending", "reason": reason, "outcome": "unknown", "ended_at_ms": ended }))
+        };
+        assert!(run("paused", json!(1_800_000_000_000i64)).contains("skipped (paused)"), "{}", run("paused", json!(1)));
+        assert!(run("expired", json!(1_800_000_000_000i64)).contains("missed (expired)"));
+        assert!(run("target_stopped", serde_json::Value::Null).contains("pending (target_stopped)"), "still waiting");
     }
 
     #[test]

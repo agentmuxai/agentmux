@@ -51,12 +51,19 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             return 2;
         }
     };
-    if let Err(e) = store_change_allowed(paths, args, current.secret_store, plan.settings.secret_store) {
+    if let Err(e) = answers_allowed(paths, args, current.secret_store, &plan.settings) {
         println!();
         warn!("setup: {e}");
         return 2;
     }
     println!("\nSetting up");
+    // The one step here that can fail on what the person's own files hold comes first, while the server still runs.
+    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
+        if let Err(e) = set_lan(&settings_file, on) {
+            return fail(&format!("cannot change the local network setting: {e}"));
+        }
+        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
+    }
     // The server stops first, so the new choices and the service take effect at its next start. With none running there is
     // nothing to say.
     if plan.start && state::read(&paths.instance_dir).is_some() {
@@ -70,12 +77,6 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&format!("cannot write the settings: {e}"));
     }
     println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
-    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
-        if let Err(e) = set_lan(&settings_file, on) {
-            return fail(&format!("cannot change the local network setting: {e}"));
-        }
-        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
-    }
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
@@ -105,6 +106,20 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     } else {
         0
     }
+}
+
+/// What setup refuses once the answers are in, before anything is changed or stopped.
+fn answers_allowed(paths: &DataPaths, args: &setup::SetupArgs, from: settings::SecretStore, to: &settings::Settings) -> Result<(), String> {
+    if let Some(refusal) = port_refusal(to.port, running(paths).map(|s| [s.web_port, s.ws_port])) {
+        return Err(refusal);
+    }
+    store_change_allowed(paths, args, from, to.secret_store)
+}
+
+/// The refusal for a port another program holds, asked before setup changes or stops anything: one typed as an answer has
+/// not been looked at yet (#51461). `ours` are the running server's own two ports.
+fn port_refusal(port: u16, ours: Option<[u16; 2]>) -> Option<String> {
+    (doctor::port_free_for(port, ours) == Some(false)).then(|| format!("{}. Nothing was changed.", winsvc_plan::port_taken(port, "agentmux setup --port <port>")))
 }
 
 /// `network:lan_discovery` in the settings file this server reads, set in place: the file's comments and layout stay, and
@@ -275,5 +290,15 @@ mod tests {
         std::fs::write(&broken, "{ not json").unwrap();
         assert!(set_lan(&broken, true).is_err());
         assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json", "a file with a mistake in it is not replaced");
+    }
+
+    /// A port typed at setup's question is looked at before anything is stopped or saved (#51461).
+    #[test]
+    fn a_port_another_program_holds_is_refused_and_the_servers_own_are_not() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = held.local_addr().unwrap().port();
+        let words = port_refusal(taken, Some([7380, 7381])).expect("another program holds it");
+        assert!(words.contains(&taken.to_string()) && words.contains("Nothing was changed"), "{words}");
+        assert_eq!(port_refusal(7380, Some([7380, 7381])), None, "the running server's own ports");
     }
 }

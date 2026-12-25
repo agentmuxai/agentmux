@@ -33,8 +33,10 @@ import { isBangCommand, parseBangCommand } from "../bang-command";
 import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
+import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
+import { rowCanSendKept } from "../failure/failure-accessory";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
@@ -298,6 +300,8 @@ export interface UseAgentCommands {
      * authFailureToPreserve snapshot knows it is stale (#2338).
      */
     flushPendingControllerRefresh: () => Promise<boolean>;
+    /** A deferred refresh is waiting for the backend to confirm the turn ended (`useFocusRepoll` asks it). */
+    awaitingIdleForRefresh: () => boolean;
 }
 
 // Slash commands are data-driven via `frontend/app/view/agent/commands/`
@@ -328,6 +332,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         closeHelp: help.closeHelp,
         availableCommands: () => s.registry().list(buildCommandContext(opts, s)),
         flushPendingControllerRefresh: () => flushPendingControllerRefresh(opts, s),
+        awaitingIdleForRefresh: () => s.controllerRefreshPendingUntilIdle && !opts.isBackendTurnConfirmedIdle(),
         btwOverlay: btw.btwOverlay,
         closeBtw: btw.closeBtw,
         askSideQuestion: btw.askSideQuestion,
@@ -438,6 +443,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     // sends (#1484). Holds the promise, not a flag, so a caller can await an
     // in-progress drain: sendMessage's idle path must let the drain that
     // flushPendingControllerRefresh starts finish before its own send (#2338).
+    onCleanup(registerUnsentTaker(opts.blockId, () => takeAllHeld(opts, s)));
     onCleanup(() => {
         s.heldQueue.length = 0;
         s.inFlightHeldFlush = null;
@@ -729,6 +735,7 @@ async function sendMessage(
     if (attachments.length > 0) s.attachmentsByMessage.set(messageId, attachments);
     if (system) s.systemMessages.add(messageId);
     if (resend) s.resendMessages.add(messageId);
+    takeKeptIfSending(opts.blockId, message, attachments);
 
     queuePendingMessage(opts, call, messageId);
 
@@ -1038,8 +1045,8 @@ function checkAuthGuard(
     if (!authFailureToPreserve && !liveAuthFailure) {
         opts.setAuthNotice(
             loginStillWaiting
-                ? "Not logged in yet — wait for the login attempt to finish, then try again."
-                : "Not logged in — run /login to sign in, then send again.",
+                ? "Not logged in yet — your message is kept. Wait for the login attempt to finish."
+                : "Not logged in — your message is kept. Run /login to sign in.",
         );
     }
     keepUnsent(opts, s, messageId, message, s.resendMessages.has(messageId));
@@ -1122,8 +1129,8 @@ async function postToBackend(
         });
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
-        // This pane is the agent's live one: a message kept from an earlier refusal is stale.
-        forgetRefusedSend(opts.blockId);
+        // This message got through, so one still kept from an earlier refusal is another: it goes back to the composer.
+        void restoreRefusedSend(opts.blockId);
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
@@ -1133,7 +1140,7 @@ async function postToBackend(
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
         // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
-        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
+        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackUnlessRowSends(opts);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
@@ -1160,11 +1167,12 @@ async function postToBackend(
 /** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
 const REFUSAL_ROW_WAIT_MS = 1_000;
 
-/** A refused message with no failure row has no Retry and no Dismiss, so nothing would offer it again: it goes back
- *  to the composer with its attachments and no copy is kept. With a row it stays kept, and Dismiss gives it back. */
-function giveBackWithoutRow(opts: UseAgentCommandsOptions): void {
+/** A refused message with no failure row, or one whose row cannot send it (no container runtime), would never be offered
+ *  again: it goes back to the composer with its attachments. Otherwise it stays kept, and Dismiss gives it back. */
+function giveBackUnlessRowSends(opts: UseAgentCommandsOptions): void {
     setTimeout(() => {
-        if (!paneSnapshot(opts.blockId)?.failure) void restoreRefusedSend(opts.blockId);
+        const failure = paneSnapshot(opts.blockId)?.failure;
+        if (!failure || !rowCanSendKept(failure.data.code)) void restoreRefusedSend(opts.blockId);
     }, REFUSAL_ROW_WAIT_MS);
 }
 
@@ -1354,6 +1362,13 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     return attachments?.length ? { text: item.text, attachments } : { text: item.text };
+}
+
+/** Every held message of the person's, oldest first, each taken back as ArrowUp takes one. For Shut down. */
+function takeAllHeld(opts: UseAgentCommandsOptions, s: CommandsState): UnsentMessage[] {
+    const messages: UnsentMessage[] = [];
+    for (let held = recallLatestHeld(opts, s); held; held = recallLatestHeld(opts, s)) messages.unshift(held);
+    return messages;
 }
 
 /** What taking back a message srv holds needs from this pane. */

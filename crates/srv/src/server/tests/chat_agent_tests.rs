@@ -124,6 +124,28 @@ async fn react_mark_read_and_members_go_through_the_same_store() {
 }
 
 #[tokio::test]
+async fn reactions_and_read_marks_have_a_minutes_allowance_each() {
+    let state = test_state();
+    let jory = agent("toolmarks");
+    let c = dm_with(&state, "toolmarks");
+    let m = person_says(&state, &c, "ship it", 2_000);
+    let react = |n: i64| call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍", "on": n % 2 == 0 }), 100_000 + n);
+    let mark = |n: i64| call(&state, &jory, "mark_read", json!({ "conversation": c }), 100_000 + n);
+    for n in 0..30 {
+        react(n).unwrap();
+    }
+    let e = react(30).unwrap_err();
+    assert!(e.starts_with("RATE_LIMITED:") && e.contains("try again in"), "{e}");
+    // Its own allowance: the reactions have used none of it.
+    for n in 0..30 {
+        mark(n).unwrap();
+    }
+    assert!(mark(30).unwrap_err().starts_with("RATE_LIMITED:"));
+    react(61_000).unwrap();
+    mark(61_000).unwrap();
+}
+
+#[tokio::test]
 async fn a_request_without_an_agents_token_is_refused() {
     let state = test_state();
     let response = handle_chat(State(state), None, Path("list".to_string()), Json(json!({ "agent_id": "jory" }))).await;
