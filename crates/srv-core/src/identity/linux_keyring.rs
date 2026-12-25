@@ -10,6 +10,9 @@
 //! prompt), and when locked it refuses with a line naming what the person can do, instead of calling
 //! Unlock. Unlocking the keyring, or using the Vault once, makes the next mint succeed.
 //!
+//! The probe reads no secret, so its session is a plain one: no key is negotiated with the keyring
+//! daemon for a call that may be given up half way.
+//!
 //! The probe runs under a short deadline: a Secret Service that does not answer must not stall an
 //! agent spawn or a key rotation. A timeout counts as unknown (`None`), and the store reports its own
 //! error if it is then asked to read the key.
@@ -21,7 +24,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[cfg(target_os = "linux")]
 async fn read_locked() -> Option<bool> {
-    let service = secret_service::SecretService::connect(secret_service::EncryptionType::Dh).await.ok()?;
+    let service = secret_service::SecretService::connect(secret_service::EncryptionType::Plain).await.ok()?;
     let collection = service.get_default_collection().await.ok()?;
     collection.is_locked().await.ok()
 }
@@ -55,7 +58,7 @@ pub fn secret_service_locked() -> Option<bool> {
 fn probe_in_thread() -> Option<bool> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+        let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Plain)
             .ok()
             .and_then(|service| {
                 let collection = service.get_default_collection().ok()?;

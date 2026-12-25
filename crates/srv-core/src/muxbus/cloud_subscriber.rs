@@ -879,38 +879,24 @@ fn is_credential_rejected(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
-/// What to do when the SHARED account-level token itself (not a per-agent
-/// credential — that case is already handled by the invalidate-and-retry
-/// branch above) is rejected. 401 and 403 are NOT interchangeable here even
-/// though both satisfy `is_credential_rejected`:
+/// What to do when the SHARED account-level token itself (not a per-agent credential, which is invalidated and
+/// retried above) is rejected. Either way this agent's messages aren't arriving, so MuxBus is not connected.
 ///
-/// - 401 (expired) → `ReconnectSharedTokenExpired`. Reconnecting is
-///   productive: the outer loop's `load_valid_token` calls
-///   `RefreshScheduler::ensure_fresh` first, which can mint a genuinely new,
-///   accepted access token from the refresh_token before retrying.
-/// - 403 (the agent-binding check rejected this account for `agent_id`) →
-///   `AgentSyncOutcome::Ok` (skip this agent this cycle, log a warning).
-///   `MuxBusCredentials::is_valid()` is purely expiry-based, so the still
-///   time-valid access token survives `load_valid_token` unchanged after a
-///   reconnect — and even a genuine refresh would mint a new token for the
-///   same binding, so nothing about tearing down and reconnecting the WS
-///   session can fix a binding mismatch. Treating it like a 401 anyway
-///   (the original extension of this function) churned the whole shared
-///   session through repeated reconnects with the identical rejected token,
-///   starving `InjectAvailable` delivery for every OTHER registered agent
-///   too — reagentx P1 on PR #2573. Matches this project's pre-403-handling
-///   behavior for exactly this case (log-only, no reconnect); only the
-///   per-agent-credential branch above actually gained 403 recovery.
+/// - 401 (expired) → `ReconnectSharedTokenExpired`: the outer loop's `load_valid_token` refreshes before it
+///   reconnects. If it can't (a locked keyring), the status stays off "connected" until a pull answers.
+/// - 403 (the agent-binding check rejected this account for `agent_id`) → `Ok`: skip this agent this cycle.
+///   A refreshed token has the same binding, and reconnecting over it churned the shared session and starved
+///   every other agent's delivery (PR #2573).
 fn shared_token_rejection_outcome(status: reqwest::StatusCode, agent_id: &str) -> AgentSyncOutcome {
     if status == reqwest::StatusCode::FORBIDDEN {
         tracing::warn!(
             agent_id = %agent_id,
             "cloud_subscriber: shared token rejected (binding mismatch) for this agent — skipping this cycle, not reconnecting"
         );
-        // Not reconnecting, but this agent's messages aren't arriving either.
         delivery_status::pull_failed(agent_id, "the relay refused this agent's messages (403)");
         return AgentSyncOutcome::Ok;
     }
+    delivery_status::pull_failed(agent_id, "the relay refused the sign-in (401)");
     AgentSyncOutcome::ReconnectSharedTokenExpired
 }
 
