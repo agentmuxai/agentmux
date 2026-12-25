@@ -146,7 +146,7 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         .env("AGENTMUX_AUTH_KEY", auth_key)
         .env("AGENTMUX_DATA_DIR", data_dir)
         // The test stands in for the host: it registers with this secret and gets the window's credential. The dev switch
-        // is taken away so the run is the same wherever the binary was built: it only counts under `target/`.
+        // is taken away so the run is the same wherever the binary was built: it only counts in a dev build.
         .env("AGENTMUX_HOST_REG_SECRET", host_secret)
         .env_remove("AGENTMUX_DEV_OPEN_RPC")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
