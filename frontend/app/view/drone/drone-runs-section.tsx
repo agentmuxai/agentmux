@@ -64,9 +64,15 @@ function fmtDateTime(ms: number): string {
     return new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(ms);
 }
 
+/** When the run started: one that waited for its agent keeps the first try's time (`started_at_ms` moves to the send). */
+function startedAt(row: RunRow): number {
+    const waited = (row.links as { waited_since_ms?: unknown } | undefined)?.waited_since_ms;
+    return typeof waited === "number" ? waited : row.started_at_ms;
+}
+
 function fmtTook(row: RunRow, nowMs: number): string {
     const end = row.ended_at_ms ?? nowMs;
-    const secs = Math.max(0, Math.round((end - row.started_at_ms) / 1000));
+    const secs = Math.max(0, Math.round((end - startedAt(row)) / 1000));
     if (secs < 60) return `${secs}s`;
     const mins = Math.floor(secs / 60);
     if (mins < 60) return `${mins}m ${secs % 60}s`;
@@ -134,7 +140,7 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             class={`drone-runs-row${props.selected ? " drone-runs-row--selected" : ""}${row().failing ? " drone-runs-row--failing" : ""}`}
             onClick={() => props.select()}
         >
-            <span class="drone-runs-cell drone-runs-when">{fmtDateTime(row().started_at_ms)}</span>
+            <span class="drone-runs-cell drone-runs-when">{fmtDateTime(startedAt(row()))}</span>
             <span class="drone-runs-cell drone-runs-drone">
                 <Show when={cloud()} fallback={row().drone_gone ? t("drone.runs.droneGone") : row().drone_name}>
                     <Pill icon="cloud">{t("drone.runs.cloudMark")}</Pill> {row().reporter || row().job_name}
@@ -231,7 +237,7 @@ function RunFields(props: { row: RunRow }): JSX.Element {
         <>
             <div class="drone-runs-detail-grid">
                 {field(t("drone.runs.colStartedBy"), startedBy(row()))}
-                {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
+                {field(t("drone.runs.started"), fmtDateTime(startedAt(row())))}
                 {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
                 {field(t("drone.runs.colTook"), tookText(row()))}
                 {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}

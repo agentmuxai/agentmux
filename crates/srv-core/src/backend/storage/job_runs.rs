@@ -635,6 +635,9 @@ impl Store {
                     SET state = ?2, reason = '', block_id = ?3,
                         account_id = CASE WHEN ?4 <> '' THEN ?4 ELSE account_id END, provider = ?5,
                         target_agent_uid = CASE WHEN ?6 <> '' THEN ?6 ELSE target_agent_uid END,
+                        links = CASE WHEN state = 'pending' AND json_valid(links)
+                                THEN json_set(links, '$.waited_since_ms', COALESCE(json_extract(links, '$.waited_since_ms'), started_at_ms))
+                                ELSE links END,
                         started_at_ms = ?7, ended_at_ms = NULL
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
