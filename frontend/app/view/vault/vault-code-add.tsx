@@ -278,7 +278,8 @@ function createCodeFlow() {
     };
 
     // Which codes of an authenticator's export were read so far, and which are still to add.
-    const exportNotes = createMemo(() => exportNotesOf(texts()));
+    // The typed text counts too, a link per word: an export read partly from pictures can be finished by pasting.
+    const exportNotes = createMemo(() => exportNotesOf([...texts(), ...typed().split(/\s+/)]));
     const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
     const needsPassword = createMemo(() => texts().some(isProtectedBackup));
     const look = () =>
