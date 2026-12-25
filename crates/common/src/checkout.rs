@@ -144,6 +144,31 @@ mod tests {
         }
     }
 
+    /// A test program without the guard may run another checkout's code, and gets the person's own home (`home.rs`).
+    #[test]
+    fn every_test_program_has_the_guard() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut without = Vec::new();
+        let mut seen = 0;
+        for krate in std::fs::read_dir(crates).unwrap().map(|e| e.unwrap().path()) {
+            let Ok(manifest) = std::fs::read_to_string(krate.join("Cargo.toml")) else { continue };
+            if !manifest.contains("\nagentmux-common = ") && krate != Path::new(env!("CARGO_MANIFEST_DIR")) {
+                continue;
+            }
+            let mut programs: Vec<_> = ["src/lib.rs", "src/main.rs"].iter().map(|p| krate.join(p)).collect();
+            programs.extend(manifest.lines().filter_map(|l| l.strip_prefix("path = \"")?.strip_suffix(".rs\"")).map(|p| krate.join(format!("{p}.rs"))));
+            programs.extend(std::fs::read_dir(krate.join("tests")).into_iter().flatten().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")));
+            // The library of the cef crate has it in another file: its `lib.rs` is at its size cap.
+            programs.retain(|p| p.is_file() && !p.ends_with("cef/src/lib.rs"));
+            programs.sort();
+            programs.dedup();
+            seen += programs.len();
+            without.extend(programs.into_iter().filter(|p| !std::fs::read_to_string(p).unwrap().contains("checkout_guard!(")));
+        }
+        assert!(seen > 20, "the crates are where they were: {seen} programs seen");
+        assert!(without.is_empty(), "add `agentmux_common::checkout_guard!()`: {without:?}");
+    }
+
     fn checkout(root: &Path) {
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();

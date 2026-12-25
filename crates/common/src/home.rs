@@ -6,7 +6,8 @@
 //! A test program must never write into the real one, and on Windows the system answers for the account, whatever `HOME` or
 //! `USERPROFILE` says, so a variable can't keep a test out of it. A test program therefore names the home it uses
 //! ([`name_for_tests`]). One that has named none is stopped by [`dir`] with what to do, instead of getting the real folder.
-//! `checkout_guard!`, which every test program of the workspace has, says that a program is one ([`this_is_a_test_program`]).
+//! `checkout_guard!`, which every test program of the workspace has, says that a program is one ([`this_is_a_test_program`]); so does
+//! naming a home.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,12 +43,14 @@ pub fn this_is_a_test_program() {
 /// the program's tests is kept with [`Named::for_all_tests`].
 #[must_use = "the home is unnamed again when this is dropped"]
 pub fn name_for_tests(home: &Path) -> Named {
+    this_is_a_test_program();
     Named { before: NAMED.write().unwrap_or_else(PoisonError::into_inner).replace(home.to_path_buf()) }
 }
 
 /// Names a home in the temp folder for all of this program's tests, unless it has one, and answers with the one it has. For a test that
 /// asks where the home is and writes nothing there: the folder is not made.
 pub fn name_a_temp_one_for_tests() -> PathBuf {
+    this_is_a_test_program();
     let mut named = NAMED.write().unwrap_or_else(PoisonError::into_inner);
     named.get_or_insert_with(|| std::env::temp_dir().join(format!("agentmux-tests-home-{}", std::process::id()))).clone()
 }
