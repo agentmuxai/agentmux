@@ -535,6 +535,7 @@ impl MspController {
             let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume, model);
             (inner.generation, init)
         };
+        self.health_monitor.note_turn_cut_off();
         self.health_monitor.set_active_turn(false);
         self.health_monitor.note_spawned();
         self.publish_status();
@@ -787,6 +788,7 @@ impl Controller for MspController {
             Self::set_status(&mut inner, STATUS_DONE);
             inner.kill_tx.take()
         };
+        self.health_monitor.note_turn_cut_off();
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
         }

@@ -637,6 +637,7 @@ impl AcpController {
     fn begin_process(&self) -> u64 {
         self.outstanding_prompt_ids.lock().unwrap().clear();
         self.srv_cancelled_prompts.lock().unwrap().clear();
+        self.health_monitor.note_turn_cut_off();
         self.health_monitor.set_active_turn(false);
         let generation = {
             let mut inner = self.inner.lock().unwrap();
@@ -1183,6 +1184,7 @@ impl Controller for AcpController {
         }
 
         // Kill the process
+        self.health_monitor.note_turn_cut_off();
         let (kill_tx, vertex_reservations, vertex_usage) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;

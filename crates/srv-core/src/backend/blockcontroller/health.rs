@@ -963,6 +963,14 @@ impl TurnActivityTracker {
         crate::backend::turn_failed::note(&self.block_id);
     }
 
+    /// srv is about to end the pane's process. A turn that is running then did not finish, though the process kill that
+    /// follows publishes it like one that did.
+    pub fn note_turn_cut_off(&self) {
+        if self.is_active_turn() {
+            self.note_turn_failed();
+        }
+    }
+
     /// Why the last turn ended, if one has ended and no later one has started.
     pub fn last_end(&self) -> Option<TurnEnd> {
         self.inner.lock().unwrap().ledger.as_ref().and_then(|l| l.end)
