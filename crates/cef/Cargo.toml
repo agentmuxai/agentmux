@@ -98,6 +98,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 agentmux-procstats = { path = "../procstats" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The window a native file dialog belongs to, as rfd takes it (commands/file_dialog.rs).
+raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
