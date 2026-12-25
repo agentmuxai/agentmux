@@ -16,6 +16,7 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "./layout-browser";
+import { questionReadable } from "./question-panel-readable";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -64,16 +65,17 @@ function pane(id: string, width: number, height: number, zoom: number): string {
 }
 
 /** Pane sizes as the person sees them (before the zoom), then the zoom. */
-const CASES: Array<{ id: string; width: number; height: number; zoom: number; startsWithOptions: boolean }> = [
-    { id: "narrow-100", width: 372, height: 744, zoom: 1, startsWithOptions: true },
-    { id: "narrow-150", width: 372, height: 744, zoom: 1.5, startsWithOptions: true },
+const CASES: Array<{ id: string; width: number; height: number; zoom: number; startsWithOptions: boolean; readable: boolean }> = [
+    { id: "narrow-100", width: 372, height: 744, zoom: 1, startsWithOptions: true, readable: true },
+    { id: "narrow-150", width: 372, height: 744, zoom: 1.5, startsWithOptions: true, readable: true },
     // At 200% the pane is 186 px wide: the compact header and answers leave the question and the first option in the
     // first view (#47842).
-    { id: "narrow-200", width: 372, height: 744, zoom: 2, startsWithOptions: true },
-    { id: "wide-100", width: 700, height: 744, zoom: 1, startsWithOptions: true },
+    { id: "narrow-200", width: 372, height: 744, zoom: 2, startsWithOptions: true, readable: false },
+    { id: "wide-100", width: 700, height: 744, zoom: 1, startsWithOptions: true, readable: true },
 ];
 
 const MEASURE = `
+const questionReadable = ${questionReadable.toString()};
 // What of an element the person can see: its box cut by every ancestor that clips or scrolls.
 const visible = (el) => {
   let r = el.getBoundingClientRect();
@@ -109,6 +111,7 @@ for (const view of document.querySelectorAll('.view')) {
     // What the panel leaves for the question and options once the pinned answers are taken out of it.
     room: q('.agent-question-panel').getBoundingClientRect().height - actions.getBoundingClientRect().height,
     composerBelowPane: q('.composer').getBoundingClientRect().bottom - viewBox.bottom,
+    readable: questionReadable(q('.agent-question-panel')),
     headerOverflow: header.scrollWidth - header.clientWidth,
     headerChildrenPastEdge: [...header.children].filter((c) => c.getBoundingClientRect().right > hb.right + 0.5).length,
     headerVisible: visible(header),
@@ -135,6 +138,7 @@ interface Measured {
     panel: { scrollWidth: number; clientWidth: number };
     room: number;
     composerBelowPane: number;
+    readable: boolean;
     headerOverflow: number;
     headerChildrenPastEdge: number;
     headerVisible: Seen;
@@ -187,6 +191,11 @@ describe.skipIf(!BROWSER)("Question panel in a narrow, zoomed pane", () => {
                 // Two lines of the question at least, and the first option's label: not only a header and buttons.
                 expect(m.atStart.prompt.visible, JSON.stringify(m.atStart)).toBeGreaterThanOrEqual(Math.min(m.atStart.prompt.full, 48));
                 expect(m.atStart.option.visible, JSON.stringify(m.atStart)).toBeGreaterThanOrEqual(24);
+            });
+
+            // At 200% the recommended answer's name wraps past the fold: the pick waits for the person there.
+            it(c.readable ? "can be read, so the automatic pick runs here" : "cuts the recommended answer, so nothing is picked here", () => {
+                expect(measured[c.id].readable, JSON.stringify(measured[c.id])).toBe(c.readable);
             });
 
             it("keeps the composer inside the pane", () => {

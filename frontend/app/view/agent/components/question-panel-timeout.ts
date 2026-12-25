@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** The auto-timeout: one timer per head question, its published copy, and Cancel (which stops it). */
+/** The auto-timeout: one timer per head question while it can be read, its published copy, and Cancel (which stops it). */
 
-import { createEffect, createMemo, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import {
     endQuestionTimer,
     reconcileQuestionTimer,
@@ -11,8 +11,53 @@ import {
     startQuestionTimer,
 } from "@/app/store/question-timer";
 import type { QuestionAnswers } from "./question-panel-answers";
+import { questionReadable } from "./question-panel-readable";
 import type { RecommendedActions } from "./question-panel-recommended";
 import type { QuestionState } from "./question-panel-state";
+
+/** Whether the head question can be read now (question-panel-readable.ts), and `look` to ask again. */
+function useQuestionReadable(s: QuestionState) {
+    const [readable, setReadable] = createSignal(true);
+    const look = () => {
+        const can = questionReadable(s.rootEl);
+        setReadable(can);
+        return can;
+    };
+    // Looked at again when the panel or its share of the pane changes size, and when it is scrolled.
+    createEffect(
+        on(
+            () => s.request()?.tool_use_id,
+            (id) => {
+                if (!id) return;
+                let el: HTMLElement | undefined;
+                let observer: ResizeObserver | undefined;
+                // The panel is drawn by the time the microtask runs.
+                queueMicrotask(() => {
+                    el = s.rootEl;
+                    if (!el) return;
+                    el.addEventListener("scroll", look, { passive: true });
+                    if (typeof ResizeObserver !== "undefined") {
+                        observer = new ResizeObserver(look);
+                        observer.observe(el);
+                        if (el.parentElement) observer.observe(el.parentElement);
+                    }
+                    look();
+                });
+                onCleanup(() => {
+                    observer?.disconnect();
+                    el?.removeEventListener("scroll", look);
+                });
+            }
+        )
+    );
+    // While it can't be read, also ask every second: a tab switched away changes no size and still has to be answered.
+    createEffect(() => {
+        if (readable()) return;
+        const again = setInterval(look, 1000);
+        onCleanup(() => clearInterval(again));
+    });
+    return { readable, look };
+}
 
 /** Creates the timer effect, the reconcile effect (when published) and the unmount release, in this order. */
 export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: RecommendedActions) {
@@ -28,13 +73,15 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
     // docs/specs/SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md §5.1.
     //
     // A fresh full timer per head question, only while it may be answered for
-    // the person (`mayAutoAnswer`). With nothing to time this also clears a
+    // the person (`mayAutoAnswer`) and the person can read what would be picked
+    // (question-panel-readable.ts). With nothing to time this also clears a
     // timer key a crashed owner left in block meta (§2.2 of the Swarm question
     // spec). A memo, so a change that leaves the answer the same does not
     // restart the countdown.
+    const { readable, look } = useQuestionReadable(s);
     const timed = createMemo(() => {
         const id = s.request()?.tool_use_id;
-        return id && (s.props.mayAutoAnswer?.(id) ?? true) ? id : undefined;
+        return id && (s.props.mayAutoAnswer?.(id) ?? true) && readable() ? id : undefined;
     });
     createEffect(
         on(
@@ -47,7 +94,10 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
                 const durationMs = s.autoTimeoutMs();
                 startQuestionTimer(s.timerKey, {
                     durationMs,
-                    onExpire: () => a.submit(rec.applyRecommendedDefaults(), durationMs),
+                    // Asked once more at zero: nothing is picked that can't be read now.
+                    onExpire: () => {
+                        if (look()) a.submit(rec.applyRecommendedDefaults(), durationMs);
+                    },
                     publish: s.publish,
                 });
             }
