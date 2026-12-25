@@ -17,8 +17,8 @@ import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import type { VaultChain } from "@/types/rpc/VaultChain";
 import { errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
-import { splitRefs } from "./vault-history-refs";
-import { HistoryShot } from "./vault-history-shot";
+import { noShotKey, splitRefs } from "./vault-history-refs";
+import { createHistoryShot, HistoryShotButton, HistoryShotPicture } from "./vault-history-shot";
 import { loadChain, loadEntryChanges, loadHistory, undoChange } from "./vault-store";
 
 type Filter = "all" | "changes" | "uses";
@@ -63,7 +63,9 @@ export function chainNote(c: VaultChain | undefined): string {
 function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: AgentChange; onUndo: (seq: number) => void; busy: boolean }): JSX.Element {
     const a = () => props.row;
     const refs = () => splitRefs(a().refs);
+    const shot = createHistoryShot(() => refs().file);
     return (
+        <>
         <tr data-outcome={a().outcome} data-seq={a().seq}>
             <td class="warden-manager-dim" {...tip(new Date(a().at).toLocaleString())}>
                 {formatWhen(a().at)}
@@ -82,9 +84,11 @@ function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: Agent
                 <Show when={refs().others.length > 0}>
                     <div class="warden-manager-dim">{refs().others.join(" · ")}</div>
                 </Show>
-                <Show when={refs().file}>{(file) => <HistoryShot file={file()} />}</Show>
+                <Show when={refs().file}>
+                    <HistoryShotButton shot={shot} />
+                </Show>
                 <Show when={refs().noShot}>
-                    <div class="warden-manager-dim">{t("vault.history.noShot", { why: refs().noShot })}</div>
+                    <div class="warden-manager-dim">{t("vault.history.noShot", { why: t(noShotKey(refs().noShot)) })}</div>
                 </Show>
             </td>
             <td class="warden-manager-dim">{a().outcome}</td>
@@ -96,6 +100,15 @@ function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: Agent
                 </Show>
             </td>
         </tr>
+        {/* A row of its own, as wide as the table: in the Why column a picture of a pane is too small to read. */}
+        <Show when={shot.open()}>
+            <tr class="vault-history-shot-row" data-shot-of={a().seq}>
+                <td colSpan={8}>
+                    <HistoryShotPicture shot={shot} />
+                </td>
+            </tr>
+        </Show>
+        </>
     );
 }
 

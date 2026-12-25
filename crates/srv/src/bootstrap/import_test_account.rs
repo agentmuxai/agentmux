@@ -25,7 +25,7 @@ fn requested() -> bool {
 
 /// The person's own AgentMux folder, whatever folder an isolated run was pointed at.
 fn real_home() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".agentmux"))
+    agentmux_common::home::dir().map(|h| h.join(".agentmux"))
 }
 
 pub(super) fn run_if_requested(identity_store: &Arc<Store>) {

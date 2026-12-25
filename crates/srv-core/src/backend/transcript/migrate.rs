@@ -29,6 +29,12 @@
 //! cap is rechecked as the build consumes turns appended while the pass runs, so a transcript that
 //! grows past it mid-pass is built whole too, not carried through one transaction larger than it.
 //!
+//! **A large file is measured before it is rewritten.** A file over [`Options::busy_swap_max`] that needs a
+//! whole-file build is first built without writing: every window is read, planned and checked as for a swap. When
+//! the rewrite would give back little (`migrate_keep.rs`), nothing is rewritten: a done record says the
+//! file is compact up to its last turn boundary, as it stands, and the passes after it work from there. A file over
+//! [`Options::max_running_swap`] that is worth rewriting is not exchanged while the server runs.
+//!
 //! What is written to `output.consol` is counts, hashes and the line map, never conversation text:
 //! the map is the dropped runs, so that a position in the old file translates exactly to the new one.
 //!
@@ -99,6 +105,9 @@ pub struct Options {
     pub quiet_ms: i64,
     /// See `quiet_ms`: the largest file exchanged while agents are writing.
     pub busy_swap_max: i64,
+    /// The largest file exchanged whole at all, however quiet the store is: a message that arrives during an
+    /// exchange waits for it. 0: no limit.
+    pub max_running_swap: i64,
 }
 
 impl Default for Options {
@@ -118,6 +127,7 @@ impl Default for Options {
             already_scan_bytes: 1 << 30,
             quiet_ms: 0,
             busy_swap_max: 8 << 20,
+            max_running_swap: 0,
         }
     }
 }
@@ -152,6 +162,10 @@ pub enum Outcome {
     Busy,
     /// A large whole-file exchange while agents are writing: left for a pass that finds the store quiet.
     Deferred,
+    /// Rewriting the file would give back little: it was read and checked, and recorded as compact as it stands.
+    Kept,
+    /// Worth rewriting, but over [`Options::max_running_swap`]: left as it is.
+    TooLarge,
 }
 
 
@@ -611,6 +625,11 @@ fn byte_runs_of(lines: &[&str], starts: &[i64], from: i64, to: i64, plan: &compa
 
 /// The last summary line of `output.consol` (a `"k":"done"` entry), if there is one.
 fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
+    last_entry(fs, zone, "done")
+}
+
+/// The last line of kind `kind` in the end of `output.consol`.
+fn last_entry(fs: &FileStore, zone: &str, kind: &str) -> Option<Value> {
     let size = fs.line_state(zone, CONSOL).ok()??.size;
     let from = (size - 8192).max(0);
     let raw = fs.read_bytes_db(zone, CONSOL, from, size - from).ok()?;
@@ -618,7 +637,7 @@ fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
         .lines()
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v.get("k").and_then(Value::as_str) == Some("done"))
+        .find(|v| v.get("k").and_then(Value::as_str) == Some(kind))
 }
 
 /// What [`already_compact`] found.
@@ -816,7 +835,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 cap = opts.max_compacted_bytes,
                 "history migrate: the appends since the boundary are over the in-place cap; building the whole file"
             );
-            return run_full(fs, zone, opts, stop, report, gen);
+            return run_full(fs, zone, opts, stop, report, gen, true);
         }
         // An in-place plan the file's counter disagrees with is not a race: the boundary record is
         // wrong for this file, so building the whole file once re-counts the prefix and writes a
@@ -829,11 +848,13 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 discard(fs, zone);
                 report.created_next = false;
             }
-            return run_full(fs, zone, opts, stop, report, gen);
+            // After a plan the line counter disagreed with, the file is rewritten: that recounts it.
+            let may_keep = out == Outcome::OverCap;
+            return run_full(fs, zone, opts, stop, report, gen, may_keep);
         }
         return Ok(out);
     }
-    run_full(fs, zone, opts, stop, report, gen)
+    run_full(fs, zone, opts, stop, report, gen, true)
 }
 
 /// The build's initial state for a file read from `pos` (`0` for a whole-file build, the compact
@@ -936,16 +957,36 @@ fn waits_for_quiet(fs: &FileStore, size: i64, opts: &Options) -> bool {
     opts.quiet_ms > 0 && size > opts.busy_swap_max && fs.output_written_within(opts.quiet_ms).unwrap_or(true)
 }
 
-/// Why a finished build is not swapped in: a preview swaps nothing, and a large whole-file exchange waits.
+/// Whether a file is too large to be exchanged whole while the server runs (`Options::max_running_swap`).
+fn too_large(size: i64, opts: &Options) -> bool {
+    opts.max_running_swap > 0 && size > opts.max_running_swap
+}
+
+/// Why a finished build is not swapped in: a preview swaps nothing, and a large whole-file exchange waits or, past
+/// the limit, is not made.
 fn held_back(fs: &FileStore, size: i64, opts: &Options, whole_file: bool) -> Option<Outcome> {
     if opts.dry_run {
         return Some(Outcome::DryRun);
     }
-    (whole_file && waits_for_quiet(fs, size, opts)).then_some(Outcome::Deferred)
+    if !whole_file {
+        return None;
+    }
+    if too_large(size, opts) {
+        return Some(Outcome::TooLarge);
+    }
+    waits_for_quiet(fs, size, opts).then_some(Outcome::Deferred)
 }
 
 /// The whole-file build and swap (the first compact pass, or a file rewritten since).
-fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String) -> Result<Outcome, String> {
+fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String, may_keep: bool) -> Result<Outcome, String> {
+    if !opts.dry_run && report.bytes_before > opts.busy_swap_max {
+        if let Some(out) = keep::measure(fs, zone, opts, stop, report, &gen, may_keep)? {
+            return Ok(out);
+        }
+    }
+    if !opts.dry_run && too_large(report.bytes_before, opts) {
+        return Ok(Outcome::TooLarge);
+    }
     // Asked before the build, so that a file that has to wait is not built only to be thrown away.
     if !opts.dry_run && waits_for_quiet(fs, report.bytes_before, opts) {
         return Ok(Outcome::Deferred);
@@ -1396,6 +1437,9 @@ pub fn migrate_all(fs: &Arc<FileStore>, prefix: &str, opts: &Options, stop: &Ato
     }
     reports
 }
+
+#[path = "migrate_keep.rs"]
+mod keep;
 
 #[cfg(test)]
 #[path = "migrate_tests.rs"]

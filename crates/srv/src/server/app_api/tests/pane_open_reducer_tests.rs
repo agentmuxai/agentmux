@@ -1342,7 +1342,7 @@ fn files_view_meta_takes_the_folder_and_the_selection() {
     cmd.cwd = None;
     cmd.select = None;
     let meta = pane::build_pane_meta(&cmd).unwrap();
-    let home = dirs::home_dir().unwrap().to_string_lossy().into_owned();
+    let home = agentmux_common::home::dir().unwrap().to_string_lossy().into_owned();
     assert_eq!(meta["files:path"], home.as_str(), "defaults to home");
 }
 
