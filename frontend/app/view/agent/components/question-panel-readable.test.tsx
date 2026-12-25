@@ -40,7 +40,8 @@ const mount = (mayAutoAnswer?: () => boolean) => {
     ));
     const countdown = () => container.querySelector(".agent-question-panel-countdown");
     const why = () => container.querySelector(".agent-question-panel-waits")?.textContent ?? null;
-    return { onAnswer, countdown, why };
+    const scroll = () => container.querySelector(".agent-question-panel")?.dispatchEvent(new Event("scroll"));
+    return { onAnswer, countdown, why, scroll };
 };
 
 const WHY = "Scroll to read the question; the recommended answer waits.";
@@ -131,6 +132,52 @@ describe("the automatic pick and what can be read", () => {
 
         expect(m.onAnswer).not.toHaveBeenCalled();
         expect(m.countdown()).toBeNull();
+    });
+
+    /** Keeps the person here for `minutes`, scrolling the card as they go. */
+    const stayFor = async (m: ReturnType<typeof mount>, minutes: number) => {
+        for (let i = 0; i < minutes * 6; i++) {
+            here();
+            m.scroll();
+            await vi.advanceTimersByTimeAsync(10_000);
+        }
+    };
+
+    it("waits five minutes at most, then counts down as usual and picks what still can't be read", async () => {
+        see.readable = false;
+        const m = mount();
+        await stayFor(m, 4.5);
+        expect(m.why()).toBe(WHY);
+        expect(m.countdown()).toBeNull();
+
+        await stayFor(m, 0.5);
+        here();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(m.why()).toBeNull();
+        expect(m.countdown()).not.toBeNull();
+        expect(m.onAnswer).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(m.onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts the five minutes once per question, over every wait and however often the card is scrolled", async () => {
+        see.readable = false;
+        const m = mount();
+        await stayFor(m, 3);
+
+        see.readable = true; // it can be read for a while, and the countdown runs
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(m.countdown()).not.toBeNull();
+
+        see.readable = false;
+        await stayFor(m, 1.5);
+        expect(m.why()).toBe(WHY);
+
+        await stayFor(m, 0.5);
+        here();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(m.why()).toBeNull();
+        expect(m.countdown()).not.toBeNull();
     });
 
     it("says nothing about waiting on a question that is never answered for the person", async () => {

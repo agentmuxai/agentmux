@@ -8,6 +8,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { msSinceLastInput } from "@/app/store/last-input";
 import {
     endQuestionTimer,
+    holdQuestionTimer,
     reconcileQuestionTimer,
     releaseQuestionTimer,
     startQuestionTimer,
@@ -22,13 +23,17 @@ const PERSON_HERE_MS = 2 * 60_000;
 
 /**
  * Lays the card out so the head question can be read (question-panel-readable.ts), and holds the automatic pick
- * while it still can't be and someone is here to scroll to it. With nobody here it goes ahead on time.
+ * while it still can't be and someone is here to scroll to it, for five minutes in all at most (question-timer.ts).
+ * With nobody here, or once those are spent, it goes ahead as usual.
  */
 function useQuestionReadable(s: QuestionState) {
     const [waits, setWaits] = createSignal(false);
     const [short, setShort] = createSignal(false);
     const look = () => {
-        const wait = !fitQuestion(s.rootEl) && msSinceLastInput() < PERSON_HERE_MS;
+        const unread = !fitQuestion(s.rootEl) && msSinceLastInput() < PERSON_HERE_MS;
+        const id = s.request()?.tool_use_id;
+        // A question that is never answered for the person has no pick to hold.
+        const wait = !!id && (s.props.mayAutoAnswer?.(id) ?? true) && holdQuestionTimer(id, unread);
         setShort(s.rootEl?.hasAttribute("data-short") ?? false);
         setWaits(wait);
         return wait;
@@ -66,6 +71,7 @@ function useQuestionReadable(s: QuestionState) {
                     look();
                 });
                 onCleanup(() => {
+                    holdQuestionTimer(id, false); // a panel that is gone is not waiting
                     gone = true;
                     cancelAnimationFrame(frame);
                     clearInterval(again);
@@ -97,11 +103,10 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
     // owner left in block meta (§2.2 of the Swarm question spec). A memo, so a
     // change that leaves the answer the same does not restart the countdown.
     const { waits, short, look } = useQuestionReadable(s);
-    const due = createMemo(() => {
+    const timed = createMemo(() => {
         const id = s.request()?.tool_use_id;
-        return id && (s.props.mayAutoAnswer?.(id) ?? true) ? id : undefined;
+        return id && (s.props.mayAutoAnswer?.(id) ?? true) && !waits() ? id : undefined;
     });
-    const timed = createMemo(() => (waits() ? undefined : due()));
     createEffect(
         on(
             timed,
@@ -113,7 +118,7 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
                 const durationMs = s.autoTimeoutMs();
                 startQuestionTimer(s.timerKey, {
                     durationMs,
-                    // Asked once more at zero: nothing is picked in front of someone who can't read it.
+                    // Asked once more at zero: someone who can't read it yet is still waited for, if there is time left.
                     onExpire: () => {
                         if (!look()) a.submit(rec.applyRecommendedDefaults(), durationMs);
                     },
@@ -141,7 +146,7 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
         if (r) s.props.onCancel(r.tool_use_id);
     };
 
-    return { cancel, short, waits: () => !!due() && waits() };
+    return { cancel, short, waits };
 }
 
 export type QuestionTimeout = ReturnType<typeof useQuestionTimeout>;
