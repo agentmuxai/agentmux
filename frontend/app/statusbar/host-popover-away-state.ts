@@ -45,6 +45,49 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
     }
 }
 
+/** One read of the list after `WAITING_MS`. Starting it again, or stopping it, drops the one not yet made. */
+function createLaterRead(read: () => void) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+    };
+    const start = () => {
+        stop();
+        timer = setTimeout(read, WAITING_MS);
+    };
+    return { start, stop };
+}
+
+/** The person's gestures on a pairing: each makes its call, shows its refusal if there is one, then reads the list again. */
+function pairingGestures(setError: (text: string | null) => void, refresh: () => Promise<void>) {
+    const act = async (call: () => Promise<unknown>): Promise<void> => {
+        setError(null);
+        try {
+            await call();
+        } catch (e) {
+            setError(refusalText(e));
+        }
+        await refresh();
+    };
+
+    /** "Disconnect": ends one pairing, then reads the list again. */
+    const disconnect = (pairingId: string) =>
+        act(() => RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId }));
+
+    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
+    const confirm = (pairingId: string, shown: string) =>
+        act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
+
+    /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
+    const noMatch = async (pairingId: string): Promise<void> => {
+        console.warn("[away] the person says the check codes do not match; disconnecting the pairing", pairingId);
+        await disconnect(pairingId);
+    };
+
+    return { confirm, noMatch, disconnect };
+}
+
 /** The block's state. Call it once inside the component: its timers end with the component. */
 export function createAwayPanel(now: () => number = Date.now) {
     const [code, setCode] = createSignal<AwayCode | null>(null);
@@ -56,7 +99,7 @@ export function createAwayPanel(now: () => number = Date.now) {
     let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
-    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const later = createLaterRead(() => void refresh());
 
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
@@ -64,16 +107,12 @@ export function createAwayPanel(now: () => number = Date.now) {
         if (tick !== undefined) clearInterval(tick);
         expiry = watch = tick = undefined;
     };
-    const stopWaiting = () => {
-        if (waiting !== undefined) clearTimeout(waiting);
-        waiting = undefined;
-    };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
     onCleanup(() => {
         generation++;
         stopTimers();
-        stopWaiting();
+        later.stop();
     });
 
     /**
@@ -81,9 +120,8 @@ export function createAwayPanel(now: () => number = Date.now) {
      * read again while one waits. With a code on screen the watch is already reading it.
      */
     const readWhileWaiting = () => {
-        stopWaiting();
-        if (code() !== null || !pairings().some((p) => !p.confirmed && !p.check_code)) return;
-        waiting = setTimeout(() => void refresh(), WAITING_MS);
+        if (code() === null && pairings().some((p) => !p.confirmed && !p.check_code)) later.start();
+        else later.stop();
     };
 
     /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
@@ -120,10 +158,13 @@ export function createAwayPanel(now: () => number = Date.now) {
             setCode({ code: out.code, expiresAt: out.expires_at });
             setLeft(Math.max(0, out.expires_at - now()));
             tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
-            expiry = setTimeout(() => {
-                clearCode();
-                void refresh();
-            }, Math.max(0, out.expires_at - now()));
+            expiry = setTimeout(
+                () => {
+                    clearCode();
+                    void refresh();
+                },
+                Math.max(0, out.expires_at - now())
+            );
             watch = setInterval(() => void refresh(), WATCH_MS);
         } catch (e) {
             if (started === generation) setError(refusalText(e));
@@ -132,34 +173,13 @@ export function createAwayPanel(now: () => number = Date.now) {
         }
     };
 
-    /** One of the person's gestures on a pairing: the call, its refusal shown if there is one, then the list read again. */
-    const act = async (call: () => Promise<unknown>): Promise<void> => {
-        setError(null);
-        try {
-            await call();
-        } catch (e) {
-            setError(refusalText(e));
-        }
-        await refresh();
-    };
-
-    /** "Disconnect": ends one pairing, then reads the list again. */
-    const disconnect = (pairingId: string) => act(() => RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId }));
-
-    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
-    const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
-
-    /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
-    const noMatch = async (pairingId: string): Promise<void> => {
-        console.warn("[away] the person says the check codes do not match; disconnecting the pairing", pairingId);
-        await disconnect(pairingId);
-    };
+    const { confirm, noMatch, disconnect } = pairingGestures(setError, refresh);
 
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
         generation++;
         clearCode();
-        stopWaiting();
+        later.stop();
         setPairings([]);
         setError(null);
     };
