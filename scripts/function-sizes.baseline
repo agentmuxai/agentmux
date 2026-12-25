@@ -121,11 +121,11 @@
 121 crates/srv-core/src/backend/agent_config.rs::build_config_files
 203 crates/srv-core/src/backend/agent_config.rs::build_settings_with_hooks
 118 crates/srv-core/src/backend/agent_config.rs::write_mcp_json_respecting_user_servers
-105 crates/srv-core/src/backend/agent_seed.rs::reseed_if_needed
-102 crates/srv-core/src/backend/agent_seed.rs::seed_agents
+106 crates/srv-core/src/backend/agent_seed.rs::reseed_if_needed
+103 crates/srv-core/src/backend/agent_seed.rs::seed_agents
 136 crates/srv-core/src/backend/agent_session/archive.rs::archive_session_with
 163 crates/srv-core/src/backend/agent_session/migrations/v1_blocks.rs::migrate_block_zones_v1
-300 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::migrate_promote_template_sessions_v1
+301 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::migrate_promote_template_sessions_v1
 186 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::move_zone
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
@@ -221,7 +221,7 @@
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
 110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
-112 frontend/app/element/anchored-popover.tsx::AnchoredPopover
+110 frontend/app/element/anchored-popover.tsx::AnchoredPopover
 126 frontend/app/element/flyoutmenu.tsx::FlyoutMenu
 160 frontend/app/element/install/install-session.ts::createInstallSession
 118 frontend/app/element/markdown-incremental.ts::findSafeSplitPoint
