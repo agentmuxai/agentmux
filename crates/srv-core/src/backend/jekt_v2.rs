@@ -449,11 +449,24 @@ pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
 
 /// [`open`] with the registry that says which services are accepted (draft part 4).
 pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
+    // What an envelope carried is looked at too: a request sealed inside an ordinary message is still a request.
+    match open_carried(message, expect, registry) {
+        Inbound::V2 { text, .. } | Inbound::Unsigned(text) if super::contact_requests::is_contact_request(&text) => Inbound::Refused(Refusal::UnknownRecipient),
+        opened => opened,
+    }
+}
+
+fn open_carried(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(rest) = message.strip_prefix(PREFIX) else { return Inbound::Plain };
     let wire = match envelope::parse_wire(rest.as_bytes()) {
         Ok(wire) => wire,
         Err(refusal) => return Inbound::Refused(refusal),
     };
+    // A contact request is for the person, never for an agent: its only way in is `backend::contact_requests`. This is
+    // decided before anything else, so that no key, address or form of it gets a word of it delivered.
+    if wire.get("envelope").is_some_and(|e| e.get("contact").is_some()) {
+        return Inbound::Refused(Refusal::UnknownRecipient);
+    }
     if let Some(name) = wire.get("envelope").and_then(|e| e.get("service")).and_then(|s| s.as_str()) {
         return open_service(&wire, name, expect, registry);
     }
