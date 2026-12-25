@@ -6279,6 +6279,8 @@
     "drone.runs.finished": "Finished",
     "drone.runs.stillRunning": "Still running",
     "drone.runs.notSentYet": "Not sent yet: the agent isn't running.",
+    "drone.runs.heldForAgent": "Not delivered when this run ended. It is held for the agent for up to 24 hours.",
+    "drone.runs.stepHeld": "held",
     "drone.runs.waitingForAgent": "Waiting for the agent",
     "drone.runs.waitingForAnswer": "Waiting for an answer",
     "drone.runs.waitingForAnswerHelp": "A step was running when AgentMux stopped. Run it again, skip it or cancel the run, or ask an agent to.",
