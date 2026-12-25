@@ -923,6 +923,10 @@ mod tests {
         let run = |with_functions: bool| {
             let mut cmd = std::process::Command::new(&bash);
             cmd.args(["-c", "cargo test -p x"]).env("PATH", &path).env("HOME", h.path()).env_remove("BUILD_SLOT_HELD").env_remove("AGENTMUX_BUILD_SLOT_OFF");
+            // An agent's shell, which may run this test, hands its own functions down.
+            for (name, _) in shim_function_env(h.path(), false) {
+                cmd.env_remove(name);
+            }
             if with_functions {
                 cmd.envs(shim_function_env(h.path(), false));
             }
