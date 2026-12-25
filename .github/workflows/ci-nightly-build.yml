@@ -127,20 +127,19 @@ jobs:
     # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
     # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
     # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
-    # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
-    # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
-    # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
-    #
     # 12-10: the cache did come back (rust-cache restored 1.9 GB) and the single compile step was still cut at its 240
     # minutes: srv-core's tests took 49 min, the srv binary 28, and the workspace phase (cef 13 min, then agentmux-srv)
     # ran for over two hours without finishing. So the macOS test leg is two legs, `srv` and `rest` (see the matrix):
-    # each compiles its half in its own 240-minute step on its own runner, in parallel, instead of the whole workspace
-    # queuing behind the two srv crates. The caps stay 330/240.
+    # each compiles its half in its own step on its own runner, in parallel, instead of the whole workspace queuing behind
+    # the two srv crates.
+    #
+    # macOS 240 and a 150-minute compile step again since 2026-12-25, after the one-off 330 and 240 that rebuilt the cache:
+    # with the cache, the `srv` leg compiles in 53 to 88 minutes and runs its tests in 20 to 27 (12-24 and 12-25).
     # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a
     # time (its step is 150), and the agentmux-cef step (60) needs its room after it, with about 30 minutes for the
     # setup steps and slack. Linux keeps its three-job cap and fits well inside. A timeout is a hang bound only
     # (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 240 }}
+    timeout-minutes: 240
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -377,8 +376,7 @@ jobs:
       - name: cargo nextest compile (macOS srv; a timeout here is a cold cache)
         id: compile
         if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
-        # ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: 240
+        timeout-minutes: 150
         shell: bash
         env:
           CARGO_BUILD_JOBS: 1
@@ -390,8 +388,7 @@ jobs:
       - name: cargo nextest compile (macOS rest; a timeout here is a cold cache)
         id: compile-rest
         if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'rest'
-        # ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: 240
+        timeout-minutes: 150
         shell: bash
         run: |
           echo "[compile $(date -u +%H:%M:%S)] the rest of the workspace"
@@ -412,7 +409,7 @@ jobs:
       # 50 since 12-10: the first night of the split spent the whole 35-minute cap rebuilding (the compile step's
       # selection did not match this one), so no test ever ran and the old cap was never a measure of the suite. With
       # the compile step building exactly this selection there is nothing to build here, so 50 is a hang bound for the
-      # tests plus srv-core's doctest; 240 + 50 still leaves the workflow test's 30 minutes under the job's limit.
+      # tests plus srv-core's doctest; 150 + 50 leaves the workflow test's 30 minutes under the job's limit.
       - name: cargo nextest run (macOS srv)
         if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
         timeout-minutes: 50

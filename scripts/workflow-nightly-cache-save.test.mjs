@@ -33,7 +33,7 @@ describe("ci-nightly-build.yml: the macOS test legs save their cache", () => {
     const jobLimit = macLimit(job.slice(job.search(/^ {4}timeout-minutes:/m)));
 
     it("has a job limit for macOS", () => {
-        expect(jobLimit).toBe(330);
+        expect(jobLimit).toBe(240);
     });
 
     it("is two legs, srv and rest, each with its own cache", () => {
