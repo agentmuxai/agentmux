@@ -861,7 +861,7 @@ wrap_app! {
                             if platform == "x11" {
                                 agentmux_common::xauthority::ensure_xauthority();
                             }
-                            tracing::info!(platform = %platform, "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
+                            tracing::info!(platform = %platform, answers_without_a_key_layout = crate::no_key_layout::in_place(), "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
                         }
                         let oz_val = CefString::from(platform.as_str());
                         cmd.append_switch_with_value(Some(&oz_key), Some(&oz_val));

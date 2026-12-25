@@ -698,11 +698,21 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Open" }));
         await settle();
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
+        // jsdom has no scrollIntoView: record what the pane brings into view.
+        const inView: { text: string | null; connected: boolean }[] = [];
+        HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+            inView.push({ text: this.textContent, connected: this.isConnected });
+        };
         fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
         await settle();
         fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
         await settle();
         await settle();
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+        // The line saying what the Undo did is brought into view, on the start form it left behind.
+        // It has to be in the page when it is asked: a detached element scrolls nothing.
+        expect(inView.at(-1)?.connected).toBe(true);
+        expect(inView.at(-1)?.text).toMatch(/Removed 1 agent and 0 folders/);
         expect(sent?.keepAgents).toBe(false);
         expect(getByText(/Removed 1 agent and 0 folders/)).toBeTruthy();
         // The record was not kept, so the plan is gone: nothing of it is offered any more.

@@ -129,7 +129,8 @@
     .agent-picker-templates-hint {
         width: 100%;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is, like the intro's (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
     }
 

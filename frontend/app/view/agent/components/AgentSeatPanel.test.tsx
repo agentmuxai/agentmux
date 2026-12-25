@@ -153,6 +153,16 @@ describe("AgentSeatPanel", () => {
         expect(await screen.findByText(/already reports to this agent/)).toBeInTheDocument();
     });
 
+    it("shows a refusal in the server's words, without the method's name in front", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", lead: "uid-c", set_at_ms: 0 }));
+        setSeat.mockRejectedValueOnce(new Error("agent.setSeat: Dara is already the foreman: give Dara another role first"));
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(roleSelect().value).toBe("worker"));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect(await screen.findByText("Dara is already the foreman: give Dara another role first")).toBeInTheDocument();
+        expect(screen.queryByText(/agent\.setSeat/)).not.toBeInTheDocument();
+    });
+
     it("previews a roster, lists the names it can't resolve, then applies the rest leads first", async () => {
         listAgents.mockResolvedValue(AGENTS());
         setSeat.mockResolvedValueOnce({ seat: null }).mockRejectedValueOnce(new Error("INVALID_ARG: nope"));

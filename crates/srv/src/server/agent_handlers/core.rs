@@ -212,13 +212,11 @@ fn register_content_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 
     // setagentcontent → upsert a content blob, broadcast agentcontent:changed
-    let mstore_sfc = state.mstore.clone();
-    let broker_sfc = state.broker.clone();
+    let state_sfc = state.clone();
     engine.register_typed(
         COMMAND_SET_AGENT_CONTENT,
         move |cmd: CommandSetAgentContentData, _ctx| {
-            let mstore = mstore_sfc.clone();
-            let broker = broker_sfc.clone();
+            let state = state_sfc.clone();
             async move {
                 crate::server::app_api::agent_spawn::client_may_write_content(&cmd.content_type)
                     .map_err(|e| format!("setagentcontent: {e}"))?;
@@ -229,8 +227,12 @@ fn register_content_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     content: cmd.content,
                     updated_at: now,
                 };
-                mstore.agent_content_set(&content).map_err(|e| format!("setagentcontent: {e}"))?;
-                broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
+                if content.content_type == crate::backend::agent_env::CONTENT_TYPE {
+                    crate::server::app_api::agent_env::save_by_client(&state, &content).map_err(|e| format!("setagentcontent: {e}"))?;
+                } else {
+                    state.mstore.agent_content_set(&content).map_err(|e| format!("setagentcontent: {e}"))?;
+                }
+                state.broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
                 Ok(content)
             }
         },

@@ -61,6 +61,14 @@ describe("release-collect-files.sh", () => {
         expect(r.files).toEqual(GOOD.map((f) => f.split("/")[1]).sort());
     });
 
+    // The demo's build never holds a release back, so the artifacts of a run may have no landing-demo at all.
+    it("collects a release that has no landing demo", () => {
+        const packages = GOOD.filter((f) => !f.startsWith("landing-demo/"));
+        const r = run(tree(packages));
+        expect(r.status, r.text).toBe(0);
+        expect(r.files).toEqual(packages.map((f) => f.split("/")[1]).sort());
+    });
+
     it("takes a file from an artifact with a folder inside it", () => {
         const r = run(tree(["windows-msix/msix/AgentMux_0.1.0_x64.msix"]));
         expect(r.status, r.text).toBe(0);
