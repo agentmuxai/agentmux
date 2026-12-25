@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use super::msp_protocol as proto;
+use crate::backend::message_origin::RecordOrigin;
 
 /// What one line from the host asks of the controller.
 #[derive(Debug, Default, PartialEq)]
@@ -48,6 +49,20 @@ pub(super) struct Effects {
     /// A turn failed on the plan's quota (the host's `quota` object on its error): the host's words and when the window
     /// resets (unix ms). The account is out of quota, not signed out.
     pub quota_refused: Option<(String, Option<u64>)>,
+    /// A `turn/start` among `send` carries waiting words of one known source.
+    pub expect: Option<Expect>,
+    /// The host answered a `turn/start`: the request's id, and whether it refused it.
+    pub turn_answered: Option<(u64, bool)>,
+}
+
+/// Waiting words to note before the line that sends them is written (`origin_ledger`).
+#[derive(Debug, PartialEq)]
+pub(super) struct Expect {
+    pub text: String,
+    pub source: RecordOrigin,
+    /// The `turn/start` that carries them, and its place in `Effects::send`.
+    pub request: u64,
+    pub line: usize,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -75,8 +90,8 @@ pub(super) struct MspSession {
     session_id: Option<String>,
     /// The session couldn't open: nothing runs until the agent restarts.
     failed: bool,
-    /// Messages sent before the session opened, joined.
-    pending: Option<String>,
+    /// Messages sent before the session opened, joined, and where they came from when all came from one place.
+    pending: Option<(String, Option<RecordOrigin>)>,
     /// `turn/start`s sent and not answered yet.
     turn_requests: HashSet<u64>,
     /// Turns the host started (or queued) that haven't completed.
@@ -197,10 +212,11 @@ impl MspSession {
         (id, proto::request(id, "turn/start", proto::turn_start_params(session_id, text)))
     }
 
-    /// The user's message. `Ok(Some((id, line)))`: send it (the turn is now
-    /// active). `Ok(None)`: it waits for the session, which a closed session
-    /// is reopened for (the returned line). `Err`: the session can't open.
-    pub(super) fn prompt(&mut self, text: &str) -> Result<PromptOutcome, String> {
+    /// The user's message, `from` saying where it came from. `Ok(Some((id, line)))`:
+    /// send it (the turn is now active). `Ok(None)`: it waits for the session,
+    /// which a closed session is reopened for (the returned line). `Err`: the
+    /// session can't open.
+    pub(super) fn prompt(&mut self, text: &str, from: Option<&RecordOrigin>) -> Result<PromptOutcome, String> {
         if let Some(sid) = self.session_id.clone() {
             let (id, line) = self.turn_start(&sid, text);
             return Ok(PromptOutcome::Send { id, line });
@@ -209,8 +225,9 @@ impl MspSession {
             return Err("Muse Code couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
         }
         self.pending = Some(match self.pending.take() {
-            Some(earlier) => format!("{earlier}\n\n{text}"),
-            None => text.to_string(),
+            // Joined into one prompt: it is from one source only when every part is.
+            Some((earlier, source)) => (format!("{earlier}\n\n{text}"), source.filter(|s| Some(s) == from)),
+            None => (text.to_string(), from.cloned()),
         });
         Ok(PromptOutcome::Queued { reopen: self.reopen() })
     }
@@ -355,9 +372,10 @@ impl MspSession {
                     self.resume = None;
                     fx.session = Some(sid.to_string());
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
-                    if let Some(text) = self.pending.take() {
+                    if let Some((text, source)) = self.pending.take() {
                         let sid = sid.to_string();
-                        let (_, line) = self.turn_start(&sid, &text);
+                        let (request, line) = self.turn_start(&sid, &text);
+                        fx.expect = source.map(|source| Expect { text, source, request, line: fx.send.len() });
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
@@ -393,6 +411,7 @@ impl MspSession {
                 _ => self.fail(fx),
             }
         } else if self.turn_requests.remove(&id) {
+            fx.turn_answered = Some((id, error.is_some()));
             if let Some(r) = result {
                 let disposition = r.get("disposition").and_then(Value::as_str).unwrap_or("started");
                 let turn = r.get("turnId").and_then(Value::as_str).filter(|t| !t.is_empty());

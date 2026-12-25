@@ -523,6 +523,7 @@ pub const READ_ONLY: &[&str] = &[
     "gpu.sample",
     "history.agent_sessions",
     "history.agents",
+    "history.entry_location",
     "history.locate",
     "history.usage",
     "host.facts",

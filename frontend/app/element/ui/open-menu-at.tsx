@@ -7,10 +7,12 @@
  * call and its item builders stay as they are. One menu is open at a time: opening another closes the
  * first. Like the JS menu, it opens downward from the pointer (the kit's own menus open upward) and hands
  * focus back to what had it, so a menu that closes without a pick leaves the caret where it was. A menu opened on a
- * pane with a backdrop takes that pane's colours: the pane is the one the event's target is in.
+ * pane with a backdrop takes that pane's colours: the pane is the one the event's target is in. It has the keyboard
+ * even when a web page had it (input-owner.ts), and closes the tooltips that would cover it.
  */
 
-import { closeMenuAt, setOpenMenuAt } from "@/app/util/menu-at-open";
+import { closeOpenTips } from "@/app/element/tooltip-timing";
+import { closeMenuAt, menuAtOpening, setOpenMenuAt } from "@/app/util/menu-at-open";
 import { render } from "solid-js/web";
 import { Menu, type MenuEntry } from "./Menu";
 
@@ -74,15 +76,18 @@ export function openMenuAt(
     options?: { header?: string[] }
 ): void {
     ev.stopPropagation();
-    closeMenuAt();
     const entries = menuEntriesFrom(items);
+    // Before the menu this one replaces closes: what that one took from a web page is taken over, not given back.
+    const giveKeysBack = entries.length > 0 ? menuAtOpening() : null;
+    closeMenuAt();
     if (entries.length === 0) return;
+    closeOpenTips();
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     const scope = ev.target instanceof Element ? ev.target : undefined;
     const host = document.createElement("div");
     let dispose: (() => void) | null = null;
     let closed = false;
-    const close = () => {
+    const close = (picked = false) => {
         // Twice is harmless, and a menu already replaced must not clear the one that replaced it.
         if (closed) return;
         closed = true;
@@ -90,6 +95,8 @@ export function openMenuAt(
         dispose?.();
         dispose = null;
         host.remove();
+        // The keyboard came from a web page: it goes to the selection, not to what this document had focused behind the page.
+        if (giveKeysBack) return giveKeysBack(picked);
         // After the chosen row has run: focus that fell to <body> goes back to where it was. A row that moved focus on purpose keeps it.
         queueMicrotask(() => {
             const active = document.activeElement;

@@ -572,6 +572,14 @@ fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
         warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
         return false;
     }
+    // One foreman here: an arriving one does not push out this computer's own.
+    if seat.role == crate::backend::agent_seat::FOREMAN_ROLE {
+        let defs = state.mstore.agent_def_list().unwrap_or_default();
+        if crate::backend::agent_seat::foreman_holder(&state.mstore, &defs).is_some_and(|holder| holder != plan.uid) {
+            warnings.push("this computer already has a foreman, so it has no seat".to_string());
+            return false;
+        }
+    }
     match state.mstore.agent_seat_set(&plan.uid, Some(&seat)) {
         Ok(()) => true,
         Err(e) => {
