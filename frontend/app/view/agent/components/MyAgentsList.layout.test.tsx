@@ -325,7 +325,9 @@ describe.skipIf(!BROWSER)("My Agents in a narrow agent pane at 200% zoom", () =>
             })),
             degraded: [],
         } as never);
-        render(() => <MyAgentsList onReattach={() => {}} computerName={() => "Omarchy"} />);
+        // Each with its "stopped" chip, the badge that stands beside a name most often.
+        const runtimeOf = () => ({ state: "stopped" }) as never;
+        render(() => <MyAgentsList onReattach={() => {}} computerName={() => "Omarchy"} runtimeOf={runtimeOf} />);
         await screen.findAllByTestId("agent-my-agents-entry");
         const body = document.body.innerHTML;
         const css = [
@@ -334,6 +336,7 @@ describe.skipIf(!BROWSER)("My Agents in a narrow agent pane at 200% zoom", () =>
             sass.compile(join(__dirname, "..", "styles", "_responsive.scss")).css,
             sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "ui.scss")).css,
             sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "tag.scss")).css,
+            sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "pill.scss")).css,
             sass.compile(join(__dirname, "RuntimeBadge.scss")).css,
         ].join("\n");
         const widths = [240, 300];
@@ -355,6 +358,7 @@ for (const p of document.querySelectorAll("[data-case]")) {
     name: el.textContent,
     width: el.getBoundingClientRect().width,
     minWidth: parseFloat(getComputedStyle(el).minWidth) || 0,
+    lineWidth: el.closest(".agent-recent-sessions-line1").getBoundingClientRect().width,
   }));
   out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, over, visibleIcons, entries };
 }
@@ -362,7 +366,7 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
 `;
         const html = `<!doctype html><meta charset="utf-8"><style>${NARROW_TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE_NARROW}})</script>`;
         const r = await measureInBrowser<
-            Record<string, { scrollWidth: number; clientWidth: number; over: unknown[]; visibleIcons: number; entries: { name: string; width: number; minWidth: number }[] }>
+            Record<string, { scrollWidth: number; clientWidth: number; over: unknown[]; visibleIcons: number; entries: { name: string; width: number; minWidth: number; lineWidth: number }[] }>
         >(BROWSER!, html, {
             width: 800,
             height: 1600,
@@ -376,6 +380,8 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
             expect(ada, `w${w}: Ada's tile`).toBeTruthy();
             expect(ada!.minWidth, `w${w}: the name keeps its 7ch floor beside a badge`).toBeGreaterThan(0);
             expect(ada!.width, `w${w}: Ada's name is not a sliver`).toBeGreaterThanOrEqual(60);
+            // A badge beside it cut "made-up-one" and "made-up-two" to the same "ma…".
+            for (const e of m.entries) expect(e.width, `w${w}: ${e.name} has its line to itself`).toBeCloseTo(e.lineWidth, 0);
         }
         cleanup();
     }, 90_000);
