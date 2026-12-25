@@ -512,7 +512,7 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
         }
         let headline = format!("{agent} changed your password on {origin}, save the new one");
         // There before the question is, so the list read for it has it.
-        ACCOUNTS.lock().insert(id.clone(), signins::fields_of(&row).get(signins::USERNAME).cloned().unwrap_or_default());
+        ACCOUNTS.lock().insert(id.clone(), signins::fields_of(&row).get("username").cloned().unwrap_or_default());
         let (ended, _) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
         ACCOUNTS.lock().remove(&id);
         // Taken down for a newer change or a form that came back: this one has no answer to record.
