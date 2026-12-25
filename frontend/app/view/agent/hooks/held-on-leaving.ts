@@ -176,7 +176,12 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Prom
     return box(opts.blockId, unsent, agentNow, rebuilt);
 }
 
-/** Without the pane's runtime args: the message joins a turn already started with them. */
+/**
+ * Without the pane's runtime args: the message joins a turn already started with them.
+ *
+ * AgentMux's start-up text is sent like the rest. A fresh agent with no session id can get it twice, as the next pane
+ * queues it again in that first turn: dropping this copy could leave the agent with none if the window closes for good.
+ */
 async function send(opts: PaneOptions, { item, attachments, system, resend }: Taken): Promise<boolean> {
     const joinsTurn = joinsTurnOf(opts.blockId, item);
     try {
