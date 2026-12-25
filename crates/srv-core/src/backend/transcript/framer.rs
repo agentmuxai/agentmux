@@ -156,11 +156,19 @@ pub fn steady() -> bool {
     !enabled() || (0..=4).contains(&last)
 }
 
+/// Whether a process is a child of this srv (`me`: its pid and start time): its parent is this one and it started later.
+/// The parent pid alone is no proof: a process keeps it after the parent has died, and pids are given out again. An equal
+/// second, or a start time that couldn't be read (0), proves nothing.
+fn is_own_child(parent: Option<u32>, started_s: u64, me: (u32, u64)) -> bool {
+    let (pid, my_start_s) = me;
+    parent == Some(pid) && my_start_s > 0 && started_s > my_start_s
+}
+
 /// Whether a process is a second srv: a srv by name that is neither this one, nor a crash monitor, nor a child of this
 /// one. A child carries srv's own name and path for the instant between srv starting a program (git) and the program
 /// taking its place.
-fn is_another_srv(pid: u32, parent: Option<u32>, me: u32, name: &str, monitor: bool) -> bool {
-    pid != me && parent != Some(me) && !monitor && is_srv(name)
+fn is_another_srv(pid: u32, parent: Option<u32>, started_s: u64, me: (u32, u64), name: &str, monitor: bool) -> bool {
+    pid != me.0 && !is_own_child(parent, started_s, me) && !monitor && is_srv(name)
 }
 
 /// Another running srv, any build, as a sentence for the log and the Storage
@@ -170,10 +178,12 @@ fn is_another_srv(pid: u32, parent: Option<u32>, me: u32, name: &str, monitor: b
 pub fn other_srv() -> Option<String> {
     let sys = scan_processes();
     let me = std::process::id();
+    let me = (me, start_time(&sys, me).unwrap_or(0));
     sys.processes().iter().find_map(|(pid, process)| {
         let name = process.name().to_string_lossy().to_string();
         let monitor = process.cmd().iter().any(|a| a.to_string_lossy() == "--crash-monitor");
-        is_another_srv(pid.as_u32(), process.parent().map(|p| p.as_u32()), me, &name, monitor)
+        let parent = process.parent().map(|p| p.as_u32());
+        is_another_srv(pid.as_u32(), parent, process.start_time(), me, &name, monitor)
             .then(|| format!("{name} (pid {}) is running", pid.as_u32()))
     })
 }
@@ -199,11 +209,14 @@ pub fn who_blocks(store_dir: &Path) -> Option<String> {
             }
         }
     }
+    let me = std::process::id();
+    let me = (me, start_time(&sys, me).unwrap_or(0));
     for (pid, process) in sys.processes() {
         let name = process.name().to_string_lossy().to_string();
         let monitor = process.cmd().iter().any(|a| a.to_string_lossy() == "--crash-monitor");
         // This srv itself is asked like any other; only its passing children are not.
-        if !is_srv(&name) || monitor || process.parent().is_some_and(|p| p.as_u32() == std::process::id()) {
+        let parent = process.parent().map(|p| p.as_u32());
+        if !is_srv(&name) || monitor || is_own_child(parent, process.start_time(), me) {
             continue;
         }
         let file = dir.join(format!("{}.json", pid.as_u32()));

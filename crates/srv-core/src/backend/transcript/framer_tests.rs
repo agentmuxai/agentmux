@@ -734,10 +734,23 @@ async fn an_append_that_puts_a_group_behind_the_tail_wakes_the_framer() {
 
 #[test]
 fn a_child_of_this_srv_is_not_a_second_srv() {
-    let me = 100;
-    assert!(super::is_another_srv(200, Some(1), me, "agentmux-srv", false));
-    assert!(!super::is_another_srv(200, Some(me), me, "agentmux-srv", false), "srv starting git, caught before git took its place");
-    assert!(!super::is_another_srv(me, Some(1), me, "agentmux-srv", false));
-    assert!(!super::is_another_srv(200, Some(1), me, "agentmux-srv", true));
-    assert!(!super::is_another_srv(200, Some(1), me, "git", false));
+    let me = (100, 5_000);
+    let other = |pid, parent, name, monitor| super::is_another_srv(pid, Some(parent), 5_001, me, name, monitor);
+    assert!(other(200, 1, "agentmux-srv", false));
+    assert!(!other(200, 100, "agentmux-srv", false), "srv starting git, caught before git took its place");
+    assert!(!other(100, 1, "agentmux-srv", false));
+    assert!(!other(200, 1, "agentmux-srv", true));
+    assert!(!other(200, 1, "git", false));
+}
+
+#[test]
+fn our_pid_as_a_parent_does_not_alone_make_a_srv_our_child() {
+    let other = |started_s, my_start_s| {
+        super::is_another_srv(200, Some(100), started_s, (100, my_start_s), "agentmux-srv", false)
+    };
+    assert!(other(4_000, 5_000), "its parent had our pid before we did");
+    assert!(!other(5_001, 5_000), "started after us: ours");
+    assert!(other(5_000, 5_000), "an equal second proves nothing");
+    assert!(other(0, 5_000), "its start time unread");
+    assert!(other(5_001, 0), "ours unread");
 }
