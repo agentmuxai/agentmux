@@ -73,8 +73,7 @@ ${state}
 }
 
 const KINDS = ["plain", "marked", "seated", "away"] as const;
-// Above 240 px a row shows the chip at all. Look checks found it wrong up to 380 px, then the status word and the seat
-// badge cut from there to past 460 px: from 380 to 720 px in steps, and 384 px where one of those was seen.
+// Above 240 px a row shows the chip at all: widths from there to 370 px, then 380 to 720 px in 20 px steps, plus 384 px.
 const STEPS = Array.from({ length: 18 }, (_, i) => 380 + i * 20);
 const WIDTHS = [250, 270, 285, 300, 320, 340, 360, 370, 384, ...STEPS];
 // From 720 px a row is back on one line. The out-of-quota row, with all the rest, needs about 880 px: below that it takes
