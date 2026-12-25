@@ -634,7 +634,7 @@ fn own_data() -> (crate::data_env_tests::DataEnv, std::sync::MutexGuard<'static,
 }
 
 fn write_map(domains: Vec<crate::backend::move_in::domains::Domain>) {
-    let map = crate::backend::move_in::domains::DomainState { version: 1, plan_id: "1-2".into(), updated_ms: 2, domains };
+    let map = crate::backend::move_in::domains::DomainState { version: 1, plan_id: "1-2".into(), updated_ms: 2, domains, privacy: Default::default() };
     crate::backend::move_in::plan::write_domains(&crate::backend::base::get_mux_data_dir(), &map).unwrap();
 }
 

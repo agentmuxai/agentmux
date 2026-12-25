@@ -927,7 +927,7 @@ mod tests {
         };
         // The agent is of d-1 and holds s1.
         let read = |domains: Vec<Domain>| {
-            let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains };
+            let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() };
             let job = sample_build(&fs, Some(&map), None).jobs.remove(0);
             (job.sessions.len(), job.estimate.sessions_found, job.all_left_out)
         };
@@ -964,7 +964,7 @@ mod tests {
             private: true,
             skipped: false,
         };
-        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![private] };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![private], privacy: Default::default() };
         let mut session = domain_session("s1", "claude_code");
         session.cwd = cwd.map(str::to_string);
         let ready = sample_ready(session);
