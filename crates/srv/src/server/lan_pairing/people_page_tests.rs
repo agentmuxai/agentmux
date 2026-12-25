@@ -122,7 +122,7 @@ async fn a_share_made_for_an_earlier_agent_of_that_name_is_not_listed_as_the_new
 
     share(&def.id);
     let got = call(&state, COMMAND_PEOPLE_GET, json!({ "person_id": PAT })).await.unwrap();
-    assert_eq!(got["agents"], json!(["korp"]), "shared for the agent that has the name now");
+    assert_eq!(got["agents"], json!([def.id]), "shared for the agent that has the name now");
 
     share("an-earlier-agent-of-that-name");
     let got = call(&state, COMMAND_PEOPLE_GET, json!({ "person_id": PAT })).await.unwrap();
