@@ -109,7 +109,11 @@ fn one_step_action(graph: &DroneGraph) -> Option<Action> {
     if graph.nodes.len() != 2 {
         return None;
     }
-    let data = &graph.nodes.iter().find(|n| n.id == "act")?.data;
+    step_action(&graph.nodes.iter().find(|n| n.id == "act")?.data)
+}
+
+/// The message, task or spawn a step with `data` is.
+fn step_action(data: &Value) -> Option<Action> {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match text("kind").as_str() {
         "message" => Some(Action::Message { to: text("to"), brief: text("body") }),
@@ -194,6 +198,20 @@ fn pane_target(state: &AppState, job: &CronJob) -> Target {
         .map(|def| provider_of(state, &def))
         .unwrap_or_default();
     Target { account, provider, ..Default::default() }
+}
+
+/// Why an agent may not turn on a trigger of a drone with `graph`, in the words a job is refused with, or `None`: the
+/// rule `apply_rules` has for a message or spawn job, asked of each such step. `was_on` is the graph a trigger was
+/// already on for, whose agents were answered for when it was turned on.
+pub(crate) fn no_cost_refusal(state: &AppState, def: &JobDefinition, graph: &DroneGraph, was_on: Option<&DroneGraph>) -> Option<String> {
+    let steps = |g: &DroneGraph| g.nodes.iter().filter_map(|n| step_action(&n.data)).collect::<Vec<_>>();
+    let answered_for = was_on.map(steps).unwrap_or_default();
+    steps(graph).into_iter().find_map(|action| {
+        let before = answered_for.iter().find(|b| agent_of(b) == agent_of(&action)).map(|b| JobDefinition { action: b.clone(), ..def.clone() });
+        let mut step = JobDefinition { action, ..def.clone() };
+        let (_, Json(body)) = apply_rules(state, &mut step, before.as_ref(), Origin::default()).err()?;
+        body.get("error").and_then(Value::as_str).map(str::to_string)
+    })
 }
 
 fn refuse(status: StatusCode, body: Value) -> Answer {

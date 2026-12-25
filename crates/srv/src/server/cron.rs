@@ -359,7 +359,7 @@ pub(crate) fn may_define_job(state: &AppState, who: &Who, def: &JobDefinition, c
 /// Refuse a drone job an agent makes or enables when its drone could not run: the drone must be there, start nothing
 /// that spends (no Agent or spawn step), and pass the same check an agent's `Drone fire` does. The operator's jobs are
 /// unchanged (its turn-on prompt and caps apply).
-fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition) -> Result<(), String> {
+fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition, was_on: bool) -> Result<(), String> {
     use crate::backend::storage::drone_store::DroneStore;
     if !def.enabled {
         return Ok(());
@@ -370,8 +370,12 @@ fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinitio
         .drone_get(drone_id)
         .map_err(|e| format!("the drone could not be read: {e}"))?
         .ok_or_else(|| format!("no drone {drone_id:?} on this computer (Drone list gives the ids)"))?;
-    match crate::server::drone_agent::job_check(state, who, &drone) {
-        Some(why) => Err(why),
+    if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
+        return Err(why);
+    }
+    // Turning it on needs the person when a step's agent reports no cost; one already on was answered for then.
+    match (!was_on).then(|| job_caps::no_cost_refusal(state, def, &drone.graph, None)).flatten() {
+        Some(why) => Err(format!("{why}. Or leave it off")),
         None => Ok(()),
     }
 }
@@ -547,7 +551,7 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return stop.answer();
     }
     if let Who::Agent { uid, slug, .. } = &who {
-        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def) {
+        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def, false) {
             return bad_request(why);
         }
     }
@@ -1201,7 +1205,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     }
     if let Who::Agent { uid, slug, .. } = &editor {
         if fields.contains_key("action") || fields.contains_key("trigger") || fields.get("enabled").and_then(Value::as_bool) == Some(true) {
-            if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def) {
+            if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def, job.enabled) {
                 return bad_request(why);
             }
         }
@@ -1279,7 +1283,7 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
             }
             if !super::job_actions::operator_made(job) && matches!(def.action, Action::Drone { .. }) {
                 let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                if let Err(why) = check_agent_drone_job(state, who, &def) {
+                if let Err(why) = check_agent_drone_job(state, who, &def, job.enabled) {
                     return bad_request(why);
                 }
             }
