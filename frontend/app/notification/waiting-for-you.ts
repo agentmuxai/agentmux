@@ -20,9 +20,9 @@
  * tone only while this window isn't in front, and send no OS notification.
  */
 
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { fireEvent as firePaneEvent } from "@/app/store/agent-pane-state-store";
-import { MOS } from "@/app/store/global";
+import { MOS, workspace } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
@@ -54,6 +54,8 @@ const [version, setVersion] = createSignal(0);
 const bump = () => setVersion((v) => v + 1);
 /** `blockId\0source` → disposes the watch that ends that wait on its own. */
 const watches = new Map<string, () => void>();
+/** How long a pane must be out of its workspace to count as moved: a move between two of its tabs can arrive as two updates. */
+const MOVED_SETTLE_MS = 1000;
 
 /** A wait srv announced for a pane that another window shows: this window plays no tone for it, but its status bar lists it. */
 export interface WaitingElsewhere {
@@ -72,7 +74,8 @@ interface WaitingOptions {
     /**
      * Whether it still waits, read reactively. The registry ends the wait
      * when this turns false or the pane is deleted, whether or not the pane
-     * is mounted, so a wait outlives a tab switch but not its pane.
+     * is mounted, so a wait outlives a tab switch but not its pane. It also
+     * ends when the pane is moved out of the workspace it was asked in.
      */
     stillWaiting?: () => boolean;
     /** What it wants in a few words, led by a verb. Absent, a default from the source's name. */
@@ -121,16 +124,47 @@ export function startWaitingForYou(blockId: string, source: string, text?: strin
     }
 }
 
+/** Whether workspace `id` has `blockId` in one of its tabs; undefined while the workspace or a tab is not loaded to say. Reactive. */
+function workspaceHolds(id: string, blockId: string): boolean | undefined {
+    const ws = MOS.getObjectValue<Workspace>(MOS.makeORef("workspace", id));
+    if (!ws) return undefined;
+    let unknown = false;
+    for (const tabId of [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])]) {
+        const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId));
+        if (!tab) unknown = true;
+        else if (tab.blockids?.includes(blockId)) return true;
+    }
+    return unknown ? undefined : false;
+}
+
+/** The workspace `blockId` is asked in, to tell when it is moved away; none when this window cannot place it. */
+function askedIn(blockId: string): string | undefined {
+    return untrack(() => {
+        const id = workspace()?.oid;
+        return id && workspaceHolds(id, blockId) ? id : undefined;
+    });
+}
+
 function watch(blockId: string, source: string, stillWaiting: () => boolean): void {
     const key = `${blockId}\0${source}`;
     // A pane that mounts again brings its own check: the old one may read a
     // disposed mount's state.
     watches.get(key)?.();
+    // A pane moved to another window takes its question with it, and that window asks again; what this window's old
+    // mount reads never changes, so the move itself ends the wait here.
+    const home = askedIn(blockId);
     const dispose = createRoot((d) => {
+        let leaving: ReturnType<typeof setTimeout> | undefined;
         createEffect(() => {
             const gone = !MOS.getMuxObjectAtom<Block>(`block:${blockId}`)();
             if (gone || !stillWaiting()) queueMicrotask(() => endWaitingForYou(blockId, source, gone ? "closed" : "submitted"));
+            clearTimeout(leaving);
+            if (gone || !home || workspaceHolds(home, blockId) !== false) return;
+            leaving = setTimeout(() => {
+                if (workspaceHolds(home, blockId) === false) endWaitingForYou(blockId, source, "moved");
+            }, MOVED_SETTLE_MS);
         });
+        onCleanup(() => clearTimeout(leaving));
         return d;
     });
     watches.set(key, dispose);
@@ -156,8 +190,9 @@ export function onWaitingEnded(listener: (ended: EndedWait) => void): () => void
 }
 
 /** `source` no longer waits in pane `blockId`: `submitted` when the user
- *  answered, `closed` when it went away unanswered. */
-export function endWaitingForYou(blockId: string, source: string, reason: "submitted" | "closed" = "submitted"): void {
+ *  answered, `closed` when it went away unanswered, `moved` when the pane
+ *  left for another window and still waits there. */
+export function endWaitingForYou(blockId: string, source: string, reason: "submitted" | "closed" | "moved" = "submitted"): void {
     const key = `${blockId}\0${source}`;
     watches.get(key)?.();
     watches.delete(key);
@@ -174,7 +209,9 @@ export function endWaitingForYou(blockId: string, source: string, reason: "submi
     waiting.delete(blockId);
     since.delete(blockId);
     bump();
-    firePaneEvent(blockId, { type: "waiting-ended", reason });
+    firePaneEvent(blockId, { type: "waiting-ended", reason: reason === "moved" ? "closed" : reason });
+    // A pane that moved has not stopped waiting: not an ask that ended.
+    if (reason === "moved") return;
     const ended: EndedWait = { blockId, what: entry?.what ?? "", kind: entry?.kind || OWN_WAIT, since: began, reason };
     for (const listener of endListeners) listener(ended);
 }

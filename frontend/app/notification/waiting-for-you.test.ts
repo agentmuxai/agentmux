@@ -11,8 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The pane's block object, which the registry watches: present until deleted.
 const [blocks, setBlocks] = createSignal<Record<string, object | undefined>>({});
 const settings: Record<string, unknown> = {};
+// The window's workspaces and tabs, and which workspace it shows: a pane moved to another window leaves its workspace.
+const [objects, setObjects] = createSignal<Record<string, object | undefined>>({});
+const [shownWorkspace, setShownWorkspace] = createSignal<object | undefined>(undefined);
 vi.mock("@/app/store/global", () => ({
-    MOS: { getMuxObjectAtom: (oref: string) => () => blocks()[oref] },
+    MOS: {
+        getMuxObjectAtom: (oref: string) => () => blocks()[oref],
+        getObjectValue: (oref: string) => objects()[oref],
+        makeORef: (otype: string, oid: string) => `${otype}:${oid}`,
+    },
+    workspace: () => shownWorkspace(),
     getSettingsKeyAtom: (key: string) => () => settings[key],
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
@@ -101,6 +109,57 @@ describe("waiting for you", () => {
         await Promise.resolve();
         expect(events.at(-1)).toEqual(["b4", expect.objectContaining({ type: "waiting-ended", reason: "closed" })]);
         expect(isWaitingForYou("b4")).toBe(false);
+    });
+
+    describe("a pane that is moved while it waits", () => {
+        const ws = { oid: "w1", tabids: ["t1", "t2"], pinnedtabids: [] };
+        /** Workspace w1 with b1 in the tab named, or in none. */
+        const place = (tab?: "t1" | "t2") =>
+            setObjects({
+                "workspace:w1": ws,
+                "tab:t1": { blockids: tab === "t1" ? ["b1"] : [] },
+                "tab:t2": { blockids: tab === "t2" ? ["b1"] : [] },
+            });
+        const ask = () => {
+            setBlocks({ "block:b1": {} });
+            place("t1");
+            setShownWorkspace(ws);
+            // What a moved pane's old mount reads for ever: still waiting.
+            startWaitingForYou("b1", "question", "Which branch?", { stillWaiting: () => true });
+        };
+        beforeEach(() => vi.useFakeTimers());
+        afterEach(() => {
+            vi.useRealTimers();
+            setObjects({});
+            setShownWorkspace(undefined);
+        });
+
+        it("stops waiting once it has left the workspace, and is not an ask that ended", async () => {
+            const ended = vi.fn();
+            const off = onWaitingEnded(ended);
+            ask();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(isWaitingForYou("b1")).toBe(true);
+            place(undefined);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(isWaitingForYou("b1")).toBe(false);
+            expect(types()).toEqual(["b1:waiting-for-input", "b1:waiting-ended"]);
+            expect(ended).not.toHaveBeenCalled();
+            off();
+        });
+
+        it("keeps waiting when it only changes tab, or the window shows another workspace", async () => {
+            ask();
+            // Between the two tabs' updates the pane is in neither.
+            place(undefined);
+            await vi.advanceTimersByTimeAsync(100);
+            place("t2");
+            await vi.advanceTimersByTimeAsync(2000);
+            setShownWorkspace({ oid: "w2", tabids: [], pinnedtabids: [] });
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(isWaitingForYou("b1")).toBe(true);
+            expect(types()).toEqual(["b1:waiting-for-input"]);
+        });
     });
 
     it("says of a countdown that it goes ahead unless stopped, and that it has an OS notification of its own", () => {
