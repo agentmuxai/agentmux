@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Whether this computer has an ssh connection to itself open: a TCP connection on an ssh server's port whose other end is
-//! this computer, or on Linux a connection to a unix socket an ssh server listens on. This computer is its own addresses
-//! and the subnets of its virtual bridges, where its containers and guests are. It is read each time it is asked, from the
-//! system's tables (Linux: `/proc/net/tcp`, `tcp6` and `unix`; macOS: `netstat`). The tables name no session, so any such
-//! connection counts, and what can't be read counts as one.
+//! this computer, or on Linux a connection to a unix socket an ssh server listens on. This computer is its own addresses;
+//! and a connection in, on an ssh server's port here, from the subnet of one of its virtual bridges, where its containers
+//! and guests are, counts too. It is read each time it is asked, from the system's tables (Linux: `/proc/net/tcp`, `tcp6`
+//! and `unix`; macOS: `netstat`). The tables name no session, so any such connection counts, and what can't be read counts
+//! as one.
 //!
 //! The ports are what an ssh server is set up to listen on: 22, its configuration, its socket units and its command line.
 //! Where a configuration is there and can't be read, every port root listens on counts.
@@ -48,15 +49,17 @@ pub fn open_on(machine: Option<&Machine>) -> bool {
     if m.unix_ssh {
         return true;
     }
-    let here = |ip: IpAddr| {
-        let ip = ip.to_canonical();
-        ip.is_loopback()
-            || ip.is_unspecified()
-            || m.addresses.iter().any(|own| own.to_canonical() == ip)
-            || m.bridges.iter().any(|(own, mask)| same_subnet(ip, *own, *mask))
-    };
-    let ssh = |c: &Connection| m.ssh_ports.contains(&c.local_port) || m.ssh_ports.contains(&c.remote_port);
-    m.connections.iter().any(|c| ssh(c) && c.remote.is_none_or(here))
+    let own = |ip: IpAddr| ip.is_loopback() || ip.is_unspecified() || m.addresses.iter().any(|a| a.to_canonical() == ip);
+    let guest = |ip: IpAddr| m.bridges.iter().any(|(bridge, mask)| same_subnet(ip, *bridge, *mask));
+    m.connections.iter().any(|c| {
+        // In: our end is the ssh server's port. Out: the other end is.
+        let (into_here, out_of_here) = (m.ssh_ports.contains(&c.local_port), m.ssh_ports.contains(&c.remote_port));
+        (into_here || out_of_here)
+            && c.remote.is_none_or(|ip| {
+                let ip = ip.to_canonical();
+                own(ip) || (into_here && guest(ip))
+            })
+    })
 }
 
 /// Whether `ip` is in the subnet of `own` under `mask`. A mask of nothing takes in nothing.

@@ -41,6 +41,14 @@ fn a_virtual_bridge_is_part_of_this_computer() {
     for guest in ["198.51.100.2", "::ffff:198.51.100.2", "2001:db8:1::2"] {
         assert!(open_on(Some(&with_bridge(guest))), "{guest}");
     }
+    // In on any port the ssh server listens on; going out to a guest is not a way in, and doesn't hide one that is.
+    let rows = |connections: Vec<Connection>| Machine { connections, ..with_bridge("192.0.2.9") };
+    for guest in ["198.51.100.2", "::ffff:198.51.100.2"] {
+        let (into_22, into_2222, out) = (connection(22, guest, 50000), connection(2222, guest, 50000), connection(50000, guest, 22));
+        assert!(open_on(Some(&rows(vec![into_22]))) && open_on(Some(&rows(vec![into_2222]))), "{guest}");
+        assert!(!open_on(Some(&rows(vec![out]))), "{guest}");
+        assert!(open_on(Some(&rows(vec![out, into_22]))), "{guest}");
+    }
     for elsewhere in ["192.0.2.9", "2001:db8:2::2"] {
         assert!(!open_on(Some(&with_bridge(elsewhere))), "{elsewhere}");
     }
