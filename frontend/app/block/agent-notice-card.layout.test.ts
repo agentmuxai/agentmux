@@ -134,8 +134,7 @@ interface Measured {
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const html = CASES.map((c) => pane(c.id, c.width, c.height)).join("") + pane("with-question", 237, 361, true);
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
