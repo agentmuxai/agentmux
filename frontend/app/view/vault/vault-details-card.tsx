@@ -8,7 +8,7 @@
 // Esc always closes it. It holds buttons, so it is a non-modal dialog, not a tooltip (APG). Only one is open at a time, and never with
 // a tooltip (tooltip-timing.ts). It never shows a value.
 
-import { createEffect, createSignal, createUniqueId, onCleanup, Show, type JSX } from "solid-js";
+import { createContext, createEffect, createSignal, createUniqueId, onCleanup, Show, useContext, type JSX } from "solid-js";
 
 import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
@@ -35,12 +35,25 @@ export function resetScrollGuard(): void {
     lastScrollAt = Number.NEGATIVE_INFINITY;
 }
 
-// The entry whose panel is pinned. Held here, not in the row: a refresh of the list makes new rows, and a pinned panel stays with its entry.
-const [pinnedId, setPinnedId] = createSignal<string | null>(null);
+/** The entry whose panel is pinned in one pane. Held above the rows: a refresh of the list makes new rows, and a pinned panel stays with its entry. */
+function createPin() {
+    const [id, set] = createSignal<string | null>(null);
+    return { id, set };
+}
 
-/** For tests: nothing pinned. */
+// Rows drawn outside a pane share this one.
+const loosePin = createPin();
+const PanePin = createContext(loosePin);
+
+/** A pane's own pinned panel: two panes list the same entries, and a pin in one opens nothing in the other. */
+export function OwnDetailsPin(props: { children: JSX.Element }): JSX.Element {
+    const pin = createPin();
+    return <PanePin.Provider value={pin}>{props.children}</PanePin.Provider>;
+}
+
+/** For tests: nothing pinned outside a pane. */
 export function resetPinnedCard(): void {
-    setPinnedId(null);
+    loosePin.set(null);
 }
 
 /** The row's card whose panel is showing: another row's takes its place, focus in it or not. A tooltip does not. */
@@ -112,8 +125,9 @@ export function createDetailsCard(entryId: string) {
     watchScroll();
     const [hover, setHover] = createSignal(false);
     const [focused, setFocused] = createSignal(false);
-    const pinned = () => pinnedId() === entryId;
-    const setPinned = (on: boolean) => setPinnedId((was) => (on ? entryId : was === entryId ? null : was));
+    const pin = useContext(PanePin);
+    const pinned = () => pin.id() === entryId;
+    const setPinned = (on: boolean) => pin.set((was) => (on ? entryId : was === entryId ? null : was));
     // Esc closed it while the pointer or focus was still there: it stays shut until both have left.
     const [dismissed, setDismissed] = createSignal(false);
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
