@@ -11,6 +11,8 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
+use super::one_per_instance::keep_better_address;
+
 /// Whether `resolved`, the full name a service was found under, can't be this instance's, which registered `own`:
 /// the first label differs, and is not ours with the " (2)" a name already taken gets. Nothing is said when there is
 /// no name of our own to compare.
@@ -48,6 +50,17 @@ pub(super) fn address_to_record<'a>(addrs: impl Iterator<Item = &'a IpAddr>, own
     addrs.min_by_key(|a| (own_addrs.contains(a), !a.is_ipv4())).map(|a| a.to_string()).unwrap_or_default()
 }
 
+/// The address to hold for a peer after a resolution that gave `new`: `current` stays when `new` is one we have
+/// ourselves and `current` is not (a resolution can carry only the addresses of one interface, a shared one among
+/// them); otherwise as [`keep_better_address`] says.
+pub(super) fn next_address(current: &str, new: String, own_addrs: &HashSet<IpAddr>) -> String {
+    let ours = |a: &str| a.parse().is_ok_and(|a| own_addrs.contains(&a));
+    if ours(&new) && !current.is_empty() && !ours(current) {
+        return current.to_string();
+    }
+    keep_better_address(current, new)
+}
+
 /// `is_self_resolution` — the guard that stops this instance inserting itself
 /// as a LAN peer.
 ///
@@ -57,7 +70,7 @@ pub(super) fn address_to_record<'a>(addrs: impl Iterator<Item = &'a IpAddr>, own
 /// not catch them.
 #[cfg(test)]
 mod tests {
-    use super::{address_to_record, is_self_resolution, names_another_computer};
+    use super::{address_to_record, is_self_resolution, names_another_computer, next_address};
     use std::collections::HashSet;
     use std::net::IpAddr;
 
@@ -137,6 +150,16 @@ mod tests {
         assert!(!names_another_computer("agentmux-Studio-Mac-29703._agentmux._tcp.local.", ours), "DNS names ignore case");
         assert!(!names_another_computer("agentmux-studio-mac-29703 (2)._agentmux._tcp.local.", ours), "renamed on a conflict");
         assert!(!names_another_computer("agentmux-kitchen-mac-29703._agentmux._tcp.local.", ""), "no name of our own");
+    }
+
+    #[test]
+    fn an_address_we_also_have_does_not_replace_one_that_is_the_peers() {
+        let next = |current: &str, new: &str| next_address(current, new.to_string(), &own());
+        assert_eq!(next("192.0.2.77", "198.51.100.1"), "192.0.2.77");
+        assert_eq!(next("192.0.2.77", "192.0.2.78"), "192.0.2.78", "its own new address replaces the old");
+        assert_eq!(next("", "198.51.100.1"), "198.51.100.1", "better than none");
+        assert_eq!(next("192.0.2.230", "198.51.100.1"), "198.51.100.1", "a peer on this host has only ours");
+        assert_eq!(next("198.51.100.1", "192.0.2.77"), "192.0.2.77");
     }
 
     #[test]

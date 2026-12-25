@@ -1183,7 +1183,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = one_per_instance::keep_better_address(&entry.address, address);
+                entry.address = self_check::next_address(&entry.address, address, &crate::backend::lan::listeners::cached_local_addresses());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
