@@ -403,7 +403,7 @@ async fn a_run_told_to_skip_the_step_goes_on_with_the_output_it_was_given_as_out
     let mut p = park(&kept, &graph, 3);
     attention(&mut p).await;
     assert!(is_waiting(&p.run_id));
-    decide(&p.run_id, Decision::Skip { output: json!({ "value": "given" }) }).unwrap();
+    decide(&p.run_id, "call", Decision::Skip { output: json!({ "value": "given" }) }).unwrap();
     assert_eq!(p.task.await.unwrap(), Ok(json!("given")));
     let events = the_rest(&mut p.events).await;
     assert!(events.iter().any(|e| matches!(e, RunEvent::AttentionAnswered { choice, .. } if choice == "skip")));
@@ -422,7 +422,7 @@ async fn the_cost_a_skip_supplies_counts_against_the_runs_cap() {
     let kept = run_kept_capped(Arc::new(MemorySink::default()), graph.clone(), Value::Null, Some(5.0)).await;
     let mut p = park(&kept, &graph, 3);
     attention(&mut p).await;
-    decide(&p.run_id, Decision::Skip { output: json!({ "value": "given", "cost_usd": 5.0 }) }).unwrap();
+    decide(&p.run_id, "call", Decision::Skip { output: json!({ "value": "given", "cost_usd": 5.0 }) }).unwrap();
     let why = p.task.await.unwrap().unwrap_err();
     assert!(why.contains("the run spent $5.00, its cap of $5.00"), "{why}");
     let events = the_rest(&mut p.events).await;
@@ -435,7 +435,7 @@ async fn a_run_told_to_run_the_step_again_marks_it_and_runs_it() {
     let kept = run_kept(graph.clone(), Value::Null).await;
     let mut p = park(&kept, &graph, 3);
     attention(&mut p).await;
-    decide(&p.run_id, Decision::RunAgain).unwrap();
+    decide(&p.run_id, "call", Decision::RunAgain).unwrap();
     let why = p.task.await.unwrap().unwrap_err();
     assert!(why.contains("block call failed"), "it ran again, and failed as it did the first time: {why}");
     let events = the_rest(&mut p.events).await;
@@ -455,7 +455,7 @@ async fn a_run_that_is_cancelled_while_it_waits_ends_cancelled_and_stops_waiting
     let why = p.task.await.unwrap().unwrap_err();
     assert_eq!(why, "cancelled: its job's timeout");
     assert!(!is_waiting(&p.run_id));
-    assert!(decide(&p.run_id, Decision::RunAgain).is_err(), "nothing is left to answer");
+    assert!(decide(&p.run_id, "call", Decision::RunAgain).is_err(), "nothing is left to answer");
     let events = the_rest(&mut p.events).await;
     assert!(!events.iter().any(|e| matches!(e, RunEvent::BlockStarted { .. })), "the step was never run");
 }
@@ -772,10 +772,10 @@ async fn a_restart_asks_about_each_block_that_was_running_in_turn() {
     let mut p = park(&kept, &graph, 3);
     let (first, _) = attention(&mut p).await;
     assert_eq!(first, "p1");
-    decide(&p.run_id, Decision::Skip { output: json!({ "value": "one" }) }).unwrap();
+    decide(&p.run_id, &first, Decision::Skip { output: json!({ "value": "one" }) }).unwrap();
     let (second, _) = attention(&mut p).await;
     assert_eq!(second, "p2", "it asks about the next one, and still has it marked until it is answered");
-    decide(&p.run_id, Decision::Skip { output: json!({ "value": "two" }) }).unwrap();
+    decide(&p.run_id, &second, Decision::Skip { output: json!({ "value": "two" }) }).unwrap();
     assert_eq!(p.task.await.unwrap(), Ok(json!("one two")));
     let last = load(&p.sink.rows_of(&p.run_id)).unwrap().unwrap();
     assert!(last.frontier.running.is_empty());
@@ -895,6 +895,38 @@ async fn a_legacy_checkpoint_does_not_bring_back_a_failure_from_an_earlier_pass(
     drop(tx);
     drop(rx);
     assert_eq!(ended.ok(), kept.result.clone().ok(), "the join prunes the skipped branch, as the uninterrupted run did");
+}
+
+#[tokio::test]
+async fn a_step_that_was_running_at_a_restart_has_no_known_cost_when_run_again() {
+    // `call` is a Drone block that fails (there is no drone to call), and its error edge takes the run on.
+    let graph = DroneGraph {
+        nodes: vec![node("call", json!({ "kind": "drone", "drone": "nowhere" })), response("handler", "caught")],
+        edges: vec![edge("e1", "call", "handler", Some("error"))],
+    };
+    let kept = run_kept(graph.clone(), Value::Null).await;
+    // The checkpoint kept while `call` was running.
+    let n = (1..=kept.rows().len())
+        .find(|n| load(&kept.rows()[..*n]).unwrap().unwrap().frontier.running == ["call"])
+        .expect("a checkpoint while the step ran");
+    let c: Checkpoint = load(&kept.rows()[..n]).unwrap().unwrap();
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let answer = async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, RunEvent::NeedsAttention { .. }) {
+                break;
+            }
+        }
+        decide(&c.run_id, "call", Decision::RunAgain).unwrap();
+    };
+    let (ended, ()) = tokio::join!(resume((&graph, &c, Limits::default()), &tx, &states), answer);
+
+    assert_eq!(ended.ok(), Some(json!("caught")));
+    let states = states.lock().await;
+    let cost = states["call"].output.as_ref().and_then(|o| o.get("cost_usd"));
+    assert_eq!(cost, Some(&Value::Null), "what the cut try spent was never heard");
 }
 
 #[tokio::test]

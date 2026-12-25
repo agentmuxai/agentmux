@@ -239,3 +239,48 @@ async fn no_host_registered_means_no_attestation() {
     let (s, _) = post(&app, Some(""), json!({ "nonce": nonce })).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+/// A countdown must run only while the person could see it, so a window counts from its proof until it closes, and a bare
+/// connection never does.
+#[tokio::test]
+async fn only_a_proven_open_connection_counts_as_a_window() {
+    let session = crate::server::local_session::SessionId::of_cookie("a-cookie");
+    let (bare, _bare_rx) = engine();
+    let (window, mut rx) = engine();
+    let known = [Arc::downgrade(&bare), Arc::downgrade(&window)];
+    assert!(!any_still_theirs(&known), "opened, and not proven");
+    let nonce = challenge(&window, &mut rx).await;
+    assert!(!any_still_theirs(&known), "asked for a challenge, and not proven");
+    assert!(attest(&nonce));
+    assert!(any_still_theirs(&known));
+    assert!(window_open_now(), "attesting remembers it");
+    drop((window, rx));
+    // The call that asked for the challenge may hold the connection an instant longer.
+    for _ in 0..200 {
+        if !any_still_theirs(&known) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!any_still_theirs(&known), "closed");
+
+    let (browser, _browser_rx) = engine();
+    assert!(vouch_for_signed_in_browser(&browser, Some(&session)));
+    assert!(any_still_theirs(&[Arc::downgrade(&browser)]) && window_open_now());
+    as_agent(&browser, "AgentX");
+    assert!(!any_still_theirs(&[Arc::downgrade(&browser)]), "registered as an agent");
+}
+
+#[tokio::test]
+async fn a_window_whose_proof_lapsed_or_was_taken_back_does_not_count() {
+    let (leased, _rx) = engine();
+    let known = [Arc::downgrade(&leased)];
+    let now = agentmux_common::time::now_secs_u64();
+    assert!(leased.mark_operator_proven_for("person", now + 60));
+    assert!(any_still_theirs(&known));
+    assert!(leased.mark_operator_proven_for("person", now.saturating_sub(1)));
+    assert!(!any_still_theirs(&known), "lapsed");
+    assert!(leased.mark_operator_proven());
+    leased.clear_operator_proof();
+    assert!(!any_still_theirs(&known), "taken back");
+}

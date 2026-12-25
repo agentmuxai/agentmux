@@ -241,8 +241,9 @@ export class FileTreeModel {
             updater(next);
             this._data[1](next);
         };
+        // A re-read (Refresh, a rename) keeps the rows until the new listing is in, so the tree doesn't blank.
         setData((map) => {
-            map.set(path, { phase: "loading" });
+            map.set(path, { phase: "loading", entries: map.get(path)?.entries });
         });
         try {
             const result = await listDir(path);

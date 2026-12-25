@@ -749,7 +749,8 @@ export const restoreArchived = (id: string) => call<unknown>("restore_archived",
 const agentsBody = (agents: VaultAgents) =>
     agents.mode === "named" ? { agents: "named", agent_ids: agents.agents } : { agents: agents.mode };
 export const createVault = (name: string, agents: VaultAgents) => call<{ vault: VaultInfo }>("vault_create", { name, ...agentsBody(agents) }).then((r) => r.vault);
-export const updateVault = (id: string, name: string, agents: VaultAgents) => call<unknown>("vault_update", { id, name, ...agentsBody(agents) });
+/** Renames a Vault and sets who may use it; with no `agents`, that stays as stored. */
+export const updateVault = (id: string, name: string, agents?: VaultAgents) => call<unknown>("vault_update", { id, name, ...(agents && agentsBody(agents)) });
 /** Turns LAN on for a Vault: it is offered to the person's other machines that are proven to be theirs. */
 export const shareLan = (id: string) => call<unknown>("share_lan", { id });
 /** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */

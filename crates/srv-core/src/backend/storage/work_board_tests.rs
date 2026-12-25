@@ -724,6 +724,52 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
 }
 
 #[test]
+fn a_quit_holder_s_claims_follow_the_rules_of_a_run_out_lease() {
+    use crate::backend::work_claims::release_claims;
+    let (s, _d) = store();
+    let mstore = Store::open_in_memory().unwrap();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item("noted", 1100) }).unwrap();
+    s.work_card_create("noted", &NewCard::default(), 1100).unwrap();
+    s.work_card_update("noted", &CardUpdate { note: Some("half done".into()), ..Default::default() }, 1500).unwrap();
+    s.work_queue_enqueue(&item("theirs", 1200)).unwrap();
+    for (agent, uid, id) in [("mirin", "uid-m", "open-pr"), ("mirin", "uid-m", "noted"), ("korp", "uid-k", "theirs")] {
+        assert_eq!(claim(&s, agent, uid).unwrap().id, id);
+    }
+
+    assert_eq!(release_claims(&s, &mstore, "mirin", Some("uid-m"), "quit", 1_000_000), 2);
+
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, "quit"));
+    let history = s.work_events("noted", 10).unwrap();
+    assert!(history.iter().any(|e| e.kind == "released" && e.actor == "agentmux" && e.body == "quit"), "{history:?}");
+    // Another agent's claim stays, though its lease has run out too.
+    assert_eq!(s.work_queue_get("theirs").unwrap().unwrap().state, work_state::CLAIMED);
+}
+
+#[test]
+fn a_hold_comes_back_with_a_send_back_and_ends_on_a_hand_back_or_a_pause() {
+    let (s, _d) = store();
+    let line = |id: &str, at: i64, kind: &str, from: &str, to: &str| {
+        let ev = WorkEvent { work_id: id.into(), at, actor: "mirin".into(), kind: kind.into(), from_state: from.into(), to_state: to.into(), ..Default::default() };
+        s.work_event_add(&ev).unwrap();
+    };
+    for id in ["sent", "given", "paused"] {
+        line(id, 1000, "claimed", "open", "claimed");
+    }
+    line("sent", 2000, "submitted", "claimed", "review");
+    line("sent", 3000, "sent_back", "review", "claimed");
+    line("given", 3000, "handed_back", "claimed", "open");
+    line("paused", 3000, "held", "claimed", "held");
+
+    assert_eq!(s.work_holds_at("mirin", 3500).unwrap(), vec!["sent".to_string()]);
+    // While it waited in Review it was not held.
+    assert!(!s.work_holds_at("mirin", 2500).unwrap().contains(&"sent".to_string()));
+}
+
+#[test]
 fn a_lease_expired_task_can_be_completed_by_its_last_holder() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("w", 1_000)).unwrap();

@@ -48,6 +48,15 @@ describe("restoreRefusedSend", () => {
         expect(refusedSendOf("b1")).toBeUndefined();
     });
 
+    it("gives back only the person's words when AgentMux's document was refused before them", async () => {
+        rememberRefusedSend("b1", { text: "# Session Context", attachments: [], system: true });
+        rememberRefusedSend("b1", { text: "say ok", attachments: [] });
+        await restoreRefusedSend("b1");
+        expect(restoreToComposer).toHaveBeenCalledTimes(1);
+        expect(restoreToComposer).toHaveBeenCalledWith("b1", "say ok");
+        expect(refusedSendOf("b1")).toBeUndefined();
+    });
+
     it("leaves the tray alone for a message with no attachments", async () => {
         rememberRefusedSend("b1", { text: "hello", attachments: [] });
         await restoreRefusedSend("b1");

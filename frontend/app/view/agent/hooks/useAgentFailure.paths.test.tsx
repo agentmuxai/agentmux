@@ -1170,6 +1170,24 @@ describe("Take over and Move here", () => {
             });
         });
 
+        it("says it on a sign-in failure too, but never of AgentMux's own document", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "please do the thing", attachments: [] });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "please do the thing"');
+            });
+            forgetRefusedSend(BLOCK_ID);
+            rememberRefusedSend(BLOCK_ID, { text: "# Session Context", attachments: [], system: true });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).not.toContain("not sent");
+            });
+        });
+
         it("says nothing about a kept message on any other failure", async () => {
             rememberRefusedSend(BLOCK_ID, { text: "please do the thing", attachments: [] });
             await inRoot(async () => {

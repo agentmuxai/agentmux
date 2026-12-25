@@ -62,9 +62,9 @@ pub fn is_remote_lead(lead: &str) -> bool {
     lead.contains('@')
 }
 
-/// Whether a seat names its agent this computer's steward: in its qualifier or the line about what it owns.
-/// There is no steward role; the steward is who the machine's own notes go to (a low disk, a flag of the record).
-pub fn is_steward(seat: &AgentSeat) -> bool {
+/// Whether a seat names its agent this computer's steward in words: in its qualifier or the line about what it owns. It
+/// counts only while no agent holds the duty ([`is_steward`]).
+pub fn seat_says_steward(seat: &AgentSeat) -> bool {
     [seat.qualifier.as_deref(), seat.area.as_deref()].into_iter().flatten().any(|t| t.to_ascii_lowercase().contains("steward"))
 }
 
@@ -237,6 +237,24 @@ fn holder_of(mstore: &Store, defs: &[AgentDefinition], role: &str) -> Option<Str
         .map(|d| d.id.clone())
 }
 
+/// The uid of the agent that holds this computer's steward duty, if any. There is no steward role: the duty is held beside a
+/// role, and the steward is who the machine's own notes go to (a low disk, a flag of the record).
+pub fn steward_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    defs.iter()
+        .filter(|d| d.is_seeded == 0)
+        .find(|d| mstore.agent_steward_get(&d.id))
+        .map(|d| d.id.clone())
+}
+
+/// Whether the agent `id`, whose seat is `seat`, is this computer's steward: the one holding the duty (`holder`, from
+/// [`steward_holder`]); while nobody holds it, one whose seat says so ([`seat_says_steward`]).
+pub fn is_steward(holder: Option<&str>, id: &str, seat: &AgentSeat) -> bool {
+    match holder {
+        Some(holder) => holder == id,
+        None => seat_says_steward(seat),
+    }
+}
+
 /// The role of a leader.
 pub const LEADER_ROLE: &str = "leader";
 
@@ -390,6 +408,8 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
         lead: seat.lead.as_ref().map(lead_of),
         also_leads: (!seat.also_leads.is_empty()).then(|| seat.also_leads.iter().map(lead_of).collect()),
         area: seat.area.clone(),
+        // Not part of the seat: [`summary_in`] reads it from the record.
+        steward: None,
     }
 }
 
@@ -399,7 +419,9 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
 pub fn summary_in(mstore: &Store, defs: &[AgentDefinition], def_id: &str) -> Option<SeatSummary> {
     let def = defs.iter().find(|d| d.id == def_id)?;
     let seat = effective_seat(mstore, def)?;
-    Some(summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone())))
+    let mut summary = summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone()));
+    summary.steward = mstore.agent_steward_get(def_id).then_some(true);
+    Some(summary)
 }
 
 /// [`summary_in`] by uid, for a reader that has no definition list. The
@@ -488,6 +510,7 @@ pub fn sanitize_peer_summary(value: &serde_json::Value, max_name_chars: usize) -
             })
             .filter(|list| !list.is_empty()),
         area: cut(summary.area.as_deref(), MAX_AREA_CHARS),
+        steward: summary.steward.filter(|held| *held),
     })
 }
 

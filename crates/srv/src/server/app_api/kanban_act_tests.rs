@@ -168,6 +168,17 @@ async fn edit_replaces_what_a_task_starts_after_and_a_refused_list_changes_nothi
 }
 
 #[tokio::test]
+async fn an_edit_refused_for_what_it_starts_after_leaves_the_done_means_points_as_they_were() {
+    let state = test_state();
+    let a = file(&state, "A").await;
+    let b = file(&state, "B").await;
+    act(&state, json!({"action": "edit", "id": b, "after": [a]})).await.unwrap();
+    act(&state, json!({"action": "edit", "id": a, "done_when": ["one"]})).await.unwrap();
+    act(&state, json!({"action": "edit", "id": a, "done_when": ["two"], "after": [b]})).await.unwrap_err();
+    assert_eq!(state.work_store.work_done_lines(&a).unwrap(), vec!["1. one".to_string()]);
+}
+
+#[tokio::test]
 async fn an_agents_payload_edit_is_the_agents_words_and_the_operators_is_not() {
     let state = test_state();
     let id = file(&state, "Whose words").await;
@@ -262,6 +273,7 @@ async fn start_on_a_running_agent_claims_the_task_or_puts_it_back_when_the_agent
     let name = unique("runner");
     running_agent(&state, &name);
     let id = file(&state, "Start me").await;
+    state.work_store.conn().lock().unwrap().execute("UPDATE db_work_queue SET target_group = 'builders' WHERE id = ?1", [&id]).unwrap();
     let res = act(&state, json!({"action": "start", "id": id, "agent": name})).await;
     let t = board_task(&state, &id);
     match res {
@@ -275,6 +287,7 @@ async fn start_on_a_running_agent_claims_the_task_or_puts_it_back_when_the_agent
             assert_eq!(e.split(':').next(), Some(format!("couldn't reach {name}").as_str()), "{e}");
             assert_eq!(t.item.state, work_state::OPEN, "put back as it was");
             assert_eq!(t.item.attempts, 0, "its attempt not used");
+            assert_eq!(t.item.target_group, "builders", "still aimed at its group");
             assert!(events_of(&state, &id).iter().any(|(k, ..)| k == "start_failed"));
         }
     }
@@ -358,6 +371,26 @@ async fn an_agents_retry_is_recorded_under_its_name() {
     assert!(has_event(&state, &id, "retried", "AgentY", "agent"));
 }
 
+#[tokio::test]
+async fn a_question_from_a_connected_assistant_can_be_answered() {
+    let state = test_state();
+    let slug = "assistant-ef123456";
+    let now = agentmux_common::time::now_ms();
+    let board = crate::backend::storage::work_boards::BoardEdit { name: Some("Assistant".into()), slug: Some(slug.into()), ..Default::default() };
+    state.work_store.work_board_create(&board, "assistant:conn_1", now).expect("its board");
+    let made = act(&state, json!({"action": "create", "title": "Ask me", "payload": "do it", "board": slug})).await.unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let filter = crate::backend::storage::work_queue::ClaimFilter { agent_id: slug.into(), ..Default::default() };
+    let (item, _) = state.work_store.work_claim_one(&id, &filter, now, 60_000).unwrap().expect("claimed");
+    state.work_store.work_ask(&id, slug, "", item.attempts, now).unwrap().expect("asked");
+
+    let refused = act(&state, json!({"action": "answer", "id": id, "text": "use 192.0.2.7"})).await.unwrap_err();
+    assert!(refused.contains("an IP address"), "{refused}");
+    act(&state, json!({"action": "answer", "id": id, "text": "the second one"})).await.unwrap();
+    assert_eq!(board_task(&state, &id).item.state, work_state::CLAIMED);
+    assert!(has_event(&state, &id, "answered", "operator", "operator"));
+}
+
 // ---- cancel ----
 
 #[tokio::test]
@@ -385,6 +418,27 @@ async fn cancelling_a_spec_whose_build_is_already_on_hold_cancels_it_with_the_sp
     assert_eq!(board_task(&state, &build).item.state, work_state::CANCELLED);
     let why = state.work_store.work_events(&build, 10).unwrap().into_iter().find(|e| e.kind == "cancelled").unwrap();
     assert_eq!(why.body, format!("its spec #{} was cancelled", board_task(&state, &spec).card.num));
+}
+
+#[tokio::test]
+async fn cancelling_a_spec_cancels_the_whole_chain_that_waits_on_it() {
+    let state = test_state();
+    let v = act(&state, json!({"action": "create", "title": "Feature", "first": "spec"})).await.unwrap();
+    let (spec, build) = (v["id"].as_str().unwrap().to_string(), v["build_id"].as_str().unwrap().to_string());
+    let then = |title: &str, after: &str| json!({"action": "create", "title": title, "payload": "do it", "after": [after]});
+    let docs = act(&state, then("Docs", &build)).await.unwrap()["id"].as_str().unwrap().to_string();
+    let note = act(&state, then("Release note", &docs)).await.unwrap()["id"].as_str().unwrap().to_string();
+    let res = act(&state, json!({"action": "cancel", "id": spec})).await.unwrap();
+    assert_eq!(res["followers"], 3);
+    // The answer names each task it took.
+    let mut named: Vec<&str> = res["cancelled"].as_array().expect("their numbers").iter().filter_map(|v| v.as_str()).collect();
+    let mut took: Vec<String> = [&build, &docs, &note].iter().map(|id| format!("#{}", board_task(&state, id).card.num)).collect();
+    named.sort();
+    took.sort();
+    assert_eq!(named, took);
+    for id in [&build, &docs, &note] {
+        assert_eq!(board_task(&state, id).item.state, work_state::CANCELLED);
+    }
 }
 
 // ---- track ----

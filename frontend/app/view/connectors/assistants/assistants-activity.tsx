@@ -11,6 +11,7 @@
 
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
+import { sayIfNotOpened } from "@/app/element/link-failed";
 import { EmptyState, FilterInput, Notice, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { takeFloatRequest } from "@/app/store/float-modifier";
@@ -104,7 +105,7 @@ function CallLine(props: { call: AssistantCall; board: string }): JSX.Element {
         e.preventDefault();
         // A bare agentmux://task/N opens the default board. This task is on the assistant's own board.
         const task = props.board ? { number: n, board: props.board } : { number: n };
-        void openKanbanTask(task, { floating: takeFloatRequest() });
+        sayIfNotOpened(href(), openKanbanTask(task, { floating: takeFloatRequest() }));
     };
     return (
         <li class="assistants-call" data-ok={props.call.ok ? "yes" : "no"}>

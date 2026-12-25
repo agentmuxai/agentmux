@@ -24,23 +24,25 @@ pub(super) struct Candidate {
     display_name: String,
 }
 
-fn scratch_dir_of(home: &Path) -> PathBuf {
-    home.join(".agentmux").join("cache").join("scratch")
+/// Where scratch files are kept: under the data home an isolated instance was given (`AGENTMUX_HOME_OVERRIDE`,
+/// a dev or test build's own), so it never reads or writes the person's Untitled notes; else `~/.agentmux`.
+pub(super) fn scratch_dir_in(home: &Path, isolated: Option<std::ffi::OsString>) -> PathBuf {
+    let root = isolated.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".agentmux"));
+    root.join("cache").join("scratch")
 }
 
 /// Creates a scratch buffer file in `~/.agentmux/cache/scratch/`, or hands out the most recent unclaimed one.
-pub(super) fn create_scratch_file(home: &Path, cmd: CreateScratchFileReq) -> Result<CreateScratchFileResult, String> {
-    let scratch_dir = scratch_dir_of(home);
-    std::fs::create_dir_all(&scratch_dir).map_err(|e| format!("createscratchfile: create dir: {e}"))?;
+pub(super) fn create_scratch_file(scratch_dir: &Path, cmd: CreateScratchFileReq) -> Result<CreateScratchFileResult, String> {
+    std::fs::create_dir_all(scratch_dir).map_err(|e| format!("createscratchfile: create dir: {e}"))?;
     let now_ms = agentmux_common::time::now_ms_u64();
     let session_token = scratch_session_token();
 
-    let candidates = scan_candidates(&scratch_dir, cmd.exclude_scratch_ids.as_deref(), now_ms);
-    if let Some((scratch_id, display_name)) = claim_most_recent(&scratch_dir, candidates, session_token) {
+    let candidates = scan_candidates(scratch_dir, cmd.exclude_scratch_ids.as_deref(), now_ms);
+    if let Some((scratch_id, display_name)) = claim_most_recent(scratch_dir, candidates, session_token) {
         let file_path = scratch_dir.join(format!("{}.md", scratch_id));
         return Ok(CreateScratchFileResult { scratch_id, file_path: file_path.to_string_lossy().into_owned(), display_name });
     }
-    mint_scratch(&scratch_dir, cmd.display_name, now_ms, session_token)
+    mint_scratch(scratch_dir, cmd.display_name, now_ms, session_token)
 }
 
 /// Phase 1: scan the `.md.meta` files, collecting candidates (not saved, not expired, not in
@@ -67,7 +69,9 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
         if exclude.map_or(false, |ex| ex.iter().any(|e| e == &sid)) {
             continue;
         }
-        if now_ms.saturating_sub(created_at) > THIRTY_DAYS_MS {
+        // A note's age counts from its last write: one still in use is not old, however long ago it was made.
+        let written_at = written_ms(&scratch_dir.join(format!("{}.md", sid)));
+        if now_ms.saturating_sub(created_at.max(written_at)) > THIRTY_DAYS_MS {
             // Prune the expired note and its sidecars, unless a running AgentMux still holds it.
             let claim_path = scratch_dir.join(format!("{}.md.claim", sid));
             if lock_claim(&claim_path).is_some() {
@@ -81,6 +85,15 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
         candidates.push(Candidate { created_at, scratch_id: sid, display_name });
     }
     candidates
+}
+
+/// When the file was last written, in ms since 1970; 0 when that can't be read.
+fn written_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The locks of the notes this process holds. Each lasts until the process ends, or the note is saved elsewhere.
@@ -194,13 +207,16 @@ pub(super) fn copy_to_new_file(from: &mut dyn io::Read, dest: &Path) -> io::Resu
 
 /// Promotes a scratch buffer to a real user-chosen path (Save As, or a name typed into its tab). The errors
 /// are sentences, shown to the person as they are.
-pub(super) fn move_scratch_file(home: &Path, cmd: &MoveScratchFileReq) -> Result<MoveScratchFileResult, String> {
+pub(super) fn move_scratch_file(
+    home: &Path,
+    scratch_dir: &Path,
+    cmd: &MoveScratchFileReq,
+) -> Result<MoveScratchFileResult, String> {
     let canonical_home = home.canonicalize().map_err(|e| format!("movescratchfile: home: {e}"))?;
     // The scratch_id has no path components.
     if cmd.scratch_id.contains('/') || cmd.scratch_id.contains('\\') || cmd.scratch_id.contains("..") {
         return Err("movescratchfile: invalid scratch_id".to_string());
     }
-    let scratch_dir = scratch_dir_of(home);
     let scratch_path = scratch_dir.join(format!("{}.md", cmd.scratch_id));
     if !scratch_path.exists() {
         return Err("movescratchfile: scratch file not found".to_string());
