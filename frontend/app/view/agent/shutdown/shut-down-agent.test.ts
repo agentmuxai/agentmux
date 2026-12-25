@@ -9,6 +9,7 @@ const openPaneModal = vi.hoisted(() => vi.fn());
 const pushNotification = vi.hoisted(() => vi.fn());
 const beginShutdownLog = vi.hoisted(() => vi.fn());
 const endShutdownLog = vi.hoisted(() => vi.fn());
+const draftWrite = vi.hoisted(() => vi.fn(async (_id: string, text?: string) => ({ text })));
 const pane = vi.hoisted(() => ({
     // A pane that holds nothing, unless a test says otherwise.
     take: vi.fn(() => ({ agentId: null, messages: [] })),
@@ -20,15 +21,18 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentShutdownCommand: (_client: unknown, d: { blockid: string; stop_background: boolean }) => shutdownAgent(d.blockid, d.stop_background),
         AgentShutdownPreviewCommand: (_client: unknown, d: { blockid: string }) => shutdownPreview(d.blockid),
+        AgentInputDraftCommand: (_client: unknown, d: { agent_id: string; text?: string }) => draftWrite(d.agent_id, d.text),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/pane-requests", () => ({ openPaneModal }));
+vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification }));
 vi.mock("./shutdown-log", () => ({ beginShutdownLog, endShutdownLog }));
 vi.mock("./shutdown-confirm", () => ({ ShutdownConfirm: () => null }));
 vi.mock("./return-unsent", () => ({ takeUnsentForShutdown: pane.take, saveUnsent: pane.save, putBackUnsent: pane.putBack }));
 
+import { saveAgentDraft } from "../agent-input-history";
 import { needsConfirm, requestShutdown, shutdownConfirmText, type ShutdownPreview } from "./shut-down-agent";
 
 const idle: ShutdownPreview = { working: false, claims: 0, crons_targeting: [] };
@@ -178,6 +182,14 @@ describe("what was typed and not sent", () => {
         await requestShutdown("block-1", "Korp");
         expect(notice()).toContain("couldn't be saved");
         expect(notice()).toContain("attach them again");
+    });
+
+    it("writes a draft still waiting before srv shuts the agent down, so it can't replace what srv adds", async () => {
+        draftWrite.mockClear();
+        saveAgentDraft("agent-1", "");
+        await requestShutdown("block-1", "Korp");
+        expect(draftWrite).toHaveBeenCalledWith("agent-1", "");
+        expect(draftWrite.mock.invocationCallOrder[0]).toBeLessThan(shutdownAgent.mock.invocationCallOrder[0]);
     });
 
     it("goes back to the pane when the shutdown fails", async () => {
