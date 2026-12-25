@@ -8,6 +8,7 @@ import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-sto
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { __resetAllSlots as resetPaneStateSlots, snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
+import type { ProviderDefinition } from "../providers";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { raiseFailure } from "../failure/failure-writer";
@@ -40,13 +41,13 @@ function ready(): AgentPaneModel {
     return model;
 }
 
-function withCommands(model: AgentPaneModel, run: (c: UseAgentCommands) => Promise<void>): Promise<void> {
+function withCommands(model: AgentPaneModel, run: (c: UseAgentCommands) => Promise<void>, providerId?: string): Promise<void> {
     return createRoot(async (dispose) => {
         const commands = useAgentCommands({
             blockId: BLOCK_ID,
             model,
             block: () => undefined,
-            provider: () => undefined,
+            provider: () => (providerId ? ({ id: providerId } as ProviderDefinition) : undefined),
             documentNodes: () => [],
             log: () => {},
             setAuthUrl: () => {},
@@ -124,6 +125,27 @@ describe("sendWithState", () => {
         });
     });
 
+    it.each([
+        ["a value /model doesn't know", "/model nosuchmodel"],
+        ["/btw with no question", "/btw", "claude"],
+        ["the answer to /runtime", "/runtime"],
+    ])("opens the shell drawer for %s, which is written only there", async (_, typed, providerId) => {
+        const model = ready();
+        await withCommands(model, async (c) => {
+            await c.sendWithState(typed);
+            expect(paneSnapshot(BLOCK_ID)?.detailsOpen).toBe(true);
+            expect(hub.agentInput).not.toHaveBeenCalled();
+        }, providerId);
+    });
+
+    it("leaves the drawer closed for a command that shows its own result", async () => {
+        const model = ready();
+        await withCommands(model, async (c) => {
+            await c.sendWithState("/help");
+            expect(paneSnapshot(BLOCK_ID)?.detailsOpen).toBe(false);
+        });
+    });
+
     it("puts the auth failure back when the send was a local command, which TurnStart had cleared", async () => {
         const model = ready();
         raiseFailure(model, { source: "live", failure: auth, at: Date.now() });
@@ -174,7 +196,7 @@ describe("escapeOnEmptyComposer", () => {
     it("does nothing on an idle pane", async () => {
         const model = ready();
         await withCommands(model, async (c) => {
-            c.escapeOnEmptyComposer();
+            expect(c.escapeOnEmptyComposer()).toBe(false);
             expect(hub.controllerInput).not.toHaveBeenCalled();
         });
     });

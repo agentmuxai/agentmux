@@ -43,6 +43,7 @@ POST /agentmux/reactive/waiting/verify	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
 POST /agentmux/service/notice	Always
+POST /agentmux/widget/call	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always
@@ -102,6 +103,7 @@ POST /api/v1/agent/memory/revert	Always
 POST /api/v1/agent/memory/session-start/ack	Never
 POST /api/v1/agent/memory/session-start/part	Never
 POST /api/v1/agent/memory/write	Always
+POST /api/v1/agent/message-cancel	Always
 POST /api/v1/agent/migrate-ids	Handler
 POST /api/v1/agent/move	Handler
 POST /api/v1/agent/move-in	Always

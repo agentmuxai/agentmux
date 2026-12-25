@@ -63,10 +63,12 @@ started after the upgrade uses the new one. Two channels on two versions run sid
 ## 3. The root launcher: renamed aside
 
 `agentmux.exe` at the root is the one shared file left, and a running executable cannot be overwritten (it can be **renamed**). Before
-the setup copies its files (the start of the install step, where PR #10711 checks for running programs), it:
+the setup copies its files (the start of the install step, where PR #10711 checks for running programs), it checks that the rename
+works and puts the file straight back. It copies the version's folder first and the launcher last, so a setup cut off part way
+leaves the old launcher and the old version, which start. Then it:
 
-1. tries to rename `agentmux.exe` to `agentmux.exe.old-<version>` (the version it is, read from the file, else a counter), in the same
-   folder;
+1. renames `agentmux.exe` to `agentmux.exe.old-<version>` (the version it is, read from the file, else a counter), in the same
+   folder, just before the next step;
 2. copies the new `agentmux.exe` to the name;
 3. at the end of setup, tries to delete every `agentmux.exe.old-*` (a running one fails and stays);
 4. the launcher deletes any `agentmux.exe.old-*` that is not running at its next start (the same step that prunes old versions).

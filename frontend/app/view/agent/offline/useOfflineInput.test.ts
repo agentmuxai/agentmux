@@ -33,7 +33,7 @@ describe("blockMetaStorage", () => {
     });
 
     it("reads held messages saved for this agent, as after a restart", () => {
-        hub.meta["b1"] = { [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [msg("one")] } };
+        hub.meta["b1"] = { [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [msg("one")], proven: true } };
         expect(blockMetaStorage("b1", () => "agent-a").held()).toEqual([msg("one")]);
     });
 
@@ -56,6 +56,19 @@ describe("blockMetaStorage", () => {
     });
 });
 
+describe("a stored value without the mark", () => {
+    beforeEach(() => {
+        hub.meta = {};
+    });
+
+    it("is read as possibly gone, a held message and a retry alike", () => {
+        hub.meta["u1"] = { [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [msg("one")] } };
+        expect(blockMetaStorage("u1", () => "agent-a").held()).toEqual([{ ...msg("one"), unconfirmed: true }]);
+        hub.meta["u2"] = { [RETRY_MARK_META_KEY]: { agentId: "agent-a", text: "go", at: 5, auto: false, state: "sent" } };
+        expect(blockRetryMarkStorage("u2", () => "agent-a").mark()).toEqual({ text: "go", at: 5, auto: false, state: "unknown" });
+    });
+});
+
 describe("a block's held list once no pane uses it", () => {
     beforeEach(() => {
         hub.meta = {};
@@ -72,7 +85,7 @@ describe("a block's held list once no pane uses it", () => {
         await vi.advanceTimersByTimeAsync(0);
         // srv sent "one" while the block was parked: the meta has only "two", marked possibly gone.
         const two = { ...msg("two"), unconfirmed: true, attempt: "srv_1" };
-        hub.meta["b9"] = { [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [two] } };
+        hub.meta["b9"] = { [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [two], proven: true } };
         // A pane attaching right away still reads its own write, which the meta atom may not have caught up to.
         expect(blockMetaStorage("b9", () => "agent-a").held()).toEqual([msg("one"), msg("two")]);
         await vi.advanceTimersByTimeAsync(2500);
@@ -98,7 +111,7 @@ describe("blockRetryMarkStorage", () => {
     });
 
     it("reads one an earlier load left on its way as possibly gone, and never another agent's", () => {
-        hub.meta["r2"] = { [RETRY_MARK_META_KEY]: { agentId: "agent-a", ...mark } };
+        hub.meta["r2"] = { [RETRY_MARK_META_KEY]: { agentId: "agent-a", ...mark, proven: true } };
         expect(blockRetryMarkStorage("r2", () => "agent-a").mark()).toEqual({ ...mark, state: "unknown" });
         hub.meta["r3"] = { [RETRY_MARK_META_KEY]: { agentId: "agent-a", ...mark } };
         expect(blockRetryMarkStorage("r3", () => "agent-b").mark()).toBeNull();

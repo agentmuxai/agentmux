@@ -226,7 +226,8 @@ pub(super) fn read_covered_past_damage(
     Ok((out, covered))
 }
 
-fn load_range(conn: &Connection, zone_id: &str, name: &str, start: i32, end: i32) -> Result<HashMap<i32, Vec<u8>>, StoreError> {
+/// Parts `start..=end` of a file; an error when one of them is damaged, and one with no row left out.
+pub(super) fn load_range(conn: &Connection, zone_id: &str, name: &str, start: i32, end: i32) -> Result<HashMap<i32, Vec<u8>>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT partidx, data FROM db_file_data \
          WHERE zoneid = ?1 AND name = ?2 AND partidx BETWEEN ?3 AND ?4",

@@ -82,6 +82,19 @@ async fn a_turn_gives_the_cli_the_message_on_stdin_captures_its_session_and_ends
 }
 
 #[tokio::test]
+async fn words_the_cli_never_echoed_stop_waiting_when_its_turn_ends() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::transcript::origin_ledger;
+    let dir = scratch("unechoed");
+    let ctrl = controller("turn-unechoed");
+    origin_ledger::expect("turn-unechoed", "never echoed", RecordOrigin::new(MessageOrigin::user()));
+    ctrl.spawn_turn(config(&stub(&dir, "sid-u", 0), "hi")).unwrap();
+    wait_done(&ctrl).await;
+    assert!(origin_ledger::take("turn-unechoed", "never echoed").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_nonzero_exit_is_recorded_and_the_turn_still_ends_done() {
     let dir = scratch("exit");
     let ctrl = controller("turn-exit");
@@ -158,6 +171,51 @@ fn slow_stub(dir: &std::path::Path) -> std::path::PathBuf {
     script
 }
 
+/// The same failure twice in a row is about the agent, not the message: the second and those behind it stay queued.
+#[tokio::test]
+async fn a_failure_of_the_whole_agent_does_not_empty_the_queue() {
+    let ctrl = controller("turn-agent-wide");
+    let queued = |message: &str| config(std::path::Path::new("unused"), message);
+    ctrl.inner.lock().unwrap().pending_messages.extend([queued("second"), queued("third")]);
+    let (mut tries, mut reported) = (0, 0);
+    ctrl.start_queued(
+        Some(queued("first")),
+        |_| {
+            tries += 1;
+            Err(format!("session 's' is already owned by another AgentMux process (renewed {tries}ms ago)"))
+        },
+        |_| reported += 1,
+    );
+    let left: Vec<String> = ctrl.inner.lock().unwrap().pending_messages.iter().map(|c| c.message.clone()).collect();
+    assert_eq!((tries, reported), (2, 1));
+    assert_eq!(left, ["second", "third"]);
+}
+
+/// A queued message that can't start is reported, and the one behind it still runs.
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {
+    let dir = scratch("strand");
+    let ctrl = Arc::new(controller("turn-strand"));
+    SubprocessController::set_self_ref(&ctrl);
+    let script = slow_stub(&dir);
+    ctrl.spawn_turn(config(&script, "first")).unwrap();
+    let mut cannot = config(&script, "second");
+    cannot.cli_command = "/nonexistent/agentmux-no-such-cli".into();
+    ctrl.spawn_turn(cannot).unwrap();
+    ctrl.spawn_turn(config(&script, "third")).unwrap();
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 2);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while log_lines(&dir).len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "the message behind the failed one never ran: {:?}", log_lines(&dir));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    wait_done(&ctrl).await;
+    assert_eq!(log_lines(&dir), vec!["heard=first", "heard=third"].into_iter().map(String::from).collect::<Vec<_>>());
+    assert!(ctrl.inner.lock().unwrap().pending_messages.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The host path queues behind a running turn exactly as the container path does, so the person's ArrowUp takes a
 /// message back from it the same way, and only theirs.
 #[tokio::test]
@@ -217,5 +275,32 @@ async fn each_host_turn_costs_the_rise_of_its_sessions_total() {
         costs.push(ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd);
     }
     assert_eq!(costs, [0.25, 0.5, 0.0, 0.75]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_routed_models_host_turn_costs_what_the_gateway_was_charged() {
+    use crate::backend::model_gateway::{catalog, spend};
+    use crate::backend::obj::{Block, MetaMapType};
+    let dir = scratch("route-cost");
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let agent = format!("routed-host-{}", uuid::Uuid::new_v4().simple());
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    meta.insert("agentId".to_string(), serde_json::json!(agent));
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot"));
+    let model = &catalog::ROUTES[0].models[0];
+    for (total, charge) in [(5.0, 0.006), (12.0, 0.004), (14.0, 0.009)] {
+        ctrl.spawn_turn(config(&costing(&dir, "sid-one", Some(total)), "go")).unwrap();
+        // Nothing has read the turn's output yet: its requests reach the gateway before it says what it cost.
+        spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
+        wait_done(&ctrl).await;
+        let cost = ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd;
+        assert!((cost - charge).abs() < 1e-9, "charged {charge}, counted {cost}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

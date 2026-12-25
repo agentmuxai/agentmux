@@ -303,19 +303,33 @@ pub(crate) const HELD_IDLE: &str = "idle";
 /// `held_reason` of a routine message kept back by quota mode (srv's `cold_hold::REASON_QUOTA`).
 pub(crate) const HELD_QUOTA: &str = "quota";
 
-/// Which of the two "kept until the agent is next active" holds srv's answer names, for a send to
-/// many: a held message is not a failed one.
-pub(crate) fn held_until_active(result: &Value) -> Option<&'static str> {
-    match result.get("held_reason").and_then(|v| v.as_str()) {
-        Some(HELD_IDLE) => Some(HELD_IDLE),
-        Some(HELD_QUOTA) => Some(HELD_QUOTA),
-        _ => None,
+/// Why srv kept the message rather than delivering it (`held: true`), for a send to many: a kept message is not a failed
+/// one, and sent again it arrives twice. `None` when the answer is not a hold. An agent that is not running is held with
+/// no reason of its own.
+pub(crate) fn held_for(result: &Value) -> Option<String> {
+    if result.get("held").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
     }
+    let reason = shown_reason(result).filter(|r| !r.is_empty());
+    Some(reason.unwrap_or("not_running").to_string())
+}
+
+/// `held_reason` as a sender is told it. srv holds a message for an agent whose saved model route can't be used as it
+/// holds one for a sign-in (`needs_login`), and says which in its words (`MODEL_ROUTE_UNUSABLE_MARK`); what releases
+/// that one is a model picked for the agent.
+fn shown_reason(result: &Value) -> Option<&str> {
+    let reason = result.get("held_reason").and_then(|v| v.as_str());
+    let route = result.get("error").and_then(|v| v.as_str()).is_some_and(|e| e.contains("model route can't be used"));
+    if reason == Some("needs_login") && route {
+        return Some("model_route");
+    }
+    reason
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud
-/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway.
-pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway. Two
+/// LAN machines that answer their polls and not the message take 20 s each before the relay is asked.
+pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What a send tells the sender when srv's answer did not arrive, in place of the transport's own words
 /// ("error sending request for url ..."), which say nothing about whether the message was kept.
@@ -361,7 +375,7 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
 fn quote_note(result: &Value) -> &'static str {
     if result.get("quote_left_off").and_then(|v| v.as_bool()) == Some(true) {
-        " Your quote_of did NOT travel: that machine took the message as version 1, so the words reach it only as your own claim (QUOTE=unattested), never as your person's."
+        " Your quote_of did NOT travel: the message went on as version 1, so the words reach the agent only as your own claim (QUOTE=unattested), never as your person's."
     } else {
         ""
     }
@@ -441,7 +455,9 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         "QUEUED for {to} via the cloud relay (unconfirmed, expires in {window}) — not confirmed \
          yet, and it may already have arrived: do not send it again now. The relay accepted \
          it; their AgentMux picks it up when it next syncs, and the relay drops it after {window} \
-         if nothing does (which is what happens if that instance stays offline). If {to} has not written \
+         if nothing does (which is what happens if that instance stays offline). When their AgentMux \
+         has it, it answers with a receipt: Message receipt with this message's id says if it \
+         arrived, so look there before sending it again. If {to} has not written \
          to you by then, you get a note that it was never confirmed, and that is the time to \
          send it again. You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \
@@ -496,6 +512,13 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
              it and delivers it when {to} is next active or the mode is off, for up to 24 hours. If it \
              is work for {to} or cannot wait, pass urgent: true (send it again) to deliver it now; the \
              held copy is dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    if shown_reason(result) == Some("model_route") {
+        return Ok(format!(
+            "HELD for {to} (model_route) — not delivered yet. {to}'s saved model route can't be \
+             used; this AgentMux instance (channel) keeps the message and delivers it once a usable \
+             model is picked for {to}, for up to 24 hours. Do not resend it.{id}"
         ));
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("needs_login") {

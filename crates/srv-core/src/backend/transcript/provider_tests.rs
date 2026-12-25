@@ -180,6 +180,55 @@ fn a_file_that_is_not_text_is_imported_whole() {
     assert_eq!(e.zone().read_all(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), bytes);
 }
 
+/// A harness whose records the store does not match: the file is imported whole, read back equal, and only then removed.
+/// The file is one rollout under any name, with a sibling of another session beside it that is not touched.
+#[test]
+fn a_lone_rollout_is_imported_whole_whatever_the_store_holds_and_its_neighbours_stay() {
+    let e = Env::new(&[]);
+    let rollout = e.dir.path().join("sessions/2026/12/21/rollout-2026-12-21T10-00-00-11111111-aaaa-bbbb-cccc-222222222222.jsonl");
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    let text = format!("{}
+{}
+", json!({ "type": "response_item", "payload": { "type": "function_call", "name": "shell", "arguments": "{\"cmd\":\"echo C-marker\"}" } }), json!({ "type": "response_item", "payload": { "type": "function_call_output", "output": "C-marker" } }));
+    std::fs::write(&rollout, &text).unwrap();
+    let other = rollout.with_file_name("rollout-2026-12-21T11-00-00-someone-else.jsonl");
+    std::fs::write(&other, "keep
+").unwrap();
+    let files = SessionFiles::lone_file(SID, rollout.clone()).unwrap();
+    let out = end_session_as(&files, Proof::Whole, &[], &e.zone(), &mut go, &mut |_, _| {}).unwrap();
+    assert_eq!((out.files, out.imported_files, out.removed_files, out.records, out.matched), (1, 1, 1, 0, 0));
+    assert_eq!(e.zone().read_all(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), text.as_bytes(), "every byte, tool call and output included");
+    assert!(!rollout.exists() && other.exists(), "only the session's own file goes");
+}
+
+/// A whole-file proof is no weaker for being simple: a failed import, a secret in a file that is not text, and a file that
+/// changed after the proof each leave the rollout where it is.
+#[test]
+fn a_lone_rollout_that_cannot_be_imported_is_not_removed() {
+    let e = Env::new(&[]);
+    let rollout = e.dir.path().join("rollout-x.jsonl");
+    std::fs::write(&rollout, "{\"type\":\"event_msg\"}
+").unwrap();
+    let files = SessionFiles::lone_file(SID, rollout.clone()).unwrap();
+    let r = end_session_as(&files, Proof::Whole, &[], &Failing(e.zone()), &mut go, &mut |_, _| panic!("nothing may be erased"));
+    assert!(r.is_err());
+    assert!(rollout.exists());
+    // The caller's last word can refuse too.
+    let r = end_session_as(&files, Proof::Whole, &[], &e.zone(), &mut || Err("running".to_string()), &mut |_, _| panic!("nothing may be erased"));
+    assert_eq!(r.unwrap_err(), "running");
+    assert!(rollout.exists());
+}
+
+/// No folder is looked at or removed for a lone file, and the plain Claude proof still goes through the records.
+#[test]
+fn a_lone_file_has_no_folder_and_a_name_that_is_not_an_id_is_refused() {
+    assert!(SessionFiles::lone_file("a/b", std::path::PathBuf::from("x.jsonl")).is_none());
+    assert!(SessionFiles::lone_file("short", std::path::PathBuf::from("x.jsonl")).is_none());
+    let files = SessionFiles::lone_file(SID, std::path::PathBuf::from("does-not-exist.jsonl")).unwrap();
+    assert!(files.folder.as_os_str().is_empty());
+    assert_eq!(measure(&files).unwrap(), (0, 0));
+}
+
 struct Failing<'a>(FsZone<'a>);
 
 impl Zone for Failing<'_> {

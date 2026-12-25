@@ -22,8 +22,9 @@ use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::pollination_receive::Offered;
+use crate::backend::model_gateway::bedrock;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
-use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
+use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
@@ -171,14 +172,32 @@ pub(crate) fn price_for(settings: &Settings) -> Option<move_in_dream::Price> {
     if settings.via != Via::Bedrock {
         return None;
     }
+    bedrock_price(&settings.model)
+}
+
+/// A model of the private route, by its id or a profile's id that ends with it.
+fn bedrock_model(model: &str) -> Option<&'static crate::backend::model_gateway::catalog::Model> {
     let route = crate::backend::model_gateway::catalog::route("bedrock")?;
-    let wanted = settings.model.trim();
-    let model = route
-        .models
-        .iter()
-        .find(|model| model.id == wanted)
-        .or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))?;
-    Some(move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+    let wanted = model.trim();
+    route.models.iter().find(|model| model.id == wanted).or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))
+}
+
+/// The price per million tokens of a model on the private route, as the route lists it.
+fn bedrock_price(model: &str) -> Option<move_in_dream::Price> {
+    bedrock_model(model).map(|model| move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+}
+
+/// What the second model's call may cost, as it will be made: at the price its profile charges, and with no more output
+/// than the model can be asked for.
+fn checker_price(model: &str, profile: bedrock::Profile) -> Option<CheckerPrice> {
+    let model = bedrock_model(model)?;
+    let factor = bedrock::price_factor(profile, model);
+    let asked = u64::from(MAX_OUTPUT_TOKENS);
+    let max_output_tokens = match bedrock::wire_of(model) {
+        bedrock::Wire::Chat => asked.min(bedrock::chat_rules(model.id).max_output),
+        bedrock::Wire::Messages => asked,
+    };
+    Some(CheckerPrice { input_per_million: model.price_in * factor, output_per_million: model.price_out * factor, max_output_tokens })
 }
 
 /// Whether a second model can check a pass: the private cloud route has its key in the Vault and serves the checker. The key
@@ -524,6 +543,7 @@ where
         model: p.model,
         autonomous: p.autonomous,
         proposer_trusted: p.proposer_trusted,
+        price: p.price,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
@@ -561,6 +581,8 @@ struct CheckerParts<K> {
     autonomous: bool,
     /// A walked pass's second check reads this once the proposer has answered.
     proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The second model's price, when it is on the priced route (a walked pass's checker is not known yet).
+    price: Option<CheckerPrice>,
     ask: Option<Ask<K>>,
 }
 
@@ -585,13 +607,14 @@ fn checker_parts<K>(
     use super::dream_walk::{WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
     if let Some(w) = walked.filter(|w| w.checks()) {
         // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
-        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), ask: None });
+        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), price: None, ask: None });
     }
     let s = second?;
     let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, ask: Some(ask) })
+    let price = checker_price(&s.model, bedrock::profile(extra));
+    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, price, ask: Some(ask) })
 }
 
 /// The second check's call: the walk of the group's checkers for a walked pass, otherwise the pass's own second model with its
@@ -849,9 +872,11 @@ pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i6
             continue;
         }
         const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
-        // A checking dream whose apply began has written files: a person finishes or reverts it. Any other one fails.
+        // A checking dream whose apply began may have written files (the apply says so before its first write, and notes each
+        // operation as its files are done): a person finishes or reverts it. Any other one fails.
         let begun = d.state == dstate::CHECKING
-            && state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false);
+            && (d.hold_reason == crate::backend::storage::dreams::APPLYING
+                || state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false));
         let moved = if begun {
             let _ = state.id_store.dream_note(&d.id, WHY);
             state.id_store.dream_move(&d.id, dstate::CHECKING, dstate::READY, "", "", now_ms)

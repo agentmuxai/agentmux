@@ -6,9 +6,9 @@
  */
 export type SeatInput = { 
 /**
- * One of `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
+ * One of `foreman`, `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
  */
-role: "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
+role: "foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
 /**
  * At most 40 characters; blank means none.
  */

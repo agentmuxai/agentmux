@@ -52,6 +52,19 @@ mod tests {
         assert_eq!(listed, want);
     }
 
+    /// srv refuses a request for any of these: nothing runs it, or another tool asks for it.
+    #[test]
+    fn it_offers_no_operation_that_can_not_be_asked_for_with_it() {
+        let schema: Value = serde_json::from_str(crate::tool_schemas::SENSITIVE_TOOL).unwrap();
+        let said = schema["description"].as_str().unwrap();
+        for op in ["disk_cleanup", "upgrade", "resume_agent_browsing"] {
+            assert!(said.contains(op), "{op}");
+        }
+        for op in ["quit_agentmux", "vault_use", "vault_always_allow", "job_template_", "tower_pair", "desktop_control_grant", "widget_install"] {
+            assert!(!said.contains(op), "{op}");
+        }
+    }
+
     #[test]
     fn the_caller_is_the_agent_and_only_the_known_arguments_go_to_srv() {
         let args = json!({ "action": "request", "op": "upgrade", "facts": { "version": "1.0" }, "reason": "why", "agent_id": "someone-else", "extra": 1 });

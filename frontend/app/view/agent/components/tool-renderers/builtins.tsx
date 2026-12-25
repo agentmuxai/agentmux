@@ -16,6 +16,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { withoutAskMarker } from "@/app/util/open-asks-first";
 import { formatBytes } from "@/util/format-bytes";
+import { hostLacks } from "@/util/host-caps";
 import { Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
 
@@ -201,7 +202,7 @@ function renderRead(node: ToolNode): JSX.Element {
             <Show when={facts}>
                 <div class="agent-tool-read-facts">
                     <span>{facts}</span>
-                    <Show when={file?.kind === "pdf" && filePath}>
+                    <Show when={file?.kind === "pdf" && filePath && !hostLacks("nativeDialogs")}>
                         <Button
                             density="compact"
                             class="agent-tool-read-open"
@@ -323,7 +324,7 @@ export function renderAgent(node: ToolNode): JSX.Element {
             >
                 <div class="agent-tool-agent-report">
                     {/* scrollable={false} — see renderRead's markdown branch. */}
-                    <Markdown text={report!.text} scrollable={false} />
+                    <Markdown text={report!.text} scrollable={false} linkIcons />
                 </div>
                 <Show when={report!.hiddenLines > 0}>
                     <OutputHiddenMarker hidden={report!.hiddenLines} noun="line" from="head" />

@@ -29,8 +29,9 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 
+import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
-import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE } from "./lsp-client";
+import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE, SERVER_EXITED_NOTICE } from "./lsp-client";
 
 type Sent = { method?: string; id?: number; params?: { textDocument?: { uri?: string } } };
 
@@ -120,6 +121,36 @@ describe("a running language server that may no longer serve a file", () => {
         await client.didChange("/proj/src/b.ts", "x");
         expect(send.mock.calls.length).toBe(calls);
     });
+
+    it("does not send a stop after the server exited by itself", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({ server_id: "srv-1", message: { jsonrpc: "2.0", method: SERVER_EXITED_NOTICE, params: {} } });
+        expect(client.getState()).toEqual({ kind: "crashed", error: "the language server exited" });
+        stop.mockClear();
+        await client.dispose();
+        expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("does not send a stop after srv stopped the server for a container folder", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({ server_id: "srv-1", message: { jsonrpc: "2.0", method: NOT_ON_HOST_NOTICE, params: {} } });
+        expect(client.getState()).toEqual({ kind: "notOnHost" });
+        stop.mockClear();
+        await client.dispose();
+        expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("still sends a stop after an ordinary crash", async () => {
+        aServer((m) => (m.method === "textDocument/didChange" ? "the pipe is closed" : null));
+        const client = await aReadyClient();
+        await client.didChange("/proj/src/a.ts", "x");
+        await settle();
+        expect(client.getState().kind).toBe("crashed");
+        await client.dispose();
+        expect(stop).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("a file's address as the server is given it", () => {
@@ -150,7 +181,12 @@ describe("a file's address as the server is given it", () => {
         send.mockClear();
         setPlatform("linux");
         expect(await opened("//proj/src/a.ts")).toBe("file:////proj/src/a.ts");
+        // A page on a Mac whose server is on Windows: the file is the server's.
+        send.mockClear();
         setPlatform("darwin");
+        onSrvInfo({ version: "0.0.1", platform: "win32" });
+        expect(await opened("//fileserver/share/src/a b.ts")).toBe("file://fileserver/share/src/a%20b.ts");
+        onSrvInfo({ version: "0.0.1", platform: "" });
     });
 });
 
@@ -161,5 +197,197 @@ describe("a document srv says is not a file", () => {
         await client.didOpen("/proj/src/a.ts", "", "typescript");
         await settle();
         expect(client.getState().kind).toBe("ready");
+    });
+});
+
+describe("a running language server that exits by itself", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("shows crashed when srv sends the serverExited notice", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({
+            server_id: "srv-1",
+            message: { jsonrpc: "2.0", method: SERVER_EXITED_NOTICE, params: {} },
+        });
+        expect(client.getState()).toEqual({ kind: "crashed", error: "the language server exited" });
+    });
+});
+
+describe("a client disposed while start waits for srv", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("sends one stop when the start answer arrives, and does not subscribe or initialize", async () => {
+        let resolveStart!: (value: { server_id: string; workspace_root: string }) => void;
+        start.mockReturnValue(new Promise((resolve) => (resolveStart = resolve)));
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() => hear?.({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
+            }
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await Promise.resolve();
+        await client.dispose();
+        resolveStart({ server_id: "srv-1", workspace_root: "/proj" });
+
+        expect(await starting).toBe(false);
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledWith(expect.anything(), { server_id: "srv-1" });
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        expect(send).not.toHaveBeenCalled();
+    });
+});
+
+describe("a client disposed while initialize is in flight", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("stays disposed and sends no initialized or didOpen when the initialize answer arrives", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        let releaseStop!: () => void;
+        stop.mockReturnValue(new Promise<void>((resolve) => (releaseStop = resolve)));
+        let initId: number | undefined;
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") initId = req.message.id;
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await settle();
+        expect(initId).toBeDefined();
+        const disposing = client.dispose();
+        hear?.({ server_id: "srv-1", message: { id: initId, result: { capabilities: {} } } });
+
+        expect(await starting).toBe(false);
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        releaseStop();
+        await disposing;
+        await settle();
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        const methods = () => send.mock.calls.map((call) => (call[1] as { message: Sent }).message.method);
+        expect(methods()).toContain("initialize");
+        expect(methods()).not.toContain("initialized");
+        await client.didOpen("/proj/src/a.ts", "x", "typescript");
+        expect(methods()).not.toContain("textDocument/didOpen");
+    });
+
+    it("stays disposed when initialize fails after dispose", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        let releaseStop!: () => void;
+        stop.mockReturnValue(new Promise<void>((resolve) => (releaseStop = resolve)));
+        let initId: number | undefined;
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") initId = req.message.id;
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await settle();
+        const disposing = client.dispose();
+        hear?.({
+            server_id: "srv-1",
+            message: { id: initId, error: { code: -32603, message: "closed" } },
+        });
+        expect(await starting).toBe(false);
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        releaseStop();
+        await disposing;
+        await settle();
+        expect(client.getState()).toEqual({ kind: "disposed" });
+    });
+});
+
+describe("a server reused from another pane or a reconnect", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("treats a second initialize's MethodNotFound as already ready and sends no initialized", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() =>
+                    hear?.({
+                        server_id: "srv-1",
+                        message: { id: req.message.id, error: { code: -32601, message: "unknown request" } },
+                    }),
+                );
+            }
+        });
+        const client = new LspClient("language", "/proj/src/a.rs");
+        expect(await client.start()).toBe(true);
+        await settle();
+        expect(client.getState()).toEqual({ kind: "ready", capabilities: {} });
+        const methods = () => send.mock.calls.map((call) => (call[1] as { message: Sent }).message.method);
+        expect(methods()).toEqual(["initialize"]);
+        await client.didOpen("/proj/src/a.rs", "fn main() {}", "rust");
+        expect(methods()).toContain("textDocument/didOpen");
+    });
+
+    it("still shows another initialize error as crashed", async () => {
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() =>
+                    hear?.({
+                        server_id: "srv-1",
+                        message: { id: req.message.id, error: { code: -32603, message: "initialize failed" } },
+                    }),
+                );
+            }
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        expect(await client.start()).toBe(false);
+        await settle();
+        expect(client.getState()).toEqual({ kind: "crashed", error: "initialize failed" });
+    });
+});
+
+describe("diagnostics for a Windows file", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("takes diagnostics when the server writes the drive letter small and the colon encoded", async () => {
+        aServer();
+        const client = await aReadyClient();
+        await client.didOpen("C:\\foo\\a.ts", "", "typescript");
+        const seen: unknown[] = [];
+        client.onDiagnostics((params) => seen.push(params));
+        hear?.({
+            server_id: "srv-1",
+            message: {
+                jsonrpc: "2.0",
+                method: "textDocument/publishDiagnostics",
+                params: {
+                    uri: "file:///c%3A/foo/a.ts",
+                    diagnostics: [{ message: "Type error" }],
+                },
+            },
+        });
+        expect(seen).toHaveLength(1);
     });
 });

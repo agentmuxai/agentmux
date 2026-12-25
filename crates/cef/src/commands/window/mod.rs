@@ -18,6 +18,9 @@ mod panel;
 pub use lifecycle::{close_command, close_window, close_window_by_label, quit_app};
 // The windows this host has open, for the session record a quit or shutdown saves.
 pub(crate) use lifecycle::open_window_ids;
+// The Dock's Quit and logout save the windows as a quit does, then let AppKit end the app.
+#[cfg(target_os = "macos")]
+pub(crate) use lifecycle::save_windows_for_quit;
 // A close that comes from the OS asks the window's own page first.
 pub(crate) mod close_ask;
 pub use panel::open_panel;
@@ -59,6 +62,8 @@ pub use meta::*;
 mod gpu_trace;
 // Dev-only memory-infra GPU tracing (#2218 diagnostics) — begin_gpu_trace/end_gpu_trace.
 pub use gpu_trace::*;
+
+mod main_row;
 
 mod creation;
 // open_new_window / open_subwindow + frontend-URL resolution. The setters

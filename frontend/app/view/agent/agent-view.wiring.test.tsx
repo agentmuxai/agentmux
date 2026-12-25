@@ -91,7 +91,6 @@ vi.mock("./failure/useAuthHealth", () => ({
 }));
 vi.mock("./failure/useFailureRow", () => ({ useFailureRow: h.hook("useFailureRow", () => h.fns.failureUI) }));
 vi.mock("./offline/useOfflineInput", () => ({
-    lastUserMessage: () => h.fns.lastUser(),
     retryMessage: () => h.fns.lastUser(),
     useOfflineInput: h.hook("useOfflineInput", () => h.fns.offline),
 }));
@@ -250,6 +249,7 @@ function freshFns() {
         resolvePicker: vi.fn(),
         dismissPicker: vi.fn(),
         flushPendingControllerRefresh: spy("commands.flushPendingControllerRefresh"),
+        awaitingIdleForRefresh: spy("commands.awaitingIdleForRefresh"),
         flushHeldMessages: vi.fn(),
         hasHeldMessages: () => false,
     });
@@ -310,7 +310,7 @@ function freshFns() {
     h.fns.authHealth = { declareAuthHealthy: spy("declareAuthHealthy") };
     h.fns.failureUI = { row: () => null };
     h.fns.decisions = { pendingDecisions: () => [], handleDecide: vi.fn() };
-    h.fns.questions = { pendingQuestions: () => [], handleAnswer: vi.fn(), handleCancel: vi.fn() };
+    h.fns.questions = { pendingQuestions: () => [], handleAnswer: vi.fn(), handleCancel: vi.fn(), mayAutoAnswer: vi.fn() };
     h.fns.search = {
         visible: () => searchState.visible,
         setVisible: spy("search.setVisible"),
@@ -526,7 +526,8 @@ describe("AgentPresentationView callbacks", () => {
         const sameAll = (o: any, against: any, keys: string[]) => keys.forEach((k) => same(k, o[k], against[k]));
 
         step("questions, turn confirmation and the turn-end sweep");
-        opts("useAgentQuestions").sendMessage("hello");
+        opts("useAgentQuestions").sendNote("hello");
+        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true);
         opts("createTurnConfirmation").reconcile(true);
         opts("createTurnConfirmation").onTurnEnded();
         same("turnEnded", opts("useTurnEndSweep").turnEnded, F.turn.turnJustEndedAtom);
@@ -561,6 +562,7 @@ describe("AgentPresentationView callbacks", () => {
         note("windowFocused", R.windowFocused());
         same("trackTurnJustEnded", R.trackTurnJustEnded, F.turn.trackTurnJustEnded);
         R.flushPendingControllerRefresh();
+        R.awaitingIdleForRefresh();
 
         step("activity summary and next-prompt suggestion");
         note("turnPhase", opts("useAgentActivitySummary").turnPhase());
@@ -733,6 +735,7 @@ describe("AgentPresentationView callbacks", () => {
         same("onDecide", BP.onDecide, F.decisions.handleDecide);
         same("onAnswer", BP.onAnswer, F.questions.handleAnswer);
         same("onCancel", BP.onCancel, F.questions.handleCancel);
+        same("mayAutoAnswer", BP.mayAutoAnswer, F.questions.mayAutoAnswer);
         same("failureRow", BP.failureRow, F.failureUI.row);
         same("backgroundTasksAtom", BP.backgroundTasksAtom, F.bgTasks);
         same("workingRowVisible", BP.workingRowVisible, F.working.workingRowVisible);

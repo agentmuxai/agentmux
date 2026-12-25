@@ -378,9 +378,10 @@ fn mac_app(exe: &Path) -> InstallKind {
     let parent = app.parent().unwrap_or(&app);
     // Whoever else can rename entries beside the app could swap a checked
     // bundle during the launcher's swap; the launcher refuses the same.
-    let blocked = replace_blocker(&app, on_read_only_volume(&app), writable_dir(parent)).or_else(|| {
-        agentmux_common::runtime_mode::folder_others_can_change(parent).map(|who| format!("{who}; drag AgentMux to Applications first"))
-    });
+    let blocked = replace_blocker(&app, on_read_only_volume(&app), writable_dir(parent))
+        .or_else(|| agentmux_common::runtime_mode::folder_others_can_change(parent).map(|who| format!("{who}; drag AgentMux to Applications first")))
+        // The launcher refuses the same: the old app goes to the Trash, and moving a folder takes write access to it.
+        .or_else(|| (app.is_dir() && !writable_dir(&app)).then(|| format!("{} was installed by another account, so this user can't move it", app.display())));
     if let Some(reason) = &blocked {
         tracing::info!(app = %app.display(), "update: this AgentMux can't upgrade itself in place: {reason}");
     }
@@ -785,5 +786,14 @@ mod tests {
             assert!(!blocked.can_download(), "{blocked:?}");
         }
         assert!(!writable_dir(&dir.path().join("missing")));
+        // The app itself installed by another account, in a folder this user can write: it can't be moved to the Trash.
+        let app = dir.path().join("AgentMux.app");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let other = detect_at(&exe, "macos", false, PackageManager::Rpm);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!other.can_download(), "{other:?}");
+        }
     }
 }

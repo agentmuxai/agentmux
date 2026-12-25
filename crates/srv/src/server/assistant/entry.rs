@@ -27,17 +27,66 @@ pub(crate) struct Entry {
     /// Seconds since 1970: when that pause ends by itself.
     #[serde(default)]
     pub paused_until: Option<i64>,
+    /// Seconds since 1970: when a connection made with a token ends.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    /// The computer that answers its calls, as AgentMux Cloud holds it. `None` when the answer has no `home` at all
+    /// (a Cloud that keeps none); `Some(None)` when it says none is set yet.
+    #[serde(default, deserialize_with = "said")]
+    pub home: Option<Option<Home>>,
+}
+
+/// The install a connection's calls go to, and that computer's name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Home {
+    pub install: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A `home` that is in the answer, `null` included.
+fn said<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Home>>, D::Error> {
+    Option::<Home>::deserialize(d).map(Some)
+}
+
+/// Which computer answers a connection, seen from the install `install` on the computer `name`: `here`, `this_computer`
+/// (another AgentMux on it), `elsewhere` (with that computer's name), or `none` while no computer does.
+pub(crate) fn answers(home: Option<&Home>, install: Option<&str>, name: &str) -> (&'static str, String) {
+    match home {
+        None => ("none", String::new()),
+        Some(h) if Some(h.install.as_str()) == install => ("here", String::new()),
+        Some(h) if h.name == name => ("this_computer", String::new()),
+        Some(h) => ("elsewhere", h.name.clone()),
+    }
+}
+
+/// A connection that ran out: nobody ended it, its token's time was up. Listed apart from the live ones for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Ended {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub vendor: String,
+    /// Seconds since 1970.
+    pub ended_at: i64,
 }
 
 #[derive(Debug, Deserialize)]
 struct List {
     #[serde(default)]
     connections: Vec<Entry>,
+    #[serde(default)]
+    ended: Vec<Ended>,
 }
 
 /// The entries of a connections answer: the ones that parse, and none when the answer isn't one.
 pub(crate) fn parse_list(body: &str) -> Vec<Entry> {
     serde_json::from_str::<List>(body).map(|l| l.connections).unwrap_or_default()
+}
+
+/// The ones that ran out, from the same answer: none when it gives none, as an older AgentMux Cloud does.
+pub(crate) fn parse_ended(body: &str) -> Vec<Ended> {
+    serde_json::from_str::<List>(body).map(|l| l.ended).unwrap_or_default()
 }
 
 /// The display name of a vendor, by the id AgentMux Cloud's vendor profiles give it; a vendor this build does not know is "Assistant".
@@ -53,6 +102,11 @@ pub(crate) fn vendor_display_name(vendor: &str) -> &'static str {
 }
 
 impl Entry {
+    /// Whether another install than `install` answers its calls: that one keeps the connection's board, not this.
+    pub fn answered_elsewhere(&self, install: Option<&str>) -> bool {
+        self.home.iter().flatten().any(|h| Some(h.install.as_str()) != install)
+    }
+
     /// Whether the connection may be used now: ended and paused ones are not.
     pub fn active(&self) -> bool {
         self.status == "active"

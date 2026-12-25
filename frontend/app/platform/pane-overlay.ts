@@ -16,7 +16,7 @@
 // host hides a whole pane while any overlay intersects it (see flushClip).
 
 import { getApi } from "@/util/app-api";
-import { anyPaneIntersects, getPaneRect, onPaneRectAdded, paneCount } from "@/app/platform/pane-rect-registry";
+import { anyPaneIntersects, getPaneRect, onPaneRectChanged, paneCount } from "@/app/platform/pane-rect-registry";
 import { usePaneStackMemberActive } from "@/app/tab/pane-stack-member";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
@@ -193,6 +193,29 @@ export function onPaneOverlayReleased(cb: () => void): () => void {
     return () => releaseListeners.delete(cb);
 }
 
+let releaseFrame = 0;
+
+function scheduleRelease(): void {
+    if (releaseScheduled) return;
+    releaseScheduled = true;
+    releaseFrame = requestAnimationFrame(() => {
+        releaseScheduled = false;
+        for (const cb of [...releaseListeners]) cb();
+    });
+}
+
+/** Takes back a release not yet sent: what closed the overlay says itself when the keyboard moves on. */
+export function cancelRelease(): void {
+    if (!releaseScheduled) return;
+    cancelAnimationFrame(releaseFrame);
+    releaseScheduled = false;
+}
+
+/** Something that took the keyboard from a browser pane closed, over one or not: tell the release listeners. */
+export function releaseKeys(): void {
+    scheduleRelease();
+}
+
 // Listeners told when an overlay that takes the keyboard is shown, or moves (input-owner.ts).
 const keyOverlayListeners = new Set<() => void>();
 
@@ -213,13 +236,7 @@ function dropOverlayRect(id: number): boolean {
     const rect = overlayRects.get(id);
     if (!overlayRects.delete(id)) return false;
     const holdsKeys = keyOverlays.has(id);
-    if (rect != null && holdsKeys && releaseListeners.size > 0 && anyPaneIntersects(rect) && !releaseScheduled) {
-        releaseScheduled = true;
-        requestAnimationFrame(() => {
-            releaseScheduled = false;
-            for (const cb of [...releaseListeners]) cb();
-        });
-    }
+    if (rect != null && holdsKeys && releaseListeners.size > 0 && anyPaneIntersects(rect)) scheduleRelease();
     return true;
 }
 
@@ -245,9 +262,10 @@ export function flushPaneOverlayClipNow(): void {
     flushChain = flushChain.then(() => flushClipAndTell()).catch(() => {});
 }
 
-// An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by
-// flushClip as touching no pane, and nothing else would send it: look again when a pane registers its rect.
-onPaneRectAdded(sendClip);
+// An overlay that touched no pane was skipped by flushClip, and nothing else would send it once a pane reaches it: one
+// that did not exist yet (the blank-page logo over a pane restored at app start), or one that grows or moves under a
+// toast. Look again whenever a pane's rect changes; a set the host already has is not sent twice.
+onPaneRectChanged(sendClip);
 
 /**
  * One flush, and then the word to the overlays that asked for it (`clipWaiters`) and whose rect the flush

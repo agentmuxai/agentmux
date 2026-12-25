@@ -6,6 +6,8 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+pub mod agent_conversations;
+mod agent_copy_links;
 pub mod agent_credentials;
 pub mod agent_groups;
 pub mod agent_jekt_keys;
@@ -23,6 +25,9 @@ pub mod stored_keys_withheld;
 pub mod signing_key_seal;
 pub mod sealed_signins;
 pub mod db_copy;
+pub mod drone_retention;
+#[cfg(test)]
+mod drone_retention_tests;
 pub mod drone_store;
 pub mod drone_types;
 pub mod wan_identity;
@@ -57,6 +62,7 @@ pub mod connector_tokens;
 pub mod bulletins;
 pub mod chat;
 pub mod chat_block;
+mod chat_departed;
 pub mod chat_lan;
 #[cfg(test)]
 mod chat_tests;
@@ -64,8 +70,17 @@ mod chat_tests;
 mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
+pub mod approvals;
 pub mod coord_posts;
 pub mod user_workspaces;
+pub mod private_meta;
+pub mod person_text;
+#[cfg(test)]
+mod person_text_tests;
+#[cfg(test)]
+mod private_meta_tests;
+#[cfg(test)]
+mod private_meta_trial_tests;
 pub mod container_limits;
 pub mod spend_day;
 pub mod conversation_trust_grants;
@@ -78,6 +93,7 @@ pub mod filestore;
 pub mod history;
 pub mod host_lan_keys;
 pub mod identities;
+pub mod stand_in;
 pub mod managed;
 pub mod project_instructions;
 pub mod mcp_origin;
@@ -99,6 +115,7 @@ pub mod agent_intro;
 pub mod supervisor_log;
 pub mod jekt_dedup;
 pub mod jekt_outbox;
+pub mod person_kept;
 pub mod relay_watch;
 pub mod jekt_seq;
 pub mod jekt_seen;

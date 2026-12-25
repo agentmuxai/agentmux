@@ -20,19 +20,43 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::damage;
 use crate::backend::storage::store::Store;
 
-/// How much newer (ms) the block's own copy must be than the agent's zone to be read instead of it. Both are
-/// written for every line, one after the other, so their times differ by milliseconds in a healthy session;
-/// a copy that is seconds ahead is the one still being written.
+/// How much newer (ms) the block's own copy must be than the agent's zone to be considered instead of it. A
+/// copy written alongside the zone differs from it by milliseconds in a healthy session.
 pub const OWN_NEWER_SLACK_MS: i64 = 5_000;
 
-/// Whether the block's own copy of the transcript is the live one and the agent's zone is behind it: the own copy
-/// has content and was modified more than `slack_ms` after the zone. A container agent's turns that never
-/// reached the zone left every reader quoting the zone's last line, hours old. Each is `(size, modts)`.
+/// Whether the block's own copy of the transcript is newer than the agent's zone: it has content and was modified
+/// more than `slack_ms` after the zone. Each is `(size, modts)`. Newer alone does not make it the copy to read:
+/// see [`holds_zone_tail`].
 pub fn own_is_newer(own: Option<(i64, i64)>, zone: Option<(i64, i64)>, slack_ms: i64) -> bool {
     match (own, zone) {
         (Some((own_size, own_at)), Some((_, zone_at))) => own_size > 0 && own_at > zone_at.saturating_add(slack_ms),
         _ => false,
     }
+}
+
+/// How many of the zone's last lines, within how many bytes, the block's own copy must hold to stand in for it.
+const ZONE_TAIL_LINES: usize = 8;
+const ZONE_TAIL_BYTES: i64 = 256 * 1024;
+
+/// Whether the block's own copy holds the zone's last lines, so it is a copy of the same transcript that got
+/// further. A defined agent's line goes to the block's own copy only when the write to the zone failed
+/// (`append.rs`), so after one failure that copy is newer and holds almost nothing of the conversation.
+pub fn holds_zone_tail(own_fs: &FileStore, block_id: &str, zone_fs: &FileStore, zone: &str) -> bool {
+    let tail = zone_fs.read_snapshot(|r| {
+        let Some(file) = r.file(zone, OUTPUT_FILE)? else { return Ok(None) };
+        let start = (file.size - ZONE_TAIL_BYTES).max(0);
+        r.bytes(zone, OUTPUT_FILE, start, file.size - start)
+    });
+    let Ok(Some(tail)) = tail else { return false };
+    // Whole lines only: a line still being written is not one the other copy has to hold.
+    let Some(end) = tail.iter().rposition(|&b| b == b'\n') else { return false };
+    let tail = &tail[..=end];
+    let from = tail[..end].iter().enumerate().rev().filter(|(_, b)| **b == b'\n').nth(ZONE_TAIL_LINES - 1).map_or(0, |(i, _)| i + 1);
+    let own = own_fs.read_snapshot(|r| {
+        let Some(file) = r.file(block_id, OUTPUT_FILE)? else { return Ok(None) };
+        r.bytes(block_id, OUTPUT_FILE, 0, file.size)
+    });
+    matches!(own, Ok(Some(own)) if memchr::memmem::find(&own, &tail[from..]).is_some())
 }
 
 /// The store and zone a block's transcript is read from.
@@ -108,7 +132,8 @@ impl<'a> TranscriptSource<'a> {
             }
         };
         let own_file = block_fs.read_snapshot(|r| Ok(r.file(block_id, OUTPUT_FILE)?.map(|f| (f.size, f.modts)))).ok().flatten();
-        if zone_file.is_some_and(|z| z.0 > 0) && !own_is_newer(own_file, zone_file, slack_ms) {
+        let own_ahead = own_is_newer(own_file, zone_file, slack_ms) && holds_zone_tail(block_fs, block_id, gfs, &zone);
+        if zone_file.is_some_and(|z| z.0 > 0) && !own_ahead {
             TranscriptSource { fs: gfs, zone, global: true, own: Some((block_fs, block_id.to_string())) }
         } else {
             own()
@@ -281,12 +306,36 @@ mod tests {
         block(&mstore, Some(DEF), false);
         put(&global, &zone(), "{\"copy\":\"stale zone\"}\n");
         std::thread::sleep(std::time::Duration::from_millis(30));
-        put(&own, BLOCK, "{\"copy\":\"live block\"}\n");
+        put(&own, BLOCK, "{\"copy\":\"stale zone\"}\n{\"copy\":\"live block\"}\n");
         let s = TranscriptSource::resolve_with_slack(&own, Some(&global), &mstore, BLOCK, 0);
         assert!(!s.global, "the newer own copy is read");
-        assert_eq!(s.read_all().unwrap(), b"{\"copy\":\"live block\"}\n");
+        assert_eq!(s.read_all().unwrap(), b"{\"copy\":\"stale zone\"}\n{\"copy\":\"live block\"}\n");
         // With the default slack the two are one session written together, and the zone (the full record) is read.
         assert!(TranscriptSource::resolve_with(&own, Some(&global), &mstore, BLOCK).global);
+    }
+
+    #[test]
+    fn a_newer_own_copy_that_holds_only_a_failed_line_does_not_replace_the_conversation() {
+        let (own, global, mstore) = stores();
+        block(&mstore, Some(DEF), false);
+        let conversation: String = (0..100).map(|n| format!("{{\"n\":{n}}}\n")).collect();
+        put(&global, &zone(), &conversation);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        put(&own, BLOCK, "{\"n\":100}\n");
+        let s = TranscriptSource::resolve_with_slack(&own, Some(&global), &mstore, BLOCK, 0);
+        assert!(s.global);
+        assert_eq!(s.read_all().unwrap(), conversation.as_bytes());
+    }
+
+    #[test]
+    fn an_own_copy_of_failed_lines_is_not_ahead_because_it_holds_one_the_zone_took_later() {
+        let (own, global, mstore) = stores();
+        block(&mstore, Some(DEF), false);
+        // `x` failed once and was sent with the next line; `w` then failed.
+        put(&global, &zone(), "{\"n\":\"a\"}\n{\"n\":\"x\"}\n");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        put(&own, BLOCK, "{\"n\":\"x\"}\n{\"n\":\"w\"}\n");
+        assert!(TranscriptSource::resolve_with_slack(&own, Some(&global), &mstore, BLOCK, 0).global);
     }
 
     #[test]

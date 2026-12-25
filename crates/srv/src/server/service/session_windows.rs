@@ -131,6 +131,76 @@ pub(crate) fn window_name(w: &Window) -> Option<String> {
 /// window within seconds, and one that stalls longer than this was abandoned.
 const QUIT_RECORD_KEPT_FOR_MS: i64 = 120_000;
 
+/// Whether `w` is a floating pane's window. The host labels those `floating-…`, pooled ones too. The row's `kind`
+/// does not tell: a pooled floating window registers as a full one. A row with no label falls back to the tear-off's
+/// mark on its workspace, unless it says it is a full window.
+pub(crate) fn is_floating_window(store: &Store, w: &Window) -> bool {
+    if let Some(label) = w.meta.get("host:label").and_then(|v| v.as_str()) {
+        return label.starts_with("floating-");
+    }
+    w.kind.as_deref() != Some("full_instance")
+        && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some_and(|ws| {
+            ws.meta.get(super::pin::FLOATING_WORKSPACE_META).and_then(|v| v.as_bool()) == Some(true)
+        })
+}
+
+/// Whether a window other than a floating pane's is listed; `true` when the list can't be read.
+pub(crate) fn lists_a_main_window(store: &Store) -> bool {
+    let Some(client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
+        return true;
+    };
+    client.windowids.iter().filter_map(|id| store.get::<Window>(id).ok().flatten()).any(|w| !is_floating_window(store, &w))
+}
+
+/// At a cold start, before anything reads the windows, for the floating panes' rows still listed: each is a pane
+/// that was open when AgentMux stopped, or one whose close never reached srv. Such a row is never to be the first
+/// window. One with no pane is forgotten. When no other window is listed and there is something to bring back (a
+/// saved session record, or panes of another window), all are forgotten and their tabs kept, so the first window
+/// restores the session. Those that stay go last.
+/// Not for a srv the launcher restarted: its floating panes are on screen. Returns how many it forgot.
+pub(crate) fn settle_floating_windows(store: &Store) -> usize {
+    let Some(mut client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
+        return 0;
+    };
+    let row = |id: &String| store.get::<Window>(id).ok().flatten();
+    let (floating, mut kept): (Vec<String>, Vec<String>) =
+        client.windowids.iter().cloned().partition(|id| row(id).is_some_and(|w| is_floating_window(store, &w)));
+    if floating.is_empty() {
+        return 0;
+    }
+    let empty = |ws: &str| super::window_close::store_block_ids(store, ws).is_empty();
+    let floating_ws: std::collections::HashSet<String> = floating.iter().filter_map(row).map(|w| w.workspaceid).collect();
+    // The record counts on its own: a main window of untouched default panes is deleted when it closes.
+    let other_panes = || store.get_all::<Workspace>().unwrap_or_default().iter().any(|ws| !floating_ws.contains(&ws.oid) && !empty(&ws.oid));
+    let alone = kept.iter().all(|id| row(id).is_none())
+        && (super::session_restore::load_last_session_snapshot(store).is_some() || other_panes());
+    let mut forgot = 0;
+    for id in floating {
+        let Some(w) = row(&id) else { continue };
+        let blank = empty(&w.workspaceid);
+        if !blank && !alone {
+            kept.push(id);
+            continue;
+        }
+        let _ = store.delete::<Window>(&id);
+        if blank {
+            let _ = crate::backend::wcore::delete_workspace(store, &w.workspaceid);
+        }
+        forgot += 1;
+    }
+    if kept != client.windowids {
+        client.windowids = kept;
+        if let Err(e) = store.update(&mut client) {
+            tracing::warn!(error = %e, "session_restore: couldn't settle the floating panes' windows");
+            return 0;
+        }
+    }
+    if forgot > 0 {
+        tracing::info!(windows = forgot, "session_restore: forgot floating panes' windows left listed");
+    }
+    forgot
+}
+
 /// The live full windows, the main one first, each with its workspace.
 /// Subwindows belong to their parent's window; a window whose workspace is
 /// gone, or an id with no window row, is skipped.
@@ -171,9 +241,10 @@ pub(crate) fn open_workspace_ids(store: &Store) -> std::collections::HashSet<Str
         .collect()
 }
 
-/// Whether any live window has a workspace to capture.
+/// Whether any live window has a session to capture. Floating panes alone are none: the close of the last main window
+/// saved it, and a record made from what still floats would be newer, so the next start would open that instead.
 pub(crate) fn has_live_window(store: &Store) -> bool {
-    !live_windows(store).is_empty()
+    live_windows(store).iter().any(|(w, _)| !is_floating_window(store, w))
 }
 
 /// The whole session: every live window's workspace and placement, the main
@@ -192,6 +263,10 @@ pub(crate) fn snapshot_session(store: &Store, for_quit: bool) -> Option<Value> {
 /// as before: a host that cannot say never costs a session its windows.
 pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&std::collections::HashSet<String>>) -> Option<Value> {
     let all = live_windows(store);
+    // Floating panes alone are no session ([`has_live_window`]): no record, so the main window's stands.
+    if !all.is_empty() && all.iter().all(|(w, _)| is_floating_window(store, w)) {
+        return None;
+    }
     let window_ids: Vec<String> = all.iter().map(|(w, _)| w.oid.clone()).collect();
     let mut left_out: Vec<String> = Vec::new();
     let live = match open {
@@ -210,19 +285,26 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         None => all,
     };
     let live_ws: std::collections::HashSet<String> = live.iter().map(|(_, ws)| ws.clone()).collect();
-    let windows: Vec<Value> = live
-        .into_iter()
-        .filter_map(|(w, ws)| {
-            let mut entry = super::session_restore::snapshot_workspace(store, &ws)?;
-            entry["window"] = super::session_closed::placement_of(store, &w);
-            // A close keeps the window's contents (`session_closed`): the
-            // restore reopens them, and rebuilds them from this entry only if
-            // they are gone.
-            entry["workspaceid"] = json!(ws);
-            Some(entry)
-        })
-        .chain(waiting_windows(store, &live_ws))
-        .collect();
+    let entries = |contents: fn(&Store, &str) -> Option<Value>| -> Vec<Value> {
+        live.iter()
+            .filter_map(|(w, ws)| {
+                let mut entry = contents(store, ws)?;
+                entry["window"] = super::session_closed::placement_of(store, w);
+                // A close keeps the window's contents (`session_closed`): the
+                // restore reopens them, and rebuilds them from this entry only if
+                // they are gone.
+                entry["workspaceid"] = json!(ws);
+                Some(entry)
+            })
+            .collect()
+    };
+    let mut windows = entries(super::session_restore::snapshot_workspace);
+    windows.extend(waiting_windows(store, &live_ws));
+    if windows.is_empty() && !pane_in_another_window(store, &live_ws) {
+        // Every open window is empty. Recorded so: with no record made, the one from before their panes were closed
+        // would be kept, and would bring them back.
+        windows = entries(super::session_restore::snapshot_empty_workspace);
+    }
     let mut record = windows.first()?.clone();
     if let Some(obj) = record.as_object_mut() {
         obj.remove("window");
@@ -240,6 +322,12 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         }
     }
     Some(record)
+}
+
+/// Whether a window outside `saved` (a floating pane's that the host does not list, a subwindow) holds a pane. A record
+/// would not bring that pane back, so no empty one is made over the record that may.
+fn pane_in_another_window(store: &Store, saved: &std::collections::HashSet<String>) -> bool {
+    open_workspace_ids(store).difference(saved).any(|ws| super::session_restore::snapshot_workspace(store, ws).is_some())
 }
 
 /// The restored windows still waiting for the main window to open them
@@ -317,7 +405,9 @@ pub(crate) fn save_on_last_close(
         tracing::info!(workspace_id = %ws_id, "session_restore: keeping the record the quit saved for every window");
         return;
     }
-    if let Some(mut snapshot) = super::session_restore::snapshot_workspace(store, ws_id) {
+    let contents = super::session_restore::snapshot_workspace(store, ws_id)
+        .or_else(|| super::session_restore::snapshot_empty_workspace(store, ws_id));
+    if let Some(mut snapshot) = contents {
         let mut window = serde_json::Map::new();
         if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
             window.insert("name".to_string(), json!(name));
@@ -537,8 +627,8 @@ pub(crate) async fn restore_all(state: &AppState, record: &Value) -> Result<Opti
 }
 
 /// The workspace a record entry names, when it is still there to reopen as it
-/// was: the reducer and the store have it, it holds a pane, no window shows
-/// it, and no earlier entry of this restore took it. `None` means rebuild the
+/// was: the reducer and the store have it, it holds a pane or an agent it parked
+/// can go back into it, no window shows it, and no earlier entry of this restore took it. `None` means rebuild the
 /// entry from the record.
 async fn reusable_workspace(
     state: &AppState,
@@ -552,7 +642,11 @@ async fn reusable_workspace(
     // A close still stopping its agents (srv kept running with no window) finishes first.
     drop(crate::sagas::close_pane::workspace_close_lock(ws_id).await);
     let store = &state.mstore;
-    super::session_restore::snapshot_workspace(store, ws_id)?;
+    // Parked agents are in no tab, so a window that held only agents looks empty.
+    let holds_a_pane = super::session_restore::snapshot_workspace(store, ws_id).is_some();
+    if !holds_a_pane && !crate::sagas::park_agents::any_can_go_back(store, ws_id, &super::session_closed::parked_of(window)) {
+        return None;
+    }
     if super::session_closed::open_workspaces(store).contains(ws_id) {
         return None;
     }

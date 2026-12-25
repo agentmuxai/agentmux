@@ -193,6 +193,8 @@ pub struct FileStore {
     /// Read-only connections for a file-backed store (`ReaderPool`); `None` in
     /// memory, where every connection is its own database.
     pub(super) readers: Option<ReaderPool>,
+    /// Callers waiting for `conn` now (`waiters`).
+    waiting: std::sync::atomic::AtomicUsize,
 }
 
 impl FileStore {
@@ -261,6 +263,7 @@ impl FileStore {
             cache_max_bytes: MAX_CACHE_BYTES,
             checkpointer: None,
             readers: None,
+            waiting: Default::default(),
         })
     }
 
@@ -296,7 +299,12 @@ impl FileStore {
         // but only when there is one (a free connection costs no handoff).
         let guard = match self.conn.try_lock() {
             Ok(guard) => guard,
-            Err(std::sync::TryLockError::WouldBlock) => super::off_worker::off_worker(|| self.conn.lock().unwrap()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let guard = super::off_worker::off_worker(|| self.conn.lock().unwrap());
+                self.waiting.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                guard
+            }
             Err(std::sync::TryLockError::Poisoned(e)) => panic!("filestore connection poisoned: {e}"),
         };
         let waited = asked.elapsed();
@@ -304,6 +312,25 @@ impl FileStore {
             tracing::warn!(site = %site, waited_ms = waited.as_millis() as u64, "filestore: slow to get the connection");
         }
         TimedConn { guard, site, got: std::time::Instant::now() }
+    }
+
+    /// How many callers in this process are waiting for the connection now. Background work reads it between its steps
+    /// and stands back while it is not zero.
+    pub fn waiters(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Whether any conversation's `output` (or its live part) was written in the last `ms`: an agent is in a turn, under
+    /// this srv or another one on the same store.
+    pub fn output_written_within(&self, ms: i64) -> Result<bool, StoreError> {
+        let since = agentmux_common::time::now_ms() - ms;
+        self.read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM db_wave_file WHERE name IN ('output', 'output.live') AND modts >= ?1)",
+                params![since],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     /// Raw connection access for tests that need to force a specific
@@ -429,6 +456,7 @@ impl FileStore {
             cache_max_bytes: MAX_CACHE_BYTES,
             checkpointer: None,
             readers: None,
+            waiting: Default::default(),
         })
     }
 
@@ -1102,27 +1130,27 @@ impl FileStore {
     /// the store (`get_all_zone_ids` walks every file row).
     #[track_caller]
     pub fn zone_ids_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        let conn = self.lock_conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT DISTINCT zoneid FROM db_wave_file \
-             WHERE zoneid >= ?1 AND zoneid < ?2",
-        )?;
         // U+10FFFF sorts after every character a zone name can contain.
         let upper = format!("{prefix}\u{10FFFF}");
-        let rows = stmt.query_map(params![prefix, upper], |row| row.get(0))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::Sqlite)
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT DISTINCT zoneid FROM db_wave_file \
+                 WHERE zoneid >= ?1 AND zoneid < ?2",
+            )?;
+            let rows = stmt.query_map(params![prefix, upper], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     /// Get all zone IDs that have files.
     #[allow(dead_code)]
     #[track_caller]
     pub fn get_all_zone_ids(&self) -> Result<Vec<String>, StoreError> {
-        let conn = self.lock_conn();
-        let mut stmt = conn.prepare("SELECT DISTINCT zoneid FROM db_wave_file")?;
-        let rows = stmt.query_map([], |row| row.get(0))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::Sqlite)
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT DISTINCT zoneid FROM db_wave_file")?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     /// Flush dirty cache entries to the database and evict stale clean entries.

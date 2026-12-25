@@ -82,7 +82,7 @@ fn register_fleet_broadcast(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let state = state.clone();
             async move {
                 // A broadcast arrives as the user's own turn, so only the operator's window sends one.
-                ctx.operator_only("a Swarm broadcast arrives as the operator's own words, so only the AgentMux window sends one; an agent broadcasts as itself with the Message tool")?;
+                ctx.operator_only("a Fleet broadcast arrives as the operator's own words, so only the AgentMux window sends one; an agent broadcasts as itself with the Message tool")?;
                 let result = fleet_broadcast_impl(&state, cmd.targets, cmd.message, cmd.progress_id).await;
                 Ok(result)
             }
@@ -197,6 +197,18 @@ pub(crate) async fn deliver_broadcast_turn(
     text: String,
     from: MessageOrigin,
 ) -> Result<(), String> {
+    deliver_turn_with_files(deps, block_id, text, from, Vec::new()).await
+}
+
+/// [`deliver_broadcast_turn`] with the files that belong to the words. The routes a plain text takes carry no files, so a
+/// message that has some starts the turn the way one typed in the agent's own pane does, for every kind of agent.
+pub(crate) async fn deliver_turn_with_files(
+    deps: &AgentTurnDeps,
+    block_id: String,
+    text: String,
+    from: MessageOrigin,
+    files: Vec<crate::backend::rpc_types::AttachmentRef>,
+) -> Result<(), String> {
     // An agent out of quota or signed out would fail the turn at once: say so
     // in the broadcast's result, where the operator sees it, rather than lose
     // their words in a failed turn (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §5).
@@ -210,6 +222,9 @@ pub(crate) async fn deliver_broadcast_turn(
     .flatten();
     if let Some(u) = unavailable {
         return Err(format!("{}{}: not sent", crate::backend::reactive::UNAVAILABLE_PREFIX, u.reason()));
+    }
+    if !files.is_empty() {
+        return run_agent_turn(deps, block_id, text, None, TurnRegistration::Skip, from, files).await;
     }
     deliver_available(deps, block_id, text, from).await
 }
@@ -256,32 +271,33 @@ impl BroadcastRoute {
 }
 
 /// What every LAN delivery of one broadcast shares: this instance's sender name
-/// and key, or why it can't sign.
-struct LanSender {
+/// and key, or why it can't sign, and the client that reaches a peer.
+pub(crate) struct LanSender {
+    client: reqwest::Client,
     sender_id: String,
     private_key: Result<String, String>,
     hostname: String,
 }
 
 impl LanSender {
-    fn for_state(state: &AppState) -> Self {
+    pub(crate) fn for_state(state: &AppState) -> Self {
         let sender_id = crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname);
         let private_key = state
             .mstore
             .agent_lan_key_ensure(&sender_id)
             .map(|k| k.private_key)
             .map_err(|e| format!("can't sign for this AgentMux: {e}"));
-        Self { sender_id, private_key, hostname: state.hostname.clone() }
+        Self { client: state.local_http_client.clone(), sender_id, private_key, hostname: state.hostname.clone() }
     }
 
-    async fn deliver(&self, client: &reqwest::Client, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
+    pub(crate) async fn deliver(&self, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
         use crate::backend::lan::swarm_broadcast as lan;
         let key = self.private_key.as_ref().map_err(Clone::clone)?;
         let text = lan::broadcast_text(&self.hostname, recipients, body);
         let msg_id = uuid::Uuid::new_v4().to_string();
         let req = lan::signed_request(&self.sender_id, key, agent, &text, &msg_id, agentmux_common::time::now_secs())
             .ok_or_else(|| "can't sign for this AgentMux: its LAN key is unreadable".to_string())?;
-        lan::send(client, route, &req).await
+        lan::send(&self.client, route, &req).await
     }
 }
 
@@ -394,7 +410,7 @@ pub(crate) async fn fleet_broadcast_impl(
             let deps = deps.clone();
             let routes = routes.clone();
             let lan_sender = lan_sender.clone();
-            let client = state.http_client.clone();
+            let client = state.local_http_client.clone();
             let (body, msg_id) = (message.clone(), msg_id.clone());
             async move {
                 match routes.get(&block_id) {
@@ -404,7 +420,7 @@ pub(crate) async fn fleet_broadcast_impl(
                         forward_broadcast_to_channel(&client, &entry.local_url, &entry.auth_key, &forward).await
                     }
                     Some(BroadcastRoute::Lan { route, agent }) => match lan_sender.as_ref() {
-                        Some(sender) => sender.deliver(&client, route, agent, &body, recipients).await,
+                        Some(sender) => sender.deliver(route, agent, &body, recipients).await,
                         None => Err("no LAN sender".to_string()),
                     },
                     _ => crate::server::person_hold::deliver_person_broadcast(&deps, block_id, text, origin).await,
@@ -485,7 +501,7 @@ pub(crate) async fn forward_stop_to_shared_channel(
     let entry = shared_channel_for(state, block_id)?;
 
     let url = format!("{}/agentmux/agent/stop", entry.local_url);
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,
@@ -532,7 +548,7 @@ pub(crate) async fn wait_for_remote_window(state: &AppState, local_url: &str, au
     let url = format!("{}/api/v1/agent/shutdown/{request_id}", local_url.trim_end_matches('/'));
     let give_up = std::time::Instant::now() + REMOTE_WINDOW_WAIT;
     loop {
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, auth_key);
         }
@@ -671,7 +687,7 @@ async fn forward_stop_pending(
     let url = format!("{}/agentmux/agent/stop-pending", entry.local_url);
     // `mode` is new: an instance that predates it ignores it and only stops,
     // which its answer shows (no `effect`).
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,

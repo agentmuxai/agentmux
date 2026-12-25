@@ -15,7 +15,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -290,13 +290,9 @@ impl ContainerManager {
     /// The agent's container, running with the shared CLI volume at the CLI folder. A container that has another volume there (the
     /// pin moved on, or it was made before this agent used the shared copy) is made again: Docker cannot change a mount.
     async fn run_container(&self, req: &AcpContainer, cli: &SharedCli, image: &str, volumes: &[String]) -> Result<(), String> {
-        let began = Instant::now();
-        let start_id = uuid::Uuid::new_v4().to_string();
+        let start = cli_notice::ContainerStartRow::new(&req.provider_id);
         let shown = AtomicBool::new(false);
-        let row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| {
-            let seconds = matches!(state, ContainerStartState::Ready).then(|| began.elapsed().as_secs_f64());
-            req.say(&cli_notice::container_start_frame(&start_id, &req.provider_id, image, state, percent, seconds, error));
-        };
+        let row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| req.say(&start.frame(state, percent, image, error));
         let open = IfDropped::new(|| {
             if shown.load(Ordering::Relaxed) {
                 row(ContainerStartState::Failed, None, image, Some("Stopped before the container was ready"));
@@ -304,16 +300,14 @@ impl ContainerManager {
         });
         let observe = |event: StartEvent<'_>| {
             shown.store(true, Ordering::Relaxed);
-            match event {
-                StartEvent::Pulling { image, progress } => row(ContainerStartState::Pulling, progress.map(|p| p.percent()), image, None),
-                StartEvent::Starting => row(ContainerStartState::Starting, None, image, None),
-            }
+            req.say(&start.on(event, image));
         };
         let name = req.container_name.as_str();
         let made: Result<(), ContainerError> = async {
             self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
             if self.cli_volume_of(name).await.is_some_and(|v| v != cli.volume_name()) {
                 tracing::info!(container = name, "the container's CLI volume is not the shared one: making the container again");
+                observe(StartEvent::Rebuilding);
                 let _ = self.stop(name, 10).await;
                 self.remove(name, true).await?;
                 self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
@@ -349,6 +343,20 @@ impl ContainerManager {
     /// turn with no restart.
     pub async fn put_dsh_key(&self, container_name: &str, key: zeroize::Zeroizing<String>) -> Result<(), String> {
         self.put_home_files(container_name, "dsh", &[dsh_credentials(Some(key))], &[]).await
+    }
+
+    /// The DeepSeek Harness's session logs written in the last day in the running container `container_name`, as a tar of
+    /// `sessions/...` (empty when it has none). The harness's home is in the container's own volume, so this is how what a
+    /// container agent spent is read. A container that is not running answers an error: it spends nothing meanwhile.
+    pub async fn dsh_session_logs(&self, container_name: &str) -> Result<Vec<u8>, String> {
+        const SCRIPT: &str = "cd \"$1\" 2>/dev/null || exit 0; find sessions -type f -name 'session.*.jsonl.zstd' -mtime -1 -print0 2>/dev/null | tar --null -cf - -T -";
+        let argv = ["sh", "-c", SCRIPT, "sh", &provider_home("dsh")].map(str::to_string);
+        let out = self.exec_read(container_name, &argv, &[], Duration::from_secs(20), 64 << 20).await?;
+        match out.exit {
+            // tar's 1: a log grew while it was read. What was read of it is whole lines and one partial one, which is skipped.
+            Some(0) | Some(1) => Ok(out.stdout),
+            code => Err(format!("reading the session logs failed ({code:?})")),
+        }
     }
 
     async fn put_home_files(&self, container_name: &str, provider_id: &str, configs: &[HomeConfig], env: &[(String, String)]) -> Result<(), String> {

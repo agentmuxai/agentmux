@@ -216,6 +216,23 @@ pub(crate) fn upsert_drone(state: &AppState, cmd: DroneDefinition) -> Result<Dro
     upsert_drone_as(state, cmd, crate::backend::jobs::BY_OPERATOR)
 }
 
+/// `upsertdrone` as a client sends it. A drone that was read says when it was last saved (`updated_at`), and the save is
+/// refused when it has been saved since, or deleted: a window that stayed open meanwhile neither overwrites the newer
+/// version nor brings a deleted drone back.
+pub(crate) fn upsert_drone_from_client(state: &AppState, cmd: DroneDefinition, saved_by: &str) -> Result<DroneDefinition, String> {
+    // The drone compared is the one saved over: an agent's change takes the same lock.
+    let _one_at_a_time = super::drone_agent::CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    if !cmd.id.is_empty() && cmd.updated_at != 0 {
+        match state.id_store.drone_get(&cmd.id) {
+            Ok(Some(stored)) if stored.updated_at != cmd.updated_at => return Err("upsertdrone: drone-changed: it has been saved since it was read".to_string()),
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("upsertdrone: drone-deleted: it is not there any more".to_string()),
+            Err(e) => return Err(format!("upsertdrone: {e}")),
+        }
+    }
+    upsert_drone_as(state, cmd, saved_by)
+}
+
 /// `upsertdrone`: stamps the times, mints an id for a new drone, and echoes the row back. The version is saved
 /// as `saved_by`, which the registered handler takes from the connection (an agent's drone is shown as that
 /// agent's).
@@ -356,7 +373,7 @@ async fn note_attention(
         RunEvent::NeedsAttention { reason, .. } => *current = (RunStatus::NeedsAttention, reason.clone()),
         RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => *current = (RunStatus::Running, String::new()),
         RunEvent::Waiting { .. } => *current = (RunStatus::Waiting, String::new()),
-        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } => {}
+        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } | RunEvent::AgentSlot { .. } => {}
         _ => return,
     }
     let row = DroneRun {
@@ -392,6 +409,7 @@ fn note_question(state: &AppState, ledger_run: &Option<(Arc<crate::backend::jobs
 /// one-step Spawn drone records its worker and follows the worker's turn before closing, so closing the run reaps it
 /// only then, unless it is kept.
 fn close_ledger_run(
+    spends: bool,
     ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
     row: &DroneRun,
     last_status: RunStatus,
@@ -436,6 +454,29 @@ fn close_ledger_run(
         ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
     } else {
         ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
+    }
+    if nothing_to_spend(spends, row) {
+        ledger.drone_spent_nothing(ledger_id);
+    }
+}
+
+/// Whether this run cannot have spent anything: no step of the graph it ran starts an agent, and none said a cost.
+fn nothing_to_spend(spends: bool, row: &DroneRun) -> bool {
+    !spends && row.block_states.values().all(|b| b.output.as_ref().is_none_or(|o| o.get("cost_usd").is_none()))
+}
+
+/// What the graph a run executes does, read before the run: the saved drone may differ by the time it ends.
+pub(crate) struct GraphFacts {
+    pub reads_vault: bool,
+    pub spends: bool,
+}
+
+impl GraphFacts {
+    pub(crate) fn of(state: &AppState, graph: &crate::drone::types::DroneGraph) -> Self {
+        GraphFacts {
+            reads_vault: !crate::server::drone_agent::tree_entries(state, graph).is_empty(),
+            spends: crate::server::drone_agent::why_graph_spends(state, graph).is_some(),
+        }
     }
 }
 
@@ -502,7 +543,7 @@ pub(crate) fn spawn_run_drain(
     drone_id: String,
     started_at: i64,
     ledger_run: Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
-    reads_vault: bool,
+    GraphFacts { reads_vault, spends }: GraphFacts,
     job_outcome: Option<tokio::sync::oneshot::Sender<RunOutcome>>,
 ) {
     let mstore_for_drain = state.mstore.clone();
@@ -580,7 +621,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                close_ledger_run(&ledger_run, &row, last_status, one_step_message, one_step_spawn);
+                close_ledger_run(spends, &ledger_run, &row, last_status, one_step_message, one_step_spawn);
                 finish_job_outcome(&mut job_outcome, &row, last_status);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
@@ -767,9 +808,9 @@ async fn launch_loaded_inner(
     let (outcome_tx, outcome_rx) =
         if wait_message { let (tx, rx) = tokio::sync::oneshot::channel(); (Some(tx), Some(rx)) } else { (None, None) };
 
-    // Whether the graph this run starts on reads a Vault entry, for what the run's text may be shown in.
-    let reads_vault = !crate::server::drone_agent::tree_entries(state, &wf.graph).is_empty();
-    spawn_run_drain(state, handle, drone_id, started_at, ledger_for_drain, reads_vault, outcome_tx);
+    // Read from the graph this run starts on: a Vault entry limits where its text is shown, a step that spends its cost.
+    let facts = GraphFacts::of(state, &wf.graph);
+    spawn_run_drain(state, handle, drone_id, started_at, ledger_for_drain, facts, outcome_tx);
 
     Ok(Launched { run_id, job_outcome: outcome_rx })
 }
@@ -782,6 +823,9 @@ pub struct ResolveRunReq {
     /// `run_again` (the step may repeat what it did before the restart), `skip`
     /// (carry on as if it had finished with `output`) or `cancel` (end the run).
     pub action: String,
+    /// With `run_again` and `skip`: the step being answered. Refused when another step is the one waiting.
+    #[serde(default)]
+    pub block_id: String,
     /// With `skip`: what the step is taken to have said. It is treated as
     /// outside text (tainted) whoever sends it. At most 64 KB.
     #[serde(default)]
@@ -807,19 +851,19 @@ pub(crate) fn resolve_drone_run_as(ctx: &RpcContext, cmd: ResolveRunReq) -> Resu
 /// `resolvedronerun`: answer a run that is waiting, `needs_attention`, for what to
 /// do with the step that was running when AgentMux stopped.
 pub(crate) fn resolve_drone_run(cmd: ResolveRunReq) -> Result<ResolveRunResp, String> {
-    let ResolveRunReq { run_id, action, output } = cmd;
+    let ResolveRunReq { run_id, action, block_id, output } = cmd;
     if !drone_decision::is_waiting(&run_id) {
         return Err(format!("resolvedronerun: run {run_id} is not waiting for an answer"));
     }
     match action.as_str() {
-        "run_again" => drone_decision::decide(&run_id, Decision::RunAgain),
+        "run_again" => drone_decision::decide(&run_id, &block_id, Decision::RunAgain),
         "skip" => {
             let output = output.ok_or("resolvedronerun: `skip` needs `output`, what the step is taken to have said")?;
             let size = output.to_string().len();
             if size > MAX_INPUT_BYTES {
                 return Err(format!("resolvedronerun: the output is {size} bytes; at most {MAX_INPUT_BYTES}"));
             }
-            drone_decision::decide(&run_id, Decision::Skip { output })
+            drone_decision::decide(&run_id, &block_id, Decision::Skip { output })
         }
         "cancel" => crate::backend::drone_cancel::cancel_run(&run_id, "cancelled when asked what to do with a step that needed attention")
             .then_some(())
@@ -921,7 +965,7 @@ pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_UPSERT_DRONE, move |cmd: DroneDefinition, ctx| {
         let s = s.clone();
-        async move { upsert_drone_as(&s, cmd, &recorded_as(&ctx)) }
+        async move { upsert_drone_from_client(&s, cmd, &recorded_as(&ctx)) }
     });
 
     let s = state.clone();
@@ -1160,6 +1204,25 @@ mod tests {
         assert_eq!(got.name, "nightly");
         assert!(list_drones(&state).unwrap().iter().any(|d| d.id == saved.id));
         assert!(get_drone(&state, GetDroneReq { id: "nope".into() }).unwrap().is_none());
+    }
+
+    /// A save says when the drone it was made from was last saved: over a newer save, or a deleted drone, nothing is written.
+    #[tokio::test]
+    async fn a_clients_save_of_a_drone_saved_since_or_deleted_writes_nothing() {
+        let state = crate::server::tests::test_state();
+        let saved = upsert_drone_from_client(&state, drone_named("open in a window"), "operator").unwrap();
+        let older = DroneDefinition { name: "from a stale window".into(), updated_at: saved.updated_at - 1, ..saved.clone() };
+        let err = upsert_drone_from_client(&state, older.clone(), "operator").unwrap_err();
+        assert!(err.contains("drone-changed:"), "{err}");
+        let got = get_drone(&state, GetDroneReq { id: saved.id.clone() }).unwrap().unwrap();
+        assert_eq!(got.name, "open in a window");
+        // Made from the current one, it is saved.
+        upsert_drone_from_client(&state, DroneDefinition { name: "renamed".into(), ..got }, "operator").unwrap();
+
+        delete_drone(&state, DeleteDroneReq { id: saved.id.clone() }).unwrap();
+        let err = upsert_drone_from_client(&state, older, "operator").unwrap_err();
+        assert!(err.contains("drone-deleted:"), "{err}");
+        assert!(list_drones(&state).unwrap().is_empty(), "it did not come back");
     }
 
     /// A `created_at` the caller sends is kept; only a zero one is stamped.

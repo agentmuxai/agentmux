@@ -16,6 +16,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use agentmux_common::server_kind::{server_kind, ServerKind};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -159,6 +160,16 @@ impl NotifyAnswer {
     fn held(reason: &str, message: impl Into<String>) -> Self {
         Self { ok: false, delivered_to: 0, held: Some(reason.into()), message: message.into(), retry_after_seconds: None }
     }
+
+    /// There is no sign-in to send with. A cloud workspace has none and offers none, so signing in is not the way out there.
+    fn signed_out(kind: ServerKind) -> Self {
+        let message = if super::person_account_relay_allowed_for(kind) {
+            "not signed in to AgentMux Cloud, so there is no phone to notify"
+        } else {
+            "this is a cloud workspace: it can't send notes to the person's phone"
+        };
+        Self::held("signed_out", message)
+    }
 }
 
 /// The cloud's reason for keeping a note off the phones, in a sentence.
@@ -186,7 +197,7 @@ pub async fn notify<R: Relay>(relay: &R, agent_id: &str, host: &str, req: &Notif
     let agent_id = agent_id.to_lowercase();
     let devices = match relay.devices().await {
         Ok(d) => d,
-        Err(RelayError::SignedOut) => return NotifyAnswer::held("signed_out", "not signed in to AgentMux Cloud, so there is no phone to notify"),
+        Err(RelayError::SignedOut) => return NotifyAnswer::signed_out(server_kind()),
         Err(RelayError::Unreachable) => return NotifyAnswer::held("relay_unreachable", "AgentMux Cloud could not be reached; nothing was sent"),
     };
     let phones: Vec<&Device> = devices.iter().filter(|d| d.enabled).collect();
@@ -229,7 +240,7 @@ pub async fn notify<R: Relay>(relay: &R, agent_id: &str, host: &str, req: &Notif
         body["thread"] = json!(thread);
     }
     match relay.send(body).await {
-        Err(RelayError::SignedOut) => NotifyAnswer::held("signed_out", "not signed in to AgentMux Cloud, so there is no phone to notify"),
+        Err(RelayError::SignedOut) => NotifyAnswer::signed_out(server_kind()),
         Err(RelayError::Unreachable) => NotifyAnswer::held("relay_unreachable", "AgentMux Cloud could not be reached; nothing was sent"),
         Ok(reply) => answer_of(relay, reply),
     }
@@ -269,7 +280,7 @@ fn answer_of<R: Relay>(relay: &R, reply: SendReply) -> NotifyAnswer {
             a.retry_after_seconds = wait;
             a
         }
-        401 => NotifyAnswer::held("signed_out", "not signed in to AgentMux Cloud, so there is no phone to notify"),
+        401 => NotifyAnswer::signed_out(server_kind()),
         403 => NotifyAnswer::held("refused", text("message").unwrap_or_else(|| "AgentMux Cloud refused the note".into())),
         404 => NotifyAnswer::held("not_available", "this AgentMux Cloud does not offer phone notifications yet"),
         400 => NotifyAnswer::held("rejected", text("message").unwrap_or_else(|| "AgentMux Cloud did not accept the note".into())),
@@ -417,7 +428,7 @@ pub fn cloud_account_changed() {
 /// sign-in) it answers "signed out".
 pub async fn send_note(agent_id: &str, req: &NotifyRequest) -> NotifyAnswer {
     let Some(cloud) = CLOUD.get() else {
-        return NotifyAnswer::held("signed_out", "not signed in to AgentMux Cloud, so there is no phone to notify");
+        return NotifyAnswer::signed_out(server_kind());
     };
     let host = crate::backend::reactive::registry::local_host_label();
     notify_within(cloud, agent_id, &host, req, agentmux_common::time::now_ms_u64(), TOTAL_BUDGET).await

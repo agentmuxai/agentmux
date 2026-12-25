@@ -595,6 +595,8 @@ wrap_task! {
         // HWND of the FullInstance main window that initiated the tear-off.
         // 0 if the caller didn't provide a source_window_label (back-compat).
         parent_main_hwnd: isize,
+        // An agent's floating pane: shown without taking the foreground.
+        unasked: bool,
     }
 
     impl Task {
@@ -656,28 +658,12 @@ wrap_task! {
                 "[floating-pane] outer HWND created",
             );
 
-            // Bind the outer HWND in the reducer's `window_hwnds` under the
-            // floater's label. Without this, `resolve_window_hwnd(label)`
-            // falls through to the reducer-registry path which goes
-            // host.window_handle() (returns the CEF inner WS_CHILD) →
-            // GetAncestor(GA_ROOT), and in our setup GA_ROOT lands on
-            // MAIN's HWND (not the outer floater), so any
-            // close_window_by_label("floating-…") would actually post
-            // WM_CLOSE to MAIN and cascade-destroy every owned floater.
-            //
-            // Capturing the known-good outer HWND here ensures the
-            // cache lookup (added to resolve_window_hwnd) returns the
-            // right window for floater-targeted IPCs.
-            self.state.bind_window_hwnd(&self.window_label, outer_hwnd as isize);
-            // Register in the global cascade registry so the main-window
-            // WM_ACTIVATE/WM_SIZE/WM_DESTROY hook can reach this floater.
-            // parent_main_hwnd binds this floater to its source window so
-            // the hook only cascades its own floaters (not those of other
-            // full-instance windows in the same process).
-            crate::floating_pane::register_floater_hwnd(
-                self.window_label.clone(),
-                outer_hwnd as isize,
+            adopt_floater_window(
+                &self.state,
+                &self.window_label,
+                outer_hwnd as *mut std::ffi::c_void,
                 self.parent_main_hwnd,
+                self.unasked,
             );
 
             // CEF embed — the browser is a WS_CHILD of the outer HWND.
@@ -693,7 +679,7 @@ wrap_task! {
                 true,
                 &self.window_label,
             );
-            let mut client = Some(crate::client::AgentMuxClient::new(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
+            let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
 
             let url_cef = CefString::from(self.url.as_str());
             let mut settings = BrowserSettings::default();
@@ -828,6 +814,7 @@ pub fn post_create_floating_window(
         args.width,
         args.height,
         parent_main_hwnd,
+        args.activate == Some(false),
     );
     post_task(ThreadId::UI, Some(&mut task));
 }
@@ -927,7 +914,7 @@ wrap_task! {
                 true,
                 &self.label,
             );
-            let mut client = Some(crate::client::AgentMuxClient::new(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
+            let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
             let url_cef = CefString::from(self.url.as_str());
             let mut settings = BrowserSettings::default();
             // Opaque dark base (theme #1e1e2e) so the browser surface paints
@@ -1232,6 +1219,35 @@ fn style_outer_frame(hwnd: *mut std::ffi::c_void) {
     // floater's outer frame is told not to round either. Windows 10 does not know the attribute and answers an error,
     // which only means its windows were square already.
     set_square_corners(hwnd as isize);
+}
+
+/// Make the new outer window the floater `label`, before its browser is created (which activates the window).
+/// `unasked`: an agent's floating pane, whose own activation the focus hook hands back.
+fn adopt_floater_window(
+    state: &Arc<AppState>,
+    label: &str,
+    outer_hwnd: *mut std::ffi::c_void,
+    parent_main_hwnd: isize,
+    unasked: bool,
+) {
+    if unasked {
+        unsafe {
+            crate::client::wndproc::install_top_level_focus_restore_hook(outer_hwnd, state);
+        }
+        crate::client::wndproc::note_unasked(outer_hwnd);
+    }
+
+    // Bind the outer HWND in the reducer's `window_hwnds` under the floater's label. Without this,
+    // `resolve_window_hwnd(label)` falls through to the reducer-registry path which goes host.window_handle()
+    // (returns the CEF inner WS_CHILD) → GetAncestor(GA_ROOT), and in our setup GA_ROOT lands on MAIN's HWND (not
+    // the outer floater), so any close_window_by_label("floating-…") would actually post WM_CLOSE to MAIN and
+    // cascade-destroy every owned floater. Capturing the known-good outer HWND here makes the cache lookup in
+    // resolve_window_hwnd return the right window for floater-targeted IPCs.
+    state.bind_window_hwnd(label, outer_hwnd as isize);
+    // Register in the global cascade registry so the main-window WM_ACTIVATE/WM_SIZE/WM_DESTROY hook can reach this
+    // floater. parent_main_hwnd binds it to its source window, so the hook only cascades its own floaters (not
+    // those of other full-instance windows in the same process).
+    register_floater_hwnd(label.to_string(), outer_hwnd as isize, parent_main_hwnd);
 }
 
 /// CreateWindowExW wrapper that produces an unowned `WS_POPUP +

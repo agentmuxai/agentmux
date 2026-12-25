@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AgentPaneCommand, AgentPaneEvent, AgentPaneState, ReducerResult, SUBMIT_TIMEOUT_MS, TurnOutcome, workingFromPhase, IDLE_ACTIVITY } from "./types";
-import { isNewerLedger } from "./turn-ledger";
+import { costRise, isNewerLedger } from "./turn-ledger";
 import { carryPass, settledActivity, mergeStats, accumulateStats } from "./reducer-helpers";
 
 /** `TurnStart`. */
@@ -238,9 +238,23 @@ export function onTurnReset(state: AgentPaneState): ReducerResult {
 }
 
 /** `TurnObserved`. */
-export function onTurnObserved(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "TurnObserved" }>): ReducerResult {
-    if (!isNewerLedger(command.ledger, state.turnLedger)) return { state, events: [] };
-    return { state: { ...state, turnLedger: command.ledger }, events: [] };
+export function onTurnObserved(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "TurnObserved" }>, nowMs: number): ReducerResult {
+    const { ledger } = command;
+    if (!isNewerLedger(ledger, state.turnLedger)) return { state, events: [] };
+    const phase = state.turnPhase;
+    const spent = costRise(state.turnLedger, ledger);
+    const totals = state.sessionTotals;
+    const sessionTotals = spent > 0 ? { ...totals, cost_usd: (totals?.cost_usd ?? 0) + spent } : totals;
+    // A turn that failed or was stopped is not revived by a report that a turn runs (`ReconcileTurnActive`): that may still
+    // mean the same one. A later turn's id cannot, so a turn started from elsewhere is shown running.
+    const later = state.turnLedger != null && ledger.turnId !== state.turnLedger.turnId;
+    if (later && ledger.active && phase.kind === "Done" && phase.outcome !== "completed") {
+        return {
+            state: { ...state, sessionTotals, turnLedger: ledger, turnPhase: { kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: nowMs } },
+            events: [{ type: "turn-active-reconciled" }],
+        };
+    }
+    return { state: { ...state, sessionTotals, turnLedger: ledger }, events: [] };
 }
 
 /** `TurnStartFailed`. */

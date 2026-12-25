@@ -273,8 +273,8 @@ impl AgentMuxHandler {
         }
     }
 
-    /// A popup window that navigates gets its new place in the title at once,
-    /// rather than keeping the old site's until the new page sets a title.
+    /// A browser pane's address bar follows the page as soon as it is shown. A popup window that navigates gets its new
+    /// place in the title at once, rather than keeping the old site's until the new page sets a title.
     pub(crate) fn on_address_change(
         &mut self,
         browser: Option<&mut Browser>,
@@ -284,6 +284,9 @@ impl AgentMuxHandler {
         let (Some(b), Some(url)) = (browser, url) else { return };
         if !frame.is_some_and(|f| f.is_main() == 1) {
             return;
+        }
+        if self.is_browser_pane {
+            crate::browser_pane::callbacks::on_address_change_browser_pane(&self.state, b);
         }
         let Some(page_title) = self.popup_titles.get(&b.identifier()) else { return };
         if let Some(t) = agentmux_common::popup_rules::popup_window_title(&url.to_string(), page_title) {

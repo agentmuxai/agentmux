@@ -173,16 +173,16 @@
                     "Not available"
                 <div>
                   <strong>
-                    "Monthly cap (USD)"
+                    "Monthly cap for each project (USD)"
                 <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
                   <span data-cb="onChange">
                     "change"
                 <div>
-                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, a new project, or a cap change."
+                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, for each new project, and again after a cap change."
                 <button type="button" class="ui-button ui-tone-neutral" disabled="">
                   "Confirm billing guardrails"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. The monthly cap applies to each project on its own: a request is stopped before it is sent when its project's cap for the UTC month would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -783,6 +783,21 @@
                 "Open Storage"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens Mind's Conversation history tab"
+    <div class="setting-row" id="setting-advanced.sent_files">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Files sent to"
+                <span class="ui-field-label-tail">
+                  "agents"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <button type="button" class="ui-button ui-tone-neutral">
+                "See how much they take"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "AgentMux keeps every file you send an agent for as long as a conversation shows it, and gives the agent a second copy of a file that is not an image. See how much disk they take, and remove what nothing needs any more"
     <div class="setting-row" id="setting-advanced.move_in">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

@@ -102,6 +102,9 @@ pub struct LayoutWindow {
 pub struct LayoutTab {
     #[serde(default)]
     pub name: String,
+    /// The tab's colour, `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focused: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,11 +315,12 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
         store.get::<LayoutState>(&tab.layoutstate).ok().flatten()
     };
     let rootnode = layout.as_ref().and_then(|l| l.rootnode.clone())?;
-    let blocks = tab
+    let mut blocks: HashMap<String, Block> = tab
         .blockids
         .iter()
         .filter_map(|id| store.get::<Block>(id).ok().flatten().map(|b| (id.clone(), b)))
         .collect();
+    add_parked(store, &rootnode, &tab.oid, &mut blocks);
     let mut builder = TabBuilder {
         store,
         ctx,
@@ -331,12 +335,42 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
     let magnified = builder.pane_by_node.get(&layout.magnifiednodeid).cloned();
     Some(LayoutTab {
         name: tab.name.clone(),
+        color: tab_color(tab),
         focused,
         magnified,
         root: Some(root),
         panes: builder.panes,
         extra: Map::new(),
     })
+}
+
+/// The colour a tab was given (`tab:color`), when it is a plain hex colour.
+pub fn tab_color(tab: &Tab) -> Option<String> {
+    tab.meta.get("tab:color").and_then(Value::as_str).and_then(hex_color)
+}
+
+/// `value` when it is `#rgb`, `#rrggbb` or `#rrggbbaa`. A colour from a file or a saved record ends up in the
+/// page's styles, so nothing else passes.
+pub fn hex_color(value: &str) -> Option<String> {
+    let digits = value.strip_prefix('#')?;
+    let hex = matches!(digits.len(), 3 | 6 | 8) && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    hex.then(|| value.to_string())
+}
+
+/// The blocks the tree shows that were parked from `tab_id`: a closed window's agents, which are out of its
+/// `blockids` while their leaves are kept.
+fn add_parked(store: &Store, node: &LayoutNode, tab_id: &str, blocks: &mut HashMap<String, Block>) {
+    if let Some(data) = node.data.as_ref() {
+        for id in crate::backend::layout::leaf_members(data) {
+            let Some(block) = store.get::<Block>(&id).ok().flatten() else { continue };
+            if meta_str(&block.meta, crate::persist_subscriber::parked::PARKED_FROM_TAB_META_KEY) == Some(tab_id) {
+                blocks.insert(id, block);
+            }
+        }
+    }
+    for child in &node.children {
+        add_parked(store, child, tab_id, blocks);
+    }
 }
 
 impl TabBuilder<'_> {
@@ -387,7 +421,8 @@ impl TabBuilder<'_> {
             if block_id == active_block {
                 active = views.len();
             }
-            views.push(view_from_block(self.store, &block.meta, self.ctx, self.warnings));
+            let meta = crate::backend::storage::private_meta::saved(&block.meta);
+            views.push(view_from_block(self.store, &meta, self.ctx, self.warnings));
         }
         if views.is_empty() {
             return None;
@@ -719,6 +754,7 @@ pub struct PlanOptions {
 #[derive(Debug, Clone)]
 pub struct PlanTab {
     pub name: String,
+    pub color: Option<String>,
     pub blocks: Vec<Value>,
     pub rootnode: Option<LayoutNode>,
     pub focused: String,
@@ -882,6 +918,7 @@ fn plan_window(
         let node_for = |pane: &Option<String>| pane.as_ref().and_then(|p| node_by_pane.get(p)).cloned().unwrap_or_default();
         tabs.push(PlanTab {
             name: tab.name.clone(),
+            color: tab.color.as_deref().and_then(hex_color),
             blocks,
             rootnode,
             focused: node_for(&tab.focused),
@@ -1175,16 +1212,25 @@ impl PlanBuilder<'_> {
                 meta.insert("view".into(), Value::String(k.to_string()));
                 self.summary.push(pane_label(k));
             }
-            other => {
-                // Keep the type so the pane's header names it; the body shows
-                // the app's own "no view" placeholder.
-                let shown: String = other.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
-                self.notes.push(format!("Pane type “{shown}” isn't known to this version — it opens as an empty pane."));
-                meta.insert("view".into(), Value::String(shown.clone()));
-                self.summary.push(format!("{shown} (unknown)"));
-            }
+            other => self.other_view_meta(other, &mut meta),
         }
         Value::Object(meta)
+    }
+
+    /// A view with no arm in [`Self::view_meta`]: a widget's pane keeps it; any other opens as an empty pane, and the
+    /// preview says so.
+    fn other_view_meta(&mut self, view: &str, meta: &mut Map<String, Value>) {
+        // One installed here opens, and one that isn't says so in the pane.
+        if crate::backend::widget::packages::is_widget_view(view) {
+            meta.insert("view".into(), Value::String(view.to_string()));
+            self.summary.push(format!("Widget: {view}"));
+            return;
+        }
+        // Keep the type so the pane's header names it; the body shows the app's own "no view" placeholder.
+        let shown: String = view.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
+        self.notes.push(format!("Pane type “{shown}” isn't known to this version — it opens as an empty pane."));
+        meta.insert("view".into(), Value::String(shown.clone()));
+        self.summary.push(format!("{shown} (unknown)"));
     }
 }
 

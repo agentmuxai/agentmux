@@ -475,6 +475,7 @@ pub(crate) fn open_window_with_kind(
 ) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window")?;
+    let explicit_rect = super::restored::as_placed(explicit_rect);
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
@@ -636,7 +637,7 @@ pub(crate) fn reproject_from_snapshot(
     // `state/window_meta.rs`), so it is passed straight through below — the
     // variant-by-variant mapping this used to do is gone.
     to_create.sort_by_key(|w| match w.kind {
-        agentmux_common::ipc::WindowKind::FullInstance => 0,
+        agentmux_common::ipc::WindowKind::FullInstance | agentmux_common::ipc::WindowKind::FloatingPane => 0,
         agentmux_common::ipc::WindowKind::Subwindow => 1,
     });
 
@@ -669,7 +670,12 @@ pub(crate) fn reproject_from_snapshot(
             None => None,
         };
         let replaces = srv_id_of(&w.label).unwrap_or_default();
-        match open_window_with_kind(state, w.kind, new_parent, None, None, w.last_rect, Some(&replaces)) {
+        // After a crash a floating pane comes back as a window of its own, with its pane in it.
+        let kind = match w.kind {
+            agentmux_common::ipc::WindowKind::FloatingPane => agentmux_common::ipc::WindowKind::FullInstance,
+            other => other,
+        };
+        match open_window_with_kind(state, kind, new_parent, None, None, w.last_rect, Some(&replaces)) {
             Ok(new_label_val) => {
                 let new_label = new_label_val.as_str().unwrap_or_default().to_string();
                 tracing::info!(
@@ -721,10 +727,8 @@ pub(crate) fn reproject_from_snapshot(
 /// `reproject_from_srv` entry, the old (nonexistent-to-us) state just
 /// lingers rather than being lost.
 ///
-/// Both fast-path call sites (`launcher_ipc/mod.rs`'s `RunFastPath` arm,
-/// `client/lifecycle.rs`'s `ReplayFastPath` arm) use this instead of
-/// calling `reproject_from_snapshot` directly, so neither can regress back
-/// to silently discarding the recreated pairs.
+/// The fast path's caller (`commands/window/meta.rs`) uses this instead of calling `reproject_from_snapshot`
+/// directly, so it can't regress back to silently discarding the recreated pairs.
 pub(crate) fn reproject_from_snapshot_and_stage_closures(
     state: &Arc<AppState>,
     windows: &[agentmux_common::ipc::WindowSnapshot],
@@ -810,8 +814,8 @@ fn reproject_from_snapshot_and_stage_closures_with_rects(
 /// Does its network I/O on a spawned thread, never the calling (UI) thread —
 /// `backend_get_client_window_ids`/`backend_get_window_topology` are
 /// blocking calls (same raw-TCP shape as every other `backend_*` read/write
-/// helper in this codebase). By the time this runs, `ui_thread_gate.ready`
-/// is already true (this fires well after "main"'s own registration), so
+/// helper in this codebase). This runs after "main"'s own registration, when the
+/// UI thread is pumping, so
 /// `open_window_with_kind` posting from this background thread is safe —
 /// the same already-verified-safe pattern as any pool-window creation
 /// posted after `"main"` registers.

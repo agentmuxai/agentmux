@@ -243,7 +243,7 @@ pub(crate) fn native_memory_list(state: &AppState, cmd: CommandNativeMemoryListD
     let resolved = resolve_memory_dir_by_id(mstore, &agent).ok_or_else(|| {
         format!("agent:memory:list: agent {} has no resolvable memory directory", cmd.agent_id)
     })?;
-    let unverified = resolved.provenance == MemoryDirProvenance::Unverified;
+    let unverified = !resolved.provenance.is_verified();
     let memory_dir = resolved.path;
 
     // Existing mirror metadata (no content) for this agent, keyed by
@@ -545,6 +545,16 @@ pub(crate) fn native_memory_write_file(state: &AppState, cmd: CommandNativeMemor
             .map_err(|e| format!("agent:memory:write_file: {e}"))?;
         check_memory_base_sha256(&cmd.filename, base, current.as_deref())
             .map_err(|e| format!("agent:memory:write_file: {e}"))?;
+    }
+
+    // "New file": the caller's file list may be out of date, so the disk is
+    // asked here. Also before the version row, and as narrow a window.
+    if cmd.create_only == Some(true) {
+        let current = current_memory_content(id_store, &agent.id, &dir.join(&cmd.filename), &cmd.filename)
+            .map_err(|e| format!("agent:memory:write_file: {e}"))?;
+        if current.is_some() {
+            return Err(format!("agent:memory:write_file: {} already exists; not written", cmd.filename));
+        }
     }
 
     record_write_history(id_store, &agent.id, &dir, &cmd);

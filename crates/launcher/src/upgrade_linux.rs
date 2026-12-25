@@ -127,6 +127,13 @@ pub fn confirm(title: &str, body: &str) -> bool {
 /// [`confirm`] with its own name for the Yes button (the other is "Not now").
 #[cfg(target_os = "linux")]
 pub fn confirm_labelled(title: &str, body: &str, yes: &str) -> bool {
+    ask_labelled(title, body, yes) == Some(true)
+}
+
+/// [`confirm_labelled`], telling a "no" (`Some(false)`) from a question nobody saw (`None`): no dialog program, or one
+/// that could not show it.
+#[cfg(target_os = "linux")]
+pub fn ask_labelled(title: &str, body: &str, yes: &str) -> Option<bool> {
     use std::sync::atomic::Ordering;
     let markup = pango_escape(body);
     let zenity_title = format!("--title={title}");
@@ -143,25 +150,29 @@ pub fn confirm_labelled(title: &str, body: &str, yes: &str) -> bool {
         for key in NOT_INHERITED {
             cmd.env_remove(key);
         }
+        cmd.stderr(std::process::Stdio::piped());
         match cmd.spawn() {
-            Ok(mut child) => {
+            Ok(child) => {
                 let pid = child.id();
                 DIALOG_PID.store(pid, Ordering::SeqCst);
-                let yes = child.wait().is_ok_and(|s| s.success());
+                let answer = child
+                    .wait_with_output()
+                    .ok()
+                    .and_then(|out| crate::quit_ask::linux_answer(out.status.code(), &String::from_utf8_lossy(&out.stderr)));
                 // Only if it's still ours: a newer dialog may have opened
                 // after this one was closed.
                 let _ = DIALOG_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
-                return yes;
+                return answer;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 crate::log(&format!("upgrade: couldn't open {program} to ask: {e}"));
-                return false;
+                return None;
             }
         }
     }
     crate::log("upgrade: neither zenity nor kdialog is installed to ask with; the new version is staged, start it yourself");
-    false
+    None
 }
 
 /// Tell the user `body` in a native dialog (`zenity` or `kdialog`), and wait for

@@ -25,6 +25,7 @@ const DIAGNOSTIC_UPLOADS = new Map([
     ["perf-regression.yml", /^perf-regression-/],
     ["release-core.yml", /^(suite-resource-trace-|upgrade-rehearsal-log$|upgrade-rehearsal-windows-log$|upgrade-rehearsal-macos-log$)/],
     ["headless-upgrade-check.yml", /^upgrade-rehearsal(-windows|-macos)?-log$/],
+    ["tmux-tests.yml", /^tmux-resource-trace-/],
     ["typing-stress.yml", /^typing-stress-/],
     ["weekly-web-links.yml", /^web-link-report$/],
 ]);

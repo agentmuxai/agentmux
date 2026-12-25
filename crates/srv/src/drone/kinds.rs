@@ -174,7 +174,7 @@ pub struct Kind {
 
 const OUT: &[&str] = &["out"];
 const TIMEOUT: Param = p("timeout_seconds", Ty::Int, "Timeout", "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.").range(1.0, 86_400.0);
-const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.");
+const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.");
 
 const VARIABLES: &[Param] = &[
     p("entries", Ty::List, "Entries", "A list of { name, value, reducer? }. Read later as {{var.name}}. A value may use {{references}} and filters ({{a.log | tail:20 | lower}}). reducer says how a name set again in a loop combines with its old value: replace (the default), append, merge or add.")
@@ -201,7 +201,7 @@ const TASK: &[Param] = &[
     p("board", Ty::Text, "Board", "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.").fixed().default(r#""""#),
     p("task_kind", Ty::Text, "Task kind", "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.").fixed().default(r#""drone""#),
     p("dedupe", Ty::Text, "Dedupe key", "A key: a task with the same key that is still open is not filed again.").default(r#""""#),
-    p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
+    p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) or work_id of a task this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
     p("note", Ty::Text, "Note", "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data."),
 ];
 const NOTIFY: &[Param] = &[
@@ -223,7 +223,8 @@ const APP_QUERY: &[Param] = &[
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
     p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
-    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
+    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
+    p("after", Ty::Text, "After", "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.").default(r#""""#),
     p("trigger", Ty::Text, "Trigger", "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.").default(r#""""#).fixed(),
     p("job", Ty::Text, "Trigger (legacy alias)", "Legacy alias of trigger, kept for existing graphs.").default(r#""""#).fixed(),
     p("limit", Ty::Int, "Limit", "For query tasks or runs: how many to return.").range(1.0, 500.0),
@@ -276,7 +277,7 @@ const JOIN: &[Param] = &[
 ];
 const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
-    p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
+    p("where", Ty::Text, "Where", "container (the default). host runs on this computer: the command by its full path, a cwd, nothing filled in, and the person lets it run first.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
     p("secrets", Ty::Object, "Secrets", "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more."),
     p("mounts", Ty::List, "Mounted folders", "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux."),

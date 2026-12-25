@@ -476,6 +476,54 @@ fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing is written through the link");
 }
 
+/// Finder writes .DS_Store into a folder it shows, and ._ files beside files on some disks: they are not part of the
+/// package, so they never change its hash (the widget stays approved) and are never served to it.
+#[test]
+fn files_the_system_adds_leave_an_approved_widget_approved_and_are_never_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let svc = service(tmp.path());
+    let dir = package(&svc.widgets_dir, "acme.test");
+    let p = svc.rescan(&HashMap::new())[0].clone();
+    svc.approve("acme.test", &p.hash, "").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("sub").join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("._index.html"), "resource fork").unwrap();
+    std::fs::create_dir_all(dir.join("__MACOSX")).unwrap();
+    std::fs::write(dir.join("__MACOSX").join("._index.html"), "resource fork").unwrap();
+    let after = svc.rescan(&HashMap::new())[0].clone();
+    assert_eq!(after.state, WidgetState::Approved);
+    assert_eq!(after.hash, p.hash);
+    let key = after.files_url.clone().unwrap().trim_end_matches('/').rsplit('/').next().unwrap().to_string();
+    for skipped in [".DS_Store", "._index.html", "__MACOSX/._index.html", "sub/.DS_Store"] {
+        assert!(svc.read_file("acme.test", &after.hash, &key, skipped).is_err(), "{skipped} is served");
+    }
+}
+
+/// A package compressed in Finder: the zip holds the package's folder and a __MACOSX folder beside it, and ._ files.
+#[test]
+fn a_zip_made_by_finder_installs_without_its_system_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let widgets = tmp.path().join("widgets");
+    let zip_path = tmp.path().join("acme.finder.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("acme.finder/widget.json", opts).unwrap();
+        std::io::Write::write_all(&mut z, manifest("acme.finder").to_string().as_bytes()).unwrap();
+        z.start_file("acme.finder/index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"<p>f</p>").unwrap();
+        z.start_file("acme.finder/.DS_Store", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"finder").unwrap();
+        z.start_file("__MACOSX/acme.finder/._index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"resource fork").unwrap();
+        z.finish().unwrap();
+    }
+    assert_eq!(install(&widgets, &zip_path, false).unwrap(), "acme.finder");
+    assert!(widgets.join("acme.finder/index.html").exists());
+    assert!(!widgets.join("acme.finder/.DS_Store").exists());
+}
+
 #[test]
 fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
     let tmp = tempfile::tempdir().unwrap();
@@ -507,6 +555,72 @@ fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
     let after = listed();
     assert_eq!((after.state, after.hash), (WidgetState::Approved, second.hash));
     assert!(svc.waiting("acme.test").is_none());
+}
+
+/// The prompt is kept in memory: after a restart the list shows the installed version and nothing says one is waiting.
+#[test]
+fn an_update_still_waiting_is_asked_about_again_after_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.restart");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    offer();
+    let first = svc.rescan(&HashMap::new()).remove(0);
+    svc.approve("acme.restart", &first.hash, "").unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    let second = svc.waiting("acme.restart").unwrap().hash;
+    let asked = || super::super::requests::requests().list().into_iter().filter(|r| r.id == "acme.restart").collect::<Vec<_>>();
+
+    let after = service(tmp.path());
+    after.rescan(&HashMap::new());
+    assert!(asked().is_empty());
+    after.ask_again_for_waiting();
+
+    let asked = asked();
+    // No agent's name: the first asker isn't stored, and the prompt has its own sentence.
+    let said = asked.iter().map(|r| (r.hash.as_str(), r.block_id.as_str(), r.agent.as_str(), r.source)).collect::<Vec<_>>();
+    assert_eq!(said, [(second.as_str(), "", "", Some(super::super::requests::WidgetAskSource::Waiting))]);
+}
+
+/// An approved widget turned off, with an update still waiting: what the catalog then puts in its place is the version
+/// that counts, so the older one is neither kept nor asked about.
+#[test]
+fn a_version_put_in_place_supersedes_the_one_that_was_waiting() {
+    use super::super::requests::{requests, WidgetAskSource, WidgetInstallRequest};
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.superseded");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    let asked = || requests().list().into_iter().filter(|r| r.id == "acme.superseded").count();
+    let ask = || {
+        let pkg = svc.waiting("acme.superseded").unwrap();
+        drop(requests().ask(WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting)));
+    };
+    offer();
+    let first = svc.rescan(&HashMap::new()).remove(0);
+    svc.approve("acme.superseded", &first.hash, "").unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    ask();
+    svc.set_enabled("acme.superseded", false).unwrap();
+
+    std::fs::write(built.join("index.html"), "<p>three</p>").unwrap();
+    crate::backend::widget::catalog::place(&svc.widgets_dir, &built, false).unwrap();
+    assert!(svc.supersede_waiting("acme.superseded"), "the question about the older version is closed");
+    assert_eq!(std::fs::read_to_string(svc.widgets_dir.join("acme.superseded/index.html")).unwrap(), "<p>three</p>");
+    assert!(svc.waiting("acme.superseded").is_none());
+    assert_eq!(asked(), 0);
+    assert!(!svc.supersede_waiting("acme.superseded"), "nothing left to supersede");
+
+    // The waiting files themselves put in place: the question still fits them.
+    std::fs::write(built.join("index.html"), "<p>four</p>").unwrap();
+    offer();
+    ask();
+    crate::backend::widget::catalog::place(&svc.widgets_dir, &built, false).unwrap();
+    assert!(!svc.supersede_waiting("acme.superseded"));
+    assert!(svc.waiting("acme.superseded").is_none());
+    assert_eq!(asked(), 1);
 }
 
 #[test]

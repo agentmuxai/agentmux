@@ -19,6 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { AgentViewModel } from "../agent-model";
 
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn(async () => {}), readText: vi.fn(async () => "") }));
+vi.mock("@/util/clipboard", () => clipboard);
+
 vi.mock("@/app/store/rpc-api", () => {
     const RpcApi = {
         // Default resolved values keep the picker's mount-time RPC
@@ -53,6 +56,7 @@ vi.mock("@/app/store/rpc-api", () => {
         ListBundlesCommand: vi.fn().mockResolvedValue([]),
         // Fork flow (#2721 Phase 1 — continueSessionId/forkSession wiring).
         ForkAgentDefinitionCommand: vi.fn(),
+        CopyForkHistoryCommand: vi.fn().mockResolvedValue({}),
         // A pane that srv held an open for (a shared folder) asks, then opens the agent into itself.
         FolderOverlapCheckCommand: vi.fn().mockResolvedValue({ overlaps: [] }),
         FolderOverlapAcceptCommand: vi.fn().mockResolvedValue({ chosen: true }),
@@ -247,6 +251,7 @@ vi.mock("./MyAgentsList", () => {
 import { takeOpenedByPerson } from "@/app/store/agent-open-note";
 import { invalidateInstallCheck } from "../install-check-cache";
 import { AgentPicker } from "./AgentPicker";
+import { noteSrvConnectionOpened, onSrvInfo } from "@/app/store/srv-info";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
 
@@ -386,6 +391,21 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(hint.textContent).not.toContain("**");
     });
 
+    it("says the user is the operator, and what leaders, specialists and workers are", async () => {
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const roles = await screen.findByTestId("agent-templates-roles");
+        expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
+        expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "Your foreman is the agent you work with: it takes what you ask for and hands it to the leaders.",
+            "A leader runs a group of agents and gives out the work.",
+            "A worker takes one task at a time.",
+            "A specialist looks after one area, such as releases or design.",
+            "A tester tries the work before it ships.",
+        ]);
+        expect(roles.textContent).toContain("You can still talk to any agent directly.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester"]);
+    });
+
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const note = await screen.findByTestId("agent-templates-managed-note");
@@ -394,12 +414,43 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(note.textContent).toContain("login and settings are kept");
         expect(note.textContent).toContain("a start-at-login entry, if you switch it on");
         expect(note.textContent).toContain("A native agent works with your account's permissions");
-        expect(note.textContent).toContain("on Windows, a small");
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
         expect(note.querySelectorAll("ul")).toHaveLength(2);
-        expect(note.querySelectorAll("li")).toHaveLength(6);
+        expect(note.querySelectorAll("li")).toHaveLength(4);
         expect(note.textContent).not.toContain("**");
+    });
+
+    // What AgentMux does outside its own folders depends on the system its server runs on (not the page's) and on
+    // whether it is the desktop app or Headless: only what is true there is listed.
+    const START = "a start-at-login entry, if you switch it on";
+    const SERVICE = "a background service that starts AgentMux for you, if setup added one";
+    const PATH = "the agentmux command on your PATH";
+    const PACKAGE = "the agentmux command on your PATH, with a package install";
+    const BREW = "the agentmux command on your PATH, with a Homebrew install";
+    const PAIR = "optional pairing with your other computers";
+    const PAIR_ASKS = `${PAIR} (your system may ask about it)`;
+
+    it.each([
+        ["a server that has not said", null, null, [START, PAIR]],
+        ["the desktop app on Windows", "win32", "desktop", [START, PAIR_ASKS]],
+        ["the desktop app on macOS", "darwin", "desktop", [BREW, START, PAIR_ASKS]],
+        ["the desktop app on Linux", "linux", "desktop", [PACKAGE, START, PAIR]],
+        ["Headless on Windows", "win32", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on macOS", "darwin", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on Linux", "linux", "headless", [PATH, SERVICE, PAIR]],
+        ["AgentMux Web, where nothing is installed", "linux", "web", []],
+    ])("lists what AgentMux does outside its folders for %s", async (_name, platform, serverKind, lines) => {
+        noteSrvConnectionOpened();
+        if (platform) onSrvInfo({ version: "1.0.0", platform, serverKind: serverKind! });
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const note = await screen.findByTestId("agent-templates-managed-note");
+        const outside = note.querySelector('[data-testid="agent-templates-outside"]');
+        expect([...(outside?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(lines);
+        const sentence = "What it does outside them is what you choose or what the installer sets up:";
+        expect(note.textContent).toContain("AgentMux keeps its files in its own folders.");
+        expect(note.textContent?.includes(sentence)).toBe(lines.length > 0);
+        noteSrvConnectionOpened();
     });
 
     it("a click on a template opens its panel below it, and a second click closes it", async () => {
@@ -456,6 +507,20 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(items[0].textContent).toContain("Hide template");
         expect(items[0].textContent).toContain("Claude Code");
         expect(screen.getByRole("menu").classList.contains("ui-menu")).toBe(true);
+    });
+
+    it("right-click on a card with words selected offers to copy them", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const card = await screen.findByTestId("agent-card-tpl-claude");
+        window.getSelection()!.selectAllChildren(card);
+        const words = window.getSelection()!.toString();
+        fireEvent.contextMenu(card);
+        const items = await screen.findAllByRole("menuitem");
+        expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Copy"), expect.stringContaining("Hide template")]);
+        fireEvent.click(items[0]);
+        expect(clipboard.writeText).toHaveBeenCalledWith(words);
+        window.getSelection()!.removeAllRanges();
     });
 
     it("picking Hide fires AgentDefHideCommand with the template id and closes the menu", async () => {

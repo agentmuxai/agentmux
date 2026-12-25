@@ -3,7 +3,7 @@
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
-import type { OutputTranslator } from "./translator";
+import { announced, deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
 
 /**
  * Translator for Muse Code's own protocol, MSP (`muse serve`): JSON-RPC 2.0
@@ -48,9 +48,9 @@ export class MspTranslator implements OutputTranslator {
         switch (method) {
             case "item/started":
             case "item/updated":
-                return this.onItem(params.item, false);
+                return this.onItem(rawEvent, false);
             case "item/completed":
-                return this.onItem(params.item, true);
+                return this.onItem(rawEvent, true);
             case "item/delta":
                 return this.onDelta(params);
             case "session/tokenUsage":
@@ -63,7 +63,8 @@ export class MspTranslator implements OutputTranslator {
         }
     }
 
-    private onItem(item: any, completed: boolean): StreamEvent[] {
+    private onItem(frame: any, completed: boolean): StreamEvent[] {
+        const item = frame.params?.item;
         if (!item || typeof item !== "object" || typeof item.itemId !== "string") return [];
         const id: string = item.itemId;
         const kind: string = typeof item.kind === "string" ? item.kind : "";
@@ -88,14 +89,25 @@ export class MspTranslator implements OutputTranslator {
                 }
                 break;
             }
-            case "userMessage":
-                // Live, the pane already shows the message it sent; from
-                // history it is the user's turn.
-                if (completed && this.opts.replay) {
-                    const message = stringOr(item.displayText) || stringOr(item.text);
-                    if (message) events.push({ type: "user_message", message });
+            case "userMessage": {
+                if (!completed) break;
+                // srv signs the echo it matched to a delivery (amx.origin), over this item. A frame with a
+                // `type` is not Muse's own, so what it says of itself was signed over something else.
+                const record = frame.type === undefined ? frame : null;
+                // From history it is the user's turn. Live, the pane already shows what it sent: srv marks the
+                // echo of a message no pane showed (amx.via), and that one has no row until this adds it.
+                const live = !this.opts.replay;
+                const fromDevice = live ? deviceOrigin(record) : undefined;
+                if (live && !fromDevice && !isInjected(record)) break;
+                const who = originFields(live ? announced(record) : record, true);
+                // srv matched `text` to what it delivered, never `displayText`: a sender stands over `text` only.
+                const message = who.origin ? stringOr(item.text) : stringOr(item.displayText) || stringOr(item.text);
+                if (message) {
+                    const arrived = live ? { timestamp: Date.now(), ...(fromDevice ? { fromDevice } : {}) } : {};
+                    events.push({ type: "user_message", message, ...arrived, ...who });
                 }
                 break;
+            }
             default: {
                 const tool = toolOf(item);
                 if (!tool) break;

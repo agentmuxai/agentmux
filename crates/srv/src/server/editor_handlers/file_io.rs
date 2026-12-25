@@ -107,7 +107,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         let enc = cmd.encoding.as_deref().filter(|s| !s.is_empty()).unwrap_or("its current encoding");
         return Err(format!("writeeditorfile: file contains characters that can't be represented in {enc} — save it as UTF-8 instead"));
     }
-    std::fs::write(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
+    super::save_whole::save_whole(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
     tracing::info!(path = %canonical.display(), bytes = out_bytes.len(), "editor file saved");
     Ok(())
 }
