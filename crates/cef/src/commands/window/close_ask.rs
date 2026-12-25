@@ -11,8 +11,8 @@
 //! `close_window` command.
 //!
 //! Nothing closes a window on a timer: a page that is only slow would lose what it holds unsaved. A
-//! page that is hung or not listening is closed by asking again: a close [`FORCE_AFTER`] or more
-//! after a request it never answered goes on as before.
+//! page that is hung or not listening is closed by asking again: after a close [`FORCE_AFTER`] or
+//! more past a request it never answered, the host makes the close itself, the `close_window` way.
 //!
 //! Every close the host itself decided on goes through `ui_tasks::post_close_window`, which marks
 //! the window ([`approve`]); a marked window is never asked. So the page's own close, a quit and a
@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use cef::*;
 use parking_lot::Mutex;
 
 use crate::state::AppState;
@@ -47,7 +48,7 @@ const APPROVAL: Duration = Duration::from_secs(30);
 /// What to do with a close the OS asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OsClose {
-    /// Hold it back: the page was asked.
+    /// Hold it back: the page was asked, or the host makes this close itself.
     Ask,
     /// Let it go on as before.
     Proceed,
@@ -86,7 +87,7 @@ impl Asks {
     }
 
     /// A new request for `label`. None when the page has left one unanswered for [`FORCE_AFTER`] and the person has
-    /// asked again: that close goes on, and is decided (CEF asks `can_close` more than once for one close).
+    /// asked again: that close is to be made, and is decided (CEF asks `can_close` more than once for one close).
     fn ask(&mut self, label: &str, now: Instant) -> Option<u64> {
         let earlier = self.waiting.get(label).map(|(_, since)| *since);
         let since = earlier.filter(|since| now.duration_since(*since) < UNANSWERED_FOR).unwrap_or(now);
@@ -143,7 +144,8 @@ fn is_new_window(had: Option<&str>, registers: &str) -> bool {
 }
 
 /// For a close of `label` that came from the OS, on the UI thread. On `Ask` the caller holds the
-/// close back: the page has been told, and closes the window itself.
+/// close back: the page has been told, and closes the window itself; or it never answered, and the
+/// close is posted ([`ForcedCloseTask`]).
 pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
     if cfg!(target_os = "macos") {
         return OsClose::Proceed;
@@ -156,7 +158,10 @@ pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
     let asked = ASKS.lock().ask(label, Instant::now());
     let Some(seq) = asked else {
         tracing::warn!("[close-ask] the page of {label} has not answered and the close was asked for again: closing it");
-        return OsClose::Proceed;
+        // Held back and posted: a close let through `can_close` from here would never be reported to the launcher.
+        let mut task = ForcedCloseTask::new(state.clone(), label.to_string());
+        post_task(ThreadId::UI, Some(&mut task));
+        return OsClose::Ask;
     };
     if !crate::events::emit_event_to_window(state, label, EVENT, &serde_json::json!({ "seq": seq })) {
         ASKS.lock().seen(label, seq);
@@ -171,6 +176,21 @@ pub(crate) fn seen(args: &serde_json::Value) -> serde_json::Value {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("main");
     let seq = args.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
     serde_json::json!(ASKS.lock().seen(label, seq))
+}
+
+// The close of a page that never answered, made as `close_window` makes it: the launcher is told the window closed
+// (unsaid, AgentMux is started again as if it had gone by itself) and the browser is torn down.
+wrap_task! {
+    struct ForcedCloseTask {
+        state: Arc<AppState>,
+        label: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let _ = super::close_window(&self.state, &serde_json::json!({ "label": self.label }));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +252,8 @@ mod tests {
         // Still unanswered, counted from the first request: this close goes on, and stays decided.
         assert_eq!(asks.ask("main", t0 + FORCE_AFTER), None);
         assert!(asks.is_approved("main", t0 + FORCE_AFTER));
+        // So the close the host then makes is not asked about, and is not handed on a second time.
+        assert_eq!(decide("main", true, false, asks.is_approved("main", t0 + FORCE_AFTER)), OsClose::Proceed);
     }
 
     #[test]
