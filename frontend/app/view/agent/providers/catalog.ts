@@ -245,8 +245,10 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "raw",
         styledOutputFormat: "gemini-json",
         authType: "oauth",
-        authCheckCommand: ["auth", "status"],
-        authLoginCommand: ["auth", "login"],
+        // No command of either kind: `gemini auth ...` is a prompt for the model. srv reads what is there (`gemini_signin`).
+        authCheckCommand: [],
+        authLoginCommand: [],
+        get signInHelp() { return t("providerCatalog.geminiSignIn"); },
         npmPackage: "@google/gemini-cli",
         pinnedVersion: "0.74.1",
         docsUrl: "https://ai.google.dev/gemini-cli",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, test, expect } from "vitest";
+import { hasSignInCheck } from "./sign-in-check";
 import { PROVIDERS, getProvider, getProviderList } from "./index";
 import type { ProviderDefinition } from "./index";
 
@@ -129,9 +130,22 @@ describe("gemini provider", () => {
         expect(gemini.cliCommand).toBe("gemini");
     });
 
-    test("has correct auth commands", () => {
-        expect(gemini.authCheckCommand).toEqual(["auth", "status"]);
-        expect(gemini.authLoginCommand).toEqual(["auth", "login"]);
+    // Gemini CLI has no `auth` command: it would take the words as a prompt for the model.
+    test("runs nothing to check or to start a sign-in, and says what to add", () => {
+        expect(gemini.authCheckCommand).toEqual([]);
+        expect(gemini.authLoginCommand).toEqual([]);
+        expect(gemini.signInHelp).toContain("GEMINI_API_KEY");
+        expect(gemini.signInHelp).toContain("Antigravity CLI");
+        // A running agent keeps its old variables when its pane is closed: only a shut down starts it with new ones.
+        expect(gemini.signInHelp).toContain("shut the agent down, then open it again");
+    });
+
+    // srv still answers for it, so a turn that runs does show the agent signed in.
+    test("still has a sign-in check, which Muse does not", () => {
+        expect(hasSignInCheck(gemini)).toBe(true);
+        expect(hasSignInCheck(PROVIDERS.claude)).toBe(true);
+        expect(hasSignInCheck(PROVIDERS.muse)).toBe(false);
+        expect(hasSignInCheck(undefined)).toBe(false);
     });
 
     test("has correct npm package", () => {
