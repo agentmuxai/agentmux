@@ -95,7 +95,7 @@ function EditableChip(props: { t: Today; meta: SpendChipProps["meta"]; blockId: 
                         onKeyDown={stop}
                         onContextMenu={stop}
                     >
-                        <AgentSpendPanel blockId={props.blockId} agentName={props.agentName} onClose={() => setOpen(false)} />
+                        <AgentSpendPanel blockId={props.blockId} agentName={props.agentName} spentNow={props.t.spent} onClose={() => setOpen(false)} />
                     </div>
                 </AnchoredPopover>
             </Show>
