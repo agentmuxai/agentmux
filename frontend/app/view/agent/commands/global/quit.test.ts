@@ -1,11 +1,22 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const quitAgent = vi.fn();
 const pushNotification = vi.fn();
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentQuitCommand: (_client: unknown, data: { blockid: string }) => quitAgent(data.blockid) } }));
+const draft = vi.fn();
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        AgentQuitCommand: (_client: unknown, data: { blockid: string }) => quitAgent(data.blockid),
+        AgentInputDraftCommand: (_client: unknown, d: { agent_id: string; text?: string }) => draft(d.agent_id, d.text),
+    },
+}));
+vi.mock("@/app/store/mos", () => ({
+    makeORef: (_type: string, id: string) => id,
+    getMuxObjectAtom: () => () => ({ meta: { agentId: "agent-1" } }),
+}));
+vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: (n: unknown) => pushNotification(n) }));
 const beginShutdownLog = vi.fn();
@@ -16,6 +27,10 @@ vi.mock("@/app/view/agent/shutdown/shutdown-log", () => ({
 }));
 
 import { onSrvInfo } from "@/app/store/srv-info";
+import { resetAgentInputHistoryForTests, saveAgentDraft } from "../../agent-input-history";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../../failure/refused-send";
+import { getComposerDraft, setComposerDraft } from "../../reload-persistence";
+import { registerUnsentTaker } from "../../shutdown/return-unsent";
 import type { SlashCommandContext } from "../types";
 import { quitCommand, quitNoticeMessage, type QuitSummary } from "./quit";
 
@@ -99,5 +114,69 @@ describe("quit notice", () => {
         expect(m).toContain("1 Docker container from its folder still runs (web-db-1)");
         expect(m).toContain("`docker compose down` there");
         expect(quitNoticeMessage(summary({ containers_left: [] }))).not.toContain("Docker");
+    });
+});
+
+describe("/shutdown keeps what was typed", () => {
+    /** What srv keeps as the agent's draft. */
+    let kept = "";
+    let unregister = () => {};
+    const holds = (...texts: string[]) => {
+        let left = texts.map((text) => ({ text }));
+        unregister = registerUnsentTaker("block-1", () => left.splice(0));
+    };
+    /** As the composer sends it: the command starts, then the box is emptied. */
+    const send = async () => {
+        const result = quitCommand.handler(ctx, "");
+        saveAgentDraft("agent-1", "");
+        const answer = await result;
+        await vi.advanceTimersByTimeAsync(600);
+        return answer;
+    };
+    const notice = () => pushNotification.mock.calls.at(-1)![0].message as string;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        resetAgentInputHistoryForTests();
+        kept = "/shutdown";
+        draft.mockReset().mockImplementation(async (_id: string, text?: string) => ({ text: (kept = text ?? kept) }));
+        // srv puts what it had queued behind the draft while it shuts the agent down.
+        quitAgent.mockReset().mockImplementation(async () => {
+            kept = kept ? `${kept}\n\nqueued` : "queued";
+            return summary({ returned_typed: 1 });
+        });
+        pushNotification.mockReset();
+    });
+    afterEach(() => {
+        unregister();
+        forgetRefusedSend("block-1");
+        setComposerDraft("block-1", "");
+        vi.useRealTimers();
+    });
+
+    it("keeps what srv put in the box when the emptied box is still waiting to be written", async () => {
+        await send();
+        expect(kept).toBe("queued");
+    });
+
+    it("puts what the pane holds behind it, and says so", async () => {
+        holds("held one");
+        await send();
+        expect(kept).toBe("queued\n\nheld one");
+        expect(notice()).toContain("in this agent's message box");
+    });
+
+    it("does the same for a message refused while signed out", async () => {
+        rememberRefusedSend("block-1", { text: "typed signed out", attachments: [] });
+        await send();
+        expect(kept).toBe("queued\n\ntyped signed out");
+        expect(refusedSendOf("block-1")).toBeUndefined();
+    });
+
+    it("gives it back to the pane when the quit fails", async () => {
+        holds("held one");
+        quitAgent.mockReset().mockRejectedValue(new Error("no"));
+        expect(await send()).toMatchObject({ kind: "error" });
+        expect(getComposerDraft("block-1")).toBe("held one");
     });
 });

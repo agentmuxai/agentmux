@@ -315,8 +315,12 @@ function watchEnvWrite(write: unknown, seq: { current: number }, writeId: number
     );
 }
 
+function ownEntry(map: Record<string, string>, key: string): string | undefined {
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
 function withoutDraft(drafts: Record<string, string>, key: string): Record<string, string> {
-    if (!(key in drafts)) return drafts;
+    if (!Object.prototype.hasOwnProperty.call(drafts, key)) return drafts;
     const next = { ...drafts };
     delete next[key];
     return next;
@@ -404,7 +408,7 @@ export function KeyValueEditor(p: {
                             detached
                             class="setting-kv-val"
                             aria-label={t("settingsControls.envValueOf", { name: k })}
-                            value={drafts()[k] ?? base()[k] ?? ""}
+                            value={ownEntry(drafts(), k) ?? ownEntry(base(), k) ?? ""}
                             onInput={(e) => setDrafts((prev) => ({ ...prev, [k]: e.currentTarget.value }))}
                             onBlur={(e) => finishEdit(k, e.currentTarget.value)}
                         />

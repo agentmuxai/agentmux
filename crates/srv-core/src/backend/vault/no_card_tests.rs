@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::no_card::{decide, holds_back, Verdict, PERSON_ONLY_TAG};
+use super::no_card::{decide, holds_back, yes_covers_extra_origins, Verdict, PERSON_ONLY_TAG};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::uses::UseRequest;
@@ -229,4 +229,13 @@ fn the_one_time_code_step_of_a_sign_in_goes_ahead_on_a_reason_unless_the_login_i
         let asked = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-b", &held, SITE) };
         assert_eq!(decide(&s, &asked, NOW), Verdict::Card, "{tag}: still asks, and silence is a no");
     }
+}
+
+#[test]
+fn a_yes_for_the_site_covers_listed_origins_only_for_an_entry_that_asks_nobody() {
+    let s = store();
+    let covers = |tags: &[&str]| yes_covers_extra_origins(&s.vault_get(&entry(&s, "login", tags, &[("site", SITE)])).unwrap().unwrap());
+    assert!(covers(&[]));
+    assert!(!covers(&[PERSON_ONLY_TAG]));
+    assert!(!covers(&["master"]));
 }

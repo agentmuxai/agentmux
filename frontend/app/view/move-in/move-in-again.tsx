@@ -6,7 +6,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, ConfirmPanel } from "@/app/element/ui";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 
 /** An earlier plan whose agents are still there, or whose Undo is unfinished (`agents` 0), as srv lists them. */
 export interface EarlierPlan {
@@ -92,8 +92,17 @@ export function UndoNote(props: {
         const folders = t("moveIn.ready.folderCount", { count: result.workspaces.length });
         return t("moveIn.ready.removed", { agents, folders });
     };
+    // Undo is asked for at the bottom of the pane and answered at the top, of a view that may have been replaced:
+    // bring the answer to where the person is looking.
+    let line: HTMLParagraphElement | undefined;
+    createEffect(
+        on(
+            () => props.result,
+            () => line?.scrollIntoView?.({ block: "nearest" }),
+        ),
+    );
     return (
-        <p class="move-in-muted">
+        <p class="move-in-muted" ref={line}>
             {said()}
             <For each={props.result.notes}>{(note) => <span class="move-in-muted"> · {note}</span>}</For>
         </p>
