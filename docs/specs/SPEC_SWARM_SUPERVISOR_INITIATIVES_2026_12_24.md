@@ -31,7 +31,7 @@ The judge sees only the end of the conversation and the tasks held, so **signs**
 
 The same three ranks as the Supervisor's mode (the person, the lead, the agent): each may add, change, pause and end initiatives at its own rank or below. A lower rank cannot alter what a higher one set.
 
-**Decided:** an agent may give itself an initiative, with or without a lead. Initiative reminders are **separate from Steady and Drive**: they restate a recorded aim and nothing else, never continue a task with new instructions and never answer anything, so they widen no permission. A Supervisor the person has set to Off on that agent silences them too.
+**Decided:** an agent may give itself an initiative, with or without a lead. Initiative reminders are **separate from Steady and Drive**: they restate a recorded aim and nothing else, never continue a task with new instructions and never answer anything, so they widen no permission. A Supervisor the person has set to Off on that agent silences them too. Off stops looks and reminders, not what the agent is meant to know: after a compaction it is still given its initiatives again.
 
 Every place that shows an initiative shows who set it. A reminder is an AgentMux note, never written as the person or the lead speaking. When someone other than who set it rewrote its words, the reminder says who did.
 
