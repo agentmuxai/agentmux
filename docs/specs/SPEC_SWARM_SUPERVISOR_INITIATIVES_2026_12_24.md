@@ -19,7 +19,7 @@ Today the judge reads the end of the conversation and the tasks the agent holds.
 | name | how it is shown | 60 characters |
 | aim | what should stay true, and why it matters | 300 characters |
 | signs | how one can tell it is on course | 300 characters, optional |
-| until | when it ends by itself | optional |
+| until | when it ends by itself | optional; a time already past is refused |
 | state | active, paused or ended | |
 | set by | the person, a lead (named), or the agent itself; and when | recorded, never editable |
 
@@ -41,7 +41,7 @@ Three moments start a look:
 
 1. **A turn ends** and the D5 look runs. The judge is also given the active initiatives and answers, for each, on course, slipped (with one sentence) or cannot tell. No extra call.
 2. **The agent has been idle** for the quiet time (**60 minutes** by default) with an active initiative. The same 30-second sweep as the quiet watch notices it.
-3. **The agent has been busy:** D5's look waits for 10 quiet minutes and every new turn cancels it, so an agent pulled from one message to the next can drift for hours unseen. With an active initiative and no look for **3 hours** (a setting), the next turn end gets one at once, without the quiet delay.
+3. **The agent has been busy:** D5's look waits for 10 quiet minutes and every new turn cancels it, so an agent pulled from one message to the next can drift for hours unseen. With an active initiative and no look for **3 hours** (a setting), the next turn end gets one at once, without the quiet delay. A look that finds an aim slipped and cannot say so does not use up those hours: a turn end 10 minutes or more later looks again.
 
 Before any model call, free checks end the look with no finding when:
 - a turn is running;
