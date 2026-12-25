@@ -98,6 +98,8 @@ pub async fn start_ipc_server(state: Arc<AppState>) -> u16 {
     // srv asks the user about an agent's SSH access, or an agent's ssh asks
     // its own prompt (`ssh_approval`). Token auth inside the handler, as above.
     app = crate::ssh_approval::register_routes(app);
+    // A widget's Save: the dialog and the write (`save_file`). Token auth inside the handler, as above.
+    app = crate::commands::save_file::register_routes(app);
     let mut app = app
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -408,7 +410,7 @@ async fn route_command(
         "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
-        "show_save_layout_dialog" => commands::platform::show_save_layout_dialog(args).await,
+        "show_save_file_dialog" | "show_save_layout_dialog" => commands::platform::show_save_dialog(cmd, args).await,
         "show_open_layout_dialog" => commands::platform::show_open_layout_dialog(args).await,
         "set_window_transparency" => commands::window::set_window_transparency(state, args),
         "set_window_opacity" => commands::window::set_window_opacity(state, args),

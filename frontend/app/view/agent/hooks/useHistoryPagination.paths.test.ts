@@ -54,7 +54,11 @@ vi.mock("../../../agent-model/task-outcomes", async (original) => ({
 vi.mock("../parseHistoryLines", async (original) => {
     const actual = await original<typeof import("../parseHistoryLines")>();
     hub.actualParse = actual.parseHistoryLines as never;
-    return { ...actual, parseHistoryLines: (...args: unknown[]) => hub.parse(...args) };
+    return {
+        ...actual,
+        parseHistoryLines: (...args: unknown[]) => hub.parse(...args),
+        parseHistoryLinesInSlices: async (...args: unknown[]) => hub.parse(...args),
+    };
 });
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";

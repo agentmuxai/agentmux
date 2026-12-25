@@ -553,7 +553,7 @@ pub fn agentmux_root() -> Result<PathBuf, String> {
             }
         }
     }
-    let home = dirs::home_dir().ok_or_else(|| "dirs::home_dir() returned None".to_string())?;
+    let home = crate::home::dir().ok_or_else(|| "no home folder was found".to_string())?;
     Ok(home.join(".agentmux"))
 }
 

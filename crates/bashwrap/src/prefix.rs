@@ -209,7 +209,7 @@ fn calls_root() -> Option<PathBuf> {
     if let Some(over) = std::env::var_os(CALLS_DIR_OVERRIDE_ENV).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(over));
     }
-    Some(dirs::home_dir()?.join(".agentmux").join("state").join("bashwrap-calls"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("state").join("bashwrap-calls"))
 }
 
 fn session_dir(session_id: &str) -> Option<PathBuf> {

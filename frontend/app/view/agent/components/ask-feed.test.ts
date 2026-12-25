@@ -94,6 +94,21 @@ describe("createAskFeed", () => {
         expect([...t.onScreen]).toEqual([["a#1", "p1"]]);
     });
 
+    it("asks srv again when an answer fails: the card of an ask srv no longer has goes, and the failure is still told", async () => {
+        const t = feed();
+        t.f.start();
+        t.send({ asks: [{ id: "a", pane: "p1" }, { id: "b", pane: "p1" }] });
+        const failed = t.f.answer(() => Promise.reject(new Error("already answered")));
+        await expect(failed).rejects.toThrow("already answered");
+        expect(t.fetch).toHaveBeenCalledTimes(2);
+        t.resolveFetch({ asks: [{ id: "b", pane: "p1" }] });
+        await settled();
+        expect(t.closed).toEqual(["a#1"]);
+        // One that goes through asks nothing.
+        await t.f.answer(async () => {});
+        expect(t.fetch).toHaveBeenCalledTimes(2);
+    });
+
     it("subscribes and fetches once, however often it is started", () => {
         const t = feed();
         t.f.start();

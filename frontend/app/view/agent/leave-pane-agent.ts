@@ -15,7 +15,8 @@
  * Closing a tab or a pane never had this: it deletes the block, CLI and meta together.
  */
 
-import { forgetRefusedSend } from "./failure/refused-send";
+import { forgetOwedDocument, forgetRefusedSend } from "./failure/refused-send";
+import { forgetSrvHold } from "./offline/own-send";
 
 /** Meta keys that describe the agent in the pane, or its launch. A null deletes the key (srv `merge_meta`). */
 export const LEFT_AGENT_META: Record<string, null> = {
@@ -55,12 +56,9 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:prep": null,
     "agent:account_move": null,
     "agent:context": null,
-    // the Supervisor's hold on it (srv `supervisor`): left behind, the next agent would be kept working, or left off
-    "supervisor:mode": null,
+    // the Supervisor's run of this conversation. The mode (the person's Off included), a mute and limits are the agent's:
+    // srv keeps them on the pane for the same agent and removes them when a different one is launched into it.
     "supervisor:state": null,
-    "supervisor:setby": null,
-    "supervisor:mute": null,
-    "supervisor:limits": null,
 };
 
 /**
@@ -95,4 +93,6 @@ export async function leavePaneAgent(
     await deps.setMeta({ ...LEFT_AGENT_META });
     // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
     forgetRefusedSend(blockId);
+    forgetOwedDocument(blockId);
+    forgetSrvHold(blockId);
 }

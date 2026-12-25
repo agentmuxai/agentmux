@@ -19,6 +19,9 @@
  * would flash between Streaming promotion and agent-message-accepted.
  * See ANALYSIS_IDLE_SEND_RACE_2026_06_11 (never committed to this repo).
  *
+ * AgentMux's own start-up text is held the same way when a pane opens on a
+ * working agent, and is not listed: here it would read as typed by the person.
+ *
  * No "Send now" button — Esc on an empty composer delivers the queue to the
  * live agent immediately instead (mirrors Claude Code CLI's "stop and
  * consider this now" gesture). See
@@ -33,6 +36,7 @@ import { t } from "@/app/i18n/i18n";
 import { formatElapsedCompact } from "@/util/format-time";
 import type { PendingMessage } from "../../../agent-model/state";
 import { AttachmentStrip } from "../attachments/AttachmentStrip";
+import { STARTUP_HEADING_RE } from "../stream-parser";
 
 interface PendingMessagesPanelProps {
     pendingMessages: Accessor<PendingMessage[]>;
@@ -58,8 +62,11 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     // Idle-send messages (enqueuedWhileBusy: false) are transparent — they
     // initiated the current turn and should never appear in this zone.
     const queuedMessages = createMemo(() =>
-        // One srv holds behind the process has initiated no turn, however it was sent: it shows too.
-        props.pendingMessages().filter((m) => m.enqueuedWhileBusy || m.waiting),
+        // One srv holds behind the process has initiated no turn, however it was sent: it shows too. AgentMux's own
+        // start-up text is not one the person is waiting on.
+        props
+            .pendingMessages()
+            .filter((m) => (m.enqueuedWhileBusy || m.waiting) && !(m.system && STARTUP_HEADING_RE.test(m.text))),
     );
     // SPEC_AGENT_WORKING_STATE_UNIFICATION_2026_09_04.md Phase 1: once
     // flushHeldMessages has actually started delivering an entry
