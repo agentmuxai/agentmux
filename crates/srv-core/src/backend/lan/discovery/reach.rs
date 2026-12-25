@@ -92,14 +92,14 @@ fn note_announced(install_id: &str, addresses: impl IntoIterator<Item = IpAddr>)
 }
 
 /// The addresses to try for a peer listed at `listed`, best first: routable IPv4, then routable IPv6, and among
-/// equals the listed one. A link-local address is left out when there is any other: an announcement does not say
-/// which interface it belongs to, so it can't be dialled.
+/// equals the listed one. An IPv6 link-local address is left out when there is any other: an announcement does not
+/// say which interface it belongs to, so it can't be dialled. An IPv4 one can be, so it stays, last.
 pub(super) fn candidates(listed: &str, announced: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
     let mut out: Vec<String> = vec![listed.to_string()];
     out.extend(announced.into_iter().filter(|a| !a.is_loopback()).map(|a| a.to_string()).filter(|a| a != listed));
     out.sort_by_key(|a| (address_rank(a), a != listed));
     if out.iter().any(|a| address_rank(a) < 2) {
-        out.retain(|a| address_rank(a) < 2);
+        out.retain(|a| address_rank(a) < 2 || a.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv4()));
     }
     out
 }
@@ -179,6 +179,8 @@ mod tests {
         let got = candidates("fe80::1", [ip("fe80::1"), ip("192.0.2.7"), ip("127.0.0.1")]);
         assert_eq!(got, ["192.0.2.7"]);
         assert_eq!(candidates("fe80::1", [ip("fe80::2")]), ["fe80::1", "fe80::2"]);
+        // A peer that lost its lease is listed at an IPv4 link-local address: still called, after the old one.
+        assert_eq!(candidates("169.254.7.7", [ip("192.0.2.7"), ip("169.254.7.7")]), ["192.0.2.7", "169.254.7.7"]);
         assert_eq!(candidates("198.51.100.4", [ip("192.0.2.7"), ip("2001:db8::1")]), ["198.51.100.4", "192.0.2.7", "2001:db8::1"]);
     }
 
