@@ -34,6 +34,15 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
 
+/// How often a running client is asked whether it has ended.
+const EXIT_POLL: Duration = Duration::from_millis(100);
+/// An ended client's output is read until none has come for this long,
+const DRAIN_QUIET: Duration = Duration::from_millis(250);
+/// and for no longer than this, whatever still writes to its pty.
+const DRAIN_MAX: Duration = Duration::from_secs(2);
+/// How long the reader of a closed pty is waited for.
+const READER_WAIT: Duration = Duration::from_secs(1);
+
 /// Shows the pane done. `begin` takes it when a refused login stops the probe.
 type Stopped = Box<dyn FnOnce(Done) + Send>;
 
@@ -108,7 +117,7 @@ impl TmuxClient {
                         session_over: true,
                     })
                 }
-                Ended::EndedHere => {
+                Ended::EndedHere | Ended::ClosedAfterDrop => {
                     // The pane ended the session (closed, or a signal): end it on the host too,
                     // or it runs there with nothing able to reach it.
                     self.kill_session(&path, &name).await;
@@ -467,7 +476,7 @@ impl TmuxClient {
     }
 
     /// Move the pane's input to the client and its output to the pane until one side stops: the
-    /// pane left (`Some`), or the client's terminal ended (`None`). Returns what was drawn last,
+    /// pane left (`Some`), or the client or its terminal ended (`None`). Returns what was drawn last,
     /// where ssh's own reason appears.
     async fn pump(
         &mut self,
@@ -484,10 +493,13 @@ impl TmuxClient {
         // (as the helper path drops its ssh on a failed append), rather than left running with
         // nobody reading it.
         let mut store_failed = false;
+        let mut end = ClientEnd::new();
         loop {
             tokio::select! {
+                _ = end.read_out(client.child.as_mut()) => break,
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
+                        end.last_output = tokio::time::Instant::now();
                         if !saw_output {
                             // The client drew something: this pane's session is live on the host,
                             // as the helper path records on its Hello (§4.5, Connectors >
@@ -590,7 +602,7 @@ impl TmuxClient {
             // The pty goes before the wait, as below.
             drop(master);
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-            let _ = read_task.await;
+            reader_done(read_task).await;
             return Ended::Dropped {
                 code: None,
                 attached: saw_output,
@@ -598,17 +610,23 @@ impl TmuxClient {
             };
         }
         if let Some(how) = left {
-            let _ = child.kill();
+            // The client may have ended by itself before the pane's close was seen. Then its own end
+            // says what became of the session: after an exit 0 it is over, or open somewhere else.
+            let itself = child.try_wait().ok().flatten();
+            if itself.is_none() {
+                let _ = child.kill();
+            }
             drop(writer);
             // The pty goes before the wait: with output still unread on it, a client that is closing its
             // end of the pty waits for that output to be taken (macOS does), and nothing reads it now.
             drop(master);
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-            let _ = read_task.await;
-            return if how == Leave::End {
-                Ended::EndedHere
-            } else {
-                Ended::Left
+            reader_done(read_task).await;
+            return match (how, itself) {
+                (Leave::End, None) => Ended::EndedHere,
+                (Leave::End, Some(status)) if status.success() => Ended::Exited(0),
+                (Leave::End, Some(_)) => Ended::ClosedAfterDrop,
+                _ => Ended::Left,
             };
         }
         drop(writer);
@@ -616,7 +634,10 @@ impl TmuxClient {
             .await
             .ok()
             .and_then(Result::ok);
-        let _ = read_task.await;
+        // ConPTY ends the client's output only once the pty is closed, so close it before waiting for
+        // the reader.
+        drop(master);
+        reader_done(read_task).await;
         let code = status.map(|s| {
             if s.success() {
                 0
@@ -675,6 +696,48 @@ impl TmuxClient {
     }
 }
 
+/// Watches for a client that has ended although its pty's output has not: Windows' ConPTY gives no
+/// end of output when the client exits, and elsewhere a program left holding the pty keeps it open.
+struct ClientEnd {
+    poll: tokio::time::Interval,
+    ended: Option<tokio::time::Instant>,
+    last_output: tokio::time::Instant,
+}
+
+impl ClientEnd {
+    fn new() -> Self {
+        Self {
+            poll: tokio::time::interval(EXIT_POLL),
+            ended: None,
+            last_output: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Returns once the client has ended and what it wrote last (that it was detached, why ssh
+    /// failed) has been read. May be dropped and called again.
+    async fn read_out(&mut self, child: &mut (dyn portable_pty::Child + Send + Sync)) {
+        loop {
+            self.poll.tick().await;
+            let Some(at) = self.ended else {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    self.ended = Some(tokio::time::Instant::now());
+                }
+                continue;
+            };
+            let quiet = at.elapsed() >= DRAIN_QUIET && self.last_output.elapsed() >= DRAIN_QUIET;
+            if quiet || at.elapsed() >= DRAIN_MAX {
+                return;
+            }
+        }
+    }
+}
+
+/// The reader ends once nothing holds the pty open. Something still may (a program the client left
+/// behind), so it is not waited for long.
+async fn reader_done(read_task: tokio::task::JoinHandle<()>) {
+    let _ = tokio::time::timeout(READER_WAIT, read_task).await;
+}
+
 /// The probe's ssh refused the login or the person cancelled it, so another probe would ask again.
 fn probe_refused(error: &tmux::ProbeError) -> bool {
     match error {
@@ -699,6 +762,8 @@ enum Ended {
     Left,
     /// The pane's own input ended the session (a signal).
     EndedHere,
+    /// The pane closed after the client had already failed: the session may still be on the host.
+    ClosedAfterDrop,
     /// The link dropped or stalled: its exit code, whether anything was drawn,
     /// and the last bytes it wrote (where ssh's own reason appears).
     Dropped {
@@ -711,3 +776,7 @@ enum Ended {
 #[cfg(all(test, unix))]
 #[path = "durable_tmux_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "durable_tmux_exit_tests.rs"]
+mod exit_tests;
