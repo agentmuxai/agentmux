@@ -258,6 +258,9 @@ export async function connect(options = {}) {
             list: async () => (await call("waiting.list")).waiting,
             open: async (id) => void (await call("waiting.open", { id })),
         },
+        jobs: {
+            list: () => call("jobs.list"),
+        },
     };
 }
 

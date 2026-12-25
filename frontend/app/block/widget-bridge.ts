@@ -181,6 +181,7 @@ export function permissionFor(method: string, params: Record<string, unknown>, p
     if (method === "agents.send") return "agents:send";
     if (method === "tasks.list") return "tasks:read";
     if (method.startsWith("waiting.")) return "waiting:read";
+    if (method === "jobs.list") return "jobs:read";
     if (method === "panes.open") {
         const own = pkg.panes.some((p) => p.view === params.view);
         return own ? null : "panes";
@@ -419,6 +420,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "agents.details":
         case "agents.send":
         case "tasks.list":
+        case "jobs.list":
         case "net.fetch": {
             return ok(await askSrv(host, method, p));
         }
