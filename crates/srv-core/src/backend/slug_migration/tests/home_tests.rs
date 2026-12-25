@@ -130,6 +130,30 @@ fn the_backup_copies_every_database_with_its_checksum() {
     assert!(backups.iter().any(|b| b.original.ends_with(".mcp.json")));
 }
 
+/// A dev branch can hold its own data folder and a clone's beside it: both are installs, and both are updated.
+#[test]
+fn a_dev_clone_beside_the_branchs_own_data_is_updated_and_rolled_back() {
+    let fx = Fx::standard();
+    let branch = fx.root().join("dev").join("some-branch");
+    let datas = [branch.join("data"), branch.join("clone-a").join("data")];
+    for data in &datas {
+        std::fs::create_dir_all(data.join("db")).unwrap();
+        fx.chains(data, false);
+    }
+    let original = fx.snapshot();
+    let slug = format!("SELECT slug FROM db_agents WHERE id = '{LOAP2}'");
+
+    let report = super::apply(&fx.home).unwrap();
+    assert_eq!(report.failed, None);
+    for data in &datas {
+        let db = data.join("db").join("objects.db");
+        assert_eq!(query::<String>(&db, &slug).as_deref(), Some("loap-2"), "{}", db.display());
+    }
+
+    run::rollback(&fx.home, Some(&report.journal)).unwrap();
+    assert_eq!(fx.snapshot(), original);
+}
+
 /// A build with a work store of its own (a `task dev` one) keeps its boards and queue there, not in the shared
 /// stores: the update reaches it, and the rollback puts it back. A bare run's sits beside its `objects.db`.
 #[test]
