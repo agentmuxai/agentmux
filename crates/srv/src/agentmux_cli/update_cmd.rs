@@ -10,6 +10,16 @@ use crate::client::cmd_client;
 /// `update`: with a server running, it does the upgrade (it asks the server, which does it and which decides whether this run is
 /// the person's own); without one it does it itself, unless it was run in an agent's terminal (`in_an_agents_terminal`).
 pub(super) fn cmd_update(paths: &DataPaths, args: &[String], check: bool, in_an_agents_terminal: bool) -> i32 {
+    let before = running(paths).map(|s| s.pid);
+    let code = update(paths, args, check, in_an_agents_terminal);
+    // A run that changed nothing leaves the same server, which had its line when it was started.
+    if let Some(now) = running(paths).filter(|s| Some(s.pid) != before) {
+        logout_note::say(paths, now.pid);
+    }
+    code
+}
+
+fn update(paths: &DataPaths, args: &[String], check: bool, in_an_agents_terminal: bool) -> i32 {
     if running(paths).is_none() {
         return match winsvc_cli::service_target(&paths.channel) {
             Some((_, port, _)) if winsvc_cli::is_the_services_own_copy(&paths.channel) => cmd_update_service(paths, args, port, check, in_an_agents_terminal),
