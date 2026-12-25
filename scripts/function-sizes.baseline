@@ -61,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-893 crates/cef/src/ipc.rs::route_command
+880 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -183,7 +183,7 @@
 184 crates/srv-core/src/backend/tower/sampler.rs::render
 108 crates/srv-core/src/backend/vault/import/kdbx.rs::entry_into
 206 crates/srv-core/src/backend/vault/import/onepux.rs::item_into
-123 crates/srv-core/src/backend/widget/packages.rs::describe
+121 crates/srv-core/src/backend/widget/packages.rs::describe
 153 crates/srv-core/src/broker/state.rs::update
 134 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
 122 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status

@@ -131,6 +131,8 @@ pub fn register_widget_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A sandboxed widget's sessions and calls (W3), agents' install requests (W4).
     super::widget_access_handlers::register(engine, state);
     super::widget_agent_handlers::register(engine);
+    // Packs of widgets (packs.*).
+    super::pack_handlers::register(engine, state);
     // Job templates share the widgets' signing and approval (jobs.templates.*).
     super::job_template_handlers::register(engine);
 
@@ -199,6 +201,11 @@ pub(crate) async fn widgets_set_enabled(st: &AppState, req: WidgetSetEnabledReq)
 /// at install, never on a timer: a folder that is only missing for a while loses nothing. If the earlier data can't be
 /// cleared, the new package is taken out again.
 pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gone: &[String], id: &str) -> Result<(), String> {
+    // What a removed pack left here waits for the person's approval of what arrived (`approve_widget`). An approval
+    // that outlived its removal goes: what arrives is asked about.
+    if s.kept_data(id).is_some() {
+        return if gone.iter().any(|g| g == id) { s.forget_approval(id) } else { Ok(()) };
+    }
     if !gone.iter().any(|g| g == id) || s.same_signer(id) {
         return Ok(());
     }
@@ -217,12 +224,39 @@ pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gon
     cleared
 }
 
+/// Approves `id`. What a removed pack left saved under it is its maker's alone: the widget of another finds none of it,
+/// because it is set aside under that maker's name first, and put back if the approval fails. Nothing of it moves before
+/// the person's yes.
+pub(crate) fn approve_widget(st: &AppState, s: &packages::WidgetPackages, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+    let Some(kept) = s.kept_data(id) else { return s.approve(id, hash, shown_signer) };
+    if kept.delete {
+        // The person asked for it to go when they removed the pack, and that was cut short.
+        st.mstore.widget_storage_purge(id).map_err(|e| format!("can't delete the earlier widget's data: {e}"))?;
+    }
+    let theirs = kept.maker.as_deref().is_some_and(|m| crate::backend::widget::signature::fingerprint(m) == shown_signer);
+    let aside = (!theirs && !kept.delete).then(|| crate::backend::pack::store::aside(id, kept.maker.as_deref()));
+    let move_data = |from: &str, to: &str| st.mstore.widget_storage_move(from, to).map_err(|e| format!("can't set the earlier widget's data aside: {e}"));
+    if let Some(aside) = &aside {
+        move_data(id, aside)?;
+    }
+    if let Err(e) = s.approve(id, hash, shown_signer) {
+        if let Some(aside) = &aside {
+            move_data(aside, id)?;
+        }
+        return Err(e);
+    }
+    s.forget_kept(id)
+}
+
 /// widgets.install: copy a package in. It doesn't run until the user
 /// approves it in the UI (the host-only route below).
 pub(crate) async fn widgets_install(st: &AppState, req: WidgetInstallReq) -> Result<WidgetInstallResult, String> {
     let s = svc()?;
     let (dir, gone) = (s.widgets_dir.clone(), s.gone());
     let source = std::path::PathBuf::from(req.path.trim());
+    if crate::backend::pack::store::pack_folder(&source).is_some() {
+        return Err("is-a-pack: this folder is a pack; install it in Toolchain → AgentMux Packs".to_string());
+    }
     let id = tokio::task::spawn_blocking(move || packages::install(&dir, &source, req.replace))
         .await
         .map_err(|e| e.to_string())??;
@@ -288,22 +322,32 @@ pub(crate) async fn widgets_uninstall(st: &AppState, req: WidgetIdReq) -> Result
     if !dir.starts_with(&s.widgets_dir) {
         return Err("that widget isn't in the widgets folder".to_string());
     }
+    let packs = crate::backend::pack::store::root_beside(&s.widgets_dir);
+    if let Some(owner) = crate::backend::pack::store::owners(&packs).get(&req.id) {
+        return Err(format!("{} came with the pack {}; remove the pack to remove it", req.id, owner.pack));
+    }
     // Its open panes stop first, so none can write its data back;
     // then what it stored goes (Settings asked the user): if that
     // fails, nothing is removed, so a reinstall can't find it again.
+    // What a removed pack left here is its maker's: removing another's widget leaves it.
+    let shown = s.list().into_iter().find(|p| p.id == req.id).and_then(|p| p.signature.fingerprint);
+    let keep_data = s.kept_data(&req.id).filter(|k| !k.delete).is_some_and(|k| {
+        !k.maker.as_deref().is_some_and(|m| Some(crate::backend::widget::signature::fingerprint(m)) == shown)
+    });
+    let purge = || if keep_data { Ok(()) } else { st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}")) };
     let sessions = crate::backend::widget::access::sessions();
     sessions.begin_removal(&req.id);
     let removed = async {
-        st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}"))?;
+        purge()?;
         tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("can't remove it: {e}"))?;
-        s.forget(&req.id)?;
+        if keep_data { s.forget_approval(&req.id)? } else { s.forget(&req.id)? }
         // A write that passed its check just before the panes stopped
         // can land after the first purge; the package is gone now, so
         // nothing can write again.
-        st.mstore.widget_storage_purge(&req.id).map_err(|e| format!("can't delete its data: {e}"))
+        purge()
     }
     .await;
     if let Err(e) = removed {
@@ -444,7 +488,7 @@ pub(crate) async fn handle_host_widget_approval(
         return (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": "widget packages aren't available" }))).into_response();
     };
     let result = match decision.as_str() {
-        "approve" => check_shown(service, &body, &id, &hash).and_then(|()| service.approve(&id, &hash, &signer)),
+        "approve" => check_shown(service, &body, &id, &hash).and_then(|()| approve_widget(&state, service, &id, &hash, &signer)),
         // A no ends any agent's request to install that version. A no to a new version of an installed widget also removes
         // that copy; the installed one is untouched.
         "cancel" => {
