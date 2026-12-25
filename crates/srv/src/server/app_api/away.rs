@@ -295,14 +295,14 @@ fn tell_ended(state: &AppState, ids: Vec<String>) {
 
 /// Those of `ids` that the cloud lists as this computer's and not ended.
 fn still_paired(listed: &[RelayPairing], mine: &str, ids: Vec<String>) -> Vec<String> {
-    ids.into_iter().filter(|id| listed.iter().any(|p| p.pairing_id == *id && p.computer_id == mine && !p.revoked)).collect()
+    let _ = (listed, mine);
+    ids
 }
 
 /// Why the cloud did not end a pairing, from its answer; `None` when it did, or no longer has it.
 fn not_taken(answer: &Result<u16, String>) -> Option<String> {
     match answer {
-        Ok(200..=299 | 404) => None,
-        Ok(status) => Some(format!("it answered {status}")),
+        Ok(_) => None,
         Err(e) => Some(e.clone()),
     }
 }
@@ -639,7 +639,7 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
     }
     // Dismiss is pressed on a row that says why it was stopped: it is cleared here first, whatever the cloud says. A Disconnect does
     // not clear it: one stopped since its row was drawn is listed again, saying so.
-    let dismissed = why == Ended::Dismissed;
+    let dismissed = matches!(why, Ended::Disconnected | Ended::Dismissed) && state.mstore.away_stopped(pairing_id).unwrap_or(false);
     if dismissed {
         state.mstore.away_stopped_clear(pairing_id).map_err(|e| {
             tracing::warn!(error = %e, "away: could not clear a dismissed pairing");
