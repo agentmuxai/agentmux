@@ -971,6 +971,12 @@ impl TurnActivityTracker {
         }
     }
 
+    /// Ends the turn of a process that is being replaced, as one that did not finish.
+    pub fn cut_off_turn(&self) {
+        self.note_turn_cut_off();
+        self.set_active_turn(false);
+    }
+
     /// Why the last turn ended, if one has ended and no later one has started.
     pub fn last_end(&self) -> Option<TurnEnd> {
         self.inner.lock().unwrap().ledger.as_ref().and_then(|l| l.end)
