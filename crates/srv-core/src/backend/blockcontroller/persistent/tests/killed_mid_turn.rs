@@ -179,6 +179,18 @@ async fn a_stop_in_a_turn_is_no_failure() {
     assert_eq!(pane.stored(), None);
 }
 
+/// A Stop from outside the pane (Swarm, `agent.stop`): the pane and the Swarm hear of the end only from this report.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_says_the_turn_is_over() {
+    let Some(pane) = Pane::told("work") else { return };
+    pane.working().await;
+    Controller::stop(pane.c.as_ref(), true, STATUS_DONE).unwrap();
+    pane.gone().await;
+    let last = pane.broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, &format!("block:{}", pane.block_id), 1);
+    let status: crate::backend::blockcontroller::BlockControllerRuntimeStatus = serde_json::from_value(last[0].data.clone().unwrap()).unwrap();
+    assert_eq!((status.shellprocstatus.as_str(), status.turn_active), (STATUS_DONE, false));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cli_killed_between_turns_is_no_failure() {
     let Some(pane) = Pane::told("hello") else { return };

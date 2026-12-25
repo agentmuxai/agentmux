@@ -588,6 +588,18 @@ impl ProcessWaiter {
         }
     }
 
+    /// A stop ends the turn with no exit of the child's own to report it (`publish_done`), so say it here: else only the
+    /// status heartbeat did, and only where one was running. Nothing for a config restart, which goes straight on to its
+    /// replacement, or for a controller another has replaced on this block, whose status is the block's now.
+    fn publish_stopped(&self, respawns: bool) {
+        let replaced = super::super::get_controller(&self.block_id).is_some_and(|c| {
+            c.as_any().downcast_ref::<PersistentSubprocessController>().is_none_or(|now| !Arc::ptr_eq(&now.inner, &self.inner))
+        });
+        if !respawns && !replaced {
+            self.publish_done(-1);
+        }
+    }
+
     /// Finish a committed config restart whose old process is gone.
     fn respawn_if_due(&self, respawn_after_restart: bool) {
         if respawn_after_restart {
@@ -701,6 +713,7 @@ impl ProcessWaiter {
             // `on_exited`.
             self.health.set_exited(-1);
             self.end_background_subagents();
+            self.publish_stopped(record.respawn_after_restart);
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.

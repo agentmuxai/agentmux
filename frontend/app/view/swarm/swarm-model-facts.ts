@@ -23,3 +23,13 @@ export function modelFactsForRow(meta: Record<string, unknown> | undefined): Mod
         return null;
     }
 }
+
+/** Whether srv says the agent of the pane `blockId` is stopped. Its `error` is not this: a per-turn agent reads so
+ * after a turn that failed or was interrupted, and its next message still starts it. */
+export function isStopped(blockId: string): boolean {
+    try {
+        return sharedAgentRuntime().rowOfBlock(blockId)?.state === "stopped";
+    } catch {
+        return false;
+    }
+}

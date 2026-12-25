@@ -375,6 +375,11 @@ fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
     // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
     // real rejection beside them still counts.
     let hay = ev.hay.replace(COPILOT_FEATURE_REFUSAL, "");
+    // The CLI holds no sign-in at all (Claude: "Not logged in · Please run /login"): it sent nothing, so nothing was
+    // rejected. The pane and the Swarm read this title, and say "not signed in" rather than "refused".
+    if hay.contains("not logged in") {
+        return Some(ev.failure(FailureClass::Auth, "Not signed in", "This agent isn't signed in. Sign in to start it.", false));
+    }
     if hay.contains("authentication_error")
         || hay.contains("authentication_failed")
         || hay.contains("invalid authentication")

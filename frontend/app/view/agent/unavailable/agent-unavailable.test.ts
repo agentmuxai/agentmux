@@ -176,6 +176,10 @@ describe("resolveUnavailable: precedence", () => {
         expect(synthetic?.kind).toBe("no_account");
     });
 
+    it("an agent with no sign-in to use is not told one was refused", () => {
+        expect(resolveUnavailable(facts({ failure: { code: "auth", title: "Not signed in", turnAttempted: true, at: NOW }, verdict: "active" }))?.kind).toBe("no_account");
+    });
+
     it("srv's signed_out with no failure record still answers", () => {
         const d = resolveUnavailable(facts({ runtime: { state: "signed_out" } }));
         expect(d?.kind).toBe("signed_out");
