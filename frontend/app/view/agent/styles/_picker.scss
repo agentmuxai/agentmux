@@ -326,14 +326,22 @@
         }
 
         // A very narrow pane can be narrower than a chip's one-line label ("Installed 0"); the chip shrinks to the
-        // row and wraps its words and count inside it instead of squeezing the picker wider.
+        // row and wraps its words and count inside it instead of squeezing the picker wider. A label word never
+        // breaks inside the word (no overflow-wrap: anywhere); the count may take the next line.
         .ui-filter-chip {
             flex-wrap: wrap;
             min-width: 0;
             max-width: 100%;
-            padding-inline: var(--space-1-5);
+            padding-inline: var(--space-1);
             white-space: normal;
-            overflow-wrap: anywhere;
+            overflow-wrap: normal;
+            word-break: normal;
+        }
+
+        @container agent-pane (max-width: 249px) {
+            .ui-filter-chip {
+                font-size: var(--text-sm);
+            }
         }
     }
 

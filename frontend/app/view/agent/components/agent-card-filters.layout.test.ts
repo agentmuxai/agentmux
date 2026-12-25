@@ -27,7 +27,7 @@ const TOKENS = `:root{
   --radius-sm:0;--radius-full:999px;--leading-tight:1.2;--duration-decorative-base:0s;--ease-out:linear;
 }
 *{box-sizing:border-box}
-body{margin:0;background:#000;color:#ddd;font:14px Consolas,monospace}
+body{margin:0;background:#000;color:#ddd;font:15px "Courier New",monospace}
 .ui-tag > i{display:inline-block;width:1em;height:1em}`;
 
 const chip = (label: string, count: number, icon = "") =>
@@ -49,7 +49,15 @@ for (const p of document.querySelectorAll("[data-case]")) {
   const contentRight = pr.right - parseFloat(cs.paddingRight) * 2;
   const chips = [...p.querySelectorAll(".ui-filter-chip")].map((el) => {
     const r = el.getBoundingClientRect();
-    return { text: el.textContent, right: r.right, pastContent: r.right - contentRight };
+    const range = document.createRange();
+    const words = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).flatMap((n) =>
+      [...(n.textContent || "").matchAll(/\S+/g)].map((m) => {
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        return { word: m[0], broken: new Set([...range.getClientRects()].map((q) => Math.round(q.top))).size > 1 };
+      })
+    );
+    return { text: el.textContent, right: r.right, pastContent: r.right - contentRight, words };
   });
   out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, chips };
 }
@@ -57,19 +65,20 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
 `;
 
 describe.skipIf(!BROWSER)("the New Agent filter chips in a narrow picker at 200% zoom", () => {
-    it.each([240, 300])("stay inside the content at %ipx without scrolling the picker sideways", async (width) => {
-        // A classic scrollbar takes 8 CSS px from the picker on Windows and Linux (the harness browser hides
-        // scrollbars); the 240 px pane's content is then the 92 px that the real picker has.
-        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n[data-case] .agent-picker { width: calc(100% - 8px); }</style>${pane(width)}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
-        const r = await measureInBrowser<Record<string, { scrollWidth: number; clientWidth: number; chips: { text: string; right: number; pastContent: number }[] }>>(
-            BROWSER!,
-            html,
-            { width: 800, height: 900 }
-        );
+    it.each([240, 300])("keep their labels whole inside the content at %ipx without scrolling the picker sideways", async (width) => {
+        // A classic scrollbar takes 16 CSS px from the picker on Windows and Linux (the harness browser hides
+        // scrollbars); the 240 px pane's content is then the 84 px that the real picker has at its narrowest.
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n[data-case] .agent-picker { width: calc(100% - 16px); }</style>${pane(width)}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+        const r = await measureInBrowser<
+            Record<string, { scrollWidth: number; clientWidth: number; chips: { text: string; right: number; pastContent: number; words: { word: string; broken: boolean }[] }[] }>
+        >(BROWSER!, html, { width: 800, height: 900 });
         const m = r[`w${width}`];
         expect(m.chips.length, JSON.stringify(m)).toBe(3);
         for (const chip of m.chips) {
             expect(chip.pastContent, `w${width} ${chip.text}: ${JSON.stringify(m)}`).toBeLessThanOrEqual(1);
+            for (const word of chip.words) {
+                expect(word.broken, `w${width} word ${word.word} in ${chip.text}: ${JSON.stringify(m)}`).toBe(false);
+            }
         }
         expect(m.scrollWidth, JSON.stringify(m)).toBeLessThanOrEqual(m.clientWidth + 0.5);
     });
