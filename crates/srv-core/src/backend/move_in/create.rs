@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{AgentDefineResult, CommandAgentDefineData};
 
+use crate::backend::agent_folders;
 use super::domains::{normalise, Domain, DomainState, SessionRef};
 use super::team::{Instruction, ProposedAgent, TeamState};
 
@@ -170,14 +171,14 @@ pub fn duplicate_names(pending: &[&ProposedAgent]) -> Vec<Refusal> {
 }
 
 /// Everything the host needs to make the agent, or the reason it cannot be made.
-pub fn prepare(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Prepared, String> {
+pub fn prepare(proposed: &ProposedAgent, moved_in_root: &Path, agents: &[PathBuf]) -> Result<Prepared, String> {
     // A private domain never gets a cloud route (§11, decision 3): this build has no local harness to give it,
     // so its agent is refused with the reason rather than made on Claude and sent the domain's corrections.
     if proposed.private {
         return Err("this domain is private and this build has no local model to run its agent, so it was not made".to_string());
     }
     let name = checked_name(&proposed.name)?;
-    let workspace = workspace_for(proposed, moved_in_root)?;
+    let workspace = workspace_for(proposed, moved_in_root, agents)?;
     Ok(Prepared {
         name,
         provider: provider_for(proposed.model.as_deref()).to_string(),
@@ -301,7 +302,8 @@ pub fn provider_for(model: Option<&str>) -> &'static str {
 
 /// The folder the agent works in. A folder the person already has is used as it is; the one this step makes is
 /// always under `moved-in/`, so a proposal cannot make a folder anywhere on the disk.
-fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Workspace, String> {
+/// A made folder is never one of `agents`' folders.
+fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path, agents: &[PathBuf]) -> Result<Workspace, String> {
     let path = PathBuf::from(proposed.workspace.trim());
     if path.as_os_str().is_empty() {
         return Err("the proposal has no workspace".to_string());
@@ -317,9 +319,11 @@ fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Works
         }
         return Ok(Workspace { path: path.to_string_lossy().into_owned(), created: false });
     }
+    let path = agent_folders::current_place(&path, moved_in_root);
     if !path.starts_with(moved_in_root) {
         return Err(format!("a new workspace is only made under {}: {}", moved_in_root.display(), path.display()));
     }
+    let path = agent_folders::free_of_agents(path, agents)?;
     // The proposal said the folder was not there, but an earlier move-in may have made it since: only a folder
     // this call makes is one undo may take back, so an existing one is used and never claimed.
     if path.is_dir() {
@@ -470,7 +474,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut private = agent("a-1", "Webby", &dir.path().join("moved-in/site").to_string_lossy(), false, true);
         private.private = true;
-        let err = prepare(&private, &dir.path().join("moved-in")).unwrap_err();
+        let err = prepare(&private, &dir.path().join("moved-in"), &[]).unwrap_err();
         assert!(err.contains("private"), "{err}");
         assert!(!dir.path().join("moved-in").exists(), "nothing is made for a refused proposal");
     }
@@ -481,18 +485,18 @@ mod tests {
         let moved_in = dir.path().join("agents").join("moved-in");
         std::fs::create_dir_all(dir.path().join("agents").join("site")).unwrap();
         let existing = agent("a-1", "Webby", &dir.path().join("agents/site").to_string_lossy(), true, true);
-        let made = workspace_for(&existing, &moved_in).unwrap();
+        let made = workspace_for(&existing, &moved_in, &[]).unwrap();
         assert!(!made.created);
         assert!(std::path::Path::new(&made.path).is_dir());
 
         let fresh = agent("a-2", "Ada", &moved_in.join("site").to_string_lossy(), false, true);
-        let made = workspace_for(&fresh, &moved_in).unwrap();
+        let made = workspace_for(&fresh, &moved_in, &[]).unwrap();
         assert!(made.created);
         assert!(std::path::Path::new(&made.path).is_dir());
 
         // A folder an earlier move-in already made is used, not claimed by this one: undo must not take it back.
         let again = agent("a-3", "Ada", &moved_in.join("site").to_string_lossy(), false, true);
-        let made = workspace_for(&again, &moved_in).unwrap();
+        let made = workspace_for(&again, &moved_in, &[]).unwrap();
         assert!(!made.created, "an existing folder is not this call's to remove");
     }
 
@@ -501,7 +505,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let moved_in = dir.path().join("agents").join("moved-in");
         let outside = agent("a-1", "Webby", &dir.path().join("elsewhere").to_string_lossy(), false, true);
-        let err = workspace_for(&outside, &moved_in).unwrap_err();
+        let err = workspace_for(&outside, &moved_in, &[]).unwrap_err();
         assert!(err.contains("only made under"), "{err}");
         assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
     }
@@ -512,7 +516,7 @@ mod tests {
         let moved_in = dir.path().join("agents").join("moved-in");
         let climbed = moved_in.join("..").join("..").join("elsewhere");
         let outside = agent("a-1", "Webby", &climbed.to_string_lossy(), false, true);
-        let err = workspace_for(&outside, &moved_in).unwrap_err();
+        let err = workspace_for(&outside, &moved_in, &[]).unwrap_err();
         assert!(err.contains("cannot go up"), "{err}");
         assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
     }
@@ -521,7 +525,7 @@ mod tests {
     fn a_folder_that_is_gone_is_named_rather_than_made_again() {
         let dir = tempfile::tempdir().unwrap();
         let gone = agent("a-1", "Webby", &dir.path().join("gone").to_string_lossy(), true, true);
-        let err = workspace_for(&gone, &dir.path().join("moved-in")).unwrap_err();
+        let err = workspace_for(&gone, &dir.path().join("moved-in"), &[]).unwrap_err();
         assert!(err.contains("the folder is gone"), "{err}");
     }
 

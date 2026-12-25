@@ -38,7 +38,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { noteTaskFrame } from "../../../agent-model/task-outcomes";
-import { parseHistoryLines, type ParsedHistory } from "../parseHistoryLines";
+import { parseHistoryLines, parseHistoryLinesInSlices, type ParsedHistory } from "../parseHistoryLines";
 import { historyPin, type TranscriptSettleLatch } from "../transcript-cursor";
 
 import type { DocumentState, FilterState, LogFn } from "../../../agent-model/types";
@@ -451,7 +451,8 @@ async function fetchOlderPage(
         }
     }
 
-    const parsed = parseHistoryLines(lines, opts.outputFormat(), opts.agentName?.(), stamps, parseOptsAt(opts, resp, readStart));
+    const parsed = await parseHistoryLinesInSlices(lines, opts.outputFormat(), opts.agentName?.(), stamps, parseOptsAt(opts, resp, readStart));
+    if (!s.mounted) return null;
     const newNodes = parsed.nodes;
     if (newNodes.length > 0) {
         // batch() ensures HistoryLoaded's documentAtom write is not a
@@ -913,7 +914,8 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     // fields and returns the window).
     const readStart = typeof rangeResp.offset === "number" ? rangeResp.offset : windowStart;
     markAgentOpen(opts.blockId, "history_read", { history_lines: rangeResp.lines?.length ?? 0 });
-    const parsed = parseHistoryLines(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, readStart));
+    const parsed = await parseHistoryLinesInSlices(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, readStart));
+    if (!s.mounted) return;
     const { nodes } = parsed;
     markAgentOpen(opts.blockId, "parsed");
     batch(() => opts.model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes }));
@@ -1051,7 +1053,8 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             if (!s.mounted) return;
             markAgentOpen(opts.blockId, "history_read", { history_lines: rangeResp.lines?.length ?? 0 });
 
-            const parsed = parseHistoryLines(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, rangeResp.offset ?? offset));
+            const parsed = await parseHistoryLinesInSlices(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, rangeResp.offset ?? offset));
+            if (!s.mounted) return;
             const { nodes } = parsed;
             markAgentOpen(opts.blockId, "parsed");
             if (nodes.length > 0) {
