@@ -12,12 +12,13 @@ import { describe, expect, it } from "vitest";
 const css = sass.compile(join(__dirname, "agent-notice-card.scss"), { loadPaths: [join(__dirname, "..", "..")] }).css;
 
 describe("the narrow notice card", () => {
-    it("pins nothing: the first button goes before the text, the others after it", () => {
+    it("puts the first button before the text, the others after it, and pins only the first", () => {
         const narrow = css.slice(css.indexOf("@container (max-width: 280px)"));
         const rule = (selector: string) => narrow.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
         expect(rule("\\.agent-notice-actions")).toMatch(/display:\s*contents;/);
         expect(rule("\\.agent-notice-body")).toMatch(/order:\s*1;/);
         expect(rule("\\.agent-notice-actions > button:not\\(:first-child\\)")).toMatch(/order:\s*2;/);
-        expect(narrow).not.toMatch(/position:\s*sticky/);
+        expect(rule("\\.agent-notice-actions > button:first-child")).toMatch(/position:\s*sticky;/);
+        expect(narrow.match(/position:\s*sticky/g)).toHaveLength(1);
     });
 });

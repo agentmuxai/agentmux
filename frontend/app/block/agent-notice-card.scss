@@ -163,13 +163,20 @@
     }
 
     // Stacked buttons are tall: pinned at the bottom they would cover the headline and text of a short card
-    // (a high app zoom), and left at the end they are all out of sight in a tall one. So nothing is pinned:
-    // the first button (Stop) comes right after the countdown that names it, the others after the text.
+    // (a high app zoom), and left at the end they are all out of sight in a tall one. So the first button
+    // (Stop) comes right after the countdown that names it and the others after the text. Stop alone stays at
+    // the card's bottom edge when the card is too short to reach it (a question open beside it).
     .agent-notice-actions {
         display: contents;
 
         > button {
             flex-shrink: 0;
+        }
+
+        > button:first-child {
+            position: sticky;
+            bottom: calc(var(--space-1) - var(--space-3));
+            background-color: var(--modal-bg-color);
         }
 
         > button:not(:first-child) {

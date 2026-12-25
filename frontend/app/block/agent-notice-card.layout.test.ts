@@ -48,10 +48,12 @@ const CASES = [
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
 
-function pane(id: string, width: number, height: number): string {
+function pane(id: string, width: number, height: number, question = false): string {
+    // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
+    const asking = question ? `<div class="agent-question-panel" style="height:230px;min-height:0;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${id}" class="view" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
 <div style="flex:1 1 auto;min-height:0;background:#181818"></div>
-<div class="agent-request-stack"><div class="pane-request-dock">
+<div class="agent-request-stack">${asking}<div class="pane-request-dock">
 <section class="agent-notice-card" data-prompt-class="permit">
 <div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
 <h3 class="agent-notice-title">opener is starting a new agent, made-up-helper</h3>
@@ -93,6 +95,7 @@ for (const view of document.querySelectorAll('.view')) {
     body: shown(q('.agent-notice-body p')),
     buttons: buttons.map(shown),
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
+    titleCovered: over(buttons[0], title),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
     composerBelowPane: q('.composer').getBoundingClientRect().bottom - view.getBoundingClientRect().bottom,
   };
@@ -106,6 +109,7 @@ interface Measured {
     body: number;
     buttons: number[];
     covered: number;
+    titleCovered: number;
     pastRight: number;
     composerBelowPane: number;
 }
@@ -114,7 +118,7 @@ let measured: Record<string, Measured> = {};
 
 beforeAll(async () => {
     if (!BROWSER) return;
-    const html = CASES.map((c) => pane(c.id, c.width, c.height)).join("");
+    const html = CASES.map((c) => pane(c.id, c.width, c.height)).join("") + pane("with-question", 237, 361, true);
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -135,6 +139,15 @@ describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
             expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
         });
     }
+
+    it("with a question open beside it, Stop is still on screen and the headline uncovered", () => {
+        const m = measured["with-question"];
+        const seen = JSON.stringify(m);
+        expect(m.title, seen).toBeGreaterThan(0.99);
+        expect(m.buttons[0], seen).toBeGreaterThan(0.99);
+        expect(m.titleCovered, seen).toBeLessThanOrEqual(1);
+        expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+    });
 
     it("a tall narrow card shows what is being started as well as Stop", () => {
         const m = measured["narrow-tall"];
