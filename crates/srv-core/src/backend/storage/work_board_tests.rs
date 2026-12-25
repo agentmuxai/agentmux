@@ -136,6 +136,22 @@ fn a_delta_resends_a_claimed_task_when_only_its_done_points_or_their_marks_chang
 }
 
 #[test]
+fn a_delta_still_answers_when_another_connection_commits_during_its_read() {
+    let (s, d) = store();
+    s.work_queue_enqueue(&item("x", 1000)).unwrap();
+    s.work_card_create("x", &NewCard::default(), 1000).unwrap();
+    // Ended with no closure record yet, so filling its tokens writes one.
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 'x'", params![work_state::CANCELLED]).unwrap();
+    let other = rusqlite::Connection::open(d.path().join("identity-store.db")).unwrap();
+    DURING_LIST_READ.set(Some(Box::new(move || {
+        other.execute("UPDATE db_work_cards SET updated_at = updated_at + 1", []).unwrap();
+    })));
+    let (rows, _, _) = s.work_board_list_since_in(None, 0, 0, 10, 1500).unwrap();
+    assert!(DURING_LIST_READ.take().is_none(), "the other connection committed during the read");
+    assert_eq!(rows[0].card.tokens.as_ref().and_then(|t| t.closed_as.as_deref()), Some(work_state::CANCELLED));
+}
+
+#[test]
 fn a_matching_read_filters_before_it_cuts() {
     let (s, _d) = store();
     for (id, at) in [("old", 1000), ("new-1", 5000), ("new-2", 6000), ("new-3", 7000)] {
