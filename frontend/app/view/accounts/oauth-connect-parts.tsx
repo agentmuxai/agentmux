@@ -99,7 +99,7 @@ function BrowserWaiting(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
     return (
         <div class="oauth-waiting">
             {t("oauthConnect.waitingBrowser")}
-            <Show when={s().status === "url-available"}>
+            <Show when={s().status === "url-available" && (s() as { authUrl: string }).authUrl}>
                 {" "}
                 <a
                     class="oauth-link"

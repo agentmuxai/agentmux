@@ -137,6 +137,9 @@ pub struct WorkCard {
     /// What the task's agents used, counted by srv (`work_spend.rs`); absent from an older srv.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<super::work_spend::CardTokens>,
+    /// Its "done means" points and where they stand (`work_done.rs`); absent for a card without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<super::work_done::CardDone>,
 }
 
 /// A task as the board shows it: the queue row and its card.
@@ -230,6 +233,7 @@ fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
         doc: String::new(),
         media: Default::default(),
         tokens: None,
+        done: None,
     })
 }
 
@@ -372,6 +376,7 @@ impl Store {
         attach_after(&conn, &mut one)?;
         super::work_prs::attach_prs(&conn, &mut one)?;
         super::work_card_prs::attach_card_prs(&conn, &mut one)?;
+        super::work_done::attach_done(&conn, &mut one)?;
         super::work_media::attach_media(&conn, &mut one)?;
         super::work_spend::attach_tokens(&conn, &mut one)?;
         let [t] = one;
@@ -432,6 +437,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_done::attach_done(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
@@ -499,6 +505,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_done::attach_done(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
@@ -587,6 +594,7 @@ impl Store {
               WHERE q.state = '{open}' AND q.attempts < q.max_attempts
                 AND (q.not_before IS NULL OR q.not_before <= ?4)
                 AND NOT {WAITS_ON_UNFINISHED}
+                AND {hold}
                 AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?2)
                      OR (q.target_agent_uid = '' AND q.target_agent <> '' AND q.target_agent = ?1))
                 AND {visible}
@@ -594,6 +602,7 @@ impl Store {
               LIMIT ?3",
             q = q_cols(),
             open = work_state::OPEN,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             visible = super::work_boards::card_visible_to_agent("?1", "?2"),
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -624,7 +633,8 @@ impl Store {
     }
 
     /// The id of the task `agent` held at `at_ms`: the latest one it took by then that nothing had ended (completed,
-    /// submitted, released, expired, cancelled, given to another agent or taken back) before `at_ms`. An agent took a
+    /// submitted and not sent back to it, released, handed back, paused, expired, cancelled, given to another agent or
+    /// taken back) before `at_ms`. An agent took a
     /// task when it claimed it (the agent is the line's actor), or when the board started it on the agent or began
     /// tracking its work (the operator is the actor, and the line's text names the agent). What the Audit links a row
     /// to. The history is kept 30 days after a task finishes, so an older row has none.
@@ -650,8 +660,13 @@ impl Store {
                  SELECT t.work_id FROM took t
                   WHERE NOT EXISTS (SELECT 1 FROM db_work_events x
                                      WHERE x.work_id = t.work_id AND x.at > t.at AND x.at <= ?2
-                                       AND x.kind IN ('completed', 'submitted', 'released', 'expired', 'cancelled',
-                                                      'assigned', 'reassigned', 'taken_back'))
+                                       AND (x.kind IN ('completed', 'released', 'handed_back', 'expired', 'cancelled',
+                                                       'assigned', 'reassigned', 'taken_back')
+                                            OR (x.kind = 'held' AND x.from_state = 'claimed')
+                                            OR (x.kind = 'submitted' AND NOT EXISTS (
+                                                    SELECT 1 FROM db_work_events b
+                                                     WHERE b.work_id = t.work_id AND b.kind = 'sent_back' AND b.to_state = 'claimed'
+                                                       AND b.at >= x.at AND b.at <= ?2))))
                   ORDER BY t.at DESC, t.id DESC",
         )?;
         let rows = stmt.query_map(params![agent, at_ms], |r| r.get::<_, String>(0))?;
@@ -827,7 +842,7 @@ impl Store {
         }
         let set = if set.is_empty() { String::new() } else { format!(", {set}") };
         let sql = format!(
-            "UPDATE db_work_queue SET state = ?1, updated_at = ?2, expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
+            "UPDATE db_work_queue SET state = ?1, updated_at = MAX(updated_at, ?2), expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
         );
         let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&to, &now_ms, &work_id, &before];
         binds.extend_from_slice(extra);
@@ -1174,7 +1189,8 @@ impl Store {
 
     /// The operator accepts a handed-in task.
     pub fn work_accept(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(work_id, &[work_state::REVIEW], work_state::DONE, "claim_expires = NULL", &[], now_ms)
+        let moved = self.work_move(work_id, &[work_state::REVIEW], work_state::DONE, "claim_expires = NULL", &[], now_ms)?;
+        self.work_done_wait_over(work_id, moved)
     }
 
     /// The operator sends a handed-in task back to its holder, who still
@@ -1195,6 +1211,22 @@ impl Store {
             work_state::OPEN,
             "target_agent = claimed_by, target_agent_uid = claimed_by_uid, claimed_by = '', claimed_by_uid = '', \
              claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
+            &[],
+            now_ms,
+        )?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
+    }
+
+    /// A task sent back too often on one point: on hold, for the agent that had it, its marks undone.
+    pub fn work_done_hold(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
+        let moved = self.work_move(
+            work_id,
+            &[work_state::REVIEW, work_state::CLAIMED, work_state::BLOCKED],
+            work_state::HELD,
+            "target_agent = CASE WHEN claimed_by = '' THEN target_agent ELSE claimed_by END, \
+             target_agent_uid = CASE WHEN claimed_by_uid = '' THEN target_agent_uid ELSE claimed_by_uid END, \
+             claimed_by = '', claimed_by_uid = '', claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
             &[],
             now_ms,
         )?;
@@ -1248,22 +1280,36 @@ impl Store {
         Ok(found.is_some())
     }
 
-    /// The tasks whose latest acceptance, since `since_ms`, was an agent's:
-    /// work id to (the agent, the history line's body, when).
-    pub fn work_delegate_accepts(&self, since_ms: i64) -> Result<std::collections::HashMap<String, (String, String, i64)>, StoreError> {
+    /// The tasks accepted since `since_ms`, whoever accepted them: work id to
+    /// (who, the history line's body, when, the kind of who), of the latest acceptance.
+    pub fn work_recent_accepts(&self, since_ms: i64) -> Result<std::collections::HashMap<String, (String, String, i64, String)>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT e.work_id, e.actor, e.body, e.at FROM db_work_events e
-              WHERE e.kind = 'accepted' AND e.actor_kind = 'delegate' AND e.at >= ?1
+            "SELECT e.work_id, e.actor, e.body, e.at, e.actor_kind FROM db_work_events e
+              WHERE e.kind = 'accepted' AND e.at >= ?1
                 AND e.id = (SELECT MAX(id) FROM db_work_events WHERE work_id = e.work_id AND kind = 'accepted')",
         )?;
-        let rows = stmt.query_map(params![since_ms], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+        let rows = stmt.query_map(params![since_ms], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
-    /// Take back an agent's acceptance: Done to Review again.
+    /// Whether a task was reopened and nobody has accepted it since. Nothing closes such a task by itself.
+    pub fn work_reopened(&self, work_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let last: Option<String> = conn
+            .query_row(
+                "SELECT kind FROM db_work_events WHERE work_id = ?1 AND kind IN ('accepted', 'reopened') ORDER BY id DESC LIMIT 1",
+                params![work_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(last.as_deref() == Some("reopened"))
+    }
+
+    /// Take back an acceptance: Done to Review again.
     pub fn work_reopen(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(work_id, &[work_state::DONE], work_state::REVIEW, "", &[], now_ms)
+        let moved = self.work_move(work_id, &[work_state::DONE], work_state::REVIEW, "", &[], now_ms)?;
+        self.work_done_wait_over(work_id, moved)
     }
 
     /// The operator tries a failed task again: it waits, with its attempts

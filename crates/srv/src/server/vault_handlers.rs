@@ -366,7 +366,9 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
         // an entry moved between them. Only the host: a move can open a value to more agents.
         "vault_create" => Ok((json!({ "vault": vault::vaults::create(store, &s("name"), vault_agents(body)?)? }), true)),
         "vault_update" => {
-            vault::vaults::update(store, &s("id"), &s("name"), vault_agents(body)?)?;
+            // Left out, who may use the Vault stays as stored; `vault_agents` would read that as all.
+            let agents = body.get("agents").filter(|a| !a.is_null()).map(|_| vault_agents(body)).transpose()?;
+            vault::vaults::update(store, &s("id"), &s("name"), agents)?;
             Ok((json!({}), true))
         }
         "vault_delete" => {
@@ -978,7 +980,7 @@ const NOBODY_CAN_GIVE_IT: &str =
 
 /// Whether a request could ever be answered here (`vault.requests`). Where only the page's one key can be given, an
 /// agent asking for anything else is told so at once instead of waiting for nobody.
-fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
+pub(super) fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
     requests == VaultRequests::Any || super::vault_person_key::is_the_key(kind, label)
 }
 

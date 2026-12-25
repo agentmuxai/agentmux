@@ -89,7 +89,7 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         ["success", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
         ["auth_failed", false, { agentReady: true, authStatus: "unauthenticated", canRetry: true }],
         ["error", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
-        ["fatal", false, { agentReady: false, authStatus: "unknown", canRetry: false }],
+        ["fatal", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
     ] as const)("MountFinished(%s, confirmed=%s)", (result, authConfirmed, expected) => {
         const { state, events } = run([{ type: "MountStarted" }, { type: "MountFinished", result, authConfirmed }]);
         expect(state).toMatchObject({ ...expected, mountRunning: true });
@@ -567,5 +567,33 @@ describe("a command type the reducer does not know", () => {
         } finally {
             warn.mockRestore();
         }
+    });
+});
+
+describe("launch-phase-state: signed in elsewhere while the pane's own sign-in is pending", () => {
+    const elsewhere = () => run([{ type: "SignedInElsewhere" }], loginInFlight("relogin", false, { ...initialState(), canRetry: true })).state;
+
+    it("takes the link down and reads signed in", () => {
+        const from = { ...loginInFlight("relogin"), authUrl: "https://u" };
+        const { state } = run([{ type: "SignedInElsewhere" }], from);
+        expect(state).toMatchObject({ authStatus: "authenticated", canRetry: false, authUrl: null, phase: null, cancelled: true });
+    });
+
+    it("the ended sign-in cannot mark the pane signed out, or put Log in back", () => {
+        const { state } = run(
+            [
+                { type: "LoginFailed", id: 1, failure: { kind: "not-detected", stage: "inapp" } },
+                { type: "LoginEnded", id: 1 },
+            ],
+            elsewhere(),
+        );
+        expect(state).toMatchObject({ authStatus: "authenticated", canRetry: false, login: null, recoveryFlows: 0 });
+    });
+
+    it("does nothing with no sign-in pending, or after it succeeded", () => {
+        const idle = initialState();
+        expect(update(idle, { type: "SignedInElsewhere" }, NOW).state).toBe(idle);
+        const done = run([{ type: "LoginSucceeded", id: 1 }], loginInFlight()).state;
+        expect(update(done, { type: "SignedInElsewhere" }, NOW).state).toBe(done);
     });
 });

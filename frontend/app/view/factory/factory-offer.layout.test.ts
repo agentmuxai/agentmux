@@ -3,8 +3,8 @@
 
 /**
  * The first-run factory offer fits at most 60% of its pane, keeps the title and both links in
- * view, lets the type list take the rest and scroll, and leaves room for the board or the
- * New-tab tiles under it in a short pane, at 200% zoom, and at 168px width with a long word.
+ * view, lets the type list take the rest and scroll, and leaves room for the board under it
+ * in a short pane, at 200% zoom, and at 168px width with a long word.
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
@@ -18,6 +18,7 @@ if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const offerCss = sass.compile(join(__dirname, "factory-offer.scss")).css;
 const optionsCss = sass.compile(join(__dirname, "factory-template-options.scss")).css;
+const kanbanCss = sass.compile(join(__dirname, "../kanban/kanban.scss")).css;
 
 const TOKENS = `:root{
   --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;
@@ -28,9 +29,6 @@ const TOKENS = `:root{
 .pane{box-sizing:border-box;overflow:hidden}
 .kanban-pane{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
 .kanban-container{flex:1 1 0;min-height:0;background:#123}
-.shortcuts-view{width:100%;height:100%;display:flex;overflow:hidden}
-.shortcuts-body{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.shortcuts-scroll{flex:1 1 0;min-height:0;background:#123}
 .ui-button--link{min-height:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;
   line-height:var(--leading-tight);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;white-space:nowrap}
 .ui-button{display:inline-flex;align-items:center}
@@ -96,24 +94,16 @@ function kanbanCase(id: string, width: number, height: number, zoom = 1): string
 </div>`;
 }
 
-function shortcutsCase(id: string, width: number, height: number, zoom = 1): string {
-    return `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
-  <div class="shortcuts-view" style="zoom:${zoom}"><div class="shortcuts-body">${cardMarkup()}<div class="shortcuts-top"></div><div class="shortcuts-scroll" data-board></div></div></div>
-</div>`;
-}
-
 const CASES = {
-    normal: { w: 900, h: 640, kind: "kanban", zoom: 1 },
-    short: { w: 347, h: 387, kind: "kanban", zoom: 1 },
-    narrow: { w: 168, h: 640, kind: "kanban", zoom: 1 },
-    tiny: { w: 173, h: 193, kind: "kanban", zoom: 1 },
-    zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2 },
-    narrowTall: { w: 168, h: 619, kind: "kanban", zoom: 1 },
-    narrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2 },
-    narrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1 },
-    narrowShortZoom2: { w: 168, h: 387, kind: "kanban", zoom: 2 },
-    shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1 },
-    shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1 },
+    normal: { w: 900, h: 640, zoom: 1 },
+    short: { w: 347, h: 387, zoom: 1 },
+    narrow: { w: 168, h: 640, zoom: 1 },
+    tiny: { w: 173, h: 193, zoom: 1 },
+    zoom2: { w: 347, h: 387, zoom: 2 },
+    narrowTall: { w: 168, h: 619, zoom: 1 },
+    narrowTallZoom2: { w: 168, h: 619, zoom: 2 },
+    narrowShort: { w: 168, h: 387, zoom: 1 },
+    narrowShortZoom2: { w: 168, h: 387, zoom: 2 },
 } as const;
 
 type CaseName = keyof typeof CASES;
@@ -202,7 +192,7 @@ let measured: Record<CaseName, Measured>;
 
 if (BROWSER) beforeAll(async () => {
     const panes = Object.entries(CASES)
-        .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom)))
+        .map(([name, c]) => kanbanCase(`case-${name}`, c.w, c.h, c.zoom))
         .concat(Object.entries(LOOKS).map(([name, c]) => lookCase(`case-${name}`, c.w, c.h)))
         .join("\n");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${offerCss}\n${optionsCss}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
@@ -237,8 +227,6 @@ describe.skipIf(!BROWSER)("the factory offer inside its pane", () => {
         expect(measured.narrowTallZoom2.compact).toBe(true);
         expect(measured.narrowTallZoom2.lineShown).toBe(false);
         expect(measured.narrowTall.lineShown).toBe(true);
-        expect(measured.shortcutsTiny.compact).toBe(true);
-        expect(measured.shortcutsTiny.lineShown).toBe(false);
         expect(measured.short.lineShown).toBe(true);
     });
 
@@ -267,4 +255,48 @@ describe.skipIf(!BROWSER)("the factory offer inside its pane", () => {
             expect(m.linksOverflowX, `${name} links overflow`).toBeLessThanOrEqual(1);
         }
     });
+});
+
+// The app's dark theme keeps light body text; on a white pane backdrop the offer's own surface is white, so text
+// that inherits the body's colour is nearly invisible. It must take the pane's ink instead, on a Kanban pane and
+// wherever else the offer is drawn.
+const WHITE_PANE = "--main-bg-color:#fff;--main-text-color:#111;--secondary-text-color:#444;--border-color:#bbb";
+
+function whitePaneCases(): string {
+    return `<div class="kanban-pane" id="in-kanban" style="${WHITE_PANE}">${cardMarkup()}<div class="kanban-card"><div class="kanban-card__title"><span class="kanban-card__text">Research and reports</span></div></div><p id="plain">plain</p></div>
+<div id="on-own" style="${WHITE_PANE}">${cardMarkup()}<div id="look" style="${WHITE_PANE}">${lookMarkup()}</div></div>`;
+}
+
+const WHITE_MEASURE = `
+const colour = (root, sel) => getComputedStyle(document.querySelector(root + " " + sel)).color;
+const result = {
+  inKanbanTitle: colour("#in-kanban", ".factory-offer__title"),
+  inKanbanName: colour("#in-kanban", ".factory-template-option__name"),
+  inKanbanCardText: colour("#in-kanban", ".kanban-card__text"),
+  inKanbanPlain: colour("#in-kanban", "#plain"),
+  ownTitle: colour("#on-own", ".factory-offer__title"),
+  ownName: colour("#on-own", ".factory-template-option__name"),
+  lookName: colour("#look", ".factory-look__name"),
+};
+const out = document.createElement("pre");
+out.id = "result";
+out.textContent = JSON.stringify(result);
+document.body.appendChild(out);
+`;
+
+describe.skipIf(!BROWSER)("the factory offer's text on a light pane in a dark app theme", () => {
+    it("takes its ink from the surface it is drawn on, not the app theme", async () => {
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${kanbanCss}\n${offerCss}\n${optionsCss}</style>${whitePaneCases()}<script>window.addEventListener("load",()=>{${WHITE_MEASURE}})</script>`;
+        const colours = await measureInBrowser<Record<string, string>>(BROWSER!, html, { width: 900, height: 1000 });
+        const paneInk = "rgb(17, 17, 17)";
+        expect(colours).toEqual({
+            inKanbanTitle: paneInk,
+            inKanbanName: paneInk,
+            inKanbanCardText: paneInk,
+            inKanbanPlain: paneInk,
+            ownTitle: paneInk,
+            ownName: paneInk,
+            lookName: paneInk,
+        });
+    }, 90_000);
 });

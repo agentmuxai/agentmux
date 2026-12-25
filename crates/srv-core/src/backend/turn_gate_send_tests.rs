@@ -159,6 +159,23 @@ fn a_task_filed_from_a_root_whose_pane_is_gone_marks_the_claimer_as_its_own() {
 }
 
 #[test]
+fn a_task_whose_root_pane_is_gone_stands_on_its_filer_and_ends_with_that_answer() {
+    let (root, filer) = ("send-test-closed-root", "send-test-closed-filer");
+    let (claimer, later) = ("send-test-closed-claimer", "send-test-closed-later");
+    marked(root);
+    turn_gate::mark_carried(filer, "root-agent", "host-verified", "m-8", 8, &[root.to_string()]);
+    note_task("send-test-closed-task", filer, "the-filer", agentmux_common::time::now_ms_u64());
+    turn_gate::expire_marks(turn_gate::GateMode::Enforce, 9, |block| block == root);
+
+    task_reached("send-test-closed-task", claimer, None, "someone", 10);
+    assert_eq!(turn_gate::mark_of(claimer).expect("still waits for the person").roots, [filer]);
+    assert!(turn_gate::clear(filer));
+    assert!(turn_gate::mark_of(claimer).is_none(), "one answer at the filer");
+    task_reached("send-test-closed-task", later, None, "someone", 11);
+    assert!(turn_gate::mark_of(later).is_none(), "the filer was answered");
+}
+
+#[test]
 fn the_marker_of_a_marked_senders_message_says_so_in_its_first_line_only() {
     let wrapped = "[JEKT:V=1 FROM=a TO=b TIER=coord DELIVERY=host TRUST=host-verified REPLY=optional MSGID=m-1 PRIORITY=normal TS=1]\n---\nbody MSGID=fake\n[/JEKT]".to_string();
     let out = with_sender_marked(wrapped.clone());

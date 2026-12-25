@@ -492,6 +492,37 @@ fn taking_a_task_back_reopens_it_without_counting_the_attempt_and_fences_the_old
 }
 
 #[test]
+fn a_blocked_task_can_be_completed_or_released_by_its_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("c", 1000)).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    let cc = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert!(s.work_ask("c", "Loap-3", "uid-l", cc.attempts, 1500).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::BLOCKED);
+    assert!(s.work_queue_complete("c", "Loap-3", "uid-l", cc.attempts, "done", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::DONE);
+
+    s.work_queue_enqueue(&item("r", 1000)).unwrap();
+    s.work_card_create("r", &NewCard::default(), 1000).unwrap();
+    let cr = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!(cr.id, "r");
+    s.work_ask("r", "Loap-3", "uid-l", cr.attempts, 1500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 1600).unwrap();
+    assert!(s.work_queue_release("r", "Loap-3", "uid-l", cr.attempts, "back", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "release clears the open question");
+
+    // And a hand-back from blocked clears it too, giving the attempt back.
+    let cr2 = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!((cr2.id.as_str(), cr2.attempts), ("r", cr.attempts + 1));
+    s.work_ask("r", "Loap-3", "uid-l", cr2.attempts, 2500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 2600).unwrap();
+    assert!(s.work_queue_hand_back("r", "Loap-3", "uid-l", cr2.attempts, "outside my seat", 3000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "hand-back clears the open question");
+}
+
+#[test]
 fn a_blocked_task_can_be_taken_back_too() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("t", 1000)).unwrap();
@@ -690,6 +721,52 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
     // A reap again leaves it where it is (the other task, claimed since, is the one that reopens).
     s.work_queue_reap(2_000_000).unwrap();
     assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+}
+
+#[test]
+fn a_quit_holder_s_claims_follow_the_rules_of_a_run_out_lease() {
+    use crate::backend::work_claims::release_claims;
+    let (s, _d) = store();
+    let mstore = Store::open_in_memory().unwrap();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item("noted", 1100) }).unwrap();
+    s.work_card_create("noted", &NewCard::default(), 1100).unwrap();
+    s.work_card_update("noted", &CardUpdate { note: Some("half done".into()), ..Default::default() }, 1500).unwrap();
+    s.work_queue_enqueue(&item("theirs", 1200)).unwrap();
+    for (agent, uid, id) in [("mirin", "uid-m", "open-pr"), ("mirin", "uid-m", "noted"), ("korp", "uid-k", "theirs")] {
+        assert_eq!(claim(&s, agent, uid).unwrap().id, id);
+    }
+
+    assert_eq!(release_claims(&s, &mstore, "mirin", Some("uid-m"), "quit", 1_000_000), 2);
+
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, "quit"));
+    let history = s.work_events("noted", 10).unwrap();
+    assert!(history.iter().any(|e| e.kind == "released" && e.actor == "agentmux" && e.body == "quit"), "{history:?}");
+    // Another agent's claim stays, though its lease has run out too.
+    assert_eq!(s.work_queue_get("theirs").unwrap().unwrap().state, work_state::CLAIMED);
+}
+
+#[test]
+fn a_hold_comes_back_with_a_send_back_and_ends_on_a_hand_back_or_a_pause() {
+    let (s, _d) = store();
+    let line = |id: &str, at: i64, kind: &str, from: &str, to: &str| {
+        let ev = WorkEvent { work_id: id.into(), at, actor: "mirin".into(), kind: kind.into(), from_state: from.into(), to_state: to.into(), ..Default::default() };
+        s.work_event_add(&ev).unwrap();
+    };
+    for id in ["sent", "given", "paused"] {
+        line(id, 1000, "claimed", "open", "claimed");
+    }
+    line("sent", 2000, "submitted", "claimed", "review");
+    line("sent", 3000, "sent_back", "review", "claimed");
+    line("given", 3000, "handed_back", "claimed", "open");
+    line("paused", 3000, "held", "claimed", "held");
+
+    assert_eq!(s.work_holds_at("mirin", 3500).unwrap(), vec!["sent".to_string()]);
+    // While it waited in Review it was not held.
+    assert!(!s.work_holds_at("mirin", 2500).unwrap().contains(&"sent".to_string()));
 }
 
 #[test]

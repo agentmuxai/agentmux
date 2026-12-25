@@ -70,7 +70,7 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
     if (sub === "status" || sub === "") {
         try {
             const result = await RpcApi.GetToolStatusCommand(TabRpcClient, { timeout: 10000 });
-            return { kind: "ok", message: formatStatus(result.tools) };
+            return { kind: "ok", message: formatStatus(result.tools), answer: true };
         } catch (err: any) {
             return { kind: "error", message: t("slashCmd.tools.getFailed", { error: String(err?.message ?? err) }) };
         }
@@ -95,7 +95,7 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
             }
 
             if (toolIds.length === 0) {
-                return { kind: "ok", message: t("slashCmd.tools.allInstalled") };
+                return { kind: "ok", message: t("slashCmd.tools.allInstalled"), answer: true };
             }
         }
 
@@ -115,7 +115,8 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
             }
 
             const kind = result.failed.length > 0 && result.installed.length === 0 ? "error" : "ok";
-            return { kind, message: lines.join("\n") || t("slashCmd.tools.done") };
+            const message = lines.join("\n") || t("slashCmd.tools.done");
+            return kind === "ok" ? { kind, message, answer: true } : { kind, message };
         } catch (err: any) {
             return { kind: "error", message: t("slashCmd.tools.installFailed", { error: String(err?.message ?? err) }) };
         }
