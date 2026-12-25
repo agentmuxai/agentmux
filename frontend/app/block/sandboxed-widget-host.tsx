@@ -35,6 +35,7 @@ import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, ty
 import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
 import { widgetSession } from "./widget-session";
+import { waitingFeed } from "./widget-waiting-feed";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -161,12 +162,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     };
 
     const session = widgetSession(pkg, ctx.blockId);
-
-    // What waits on the person, followed only for a widget that was granted it. Loaded on its own: it brings in the
-    // status bar's summary, which most widgets never need.
-    const waiting = pkg.granted.includes("waiting:read")
-        ? import("./widget-waiting-live").then((m) => (disposed ? null : m.followWaiting(() => state.ready && notify("waiting", {}))))
-        : null;
+    const waiting = waitingFeed(pkg, () => state.ready && notify("waiting", {}));
 
     const host: BridgeHost = {
         pkg,
@@ -207,10 +203,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
         saveFile: (name, type, data) => saveFile(name, type, data),
         writeClipboard: (text) => writeText(text),
-        waiting: async () => {
-            const feed = await waiting;
-            return disposed ? null : feed;
-        },
+        waiting: waiting.waiting,
         setStatusItem: (id, look) => setStatusLook(pkg.id, id, ctx.blockId, look),
     };
 
@@ -351,7 +344,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
             disposed = true;
             unsubscribeStorage();
             session.end();
-            void waiting?.then((feed) => feed?.dispose()).catch(() => {});
+            waiting.end();
             stopTheme();
             notify("dispose", {});
             const p = port;
