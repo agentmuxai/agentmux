@@ -481,6 +481,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "runs.list",
     "searchagenthistory",
     "sensitive.decide",
+    "sensitive.seen",
     "services.ask.answer",
     "services.asks",
     "session:activity_summary",

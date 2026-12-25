@@ -9,6 +9,17 @@
 use super::*;
 use std::future::IntoFuture;
 
+/// Has the sensitive requests run and looked after from the start, not from the first window that connects.
+fn start_sensitive_requests(state: &AppState) {
+    // What runs each approved operation (an upgrade, a rollback, ...). A Headless host with no browser open has no connection,
+    // and approving an upgrade there was refused with "can't be run from here yet". (Each connection registers them again; the
+    // first registration stays.)
+    crate::sagas::sensitive_runners::register_all();
+    // The requests that are asked again after the restart can be looked after now: what runs them is known.
+    let asking = state.clone();
+    crate::backend::sensitive_restart::look_after_asked_again(move |request| crate::sagas::sensitive_fallback::watch_again(&asking, &request.id));
+}
+
 /// Wires delivery and the restart-time resumers to the app state, and starts the native
 /// memory watchers.
 pub fn install_state_hooks(state: &AppState) {
@@ -16,10 +27,7 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
-    // What runs each approved sensitive operation (an upgrade, a rollback, ...) is known from the start, not from the first
-    // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
-    // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
-    crate::sagas::sensitive_runners::register_all();
+    start_sensitive_requests(state);
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
@@ -235,9 +243,31 @@ fn spawn_background_task_sweep(state: &AppState) {
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
 }
 
-/// What is finished on a timer: ended background tasks, and a board's delete when its countdown ends.
+/// What ended drone runs read is dropped 30 days after they end (`storage::drone_retention`): shortly after start, then
+/// daily.
+fn spawn_drone_retention_sweep(state: &AppState) {
+    let mstore = Arc::clone(&state.mstore);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
+        loop {
+            every.tick().await;
+            let (store, now) = (Arc::clone(&mstore), agentmux_common::time::now_ms());
+            match tokio::task::spawn_blocking(move || store.drone_run_bodies_sweep(now)).await {
+                Ok(Ok(Some(0))) => {}
+                Ok(Ok(Some(runs))) => tracing::info!(runs, "drone: removed what runs that ended over 30 days ago had read"),
+                Ok(Ok(None)) => tracing::warn!("drone: the clock reads over 30 days past what was last seen: old runs are kept until it has read so for a day"),
+                Ok(Err(e)) => tracing::warn!(error = %e, "drone: old runs' bodies were not removed"),
+                Err(e) => tracing::warn!(error = %e, "drone: the sweep of old runs' bodies did not finish"),
+            }
+        }
+    });
+}
+
+/// What is finished on a timer: ended background tasks, old drone runs' bodies, and a board's delete when its countdown ends.
 fn spawn_sweeps(state: &AppState) {
     spawn_background_task_sweep(state);
+    spawn_drone_retention_sweep(state);
     crate::server::work_boards::start_delete_timer(state.clone());
 }
 
@@ -307,6 +337,8 @@ pub fn publish_instance_record(state: &AppState) {
 /// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
 /// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
@@ -411,7 +443,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.config_watcher),
     );
     // The version folders and unpacked portables an upgrade leaves behind are listed daily, and cleared on a host that turns it on.
-    backend::old_versions_service::install(Arc::clone(&state.config_watcher), crate::server::external_host::host().is_some());
+    backend::old_versions_service::install(Arc::clone(&state.config_watcher), Arc::clone(&state.mstore), crate::server::external_host::host().is_some());
     install_turn_outcome_notes(state);
 }
 
@@ -509,6 +541,9 @@ pub fn announce_ready(
     // A Headless's copy of the previous version's data is its own once this version has served for a while.
     let data_dir = crate::backend::base::get_mux_data_dir();
     tokio::spawn(async move {
+        // A Move in request answered in another version since this one last ran is not offered here again.
+        let here = data_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || crate::backend::move_in::vault_store::take_settled_elsewhere(&here)).await;
         tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
         let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
     });

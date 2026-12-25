@@ -9,7 +9,7 @@
 //! <shared>/task-media/incoming/<uuid>.part     an upload in flight
 //! ```
 //!
-//! It is in the shared home, not a channel's data dir, because the tasks are shared by every channel.
+//! It is beside the store that names the files (the shared home, when the tasks are the ones every channel shares).
 //! It is not the attachments store: that store sweeps files by last use, and a picture the operator
 //! has not looked at yet must stay. What a task carries is in `storage/work_media.rs`.
 
@@ -20,6 +20,7 @@ use std::time::{Duration, SystemTime};
 use image::ImageFormat;
 
 use super::attachments::process::{self, Sniffed};
+use super::storage::store::Store;
 use super::storage::work_media::media_kind;
 
 /// The largest image and recording.
@@ -103,13 +104,35 @@ pub fn root_beside(isolated_work_store: Option<PathBuf>, shared_dir: Option<Path
     }
 }
 
-/// The folder this srv uses, in step with its work store (see [`root_beside`]).
+/// The folder beside `store`'s own file; `None` for a store that has no file.
+pub fn root_of_store(store: &Store) -> Option<PathBuf> {
+    let file = store.origin_id();
+    if file.starts_with("memory:") {
+        return None;
+    }
+    Path::new(&file).parent().map(|dir| dir.join("task-media"))
+}
+
+/// The folder of the work store this srv opened (see [`follow`]).
+static FOLLOWED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep task files beside `work_store` from now on. A store that fell back to a channel's own must not
+/// use the shared folder: its sweep would delete the files the shared store names.
+pub fn follow(work_store: &Store) {
+    if let Some(root) = root_of_store(work_store) {
+        let _ = FOLLOWED.set(root);
+    }
+}
+
+/// The folder this srv uses, in step with its work store (see [`follow`] and [`root_beside`]).
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn default_root() -> Option<PathBuf> {
-    root_beside(
-        crate::registry::resolve_isolated_work_store_path(&super::base::get_mux_db_dir()),
-        crate::registry::shared_guard::host_dir(),
-    )
+    FOLLOWED.get().cloned().or_else(|| {
+        root_beside(
+            crate::registry::resolve_isolated_work_store_path(&super::base::get_mux_db_dir()),
+            crate::registry::shared_guard::host_dir(),
+        )
+    })
 }
 
 /// In tests, a folder of the test process's own, never the real shared home.

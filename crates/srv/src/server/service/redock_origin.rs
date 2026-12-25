@@ -297,6 +297,7 @@ pub(crate) async fn place_at_anchor(
     tab_id: &str,
     block_id: &str,
     anchor: &Anchor,
+    focused: bool,
 ) -> Result<(), String> {
     let placement = Placement::Split {
         target_block_id: anchor.block_id.clone(),
@@ -307,7 +308,7 @@ pub(crate) async fn place_at_anchor(
             SplitPosition::Before
         },
         size_fraction: Some(anchor.fraction),
-        focused: true,
+        focused,
     };
     place_block(state, tab_id, block_id, placement).await
 }

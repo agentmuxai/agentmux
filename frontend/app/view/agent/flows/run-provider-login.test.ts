@@ -69,8 +69,10 @@ vi.mock("@/app/store/mos", () => ({
     // The pane's env as the launch left it: the login must keep it
     // (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
     getObjectValue: () => ({ meta: { "cmd:env": { AGENTMUX_AGENT_ID: "loap" } } }),
+    getMuxObjectAtom: () => () => ({ meta: { "cmd:cwd": "/work" } }),
 }));
 
+import { PROVIDERS } from "../providers";
 import { loginBackend } from "./login-backend";
 import { runProviderLogin as runProviderLoginImpl } from "./run-provider-login";
 
@@ -1347,5 +1349,56 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(2_000);
 
         expect(await promise).toBe("inapp-timeout");
+    });
+});
+
+describe("runProviderLogin, a harness with no sign-in command (Gemini CLI)", () => {
+    const run = () =>
+        runProviderLogin({
+            provider: PROVIDERS.gemini,
+            cliPath: "gemini",
+            authEnv: { GEMINI_API_KEY: "vault:k" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+    const startsNothing = () => {
+        expect(hub.runCliLogin).not.toHaveBeenCalled();
+        expect(hub.openLoginTerminal).not.toHaveBeenCalled();
+    };
+
+    it("starts nothing and saves no account when there is no key", async () => {
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        expect(await run()).toBe("no-sign-in");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("starts nothing and saves the account when a key is there", async () => {
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the check the agent's folder, so a project's .env is seen, and never a key's value", async () => {
+        await runProviderLogin({
+            provider: PROVIDERS.gemini,
+            cliPath: "gemini",
+            authEnv: { GEMINI_API_KEY: "secret-value", UNRELATED: "x" },
+            linkTarget: { blockId: "block-1", agentDefinitionId: "agent-1" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+        expect(hub.checkCliAuthCommand.mock.calls[0][1].auth_env).toEqual({
+            GEMINI_API_KEY: "set",
+            GEMINI_CLI_HOME: MINTED.dir,
+            AGENTMUX_CHECK_CWD: "/work",
+        });
+    });
+
+    it("does not call it signed out when the check can't tell", async () => {
+        hub.checkCliAuthCommand.mockRejectedValue(new Error("can't tell"));
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
     });
 });

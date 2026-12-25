@@ -16,7 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::backend::agent_folders;
 use crate::backend::old_versions::{self as ov, Policy};
+use crate::backend::storage::store::Store;
 use crate::backend::wconfig::ConfigState;
 
 /// The first pass waits this long after start, so it never competes with startup.
@@ -58,7 +60,7 @@ fn adopt_pass() {
     }
 }
 
-fn pass(config: &ConfigState, hosted: bool) {
+fn pass(config: &ConfigState, store: &Store, hosted: bool) {
     let Some(layout) = ov::layout_from_env() else {
         tracing::debug!("old versions: this srv has no per-version folders");
         return;
@@ -71,7 +73,8 @@ fn pass(config: &ConfigState, hosted: bool) {
         );
         return;
     }
-    let run = ov::run(&layout, &policy, !policy.clean, None, SystemTime::now());
+    let folders = || agent_folders::all_for_removal(store);
+    let run = ov::run(&layout, &policy, !policy.clean, None, SystemTime::now(), &folders);
     if !run.scan_ok {
         tracing::warn!("old versions: the running processes could not be read; nothing is removed");
         return;
@@ -80,6 +83,9 @@ fn pass(config: &ConfigState, hosted: bool) {
     for (dir, why) in &plan.kept {
         if *why == ov::Keep::HoldsUndoneWork {
             tracing::info!(dir = %dir.display(), "old versions: kept, because it holds work from an update that was undone (data/db.undone), or its data folder cannot be read");
+        }
+        if *why == ov::Keep::HoldsAgentFolder {
+            tracing::info!(dir = %dir.display(), "old versions: kept, because an agent's folder is in it, or the agents could not be read");
         }
         if *why == ov::Keep::NotCarried {
             tracing::info!(dir = %dir.display(), "old versions: kept, because its data is not shown to be in this version; remove it by hand only if nothing in it is wanted");
@@ -109,7 +115,7 @@ fn pass(config: &ConfigState, hosted: bool) {
 }
 
 /// Starts the schedule. Safe to call once at boot.
-pub fn install(config: Arc<ConfigState>, hosted: bool) {
+pub fn install(config: Arc<ConfigState>, store: Arc<Store>, hosted: bool) {
     // Every srv with per-version folders brings the older versions' attachments forward, whether or not it cleans.
     tokio::spawn(async move {
         tokio::time::sleep(ADOPT_AFTER).await;
@@ -126,8 +132,8 @@ pub fn install(config: Arc<ConfigState>, hosted: bool) {
         let mut tick = tokio::time::interval(EVERY);
         loop {
             tick.tick().await;
-            let cfg = config.clone();
-            let _ = tokio::task::spawn_blocking(move || pass(&cfg, hosted)).await;
+            let (cfg, store) = (config.clone(), store.clone());
+            let _ = tokio::task::spawn_blocking(move || pass(&cfg, &store, hosted)).await;
         }
     });
 }

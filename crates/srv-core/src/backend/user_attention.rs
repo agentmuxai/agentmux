@@ -20,7 +20,7 @@ use super::storage::store::Store;
 
 /// Every kind a call to action can carry. The status bar's summary gives each one a part and a place to answer it
 /// (`frontend/app/statusbar/summary-kinds.ts`); a test there reads this list, so a new kind has to be given both.
-pub const KINDS: [&str; 7] = ["browser", "consent", "confirm", "vault", "widget", "upgrade", "desktop"];
+pub const KINDS: [&str; 8] = ["browser", "consent", "confirm", "vault", "widget", "upgrade", "desktop", "countdown"];
 
 /// One call to action srv holds open: the `userattention` event's payload
 /// (`mps_events::UserAttention`), and a row of `notify.attention`'s list.
@@ -31,7 +31,7 @@ pub struct UserAttentionEvent {
     /// The pane it's in; empty for none.
     pub block_id: String,
     /// One of [`KINDS`]: `browser`, `consent`, `confirm` (a pane asks the person about their own click), `vault`,
-    /// `widget`, `upgrade` or `desktop`.
+    /// `widget`, `upgrade`, `desktop` or `countdown` (something goes ahead unless the person stops it).
     pub kind: String,
     pub text: String,
     /// The windows showing it; empty means every window.

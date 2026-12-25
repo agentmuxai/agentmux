@@ -27,7 +27,8 @@ export function openTaskEntity(dest: Extract<Destination, { kind: "task" }>, opt
     return attempt(async () => {
         // The resolver's typed wrapper (R11a): `board` names the board, else the number is the default board's.
         const { openKanbanTask } = await import("@/app/util/open-kanban-task");
-        await openKanbanTask({ number: dest.number, ...(dest.board ? { board: dest.board } : {}) }, options);
+        const refused = await openKanbanTask({ number: dest.number, ...(dest.board ? { board: dest.board } : {}) }, options);
+        if (refused) throw new Error(refused);
     });
 }
 
@@ -41,6 +42,18 @@ export function openUrlEntity(url: string, options: OpenOptions): Promise<OpenRe
         }
         const { openLink } = await import("@/app/store/misc-utils");
         await openLink(url);
+    });
+}
+
+/** A place in the app, opened by the person's click as every place link is. */
+export function openPlaceEntity(dest: Extract<Destination, { kind: "place" }>): Promise<OpenResult> {
+    return attempt(async () => {
+        const { placeLinkOf } = await import("@/app/deeplinks/place-markup");
+        const { openDestination } = await import("@/app/deeplinks/open");
+        const link = placeLinkOf(dest.href);
+        if (!link) throw new Error("That place isn't in this version of AgentMux");
+        const out = await openDestination(link, { source: { kind: "person", via: "click" } });
+        if (out.outcome === "refused") throw new Error(out.reason.text);
     });
 }
 

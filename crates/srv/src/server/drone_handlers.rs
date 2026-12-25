@@ -373,7 +373,7 @@ async fn note_attention(
         RunEvent::NeedsAttention { reason, .. } => *current = (RunStatus::NeedsAttention, reason.clone()),
         RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => *current = (RunStatus::Running, String::new()),
         RunEvent::Waiting { .. } => *current = (RunStatus::Waiting, String::new()),
-        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } => {}
+        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } | RunEvent::AgentSlot { .. } => {}
         _ => return,
     }
     let row = DroneRun {
@@ -823,6 +823,9 @@ pub struct ResolveRunReq {
     /// `run_again` (the step may repeat what it did before the restart), `skip`
     /// (carry on as if it had finished with `output`) or `cancel` (end the run).
     pub action: String,
+    /// With `run_again` and `skip`: the step being answered. Refused when another step is the one waiting.
+    #[serde(default)]
+    pub block_id: String,
     /// With `skip`: what the step is taken to have said. It is treated as
     /// outside text (tainted) whoever sends it. At most 64 KB.
     #[serde(default)]
@@ -848,19 +851,19 @@ pub(crate) fn resolve_drone_run_as(ctx: &RpcContext, cmd: ResolveRunReq) -> Resu
 /// `resolvedronerun`: answer a run that is waiting, `needs_attention`, for what to
 /// do with the step that was running when AgentMux stopped.
 pub(crate) fn resolve_drone_run(cmd: ResolveRunReq) -> Result<ResolveRunResp, String> {
-    let ResolveRunReq { run_id, action, output } = cmd;
+    let ResolveRunReq { run_id, action, block_id, output } = cmd;
     if !drone_decision::is_waiting(&run_id) {
         return Err(format!("resolvedronerun: run {run_id} is not waiting for an answer"));
     }
     match action.as_str() {
-        "run_again" => drone_decision::decide(&run_id, Decision::RunAgain),
+        "run_again" => drone_decision::decide(&run_id, &block_id, Decision::RunAgain),
         "skip" => {
             let output = output.ok_or("resolvedronerun: `skip` needs `output`, what the step is taken to have said")?;
             let size = output.to_string().len();
             if size > MAX_INPUT_BYTES {
                 return Err(format!("resolvedronerun: the output is {size} bytes; at most {MAX_INPUT_BYTES}"));
             }
-            drone_decision::decide(&run_id, Decision::Skip { output })
+            drone_decision::decide(&run_id, &block_id, Decision::Skip { output })
         }
         "cancel" => crate::backend::drone_cancel::cancel_run(&run_id, "cancelled when asked what to do with a step that needed attention")
             .then_some(())

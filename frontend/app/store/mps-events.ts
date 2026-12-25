@@ -269,6 +269,8 @@ export const WpsEvent = {
     /** A sensitive request's countdown for the person to veto, and its end (crates/srv/src/sagas/sensitive_window.rs). */
     SensitivePending: "sensitive:pending",
     SensitiveCleared: "sensitive:cleared",
+    /** A request that may have happened or not, for the person to look at, and the end of that (crates/srv-core/src/backend/sensitive_restart.rs). */
+    SensitiveUnknown: "sensitive:unknown",
     /** An agent's start of an agent (or another act the person may stop): a one-line notice or a countdown card, and its end (crates/srv/src/sagas/agent_notice.rs). */
     AgentNotice: "agent:notice",
     /** A question srv asks the person in a pane, as a modal over that pane, and its end (crates/srv/src/sagas/pane_confirm.rs). */
