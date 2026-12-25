@@ -314,6 +314,7 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "note": str_arg("note"),
         "checklist": arguments.get("checklist").filter(|c| c.is_array()),
         "pr_url": links.get("pr").and_then(|v| v.as_str()),
+        "unpr": links.get("unpr").and_then(|v| v.as_str()),
         "branch": links.get("branch").and_then(|v| v.as_str()),
         "doc": links.get("doc").and_then(|v| v.as_str()),
         "text": text,
@@ -560,6 +561,17 @@ fn refuse_unused_fields(tool: &str, arguments: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What a cancel took with the task, each by its number: what waited on a cancelled spec, and what waited on those.
+fn taken_with(v: &Value) -> String {
+    [("cancelled", " Cancelled with it: "), ("held", " Put on hold: ")]
+        .iter()
+        .filter_map(|(key, said)| {
+            let tasks: Vec<&str> = v.get(*key)?.as_array()?.iter().filter_map(Value::as_str).collect();
+            (!tasks.is_empty()).then(|| format!("{said}{}.", tasks.join(", ")))
+        })
+        .collect()
+}
+
 /// The Kanban's other moves, made by this agent (`POST /agentmux/work/act`).
 async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
@@ -623,7 +635,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
     }
-    Ok(format!("Task {}: {action} done.", shown_id(id)))
+    Ok(format!("Task {}: {action} done.{}", shown_id(id), taken_with(&v)))
 }
 
 async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

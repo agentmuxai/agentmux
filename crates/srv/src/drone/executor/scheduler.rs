@@ -124,6 +124,36 @@ fn kind_of(node: &FlowNode) -> Result<BlockKind, String> {
     BlockKind::parse(kind).ok_or_else(|| format!("unknown block kind: {kind}"))
 }
 
+/// Where a run says what it is doing: its events, its steps' states and its id.
+pub(super) type Says<'a> = (&'a mpsc::UnboundedSender<RunEvent>, &'a States, &'a str);
+
+/// A shared agent slot for the step `block_id`, or `None` once the run is stopped. A step that has to wait for one is
+/// `pending`, and the run says so and says when it has one: otherwise it only looks as if it were running.
+pub(super) async fn take_slot(
+    capacity: &Arc<AgentCapacity>,
+    owner: &str,
+    cancel: &Cancel,
+    (tx, states, run_id): Says<'_>,
+    block_id: &str,
+) -> Option<AgentSlot> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    if let Some(slot) = capacity.try_acquire(owner) {
+        return Some(slot);
+    }
+    let say = |waiting: bool| async move {
+        if let Some(state) = states.lock().await.get_mut(block_id) {
+            state.status = if waiting { "pending" } else { "running" }.to_string();
+        }
+        let _ = tx.send(RunEvent::AgentSlot { run_id: run_id.to_string(), block_id: block_id.to_string(), waiting });
+    };
+    say(true).await;
+    let slot = capacity.acquire(owner, cancel).await?;
+    say(false).await;
+    Some(slot)
+}
+
 /// Whether a block starts an agent (an Agent block runs one; a Spawn block opens a worker).
 pub(super) fn starts_an_agent(kind: BlockKind) -> bool {
     matches!(kind, BlockKind::Agent | BlockKind::Spawn)
@@ -175,6 +205,8 @@ struct Scheduler<'a> {
     loop_started: HashMap<String, Instant>,
     spent: f64,
     spent_by: HashMap<&'a str, f64>,
+    /// The blocks one of whose runs did not say what it cost: what they cost is not all known.
+    unpriced: HashSet<&'a str>,
     history: HashMap<&'a str, VecDeque<Value>>,
     scope: ExecutionScope,
     response: Option<Value>,
@@ -256,6 +288,8 @@ pub(super) async fn resume(
     let mut s = Scheduler::new(&c.run_id, graph, plan, ExecutionScope::for_drone(&c.drone_id, c.trigger.clone()), limits, tx, states);
     s.restore(c).map_err(RunEnd::Failed)?;
     s.show_restored().await;
+    // What a step that was running had spent when the machine stopped was never heard.
+    s.mark_unheard_steps();
     // They may have done their work before the machine stopped, and a second time
     // would repeat it: none is run again on its own, the run waits to be told, one by one.
     // Each stays listed until it is answered, so a checkpoint kept meanwhile still has it.
@@ -294,6 +328,7 @@ async fn finish(s: &mut Scheduler<'_>, started: Result<(), String>) -> Result<Va
     };
     // However it ended (a stop included), what callees it stopped were spending is its own.
     s.settle_late_spend().await;
+    s.mark_unheard_callees();
     s.count_earlier_runs().await;
     match ran {
         Ok(()) => Ok(s.response.take().unwrap_or(Value::Null)),
@@ -341,6 +376,7 @@ impl<'a> Scheduler<'a> {
             loop_started: HashMap::new(),
             spent: 0.0,
             spent_by: HashMap::new(),
+            unpriced: HashSet::new(),
             history: HashMap::new(),
             scope,
             response: None,
@@ -609,7 +645,7 @@ impl<'a> Scheduler<'a> {
         let (stubbed, result) = match self.stub_of(node, kind) {
             Some(said) => (true, said),
             None => {
-                let (slot, result) = match self.acquire_agent_slot(kind).await {
+                let (slot, result) = match self.acquire_agent_slot(&node.id, kind).await {
                     Ok(slot) => (slot, self.guarded(node, kind).await),
                     Err(e) => {
                         self.cancelled = true;
@@ -629,12 +665,11 @@ impl<'a> Scheduler<'a> {
 
     /// Take a shared agent slot for `kind` when it starts an agent; stopped with the run when
     /// cancellation arrives while waiting for one.
-    async fn acquire_agent_slot(&self, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
+    async fn acquire_agent_slot(&self, block_id: &str, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
         if !starts_an_agent(kind) {
             return Ok(None);
         }
-        self.capacity
-            .acquire(&self.capacity_owner, &self.cancel)
+        take_slot(&self.capacity, &self.capacity_owner, &self.cancel, (self.tx, self.states, self.run_id), block_id)
             .await
             .map(Some)
             .ok_or_else(|| format!("stopped: {}", self.cancel.reason()))
@@ -666,23 +701,33 @@ impl<'a> Scheduler<'a> {
         // is on the block's state, which is what the ledger sums.
         // A callee's spend is in the run's total by now; a for-each's body has put its own on its own state.
         // An Agent block's runs that failed (a retried one that then answered too) left theirs on the scope.
+        // A for-each cut off mid-item left its body's there: the body never ended to take it.
+        if kind == BlockKind::ForEach {
+            self.take_cut_body_spend(node);
+        }
         let lost = self.scope.failed_spend.remove(id);
-        let lost_usd = lost.flatten().unwrap_or(0.0);
+        let (lost_usd, unsaid) = lost.map_or((0.0, false), |l| (l.usd, l.unsaid));
+        // A cost that is not all known is no number, here and in the output.
         let failed_cost = match (kind, lost) {
+            _ if unsaid => Some(json!({ "cost_usd": null })),
             (BlockKind::Drone, _) => (self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before })),
-            (_, lost) => lost.map(|usd| json!({ "cost_usd": usd })),
+            (_, lost) => lost.map(|l| json!({ "cost_usd": l.usd })),
         };
+        if unsaid || result.as_ref().is_ok_and(|o| o.get("cost_usd").is_some_and(Value::is_null)) {
+            self.unpriced.insert(id);
+        }
         if result.is_err() {
             self.spent += lost_usd;
             *self.spent_by.entry(id).or_default() += lost_usd;
         }
         match result {
             Ok(mut output) => {
-                if let (true, Some(said)) = (lost_usd > 0.0, output.get("cost_usd").and_then(Value::as_f64)) {
-                    output["cost_usd"] = json!(said + lost_usd);
+                let said = output.get("cost_usd").and_then(Value::as_f64);
+                let cost = said.unwrap_or(0.0) + lost_usd;
+                if said.is_some() && (unsaid || lost_usd > 0.0) {
+                    output["cost_usd"] = if unsaid { Value::Null } else { json!(cost) };
                 }
                 self.keep_history(id, &mut output);
-                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(lost_usd);
                 self.spent += cost;
                 *self.spent_by.entry(id).or_default() += cost;
                 self.scope.outputs.insert(id.to_string(), output.clone());
@@ -716,17 +761,29 @@ impl<'a> Scheduler<'a> {
             if self.node_of.get(id).is_some_and(|n| kind_of(n).is_ok_and(|k| k == BlockKind::ForEach)) {
                 continue;
             }
+            // A run of the block that did not say its cost leaves no number for `cost_usd`, whatever a later
+            // one said: all that is known of the block's cost is then `earlier_cost_usd`.
+            let unpriced = self.unpriced.contains(id);
+            // Such a block that never ran here (the body of a for-each skipped after a restart) still has to say so.
+            if unpriced && !states.contains_key(*id) {
+                let skipped = BlockState { status: "skipped".to_string(), output: None, error: None, started_at: None, completed_at: None };
+                states.insert(id.to_string(), skipped);
+            }
             let Some(state) = states.get_mut(*id) else { continue };
-            let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).unwrap_or(0.0);
-            let earlier = total - shown;
-            if earlier <= 1e-9 {
+            let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).filter(|_| !unpriced);
+            let earlier = total - shown.unwrap_or(0.0);
+            if !unpriced && earlier <= 1e-9 {
                 continue;
             }
-            match state.output.as_mut().and_then(Value::as_object_mut) {
-                Some(out) => {
-                    out.insert("earlier_cost_usd".to_string(), json!(earlier));
-                }
-                None => state.output = Some(json!({ "earlier_cost_usd": earlier })),
+            if !state.output.as_ref().is_some_and(Value::is_object) {
+                state.output = Some(json!({}));
+            }
+            let Some(out) = state.output.as_mut().and_then(Value::as_object_mut) else { continue };
+            if unpriced {
+                out.insert("cost_usd".to_string(), Value::Null);
+            }
+            if earlier > 1e-9 {
+                out.insert("earlier_cost_usd".to_string(), json!(earlier));
             }
         }
     }

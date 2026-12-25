@@ -189,3 +189,19 @@ fn a_refresh_shows_the_model_no_current_title_so_skip_is_not_the_easy_answer() {
     assert!(!fresh.contains("Current title"), "{fresh}");
     assert!(!fresh.contains("Compare Bedrock"), "{fresh}");
 }
+
+/// The check looks where Claude Code keeps its sessions; said of another harness, "a new conversation" was untrue.
+#[test]
+fn only_claude_codes_sessions_are_looked_for() {
+    let meta = |provider: &str| {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert("agentProvider".into(), serde_json::json!(provider));
+        meta.insert("agent:sessionid".into(), serde_json::json!("a-session"));
+        meta.insert("cmd:cwd".into(), serde_json::json!("/work"));
+        meta
+    };
+    let bound = || Some(std::path::PathBuf::from("/no/such/dir"));
+    let verdict = |provider| crate::backend::resume_preflight::preflight(&preflight_input_from_meta(&meta(provider), bound())).verdict;
+    assert_eq!(verdict("gemini"), crate::backend::resume_preflight::Verdict::Unknown);
+    assert_eq!(verdict("claude"), crate::backend::resume_preflight::Verdict::Fresh);
+}

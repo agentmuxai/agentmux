@@ -109,6 +109,30 @@ fn resolved_allowance(allow: Option<&Value>, scope: &ExecutionScope) -> Option<V
 #[cfg(test)]
 tokio::task_local! {
     pub(crate) static FAKE_CLI: String;
+    /// Errors the stand-in CLI answers with first, each from a try that says no cost.
+    pub(crate) static FAKE_ERRORS: std::cell::RefCell<Vec<String>>;
+}
+
+/// `run`, to be spawned as a task of its own, with the test's stand-in CLI if this task has one.
+pub(crate) fn with_this_cli<F>(run: F) -> impl std::future::Future<Output = F::Output> + Send
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    #[cfg(test)]
+    {
+        let line = FAKE_CLI.try_with(Clone::clone).ok();
+        async move {
+            match line {
+                Some(line) => FAKE_CLI.scope(line, run).await,
+                None => run.await,
+            }
+        }
+    }
+    #[cfg(not(test))]
+    {
+        run
+    }
 }
 
 /// The CLI's answer to `task`, its events sent on `tx`. The outer error: no CLI ran, so nothing was spent.
@@ -122,6 +146,11 @@ async fn ask(
         if task.prompt == "never answers" {
             std::future::pending::<()>().await;
         }
+        if let Ok(Some(error)) = FAKE_ERRORS.try_with(|errors| errors.borrow_mut().pop()) {
+            return Ok(Err(error));
+        }
+        // A task that ends "(unsaid)" gets an answer that does not say what it cost.
+        let stream = if task.prompt.ends_with("(unsaid)") { stream.replace("\"total_cost_usd\"", "\"cost_left_out\"") } else { stream };
         let read = crate::agents::runner::drain_async_reader(tokio::io::BufReader::new(stream.as_bytes()), &tx).await;
         return Ok(read.and_then(|r| match r.error_frame {
             Some(_) => Err("agent block: agent run failed: the CLI reported an error".to_string()),

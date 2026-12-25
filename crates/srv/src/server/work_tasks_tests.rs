@@ -226,6 +226,20 @@ async fn a_claim_recovers_a_task_whose_lease_ran_out_and_the_history_says_so() {
     assert!(rows.iter().any(|(k, _, why)| k == "expired" && why == "lease expired"), "{rows:?}");
 }
 
+#[tokio::test]
+async fn claims_are_kept_over_a_start_while_their_holders_are_resumed() {
+    let (app, state) = app_and_state();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    assert_eq!(c["num"].as_i64(), Some(num));
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    super::hold_claims_over_a_start(&state, agentmux_common::time::now_ms());
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2"})).await;
+    assert_eq!(c["claimed"].as_bool(), Some(false), "a1 is not back yet, and keeps its task: {c}");
+}
+
 /// Reap the expired claims without taking the task itself: a claim for a kind nothing matches.
 async fn reap_expired(app: &Api) {
     let (s, v) = post(app, "/agentmux/work/claim", json!({"agent_id": "reaper", "kind": "no-such-kind"})).await;
@@ -456,13 +470,22 @@ async fn a_task_for_an_unknown_group_is_refused_at_enqueue() {
 /// particular owns, after 30 minutes with its reset far off; nothing else changes
 /// its lease (R5 of SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md).
 mod lease_for_an_unavailable_holder {
-    use super::super::renews_lease;
+    use super::super::{holds_on, renews_lease};
     use crate::agents::failure::FailureClass;
     use crate::backend::agent_state::{AgentState, Unavailable};
     use crate::backend::storage::work_queue::WorkItem;
 
     const MIN: i64 = 60_000;
     const NOW: i64 = 10_000 * MIN;
+
+    #[test]
+    fn a_holder_that_said_it_is_waiting_keeps_its_task_until_that_time_ends() {
+        let now = NOW as u64;
+        assert!(holds_on(true, None, NOW), "running");
+        assert!(holds_on(false, Some(now + 1), NOW), "quiet, and said so");
+        assert!(!holds_on(false, Some(now), NOW), "the time it named has ended");
+        assert!(!holds_on(false, None, NOW), "gone and silent");
+    }
 
     fn task(target_agent: &str, target_uid: &str, target_group: &str) -> WorkItem {
         WorkItem {

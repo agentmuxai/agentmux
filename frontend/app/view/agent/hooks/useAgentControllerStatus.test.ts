@@ -25,6 +25,8 @@ const hub = vi.hoisted(() => ({
     // existingAccountIdFor's ListAgentIdentitiesCommand lookup.
     agentDefinitionId: undefined as string | undefined,
     agentMode: undefined as string | undefined,
+    // The CLI path in block meta; "" is a pane whose launch never stored one.
+    cliPath: "claude-cli",
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
@@ -34,7 +36,7 @@ vi.mock("@/app/store/global", () => ({
         ensureAuthDir: () => Promise.resolve("/tmp/auth-dir"),
     }),
     getBlockMetaKeyAtom: (_blockId: string, key: string) => () => {
-        if (key === "cmd") return "claude-cli";
+        if (key === "cmd") return hub.cliPath;
         if (key === "agentId") return hub.agentDefinitionId;
         if (key === "agentMode") return hub.agentMode;
         return undefined;
@@ -47,6 +49,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         LinkAgentIdentityCommand: vi.fn().mockResolvedValue(undefined),
         ListAgentIdentitiesCommand: vi.fn().mockResolvedValue([]),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
+        ResolveCliCommand: vi.fn(),
         AgentAccountSwitchCommand: vi.fn().mockResolvedValue({ failed: [], status: "done", account_label: "work" }),
     },
 }));
@@ -73,6 +76,7 @@ afterEach(() => {
     vi.useRealTimers();
     hub.agentDefinitionId = undefined;
     hub.agentMode = undefined;
+    hub.cliPath = "claude-cli";
 });
 
 describe("useAgentControllerStatus — binding an account answers the transcript's sign-in line", () => {
@@ -1115,6 +1119,51 @@ describe("useAgentControllerStatus — recheckAuthAfterBind for a container agen
         await createRoot(async (dispose) => {
             const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
             expect(await status.recheckAuthAfterBind()).toBe(false);
+            dispose();
+        });
+    });
+});
+
+describe("useAgentControllerStatus — a sign-in that is still starting when it stops being wanted", () => {
+    /** A "Log in" held while the pane looks for (or installs) the CLI it signs in with. */
+    function startingSignIn() {
+        hub.cliPath = "";
+        let found: () => void = () => {};
+        vi.mocked(RpcApi.ResolveCliCommand).mockReturnValue(
+            new Promise((resolve) => (found = () => resolve({ cli_path: "claude-cli" } as any))) as any,
+        );
+        hub.runProviderLogin.mockResolvedValue("terminal-unavailable");
+        const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
+        const flow = status.relogin({ retryAfterLogin: false });
+        return { status, flow, found: () => found() };
+    }
+
+    it("opens no browser sign-in once the agent was signed in elsewhere, and leaves the pane signed in", async () => {
+        await createRoot(async (dispose) => {
+            const { status, flow, found } = startingSignIn();
+            await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
+            expect(status.signInPending()).toBe(true);
+            status.endSignInDoneElsewhere();
+            found();
+            await flow;
+            expect(hub.runProviderLogin).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+            expect(status.authStatus()).toBe("authenticated");
+            expect(status.signInPending()).toBe(false);
+            expect(status.loginWaiting()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("opens no browser sign-in after Cancel either, and offers Log in again", async () => {
+        await createRoot(async (dispose) => {
+            const { status, flow, found } = startingSignIn();
+            await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
+            status.cancelLogin();
+            found();
+            await flow;
+            expect(hub.runProviderLogin).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(true);
             dispose();
         });
     });

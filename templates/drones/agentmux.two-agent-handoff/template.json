@@ -2,7 +2,7 @@
   "templateVersion": 1,
   "id": "agentmux.two-agent-handoff",
   "name": "Two-agent hand-off",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "drone",
   "description": "One agent does a first piece of work, a second agent takes the first one's answer and does the next piece, and the result is sent to an agent of yours as a message. Use it to split a job where the second step needs the first one's findings, such as research then a summary. Run it by hand; add a schedule in the Jobs tab if you want one.",
   "params": {

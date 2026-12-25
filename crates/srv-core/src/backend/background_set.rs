@@ -28,6 +28,10 @@ pub const GRACE_MS: u64 = 30_000;
 /// A declared background shell with no pid to check counts for this long, then no more (rows have stuck
 /// `running` before, #2518).
 const NO_PID_FOR_MS: i64 = 30 * 60 * 1000;
+/// A declared background shell keeps its idle agent from being stopped for at most this long: a dev server runs for good.
+const KEEPS_ITS_AGENT_FOR_MS: i64 = 4 * 60 * 60 * 1000;
+/// The same for a row with no pid to check, which may be one stuck `running`: longer than the idle window, not for long.
+const UNCHECKED_KEEPS_FOR_MS: i64 = 2 * 60 * 60 * 1000;
 /// How often the shadow looks. The tracker read is not free and a minute of latency costs nothing here.
 const SAMPLE_EVERY_MS: u64 = 10_000;
 /// Daemons that outlive the command that started them and are not work the agent waits on (sccache, a git
@@ -105,17 +109,6 @@ pub fn set_of(now_ms: u64, tasks: &[BackgroundTask], members: &[TrackedProcess])
     items
 }
 
-/// How long a declared background command keeps an agent with no view from the idle stop, counted from its start: past the
-/// CLI's own longest background command (two hours) with a long wait for the build slot on top, and no longer, so that one
-/// which never ends does not keep its agent for ever.
-pub const WAITED_ON_FOR_MS: u64 = 4 * 60 * 60 * 1000;
-
-/// Whether the agent is still waiting on a command it put in the background. A process tree a call merely left behind (a
-/// dev server) is not one.
-pub fn waits_on(items: &[Item], now_ms: u64) -> bool {
-    items.iter().any(|i| i.kind == Kind::Shell && now_ms.saturating_sub(i.started_at_ms) < WAITED_ON_FOR_MS)
-}
-
 /// What the agent in pane `block_id` has running in the background now: its declared background shells and the process
 /// trees its calls left behind, past the grace period and not a daemon on the denylist. Empty when none, or when the
 /// tracker or the store is not up. Blocking: reads the tracker and the store.
@@ -145,6 +138,37 @@ fn with_container_shells(mut items: Vec<Item>, tasks: &[BackgroundTask], in_cont
         }
     }
     items
+}
+
+/// Whether the agent in pane `block_id` may still be waiting on a background command of its own: a declared shell that
+/// runs and is young enough. Stopped as idle, it would never be woken when the command ends. Processes left behind do not
+/// count, or idle agents would never be stopped. A read that fails answers yes. Blocking: reads the tracker and the store.
+pub fn awaits_a_command(store: &Store, block_id: &str, now_ms: i64) -> bool {
+    let Ok(tasks) = store.background_task_list_for_block(block_id) else { return true };
+    let members: Option<Vec<i64>> = crate::backend::process_tracker::registry::global()
+        .map(|r| r.list_block(block_id).into_iter().map(|m| i64::from(m.pid)).collect());
+    let in_container: Vec<String> = store
+        .background_container_running()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c.block_id == block_id)
+        .map(|c| c.id)
+        .collect();
+    a_command_keeps(&tasks, members.as_deref(), &in_container, now_ms)
+}
+
+/// [`awaits_a_command`] over what was read. `members`: the pids the tracker lists for the pane, `None` with no tracker to
+/// ask. `in_container`: the ids of the pane's rows whose shell runs in a container.
+fn a_command_keeps(tasks: &[BackgroundTask], members: Option<&[i64]>, in_container: &[String], now_ms: i64) -> bool {
+    tasks.iter().filter(|t| t.status == BackgroundTaskStatus::Running).any(|t| {
+        let age = now_ms.saturating_sub(t.started_at_ms);
+        match (t.pid, members) {
+            (Some(pid), Some(members)) => age < KEEPS_ITS_AGENT_FOR_MS && members.contains(&pid),
+            (None, _) if in_container.contains(&t.id) => age < KEEPS_ITS_AGENT_FOR_MS,
+            // No pid, or no tracker to look it up in: the row can't be checked.
+            _ => age < UNCHECKED_KEEPS_FOR_MS,
+        }
+    })
 }
 
 /// Who entered or left the would-be Background set since the last look, and how long each who left was in it.

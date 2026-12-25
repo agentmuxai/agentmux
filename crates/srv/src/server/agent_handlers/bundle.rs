@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::backend::memory::fleet::local_stamp;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     RpcContext, COMMAND_LIST_MEMORIES, COMMAND_GET_MEMORY,
@@ -54,6 +55,12 @@ pub(crate) fn get_memory(state: &AppState, cmd: CommandGetBundleData) -> Result<
     }
 }
 
+/// When the entry `id` was last written here, or 0 for one not yet stored.
+fn stored_stamp(state: &AppState, id: &str, verb: &str) -> Result<i64, String> {
+    let stored = state.id_store.bundle_get(id).map_err(|e| format!("{verb}: {e}"))?;
+    Ok(stored.map_or(0, |b| b.updated_at))
+}
+
 /// `upsertmemory`.
 pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpsertBundleData) -> Result<Bundle, String> {
     let CommandUpsertBundleData { bundle: mut memory, base_sha256 } = req;
@@ -72,7 +79,7 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
     if memory.created_at == 0 {
         memory.created_at = now;
     }
-    memory.updated_at = now;
+    memory.updated_at = local_stamp(stored_stamp(state, &memory.id, "upsertmemory")?, now);
     // bundle_upsert_with_version, not bundle_upsert — this is
     // the actual Memory → Global save path (frontend's
     // UpsertBundleCommand -> "upsertmemory"; also used by the
@@ -157,7 +164,7 @@ pub(crate) fn upsert_system_memory(state: &AppState, ctx: &RpcContext, req: Comm
     if memory.created_at == 0 {
         memory.created_at = now;
     }
-    memory.updated_at = now;
+    memory.updated_at = local_stamp(stored_stamp(state, &memory.id, "upsertsystemmemory")?, now);
     // bundle_upsert_system_if_changed atomically compares against
     // the current row and skips recording a version
     // for a byte-identical save (operator opens a seeded entry
@@ -600,7 +607,7 @@ fn global_memory_ui_revert(store: &Store, cmd: &CommandGlobalMemoryRevertData, w
     bundle.is_global = true;
     bundle.name = target.name;
     bundle.instructions = target.instructions;
-    bundle.updated_at = agentmux_common::time::now_ms();
+    bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
     let detail = json!({ "reverted_to": cmd.target_version_id }).to_string();
     let version = if bundle.is_system {
         // Reverting to text AgentMux itself seeded hands the entry back to

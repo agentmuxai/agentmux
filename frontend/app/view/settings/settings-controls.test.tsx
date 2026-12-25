@@ -192,6 +192,25 @@ describe("KeyValueEditor", () => {
         expect(onChange).toHaveBeenLastCalledWith({ FOO: "new" });
     });
 
+    it("shows and saves stored values for names that Object.prototype also has", () => {
+        const onChange = vi.fn();
+        const value = Object.fromEntries([
+            ["constructor", "saved-constructor"],
+            ["toString", "saved-to-string"],
+            ["__proto__", "saved-proto"],
+        ]);
+        const { getByLabelText } = render(() => <KeyValueEditor value={value} onChange={onChange} />);
+        for (const [key, saved] of Object.entries(value)) {
+            expect((getByLabelText(`Value of ${key}`) as HTMLInputElement).value, key).toBe(saved);
+        }
+        fireEvent.blur(getByLabelText("Value of constructor"));
+        expect(onChange).toHaveBeenLastCalledWith({
+            constructor: "saved-constructor",
+            toString: "saved-to-string",
+            ["__proto__"]: "saved-proto",
+        });
+    });
+
     it("does not let srv's update wipe what the person is typing, and keeps the new server keys", () => {
         const onChange = vi.fn();
         const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });

@@ -407,20 +407,25 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
     let resume_session_id: Option<String> = if agent_live_elsewhere {
         None
     } else {
-        mstore.shared_agent_registry()
-            .and_then(|reg| reg.list_active().ok())
-            .and_then(|records| {
-                records.into_iter()
-                    .filter(|r| r.data.definition_id == agent.id)
-                    // "" (cleared on purpose) stays in the running: the newest record decides, so an
-                    // older record's session is not brought back. No id at all says nothing.
-                    .filter(|r| r.data.session_id.is_some())
-                    .max_by_key(|r| r.data.last_launched_at_ms)
-            })
-            .and_then(|r| r.data.session_id)
-            .filter(|s| !s.is_empty())
+        newest_session(mstore, &agent.id)
     };
     resume_session_id
+}
+
+/// The newest provider session the shared registry has for the agent.
+pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<String> {
+    mstore.shared_agent_registry()
+        .and_then(|reg| reg.list_active().ok())
+        .and_then(|records| {
+            records.into_iter()
+                .filter(|r| r.data.definition_id == definition_id)
+                // "" (cleared on purpose) stays in the running: the newest record decides, so an
+                // older record's session is not brought back. No id at all says nothing.
+                .filter(|r| r.data.session_id.is_some())
+                .max_by_key(|r| r.data.last_launched_at_ms)
+        })
+        .and_then(|r| r.data.session_id)
+        .filter(|s| !s.is_empty())
 }
 
 /// The pane meta that says which agent this is: its zoom, colour, seat, icon and container settings.
@@ -550,6 +555,9 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     }
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
+        // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
+        let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));
         // The layout's "which agent goes here" hint is spent.
         p.insert(crate::backend::layout_file::META_LAYOUT_AGENT.to_string(), serde_json::Value::Null);
     }
