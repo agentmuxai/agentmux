@@ -103,6 +103,19 @@
     }
 }
 
+// Keeping those words makes this the longest chip a narrow row carries: the row takes a second line for it, at its end,
+// rather than run it past the pane or cut the name to keep it on the first.
+@container swarm-tree (max-width: 380px) {
+    .swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
+        flex-wrap: wrap;
+        row-gap: 2px;
+
+        .swarm-supervisor-chip {
+            margin-left: auto;
+        }
+    }
+}
+
 // Below 280 px the fixed parts (a long state word, the marks) can leave the chip group narrower than one chip, so
 // the row wraps and the group takes a line of its own, full width, with the state word below it. From 300 px up
 // the row stays one line as before; the group shrinks and its chips wrap inside it, never the row's other parts
