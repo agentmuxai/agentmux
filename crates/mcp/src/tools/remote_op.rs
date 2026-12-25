@@ -16,6 +16,15 @@ pub(super) fn host_arg(arguments: &Value) -> Option<String> {
     arguments.get("host").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty()).map(str::to_string)
 }
 
+/// Refuses a `host` given to an action that answers for this machine only: answering for this one instead would read as
+/// the other machine's answer. `what` names the call.
+pub(super) fn this_machine_only(arguments: &Value, what: &str) -> Result<()> {
+    match host_arg(arguments) {
+        Some(host) => anyhow::bail!("{what} is about this machine only and takes no host, so nothing was asked of {host} and nothing was done here. Leave host out to have it for this machine; for {host}, ask an agent that runs there"),
+        None => Ok(()),
+    }
+}
+
 /// How long a call with `host` waits: srv gives the other machine 30 s, and its work may take 25. Giving up earlier
 /// drops srv's handler, and reports as failed what the other machine then does.
 const REMOTE_OP_WAIT: std::time::Duration = std::time::Duration::from_secs(40);

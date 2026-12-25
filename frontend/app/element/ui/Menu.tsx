@@ -472,6 +472,7 @@ function MenuPanel(props: MenuPanelProps): JSX.Element {
                 ref={(el) => {
                     body = el;
                     el.tabIndex = -1;
+                    el.setAttribute("data-handles-escape", "");
                     if (props.operatorOnly) el.setAttribute("data-operator-only", "");
                     el.addEventListener("keydown", nav.onKeyDown);
                     if (props.testId) el.dataset.testid = props.testId;

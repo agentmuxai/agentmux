@@ -74,6 +74,19 @@
             "send": "data ?? {}"
         },
         {
+            "command": "packs.list",
+            "method": "PacksListCommand",
+            "send": "{}"
+        },
+        {
+            "command": "packs.rollback",
+            "method": "PacksRollbackCommand"
+        },
+        {
+            "command": "packs.stage",
+            "method": "PacksStageCommand"
+        },
+        {
             "command": "session:activity_summary",
             "method": "AgentActivitySummaryCommand"
         },

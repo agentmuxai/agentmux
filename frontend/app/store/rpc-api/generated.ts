@@ -648,6 +648,10 @@ import type { OpenSignInPaneReq } from "@/types/rpc/OpenSignInPaneReq";
 import type { OpenSignInPaneResp } from "@/types/rpc/OpenSignInPaneResp";
 import type { OperatorChallengeResult } from "@/types/rpc/OperatorChallengeResult";
 import type { OtherBuildLayoutsResult } from "@/types/rpc/OtherBuildLayoutsResult";
+import type { PackIdReq } from "@/types/rpc/PackIdReq";
+import type { PackListResult } from "@/types/rpc/PackListResult";
+import type { PackStageReq } from "@/types/rpc/PackStageReq";
+import type { PackStageResult } from "@/types/rpc/PackStageResult";
 import type { PaneConfirmDecideResult } from "@/types/rpc/PaneConfirmDecideResult";
 import type { PaneFloatPlacedResult } from "@/types/rpc/PaneFloatPlacedResult";
 import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
@@ -921,6 +925,18 @@ export const GeneratedApi = {
   // command "contacts.view"
   ContactsViewCommand(client: RpcClient, data?: CommandContactsViewData, opts?: RpcOpts): Promise<ContactsView> {
     return client.rpcCall("contacts.view", data ?? {}, opts);
+  },
+  // command "packs.list"
+  PacksListCommand(client: RpcClient, opts?: RpcOpts): Promise<PackListResult> {
+    return client.rpcCall("packs.list", {}, opts);
+  },
+  // command "packs.rollback"
+  PacksRollbackCommand(client: RpcClient, data: PackIdReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.rollback", data, opts);
+  },
+  // command "packs.stage"
+  PacksStageCommand(client: RpcClient, data: PackStageReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.stage", data, opts);
   },
   // command "session:activity_summary"
   AgentActivitySummaryCommand(
