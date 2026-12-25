@@ -171,6 +171,26 @@ mod deleting {
         assert_eq!(state.mstore.cron_get("made").unwrap().unwrap().paused_reason, "owner deleted");
     }
 
+    /// A copy imported from another channel has the original's id, and scheduled jobs are the machine's: deleting the
+    /// copy leaves them running, through either delete, and so does retiring it.
+    #[tokio::test]
+    async fn deleting_an_imported_copy_leaves_the_originals_jobs_running() {
+        let state = state();
+        for uid in ["uid-copy", "uid-other-copy"] {
+            let mut def = crate::backend::storage::agents::test_agent_def(uid, uid, "claude", "host", 1, "");
+            def.slug = uid.to_string();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+            state.mstore.agent_def_note_imported(uid, "stable");
+            seed_job(&state, uid, uid, uid, "");
+        }
+        assert!(pause_jobs_of(&state, "uid-copy", "uid-copy", "owner retired").is_empty());
+        crate::server::agent_handlers::delete_agent_definition(&state, "uid-copy", "test").await.unwrap();
+        let cmd = crate::backend::rpc_types::CommandDeleteAgentInstanceData { id: "uid-other-copy".to_string() };
+        assert!(crate::server::agent_handlers::delete_agent_instance(&state, cmd).await.unwrap().deleted);
+        assert!(enabled(&state, "uid-copy"), "the original's job still fires");
+        assert!(enabled(&state, "uid-other-copy"), "and through the instance delete");
+    }
+
     #[tokio::test]
     async fn a_job_already_paused_is_left_and_nothing_is_reported() {
         let state = state();
