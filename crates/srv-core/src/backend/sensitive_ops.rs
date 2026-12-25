@@ -123,8 +123,16 @@ pub const OPS: [OpSpec; 22] = [
 pub fn srv_built(name: &str) -> Option<&'static str> {
     match name {
         "sender_key_repin" | "sender_pin_forget" => Some("ask with Agents ask_pin_change: AgentMux builds this request from what it recorded"),
+        "widget_install" => Some("ask with Widget install: AgentMux builds this request from the package"),
+        "desktop_control_grant" => Some("ask with Desktop request: AgentMux builds this request from the window"),
         _ => None,
     }
+}
+
+/// Whether a request for `name` that a restart found undecided is asked again. Its record then holds everything that will run,
+/// and the runner checks that against the world before it acts. A request for anything else ends at a restart.
+pub fn asked_again_after_restart(name: &str) -> bool {
+    matches!(name, "widget_install" | "upgrade" | "rollback")
 }
 
 /// The operation named `name`.
@@ -294,6 +302,13 @@ mod tests {
         assert_eq!(spec("widget_install").unwrap().fallback_window_secs(), 60);
         assert_eq!(spec("quit_agentmux").unwrap().fallback_window_secs(), MAX_WINDOW_SECS);
         assert_eq!(spec("close_pane").unwrap().fallback_window_secs(), 15, "no agent was in front of it anyway");
+    }
+
+    #[test]
+    fn what_is_asked_again_after_a_restart_is_reviewed_and_counted_down() {
+        let again: Vec<&str> = OPS.iter().filter(|o| asked_again_after_restart(o.op)).map(|o| o.op).collect();
+        assert_eq!(again, ["upgrade", "rollback", "widget_install"]);
+        assert!(again.iter().all(|op| spec(op).unwrap().reviewed));
     }
 
     #[test]
